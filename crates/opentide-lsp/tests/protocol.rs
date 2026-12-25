@@ -5083,11 +5083,6 @@ fn a_keystroke_runs_the_engine_on_the_object_it_changed_alone() {
             "capabilities": watching_relative(),
             "rootUri": file_uri(&scratch.0)
         }));
-        // The bundled configuration's catalogs come from the warm-up
-        // thread; installed after the first pulls, they are a new
-        // environment, and the keystroke would run the engine on every
-        // object again (#2164). The counts start with them in place.
-        lsp.request("opentide/__catalogs", Value::Null);
         for (uri, text) in texts {
             open(&mut lsp, uri, "opentide-yaml", text);
         }
@@ -5145,21 +5140,15 @@ fn a_keystroke_runs_the_engine_on_the_object_it_changed_alone() {
     );
 }
 
-/// #2169: the field catalogs arrive after the first pulls of `OPEN` open
-/// rules of `scratch` (the server generates no catalog before a path the
-/// test creates exists, `OPENTIDE_LSP_HOLD_CATALOGS`), once `generated`
-/// catalogs are ready; a pull installs them (pulled until one does), then a keystroke in one
-/// rule is pulled. How many engine analyses ran after the first pulls: once
-/// the catalogs were installed, and after the keystroke.
-fn engine_analyses_across_late_catalogs(
+/// A server on `scratch`, with `env`, that has `open_rules` rules of it open:
+/// it and the URI and text of each.
+fn open_rules(
     scratch: &Scratch,
     open_rules: usize,
-    generated: u64,
-) -> (u64, u64) {
-    let hold = scratch.0.with_extension("hold");
-    let _ = std::fs::remove_file(&hold);
+    env: &[(&str, &std::ffi::OsStr)],
+) -> (Lsp, Vec<(String, String)>) {
     let rules = scratch.0.join("objects/rules");
-    let mut texts: Vec<(String, String)> = (0..open_rules)
+    let texts: Vec<(String, String)> = (0..open_rules)
         .map(|n| {
             let path = rules.join(format!("rule-{n}.yaml"));
             let text = fixture(RULE)
@@ -5169,7 +5158,7 @@ fn engine_analyses_across_late_catalogs(
             (file_uri(&path), text)
         })
         .collect();
-    let mut lsp = Lsp::spawn_with_env(&[("OPENTIDE_LSP_HOLD_CATALOGS", hold.as_os_str())]);
+    let mut lsp = Lsp::spawn_with_env(env);
     lsp.request(
         "initialize",
         json!({ "capabilities": watching_relative(), "rootUri": file_uri(&scratch.0) }),
@@ -5178,53 +5167,26 @@ fn engine_analyses_across_late_catalogs(
     for (uri, text) in &texts {
         open(&mut lsp, uri, "opentide-yaml", text);
     }
-    let pull_all = |lsp: &mut Lsp, texts: &[(String, String)]| {
-        for (uri, _) in texts {
-            let report = lsp.request(
-                "textDocument/diagnostic",
-                json!({ "textDocument": { "uri": uri } }),
-            );
-            assert!(report["result"]["items"].is_array(), "{report}");
-        }
-    };
-    let stats = |lsp: &mut Lsp| lsp.request("opentide/__stats", Value::Null)["result"].clone();
-    let engine = |lsp: &mut Lsp| stats(lsp)["engineAnalyses"].as_u64().unwrap();
+    (lsp, texts)
+}
 
-    pull_all(&mut lsp, &texts);
-    let before = stats(&mut lsp);
-    assert_eq!(before["catalogsBuilt"], 0, "{before}");
-    assert_eq!(before["catalogInstalled"], false, "{before}");
-    let first = engine(&mut lsp);
-    assert_eq!(first, open_rules as u64, "each rule once");
-
-    std::fs::write(&hold, "").unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while stats(&mut lsp)["catalogsBuilt"].as_u64().unwrap() < generated {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the catalogs were not generated"
+fn pull_all(lsp: &mut Lsp, texts: &[(String, String)]) {
+    for (uri, _) in texts {
+        let report = lsp.request(
+            "textDocument/diagnostic",
+            json!({ "textDocument": { "uri": uri } }),
         );
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(report["result"]["items"].is_array(), "{report}");
     }
-    // `catalogsBuilt` counts a catalog before the server can hand it out
-    // (the warm-up thread's `OnceLock` is set after the count, a root's own
-    // thread is joined once finished), so a pull right after the count can
-    // still find none to install: pull until one did.
-    let arrived = loop {
-        pull_all(&mut lsp, &texts);
-        let arrived = stats(&mut lsp);
-        if arrived["catalogInstalled"] == true {
-            break arrived;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the catalogs were generated but never installed: {arrived}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    assert_eq!(arrived["catalogInstalled"], true, "{arrived}");
-    let installed = engine(&mut lsp) - first;
+}
 
+/// Every count of `opentide/__stats`.
+fn counts(lsp: &mut Lsp) -> Value {
+    lsp.request("opentide/__stats", Value::Null)["result"].clone()
+}
+
+/// A keystroke in the first of `texts`.
+fn type_in_first(lsp: &mut Lsp, texts: &mut [(String, String)]) {
     let typed = format!("{}\n# typé 😀\n", texts[0].1);
     lsp.notify(
         "textDocument/didChange",
@@ -5232,25 +5194,135 @@ fn engine_analyses_across_late_catalogs(
                 "contentChanges": [{ "text": typed }] }),
     );
     texts[0].1 = typed;
+}
+
+/// Waits until the server has generated a catalog.
+fn wait_for_catalog(lsp: &mut Lsp) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while counts(lsp)["catalogsBuilt"] == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the catalogs were not generated"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// #2169: a root's own field catalogs arrive after the first pulls of its
+/// `rules` open rules (the server generates no catalog before a path the
+/// test creates exists, `OPENTIDE_LSP_HOLD_CATALOGS`); a pull installs them
+/// (pulled until one does), then a keystroke in one rule is pulled. How many
+/// engine analyses ran after the first pulls: once the catalogs were
+/// installed, and after the keystroke.
+fn engine_analyses_across_late_catalogs(scratch: &Scratch, rules: usize) -> (u64, u64) {
+    let hold = scratch.0.with_extension("hold");
+    let _ = std::fs::remove_file(&hold);
+    let (mut lsp, mut texts) = open_rules(
+        scratch,
+        rules,
+        &[("OPENTIDE_LSP_HOLD_CATALOGS", hold.as_os_str())],
+    );
+    let engine = |lsp: &mut Lsp| counts(lsp)["engineAnalyses"].as_u64().unwrap();
+    pull_all(&mut lsp, &texts);
+    let before = counts(&mut lsp);
+    assert_eq!(before["catalogsBuilt"], 0, "{before}");
+    assert_eq!(before["catalogInstalled"], false, "{before}");
+    let first = engine(&mut lsp);
+    assert_eq!(first, rules as u64, "each rule once");
+
+    std::fs::write(&hold, "").unwrap();
+    wait_for_catalog(&mut lsp);
+    // `catalogsBuilt` counts a catalog before the server can hand it out (the
+    // root's own thread is joined once finished), so a pull right after the
+    // count can still find none to install: pull until one did.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        pull_all(&mut lsp, &texts);
+        let arrived = counts(&mut lsp);
+        if arrived["catalogInstalled"] == true {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the catalogs were generated but never installed: {arrived}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // The pull that installed them can have been any of the rules': each has
+    // been pulled since after this.
+    pull_all(&mut lsp, &texts);
+    let installed = engine(&mut lsp) - first;
+    type_in_first(&mut lsp, &mut texts);
     pull_all(&mut lsp, &texts);
     let typed = engine(&mut lsp) - first;
     let _ = std::fs::remove_file(&hold);
     (installed, typed)
 }
 
-/// #2169: the bundled configuration's catalogs, which the warm-up thread
-/// generates, are the ones compiled into the engine but for their version
-/// label. Arriving after the first pulls, they run the engine on no open
-/// object again: a keystroke then runs it on the rule it changed alone.
+/// #5057: a root whose configuration is the bundled one uses the catalogs
+/// compiled into the engine, and the server generates none: not at its start,
+/// where it held up the first diagnostics, nor later. Nor does a keystroke run
+/// the engine on another open object (#2169).
 #[test]
-fn the_bundled_catalogs_arriving_late_run_the_engine_on_nothing_again() {
+fn the_bundled_configuration_generates_no_catalog() {
     const OPEN: usize = 4;
-    let scratch = workspace("late-bundled-catalogs", true);
-    assert_eq!(
-        engine_analyses_across_late_catalogs(&scratch, OPEN, 1),
-        (0, 1),
-        "the bundled catalogs arriving ran the engine again"
+    let scratch = workspace("bundled-catalogs", true);
+    let (mut lsp, mut texts) = open_rules(&scratch, OPEN, &[]);
+    pull_all(&mut lsp, &texts);
+    let first = counts(&mut lsp);
+    assert_eq!(first["engineAnalyses"], OPEN, "each rule once: {first}");
+    type_in_first(&mut lsp, &mut texts);
+    pull_all(&mut lsp, &texts);
+    let typed = counts(&mut lsp);
+    assert_eq!(typed["engineAnalyses"], OPEN + 1, "{typed}");
+    // The server's own threads work on after the first answers: watched for a
+    // while, whatever they begin.
+    let watched = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < watched {
+        pull_all(&mut lsp, &texts);
+        let later = counts(&mut lsp);
+        assert_eq!(later["catalogsStarted"], 0, "{later}");
+        assert_eq!(later["catalogInstalled"], false, "{later}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// #2169: a configuration of a root's own that changes nothing a catalog reads
+/// has the catalogs compiled into the engine: arriving late, they run it on no
+/// open object again.
+#[test]
+fn a_roots_catalogs_that_say_nothing_new_run_the_engine_on_nothing_again() {
+    const OPEN: usize = 4;
+    let scratch = workspace("late-equal-catalogs", true);
+    let configurations = scratch.0.join(".opentide/configurations");
+    std::fs::create_dir_all(&configurations).unwrap();
+    std::fs::write(
+        configurations.join("documentation.toml"),
+        "folder_index_pages = false\n",
+    )
+    .unwrap();
+    let hold = scratch.0.with_extension("hold");
+    let _ = std::fs::remove_file(&hold);
+    let (mut lsp, mut texts) = open_rules(
+        &scratch,
+        OPEN,
+        &[("OPENTIDE_LSP_HOLD_CATALOGS", hold.as_os_str())],
     );
+    pull_all(&mut lsp, &texts);
+    std::fs::write(&hold, "").unwrap();
+    wait_for_catalog(&mut lsp);
+    // The thread ends just after it counts its catalog: pulled a while, so
+    // that the catalog is handed out.
+    for _ in 0..20 {
+        pull_all(&mut lsp, &texts);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    type_in_first(&mut lsp, &mut texts);
+    pull_all(&mut lsp, &texts);
+    let typed = counts(&mut lsp);
+    let _ = std::fs::remove_file(&hold);
+    assert_eq!(typed["engineAnalyses"], OPEN + 1, "{typed}");
+    assert_eq!(typed["catalogInstalled"], false, "{typed}");
 }
 
 /// #2169: a root's own catalogs (its teams, from `deployment.toml`) hold
@@ -5268,12 +5340,12 @@ fn a_roots_own_catalogs_arriving_late_run_the_engine_again() {
         "[[responders]]\nname = \"Équipe 😀\"\ndescription = \"Our own\"\n",
     )
     .unwrap();
-    // The bundled configuration's catalogs and the root's.
-    let (_, typed) = engine_analyses_across_late_catalogs(&scratch, OPEN, 2);
+    let (installed, typed) = engine_analyses_across_late_catalogs(&scratch, OPEN);
     assert_eq!(
-        typed, OPEN as u64,
+        installed, OPEN as u64,
         "the root's own catalogs did not reach every open rule"
     );
+    assert_eq!(typed, installed + 1, "the keystroke's rule alone");
 }
 
 /// The `esql_unavailable` diagnostics of the document, pulled now: severity

@@ -23,6 +23,7 @@ exit: 1
   "ok": false,
   "queries": [
     {
+      "exclusions": [],
       "label": null,
       "language": "yara",
       "left_out": [],
@@ -33,7 +34,8 @@ exit: 1
       "open": [],
       "platform": "bitdefender",
       "query": "rule a",
-      "reason": "opentide has no module for yara queries"
+      "reason": "opentide has no module for yara queries",
+      "sent": null
     }
   ],
   "rule": null,

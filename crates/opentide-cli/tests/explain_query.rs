@@ -296,6 +296,33 @@ fn a_rule_has_the_exclusions_of_its_tenant() {
             json!(["the exclusions of some tenants: pass --tenant"])
         )
     );
+    // Each is by its name, and the query as its author wrote it.
+    write(
+        &ws,
+        ".opentide/configurations/exclusions.toml",
+        "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"o\"\nexpires = 2999-01-01\n[[exclusions.match.sentinel]]\nfield = \"Account\"\nis = \"scanner-host\"\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n",
+    );
+    let (found, code) = document(&ws, &["--file", file, "--tenant", "lab"]);
+    assert_eq!(code, 0, "{found}");
+    let one = &found["queries"][0];
+    let entry = |name: &str, from: &str| json!({ "name": name, "from": from, "left_out": [] });
+    assert_eq!(
+        one["exclusions"],
+        json!([
+            entry("every", "rule"),
+            entry("ours", "rule"),
+            entry("scanner", "workspace")
+        ])
+    );
+    let (query, sent) = (
+        one["query"].as_str().unwrap(),
+        one["sent"].as_str().unwrap(),
+    );
+    assert!(!query.contains("-host"), "{query}");
+    assert!(sent.contains("scanner-host"), "{sent}");
+    let ran = explain(&ws, &["--file", file, "--tenant", "lab"]);
+    let line = "where, by the exclusions every, ours, scanner";
+    assert!(ran.stdout.contains(line), "{}", ran.stdout);
     // A file with an error excludes nobody knows what: nothing is explained without it.
     write(
         &ws,
@@ -304,6 +331,30 @@ fn a_rule_has_the_exclusions_of_its_tenant() {
     );
     let (document, code) = document(&ws, &["--file", file, "--tenant", "lab"]);
     assert_eq!(code, 1, "{document}");
+}
+
+/// A YARA-L rule is one text that deploy puts together: its places are in the rule
+/// without the exclusions.
+#[test]
+fn a_yaral_rule_has_its_exclusions_by_name() {
+    let (_scratch, ws) = corpus();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/google_secops/rule-google-secops-process-1.0.yaml");
+    let rule = std::fs::read_to_string(fixture).unwrap().replace(
+        "    run_frequency: LIVE\n",
+        "    run_frequency: LIVE\n    exclusions:\n      - name: lab\n        reason: r\n        owner: o\n        match: [{field: $e.principal.hostname, is: build-01}]\n",
+    );
+    write(&ws, "objects/rules/yaral.yaml", &rule);
+    let (found, code) = document(&ws, &["--file", "objects/rules/yaral.yaml"]);
+    assert_eq!(code, 0, "{found}");
+    let one = &found["queries"][0];
+    let line = "    not ($e.principal.hostname = \"build-01\" nocase)\n";
+    let sent = one["sent"].as_str().unwrap();
+    assert!(sent.contains(line), "{sent}");
+    assert_eq!(one["query"], sent.replace(line, ""));
+    assert_eq!(one["exclusions"][0]["name"], "lab");
+    let module = one["module"].to_string();
+    assert!(module.contains("exclusion::lab"), "{module}");
 }
 
 /// The options that name a query do not take the code of `opentide explain <code>`.

@@ -16,6 +16,7 @@ exit: 0
   "ok": true,
   "queries": [
     {
+      "exclusions": [],
       "label": null,
       "language": "kql",
       "left_out": [],
@@ -24,6 +25,7 @@ exit: 0
           "column": null,
           "end_column": null,
           "end_line": null,
+          "exclusion": null,
           "from": "engine",
           "line": null,
           "of": "schedule delay",
@@ -110,7 +112,8 @@ exit: 0
       "open": [],
       "platform": "sentinel",
       "query": "SecurityEvent\n| where EventID == 4688\n| take 1",
-      "reason": null
+      "reason": null,
+      "sent": null
     }
   ],
   "rule": {

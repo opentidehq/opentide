@@ -759,6 +759,7 @@ pub(crate) fn field_fault(platform: &str, condition: &Condition) -> Option<Strin
         }
         "exabeam" => ("an Exabeam", is_exabeam_field(field)),
         "google_secops" => ("a YARA-L event", is_udm_field(field)),
+        "sysdig" => ("a Falco", is_falco_field(field)),
         _ => return None,
     };
     (!name).then(|| format!("{field:?} is not {language} field"))
@@ -800,6 +801,25 @@ fn is_datadog_field(field: &str) -> bool {
                 && part
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        })
+}
+
+/// `[A-Za-z]\w*(\.\w+)+(\[[^\s"'()\[\]]+\])?`: a field, and the argument one takes.
+fn is_falco_field(field: &str) -> bool {
+    let (name, argument) = match field.split_once('[') {
+        Some((name, rest)) => (name, rest.strip_suffix(']')),
+        None => (field, Some("0")),
+    };
+    name.contains('.')
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.split('.').all(|part| {
+            !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        && argument.is_some_and(|argument| {
+            !argument.is_empty()
+                && !argument.contains(|c: char| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')' | '[' | ']')
+                })
         })
 }
 
