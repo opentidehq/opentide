@@ -57,7 +57,7 @@ opentide-spec = 7.0
 opentide-spl = 47.7
 opentide-workspace = 27.9
 opentide-yara = 4.7
-opentide-yaral = 9.5
+opentide-yaral = 17.8
 
 [budget]
 opentide-analysis = 10.3
@@ -90,4 +90,4 @@ opentide-spec = 5.7
 opentide-spl = 261.3
 opentide-workspace = 35.1
 opentide-yara = 3.6
-opentide-yaral = 5.4
+opentide-yaral = 62.4

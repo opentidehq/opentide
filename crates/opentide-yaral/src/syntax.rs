@@ -113,21 +113,26 @@ pub(crate) fn name_text(name: &SyntaxNode) -> String {
     out
 }
 
+#[verus_verify]
 impl SyntaxKind {
-    /// Whether this is a token kind: the kinds below `ERROR`.
-    #[cfg(test)]
-    pub const fn is_token(self) -> bool {
-        (self as u16) < K::ERROR as u16
-    }
-
     /// Whether this is a reserved word.
+    #[verus_spec(r => ensures r == (self.code() <= K::WINDOW_END_KW.code()))]
     pub const fn is_keyword(self) -> bool {
         (self as u16) <= K::WINDOW_END_KW as u16
     }
 
     /// Whether the lexer read this as a word: a name or a reserved word.
+    #[verus_spec(r => ensures r == (self.code() == K::IDENT.code() || self.code() <= K::WINDOW_END_KW.code()))]
     pub const fn is_word(self) -> bool {
         matches!(self, K::IDENT) || self.is_keyword()
+    }
+}
+
+impl SyntaxKind {
+    /// Whether this is a token kind: the kinds below `ERROR`.
+    #[cfg(test)]
+    pub const fn is_token(self) -> bool {
+        (self as u16) < K::ERROR as u16
     }
 
     /// The reserved word spelled `word` in any case.
