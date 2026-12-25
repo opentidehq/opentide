@@ -13,7 +13,7 @@ use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::platforms::PlatformId;
 
-use crate::exclusions::Target;
+use crate::exclusions::{Target, Written};
 use crate::json::Json;
 use crate::rule::Rule;
 
@@ -228,13 +228,26 @@ impl RuleQuery {
         tenant: &str,
         date: jiff::civil::Date,
     ) -> Result<String, Vec<crate::exclusions::Finding>> {
+        self.written_for(tenant, date).map(|written| written.query)
+    }
+
+    /// [`RuleQuery::compiled_for`], with whose each part of it is.
+    ///
+    /// # Errors
+    ///
+    /// [`RuleQuery::text_for`]'s.
+    pub fn written_for(
+        &self,
+        tenant: &str,
+        date: jiff::civil::Date,
+    ) -> Result<Written, Vec<crate::exclusions::Finding>> {
         if !self.faults.is_empty() {
             return Err(self.faults.clone());
         }
         let own =
             |platform: PlatformId| crate::exclusions::read(self.exclusions.as_ref(), platform);
         match (&self.uncompiled, self.target.as_ref()) {
-            (None, Some(target)) => crate::exclusions::compile_with(
+            (None, Some(target)) => crate::exclusions::written_with(
                 &self.text,
                 &own(target.platform())?,
                 &self.shared,
@@ -242,7 +255,7 @@ impl RuleQuery {
                 tenant,
                 date,
             ),
-            (None, None) => Ok(self.text.clone()),
+            (None, None) => Ok(Written::alone(&self.text)),
             // A query whose exclusions do not compile is not sent without an
             // entry that applies.
             (Some(why), target) => {
@@ -263,7 +276,7 @@ impl RuleQuery {
                             entry.name
                         ),
                     }]),
-                    None => Ok(self.text.clone()),
+                    None => Ok(Written::alone(&self.text)),
                 }
             }
         }

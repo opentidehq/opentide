@@ -339,8 +339,39 @@ pub fn target(rule: &crate::rule::Rule, platform: PlatformId) -> Target {
     )
 }
 
-/// [`compile_written`] of the block `rule` holds for `platform`, on the
-/// run's date ([`crate::Context::today`]).
+/// The module `lowered` of a query deploy writes, with each exclusion of `written` by
+/// its name and every place in the author's query (`specs/mir.md`, "Lowering").
+///
+/// # Errors
+///
+/// [`opentide_lower::exclusions::named`]'s: a bug, never the query's.
+pub fn named(
+    lowered: opentide_lower::session::Lowered,
+    written: &Written,
+) -> Result<opentide_lower::exclusions::Named, String> {
+    let entries: Vec<opentide_lower::exclusions::Entry> = written
+        .entries
+        .iter()
+        .map(|(home, name)| opentide_lower::exclusions::Entry {
+            name: name.clone(),
+            home: if *home == RULE_SOURCE {
+                "rule"
+            } else {
+                "workspace"
+            }
+            .to_owned(),
+        })
+        .collect();
+    opentide_lower::exclusions::named(
+        lowered,
+        &opentide_lower::exclusions::Added {
+            pieces: &written.pieces,
+            entries: &entries,
+        },
+    )
+}
+
+/// [`written_block`]'s query.
 pub(crate) fn compile_block(
     cx: &crate::Context<'_>,
     rule: &crate::rule::Rule,
@@ -348,13 +379,25 @@ pub(crate) fn compile_block(
     platform: PlatformId,
     tenant: &str,
 ) -> Result<String, Vec<Finding>> {
+    written_block(cx, rule, base, platform, tenant).map(|written| written.query)
+}
+
+/// [`written_with`] of the block `rule` holds for `platform`, on the
+/// run's date ([`crate::Context::today`]).
+pub(crate) fn written_block(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    base: &str,
+    platform: PlatformId,
+    tenant: &str,
+) -> Result<Written, Vec<Finding>> {
     let entries = read(block_written(rule, platform), platform)?;
     let shared: Vec<Exclusion> = shared(cx, rule, platform.as_str())?
         .into_iter()
         .map(|entry| entry.exclusion)
         .collect();
     let target = target(rule, platform);
-    compile_with(base, &entries, &shared, &target, tenant, cx.today)
+    written_with(base, &entries, &shared, &target, tenant, cx.today)
 }
 
 /// The compile failure of `findings` for the `platform` block, at the first
