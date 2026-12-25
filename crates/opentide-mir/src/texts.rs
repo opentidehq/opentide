@@ -341,7 +341,7 @@ pub(crate) fn first_of(s: &[char], v: &[char], from: usize) -> Option<usize> {
 verus! {
 
 /// Where a text occurs in the rest of another.
-proof fn lemma_find_rest(s: Text, v: Text, from: int, at: nat)
+pub(crate) proof fn lemma_find_rest(s: Text, v: Text, from: int, at: nat)
     requires
         0 <= from <= s.len(),
         from <= at,

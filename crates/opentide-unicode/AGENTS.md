@@ -1,7 +1,7 @@
 # opentide-unicode — agent guide
 
 Unicode's tables, which the detection MIR's proofs take as given (#5234): letters, digits, white
-space, letter case and word breaks, of version 17.0.0
+space, letter case, word breaks and categories, of version 17.0.0
 ([`specs/mir.md`](https://github.com/opentidehq/specifications/blob/main/specs/mir.md),
 "Unicode" and "What is trusted").
 

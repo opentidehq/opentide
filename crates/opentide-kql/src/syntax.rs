@@ -37,7 +37,7 @@ opentide_parse::kinds! {
         /// `==`, `!=`, `<>`, `<`, `>`, `<=`, `>=`, `=~`, `!~` and the word
         /// operators that take one value (`has`, `!contains`, `startswith_cs`).
         CMP_OP,
-        /// `in~`, `!in`, `!in~`, `has_any`, `has_all`, `has_any_ipv4`, ...: the
+        /// `in~`, `!in`, `!in~`, `has_any`, `has_all`: the
         /// operators followed by a list.
         SET_OP,
         /// `between`, `!between`.
@@ -396,10 +396,9 @@ pub(crate) const OPERATOR_WORDS: &[(&str, SyntaxKind)] = &[
     ("!endswith", K::CMP_OP), ("endswith_cs", K::CMP_OP), ("!endswith_cs", K::CMP_OP),
     ("hasprefix", K::CMP_OP), ("!hasprefix", K::CMP_OP), ("hasprefix_cs", K::CMP_OP),
     ("!hasprefix_cs", K::CMP_OP), ("hassuffix", K::CMP_OP), ("!hassuffix", K::CMP_OP),
-    ("hassuffix_cs", K::CMP_OP), ("!hassuffix_cs", K::CMP_OP), ("has_ipv4", K::CMP_OP),
-    ("has_ipv4_prefix", K::CMP_OP), ("!in", K::SET_OP), ("in~", K::SET_OP), ("!in~", K::SET_OP),
-    ("has_any", K::SET_OP), ("has_all", K::SET_OP), ("has_any_ipv4", K::SET_OP),
-    ("has_any_ipv4_prefix", K::SET_OP), ("between", K::BETWEEN_OP), ("!between", K::BETWEEN_OP),
+    ("hassuffix_cs", K::CMP_OP), ("!hassuffix_cs", K::CMP_OP), ("like", K::CMP_OP),
+    ("notlike", K::CMP_OP), ("likecs", K::CMP_OP), ("notlikecs", K::CMP_OP), ("!in", K::SET_OP), ("in~", K::SET_OP), ("!in~", K::SET_OP),
+    ("has_any", K::SET_OP), ("has_all", K::SET_OP), ("between", K::BETWEEN_OP), ("!between", K::BETWEEN_OP),
 ];
 
 /// The kind of a word (or of a `!word`): its keyword or operator kind, else

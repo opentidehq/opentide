@@ -41,6 +41,8 @@ macro_rules! letters {
 
 mod dressed;
 #[cfg(verus_keep_ghost)]
+pub mod nodes;
+#[cfg(verus_keep_ghost)]
 pub use dressed::{
     dressed, lemma_dress, lemma_dressed, lemma_dressed_plainly, lemma_dressed_plan,
     lemma_dressed_term,
@@ -1137,11 +1139,27 @@ pub proof fn lemma_boxed(of: Boxed, x: means::Term)
         x matches means::Term::Opaque(call) && box_says(of, call),
 {
     letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
-        "box" "args" "why" "reads" "same_answer" "on_failure" "holds"
-        "args" "group" "table" "outside" "always" "never" "missing" "drop" "fail"];
+        "box" "args" "why" "reads" "same_answer" "on_failure" "holds"];
     let all = of.says();
     let j = formal::Json::Object(all);
     let deep = lemma_read_term(j, x);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    reveal(form::term_form);
+    lemma_called(of, readers(deep), form::opaque(readers(deep), j)->0);
+}
+
+/// So is the call by itself, of a term and of a plan.
+pub proof fn lemma_called(of: Boxed, r: form::Readers, call: means::Opaque)
+    requires
+        form::opaque(r, formal::Json::Object(of.says())) == Some(call),
+        exists|deep: nat| r == readers(deep),
+    ensures
+        box_says(of, call),
+{
+    letters!["box" "args" "why" "reads" "same_answer" "on_failure" "holds"
+        "args" "group" "table" "outside" "always" "never" "missing" "drop" "fail"];
+    let all = of.says();
     lemma_absent(all);
     lemma_there(all, 0);
     lemma_there(all, 1);
@@ -1155,12 +1173,7 @@ pub proof fn lemma_boxed(of: Boxed, x: means::Term)
     if all.len() > 5 {
         lemma_there(all, 5);
     }
-    reveal(form::term_form);
     reveal(form::opaque);
-    reveal(says_term);
-    let r = readers(deep);
-    let call = form::opaque(r, j)->0;
-    assert(x == means::Term::Opaque(call));
     let args = each_argument(of.args@);
     assert(form::arguments(r, args) == Some(call.args));
     assert forall|i: int| 0 <= i < of.args@.len() implies argument_says(

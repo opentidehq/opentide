@@ -1,0 +1,33 @@
+{
+  "about": "a tokenizer's empty matches are no words",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "tokenizers": {"t": "[a-z]*"},
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "f"},
+          "op": "word",
+          "values": [{"const": "b c"}],
+          "part": "phrase",
+          "tokenizer": "t",
+          "case": "exact",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "a b, c"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "a b x c"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

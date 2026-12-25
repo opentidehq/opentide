@@ -37,6 +37,7 @@ macro_rules! snapshots {
 }
 
 snapshots! {
+    comparison_levels: "T | where a has b < c == d =~ e and * == a >= b + c has -d * e";
     let_scalar: "let x = 1;\nlet y = a + 1;\nT";
     let_table_and_call: "let x = T;\nlet y = f(1);\nlet z = (T | take 1);\nT";
     let_function: "let f = (a: int, t: (*), u: (c: string, d: dynamic) = 1) { let y = 2; T | take 5 };\nf(1, 2)";
@@ -1715,6 +1716,69 @@ fn a_function_takes_a_piped_table_in_parentheses() {
             tree.descendants().any(|n| n.kind() == K::PAREN_TABULAR),
             table,
             "{query}"
+        );
+    }
+}
+
+/// Kusto's three levels of comparisons, each used once, and the `*` of each
+/// (#5346). Verdicts are Microsoft's own parser's.
+#[test]
+fn comparisons_have_three_levels() {
+    for good in [
+        "s has 'x' == true",
+        "s contains 'x' == false",
+        "a > 4 == false",
+        "a == b < c",
+        "a < b != c",
+        "a < b has c",
+        "a has b < c",
+        "a =~ b in (true)",
+        "a < b between (1 .. 2)",
+        "s matches regex 'x' != true",
+        "a : b < c == d : e",
+        "a has b < c =~ d == e has f < g : h",
+        "* has 'x' == true",
+        "* == 1 < 2",
+        "a == * has 'x'",
+        "1 + * has 'x'",
+        "2 * * matches regex 'x'",
+        "a in (* == 2)",
+        "a has b + c has d",
+        "a has b * c : d",
+        "a has -b * c matches regex 'x'",
+    ] {
+        let source = format!("T | where {good}");
+        assert_eq!(errors(&source), Vec::<String>::new(), "{good}");
+    }
+    for bad in [
+        "a == b == c",
+        "a < b < c",
+        "a <> b == c",
+        "a has b has c",
+        "a has b =~ c",
+        "a has b : c",
+        "a has -b has c",
+        "a has b.c has d",
+        "a < b + c < d",
+        "a : b : c",
+        "a == b in (1)",
+        "a in (1) == true",
+        "a in (1) has b",
+        "a between (1 .. 2) == true",
+        "* == 'x' == true",
+        "* < 2",
+        "* in ('x')",
+        "a == * == 2",
+        "a : * == 2",
+        "1 + * == 2",
+        "2 * * == 2",
+        "- * has 'x'",
+        "- * == 'x'",
+    ] {
+        assert_ne!(
+            errors(&format!("T | where {bad}")),
+            Vec::<String>::new(),
+            "{bad}"
         );
     }
 }
