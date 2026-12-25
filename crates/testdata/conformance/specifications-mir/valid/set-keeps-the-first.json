@@ -1,0 +1,34 @@
+{
+  "about": "in a set, the first of equal values stands for them, where it stands",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "on_empty": "row",
+        "aggs": [
+          {"name": "set", "agg": "set", "of": {"field": "u"}, "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "last"}]},
+          {"name": "two", "agg": "set", "of": {"field": "u"}, "max": 2, "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "last"}]}
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:50:00Z", "fields": {"u": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:51:00Z", "fields": {"u": "y"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:52:00Z", "fields": {"u": "x"}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:53:00Z", "fields": {"u": "z"}}
+    ]
+  },
+  "environment": {},
+  "expect": [
+    {"rows": [{"events": ["a", "b", "c", "d"], "columns": {"set": ["x", "y", "z"], "two": ["x", "y"]}}]}
+  ]
+}

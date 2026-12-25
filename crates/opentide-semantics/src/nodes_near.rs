@@ -128,7 +128,7 @@ pub proof fn each_row_near(
 }
 
 /// A predicate passes rows there are.
-proof fn passing_below(says: Says, table: Table, rows: Seq<int>, at: Scope)
+pub(crate) proof fn passing_below(says: Says, table: Table, rows: Seq<int>, at: Scope)
     requires
         all(rows, below(table.len())),
     ensures

@@ -409,6 +409,7 @@ proof fn consumed_too(
                 r[i].rows,
             ) == alert_key(found_in(v, q[i]), per, q[i].rows),
         x.time == y.time,
+        x.source == y.source,
         event_key(w, per, x) == event_key(v, per, y),
         consumed(w, per, r, x),
     ensures
@@ -798,6 +799,48 @@ proof fn after_near(
     broken_near(w, v, rule, History { off: false, ..a }, History { off: false, ..b }, columns);
 }
 
+/// What two runs outside the rule's hours leave.
+proof fn idle_near(
+    m: Module,
+    w: World,
+    v: World,
+    rule: Rule,
+    h: History,
+    g: History,
+    shown: Columns,
+    paid: bool,
+)
+    requires
+        m.alert == Some(rule),
+        worlds_alike(m, w, v, module_asks(m, shown, paid)),
+        histories_near(m, h, g, of_main(m, shown, paid), module_asks(m, shown, paid)),
+    ensures
+        histories_near(
+            m,
+            idle(w, rule, h),
+            idle(v, rule, g),
+            of_main(m, shown, paid),
+            module_asks(m, shown, paid),
+        ),
+{
+    hide(tables_near);
+    hide(events_alike);
+    hide(broken);
+    hide(guarded);
+    hide(module_asks);
+    hide(of_main);
+    guarded_near(m, w, v, rule, shown, paid);
+    let (a, b) = (idle(w, rule, h), idle(v, rule, g));
+    broken_near(
+        w,
+        v,
+        rule,
+        History { off: false, ..a },
+        History { off: false, ..b },
+        of_main(m, shown, paid),
+    );
+}
+
 /// The terms of the alert's keys were settled when two histories were made.
 proof fn keys_were(
     m: Module,
@@ -900,8 +943,7 @@ proof fn raising_near(
     let (most, columns) = (module_asks(m, shown, paid), of_main(m, shown, paid));
     decided(m, w, v, rule, shown, paid);
     keys_were(m, w, v, rule, h, g, shown, paid);
-    let rows = |r: Raised| r.rows;
-    let (s, t) = (h.waiting.map_values(rows), g.waiting.map_values(rows));
+    let (s, t) = (waiting(h), waiting(g));
     assert forall|i: int| 0 <= i < s.len() implies tables_near(#[trigger] s[i], t[i], columns) by {
         assert(h.waiting[i].at == g.waiting[i].at);
     }
@@ -985,6 +1027,8 @@ proof fn ran_near(
     hide(is_active);
     hide(found);
     hide(raising);
+    hide(in_turn);
+    hide(idle);
     let (most, columns) = (module_asks(m, shown, paid), of_main(m, shown, paid));
     keys_were(m, w, v, rule, h, g, shown, paid);
     if let Some(per) = rule.consumes {
@@ -997,16 +1041,25 @@ proof fn ran_near(
     plans_agree(m, w, v, shown, paid);
     rows_near(m, entry(), w.env, w.run, v.run, columns);
     if let (Ok(a), Ok(b)) = (rows_of(m, entry(), w.env, w.run), rows_of(m, entry(), v.env, v.run)) {
-        let of = |w: World, rows: Table|
-            if is_active(rule, w.run.now) {
-                found(w, rule, rows)
-            } else {
-                Ok(Seq::empty())
-            };
-        found_near(w, v, rule, a, b, columns);
-        assert(founds_near(of(w, a), of(v, b), columns));
-        if let (Ok(a), Ok(b)) = (of(w, a), of(v, b)) {
-            raising_near(m, w, v, rule, h, g, a, b, shown, paid);
+        if is_active(rule, w.run.now) {
+            found_near(w, v, rule, a, b, columns);
+            if let (Ok(a), Ok(b)) = (found(w, rule, a), found(v, rule, b)) {
+                in_turn_near(w, v, rule, a, b, columns);
+                raising_near(
+                    m,
+                    w,
+                    v,
+                    rule,
+                    h,
+                    g,
+                    in_turn(w, rule, a),
+                    in_turn(v, rule, b),
+                    shown,
+                    paid,
+                );
+            }
+        } else {
+            idle_near(m, w, v, rule, h, g, shown, paid);
         }
     }
 }
