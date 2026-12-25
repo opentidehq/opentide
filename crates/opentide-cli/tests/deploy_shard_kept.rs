@@ -1930,14 +1930,22 @@ fn a_dry_run_keeps_a_delete_that_only_the_marker_would_find() {
 /// `OPENTIDE_PERSIST_STATE_EXTERNALLY` says the run commits its state when it
 /// holds a value: an empty one, as a CI template leaves it unset, does not.
 #[test]
-fn an_empty_persist_variable_keeps_the_binding() {
-    let place = |value| {
+fn an_empty_persist_variable_keeps_the_delete_in_a_dry_run() {
+    let args = [
+        "--strategy",
+        "RELEASE",
+        "--all",
+        "--keep-deprecated",
+        "--dry-run",
+    ];
+    for (value, kept) in [("", true), ("1", false)] {
+        let ws = workspace(BOTH, &removed());
         let mut place = PULL_REQUEST.to_vec();
         place.push(("OPENTIDE_PERSIST_STATE_EXTERNALLY", value));
-        place
-    };
-    deploy(workspace(BOTH, &removed()), &place(""), &all("RELEASE")).assert_kept();
-    deploy(workspace(BOTH, &removed()), &place("1"), &all("RELEASE")).assert_deleted();
+        let (exit, document, stdout) = dry_run(ws.path(), &args, &place);
+        assert_eq!(exit, 0, "{stdout}");
+        assert_eq!(planned(&document).get("kept").is_some(), kept, "{stdout}");
+    }
 }
 
 /// A pull request run says its change is unnamed only when it is: an event

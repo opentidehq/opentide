@@ -3288,6 +3288,8 @@ fn sysdig_recreate_run(uri: &str, token: &str, json: bool) -> (i32, String, Stri
     ];
     if json {
         argv.insert(0, "--json");
+        // The information-level log lines too.
+        argv.push("--debug");
     }
     let (code, out, err) = cli(
         ws.path(),
@@ -3376,6 +3378,8 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
     );
     assert_eq!(field("external_id"), Some("43"), "{out}");
     assert_eq!(field("tenant"), Some("eu3-production"), "{out}");
+    // The log names what the deploy did to the rule.
+    assert!(err.contains("sysdig_rule_created"), "{err}");
     assert!(!out.contains(&token), "{out}");
     let summary = document.get("summary").unwrap();
     assert_eq!(
@@ -17993,9 +17997,29 @@ fn harfanglab_verified_delete(
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
     rt.block_on(async {
-        harfanglab_yara(&server, files, "made").await;
+        // A deleted file leaves the listing too.
+        let deleted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (listed, gone) = (files.to_vec(), Arc::clone(&deleted));
+        wiremock::Mock::given(method("GET"))
+            .and(wiremock::matchers::path(YARA_FILES))
+            .respond_with(move |_: &wiremock::Request| {
+                let files = if gone.load(std::sync::atomic::Ordering::SeqCst) {
+                    &[][..]
+                } else {
+                    &listed[..]
+                };
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "count": files.len(), "next": null, "results": files,
+                }))
+            })
+            .with_priority(1)
+            .mount(&server)
+            .await;
         wiremock::Mock::given(method("DELETE"))
-            .respond_with(wiremock::ResponseTemplate::new(204))
+            .respond_with(move |_: &wiremock::Request| {
+                deleted.store(true, std::sync::atomic::Ordering::SeqCst);
+                wiremock::ResponseTemplate::new(204)
+            })
             .mount(&server)
             .await;
         wiremock::Mock::given(method("GET"))
