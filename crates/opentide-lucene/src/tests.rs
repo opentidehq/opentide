@@ -299,7 +299,8 @@ fn carbon_black_dialect() {
             .any(|(c, s)| c == codes::LUCENE_REGEXP && *s == Severity::Hint)
     };
     assert!(hinted("process_cmdline:/.*CMD.*/"));
-    assert!(!hinted("process_name:/CMD.*/"), "an untokenized field");
+    assert!(hinted("process_name:/CMD.*/"));
+    assert!(!hinted("process_guid:/CMD.*/"), "an untokenized field");
     assert!(!hinted("not_a_catalog_field:/CMD.*/"), "an unknown field");
     assert!(!hinted("/CMD.*/"), "no field");
     // Diagnostics stay on the source line they belong to.

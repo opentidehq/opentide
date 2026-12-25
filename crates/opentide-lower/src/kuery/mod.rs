@@ -483,6 +483,10 @@ pub(crate) fn mapped(name: &str, ecs: bool) -> Mapped {
     if !ecs {
         return Mapped::Unknown;
     }
+    if name == "event.original" || name.ends_with("x509.public_key_exponent") {
+        // ECS has the index keep it and not look into it, so nothing finds it.
+        return Mapped::Other;
+    }
     let Some(field) = opentide_ecs::field(name) else {
         return if opentide_ecs::with_prefix(&format!("{name}.")).is_empty() {
             Mapped::Unknown
@@ -550,6 +554,14 @@ fn never(text: &str, ty: Ty) -> bool {
 pub(crate) fn beyond(text: &str) -> bool {
     const PAST: f64 = 9_223_372_036_854_775_808.0;
     let digits = text.ends_with(|c: char| c.is_ascii_digit() || c == '.');
+    // As a real, the last of them is one past them.
+    if text
+        .split('.')
+        .next()
+        .is_some_and(|whole| whole.parse::<i64>().is_ok())
+    {
+        return false;
+    }
     let of = text.parse::<f64>().ok().filter(|_| digits);
     of.is_some_and(|of| !(-PAST..PAST).contains(&of))
         || text.parse::<i64>().is_err() && of == Some(-PAST)

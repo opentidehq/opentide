@@ -475,11 +475,11 @@ NOT (NOT s:one)
 
 ## a:[* TO *]
 a:[* TO *]
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"present":{"field":"a"}}}},"profile":"lucene/1"}
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"lucene:mapping:a","open":[{"present":{"field":"a"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"a"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
 
 ## s:[* TO *]
 s:[* TO *]
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"present":{"field":"s"}}}},"profile":"lucene/1"}
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"lucene:mapping:s","open":[{"present":{"field":"s"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
 
 ## s:[a TO "foo bar"]
 s:[a TO "foo bar"]
@@ -755,11 +755,11 @@ t:*
 
 ## t:**
 t:**
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"lucene:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"**"}],"wildcards":"*?"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"[^\\W_]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"lucene:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"**"}],"wildcards":"*?"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
 
 ## s:**
 s:**
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"lucene:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"**"}],"wildcards":"*?"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"[^\\W_]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"lucene:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"**"}],"wildcards":"*?"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
 
 ## s:?
 s:?
@@ -839,7 +839,7 @@ s:[a TO *]
 
 ## s:{* TO *}
 s:{* TO *}
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"present":{"field":"s"}}}},"profile":"lucene/1"}
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"lucene:mapping:s","open":[{"present":{"field":"s"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
 
 ## s:<=foo\ bar
 s:<=foo\ bar
@@ -1021,6 +1021,10 @@ n:\>5
 n:">5"
 {"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"lucene:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":">5"}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"5"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
 
+## n:>5\ 
+n:>5\ 
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"lucene:mapping:n","open":[{"missing":false,"op":"gt","test":{"field":"n"},"values":[{"const":"5 "}]},{"settle":{"truth":{"args":[{"field":"n"},{"const":"5 "},{"const":"*"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
 ## n:>=7.5
 n:>=7.5
 {"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"lucene:mapping:n","open":[{"id":"lucene:version:n","open":[{"any":[{"missing":false,"op":"ge","test":{"field":"n"},"values":[{"const":"7.5"}]},{"missing":false,"op":"ge","test":{"field":"n"},"values":[{"const":7.5,"type":"real"}]}]},{"settle":{"truth":{"args":[{"field":"n"},{"const":"7.5"}],"box":">=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field is a version, whose parts are compared as numbers, and nobody gave its mapping."},{"settle":{"truth":{"args":[{"field":"n"},{"const":"7.5"},{"const":"*"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
@@ -1043,7 +1047,7 @@ n:=7
 
 ## n:>=
 n:>=
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"lit":false}}},"profile":"lucene/1"}
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"lucene:mapping:n","open":[{"missing":false,"op":"gt","test":{"field":"n"},"values":[{"const":"="}]},{"settle":{"truth":{"args":[{"field":"n"},{"const":"="},{"const":"*"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
 
 ## n:=>7
 n:=>7
@@ -1528,6 +1532,54 @@ o:/.*/
 ## @timestamp:*
 @timestamp:*
 {"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"present":{"field":"$time"}}}},"profile":"lucene/1"}
+
+## s:/foo\(?/
+s:/foo\(?/
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"lucene:mapping:s","open":[{"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"s"},"values":[{"const":"foo\\(?"}]},{"settle":{"truth":{"args":[{"field":"s"},{"const":"foo\\(?"}],"box":"regexp","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## n:1 AND x:"-" OR n:7
+n:1 AND x:"-" OR n:7
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,3],"id":"lucene:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":"1"},{"const":1}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"1"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[8,13],"id":"lucene:mapping:x","open":[{"at":[8,13],"missing":false,"op":"eq","test":{"field":"x"},"values":[{"const":"-"}]},{"at":[8,13],"lit":true}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[0,20]}}},"profile":"lucene/1"}
+
+## x:[* TO *]
+x:[* TO *]
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"lucene:mapping:x","open":[{"present":{"field":"x"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"x"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## NOT x:[* TO *]
+NOT x:[* TO *]
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,14],"not":{"settle":{"at":[4,14],"id":"lucene:mapping:x","open":[{"present":{"field":"x"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"x"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}}}},"profile":"lucene/1"}
+
+## n:<9223372036854775807
+n:<9223372036854775807
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,22],"id":"lucene:mapping:n","open":[{"any":[{"missing":false,"op":"lt","test":{"field":"n"},"values":[{"const":"9223372036854775807"}]},{"missing":false,"op":"lt","test":{"field":"n"},"values":[{"const":9223372036854775807}]}]},{"settle":{"truth":{"args":[{"field":"n"},{"const":"*"},{"const":"9223372036854775807"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## s:foo\ 
+s:foo\ 
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"lucene:mapping:s","open":[{"missing":false,"op":"eq","test":{"field":"s"},"values":[{"const":"foo "}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"s"},"tokenizer":"uax29","values":[{"const":"foo"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## n:>\*
+n:>\*
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"lucene:mapping:n","open":[{"present":{"field":"n"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"n"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## s:>\*
+s:>\*
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"lucene:mapping:s","open":[{"present":{"field":"s"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## s:>=
+s:>=
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"lucene:mapping:s","open":[{"missing":false,"op":"gt","test":{"field":"s"},"values":[{"const":"="}]},{"settle":{"truth":{"args":[{"field":"s"},{"const":"="},{"const":"*"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## s:<=
+s:<=
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"lucene:mapping:s","open":[{"missing":false,"op":"lt","test":{"field":"s"},"values":[{"const":"="}]},{"settle":{"truth":{"args":[{"field":"s"},{"const":"*"},{"const":"="}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## s:>foo~0
+s:>foo~0
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"id":"lucene:mapping:s","open":[{"missing":false,"op":"eq","test":{"field":"s"},"values":[{"const":">foo"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"s"},"tokenizer":"uax29","values":[{"const":"foo"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## n:>=9223372036854775808
+n:>=9223372036854775808
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,23],"id":"lucene:mapping:n","open":[{"any":[{"missing":false,"op":"ge","test":{"field":"n"},"values":[{"const":"9223372036854775808"}]},{"missing":false,"op":"ge","test":{"field":"n"},"values":[{"const":9.223372036854776e+18,"type":"real"}]}]},{"settle":{"truth":{"args":[{"field":"n"},{"const":"9223372036854775808"},{"const":"*"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
 
 ## s:one in Graylog
 s:one
@@ -2047,7 +2099,7 @@ message:*
 
 ## message:** in Graylog
 message:**
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_]"}]}}},"profile":"lucene_graylog/1"}
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}}},"profile":"lucene_graylog/1"}
 
 ## message:the in Graylog
 message:the
@@ -2453,6 +2505,158 @@ n:""
 full_message:"full two"
 {"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,23],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"full_message"},"tokenizer":"uax29","values":[{"const":"full two"}]}}},"profile":"lucene_graylog/1"}
 
+## s:/foo\(?/ in Graylog
+s:/foo\(?/
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"s"},"values":[{"const":"foo\\(?"}]}}},"profile":"lucene_graylog/1"}
+
+## message:[* TO *] in Graylog
+message:[* TO *]
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}}},"profile":"lucene_graylog/1"}
+
+## NOT message:[* TO *] in Graylog
+NOT message:[* TO *]
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"not":{"settle":{"at":[4,20],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}}}}},"profile":"lucene_graylog/1"}
+
+## n:1 AND message:"-" OR n:7 in Graylog
+n:1 AND message:"-" OR n:7
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,3],"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":"1"},{"const":1}]},{"at":[8,19],"lit":true}],"at":[0,26]}}},"profile":"lucene_graylog/1"}
+
+## s:>\* in Graylog
+s:>\*
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"present":{"field":"s"}}}},"profile":"lucene_graylog/1"}
+
+## s:>= in Graylog
+s:>=
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"missing":false,"op":"gt","test":{"field":"s"},"values":[{"const":"="}]}}},"profile":"lucene_graylog/1"}
+
+## s:/one|two/ in Graylog
+s:/one|two/
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"s"},"values":[{"const":"one|two"}]}}},"profile":"lucene_graylog/1"}
+
+## source:web~0 in Graylog
+source:web~0
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"case":"simple","missing":false,"op":"eq","test":{"field":"source"},"values":[{"const":"web"}]}}},"profile":"lucene_graylog/1"}
+
+## process.pid:9223372036854775807 of ECS 
+process.pid:9223372036854775807
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,31],"missing":false,"op":"eq","test":{"field":"process.pid"},"values":[{"const":9223372036854775807}]}}},"profile":"lucene/1"}
+
+## process.pid:<9223372036854775807 of ECS 
+process.pid:<9223372036854775807
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,32],"missing":false,"op":"lt","test":{"field":"process.pid"},"values":[{"const":9223372036854775807}]}}},"profile":"lucene/1"}
+
+## process.pid:[0 TO 9223372036854775807] of ECS 
+process.pid:[0 TO 9223372036854775807]
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,38],"settle":{"as":"v","some":{"field":"process.pid"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"v"},"values":[{"const":0}]},{"missing":false,"op":"le","test":{"element":"v"},"values":[{"const":9223372036854775807}]}]}}}}},"profile":"lucene/1"}
+
+## process.pid:>9223372036854775807 of ECS 
+process.pid:>9223372036854775807
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,32],"missing":false,"op":"gt","test":{"field":"process.pid"},"values":[{"const":9223372036854775807}]}}},"profile":"lucene/1"}
+
+## process.pid:<9223372036854775808 of ECS 
+process.pid:<9223372036854775808
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,32],"lit":false}}},"profile":"lucene/1"}
+
+## process.pid:>\* of ECS 
+process.pid:>\*
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,15],"present":{"field":"process.pid"}}}},"profile":"lucene/1"}
+
+## process.name:foo\  of ECS 
+process.name:foo\ 
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,18],"missing":false,"op":"eq","test":{"field":"process.name"},"values":[{"const":"foo "}]}}},"profile":"lucene/1"}
+
+## process.name:/foo\(?/ of ECS 
+process.name:/foo\(?/
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,21],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"process.name"},"values":[{"const":"foo\\(?"}]}}},"profile":"lucene/1"}
+
+## process.name:>= of ECS 
+process.name:>=
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,15],"missing":false,"op":"gt","test":{"field":"process.name"},"values":[{"const":"="}]}}},"profile":"lucene/1"}
+
+## process.name:<= of ECS 
+process.name:<=
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,15],"missing":false,"op":"lt","test":{"field":"process.name"},"values":[{"const":"="}]}}},"profile":"lucene/1"}
+
+## process.name:>foo~0 of ECS 
+process.name:>foo~0
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,19],"missing":false,"op":"eq","test":{"field":"process.name"},"values":[{"const":">foo"}]}}},"profile":"lucene/1"}
+
+## process.name:>\* of ECS 
+process.name:>\*
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,16],"present":{"field":"process.name"}}}},"profile":"lucene/1"}
+
+## process.name:(foo\  OR z) of ECS 
+process.name:(foo\  OR z)
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"at":[14,19],"missing":false,"op":"eq","test":{"field":"process.name"},"values":[{"const":"foo "}]},{"at":[23,24],"missing":false,"op":"eq","test":{"field":"process.name"},"values":[{"const":"z"}]}],"at":[14,24]}}},"profile":"lucene/1"}
+
+## process.command_line:a of ECS 
+process.command_line:a
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,22],"missing":false,"op":"eq","test":{"field":"process.command_line"},"values":[{"const":"a"}]}}},"profile":"lucene/1"}
+
+## process.command_line:cmd* of ECS 
+process.command_line:cmd*
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,25],"case":"exact","missing":false,"op":"glob","test":{"field":"process.command_line"},"values":[{"const":"cmd*"}],"wildcards":"*?"}}},"profile":"lucene/1"}
+
+## process.command_line:/c.*/ of ECS 
+process.command_line:/c.*/
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,26],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"process.command_line"},"values":[{"const":"c.*"}]}}},"profile":"lucene/1"}
+
+## process.command_line:<b of ECS 
+process.command_line:<b
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,23],"missing":false,"op":"lt","test":{"field":"process.command_line"},"values":[{"const":"b"}]}}},"profile":"lucene/1"}
+
+## process.command_line:[a TO c] of ECS 
+process.command_line:[a TO c]
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,29],"settle":{"as":"v","some":{"field":"process.command_line"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"v"},"values":[{"const":"a"}]},{"missing":false,"op":"le","test":{"element":"v"},"values":[{"const":"c"}]}]}}}}},"profile":"lucene/1"}
+
+## process.command_line:*exe* of ECS 
+process.command_line:*exe*
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,26],"case":"exact","missing":false,"op":"glob","test":{"field":"process.command_line"},"values":[{"const":"*exe*"}],"wildcards":"*?"}}},"profile":"lucene/1"}
+
+## event.start:>\* of ECS 
+event.start:>\*
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,15],"present":{"field":"event.start"}}}},"profile":"lucene/1"}
+
+## event.start:2024 of ECS 
+event.start:2024
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,16],"settle":{"as":"t","some":{"field":"event.start"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"t"},"values":[{"const":"2024-01-01T00:00:00Z","type":"time"}]},{"missing":false,"op":"lt","test":{"element":"t"},"values":[{"const":"2024-01-02T00:00:00Z","type":"time"}]}]}}}}},"profile":"lucene/1"}
+
+## event.risk_score:7 of ECS 
+event.risk_score:7
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,18],"missing":false,"op":"eq","test":{"field":"event.risk_score"},"values":[{"const":7}]}}},"profile":"lucene/1"}
+
+## event.risk_score:"7 " of ECS 
+event.risk_score:"7 "
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,21],"missing":false,"op":"eq","test":{"field":"event.risk_score"},"values":[{"const":7}]}}},"profile":"lucene/1"}
+
+## event.risk_score:>7 of ECS 
+event.risk_score:>7
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,19],"missing":false,"op":"gt","test":{"field":"event.risk_score"},"values":[{"const":7}]}}},"profile":"lucene/1"}
+
+## event.risk_score:[7 TO 7.5} of ECS 
+event.risk_score:[7 TO 7.5}
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,27],"settle":{"as":"v","some":{"field":"event.risk_score"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"v"},"values":[{"const":7}]},{"missing":false,"op":"lt","test":{"element":"v"},"values":[{"const":7.5,"type":"real"}]}]}}}}},"profile":"lucene/1"}
+
+## message:[* TO *] of ECS 
+message:[* TO *]
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,16],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}}},"profile":"lucene/1"}
+
+## message:{* TO *} of ECS 
+message:{* TO *}
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,16],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}}},"profile":"lucene/1"}
+
+## message:* of ECS 
+message:*
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,9],"present":{"field":"message"}}}},"profile":"lucene/1"}
+
+## message:"-" of ECS 
+message:"-"
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,11],"lit":false}}},"profile":"lucene/1"}
+
+## message:>\* of ECS 
+message:>\*
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,11],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}}},"profile":"lucene/1"}
+
 ## process_pid:7 in Carbon Black
 process_pid:7
 {"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"missing":false,"op":"eq","test":{"field":"process_pid"},"values":[{"const":7}]}}},"profile":"lucene_carbon_black/1"}
@@ -2493,21 +2697,25 @@ netconn_count:[* TO 12]
 netconn_count:{3 TO *]
 {"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,22],"settle":{"as":"v","some":{"field":"netconn_count"},"where":{"missing":false,"op":"gt","test":{"element":"v"},"values":[{"const":3}]}}}}},"profile":"lucene_carbon_black/1"}
 
-## process_name:c\:\\windows\\system32\\CMD.exe in Carbon Black
-process_name:c\:\\windows\\system32\\CMD.exe
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,44],"id":"lucene:words:process_name","open":[{"case":"simple","missing":false,"op":"eq","test":{"field":"process_name"},"values":[{"const":"c:\\windows\\system32\\CMD.exe"},{"const":"c:/windows/system32/CMD.exe"}]},{"settle":{"truth":{"args":[{"field":"process_name"},{"const":"c:\\windows\\system32\\CMD.exe"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"No page says whether the field keeps its values whole or cuts them into words."}}},"profile":"lucene_carbon_black/1"}
+## netconn_ipv4:"10.0.0.0/8" in Carbon Black
+netconn_ipv4:"10.0.0.0/8"
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"cidr","test":{"field":"netconn_ipv4"},"values":[{"const":"10.0.0.0/8"}]}}},"profile":"lucene_carbon_black/1"}
 
-## process_name:"C:/Windows/System32/cmd.exe" in Carbon Black
-process_name:"C:/Windows/System32/cmd.exe"
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,42],"id":"lucene:words:process_name","open":[{"case":"simple","missing":false,"op":"eq","test":{"field":"process_name"},"values":[{"const":"C:\\Windows\\System32\\cmd.exe"},{"const":"C:/Windows/System32/cmd.exe"}]},{"settle":{"truth":{"args":[{"field":"process_name"},{"const":"C:/Windows/System32/cmd.exe"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"No page says whether the field keeps its values whole or cuts them into words."}}},"profile":"lucene_carbon_black/1"}
+## netconn_ipv4:"192.168.0.0/16" in Carbon Black
+netconn_ipv4:"192.168.0.0/16"
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"cidr","test":{"field":"netconn_ipv4"},"values":[{"const":"192.168.0.0/16"}]}}},"profile":"lucene_carbon_black/1"}
 
-## process_name:*\/cmd.exe in Carbon Black
-process_name:*\/cmd.exe
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,23],"id":"lucene:words:process_name","open":[{"case":"simple","missing":false,"op":"glob","test":{"field":"process_name"},"values":[{"const":"*\\\\cmd.exe"},{"const":"*/cmd.exe"}],"wildcards":"*?"},{"settle":{"truth":{"args":[{"field":"process_name"},{"const":"*/cmd.exe"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"No page says whether the field keeps its values whole or cuts them into words."}}},"profile":"lucene_carbon_black/1"}
+## process_guid:abcd1234\-0001 in Carbon Black
+process_guid:abcd1234\-0001
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"id":"lucene:words:process_guid","open":[{"case":"simple","missing":false,"op":"eq","test":{"field":"process_guid"},"values":[{"const":"abcd1234-0001"}]},{"settle":{"truth":{"args":[{"field":"process_guid"},{"const":"abcd1234-0001"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The vendor does not mark the field as cut into parts, and does not say that it is compared whole."}}},"profile":"lucene_carbon_black/1"}
 
-## process_name:\/usr\/bin\/* in Carbon Black
-process_name:\/usr\/bin\/*
-{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,26],"id":"lucene:words:process_name","open":[{"case":"simple","missing":false,"op":"glob","test":{"field":"process_name"},"values":[{"const":"\\\\usr\\\\bin\\\\*"},{"const":"/usr/bin/*"}],"wildcards":"*?"},{"settle":{"truth":{"args":[{"field":"process_name"},{"const":"/usr/bin/*"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"No page says whether the field keeps its values whole or cuts them into words."}}},"profile":"lucene_carbon_black/1"}
+## process_guid:ABCD1234* in Carbon Black
+process_guid:ABCD1234*
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,22],"id":"lucene:words:process_guid","open":[{"case":"simple","missing":false,"op":"glob","test":{"field":"process_guid"},"values":[{"const":"ABCD1234*"}],"wildcards":"*?"},{"settle":{"truth":{"args":[{"field":"process_guid"},{"const":"ABCD1234*"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The vendor does not mark the field as cut into parts, and does not say that it is compared whole."}}},"profile":"lucene_carbon_black/1"}
+
+## process_guid:*\-0002 process_pid:8 in Carbon Black
+process_guid:*\-0002 process_pid:8
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,20],"id":"lucene:words:process_guid","open":[{"case":"simple","missing":false,"op":"glob","test":{"field":"process_guid"},"values":[{"const":"*-0002"}],"wildcards":"*?"},{"settle":{"truth":{"args":[{"field":"process_guid"},{"const":"*-0002"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The vendor does not mark the field as cut into parts, and does not say that it is compared whole."},{"at":[21,34],"missing":false,"op":"eq","test":{"field":"process_pid"},"values":[{"const":8}]}],"at":[0,34]}}},"profile":"lucene_carbon_black/1"}
 
 ## netconn_count:(3 OR 12) in Carbon Black
 netconn_count:(3 OR 12)

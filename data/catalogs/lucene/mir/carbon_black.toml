@@ -65,10 +65,10 @@ source = "https://developer.carbonblack.com/reference/carbon-black-cloud/platfor
 
 [[answer]]
 to = "words"
-says = "The command lines are cut into words, in a way that is not stated: a box. For any other text it is not stated whether it is cut: open. `\\` and `/` are the same character."
+says = "The fields the vendor marks as tokenized (paths, command lines, names, domains) are cut into parts, in a way that is not stated in full: a box. That it keeps the other texts whole is not stated either: open. `\\` and `/` are the same character, so a text with one of them is a box."
 status = "open"
-source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/carbon-black-cloud-1.0.md#exclusions"
+source = "https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/, \"Special Tokenizations\""
 
 [[open]]
 name = "words"
-reason = "No page says whether the field keeps its values whole or cuts them into words."
+reason = "The vendor does not mark the field as cut into parts, and does not say that it is compared whole."

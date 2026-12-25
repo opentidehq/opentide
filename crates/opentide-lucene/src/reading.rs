@@ -366,7 +366,7 @@ impl Reader<'_> {
                 K::Star | K::WildcardTerm => query = Query::Like(bits(raw)),
                 K::Term | K::BareOperator | K::AmpAmp | K::PipePipe => {
                     query = Query::Text {
-                        text: plainly(raw.trim_end()),
+                        text: plainly(trimmed(raw)),
                         quoted: false,
                         near: None,
                     }
@@ -410,6 +410,17 @@ fn name(raw: &str) -> Name {
     Name {
         pattern: text.contains('*'),
         text,
+    }
+}
+
+/// A term without the blanks after it, but for one that is escaped.
+fn trimmed(raw: &str) -> &str {
+    let text = raw.trim_end();
+    let slashes = text.len() - text.trim_end_matches('\\').len();
+    let blank = raw.get(text.len()..).and_then(|rest| rest.chars().next());
+    match blank.filter(|_| slashes % 2 == 1) {
+        Some(blank) => raw.get(..text.len() + blank.len_utf8()).unwrap_or(raw),
+        None => text,
     }
 }
 

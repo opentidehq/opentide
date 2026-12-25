@@ -166,6 +166,10 @@ enum Made {
 enum Kind {
     /// As values of a type.
     Whole(Ty),
+    /// As a text of a `wildcard` field.
+    Wildcard,
+    /// As the one text of a `constant_keyword` field.
+    Constant,
     /// As a text whose letter case is ignored.
     Folded,
     /// By their words.
@@ -314,7 +318,7 @@ impl Lower<'_, '_> {
         match query {
             Query::Text { text, quoted, near } => self.text(&field, text, *quoted, near.as_deref()),
             Query::Like(bits) => Made::Test(self.like(&field, &field.kind, bits)),
-            Query::Regexp(body) => Made::Test(Self::regexp(&field, &field.kind, body)),
+            Query::Regexp(body) => Made::Test(self.regexp(&field, &field.kind, body)),
             Query::Range(low, high) => Made::Test(self.range(&field, &field.kind, low, high)),
         }
     }
@@ -334,7 +338,11 @@ impl Lower<'_, '_> {
             graylog(name, either)
         } else {
             match mapped(name, self.ecs) {
-                Mapped::Value(ty, _) => Kind::Whole(ty),
+                Mapped::Value(_, true) => match opentide_ecs::field(name) {
+                    Some(field) if field.type_name == "wildcard" => Kind::Wildcard,
+                    _ => Kind::Constant,
+                },
+                Mapped::Value(ty, false) => Kind::Whole(ty),
                 Mapped::Words => Kind::Words,
                 Mapped::Rounded | Mapped::Other => Kind::Other,
                 Mapped::Unknown => either(Kind::Words, "mapping"),
@@ -349,13 +357,15 @@ impl Lower<'_, '_> {
 
     /// `field:text`.
     fn text(&self, field: &Field, text: &str, quoted: bool, near: Option<&str>) -> Made {
-        if let Some((order, bound)) = (!quoted).then_some(text).and_then(one_sided) {
+        // With a distance it is a text as any other.
+        let ends = (!quoted && near.is_none()).then_some(text);
+        if let Some((order, bound)) = ends.and_then(one_sided) {
             if bound.is_empty() {
                 // Nothing is after no value.
                 return Made::Test(NEVER());
             }
             let bound = |of: Option<&str>| Bound {
-                text: of.map(str::to_owned),
+                text: of.filter(|t| *t != "*").map(str::to_owned),
                 within: matches!(order, Order::Ge | Order::Le),
             };
             let of = if matches!(order, Order::Gt | Order::Ge) {
@@ -387,6 +397,17 @@ impl Lower<'_, '_> {
                 boxed("match_phrase", args)
             }
             Kind::Words => words::found(&field.of, text, quoted),
+            Kind::Folded if text.contains(words::folds_apart) => {
+                boxed(":", vec![field.of.again(), Term::text(text)])
+            }
+            // Its `*` is a wildcard also between quotes.
+            Kind::Constant if text.contains('*') => {
+                boxed(":", vec![field.of.again(), Term::text(text)])
+            }
+            Kind::Wildcard | Kind::Constant => match reads(text, quoted, Ty::Text) {
+                Read::Never => NEVER(),
+                Read::As(is, readings) => equal(&val(field, Ty::Text), &is, readings),
+            },
             Kind::Folded => test(
                 field.of.again(),
                 Op::Eq(Some(Case::Simple.into())),
@@ -429,7 +450,21 @@ impl Lower<'_, '_> {
             let op = Op::Glob(case.into(), Wildcards::StarMark);
             test(field.of.again(), op, vec![Term::text(&pattern(bits))])
         };
+        let is = |find: fn(&str) -> bool| {
+            let texts = bits.iter().filter_map(|bit| match bit {
+                Bit::Is(text) => Some(text),
+                _ => None,
+            });
+            texts.into_iter().any(|text| find(text))
+        };
         match kind {
+            Kind::Wildcard | Kind::Constant if any => Predicate::present(field.of.again()),
+            // The index finds an empty text by `?*`.
+            Kind::Wildcard if !is(|_| true) => asked(),
+            // An escaped `*` is a wildcard there.
+            Kind::Constant if is(|t| t.contains('*')) => asked(),
+            Kind::Wildcard | Kind::Constant => glob(Case::Exact),
+            Kind::Folded if is(|t| t.contains(words::folds_apart)) => asked(),
             Kind::Whole(Ty::Text) if any => Predicate::present(field.of.again()),
             Kind::Whole(Ty::Text | Ty::Unknown) => glob(Case::Exact),
             Kind::Folded if any => Predicate::present(field.of.again()),
@@ -455,13 +490,17 @@ impl Lower<'_, '_> {
     }
 
     /// `field:/te.*xt/`.
-    fn regexp(field: &Field, kind: &Kind, body: &str) -> Predicate {
+    fn regexp(&self, field: &Field, kind: &Kind, body: &str) -> Predicate {
         let asked = || boxed("regexp", vec![field.of.again(), Term::text(body)]);
-        // Its groups have no options: a `?` after a parenthesis is itself.
-        if body.contains("(?") && body.contains('"') {
-            return asked();
-        }
-        let body = &body.replace("(?", r"(\?");
+        let body = &match grouped(body) {
+            Some(body) => body,
+            None => return asked(),
+        };
+        // The search engine under Graylog has the grammar of Elasticsearch 8.
+        let stack = match self.dialect {
+            Dialect::Graylog => Stack::Es8,
+            _ => Stack::Es9,
+        };
         let regex = |case: Case, body: &str| {
             let op = Op::Regex(case.into(), Grammar::Lucene, "s", Span::Whole);
             test(field.of.again(), op, vec![Term::text(body)])
@@ -469,7 +508,12 @@ impl Lower<'_, '_> {
         match kind {
             Kind::Whole(ty) if !matches!(ty, Ty::Text | Ty::Unknown | Ty::Version) => NEVER(),
             Kind::Stamp => NEVER(),
-            Kind::Whole(Ty::Text | Ty::Unknown) | Kind::Folded => match check(body, Stack::Es9) {
+            Kind::Wildcard if body.is_empty() => asked(),
+            Kind::Folded if body.contains(words::folds_apart) => asked(),
+            Kind::Whole(Ty::Text | Ty::Unknown)
+            | Kind::Wildcard
+            | Kind::Constant
+            | Kind::Folded => match check(body, stack) {
                 // The search goes on without it.
                 Verdict::Invalid { .. } => NEVER(),
                 Verdict::Ok if matches!(kind, Kind::Folded) => {
@@ -480,8 +524,8 @@ impl Lower<'_, '_> {
                 _ => asked(),
             },
             Kind::Either(other, why) => {
-                let whole = Self::regexp(field, &Kind::Whole(Ty::Unknown), body);
-                Predicate::open(why, whole, Self::regexp(field, other, body))
+                let whole = self.regexp(field, &Kind::Whole(Ty::Unknown), body);
+                Predicate::open(why, whole, self.regexp(field, other, body))
             }
             Kind::Whole(_) | Kind::Words | Kind::Other => asked(),
         }
@@ -497,10 +541,19 @@ impl Lower<'_, '_> {
             };
             boxed("range", vec![field.of.again(), text(low), text(high)])
         };
-        if low.text.is_none() && high.text.is_none() && !matches!(kind, Kind::Other) {
-            return Predicate::present(field.of.again());
-        }
+        let open = low.text.is_none() && high.text.is_none();
+        let ascii = |of: &Bound| of.text.as_deref().is_none_or(str::is_ascii);
         let ty = match kind {
+            // A `wildcard` field leaves out a value that begins past U+00FF where no
+            // end is above it, and such an end itself.
+            Kind::Wildcard if high.text.is_none() || !ascii(low) || !ascii(high) => {
+                return asked();
+            }
+            Kind::Words if open => return words::any(&field.of),
+            Kind::Whole(_) | Kind::Constant | Kind::Folded | Kind::Stamp if open => {
+                return Predicate::present(field.of.again());
+            }
+            Kind::Wildcard | Kind::Constant => Ty::Text,
             Kind::Whole(ty) => *ty,
             Kind::Stamp => Ty::Time,
             Kind::Either(other, why) => {
@@ -580,7 +633,11 @@ fn one_sided(text: &str) -> Option<(Order, &str)> {
         ("<", Order::Lt),
     ]
     .into_iter()
-    .find_map(|(sign, order)| Some((order, text.strip_prefix(sign)?)))
+    .find_map(|(sign, order)| {
+        let rest = text.strip_prefix(sign)?;
+        // `>=` alone is all after `=`.
+        (sign.len() == 1 || !rest.is_empty()).then_some((order, rest))
+    })
 }
 
 fn text_after(text: &str) -> &str {
@@ -614,7 +671,13 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
             }
         }
         Ty::Double => {
-            // Java reads the suffixes of its own literals.
+            // The index may keep the 24 bits of a `float`.
+            let digits = text.bytes().filter(u8::is_ascii_digit).count();
+            if digits > 6 && number(text.trim()).is_some() {
+                return unread();
+            }
+            // Java reads the suffixes of its own literals, and blanks around.
+            let text = text.trim();
             let plain = text.strip_suffix(['d', 'D', 'f', 'F']);
             let plain = plain.filter(|t| !t.starts_with("0x")).unwrap_or(text);
             return match number(plain) {
@@ -624,6 +687,7 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
             };
         }
         Ty::Bool if !matches!(text, "true" | "false") => return Read::Never,
+        Ty::Unknown if odd_network(text) && network(text) => return unread(),
         Ty::Ip if odd_network(text) || text.contains('%') => return unread(),
         Ty::Ip | Ty::Time => {
             let (is, readings) = literal(text, true, ty);
@@ -631,6 +695,10 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
                 return Read::As(is, readings);
             }
             let digits = text.trim_start_matches('-');
+            if ty == Ty::Time && text.starts_with('-') && digits.len() == 4 {
+                // A year before the first.
+                return unread();
+            }
             let short = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
             let parted = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.');
             if ty == Ty::Time && short {
@@ -651,6 +719,29 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
     }
     let (is, readings) = literal(text, quoted, ty);
     Read::As(is, readings)
+}
+
+/// Whether a text is an address and a length, whatever that is.
+fn network(text: &str) -> bool {
+    let at = text.split_once('/').map(|(at, _)| at);
+    at.is_some_and(|at| at.parse::<std::net::IpAddr>().is_ok())
+}
+
+/// A regular expression whose groups have no options: a `?` after a parenthesis is
+/// itself. `None` where that may be within quotes.
+fn grouped(body: &str) -> Option<String> {
+    let mut out = String::new();
+    let (mut escaped, mut opened, mut any) = (false, false, false);
+    for c in body.chars() {
+        if opened && c == '?' {
+            out.push('\\');
+            any = true;
+        }
+        out.push(c);
+        opened = c == '(' && !escaped;
+        escaped = c == '\\' && !escaped;
+    }
+    (!any || !body.contains('"')).then_some(out)
 }
 
 /// A text as a time of Graylog's own field, whose one format is

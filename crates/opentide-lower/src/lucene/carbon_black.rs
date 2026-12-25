@@ -1,7 +1,8 @@
 //! Carbon Black Cloud's process search: its fields, and what is stated of them.
 //!
-//! No page says which of its fields are cut into words, or how, so what a text
-//! finds there is open: the whole value, or a box.
+//! The vendor marks the fields it cuts into words, and does not say how in full: a
+//! text there is a box. Of the other fields it does not say that a value is kept
+//! whole, so what a text finds is open: the whole value, or a box.
 //!
 //! Verus: out of scope (rule 4): it reads a tree; `crate::seal` checks what comes
 //! out
@@ -13,7 +14,7 @@ use super::{Lower, boxed, pattern, written};
 use crate::esql::value::{Ty, address, stored};
 use crate::form::{Op, Predicate, Term};
 use crate::index::{Order, Val, equal, ordered, test};
-use crate::kuery::literal;
+use crate::kuery::{literal, odd_network};
 use crate::words::{Case, Wildcards};
 
 impl Lower<'_, '_> {
@@ -79,46 +80,27 @@ impl Lower<'_, '_> {
                 Query::Text {
                     text, near: None, ..
                 },
-            ) if address(text).is_some() => {
+            ) if address(text).is_some() || text.contains('/') && !odd_network(text) => {
                 let (is, readings) = literal(text, true, Ty::Ip);
                 equal(&Val::new(of, Ty::Ip), &is, readings)
             }
+            // `\` and `/` are one character to the search, whichever the value has.
             (
                 "string",
                 Query::Text {
                     text, near: None, ..
                 },
-            ) if !text.is_empty() => {
-                let texts = slashes(text).iter().map(|t| Term::text(t)).collect();
-                let whole = test(of.again(), Op::Eq(Some(Case::Simple.into())), texts);
+            ) if !text.is_empty() && !text.contains(['/', '\\']) => {
+                let op = Op::Eq(Some(Case::Simple.into()));
+                let whole = test(of.again(), op, vec![Term::text(text)]);
                 Predicate::open(&self.unknown("words", name), whole, asked())
             }
-            ("string", Query::Like(bits)) => {
-                let like = |slash: &str| {
-                    let bits: Vec<Bit> = bits
-                        .iter()
-                        .map(|bit| match bit {
-                            Bit::Is(text) => Bit::Is(text.replace(['/', '\\'], slash)),
-                            other => other.clone(),
-                        })
-                        .collect();
-                    pattern(&bits)
-                };
-                let mut globs = vec![like("\\"), like("/")];
-                globs.dedup();
-                let globs = globs.iter().map(|g| Term::text(g)).collect();
+            ("string", Query::Like(bits)) if !written(query).contains(['/', '\\']) => {
                 let op = Op::Glob(Case::Simple.into(), Wildcards::StarMark);
-                let whole = test(of.again(), op, globs);
+                let whole = test(of.again(), op, vec![Term::text(&pattern(bits))]);
                 Predicate::open(&self.unknown("words", name), whole, asked())
             }
             _ => asked(),
         }
     }
-}
-
-/// A text with its slashes one way and the other: the search takes `\` for `/`.
-fn slashes(text: &str) -> Vec<String> {
-    let mut both = vec![text.replace('/', "\\"), text.replace('\\', "/")];
-    both.dedup();
-    both
 }

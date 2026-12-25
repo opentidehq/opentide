@@ -66,7 +66,9 @@ fn clauses<'p>(part: &'p Part, solr: bool, top: bool, idle: &mut Vec<ByteSpan>) 
     let has = |role| of.iter().any(|c| c.role == role);
     let required = has(Role::Must);
     let negative = of.iter().all(|c| c.role == Role::Not);
-    if solr && (mixed || negative && !top) || required && has(Role::Should) && !lasting(of) {
+    if solr && (mixed || negative && !top)
+        || required && has(Role::Should) && (!lasting(of) || shifting(of))
+    {
         return here(Is::Unstated);
     }
     let (mut wanted, mut others) = (Vec::new(), Vec::new());
@@ -101,10 +103,19 @@ fn lasting(of: &[Clause]) -> bool {
     musts.any(|c| !gone(&c.part)) || of.iter().all(|c| !gone(&c.part))
 }
 
+/// Whether a clause that may be none comes after an optional one: an `AND` that
+/// follows it then makes the optional one required.
+fn shifting(of: &[Clause]) -> bool {
+    let after = of.iter().skip_while(|c| c.role != Role::Should);
+    after
+        .into_iter()
+        .any(|c| c.role != Role::Should && gone(&c.part))
+}
+
 /// Whether a part may be none.
 fn gone(part: &Part) -> bool {
     match &part.says {
-        Says::Asks(_, Query::Text { text, .. }) => words::none(text),
+        Says::Asks(_, Query::Text { text, .. }) => words::doubtful(text),
         Says::Asks(..) => false,
         Says::List { of, .. } => of.iter().all(|c| gone(&c.part)),
     }

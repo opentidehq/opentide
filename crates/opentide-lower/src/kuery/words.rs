@@ -33,11 +33,18 @@ fn is(c: char) -> Option<Is> {
         c if c.is_ascii() => Is::Apart,
         // Dashes, and the quotes that join nothing.
         '\u{a0}' | '\u{2010}'..='\u{2015}' | '“' | '”' => Is::Apart,
-        'İ' | 'ı' | 'ſ' => return None,
-        // Latin, Greek and Cyrillic.
+        c if folds_apart(c) => return None,
+        // Latin and Cyrillic.
         c if c < '\u{530}' && c.is_alphabetic() => Is::Letter,
         _ => return None,
     })
+}
+
+/// Whether a letter is another's in some case that the index keeps apart: it lowers
+/// a text letter by letter, which makes `ς` and `σ`, or `µ` and `μ`, two.
+pub fn folds_apart(c: char) -> bool {
+    matches!(c, 'İ' | 'ı' | 'ſ' | 'µ' | 'ẞ' | '\u{212a}' | '\u{212b}')
+        || matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}')
 }
 
 /// The words of a text. `None` where it has a character that is not followed.
@@ -77,6 +84,13 @@ pub fn none(text: &str) -> bool {
     cut(text).is_some_and(|words| words.is_empty())
 }
 
+/// Whether a text may have no word: no character of it is surely in one.
+pub fn doubtful(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_alphabetic() || c.is_ascii_digit())
+}
+
 /// Whether a text is one word, or nothing, by itself.
 pub fn plain(text: &str) -> bool {
     text.is_empty() || cut(text).is_some_and(|words| words == [text])
@@ -110,7 +124,7 @@ pub fn found(of: &Term, text: &str, row: bool) -> Predicate {
 
 /// Whether a value has a word.
 pub fn any(of: &Term) -> Predicate {
-    matches(of, r"[^\W_]")
+    matches(of, r"[^\W_²³¹¼½¾]")
 }
 
 fn matches(of: &Term, pattern: &str) -> Predicate {
