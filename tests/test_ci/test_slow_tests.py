@@ -91,23 +91,23 @@ def test_a_test_crosses_when_every_push_says_so() -> None:
     assert once == slow_tests.Crossed({}, {})
 
 
-@pytest.mark.parametrize(("seconds", "code"), [(300.0, 0), (301.0, 1)])
-def test_the_check_names_a_slow_test_and_fails_past_what_is_spared(
+@pytest.mark.parametrize(("seconds", "warns"), [(300.0, False), (301.0, True)])
+def test_the_check_names_a_slow_test_and_warns_past_what_is_spared(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     seconds: float,
-    code: int,
+    warns: bool,
 ) -> None:
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.setattr(slow_tests.shard_weights, "pull_request_filter", lambda: lambda *_: True)
-    assert slow_tests.check(runs(a=(seconds,) * 3)) == code
+    assert slow_tests.check(runs(a=(seconds,) * 3)) == 0
     assert f"| `a::t slow` | {seconds:.0f} |" in summary.read_text(encoding="utf-8")
-    assert ("::error::" in capsys.readouterr().out) == bool(code)
+    assert ("::warning::" in capsys.readouterr().out) == warns
 
 
-def test_the_reports_come_from_the_last_pushes_and_too_few_is_an_error(
+def test_the_reports_come_from_the_last_pushes_and_too_few_compare_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     packed = io.BytesIO()
@@ -135,8 +135,11 @@ def test_the_reports_come_from_the_last_pushes_and_too_few_is_an_error(
     assert slow_tests.fetch(gh, "o/r", "development", 5) == [{A: 20.0}] * 5
     assert slow_tests.main(["--check"], gh) == 0
     pushes.pop()
-    assert slow_tests.main(["--check"], gh) == 1
-    assert "4 pushes with test reports, of 5 needed" in capsys.readouterr().out
+    capsys.readouterr()
+    assert slow_tests.main(["--check"], gh) == 0
+    assert "::warning::4 pushes with test reports, of 5 needed" in capsys.readouterr().out
+    # No list is made from too few.
+    assert slow_tests.main(["--write"], gh) == 1
 
 
 def test_the_committed_list_is_the_scripts_own() -> None:

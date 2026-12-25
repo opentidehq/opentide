@@ -135,7 +135,8 @@ The list is in the `pr` profile, made from the last pushes' reports by
 - **A line only a slow test runs has no test on a pull request.** Add a small case for it.
 - The CLI snapshots stay on pull requests, however slow: they fail most.
 - The nightly's `throughput-drift` names each test that crossed the limit in all of the last five pushes,
-  in either direction. It fails when pull requests run more than five minutes of slow tests.
+  in either direction, and warns when pull requests run more than five minutes of slow tests. It never
+  fails for one.
 
 ### The proofs
 

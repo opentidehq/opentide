@@ -8,9 +8,9 @@ is the `pr` profile's `default-filter`: every test whose median over the last pu
 seconds or more. Nobody edits it by hand. A listed test stays until it takes less than FAST, so one
 near the limit does not come and go. The tests of KEPT binaries are never listed.
 
-`--check` names each test on the wrong side of its limit in every one of the pushes. It fails only
-when the slow tests that pull requests run add up to more than SPARE seconds: one new slow test is
-a line in the summary, not a red night.
+`--check` names each test on the wrong side of its limit in every one of the pushes, in the step's
+summary. It warns when the slow tests that pull requests run add up to more than SPARE seconds, and
+never fails: a slow test is no reason for a red night.
 
 Both read the reports with the `gh` command line: GITHUB_REPOSITORY (default opentidehq/opentide),
 BASE_BRANCH (default development), GH_TOKEN. `--reports DIR` reads them from a folder instead, one
@@ -47,7 +47,7 @@ SLOW = 10.0
 FAST = 7.0
 #: The pushes `--write` and `--check` read.
 RUNS = 5
-#: How many seconds of slow tests a pull request may run before `--check` fails.
+#: How many seconds of slow tests a pull request may run before `--check` warns.
 SPARE = 300.0
 #: The test binaries a pull request runs whole, and why.
 KEPT: Mapping[str, str] = {
@@ -198,29 +198,25 @@ def report(found: Crossed, runs: int) -> str:
             by_time = sorted(tests.items(), key=lambda test: -test[1])
             lines += [f"| `{binary} {name}` | {s:.0f} |" for (binary, name), s in by_time]
     if found.slow or found.fast:
-        lines += [
-            "",
-            "Make a slow test faster or split it, or make the list again: "
-            "`python scripts/ci/slow_tests.py --write`.",
-        ]
+        again = "`python scripts/ci/slow_tests.py --write`"
+        lines += ["", f"Make a slow test faster or split it, or make the list again: {again}."]
     return "\n".join(lines) + "\n"
 
 
 def check(runs: Sequence[Run]) -> int:
-    """`--check`: 1 when pull requests run too much of the slow tests."""
+    """`--check`: the report, and a warning when pull requests run too much of the slow tests."""
     found = crossed(runs, shard_weights.pull_request_filter())
     text = report(found, len(runs))
     print(text)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(text + "\n")
-    if found.spent <= SPARE:
-        return 0
-    print(
-        f"::error::pull requests run {found.spent:.0f} s of slow tests, {SPARE:g} at most: make "
-        "them faster, or run scripts/ci/slow_tests.py --write"
-    )
-    return 1
+    if found.spent > SPARE:
+        print(
+            f"::warning::pull requests run {found.spent:.0f} s of slow tests, {SPARE:g} at most: "
+            "make them faster, or run scripts/ci/slow_tests.py --write"
+        )
+    return 0
 
 
 def write(runs: Sequence[Run], path: Path = CONFIG) -> int:
@@ -248,8 +244,11 @@ def main(argv: Sequence[str] | None = None, run_gh: Gh = gh) -> int:
         repo = os.environ.get("GITHUB_REPOSITORY", "opentidehq/opentide")
         runs = fetch(run_gh, repo, os.environ.get("BASE_BRANCH", "development"), RUNS)
     if len(runs) < RUNS:
-        print(f"::error::{len(runs)} pushes with test reports, of {RUNS} needed: nothing compared")
-        return 1
+        level = "error" if args.write else "warning"
+        print(
+            f"::{level}::{len(runs)} pushes with test reports, of {RUNS} needed: nothing compared"
+        )
+        return 1 if args.write else 0
     return write(runs) if args.write else check(runs)
 
 
