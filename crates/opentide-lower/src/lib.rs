@@ -14,6 +14,7 @@ pub mod datadog;
 pub mod eql;
 pub mod esql;
 pub mod exabeam;
+pub mod exclusions;
 pub mod explain;
 pub mod falco;
 pub mod form;
