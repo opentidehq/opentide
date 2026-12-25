@@ -48,7 +48,7 @@ fn on_small_stack(f: impl FnOnce() + Send + 'static) {
 /// the query at `n` levels.
 type Construct = (&'static str, usize, fn(usize) -> String);
 
-const CONSTRUCTS: [Construct; 15] = [
+const CONSTRUCTS: [Construct; 19] = [
     ("expression", 2, |n| {
         format!("T | where {}a == 1{}", "(".repeat(n), ")".repeat(n))
     }),
@@ -82,6 +82,18 @@ const CONSTRUCTS: [Construct; 15] = [
             "(1 .. a between ".repeat(n - 1) + "(",
             ")".repeat(n)
         )
+    }),
+    ("right of a comparison", 2, |n| {
+        format!("T | where {}1{}", "a == (".repeat(n), ")".repeat(n))
+    }),
+    ("right of a sum", 2, |n| {
+        format!("T | where {}1{}", "1 + (".repeat(n), ")".repeat(n))
+    }),
+    ("under a sign", 2, |n| {
+        format!("T | where {}1{}", "-(".repeat(n), ")".repeat(n))
+    }),
+    ("not", 2, |n| {
+        format!("T | where {}1{}", "not(".repeat(n), ")".repeat(n))
     }),
     ("dynamic array", 3, |n| {
         format!("print dynamic({}1{})", "[".repeat(n), "]".repeat(n))
@@ -178,6 +190,20 @@ fn nested_function_definitions_stop_at_the_limit() {
         let errors = errors(&"let f = () { ".repeat(15_000));
         assert_eq!(errors.len(), 1, "{:?}", &errors[..errors.len().min(3)]);
         assert_eq!(too_deep(&errors), 1);
+    });
+}
+
+/// A table inside an expression takes three levels: the group, the pipeline and
+/// the expression in it. As many fit as the limit holds, and no more.
+#[test]
+fn a_table_in_an_expression_takes_three_levels() {
+    on_small_stack(|| {
+        for (open, close) in [("toscalar(print ", ")"), ("f((T | where ", "))")] {
+            let query = |n: usize| format!("T | where {}1{}", open.repeat(n), close.repeat(n));
+            let most = (limit() - 2) / 3;
+            assert_eq!(errors(&query(most)), [], "{open}");
+            assert_eq!(too_deep(&errors(&query(most + 1))), 1, "{open}");
+        }
     });
 }
 

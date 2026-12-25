@@ -1,9 +1,12 @@
 //! KQL's grammar, as the specification the parser is proved equal to: each rule
 //! is a reader, from where it starts to where it ends (`None` when the tokens
 //! there are not one). It restates `kql.ungram` with its precedence written out
-//! and with the words Kusto keeps for itself. `scripts/engine/oracles/short.py`
-//! compares it with Microsoft's parser, query by query; what differs on purpose
-//! is in `crates/testdata/oracles/exceptions.toml`.
+//! and with the words Kusto keeps for itself. It is compared with Microsoft's
+//! parser through the engine that is proved to read it, query by query
+//! (`scripts/engine/oracles/short.py`): what differs on purpose is in
+//! `crates/testdata/oracles/exceptions.toml`. Known to differ: a comparison of a
+//! comparison, and a `*` after a sign or under arithmetic
+//! ([#5346](https://github.com/opentidehq/opentide/issues/5346)).
 //!
 //! It is read by a proof run alone. The rules read significant tokens: `tokens`
 //! of the source's `lexemes_of`. A rule goes on after another only where that
