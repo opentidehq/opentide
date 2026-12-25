@@ -229,7 +229,7 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
             "spl",
             r#"index=a | eval y=if(isnum(if(NOT b=1, "p", "q")), 1, 2)"#,
             r#"if(NOT b=1, "p", "q")"#,
-            "what a function makes has one type, whatever it is",
+            "what is no field has one type, whatever it says",
         ),
         (
             "spl",

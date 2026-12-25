@@ -250,6 +250,36 @@ fn places(search: &str, of: &serde_json::Value, found: &mut Vec<String>) {
     }
 }
 
+/// A part of a macro's definition is at the call. What the answer does not read
+/// there is not said to be left out: the call has parts that are not.
+#[test]
+fn a_call_of_a_macro_is_not_left_out_for_an_argument_that_is() {
+    let workspace = MacroWorkspace {
+        macros: vec![defined(
+            "m",
+            &["x"],
+            r#"if(cidrmatch("10",$x$) OR (a=1 AND c=2),1,2)"#,
+        )]
+        .into(),
+        ..MacroWorkspace::default()
+    };
+    let tenant = Tenant {
+        name: "one".to_owned(),
+        app: "search".to_owned(),
+    };
+    let macros = Some(Macros {
+        workspace: &workspace,
+        tenant: &tenant,
+        catalogue: &|_| Vec::new(),
+    });
+    let search = "index=a | eval y=`m(ip)`";
+    let lowered = lower(search, &Context { macros, zone: None }).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    assert_eq!(lowered.left_out, []);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""field":"c""#), "{module}");
+}
+
 /// A part of the search as written is at its own bytes, and a part of a macro's
 /// definition at the outermost call, whatever calls stand around it.
 #[test]

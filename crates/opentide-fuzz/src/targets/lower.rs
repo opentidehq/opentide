@@ -31,6 +31,7 @@ use opentide_lower::{sigma, spl};
 use crate::Target;
 use crate::generate::query;
 use crate::input;
+use crate::known;
 
 /// The name of the target.
 pub const NAME: &str = "lower";
@@ -415,28 +416,28 @@ impl Input {
         }
     }
 
-    /// Everything the target holds of an input.
-    fn check(&self) {
+    /// Everything the target holds of an input. What is wrong panics, but for a
+    /// module out of proportion, which is returned: whether that is tolerated
+    /// (`known.toml`) is known on the thread that runs the target alone.
+    fn check(&self) -> Option<String> {
         let Self { language, .. } = self;
         let first = self.lower();
         assert!(
             first == self.lower(),
             "[lower_deterministic] {language}: the same query lowered another way"
         );
-        let Ok(outcome) = first else {
-            return;
-        };
+        let outcome = first.ok()?;
         assert!(
             outcome.gave_up.is_none(),
             "[lower_gave_up] {language}: {:?}",
             outcome.gave_up
         );
-        assert!(
-            outcome.module.len() <= module_bound(self.len()),
-            "[lower_size] {language}: a module of {} bytes from {} bytes",
-            outcome.module.len(),
-            self.len()
-        );
+        if outcome.module.len() > module_bound(self.len()) {
+            let (made, given) = (outcome.module.len(), self.len());
+            let says =
+                format!("[lower_size] {language}: a module of {made} bytes from {given} bytes");
+            return Some(says);
+        }
         match opentide_mir::read(&outcome.module) {
             Ok(back) => assert!(
                 back.write() == outcome.module,
@@ -449,24 +450,27 @@ impl Input {
                     .map(|one| (one.at, one.says, one.name.clone()))
             ),
         }
+        None
     }
 }
 
 fn run(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let input = read(u);
-    std::thread::scope(|scope| {
+    let grown = std::thread::scope(|scope| {
         let spawned = std::thread::Builder::new()
             .stack_size(STACK)
             .spawn_scoped(scope, || input.check());
         match spawned {
-            Ok(thread) => {
-                if let Err(panic) = thread.join() {
-                    std::panic::resume_unwind(panic);
-                }
-            }
+            Ok(thread) => match thread.join() {
+                Ok(grown) => grown,
+                Err(panic) => std::panic::resume_unwind(panic),
+            },
             Err(error) => panic!("no thread for the lowering: {error}"),
         }
     });
+    if let Some(says) = grown {
+        known::fail("lower_size", &says);
+    }
     Ok(())
 }
 
@@ -546,7 +550,7 @@ mod tests {
                 "{language}: {}",
                 module.module
             );
-            read.check();
+            assert_eq!(read.check(), None);
         }
     }
 }

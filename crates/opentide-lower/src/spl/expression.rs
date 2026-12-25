@@ -708,10 +708,13 @@ impl Lowering<'_> {
         )
     }
 
-    /// The answer of a function does not depend on this argument.
+    /// The answer of a function does not depend on this argument. In a macro its
+    /// place is that of the whole call, which has other parts: nothing is said.
     fn unread(&mut self, of: &Node, because: &'static str) {
-        let at = self.place(of).0;
-        self.session.leave_out(at, because);
+        let (at, via) = self.place(of);
+        if via.is_empty() {
+            self.session.leave_out(at, because);
+        }
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm for each function")]
@@ -761,7 +764,7 @@ impl Lowering<'_> {
                 let made = self.value(of, table);
                 let test = typed(name, &made)?;
                 if under(test.draft(), "lit").is_some() {
-                    self.unread(of, "what a function makes has one type, whatever it is");
+                    self.unread(of, "what is no field has one type, whatever it says");
                 }
                 Made::Test(test)
             }
