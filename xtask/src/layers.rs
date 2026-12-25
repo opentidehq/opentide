@@ -984,8 +984,15 @@ mod tests {
         ),
         (
             "opentide-unicode",
-            "opentide-zones",
             &[("opentide-semantics", None), ("vstd", None)],
+        ),
+        (
+            "opentide-zones",
+            &[
+                ("jiff-tzdb", None),
+                ("opentide-semantics", None),
+                ("vstd", None),
+            ],
         ),
         (
             "opentide-mir",
