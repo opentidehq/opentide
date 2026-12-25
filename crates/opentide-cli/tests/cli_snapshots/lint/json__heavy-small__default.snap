@@ -8,15 +8,15 @@ view: diagnostics (code, severity, file, line, column and counts; a warning's te
 
 ━━━ stdout · json
 findings: 9
-  microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0025.yaml | 74 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/covert-implant-rule-0016.yaml | 36 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/elevated-spray-rule-0011.yaml | 63 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/encoded-tunnel-rule-0030.yaml | 61 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/lateral-pivot-rule-0002.yaml | 60 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/persistent-beacon-rule-0004.yaml | 65 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/remote-pivot-rule-0046.yaml | 57 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/silent-downgrade-rule-0044.yaml | 60 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/staged-spray-rule-0032.yaml | 60 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0025.yaml | 75 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/covert-implant-rule-0016.yaml | 37 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/elevated-spray-rule-0011.yaml | 64 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/encoded-tunnel-rule-0030.yaml | 62 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/lateral-pivot-rule-0002.yaml | 61 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/persistent-beacon-rule-0004.yaml | 66 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/remote-pivot-rule-0046.yaml | 58 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/silent-downgrade-rule-0044.yaml | 61 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/staged-spray-rule-0032.yaml | 61 | 9
 count: 9
 exit_code: 0
 fixed: 0
