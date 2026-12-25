@@ -168,3 +168,34 @@ fn groups(blocks: Vec<Candidate>) -> Vec<Vec<Candidate>> {
     groups.retain(|group| group.len() > 1);
     groups
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Diagnostic, Severity};
+
+    /// An enabled block of Sentinel on `tenants`.
+    fn on(tenants: &[&str]) -> Candidate {
+        let found = Diagnostic::new("query_copied", Severity::Warning, "a copy");
+        Candidate {
+            query: SameQuery {
+                platform: "sentinel".to_owned(),
+                runs: "T".to_owned(),
+                finding: LintFinding::from_engine("a.yaml", None, found),
+            },
+            tenants: Some(tenants.iter().map(|&name| name.to_owned()).collect()),
+            selected: true,
+        }
+    }
+
+    #[test]
+    fn a_block_alone_on_its_tenants_is_in_no_group() {
+        let sizes = |blocks: Vec<Candidate>| -> Vec<usize> {
+            groups(blocks).iter().map(Vec::len).collect()
+        };
+        assert!(sizes(vec![on(&["a"])]).is_empty());
+        assert_eq!(sizes(vec![on(&["a"]), on(&["b"]), on(&["a"])]), [2]);
+        // The last links the two before it.
+        assert_eq!(sizes(vec![on(&["a"]), on(&["b"]), on(&["a", "b"])]), [3]);
+    }
+}
