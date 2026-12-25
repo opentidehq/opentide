@@ -232,7 +232,7 @@ source = "Exabeam documents no `!=`: NOT is how a value is left out."
 [[row]]
 of = "keyword"
 names = ["AND"]
-code = "`all`, with one flat list for a chain. Terms side by side without it are `all` between free text, and open between `all` and `any` elsewhere."
+code = "`all`, with one flat list for a chain. Terms side by side without it are `all` between free text, and open between `all` and `any` elsewhere, one way for the whole filter; what stands in parentheses is one term of the chain around it."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/free-text-search"
 
@@ -260,7 +260,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 [[row]]
 of = "keyword"
 names = ["IN"]
-code = "A lookup of one row by key: the count of the reference table's rows whose column equals the value, ignoring case, is above 0. Without a column it is the table's key column, which its maker chooses and names: its value is a box over the table's row. A table that has no rows makes the search give nothing."
+code = "A lookup of one row by key: the count of the reference table's rows whose column has the same text as the value, ignoring case, is above 0: a number and its digits are the same. Without a column it is the table's key column, which its maker chooses and names: its value is a box over the table's row. A table that has no rows makes the search give nothing."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/context-tables-in-search"
 
@@ -323,7 +323,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 [[row]]
 of = "keyword"
 names = ["FOREACH"]
-code = "An `apply`: for each distinct value of the field in the result so far, the sub-query over the events, `@field` being that value. At most 100000 values."
+code = "An `apply`: for each distinct value of the field in the result so far, the sub-query over the events, `@field` being that value, compared as `:` compares a whole value: its text, ignoring case. At most 100000 values."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
 
@@ -427,7 +427,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 [[row]]
 of = "value"
 names = ["wildcard"]
-code = "`glob` over the words of the field, ignoring case: `*` is any run of characters and `?` one. In a quoted value with a space, wildcards are not wildcards. Whether a word holds `-` and `_` is open."
+code = "`glob` over the words of the field, ignoring case: `*` is any run of characters and `?` one, a line break too. In a quoted value with a space, wildcards are not wildcards. Whether a word holds `-` and `_` is open."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
 

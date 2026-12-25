@@ -787,21 +787,21 @@ pub open spec fn is_called(
     given: Seq<String>,
     at: ByteSpan,
 ) -> bool {
-    let name = lower(name);
+    let small = lower(name);
     if given.len() != 1 {
-        unsaid(q, "function"@, at)
+        unsaid(q, name, at)
     } else {
         let written = body(given[0]@);
-        if name == "rgx"@ {
+        if small == "rgx"@ {
             is_regex_match(q, of, written, Some(Case::Exact), at)
-        } else if name == "rgxi"@ {
+        } else if small == "rgxi"@ {
             is_regex_match(q, of, written, Some(Case::Simple), at)
-        } else if name == "wld"@ {
+        } else if small == "wld"@ {
             is_wld_match(q, of, written, true)
-        } else if name == "wldi"@ {
+        } else if small == "wldi"@ {
             is_wld_match(q, of, written, false)
         } else {
-            unsaid(q, "function"@, at)
+            unsaid(q, name, at)
         }
     }
 }
@@ -1119,7 +1119,7 @@ pub open spec fn free(q: Asked, value: Text, at: ByteSpan) -> bool {
 pub open spec fn call_holds(q: Asked, name: Text, given: Seq<String>, at: ByteSpan) -> bool {
     let small = lower(name);
     if given.len() != 1 {
-        unsaid(q, "function"@, at)
+        unsaid(q, name, at)
     } else if small == "rgx"@ {
         unsaid_of(q, "RGX"@, body(given[0]@))
     } else if small == "rgxi"@ {
@@ -1129,7 +1129,7 @@ pub open spec fn call_holds(q: Asked, name: Text, given: Seq<String>, at: ByteSp
     } else if small == "wldi"@ {
         unsaid_of(q, "WLDI"@, body(given[0]@))
     } else {
-        unsaid(q, "function"@, at)
+        unsaid(q, name, at)
     }
 }
 

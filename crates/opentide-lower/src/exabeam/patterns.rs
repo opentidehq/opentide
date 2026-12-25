@@ -564,7 +564,7 @@ impl Lower<'_, '_> {
     )]
     pub fn called(&self, of: &Column, name: &str, given: &[String], at: ByteSpan) -> Predicate {
         if given.len() != 1 {
-            return self.boxed("function", Why::Unresolved, at);
+            return self.boxed(name, Why::Unresolved, at);
         }
         let written = Scalar::read(&given[0]).body;
         if is(name, "rgx") {
@@ -576,7 +576,7 @@ impl Lower<'_, '_> {
         } else if is(name, "wldi") {
             self.wld(of, &written, false, at)
         } else {
-            self.boxed("function", Why::Unresolved, at)
+            self.boxed(name, Why::Unresolved, at)
         }
     }
 
@@ -587,7 +587,7 @@ impl Lower<'_, '_> {
     )]
     pub fn alone(&self, name: &str, given: &[String], at: ByteSpan) -> Predicate {
         if given.len() != 1 {
-            return self.boxed("function", Why::Unresolved, at);
+            return self.boxed(name, Why::Unresolved, at);
         }
         // "Searches for records that have a raw log that matches": the fields of
         // an event need not have the raw log.
@@ -601,7 +601,7 @@ impl Lower<'_, '_> {
         } else if is(name, "wldi") {
             self.boxed_of("WLDI", Why::Unsupported, &written, at)
         } else {
-            self.boxed("function", Why::Unresolved, at)
+            self.boxed(name, Why::Unresolved, at)
         }
     }
 }

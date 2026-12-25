@@ -4536,5 +4536,592 @@
    "a",
    "b"
   ]
+ },
+ {
+  "name": "side_by_side_in_parentheses_after_and_0",
+  "query": "user:\"a\" AND (product:\"b\" vendor:\"c\")",
+  "covers": [],
+  "says": "hand",
+  "source": "no page says whether terms side by side are AND or OR",
+  "events": [
+   {
+    "fields": {
+     "user": "a",
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {
+     "user": "a",
+     "product": "b"
+    }
+   },
+   {
+    "fields": {
+     "user": "a"
+    }
+   },
+   {
+    "fields": {
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:adjacent": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "side_by_side_in_parentheses_after_and_1",
+  "query": "user:\"a\" AND (product:\"b\" vendor:\"c\")",
+  "covers": [],
+  "says": "hand",
+  "source": "no page says whether terms side by side are AND or OR",
+  "events": [
+   {
+    "fields": {
+     "user": "a",
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {
+     "user": "a",
+     "product": "b"
+    }
+   },
+   {
+    "fields": {
+     "user": "a"
+    }
+   },
+   {
+    "fields": {
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:adjacent": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "side_by_side_in_side_by_side_0",
+  "query": "user:\"a\" (product:\"b\" vendor:\"c\")",
+  "covers": [],
+  "says": "hand",
+  "source": "no page says whether terms side by side are AND or OR",
+  "events": [
+   {
+    "fields": {
+     "user": "a",
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {
+     "user": "a",
+     "product": "b"
+    }
+   },
+   {
+    "fields": {
+     "user": "a"
+    }
+   },
+   {
+    "fields": {
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:adjacent": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "side_by_side_in_side_by_side_1",
+  "query": "user:\"a\" (product:\"b\" vendor:\"c\")",
+  "covers": [],
+  "says": "hand",
+  "source": "no page says whether terms side by side are AND or OR",
+  "events": [
+   {
+    "fields": {
+     "user": "a",
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {
+     "user": "a",
+     "product": "b"
+    }
+   },
+   {
+    "fields": {
+     "user": "a"
+    }
+   },
+   {
+    "fields": {
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:adjacent": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a_written_and_in_a_side_by_side_chain",
+  "query": "user:\"a\" product:\"b\" AND vendor:\"c\"",
+  "covers": [],
+  "says": "hand",
+  "source": "no page says whether terms side by side are AND or OR",
+  "events": [
+   {
+    "fields": {
+     "user": "a",
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {
+     "user": "a",
+     "product": "b"
+    }
+   },
+   {
+    "fields": {
+     "user": "a"
+    }
+   },
+   {
+    "fields": {
+     "product": "b",
+     "vendor": "c"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:adjacent": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a_wildcard_on_an_element_of_a_list",
+  "query": "added_permissions:\"adm*\"",
+  "covers": [],
+  "says": "hand",
+  "source": "no page says what a test of an array field looks at",
+  "events": [
+   {
+    "fields": {
+     "added_permissions": [
+      "admin",
+      "guest"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": [
+      "guest",
+      "user"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": [
+      "admin"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": "admin"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:list_elements": 0
+   }
+  },
+  "ids": [
+   "a",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a_wildcard_on_a_list_as_one_value",
+  "query": "added_permissions:\"adm*\"",
+  "covers": [],
+  "says": "hand",
+  "source": "no page says what a test of an array field looks at",
+  "events": [
+   {
+    "fields": {
+     "added_permissions": [
+      "admin",
+      "guest"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": [
+      "guest",
+      "user"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": [
+      "admin"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": "admin"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:list_elements": 1
+   }
+  },
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a_text_field_that_holds_a_number",
+  "query": "user:\"4625\"",
+  "covers": [],
+  "says": "hand",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value",
+  "events": [
+   {
+    "fields": {
+     "user": 4625
+    }
+   },
+   {
+    "fields": {
+     "user": "4625"
+    }
+   },
+   {
+    "fields": {
+     "user": 46250
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_wildcard_reads_a_number_as_text",
+  "query": "user:\"46*\"",
+  "covers": [],
+  "says": "hand",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value",
+  "events": [
+   {
+    "fields": {
+     "user": 4625
+    }
+   },
+   {
+    "fields": {
+     "user": "4625"
+    }
+   },
+   {
+    "fields": {
+     "user": 5
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_context_table_of_numbers",
+  "query": "dest_port IN \"Ports\".\"Port\"",
+  "covers": [
+   "keyword::IN"
+  ],
+  "says": "hand",
+  "source": "https://docs.exabeam.com/search/performing-searches/context-tables-in-search",
+  "events": [
+   {
+    "fields": {
+     "dest_port": 445
+    }
+   },
+   {
+    "fields": {
+     "dest_port": "445"
+    }
+   },
+   {
+    "fields": {
+     "dest_port": 80
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "references": {
+    "Ports": [
+     {
+      "Port": "445"
+     },
+     {
+      "Port": 22
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_context_table_of_numbers_and_a_text_field",
+  "query": "user IN \"Ids\".\"Id\"",
+  "covers": [
+   "keyword::IN"
+  ],
+  "says": "hand",
+  "source": "https://docs.exabeam.com/search/performing-searches/context-tables-in-search",
+  "events": [
+   {
+    "fields": {
+     "user": "22"
+    }
+   },
+   {
+    "fields": {
+     "user": "23"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "Ids": [
+     {
+      "Id": 22
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_context_column_whose_name_begins_with_a_dollar",
+  "query": "user IN \"Names\".\"$name\"",
+  "covers": [
+   "keyword::IN"
+  ],
+  "says": "hand",
+  "source": "https://docs.exabeam.com/search/performing-searches/context-tables-in-search",
+  "events": [
+   {
+    "fields": {
+     "user": "Ann"
+    }
+   },
+   {
+    "fields": {
+     "user": "bob"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "Names": [
+     {
+      "$$name": "ann",
+      "name": "bob"
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_mark_outside_ascii_is_part_of_a_word",
+  "query": "user:\"–\"",
+  "covers": [],
+  "says": "hand",
+  "source": "no page speaks of special characters outside ASCII",
+  "events": [
+   {
+    "fields": {
+     "user": "a – b"
+    }
+   },
+   {
+    "fields": {
+     "user": "a–b"
+    }
+   },
+   {
+    "fields": {
+     "user": "a b"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "numbers_and_a_word_on_a_number_field",
+  "query": "dest_port:(445, \"http\")",
+  "covers": [
+   "value::list"
+  ],
+  "says": "hand",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value",
+  "events": [
+   {
+    "fields": {
+     "dest_port": 445
+    }
+   },
+   {
+    "fields": {
+     "dest_port": "http"
+    }
+   },
+   {
+    "fields": {
+     "dest_port": 80
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_question_mark_of_wld_is_a_line_break_too",
+  "query": "user:WLD(\"a?b\")",
+  "covers": [
+   "function::WLD"
+  ],
+  "says": "hand",
+  "source": "no page speaks of line breaks",
+  "events": [
+   {
+    "fields": {
+     "user": "a\nb"
+    }
+   },
+   {
+    "fields": {
+     "user": "a-b"
+    }
+   },
+   {
+    "fields": {
+     "user": "ab"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]
