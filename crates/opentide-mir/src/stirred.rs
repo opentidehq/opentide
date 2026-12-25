@@ -2,6 +2,10 @@
 //! output with it (specs/mir.md, "Plans"), in every world and scope that
 //! these are.
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{each_update, plan, set_terms};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -50,7 +54,7 @@ use crate::terms::to_values;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{columns_of, predicate_of, updates_of};
+use crate::view::{columns_of, plan_of, predicate_of, updates_of};
 
 verus! {
 
@@ -90,6 +94,8 @@ pub(crate) proof fn lemma_set(f: World, row: Record, of: Seq<(Text, means::Term)
 /// A row with the columns some terms give.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, set_terms(columns_of(*of))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -355,6 +361,8 @@ proof fn lemma_moves(f: World, of: Seq<(means::Predicate, Seq<(Text, means::Term
 /// The first of some steps whose `when` is true.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, each_update(updates_of(*steps)).flatten()),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -373,6 +381,7 @@ fn step_for(
     proof_decl! { let ghost all = updates_of(*steps); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, each_update(updates_of(*steps)).flatten()),
             i <= steps@.len(),
             all == updates_of(*steps),
             all.len() == steps@.len(),
@@ -451,6 +460,8 @@ spec fn to_state(r: Result<(Row, Behind), Ended>) -> Result<(Record, Set<Text>),
 /// The state after a row, and the events behind it.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
     ensures
         p matches Plan::Scan { .. } ==> forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s)
             ==> agrees(
@@ -513,6 +524,8 @@ fn state_after(
 /// The rows output for a row and the new state.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
     ensures
         p matches Plan::Scan { .. } ==> forall|f: World, s: Sees, i: int| is_here(*w, at, f, s)
             ==> agrees(
@@ -570,6 +583,8 @@ fn output(
 /// One row more.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
     ensures
         p matches Plan::Scan { .. } ==> forall|f: World, s: Sees, i: int| is_here(*w, at, f, s)
             ==> agrees(
@@ -679,6 +694,7 @@ proof fn lemma_put_out(f: World, of: Moves, table: Table, rows: Seq<Placed>, sta
     with
         Ghost(many): Ghost<nat>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Scan,
         all_stand(rows@, table@.len() as int, many),
     ensures
@@ -730,6 +746,7 @@ pub(crate) fn scan_rows(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             p is Scan,
             lines == lines_of(table@),

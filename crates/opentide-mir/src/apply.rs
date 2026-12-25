@@ -1,6 +1,10 @@
 //! `apply`: "for each input row, the inner plan's rows with that row's
 //! parameters, joined to the row" (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -254,6 +258,7 @@ fn all_joined(line: &Line, found: &Vec<Line>, budget: &Budget) -> Result<Vec<Lin
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Apply,
     ensures
         forall|f: World, s: Sees, n: int| is_here(*w, at, f, s) ==> agrees(
@@ -345,6 +350,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Apply,
         forall|k: int| 0 <= k < turns@.len() ==> #[trigger] turns@[k] < rows@.len(),
     ensures
@@ -377,6 +383,7 @@ fn apply_rows(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= turns@.len(),
             n == turns@.len(),
             p is Apply,
@@ -413,6 +420,7 @@ fn apply_rows(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Apply,
     ensures
         makes(*w, at, apply_node(*p), lines_of(rows@), r),
@@ -503,6 +511,7 @@ fn apply_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Apply,
     ensures
         is_table(*w, at, plan_of(*p), r),

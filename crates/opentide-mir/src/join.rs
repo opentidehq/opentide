@@ -1,6 +1,10 @@
 //! `join`: "pairs of rows equal on every `on` pair for which `where` is
 //! true", "and the unmatched rows of their side" (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -1008,6 +1012,7 @@ fn how_sided(w: &Here<'_>, p: &Plan) -> Result<(MissingKey, ListKey), Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -1104,6 +1109,7 @@ fn join_made(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
     ensures
         is_table(*w, at, plan_of(*p), r),

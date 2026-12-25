@@ -1,6 +1,10 @@
 //! `fill`: "the input, and one row for every point that a combination of
 //! `keys` in the input has no row for" (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -586,6 +590,7 @@ fn has_value(all: &Vec<Value>, at: &Value) -> bool {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
         own@.len() == fills_of(*p).names.len(),
     ensures
@@ -654,6 +659,7 @@ fn add_point(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
         own@.len() == fills_of(*p).names.len(),
         lists_of(of_input.1@) == combinations(fills_of(*p).names, lines_of(of_input.0@)),
@@ -698,6 +704,7 @@ fn add_points(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             k <= grid.many,
             n == grid.many,
             p is Fill,
@@ -751,6 +758,7 @@ fn add_points(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
         long(lists_of(all@), fills_of(*p).names.len()),
         lists_of(of_input.1@) == combinations(fills_of(*p).names, lines_of(of_input.0@)),
@@ -793,6 +801,7 @@ fn add_all(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= all@.len(),
             n == all@.len(),
             p is Fill,
@@ -858,6 +867,7 @@ fn to_fill(found: &Vec<Vec<Value>>, none: bool, on_empty: Option<OnEmpty>) -> Ve
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -929,6 +939,7 @@ fn added_rows(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
     ensures
         makes(*w, at, fill_node(*p), lines_of(rows@), r),
@@ -985,6 +996,7 @@ fn fill_made(w: &Here<'_>, p: &Plan, rows: Vec<Line>, at: Scope<'_>) -> Result<V
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
     ensures
         is_table(*w, at, plan_of(*p), r),

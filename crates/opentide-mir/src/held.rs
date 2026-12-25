@@ -2,12 +2,16 @@
 //! "Validity"), so each rule that `check` holds a part to is true of it.
 use vstd::prelude::*;
 
-use opentide_semantics::formed::{alert_parts, holds_part, part_holds, well_formed};
+use opentide_semantics::formed::{
+    alert_parts, holds_part, part_holds, plan_well, predicate_well, term_well, well_formed,
+};
 use opentide_semantics::module as means;
 use opentide_semantics::part::{
-    At, Part, Parts, Role, Way, each_argument, each_case, each_pair, each_row, each_update,
-    key_terms, one_predicate, one_term, part_at, parts, plan, plans_under, set_terms,
-    some_predicates, some_steps, some_terms,
+    At, Part, Parts, Role, Way, aggregate_own, aggregate_parts, call_parts, each_argument,
+    each_case, each_pair, each_row, each_update, frame_terms, function_parts, key_terms, left_role,
+    maybe_predicate, one_predicate, one_term, order_terms, part_at, parts, plan, plan_parts,
+    plan_under, plans_under, predicate_parts, reach_terms, right_role, set_terms, some_predicates,
+    some_steps, some_terms, term_parts, until_parts,
 };
 use opentide_semantics::provenance::lemma_part_at;
 
@@ -304,8 +308,539 @@ pub broadcast proof fn lemma_each_aggregate(m: means::Module, of: Vec<Aggregate>
         == opentide_semantics::part::aggregate_own(aggregate_of(of@[i])));
 }
 
+/// The term, or none.
+pub open spec fn maybe_term_held(m: means::Module, x: Option<Term>) -> bool {
+    x matches Some(x) ==> are_parts(m, one_term(term_of(x)))
+}
+
+/// The predicate, or none.
+pub open spec fn maybe_held(m: means::Module, p: Option<Predicate>) -> bool {
+    p matches Some(p) ==> are_parts(m, one_predicate(predicate_of(p)))
+}
+
+/// What a plan node holds is held, each by its name.
+pub open spec fn plan_opened(m: means::Module, p: Plan) -> bool {
+    match p {
+        Plan::Source { window, .. } | Plan::Alerts { window, .. } => are_parts(
+            m,
+            reach_terms(reach_of(window)),
+        ),
+        Plan::Reference { .. } | Plan::Ref { .. } => true,
+        Plan::Values { rows, .. } => are_parts(m, each_row(rows_of(rows)).flatten()),
+        Plan::Filter { input, condition } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, one_predicate(predicate_of(condition)))
+        },
+        Plan::Map { input, set, .. } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, set_terms(columns_of(set)))
+        },
+        Plan::Expand { input, .. } | Plan::Write { input, .. } => are_parts(
+            m,
+            plan(plan_of(*input)),
+        ),
+        Plan::Hop { input, time, origin, .. } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, one_term(term_of(time)))
+            &&& maybe_term_held(m, origin)
+        },
+        Plan::Union { inputs, .. } => are_parts(m, plans_under(plans_of(inputs), Seq::empty())),
+        Plan::Group { input, keys, aggs, .. } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, some_terms(terms_of(keys.terms)))
+            &&& are_parts(m, aggregate_parts(aggregates_of(aggs)))
+        },
+        Plan::Window { input, partition, order, frame, before, after, aggs } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, some_terms(terms_of(partition.terms)))
+            &&& are_parts(m, order_terms(ordering_of(order)))
+            &&& are_parts(m, frame_terms(frame_of(frame)))
+            &&& maybe_held(m, before)
+            &&& maybe_held(m, after)
+            &&& are_parts(m, aggregate_parts(aggregates_of(aggs)))
+        },
+        Plan::Session { input, partition, order, time, starts, ends, .. } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, some_terms(terms_of(partition.terms)))
+            &&& are_parts(m, order_terms(ordering_of(order)))
+            &&& are_parts(m, one_term(term_of(time)))
+            &&& maybe_held(m, starts)
+            &&& maybe_held(m, ends)
+        },
+        Plan::Scan { input, partition, order, state, steps, emit } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, some_terms(terms_of(partition.terms)))
+            &&& are_parts(m, order_terms(ordering_of(order)))
+            &&& are_parts(m, set_terms(columns_of(state)))
+            &&& are_parts(m, each_update(updates_of(steps)).flatten())
+            &&& are_parts(m, one_predicate(predicate_of(emit)))
+        },
+        Plan::Fill { input, from, to, set, .. } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, one_term(term_of(from)))
+            &&& are_parts(m, one_term(term_of(to)))
+            &&& are_parts(m, set_terms(columns_of(set)))
+        },
+        Plan::Keep { input, per, order, .. } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, some_terms(terms_of(per.terms)))
+            &&& are_parts(m, order_terms(ordering_of(order)))
+        },
+        Plan::Join { left, right, on, condition, .. } => {
+            &&& are_parts(m, plan(plan_of(*left)))
+            &&& are_parts(m, plan(plan_of(*right)))
+            &&& are_parts(m, each_pair(ends_of(on)).flatten())
+            &&& maybe_held(m, condition)
+        },
+        Plan::Sequence { steps, order, until, .. } => {
+            &&& are_parts(m, some_steps(steps_of(steps)))
+            &&& are_parts(m, order_terms(ordering_of(order)))
+            &&& until matches Some(until) ==> are_parts(m, plan(plan_of(*until.input)))
+                && are_parts(m, some_terms(terms_of(until.by)))
+        },
+        Plan::Path { link, from, to, time, start, end, .. } => {
+            &&& are_parts(m, plan(plan_of(*link)))
+            &&& are_parts(m, one_term(term_of(from)))
+            &&& are_parts(m, one_term(term_of(to)))
+            &&& maybe_term_held(m, time)
+            &&& maybe_held(m, start)
+            &&& maybe_held(m, end)
+        },
+        Plan::Apply { input, params, plan: inner, .. } => {
+            &&& are_parts(m, plan(plan_of(*input)))
+            &&& are_parts(m, plan(plan_of(*inner)))
+            &&& are_parts(m, set_terms(columns_of(params)))
+        },
+        Plan::Opaque { call, inputs, .. } => {
+            &&& are_parts(m, plans_under(plans_of(inputs), Seq::empty()))
+            &&& are_parts(m, call_parts(opaque_of(call)))
+        },
+    }
+}
+
+/// The same plans under something else.
+proof fn lemma_plans_held(m: means::Module, of: Seq<means::Plan>, roles: Seq<Role>)
+    requires
+        are_parts(m, plans_under(of, roles)),
+    ensures
+        are_parts(m, plans_under(of, Seq::empty())),
+{
+    reveal(are_parts);
+    let (a, b) = (plans_under(of, roles), plans_under(of, Seq::empty()));
+    assert forall|i: int| 0 <= i < b.len() implies holds_part(m, (#[trigger] b[i]).0) by {
+        assert(holds_part(m, a[i].0));
+    }
+}
+
+/// A `group` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_group(m: means::Module, p: Plan)
+    requires
+        p is Group,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    if let Plan::Group { input: in_plan, keys, aggs, on_empty, .. } = p {
+        let input = if keyed_of(keys).terms.len() == 0 && (match on_empty { Some(v) => Some(chosen(v)), None => None }) != Some(means::Choice::Set(opentide_semantics::words::OnEmpty::None)) { plan_under(plan_of(*in_plan), Role::Optional) } else { plan(plan_of(*in_plan)) };
+        let p0 = input;
+        let p1 = some_terms(keyed_of(keys).terms);
+        let p2 = aggregate_parts(aggregates_of(aggs));
+        lemma_both(m, p0 + p1, p2);
+        lemma_both(m, p0, p1);
+        assert(plan_parts(plan_of(p)) == p0 + p1 + p2);
+        lemma_plan_held(m, plan_of(*in_plan), seq![Role::Optional]);
+    }
+}
+
+/// A `window` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_window(m: means::Module, p: Plan)
+    requires
+        p is Window,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    if let Plan::Window { input, partition, order, frame, before, after, aggs } = p {
+        let p0 = plan(plan_of(*input));
+        let p1 = some_terms(keyed_of(partition).terms);
+        let p2 = order_terms(ordering_of(order));
+        let p3 = frame_terms(frame_of(frame));
+        let p4 = maybe_predicate(match before { Some(v) => Some(predicate_of(v)), None => None });
+        let p5 = maybe_predicate(match after { Some(v) => Some(predicate_of(v)), None => None });
+        let p6 = aggregate_parts(aggregates_of(aggs));
+        lemma_both(m, p0 + p1 + p2 + p3 + p4 + p5, p6);
+        lemma_both(m, p0 + p1 + p2 + p3 + p4, p5);
+        lemma_both(m, p0 + p1 + p2 + p3, p4);
+        lemma_both(m, p0 + p1 + p2, p3);
+        lemma_both(m, p0 + p1, p2);
+        lemma_both(m, p0, p1);
+        assert(plan_parts(plan_of(p)) == p0 + p1 + p2 + p3 + p4 + p5 + p6);
+    }
+}
+
+/// A `session` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_session(m: means::Module, p: Plan)
+    requires
+        p is Session,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    if let Plan::Session { input, partition, order, time, starts, ends, .. } = p {
+        let p0 = plan(plan_of(*input));
+        let p1 = some_terms(keyed_of(partition).terms);
+        let p2 = order_terms(ordering_of(order));
+        let p3 = one_term(term_of(time));
+        let p4 = maybe_predicate(match starts { Some(v) => Some(predicate_of(v)), None => None });
+        let p5 = maybe_predicate(match ends { Some(v) => Some(predicate_of(v)), None => None });
+        lemma_both(m, p0 + p1 + p2 + p3 + p4, p5);
+        lemma_both(m, p0 + p1 + p2 + p3, p4);
+        lemma_both(m, p0 + p1 + p2, p3);
+        lemma_both(m, p0 + p1, p2);
+        lemma_both(m, p0, p1);
+        assert(plan_parts(plan_of(p)) == p0 + p1 + p2 + p3 + p4 + p5);
+    }
+}
+
+/// A `scan` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_scan(m: means::Module, p: Plan)
+    requires
+        p is Scan,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    if let Plan::Scan { input, partition, order, state, steps, emit } = p {
+        let p0 = plan(plan_of(*input));
+        let p1 = some_terms(keyed_of(partition).terms);
+        let p2 = order_terms(ordering_of(order));
+        let p3 = set_terms(columns_of(state));
+        let p4 = each_update(updates_of(steps)).flatten();
+        let p5 = one_predicate(predicate_of(emit));
+        lemma_both(m, p0 + p1 + p2 + p3 + p4, p5);
+        lemma_both(m, p0 + p1 + p2 + p3, p4);
+        lemma_both(m, p0 + p1 + p2, p3);
+        lemma_both(m, p0 + p1, p2);
+        lemma_both(m, p0, p1);
+        assert(plan_parts(plan_of(p)) == p0 + p1 + p2 + p3 + p4 + p5);
+    }
+}
+
+/// A `fill` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_fill(m: means::Module, p: Plan)
+    requires
+        p is Fill,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    broadcast use {lemma_both, lemma_plan_held};
+
+}
+
+/// A `path` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_path(m: means::Module, p: Plan)
+    requires
+        p is Path,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    broadcast use {lemma_both, lemma_plan_held};
+
+}
+
+/// A `sequence` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_sequence(m: means::Module, p: Plan)
+    requires
+        p is Sequence,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    if let Plan::Sequence { steps, order, until, .. } = p {
+        let of = match until { Some(v) => Some(until_of(v)), None => None };
+        let (p0, p1, p2) = (
+            some_steps(steps_of(steps)),
+            order_terms(ordering_of(order)),
+            until_parts(of),
+        );
+        assert(plan_parts(plan_of(p)) == p0 + p1 + p2);
+        lemma_both(m, p0 + p1, p2);
+        lemma_both(m, p0, p1);
+        if let Some(until) = until {
+            let input = plan_of(*until.input);
+            assert(p2 == plan_under(input, Role::Forbidden) + some_terms(terms_of(until.by)));
+            lemma_both(m, plan_under(input, Role::Forbidden), some_terms(terms_of(until.by)));
+            lemma_plan_held(m, input, seq![Role::Forbidden]);
+        }
+    }
+}
+
+/// A `apply` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_apply(m: means::Module, p: Plan)
+    requires
+        p is Apply,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    broadcast use {lemma_both, lemma_plan_held};
+
+}
+
+/// A `hop` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_hop(m: means::Module, p: Plan)
+    requires
+        p is Hop,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    broadcast use {lemma_both, lemma_plan_held};
+
+}
+
+/// A `keep` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_keep(m: means::Module, p: Plan)
+    requires
+        p is Keep,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    if let Plan::Keep { input, per, order, .. } = p {
+        let p0 = plan(plan_of(*input));
+        let p1 = some_terms(keyed_of(per).terms);
+        let p2 = order_terms(ordering_of(order));
+        lemma_both(m, p0 + p1, p2);
+        lemma_both(m, p0, p1);
+        assert(plan_parts(plan_of(p)) == p0 + p1 + p2);
+    }
+}
+
+/// A `join` opened.
+#[verifier::spinoff_prover]
+proof fn lemma_join(m: means::Module, p: Plan)
+    requires
+        p is Join,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    broadcast use {lemma_both, lemma_plan_held};
+
+    if let Plan::Join { kind, left, right, .. } = p {
+        let (a, b) = (
+            seq![(Part::Plan(plan_of(*left)), left_role(kind))],
+            seq![(Part::Plan(plan_of(*right)), right_role(kind))],
+        );
+        assert(seq![a[0], b[0]] =~= a + b);
+        assert(are_parts(m, a + b));
+    }
+}
+
+/// A `union` or a box opened.
+#[verifier::spinoff_prover]
+proof fn lemma_several(m: means::Module, p: Plan)
+    requires
+        p is Union || p is Opaque,
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    broadcast use lemma_both;
+
+    match p {
+        Plan::Union { inputs, .. } => {
+            lemma_plans_held(
+                m,
+                plans_of(inputs),
+                if plans_of(inputs).len() > 1 {
+                    seq![Role::Branch]
+                } else {
+                    Seq::empty()
+                },
+            );
+        },
+        Plan::Opaque { inputs, rows, .. } => {
+            lemma_plans_held(
+                m,
+                plans_of(inputs),
+                if rows is Any {
+                    seq![Role::Optional]
+                } else {
+                    Seq::empty()
+                },
+            );
+        },
+        _ => {},
+    }
+}
+
+/// Any other opened.
+#[verifier::spinoff_prover]
+proof fn lemma_other(m: means::Module, p: Plan)
+    requires
+        !(p is Group),
+        !(p is Window),
+        !(p is Session),
+        !(p is Scan),
+        !(p is Fill),
+        !(p is Path),
+        !(p is Sequence),
+        !(p is Apply),
+        !(p is Hop),
+        !(p is Keep),
+        !(p is Join),
+        !(p is Union),
+        !(p is Opaque),
+        are_parts(m, plan_parts(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+{
+    broadcast use {lemma_both, lemma_plan_held};
+
+}
+
+/// A plan node opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_plan(m: means::Module, p: Plan)
+    requires
+        are_parts(m, plan(plan_of(p))),
+    ensures
+        plan_opened(m, p),
+        plan_well(m, plan_of(p)),
+{
+    hide(plan_opened);
+    lemma_opened(m, Part::Plan(plan_of(p)), Seq::empty());
+    match p {
+        Plan::Group { .. } => lemma_group(m, p),
+        Plan::Window { .. } => lemma_window(m, p),
+        Plan::Session { .. } => lemma_session(m, p),
+        Plan::Scan { .. } => lemma_scan(m, p),
+        Plan::Fill { .. } => lemma_fill(m, p),
+        Plan::Path { .. } => lemma_path(m, p),
+        Plan::Sequence { .. } => lemma_sequence(m, p),
+        Plan::Apply { .. } => lemma_apply(m, p),
+        Plan::Hop { .. } => lemma_hop(m, p),
+        Plan::Keep { .. } => lemma_keep(m, p),
+        Plan::Join { .. } => lemma_join(m, p),
+        Plan::Union { .. } | Plan::Opaque { .. } => lemma_several(m, p),
+        _ => lemma_other(m, p),
+    }
+}
+
+/// What a term holds is held.
+pub open spec fn term_opened(m: means::Module, x: Term) -> bool {
+    match x {
+        Term::Call(of, args, _) => {
+            &&& are_parts(m, some_terms(terms_of(args)))
+            &&& are_parts(m, function_parts(function_of(of)))
+        },
+        Term::Choose(cases, otherwise) => {
+            &&& are_parts(m, each_case(cases_of(cases)).flatten())
+            &&& otherwise matches Some(x) ==> are_parts(m, one_term(term_of(*x)))
+        },
+        Term::Bool(p) => are_parts(m, one_predicate(predicate_of(*p))),
+        Term::Scalar(p, _, params) => {
+            &&& are_parts(m, plan(plan_of(*p)))
+            &&& are_parts(m, set_terms(columns_of(params)))
+        },
+        Term::Opaque(call) => are_parts(m, call_parts(opaque_of(call))),
+        Term::Open(open) => are_parts(m, term_parts(means::Term::Open(open_term_of(open)))),
+        _ => true,
+    }
+}
+
+/// A term opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_term(m: means::Module, x: Term)
+    requires
+        are_parts(m, one_term(term_of(x))),
+    ensures
+        term_opened(m, x),
+        term_well(term_of(x)),
+{
+    broadcast use {lemma_both, lemma_plan_held};
+
+    lemma_opened(m, Part::Term(term_of(x)), Seq::empty());
+}
+
+/// What a predicate holds is held.
+pub open spec fn predicate_opened(m: means::Module, p: Predicate) -> bool {
+    match p {
+        Predicate::All(of) | Predicate::Any(of) => are_parts(m, some_predicates(predicates_of(of))),
+        Predicate::Not(p) | Predicate::Settle(p) => are_parts(m, one_predicate(predicate_of(*p))),
+        Predicate::Lit(_) => true,
+        Predicate::Present(x, _) | Predicate::Truth(x) => are_parts(m, one_term(term_of(x))),
+        Predicate::Some(x, _, p) | Predicate::Every(x, _, p) => {
+            &&& are_parts(m, one_term(term_of(x)))
+            &&& are_parts(m, one_predicate(predicate_of(*p)))
+        },
+        Predicate::Test(t) => are_parts(m, predicate_parts(means::Predicate::Test(test_of(t)))),
+        Predicate::Open(open) => are_parts(
+            m,
+            predicate_parts(means::Predicate::Open(open_predicate_of(open))),
+        ),
+    }
+}
+
+/// A predicate opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_predicate(m: means::Module, p: Predicate)
+    requires
+        are_parts(m, one_predicate(predicate_of(p))),
+    ensures
+        predicate_opened(m, p),
+        predicate_well(m, predicate_of(p)),
+{
+    broadcast use lemma_both;
+
+    lemma_opened(m, Part::Predicate(predicate_of(p)), Seq::empty());
+}
+
+/// What an aggregate reads is held.
+pub open spec fn aggregate_opened(m: means::Module, a: Aggregate) -> bool {
+    &&& maybe_term_held(m, a.of)
+    &&& maybe_held(m, a.condition)
+    &&& a.order matches Some(order) ==> are_parts(m, order_terms(ordering_of(order)))
+}
+
+/// An aggregate opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_aggregate(m: means::Module, a: Aggregate)
+    requires
+        are_parts(m, aggregate_own(aggregate_of(a))),
+    ensures
+        aggregate_opened(m, a),
+{
+    broadcast use lemma_both;
+
+    if let Some(p) = a.condition {
+        assert(are_parts(m, seq![(Part::Predicate(predicate_of(p)), seq![Role::Optional])]));
+        lemma_one(
+            m,
+            seq![(Part::Predicate(predicate_of(p)), seq![Role::Optional])],
+            0,
+            Part::Predicate(predicate_of(p)),
+            Seq::empty(),
+        );
+    }
+}
+
 /// What the evaluator uses of these.
-pub broadcast group held {
+pub broadcast group held_parts {
     lemma_both,
     lemma_plan_held,
     lemma_each_term,

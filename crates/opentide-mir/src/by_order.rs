@@ -1,6 +1,10 @@
 //! What a row, or a value of one, is ordered by, in every world and scope
 //! that these are (specs/mir.md, "Keys, order and frames").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{key_terms, order_terms as ordering_parts};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -115,6 +119,8 @@ proof fn lemma_place_of(f: World, order: Seq<means::OrderKey>, s: Sees)
 
 /// The values of an order's terms.
 #[verus_spec(r =>
+    requires
+        all_held(*w, key_terms(order_of(*order))),
     ensures
         all_give(*w, at, of_terms(order_terms(order_of(*order))), order@.len(), to_values(r)),
         r matches Ok(r) ==> r@.len() == order@.len(),
@@ -130,6 +136,7 @@ fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Ve
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, key_terms(order_of(*order))),
             i <= order@.len(),
             out@.len() == i,
             each_one == of_terms(order_terms(order_of(*order))),
@@ -203,6 +210,8 @@ proof fn lemma_place_by(w: Here, at: Scope, order: Vec<OrderKey>, r: Result<Vec<
 
 /// The place of what is read here, by an order's keys.
 #[verus_spec(r =>
+    requires
+        all_held(*w, key_terms(order_of(*order))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -245,6 +254,7 @@ proof fn lemma_as_many(w: Here, order: Choice<Vec<OrderKey>>, keys: Vec<OrderKey
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, ordering_parts(ordering_of(*order))),
         all_run(*w, ordering_of(*order), ways@),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -280,6 +290,8 @@ pub(crate) fn place(
 
 /// What the first term of an order's keys gives.
 #[verus_spec(r =>
+    requires
+        all_held(*w, key_terms(order_of(*order))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -304,6 +316,8 @@ fn first_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Value,
 /// What the first term of an order gives.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, ordering_parts(ordering_of(*order))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,

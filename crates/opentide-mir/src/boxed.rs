@@ -1,6 +1,10 @@
 //! `box`: "a part whose answer nobody can compute from the query"
 //! (specs/mir.md, "Boxes").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{call_parts, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -395,6 +399,7 @@ fn answer_to(v: &Value, may_drop: bool, names: &Option<Vec<String>>, line: &Line
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, call_parts(opaque_of(*call))),
         inputs@.len() > 0,
         i < inputs@[0]@.len(),
     ensures
@@ -471,6 +476,8 @@ fn answer_nth(
 /// The answer to all inputs together.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, call_parts(opaque_of(*call))),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -559,6 +566,8 @@ fn answer_all(
 /// The table of a box, given its inputs'.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, call_parts(opaque_of(*call))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -615,6 +624,7 @@ fn answers(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, call_parts(opaque_of(*call))),
             i <= many,
             inputs@.len() > 0,
             many == inputs@[0]@.len(),
@@ -649,6 +659,7 @@ fn answers(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Opaque,
     ensures
         is_table(*w, at, plan_of(*p), r),

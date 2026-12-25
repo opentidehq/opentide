@@ -1,6 +1,10 @@
 //! The sessions a partition of a `session` falls into (specs/mir.md,
 //! "Plans"), in every world and scope that these are.
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -48,7 +52,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::term_of;
+use crate::view::{plan_of, term_of};
 
 /// What closes a session, as every environment takes it.
 #[verus_verify]
@@ -309,6 +313,7 @@ proof fn lemma_one_more(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Session,
         row < table@.len(),
     ensures
@@ -402,6 +407,7 @@ fn step(
     with
         Ghost(many): Ghost<nat>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         breaks_by(*w, *p, *of),
         p is Session,
         all_stand(rows@, table@.len() as int, many),
@@ -448,6 +454,7 @@ pub(crate) fn sessions(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             p is Session,
             breaks_by(*w, *p, *of),

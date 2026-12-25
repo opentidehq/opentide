@@ -2,6 +2,10 @@
 //! in every world and scope that these are.
 use std::cmp::Ordering;
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{aggregate_own, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -53,7 +57,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{agg_of, aggregate_of, aggregates_of, frame_of, ordering_of, term_of};
+use crate::view::{agg_of, aggregate_of, aggregates_of, frame_of, ordering_of, plan_of, term_of};
 use crate::work::compare_key;
 
 verus! {
@@ -190,6 +194,7 @@ fn before(ways: &Vec<Way>, part: &Vec<Stood>, i: usize) -> usize {
     with
         Ghost(many): Ghost<nat>,
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         all_stand(part@, table@.len() as int, many),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
@@ -307,6 +312,7 @@ proof fn lemma_over_frame(
     with
         Ghost(many): Ghost<nat>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { aggs, .. } && nth < aggs@.len() && reads_frame(
             aggs@[nth as int].agg,
         ),
@@ -393,6 +399,7 @@ fn over_frame(
 #[verus_verify(spinoff_prover, rlimit(40))]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { order, aggs, .. } && all_run(*w, ordering_of(*order), ways@) && nth
             < aggs@.len(),
         i < part@.len(),

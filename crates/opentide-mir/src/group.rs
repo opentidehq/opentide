@@ -1,6 +1,10 @@
 //! `group`: "one row per combination of keys: the keys and the aggregates"
 //! (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -346,6 +350,7 @@ fn groups_kept(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Group,
         are_rows(group.rows@, table@.len() as int),
     ensures
@@ -426,6 +431,7 @@ fn key_values(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Group,
         are_rows(group.rows@, table@.len() as int),
     ensures
@@ -511,6 +517,7 @@ fn one_group(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Group,
         all_within(kept@, table@.len() as int),
     ensures
@@ -543,6 +550,7 @@ fn group_rows(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= kept@.len(),
             p is Group,
             all_within(kept@, table@.len() as int),
@@ -583,6 +591,7 @@ fn group_rows(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Group,
     ensures
         makes(*w, at, group_node(parts_of(*p).0, parts_of(*p).1), lines_of(rows@), r),
@@ -668,6 +677,7 @@ fn group_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Group,
     ensures
         is_table(*w, at, plan_of(*p), r),

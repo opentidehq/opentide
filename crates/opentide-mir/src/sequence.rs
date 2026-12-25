@@ -1,6 +1,10 @@
 //! `sequence`: "one row per occurrence of the steps" (specs/mir.md,
 //! "Sequences").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{plan, some_steps};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -164,6 +168,8 @@ proof fn lemma_steps(steps: Vec<Step>, f: World, s: Sees)
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, some_steps(steps_of(*steps))),
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps: own, .. } && *own == *steps,
     ensures
         all_give(*w, at, of_inputs(steps@), steps@.len(), to_tables(r)),
@@ -189,6 +195,8 @@ fn step_tables(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, some_steps(steps_of(*steps))),
+            all_held(*w, plan(plan_of(*p))),
             i <= steps@.len(),
             out@.len() == i,
             p matches Plan::Sequence { steps: own, .. } && *own == *steps,
@@ -279,6 +287,7 @@ spec fn until_entered(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
             *w,
             ordering_of(*order),
@@ -309,6 +318,7 @@ fn all_entered(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= lines@.len(),
             out@.len() == i,
             p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
@@ -642,6 +652,7 @@ proof fn lemma_waits(w: Here, h: Hunt, p: Plan, at: Scope, read: Seq<Met>, r: Re
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         forall|f: World, s: Sees| suits(*w, f) ==> (#[trigger] search(*h, *p, f, s)).seq.pick == pick,
     ensures
@@ -950,6 +961,7 @@ proof fn lemma_is_after(
 /// The same, their rows held before they are made.
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         forall|f: World, s: Sees| suits(*w, f) ==> (#[trigger] search(*h, *p, f, s)).seq.pick == pick,
     ensures
@@ -981,6 +993,7 @@ fn look_and_hold<'a>(
         Ghost(tables): Ghost<Seq<Seq<Entry>>>,
         Ghost(until): Ghost<Seq<Entry>>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps, order, .. } && h.lines@.len() == steps@.len() && all_run(
             *w,
             ordering_of(*order),
@@ -1026,6 +1039,7 @@ fn hunted(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
             *w,
             ordering_of(*order),
@@ -1157,6 +1171,8 @@ spec fn until_if(p: Plan) -> Option<means::Until> {
 /// The rows of `until`; none where there is none.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -1178,6 +1194,7 @@ fn until_rows(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended>
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
             *w,
             ordering_of(*order),
@@ -1413,6 +1430,7 @@ proof fn lemma_ended(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Sequence,
     ensures
         is_table(*w, at, plan_of(*p), r),

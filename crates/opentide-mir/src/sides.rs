@@ -1,6 +1,10 @@
 //! Which rows of the two sides of a `join` match: "pairs of rows equal on
 //! every `on` pair for which `where` is true" (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{each_pair, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -54,7 +58,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, ends_of, predicate_of, term_of};
+use crate::view::{chosen, ends_of, plan_of, predicate_of, term_of};
 use crate::work::compare_keys;
 
 /// The keys of a row, those that stand alone among them.
@@ -173,6 +177,8 @@ pub open(crate) spec fn to_all_keys(r: Result<Vec<Keys>, Ended>) -> Result<
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, each_pair(ends_of(*on)).flatten()),
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Join { on: own, .. } && *own == *on,
     ensures
         all_give(
@@ -208,6 +214,8 @@ fn side_values(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, each_pair(ends_of(*on)).flatten()),
+            all_held(*w, plan(plan_of(*p))),
             i <= on@.len(),
             xs.len() == on@.len(),
             xs == side_terms(*p, first),
@@ -258,6 +266,7 @@ fn side_values(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
         sides_by(*w, *p, how),
     ensures
@@ -304,6 +313,7 @@ fn keys_of_row(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
         sides_by(*w, *p, how),
     ensures
@@ -337,6 +347,7 @@ pub(crate) fn keys_of_side(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             out@.len() == i,
             p is Join,
@@ -577,6 +588,8 @@ pub(crate) struct Pairing<'a> {
 /// Whether a pair meets the condition.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
     ensures
         forall|f: World, s: Sees, j: int| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -636,6 +649,7 @@ fn meets(w: &Here<'_>, p: &Plan, left: &Row, right: &Row, at: Scope<'_>) -> Resu
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
         is_paired(*of),
         i < of.left@.len(),
@@ -664,6 +678,7 @@ fn matches_of(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             j <= of.right@.len(),
             is_paired(*of),
             i < of.left@.len(),
@@ -731,6 +746,7 @@ fn matches_of(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
         is_paired(*of),
     ensures
@@ -759,6 +775,7 @@ pub(crate) fn every_match(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= of.left@.len(),
             out@.len() == i,
             p is Join,

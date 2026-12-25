@@ -3,6 +3,10 @@
 
 use std::cmp::Ordering;
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -385,6 +389,7 @@ fn first_rows(ways: &Vec<Way>, rows: Vec<Stood>, of: Cut) -> Result<Vec<Stood>, 
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Keep { order, .. } && all_run(*w, ordering_of(*order), ways@),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -433,6 +438,7 @@ fn of_group(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Keep { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         all_within(groups@, table@.len() as int),
     ensures
@@ -466,6 +472,7 @@ fn of_groups(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= groups@.len(),
             *p matches Plan::Keep { order, .. } && all_run(*w, ordering_of(order), how.0@),
             all_within(groups@, table@.len() as int),
@@ -587,6 +594,7 @@ fn cut(w: &Here<'_>, p: &Plan) -> Result<Cut, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Keep,
     ensures
         makes(*w, at, keep_node(*p), lines_of(rows@), r),
@@ -667,6 +675,7 @@ fn keep_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Keep,
     ensures
         is_table(*w, at, plan_of(*p), r),

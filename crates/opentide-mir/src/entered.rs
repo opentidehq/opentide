@@ -1,6 +1,10 @@
 //! The rows of a step of a `sequence`, each once under each of its keys
 //! (specs/mir.md, "Sequences").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -53,7 +57,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{ordering_of, terms_of};
+use crate::view::{ordering_of, plan_of, terms_of};
 
 /// A row of a step, under one of its keys.
 #[verus_verify]
@@ -391,6 +395,7 @@ fn under_each(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
         is_read_at(*p, step as int),
         i < rows@.len(),
@@ -479,6 +484,7 @@ fn entered_row(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_read_at(*p, step as int),
         p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
     ensures
@@ -518,6 +524,7 @@ pub(crate) fn entered(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
             is_read_at(*p, step as int),

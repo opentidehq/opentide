@@ -2,6 +2,10 @@
 //! row for which `before` is true, and after one for which `after` is"
 //! (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{maybe_predicate, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -31,7 +35,7 @@ use crate::terms::pred;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::predicate_of;
+use crate::view::{plan_of, predicate_of};
 
 verus! {
 
@@ -132,6 +136,7 @@ proof fn lemma_parts_stop(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, maybe_predicate(match *p { Some(p) => Some(predicate_of(p)), None => None })),
         row < table@.len(),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
@@ -178,6 +183,7 @@ pub(crate) fn holds(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Window,
         row < table@.len(),
     ensures
@@ -289,6 +295,7 @@ fn put(out: &mut Vec<Vec<Stood>>, one: Stood, starts: bool, ends: bool) {
     with
         Ghost(many): Ghost<nat>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Window,
         all_stand(rows@, table@.len() as int, many),
     ensures
@@ -328,6 +335,7 @@ pub(crate) fn fallen(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             out@.len() > 0,
             lines == lines_of(table@),

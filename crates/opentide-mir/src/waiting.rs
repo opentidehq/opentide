@@ -1,6 +1,10 @@
 //! What a state machine finds that reads the rows of a `sequence` once, in
 //! order (specs/mir.md, "Sequences", `pending`).
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -10,7 +14,6 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{self as formal, Entry, Found, Shared, Waiting, last_of};
 
-#[cfg(verus_keep_ghost)]
 use crate::every::{all_whole, founds_of, lemma_extending, to_founds};
 use crate::every::{copied, with_one};
 #[cfg(verus_keep_ghost)]
@@ -26,6 +29,9 @@ use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
 use crate::scope::{Here, Scope};
+#[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use crate::view::plan_of;
 
 verus! {
 
@@ -724,6 +730,7 @@ spec fn does_move(
     with
         Ghost(all): Ghost<Waiting>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         i < h.wanted@.len(),
         are_waiting(*h, old(waiting)@, all),
@@ -810,6 +817,7 @@ fn moves<'a>(
     with
         Ghost(all): Ghost<Waiting>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         i < h.wanted@.len(),
         are_waiting(*h, old(waiting)@, all),
@@ -901,6 +909,7 @@ fn reads_one<'a>(
     with
         Ghost(all): Ghost<Waiting>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         are_waiting(*h, old(waiting)@, all),
         is_met(*h, row),
@@ -947,6 +956,7 @@ fn reads<'a>(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             n <= h.wanted@.len(),
             is_ready(*w, *h, *p),
             is_met(*h, own),
@@ -994,6 +1004,7 @@ fn reads<'a>(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         all_met(*h, rows@),
     ensures
@@ -1025,6 +1036,7 @@ pub(crate) fn pending<'a>(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             is_ready(*w, *h, *p),
             all_met(*h, rows@),

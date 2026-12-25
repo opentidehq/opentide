@@ -1,6 +1,10 @@
 //! The values an aggregate reads, row by row, and its value (specs/mir.md,
 //! "Aggregates"), in every world and scope that these are.
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::aggregate_own;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -163,6 +167,7 @@ pub open(crate) spec fn ways_are(
 /// The place of a value among those an aggregate reads.
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
     ensures
         forall|f: World, s: Sees, j: int|
@@ -219,6 +224,7 @@ fn place_here(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
     ensures
         rows_give(
@@ -250,6 +256,7 @@ fn placed_items(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, aggregate_own(aggregate_of(*a))),
             i <= values@.len(),
             ways_are(*w, a.order, ways@),
             each_one == of_values(order_if(a.order), values_of(*values), row as int),
@@ -302,6 +309,7 @@ fn placed_items(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
         a.of is Some,
     ensures
@@ -488,6 +496,7 @@ proof fn lemma_all_items(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
         a.of is Some,
         are_rows(rows@, table@.len() as int),
@@ -530,6 +539,7 @@ pub(crate) fn items(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, aggregate_own(aggregate_of(*a))),
             i <= rows@.len(),
             a.of is Some,
             ways_are(*w, a.order, ways@),

@@ -1,5 +1,11 @@
 //! The table of a plan (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{
+    one_predicate, one_term, plan, plans_under, reach_terms, set_terms,
+};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -160,6 +166,8 @@ pub(crate) proof fn lemma_tables(f: World, xs: Seq<means::Plan>, s: Sees)
 /// The table of a plan.
 #[verus_verify(spinoff_prover, rlimit(40))]
 #[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
     ensures
         is_table(*w, at, plan_of(*p), r),
     decreases w.left, *p, 2 * usize::MAX as nat + 20,
@@ -372,6 +380,7 @@ proof fn lemma_map_node(w: Here, at: Scope, p: means::Plan)
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Filter,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -418,6 +427,7 @@ fn filtered(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Map,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -455,6 +465,7 @@ fn with_columns(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ende
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Union,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -473,6 +484,7 @@ fn united(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Write,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -551,6 +563,8 @@ pub open(crate) spec fn to_bounds(r: Result<(Value, Value, Edges), Ended>) -> Re
 
 /// The times a source's window goes from and to, and its edges.
 #[verus_spec(r =>
+    requires
+        all_held(*w, reach_terms(reach_of(*window))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -575,6 +589,7 @@ fn window_of(w: &Here<'_>, window: &Reach, at: Scope<'_>) -> Result<(Value, Valu
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Source || p is Alerts,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -704,6 +719,7 @@ fn read_reference(rows: &Vec<Row>) -> Vec<Line> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Ref,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -1004,6 +1020,7 @@ proof fn lemma_hop_node(w: Here, at: Scope, p: means::Plan)
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Expand,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -1111,6 +1128,7 @@ fn expand_rows(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Hop,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -1198,6 +1216,7 @@ fn hop(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     with
         Ghost(of): Ghost<Hops>,
     requires
+        all_held(*w, one_term(term_of(*time))),
         of.time == term_of(*time),
         of.names == (names.0@, names.1@),
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> taken(f.env, of.size)
@@ -1230,6 +1249,7 @@ fn hop_rows(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, one_term(term_of(*time))),
             i <= rows@.len(),
             of.time == term_of(*time),
             of.names == (names.0@, names.1@),
@@ -1272,6 +1292,8 @@ fn hop_rows(
 
 /// The rows of which a predicate is true.
 #[verus_spec(r =>
+    requires
+        all_held(*w, one_predicate(predicate_of(*p))),
     ensures
         makes(*w, at, filter_node(predicate_of(*p)), lines_of(rows@), r),
     decreases w.left, *p, 5nat,
@@ -1291,6 +1313,7 @@ fn filter(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, one_predicate(predicate_of(*p))),
             i <= rows@.len(),
             each_one == of_passing(predicate_of(*p), lines_of(rows@)),
             rows_give(*w, at, each_one, i as nat, Ok(lines_of(out@))),
@@ -1334,6 +1357,8 @@ fn filter(
 
 /// The values of the terms of some columns.
 #[verus_spec(r =>
+    requires
+        all_held(*w, set_terms(columns_of(*set))),
     ensures
         all_give(*w, at, of_sets(columns_of(*set)), set@.len(), to_values(r)),
         r matches Ok(r) ==> r@.len() == set@.len(),
@@ -1353,6 +1378,7 @@ pub(crate) fn set_values(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, set_terms(columns_of(*set))),
             i <= set@.len(),
             out@.len() == i,
             each_one == of_sets(columns_of(*set)),
@@ -1415,6 +1441,8 @@ pub(crate) fn names_set(set: &Vec<(String, Term)>) -> Vec<String> {
 
 /// "Each row with the new columns."
 #[verus_spec(r =>
+    requires
+        all_held(*w, set_terms(columns_of(*set))),
     ensures
         makes(
             *w,
@@ -1446,6 +1474,7 @@ fn map(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, set_terms(columns_of(*set))),
             i <= rows@.len(),
             names@.len() == set@.len(),
             names_of(names) == heads(of),
@@ -1498,6 +1527,7 @@ fn map(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Values,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -1524,6 +1554,7 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             *p == (Plan::Values { columns: *columns, rows: *rows }),
             each_one == of_laid(names_of(*columns), rows_of(*rows)),
@@ -1580,6 +1611,8 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
 
 /// The tables of some plans.
 #[verus_spec(r =>
+    requires
+        all_held(*w, plans_under(plans_of(*xs), Seq::empty())),
     ensures
         all_give(*w, at, of_plans(plans_of(*xs)), xs@.len(), to_tables(r)),
     decreases w.left, *xs,
@@ -1594,6 +1627,7 @@ pub(crate) fn tables(w: &Here<'_>, xs: &Vec<Plan>, at: Scope<'_>) -> Result<Vec<
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plans_under(plans_of(*xs), Seq::empty())),
             i <= xs@.len(),
             each_one == of_plans(plans_of(*xs)),
             all_give(*w, at, each_one, i as nat, Ok(tables_of(out@))),

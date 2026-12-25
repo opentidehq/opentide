@@ -1,6 +1,10 @@
 //! Aggregates over some rows of a table (specs/mir.md, "Aggregates"), in every
 //! world and scope that these are.
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{aggregate_own, aggregate_parts};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -196,6 +200,7 @@ fn values_in_order(ways: &Vec<Way>, of: &Vec<Taken>) -> Vec<Value> {
 /// The rows an aggregate reads: those of which its `where` is true.
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
@@ -308,6 +313,7 @@ fn dealt(g: &Environment, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
         a.of is Some,
         are_rows(rows@, table@.len() as int),
@@ -395,6 +401,7 @@ fn in_turn(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         a.of is Some,
         are_rows(rows@, table@.len() as int),
     ensures
@@ -488,6 +495,7 @@ fn values_taken(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -563,6 +571,7 @@ fn read_exactly(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -702,6 +711,7 @@ pub(crate) fn columns_of_aggs(of: &Vec<Aggregate>) -> Vec<String> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_parts(aggregates_of(*of))),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -734,6 +744,7 @@ pub(crate) fn all_over_rows(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, aggregate_parts(aggregates_of(*of))),
             i <= of@.len(),
             out@.len() == i,
             are_rows(rows@, table@.len() as int),

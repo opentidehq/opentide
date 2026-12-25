@@ -1,6 +1,10 @@
 //! `path`: "one row per chain of min to max link rows" (specs/mir.md,
 //! "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, held_parts, lemma_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -454,6 +458,7 @@ pub(crate) fn row_under(prefix: &str, row: &Row) -> Row {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Path,
         i < rows@.len(),
     ensures
@@ -515,6 +520,7 @@ fn link(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Path,
     ensures
         all_give(*w, at, of_links(*p, lines_of(rows@)), rows@.len(), to_links(r)),
@@ -536,6 +542,7 @@ fn all_links(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             out@.len() == i,
             p is Path,
@@ -690,6 +697,7 @@ fn told(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Path,
     ensures
         makes(*w, at, path_node(*p), lines_of(rows@), r),
@@ -738,6 +746,7 @@ fn path_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Path,
     ensures
         is_table(*w, at, plan_of(*p), r),
