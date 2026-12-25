@@ -8,7 +8,7 @@
 
 use crate::fuel::Tank;
 #[cfg(verus_keep_ghost)]
-use crate::input::{Tok, eof_of, kind_in, max_depth_of, range_in, text_in, tokens_of};
+use crate::input::{Tok, eof_of, kind_in, max_depth_of, range_in, text_in, tokens_of, touching};
 use crate::record::{NONE, Precede, Recorder};
 #[cfg(verus_keep_ghost)]
 use crate::record::{errors_in, replayable};
@@ -296,6 +296,32 @@ impl<'i> Parser<'i> {
             return None;
         }
         self.input.range_after(self.pos, n)
+    }
+
+    /// Whether nothing is between the `n`th significant token ahead and the
+    /// one after it: a grammar that glues what touches asks this.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+            n < 0xffff,
+        ensures
+            r ==> !self@.halted && self@.touching(n as int),
+            !r ==> self@.stalls || !self@.touching(n as int),
+    )]
+    pub fn touches(&self, n: usize) -> bool {
+        self.look() && self.input.touching_after(self.pos, n)
+    }
+
+    /// Whether nothing is between the current token and the one before it.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r ==> !self@.halted && self@.touching(-1),
+            !r ==> self@.stalls || !self@.touching(-1),
+    )]
+    pub fn touches_previous(&self) -> bool {
+        self.pos > 0 && self.look() && self.input.touching_after(self.pos - 1, 0)
     }
 
     /// The source text, for a grammar that must look past the tokens (the
@@ -1048,6 +1074,11 @@ impl Cursor {
         range_in(self.toks, self.pos + n)
     }
 
+    /// Whether nothing is between the `n`th token ahead and the one after.
+    pub open spec fn touching(self, n: int) -> bool {
+        touching(self.toks, self.pos + n)
+    }
+
     /// Whether an error is recorded.
     pub open spec fn failed(self) -> bool {
         self.errors.len() > 0
@@ -1084,6 +1115,38 @@ impl Cursor {
         &&& old.pos <= self.pos <= self.toks.len()
         &&& old.errors.is_prefix_of(self.errors)
         &&& old.halted ==> self.halted
+    }
+
+    /// At a token, which the parser will consume.
+    pub open spec fn live(self) -> bool {
+        !self.halted && self.pos < self.toks.len()
+    }
+
+    /// One token past `old`, if one was left.
+    pub open spec fn steps(self, old: Cursor) -> bool {
+        &&& self.follows(old)
+        &&& old.live() ==> self.left() < old.left()
+        &&& self.cut() || self.errors == old.errors && self.pos == if old.live() {
+            old.pos + 1
+        } else {
+            old.pos
+        }
+    }
+
+    /// What the parser is after reading a rule from `old`: at the `end` the
+    /// grammar gives it, with no error, or with an error when the grammar has
+    /// no reading. A limit that cuts the parse short leaves both open.
+    pub open spec fn reads(self, old: Cursor, end: Option<int>) -> bool {
+        &&& self.follows(old)
+        &&& self.cut() || match end {
+            Some(e) => self.pos == e && self.errors == old.errors,
+            None => self.errors.len() > old.errors.len(),
+        }
+    }
+
+    /// An error more than `old`, or a parse cut short.
+    pub open spec fn fails(self, old: Cursor) -> bool {
+        self.follows(old) && (self.cut() || self.errors.len() > old.errors.len())
     }
 
     /// The errors of `old`, or a limit hit since.
