@@ -16476,7 +16476,7 @@
     },
     "QueryExclusion": {
       "additionalProperties": true,
-      "description": "An exclusion that deploy compiles into the query.",
+      "description": "An exclusion that deploy adds to the query.",
       "properties": {
         "name": {
           "type": "string"
@@ -16550,7 +16550,7 @@
           "description": "The text that deploy sends, when exclusions were compiled into it"
         },
         "exclusions": {
-          "description": "The exclusions in `sent`, which are filters of the module",
+          "description": "The exclusions that deploy adds, which are filters of the module",
           "items": {
             "$ref": "#/$defs/QueryExclusion"
           },

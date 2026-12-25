@@ -357,6 +357,31 @@ fn a_yaral_rule_has_its_exclusions_by_name() {
     assert!(module.contains("exclusion::lab"), "{module}");
 }
 
+/// A Sysdig rule's exclusions are exceptions that deploy sends beside its condition: the
+/// module has them, and `query` is all of the condition.
+#[test]
+fn a_sysdig_rule_has_its_exclusions_by_name() {
+    let (_scratch, ws) = corpus();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/fixtures/deploy-tenants/objects/rules/sysdig-a-create.yaml");
+    let rule = std::fs::read_to_string(fixture).unwrap().replace(
+        "  sysdig:\n",
+        "  sysdig:\n    exclusions:\n      - name: lab\n        reason: r\n        owner: o\n        match: [{field: container.name, is: build-01}]\n",
+    );
+    write(&ws, "objects/rules/sysdig.yaml", &rule);
+    let (found, code) = document(&ws, &["--file", "objects/rules/sysdig.yaml"]);
+    assert_eq!(code, 0, "{found}");
+    let one = &found["queries"][0];
+    assert_eq!(one["sent"], Value::Null, "{one}");
+    assert_eq!(
+        one["exclusions"],
+        json!([{ "name": "lab", "from": "rule", "left_out": [] }])
+    );
+    let main = &one["module"]["plans"]["main"];
+    assert_eq!(main["from"], "rule", "{main}");
+    assert_eq!(main["via"][0]["name"], "exclusion::lab", "{main}");
+}
+
 /// The options that name a query do not take the code of `opentide explain <code>`.
 #[test]
 fn a_code_is_still_explained() {

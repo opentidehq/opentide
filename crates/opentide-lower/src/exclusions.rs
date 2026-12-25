@@ -25,7 +25,7 @@ use crate::session::{LeftOut, Lowered};
 
 mod filters;
 
-pub use filters::filtered;
+pub use filters::{excepted, filtered};
 
 /// An exclusion, as `via` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
