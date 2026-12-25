@@ -5,7 +5,7 @@
 //! [`crate::check`] hands each token here.
 
 use crate::check::{highlight_spans, parse_ip};
-use crate::lexer::is_number;
+use crate::scan::is_number;
 use crate::syntax::SyntaxKind as K;
 use opentide_core::ByteSpan;
 

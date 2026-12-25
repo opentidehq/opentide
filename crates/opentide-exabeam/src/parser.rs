@@ -13,9 +13,9 @@
 //! Where a token ends depends on what the grammar expects there (`a-b:c` is a
 //! field and its value, `a-b` alone free text; `[1"x TO 2]` has the bound
 //! `1"x`), so the grammar reads each token from the text with the scanners of
-//! [`crate::lexer`], where it expects one, and records it as a lexeme and an
-//! event; [`opentide_parse::build`] replays them into the tree. The blanks
-//! between tokens are trivia.
+//! [`crate::scan`], where it expects one, and records it as a lexeme and an
+//! event ([`crate::tree`]); [`opentide_parse::build`] replays them into the
+//! tree. The blanks between tokens are trivia.
 //!
 //! The checker stops at its first error. So does the grammar: the rest of the
 //! text goes into one error node, cut into the context-free lexer's pieces
@@ -27,42 +27,31 @@
 //! 20,000 levels deep. Groups and `NOT`s nest at most
 //! [`MAX_DEPTH`] levels, and a `FOREACH` holds no other.
 
-use crate::lexer::{
-    bare_end, cidr_at, field_end, hyphen_word_end, ident_end, is_number, lex, range_to_end,
-    runs_on, span, starts_with_in, starts_with_operator, statement_alias, string_end, tail,
-    trailing_limit,
-};
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
+use crate::scan::{self, Class};
+#[cfg(verus_keep_ghost)]
+use crate::scan::{at, boundary, lemma_at, lemma_run, lemma_words};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use crate::tiling::{Recorded, Tiling};
-use opentide_parse::{
-    ErrorKind, Event, Grammar, LastParse, Parse, TokenSet, build, debug_errors, debug_tree,
-};
+use crate::tree::{Tree, punctuation};
+use opentide_parse::{Grammar, LastParse, Parse, debug_errors, debug_tree};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::{lemma_boundary_ends, utf8_len};
 use std::rc::Rc;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::is_ascii_chars;
 
 /// Groups and `NOT`s nested deeper than this are a parse error,
 /// so a query cannot exhaust the stack. The reference checker's own recursion
 /// limit falls near 200 levels.
+#[verus_verify]
 pub(crate) const MAX_DEPTH: usize = 200;
 
 /// The clause keywords, in the order a statement takes them.
 pub(crate) const CLAUSES: [&str; 7] = [
     "SELECT", "FROM", "WHERE", "AS", "GROUP-BY", "ORDER-BY", "LIMIT",
 ];
-/// Every clause keyword ends a statement's filter (exabeam-1.0: `WHERE a:"b"
-/// SELECT c` is `exabeam_clause_order`, not free text).
-const STOP: [&str; 8] = [
-    "SELECT", "FROM", "WHERE", "AS", "GROUP-BY", "ORDER-BY", "LIMIT", "FOREACH",
-];
-/// Filter operators: never free text nor a value (exabeam-1.0: a missing operand).
-const OPERATOR_WORDS: [&str; 5] = ["AND", "OR", "NOT", "TO", "IN"];
-/// The operators that name no field and no function either.
-const BOOLEANS: [&str; 3] = ["AND", "OR", "NOT"];
-
-/// Whether `word` is one of `words`, in any case.
-fn is_one_of(word: &str, words: &[&str]) -> bool {
-    words.iter().any(|w| word.eq_ignore_ascii_case(w))
-}
-
 /// The tree's kinds for the toolkit: its end, its error node and its trivia.
 #[expect(
     clippy::cast_possible_truncation,
@@ -77,27 +66,59 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
 
 /// The first error: what the reference checker says, and the byte offset it
 /// says it at.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParseError {
     pub(crate) message: String,
     pub(crate) pos: usize,
+    /// Whether it names a limit of this parser, not of the grammar.
+    pub(crate) limit: bool,
 }
 
-type Read<T> = Result<T, ParseError>;
+type Read = Result<(), ParseError>;
 
-fn fail<T>(message: impl Into<String>, pos: usize) -> Read<T> {
+/// An error at `pos` where the grammar refuses the text.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r matches Err(e) && !e.limit)]
+fn fail(message: &str, pos: usize) -> Read {
+    refuse(message.to_owned(), pos)
+}
+
+/// [`fail`] with a message that quotes the text, `before` it and `after`.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r matches Err(e) && !e.limit)]
+fn fail_at(before: &str, text: &str, start: usize, end: usize, after: &str) -> Read {
+    refuse(
+        format!("{before}`{}`{after}", crate::lexer::span(text, start, end)),
+        start,
+    )
+}
+
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r matches Err(e) && !e.limit)]
+fn refuse(message: String, pos: usize) -> Read {
     Err(ParseError {
-        message: message.into(),
+        message,
         pos,
+        limit: false,
     })
 }
 
-/// An operator `word` at `pos`, where a term should be.
-fn missing_operand<T>(word: &str, pos: usize) -> Read<T> {
-    fail(
-        format!("`{word}` is an operator, not a term: an operand is missing"),
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r matches Err(e) && !e.limit)]
+fn expected(ch: char, pos: usize) -> Read {
+    refuse(format!("expected `{ch}`"), pos)
+}
+
+/// The error past [`MAX_DEPTH`], the one that names a limit.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r matches Err(e) && e.limit)]
+fn too_deep(pos: usize) -> Read {
+    Err(ParseError {
+        message: format!("nesting deeper than {MAX_DEPTH} levels"),
         pos,
-    )
+        limit: true,
+    })
 }
 
 /// A query's tree, its parse and its first error.
@@ -132,26 +153,8 @@ pub(crate) fn parses() -> usize {
 pub(crate) fn parse(source: &str) -> Parsed {
     #[cfg(test)]
     PARSES.set(PARSES.get() + 1);
-    let mut r = Reader::new(source);
-    r.start(Some(K::SourceFile));
-    let error = r.top().err();
-    if let Some(err) = &error {
-        r.events.push(Event::Error {
-            kind: ErrorKind::Syntax,
-            message: err.message.clone(),
-            expected: TokenSet::EMPTY,
-            says_expected: false,
-        });
-        r.unread();
-    }
-    while let Some(&(_, kind)) = r.open.last() {
-        match kind {
-            Some(kind) => r.complete(kind),
-            None => r.abandon(),
-        }
-    }
-    let input = crate::tiling::input(r.tiles, GRAMMAR);
-    let parse = build(&input, r.events);
+    let (tree, error) = read(source);
+    let parse = tree.finish(error.as_ref());
     Parsed {
         root: SyntaxNode::new_root(parse.green.clone()),
         parse,
@@ -192,379 +195,524 @@ pub fn syntax_tree(source: &str) -> Option<SyntaxNode> {
     parsed.parse.errors.is_empty().then(|| parsed.root.clone())
 }
 
-/// The kind of a punctuation character's token.
-fn punctuation(ch: char) -> K {
-    match ch {
-        '(' => K::LParen,
-        ')' => K::RParen,
-        '[' => K::LBracket,
-        ']' => K::RBracket,
-        '{' => K::LBrace,
-        '}' => K::RBrace,
-        ',' => K::Comma,
-        '|' => K::Pipe,
-        _ => K::Other,
-    }
-}
-
-/// The kind of a field operator's token.
-fn operator(op: &str) -> K {
-    match op {
-        "==" => K::EqEq,
-        "<=" => K::LtEq,
-        ">=" => K::GtEq,
-        ":" => K::Colon,
-        "=" => K::Eq,
-        "<" => K::Lt,
-        _ => K::Gt,
-    }
-}
-
-/// A word at the cursor: text, start, end.
-type Word<'a> = (&'a str, usize, usize);
-
 /// The grammar's cursor over the text, and what it records.
+#[verus_verify]
 struct Reader<'a> {
     text: &'a str,
+    /// A char boundary of the text, in the blanks before the next token or
+    /// past them.
     pos: usize,
+    /// How many groups and `NOT`s are open.
     depth: usize,
-    events: Vec<Event>,
-    /// The lexemes recorded, and how far they cover the text: a tiling
-    /// (`crate::tiling`, proved).
-    tiles: Tiling<'a>,
-    /// Each open node's start event, and its kind; `None` for a node that
-    /// is one only if it gets a second operand (an `OR` or `AND` chain).
-    open: Vec<(usize, Option<K>)>,
+    tree: Tree<'a>,
 }
 
-impl<'a> Reader<'a> {
-    fn new(text: &'a str) -> Self {
-        Reader {
-            text,
-            pos: 0,
-            depth: 0,
-            events: Vec::new(),
-            tiles: Tiling::new(text, K::Whitespace.raw(), K::Error.raw()),
-            open: Vec::new(),
-        }
+verus! {
+
+impl Reader<'_> {
+    /// The next character that is no blank, counted from the text's start: where
+    /// the grammar is.
+    spec fn cur(self) -> int {
+        g::after(self.text@, at(self.text@, self.pos))
     }
 
-    // -- the tree -------------------------------------------------------------
-
-    fn start(&mut self, kind: Option<K>) {
-        self.open.push((self.events.len(), kind));
-        self.events.push(Event::Start {
-            kind: kind.unwrap_or(K::Error).raw(),
-            forward_parent: None,
-        });
+    spec fn wf(self) -> bool {
+        boundary(self.text@, self.pos)
     }
 
-    /// Closes the innermost open node as `kind`.
-    fn complete(&mut self, kind: K) {
-        if let Some((at, _)) = self.open.pop() {
-            if let Some(Event::Start { kind: k, .. }) = self.events.get_mut(at) {
-                *k = kind.raw();
-            }
-            self.events.push(Event::Finish);
-        }
+    /// Whether the blanks before the next token are behind.
+    spec fn settled(self) -> bool {
+        self.wf() && at(self.text@, self.pos) == self.cur()
     }
 
-    /// Makes the innermost open node one of `kind`: an `AND` or `OR` chain
-    /// once it has its second operand, so an error inside it is inside it.
-    fn commit(&mut self, kind: K) {
-        if let Some(last) = self.open.last_mut() {
-            last.1 = Some(kind);
-        }
+    /// Whether the grammar is where it was in `old`.
+    spec fn still(self, old: Self) -> bool {
+        self.settled() && self.text == old.text && self.depth == old.depth && self.cur()
+            == old.cur()
     }
 
-    /// Drops the innermost open node: its tokens go to its parent.
-    fn abandon(&mut self) {
-        if let Some((at, _)) = self.open.pop()
-            && let Some(event) = self.events.get_mut(at)
-        {
-            *event = Event::Tombstone;
-        }
+    /// Whether the grammar went on from `old`.
+    spec fn onward(self, old: Self) -> bool {
+        self.wf() && self.text == old.text && self.depth == old.depth && old.cur() < self.cur()
     }
 
-    /// A token of `kind` over `start..end`, after the blanks before it. One
-    /// that starts before the end of the last is an error token from there,
-    /// and one inside what is already read is none (`Tiling::token`): the
-    /// lexemes never overlap. `Tiling::token` records the blanks itself
-    /// unless it records nothing, so they are recorded here only then: one
-    /// call per token on the common path (#3225's throughput).
-    fn token(&mut self, kind: K, start: usize, end: usize) {
-        // Only blanks lie between the covered end and `start` (debug builds); a
-        // `start` before the covered end reads as no gap.
-        debug_assert!(
-            self.text
-                .get(self.tiles.covered()..start)
-                .is_none_or(|gap| gap.chars().all(char::is_whitespace)),
-            "only blanks between tokens: {:?}",
-            self.text.get(self.tiles.covered()..start)
-        );
-        let recorded = match self.tiles.token(kind.raw(), start, end) {
-            Recorded::Token => kind,
-            Recorded::Error => K::Error,
-            Recorded::Nothing => {
-                self.tiles.gap(start);
-                return;
-            }
-        };
-        self.events.push(Event::Token {
-            kind: recorded.raw(),
-        });
+    /// Whether the cursor is at `end`, the end of a word that starts at the
+    /// grammar's place in `old`.
+    spec fn word(self, end: usize) -> bool {
+        self.settled() && boundary(self.text@, end) && self.pos < end
     }
 
-    /// The text from the last token on, in an error node, cut into the
-    /// context-free lexer's pieces.
-    fn unread(&mut self) {
-        self.start(Some(K::Error));
-        let from = self.tiles.covered();
-        for piece in lex(tail(self.text, from)) {
-            let kind = K::from_raw(piece.kind);
-            let (start, end) = (
-                from + usize::from(piece.range.start()),
-                from + usize::from(piece.range.end()),
-            );
-            if kind == K::Whitespace {
-                // The lexer's blanks, a byte-order mark first among them.
-                self.tiles.gap(end);
-            } else {
-                self.token(kind, start, end);
-            }
-        }
-        self.pos = self.text.len();
-        self.complete(K::Error);
+    /// How much text is left.
+    spec fn left(self) -> nat {
+        g::left(self.text@, self.cur())
     }
+}
 
-    /// A name over `start..end`, in a node of `kind`.
-    fn name(&mut self, kind: K, start: usize, end: usize) {
-        self.start(Some(kind));
-        self.token(K::Word, start, end);
-        self.complete(kind);
-        self.pos = end;
+/// Whether a function read what `rule` reads: it ends where the rule does,
+/// past a character, or it fails where the rule refuses the text, or at the
+/// nesting limit.
+spec fn reads(old: Reader<'_>, new: Reader<'_>, result: Read, rule: Option<int>) -> bool {
+    match result {
+        Ok(_) => new.onward(old) && rule == Some(new.cur()),
+        Err(e) => rule is None || e.limit,
     }
+}
 
+/// Where the grammar is in a text, and past the blanks at `pos`.
+proof fn lemma_cur(t: Seq<char>, pos: usize)
+    requires
+        boundary(t, pos),
+    ensures
+        0 <= at(t, pos) <= g::after(t, at(t, pos)) <= t.len(),
+        g::after(t, g::after(t, at(t, pos))) == g::after(t, at(t, pos)),
+{
+    lemma_at(t, pos, pos);
+    lemma_run(t, at(t, pos), Class::Blank);
+}
+
+} // verus!
+
+/// What a statement's last clause was: a filter with no `WHERE` stands first
+/// or right after `FROM`.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub enum Last {
+    Nothing,
+    From,
+    Other,
+}
+
+/// Reads `source`: what it is made of, and the first error. No error means
+/// that the grammar accepts it, or that it starts with a `/`, which is not
+/// read; an error means that the grammar refuses it, or names a limit.
+#[verus_spec(r =>
+    ensures
+        r.1 is None ==> g::accepts(source@) || g::slash(source@),
+        r.1 matches Some(e) ==> !g::accepts(source@) && !g::slash(source@) || e.limit,
+)]
+fn read(source: &str) -> (Tree<'_>, Option<ParseError>) {
+    let mut r = Reader {
+        text: source,
+        pos: 0,
+        depth: 0,
+        tree: Tree::new(source),
+    };
+    proof! {
+        lemma_boundary_ends(source@);
+        lemma_cur(source@, 0);
+    }
+    r.tree.start(K::SourceFile);
+    let result = r.top();
+    (r.tree, result.err())
+}
+
+#[verus_verify]
+impl Reader<'_> {
     // -- low level ------------------------------------------------------------
 
-    fn rest(&self) -> &'a str {
-        tail(self.text, self.pos.min(self.text.len()))
-    }
-
+    /// Past the blanks at the cursor.
+    #[verus_spec(requires old(self).wf(), ensures final(self).still(*old(self)))]
     fn ws(&mut self) {
-        let rest = self.rest();
-        let trimmed = rest.trim_start_matches(char::is_whitespace);
-        self.pos += rest.len() - trimmed.len();
+        proof! { lemma_cur(self.text@, self.pos); }
+        self.pos = scan::run(self.text, self.pos, Class::Blank);
+        proof! { lemma_cur(self.text@, self.pos); }
     }
 
-    fn peek(&mut self) -> Option<char> {
+    /// Whether the next token starts with `c`.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).still(*old(self)),
+            r == g::on(final(self).text@, final(self).cur(), c),
+    )]
+    fn at(&mut self, c: char) -> bool {
         self.ws();
-        self.rest().chars().next()
+        scan::on(self.text, self.pos, c)
     }
 
+    /// Whether the next token is a string.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).still(*old(self)),
+            r == g::quote(final(self).text@, final(self).cur()),
+    )]
+    fn at_quote(&mut self) -> bool {
+        self.at('"') || self.at('\'')
+    }
+
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).still(*old(self)),
+            r == (final(self).cur() >= final(self).text@.len()),
+    )]
     fn at_end(&mut self) -> bool {
         self.ws();
-        self.pos >= self.text.len()
+        proof! { lemma_at(self.text@, self.pos, self.pos); }
+        self.pos >= scan::text_len(self.text)
     }
 
-    /// The identifier-like word at the cursor (`GROUP-BY` and `ORDER-BY` are
-    /// one word).
-    fn word_at(&mut self) -> Option<Word<'a>> {
+    /// The end of `word` when it is the next token, whole.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            is_ascii_chars(word@),
+        ensures
+            final(self).still(*old(self)),
+            r is Some <==> g::word_at(final(self).text@, final(self).cur(), word@),
+            r matches Some(e) ==> boundary(final(self).text@, e) && at(final(self).text@, e)
+                == final(self).cur() + word@.len(),
+    )]
+    fn keyword(&mut self, word: &str) -> Option<usize> {
         self.ws();
-        let end =
-            hyphen_word_end(self.text, self.pos).or_else(|| ident_end(self.text, self.pos))?;
-        Some((span(self.text, self.pos, end), self.pos, end))
-    }
-
-    /// A field name at the cursor, `-` included (`c-uri`); GROUP-BY and
-    /// ORDER-BY stay keywords.
-    fn column_at(&mut self) -> Option<Word<'a>> {
-        self.ws();
-        if hyphen_word_end(self.text, self.pos).is_some() {
-            return None;
+        if scan::word_at(self.text, self.pos, word) {
+            proof! { vstd::utf8::is_ascii_chars_encode_utf8(word@); }
+            Some(self.pos + word.len())
+        } else {
+            None
         }
-        let end = field_end(self.text, self.pos)?;
-        let name = span(self.text, self.pos, end);
-        (!is_one_of(name, &BOOLEANS)).then_some((name, self.pos, end))
     }
 
-    fn keyword_at(&mut self, words: &[&str]) -> Option<Word<'a>> {
-        let w = self.word_at()?;
-        (is_one_of(w.0, words) && !tail(self.text, w.2).starts_with(runs_on)).then_some(w)
-    }
-
-    fn take_keyword(&mut self, words: &[&str]) -> Option<Word<'a>> {
-        let w = self.keyword_at(words)?;
-        self.token(K::Keyword, w.1, w.2);
-        self.pos = w.2;
-        Some(w)
-    }
-
-    fn expect(&mut self, ch: char) -> Read<usize> {
-        self.ws();
-        if !self.rest().starts_with(ch) {
-            return fail(format!("expected `{ch}`"), self.pos);
+    /// Reads the token of `kind` from the cursor to `end`.
+    #[verus_spec(
+        requires
+            old(self).word(end),
+        ensures
+            final(self).onward(*old(self)),
+            final(self).cur() == g::after(old(self).text@, at(old(self).text@, end)),
+    )]
+    fn bump(&mut self, kind: K, end: usize) {
+        self.tree.token(kind, self.pos, end);
+        proof! {
+            lemma_at(self.text@, self.pos, end);
+            lemma_cur(self.text@, end);
         }
-        let start = self.pos;
-        self.token(punctuation(ch), start, start + ch.len_utf8());
-        self.pos += ch.len_utf8();
-        Ok(start)
-    }
-
-    /// A quoted string at the cursor.
-    fn string(&mut self) -> Read<()> {
-        self.ws();
-        let start = self.pos;
-        let Some(end) = string_end(self.text, start) else {
-            return fail("unterminated string", start);
-        };
-        self.token(K::String, start, end);
         self.pos = end;
-        Ok(())
     }
 
-    fn deeper(&mut self) -> Read<()> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            return fail(format!("nesting deeper than {MAX_DEPTH} levels"), self.pos);
+    /// Reads the name from the cursor to `end`, in a node of `kind`.
+    #[verus_spec(
+        requires
+            old(self).word(end),
+        ensures
+            final(self).onward(*old(self)),
+            final(self).cur() == g::after(old(self).text@, at(old(self).text@, end)),
+    )]
+    fn name(&mut self, kind: K, end: usize) {
+        self.tree.start(kind);
+        self.bump(K::Word, end);
+        self.tree.complete(kind);
+    }
+
+    /// Reads `word` when it is the next token.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            is_ascii_chars(word@),
+            word@.len() > 0,
+        ensures
+            r ==> final(self).onward(*old(self)) && g::keyword(old(self).text@, old(self).cur(), word@)
+                == Some(final(self).cur()),
+            !r ==> final(self).still(*old(self)) && g::keyword(old(self).text@, old(self).cur(), word@)
+                is None,
+    )]
+    fn take(&mut self, word: &str) -> bool {
+        match self.keyword(word) {
+            Some(end) => {
+                proof! { lemma_at(self.text@, self.pos, end); }
+                self.bump(K::Keyword, end);
+                true
+            }
+            None => false,
         }
-        Ok(())
+    }
+
+    /// Reads the character `c` when it is the next token.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            r ==> final(self).onward(*old(self)) && g::lit(old(self).text@, old(self).cur(), c) == Some(
+                final(self).cur(),
+            ),
+            !r ==> final(self).still(*old(self)) && g::lit(old(self).text@, old(self).cur(), c) is None,
+    )]
+    fn eat(&mut self, c: char) -> bool {
+        self.ws();
+        match scan::next_char(self.text, self.pos) {
+            Some((found, end)) if found == c => {
+                self.bump(punctuation(c), end);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::lit(old(self).text@, old(self).cur(), c)),
+    )]
+    fn expect(&mut self, c: char) -> Read {
+        if self.eat(c) {
+            Ok(())
+        } else {
+            expected(c, self.pos)
+        }
+    }
+
+    /// A quoted string.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::string(old(self).text@, old(self).cur())),
+    )]
+    fn string(&mut self) -> Read {
+        self.ws();
+        match scan::string_end(self.text, self.pos) {
+            Some(end) => {
+                self.bump(K::String, end);
+                Ok(())
+            }
+            None => fail("unterminated string", self.pos),
+        }
+    }
+
+    /// The end of the field's name that is the next token, where a statement or
+    /// a call takes one.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).still(*old(self)),
+            r matches Some(e) ==> final(self).word(e),
+            g::column_end(final(self).text@, final(self).cur()) == match r {
+                Some(e) => Some(at(final(self).text@, e)),
+                None => None,
+            },
+    )]
+    fn column_end(&mut self) -> Option<usize> {
+        self.ws();
+        let end = scan::field_end(self.text, self.pos)?;
+        if scan::hyphen_word(self.text, self.pos) || scan::boolean(self.text, self.pos, end) {
+            None
+        } else {
+            Some(end)
+        }
+    }
+
+    /// A field's name, where a statement or a call takes one; `message` when
+    /// there is none.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::column_name(old(self).text@, old(self).cur())),
+    )]
+    fn column_name(&mut self, message: &str) -> Read {
+        match self.column_end() {
+            Some(end) => {
+                self.name(K::FieldName, end);
+                Ok(())
+            }
+            None => fail(message, self.pos),
+        }
     }
 
     // -- entry ----------------------------------------------------------------
 
-    fn top(&mut self) -> Read<()> {
+    #[verus_spec(r =>
+        requires
+            old(self).pos == 0,
+            old(self).depth == 0,
+        ensures
+            r is Ok ==> g::accepts(old(self).text@) || g::slash(old(self).text@),
+            r matches Err(e) ==> !g::accepts(old(self).text@) && !g::slash(old(self).text@) || e.limit,
+    )]
+    fn top(&mut self) -> Read {
+        proof! {
+            lemma_boundary_ends(self.text@);
+            lemma_cur(self.text@, self.pos);
+        }
         if self.at_end() {
             // An empty search queries every log; an empty sequence query is
             // the `rule` profile's error (`crate::check`).
             return Ok(());
         }
-        if self.rest().starts_with('/') {
-            self.unread();
+        if self.at('/') {
+            self.tree.unread();
             return Ok(());
         }
-        if self.looks_advanced() {
+        if scan::is_advanced(self.text, self.pos) {
             self.advanced()?;
         } else {
-            self.start(Some(K::Filter));
-            self.or_expr(&[])?;
-            self.complete(K::Filter);
+            self.tree.start(K::Filter);
+            self.or_expr(false)?;
+            self.tree.complete(K::Filter);
         }
+        proof! { lemma_cur(self.text@, self.pos); }
         if !self.at_end() {
-            let c = self.rest().chars().next().unwrap_or(' ');
-            return fail(format!("unexpected `{c}`"), self.pos);
+            let end = match scan::next_char(self.text, self.pos) {
+                Some((_, end)) => end,
+                None => self.pos,
+            };
+            return fail_at("unexpected ", self.text, self.pos, end, "");
         }
         Ok(())
     }
 
-    /// The advanced form: it opens with SELECT, WHERE, FROM, or FOREACH, or
-    /// has a pipe, a GROUP-BY, an ORDER-BY, a statement `AS name`, or a
-    /// trailing `LIMIT <n>` outside strings and brackets, each a whole word.
-    fn looks_advanced(&mut self) -> bool {
-        if self
-            .keyword_at(&["SELECT", "WHERE", "FROM", "FOREACH"])
-            .is_some()
-        {
-            return true;
-        }
-        let text = self.text;
-        let mut depth: i64 = 0;
-        let mut previous: Option<char> = None;
-        let mut i = 0;
-        while let Some(ch) = tail(text, i).chars().next() {
-            if ch == '"' || ch == '\'' {
-                // An unterminated string is an error: nothing after it is read.
-                let Some(end) = string_end(text, i) else {
-                    return false;
-                };
-                previous = Some(ch);
-                i = end;
-                continue;
-            }
-            match ch {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
-                '|' if depth == 0 => return true,
-                _ if depth == 0
-                    && previous.is_none_or(|p| {
-                        !(p.is_alphanumeric() || p == '_' || p == '.' || p == '-')
-                    })
-                    && (hyphen_word_end(text, i).is_some()
-                        || trailing_limit(tail(text, i))
-                        || (i > 0 && statement_alias(tail(text, i)))) =>
-                {
-                    return true;
-                }
-                _ => {}
-            }
-            previous = Some(ch);
-            i += ch.len_utf8();
-        }
-        false
-    }
-
     // -- filter ---------------------------------------------------------------
 
-    fn at_stop(&mut self, stop: &[&str]) -> bool {
-        if self.at_end() {
-            return true;
-        }
-        if matches!(self.peek(), Some(')' | ']' | '|')) {
-            return true;
-        }
-        !stop.is_empty() && self.keyword_at(stop).is_some()
+    /// Whether a filter ends here; in a statement (`stop`), at a clause too.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).still(*old(self)),
+            r == g::at_stop(final(self).text@, final(self).cur(), stop),
+    )]
+    fn at_stop(&mut self, stop: bool) -> bool {
+        self.at_end()
+            || self.at(')')
+            || self.at(']')
+            || self.at('|')
+            || (stop && scan::clause_at(self.text, self.pos))
     }
 
-    fn or_expr(&mut self, stop: &[&str]) -> Read<()> {
-        self.start(None);
+    /// Chains of terms joined by `OR`.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            reads(*old(self), *final(self), r, g::or_expr(old(self).text@, old(self).cur(), stop)),
+        decreases old(self).left(), 5nat,
+    )]
+    fn or_expr(&mut self, stop: bool) -> Read {
+        proof! {
+            lemma_words();
+            lemma_cur(self.text@, self.pos);
+        }
+        self.tree.chain();
         self.and_expr(stop)?;
+        proof! { lemma_cur(self.text@, self.pos); }
         let mut chained = false;
-        while self.take_keyword(&["OR"]).is_some() {
-            self.commit(K::OrExpression);
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.onward(*old(self)),
+                old(self).wf(),
+                0 <= old(self).cur() < self.cur() <= self.text@.len(),
+                self.depth <= MAX_DEPTH,
+                is_ascii_chars("or"@) && "or"@.len() == 2,
+                g::or_expr(self.text@, old(self).cur(), stop) == g::ors(self.text@, self.cur(), stop),
+            ensures
+                self.onward(*old(self)),
+                g::or_expr(self.text@, old(self).cur(), stop) == Some(self.cur()),
+            decreases self.left(),
+        ))]
+        loop {
+            if !self.take("or") {
+                break;
+            }
+            proof! { lemma_cur(self.text@, self.pos); }
+            self.tree.commit(K::OrExpression);
             self.and_expr(stop)?;
+            proof! { lemma_cur(self.text@, self.pos); }
             chained = true;
         }
         if chained {
-            self.complete(K::OrExpression);
+            self.tree.complete(K::OrExpression);
         } else {
-            self.abandon();
+            self.tree.abandon();
         }
         Ok(())
     }
 
     /// Terms joined by `AND`, or side by side.
-    fn and_expr(&mut self, stop: &[&str]) -> Read<()> {
-        self.start(None);
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            reads(*old(self), *final(self), r, g::and_expr(old(self).text@, old(self).cur(), stop)),
+        decreases old(self).left(), 4nat,
+    )]
+    fn and_expr(&mut self, stop: bool) -> Read {
+        proof! {
+            lemma_words();
+            lemma_cur(self.text@, self.pos);
+        }
+        self.tree.chain();
         self.unary(stop)?;
+        proof! { lemma_cur(self.text@, self.pos); }
         let mut chained = false;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.onward(*old(self)),
+                old(self).wf(),
+                0 <= old(self).cur() < self.cur() <= self.text@.len(),
+                self.depth <= MAX_DEPTH,
+                is_ascii_chars("and"@) && "and"@.len() == 3,
+                is_ascii_chars("or"@),
+                g::and_expr(self.text@, old(self).cur(), stop) == g::ands(
+                    self.text@,
+                    self.cur(),
+                    stop,
+                ),
+            ensures
+                self.onward(*old(self)),
+                g::and_expr(self.text@, old(self).cur(), stop) == Some(self.cur()),
+            decreases self.left(),
+        ))]
         loop {
-            if self.take_keyword(&["AND"]).is_some() {
-                self.commit(K::AndExpression);
-                self.unary(stop)?;
-            } else if self.at_stop(stop) || self.keyword_at(&["OR"]).is_some() {
+            if !self.take("and") && (self.at_stop(stop) || self.keyword("or").is_some()) {
                 break;
-            } else {
-                self.commit(K::AndExpression);
-                self.unary(stop)?;
             }
+            proof! { lemma_cur(self.text@, self.pos); }
+            self.tree.commit(K::AndExpression);
+            self.unary(stop)?;
+            proof! { lemma_cur(self.text@, self.pos); }
             chained = true;
         }
         if chained {
-            self.complete(K::AndExpression);
+            self.tree.complete(K::AndExpression);
         } else {
-            self.abandon();
+            self.tree.abandon();
         }
         Ok(())
     }
 
     /// `NOT` then a term, one node a `NOT`.
-    fn unary(&mut self, stop: &[&str]) -> Read<()> {
-        self.deeper()?;
-        if self.keyword_at(&["NOT"]).is_some() {
-            self.start(Some(K::NotExpression));
-            self.take_keyword(&["NOT"]);
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            reads(*old(self), *final(self), r, g::unary(old(self).text@, old(self).cur(), stop)),
+        decreases old(self).left(), 3nat,
+    )]
+    fn unary(&mut self, stop: bool) -> Read {
+        proof! {
+            lemma_words();
+            lemma_cur(self.text@, self.pos);
+        }
+        if self.depth >= MAX_DEPTH {
+            return too_deep(self.pos);
+        }
+        self.depth += 1;
+        if let Some(end) = self.keyword("not") {
+            proof! { lemma_at(self.text@, self.pos, end); }
+            self.tree.start(K::NotExpression);
+            self.bump(K::Keyword, end);
+            proof! { lemma_cur(self.text@, self.pos); }
             self.unary(stop)?;
-            self.complete(K::NotExpression);
+            self.tree.complete(K::NotExpression);
         } else {
             self.primary(stop)?;
         }
@@ -572,517 +720,1022 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn primary(&mut self, stop: &[&str]) -> Read<()> {
-        if self.peek() == Some('(') {
-            self.start(Some(K::Group));
-            self.expect('(')?;
-            self.or_expr(&[])?;
-            self.expect(')')?;
-            self.complete(K::Group);
-            return Ok(());
+    /// A group, or a term.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            reads(*old(self), *final(self), r, g::primary(old(self).text@, old(self).cur(), stop)),
+        decreases old(self).left(), 2nat,
+    )]
+    fn primary(&mut self, stop: bool) -> Read {
+        proof! { lemma_cur(self.text@, self.pos); }
+        if !self.at('(') {
+            return self.term(stop);
         }
-        self.term(stop)
+        self.tree.start(K::Group);
+        self.expect('(')?;
+        proof! { lemma_cur(self.text@, self.pos); }
+        self.or_expr(false)?;
+        self.expect(')')?;
+        self.tree.complete(K::Group);
+        Ok(())
     }
 
-    /// One term: a word of `stop` is none, for it starts the next clause.
-    fn term(&mut self, stop: &[&str]) -> Read<()> {
+    /// One term: in a statement (`stop`), a clause's keyword is none.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::term(old(self).text@, old(self).cur(), stop)),
+    )]
+    fn term(&mut self, stop: bool) -> Read {
+        proof! {
+            reveal(g::term);
+            lemma_words();
+            lemma_cur(self.text@, self.pos);
+        }
         if self.at_end() {
             return fail("expected a term", self.pos);
         }
-        let ch = self.rest().chars().next().unwrap_or(' ');
-        if ch == '"' || ch == '\'' {
-            self.start(Some(K::FreeText));
+        if self.at_quote() {
+            self.tree.start(K::FreeText);
             self.string()?;
-            self.complete(K::FreeText);
+            self.tree.complete(K::FreeText);
             return Ok(());
         }
-        if ch == '*' && bare_end(self.text, self.pos + 1).is_none() {
-            self.start(Some(K::FreeText));
-            self.token(K::Star, self.pos, self.pos + 1);
-            self.pos += 1;
-            self.complete(K::FreeText);
-            return Ok(());
-        }
-        if let Some((word, start, _)) = self.keyword_at(&BOOLEANS) {
-            return missing_operand(word, start);
-        }
-        if let Some(end) = field_end(self.text, self.pos) {
-            let start = self.pos;
-            let after = tail(self.text, end).trim_start();
-            if after.starts_with('(') && !span(self.text, start, end).contains('-') {
-                return self.call(start, end);
-            }
-            if starts_with_operator(after) {
-                return self.field_term(start, end, stop);
-            }
-            if starts_with_in(after) {
-                return self.context_term(start, end);
-            }
-        }
-        // Free text: a bare word.
-        let Some(end) = bare_end(self.text, self.pos) else {
-            return fail(format!("unexpected `{ch}`"), self.pos);
+        let star = match scan::next_char(self.text, self.pos) {
+            Some(('*', end)) if scan::run(self.text, end, Class::Bare) == end => Some(end),
+            _ => None,
         };
-        let word = span(self.text, self.pos, end);
-        if is_one_of(word, &OPERATOR_WORDS) {
-            return missing_operand(word, self.pos);
+        if let Some(end) = star {
+            self.tree.start(K::FreeText);
+            self.bump(K::Star, end);
+            self.tree.complete(K::FreeText);
+            return Ok(());
         }
-        if is_one_of(word, stop) {
-            return fail(
-                format!("`{word}` starts a clause: an operand is missing before it"),
+        if scan::word_at(self.text, self.pos, "and")
+            || scan::word_at(self.text, self.pos, "or")
+            || scan::word_at(self.text, self.pos, "not")
+        {
+            return self.missing_operand();
+        }
+        if let Some(end) = scan::field_end(self.text, self.pos) {
+            let next = scan::run(self.text, end, Class::Blank);
+            if scan::on(self.text, next, '(') && !scan::hyphen(self.text, self.pos, end) {
+                return self.call(end);
+            }
+            if scan::operator_at(self.text, next) {
+                return self.field_term(end, stop);
+            }
+            if scan::word_at(self.text, next, "in") {
+                return self.context_term(end);
+            }
+        }
+        self.free_text(stop)
+    }
+
+    /// An operator where a term should be.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r matches Err(e) && !e.limit)]
+    fn missing_operand(&self) -> Read {
+        let end = scan::run(self.text, self.pos, Class::Name);
+        fail_at(
+            "",
+            self.text,
+            self.pos,
+            end,
+            " is an operator, not a term: an operand is missing",
+        )
+    }
+
+    /// Free text: a bare word.
+    #[verus_spec(r =>
+        requires
+            old(self).settled(),
+        ensures
+            reads(*old(self), *final(self), r, g::free_text(old(self).text@, old(self).cur(), stop)),
+    )]
+    fn free_text(&mut self, stop: bool) -> Read {
+        proof! { reveal(g::free_text); }
+        let end = scan::run(self.text, self.pos, Class::Bare);
+        proof! { lemma_at(self.text@, self.pos, end); }
+        if end == self.pos {
+            let end = match scan::next_char(self.text, self.pos) {
+                Some((_, end)) => end,
+                None => self.pos,
+            };
+            return fail_at("unexpected ", self.text, self.pos, end, "");
+        }
+        if scan::operator_word(self.text, self.pos, end) {
+            return self.missing_operand();
+        }
+        if stop && scan::clause_word(self.text, self.pos, end) {
+            return fail_at(
+                "",
+                self.text,
                 self.pos,
+                end,
+                " starts a clause: an operand is missing before it",
             );
         }
-        self.start(Some(K::FreeText));
-        self.token(K::Word, self.pos, end);
-        self.pos = end;
-        self.complete(K::FreeText);
+        self.tree.start(K::FreeText);
+        self.bump(K::Word, end);
+        self.tree.complete(K::FreeText);
         Ok(())
     }
 
-    fn field_term(&mut self, s: usize, e: usize, stop: &[&str]) -> Read<()> {
-        self.start(Some(K::FieldTerm));
-        self.name(K::FieldName, s, e);
+    /// A field up to `field`, its operator and its value.
+    #[verus_spec(r =>
+        requires
+            old(self).word(field),
+            g::operator_at(
+                old(self).text@,
+                g::after(old(self).text@, at(old(self).text@, field)),
+            ),
+        ensures
+            reads(*old(self), *final(self), r, g::field_term(
+                old(self).text@,
+                g::after(old(self).text@, at(old(self).text@, field)),
+                stop,
+            )),
+    )]
+    fn field_term(&mut self, field: usize, stop: bool) -> Read {
+        proof! { reveal(g::field_term); }
+        self.tree.start(K::FieldTerm);
+        self.name(K::FieldName, field);
         self.ws();
-        let rest = self.rest();
-        if rest.starts_with("!=") {
-            self.token(K::NotEqual, self.pos, self.pos + 2);
-            self.pos += 2;
+        let Some((c, one)) = scan::next_char(self.text, self.pos) else {
+            return fail("expected an operator", self.pos);
+        };
+        let two = scan::next_char(self.text, one);
+        if (c == '=' || c == '!') && matches!(two, Some(('=', _))) {
+            let Some((_, end)) = two else {
+                return fail("expected an operator", self.pos);
+            };
+            self.bump(if c == '=' { K::EqEq } else { K::NotEqual }, end);
             self.value(stop)?;
-            self.complete(K::FieldTerm);
-            return Ok(());
-        }
-        let mut op: &str = ["==", "<=", ">="]
-            .into_iter()
-            .find(|op| rest.starts_with(op))
-            .unwrap_or_else(|| crate::lexer::first_char(rest));
-        self.token(operator(op), self.pos, self.pos + op.len());
-        self.pos += op.len();
-        if op == ":" || op == "=" {
-            self.ws();
-            let rest = self.rest();
-            if let Some(two) = ["<=", ">="].into_iter().find(|op| rest.starts_with(op)) {
-                op = two;
-            } else if let Some(one) = ["<", ">"].into_iter().find(|op| rest.starts_with(op)) {
-                op = one;
-            }
-            if op != ":" && op != "=" {
-                self.token(operator(op), self.pos, self.pos + op.len());
-                self.pos += op.len();
-            }
-        }
-        if matches!(op, "<" | ">" | "<=" | ">=") {
-            self.scalar(true)?;
         } else {
-            self.value(stop)?;
+            if c == ':' || c == '=' {
+                self.bump(punctuation(c), one);
+                self.ws();
+            }
+            if self.compare_op() {
+                self.scalar(true)?;
+            } else {
+                self.value(stop)?;
+            }
         }
-        self.complete(K::FieldTerm);
+        self.tree.complete(K::FieldTerm);
         Ok(())
     }
 
-    fn context_term(&mut self, s: usize, e: usize) -> Read<()> {
-        self.start(Some(K::ContextTerm));
-        self.name(K::FieldName, s, e);
-        self.take_keyword(&["IN"]);
-        if !matches!(self.peek(), Some('"' | '\'')) {
+    /// Reads `<`, `>`, `<=` or `>=` when it is the next token.
+    #[verus_spec(r =>
+        requires
+            old(self).settled(),
+        ensures
+            r ==> final(self).onward(*old(self)) && g::past(
+                old(self).text@,
+                g::compare_op(old(self).text@, old(self).cur()),
+            ) == Some(final(self).cur()),
+            !r ==> final(self).still(*old(self)) && g::compare_op(old(self).text@, old(self).cur())
+                is None,
+    )]
+    fn compare_op(&mut self) -> bool {
+        let Some((c, one)) = scan::next_char(self.text, self.pos) else {
+            return false;
+        };
+        if c != '<' && c != '>' {
+            return false;
+        }
+        match scan::next_char(self.text, one) {
+            Some(('=', two)) => {
+                proof! { lemma_at(self.text@, self.pos, two); }
+                self.bump(if c == '<' { K::LtEq } else { K::GtEq }, two);
+            }
+            _ => self.bump(punctuation(c), one),
+        }
+        true
+    }
+
+    /// A field up to `field`, `IN` and a context table.
+    #[verus_spec(r =>
+        requires
+            old(self).word(field),
+        ensures
+            reads(*old(self), *final(self), r, g::context_term(
+                old(self).text@,
+                g::after(old(self).text@, at(old(self).text@, field)),
+            )),
+    )]
+    fn context_term(&mut self, field: usize) -> Read {
+        proof! {
+            reveal(g::context_term);
+            lemma_words();
+        }
+        self.tree.start(K::ContextTerm);
+        self.name(K::FieldName, field);
+        if !self.take("in") {
+            return expected('I', self.pos);
+        }
+        if !self.at_quote() {
             return fail("IN takes a context table name in double quotes", self.pos);
         }
-        self.start(Some(K::ContextTable));
+        self.tree.start(K::ContextTable);
         self.string()?;
-        self.complete(K::ContextTable);
-        if self.peek() == Some('.') {
-            self.token(K::Dot, self.pos, self.pos + 1);
-            self.pos += 1;
-            if !matches!(self.peek(), Some('"' | '\'')) {
+        self.tree.complete(K::ContextTable);
+        if self.eat('.') {
+            if !self.at_quote() {
                 return fail("a context table column is a quoted name", self.pos);
             }
-            self.start(Some(K::ContextTable));
+            self.tree.start(K::ContextTable);
             self.string()?;
-            self.complete(K::ContextTable);
+            self.tree.complete(K::ContextTable);
         }
-        self.complete(K::ContextTerm);
+        self.tree.complete(K::ContextTerm);
         Ok(())
     }
 
-    /// A field term's value after `:`, `=`, `==` or `!=`: a bare word of `stop`
-    /// is none, for it starts the next clause.
-    fn value(&mut self, stop: &[&str]) -> Read<()> {
-        self.ws();
-        match self.rest().chars().next() {
-            Some('(') => return self.list_value(),
-            Some('[' | '{') => return self.range_value(),
-            _ => {}
+    /// A field term's value after `:`, `=`, `==` or `!=`: in a statement
+    /// (`stop`), a clause's keyword is none.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::value(old(self).text@, old(self).cur(), stop)),
+    )]
+    fn value(&mut self, stop: bool) -> Read {
+        proof! { reveal(g::value); }
+        if self.at('(') {
+            return self.list_value();
         }
-        if let Some((name, s, e)) = self.column_at()
-            && !name.contains('-')
-            && tail(self.text, e).trim_start().starts_with('(')
-        {
-            return self.call(s, e);
+        if self.at('[') || self.at('{') {
+            return self.range_value();
         }
-        if let Some(end) = bare_end(self.text, self.pos) {
-            let word = span(self.text, self.pos, end);
-            if is_one_of(word, stop) {
-                return fail(
-                    format!("`{word}` starts a clause: a value is missing before it"),
+        if let Some(end) = self.column_end() {
+            let next = scan::run(self.text, end, Class::Blank);
+            if scan::on(self.text, next, '(') && !scan::hyphen(self.text, self.pos, end) {
+                return self.call(end);
+            }
+        }
+        if stop {
+            let end = scan::run(self.text, self.pos, Class::Bare);
+            if scan::clause_word(self.text, self.pos, end) {
+                return fail_at(
+                    "",
+                    self.text,
                     self.pos,
+                    end,
+                    " starts a clause: a value is missing before it",
                 );
             }
         }
         self.scalar(false)
     }
 
-    /// A quoted or bare value; after a comparison, a number.
-    fn scalar(&mut self, comparison: bool) -> Read<()> {
-        self.ws();
-        if self.rest().starts_with(['"', '\'']) {
+    /// A quoted or bare value; after a comparison, a number or a field.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::scalar(old(self).text@, old(self).cur(), compared)),
+    )]
+    fn scalar(&mut self, compared: bool) -> Read {
+        proof! { reveal(g::scalar); }
+        if self.at_quote() {
             return self.string();
         }
-        let Some(end) = bare_end(self.text, self.pos) else {
-            return fail("expected a value", self.pos);
-        };
         let start = self.pos;
-        let word = span(self.text, start, end);
-        if is_one_of(word, &OPERATOR_WORDS) {
-            return fail(
-                format!(
-                    "`{word}` is an operator, not a value: put it in double quotes to search for it"
-                ),
+        let end = scan::run(self.text, start, Class::Bare);
+        proof! { lemma_at(self.text@, start, end); }
+        if end == start {
+            return fail("expected a value", start);
+        }
+        if scan::operator_word(self.text, start, end) {
+            return fail_at(
+                "",
+                self.text,
                 start,
+                end,
+                " is an operator, not a value: put it in double quotes to search for it",
             );
         }
-        if let Some(name) = word.strip_prefix('@')
-            && (field_end(self.text, start + 1) != Some(end) || is_one_of(name, &BOOLEANS))
-        {
-            return fail("`@` takes the name of a field", start);
-        }
-        if comparison && !word.starts_with('@') && !is_number(word) {
+        if let Some(('@', name)) = scan::next_char(self.text, start) {
+            let field = scan::field_end(self.text, name);
+            let whole = match field {
+                Some(e) => {
+                    proof! { lemma_at(self.text@, e, end); }
+                    e == end
+                }
+                None => false,
+            };
+            if !whole || scan::boolean(self.text, name, end) {
+                return fail("`@` takes the name of a field", start);
+            }
+        } else if compared && !scan::number(self.text, start, end) {
             return fail("a comparison takes a number", start);
         }
-        self.token(K::Word, start, end);
-        self.pos = end;
+        self.bump(K::Word, end);
         Ok(())
     }
 
-    fn list_value(&mut self) -> Read<()> {
-        self.start(Some(K::List));
+    /// `(`, values with a comma between, `)`.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            g::on(old(self).text@, old(self).cur(), '('),
+        ensures
+            reads(*old(self), *final(self), r, g::items(
+                old(self).text@,
+                g::after(old(self).text@, old(self).cur() + 1),
+            )),
+    )]
+    fn list_value(&mut self) -> Read {
+        proof! { lemma_cur(self.text@, self.pos); }
+        self.tree.start(K::List);
         self.expect('(')?;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.onward(*old(self)),
+                0 <= old(self).cur(),
+            invariant_except_break
+                g::items(self.text@, g::after(self.text@, old(self).cur() + 1)) == g::items(self.text@, self.cur()),
+            ensures
+                self.onward(*old(self)),
+                g::items(self.text@, g::after(self.text@, old(self).cur() + 1)) == g::lit(self.text@, self.cur(), ')'),
+            decreases self.left(),
+        ))]
         loop {
+            proof! { lemma_cur(self.text@, self.pos); }
             self.scalar(false)?;
-            if self.peek() == Some(',') {
-                self.expect(',')?;
-                continue;
+            proof! { lemma_cur(self.text@, self.pos); }
+            if !self.eat(',') {
+                break;
             }
-            break;
+            proof! { lemma_cur(self.text@, self.pos); }
         }
         self.expect(')')?;
-        self.complete(K::List);
+        self.tree.complete(K::List);
         Ok(())
     }
 
-    fn range_value(&mut self) -> Read<()> {
-        self.ws();
-        let open = self.rest().chars().next().unwrap_or('[');
-        self.start(Some(K::Range));
-        self.expect(open)?;
-        if open == '['
-            && let Some((net_start, net_end)) = cidr_at(self.text, self.pos)
-        {
-            self.token(K::Word, net_start, net_end);
-            self.pos = net_end;
+    /// A range `[low TO high]`, or a network `[address/prefix]`.
+    #[verus_spec(r =>
+        requires
+            old(self).settled(),
+            g::on(old(self).text@, old(self).cur(), '[') || g::on(
+                old(self).text@,
+                old(self).cur(),
+                '{',
+            ),
+        ensures
+            reads(*old(self), *final(self), r, g::range(old(self).text@, old(self).cur())),
+    )]
+    fn range_value(&mut self) -> Read {
+        proof! { reveal(g::range); }
+        self.tree.start(K::Range);
+        let Some((open, inside)) = scan::next_char(self.text, self.pos) else {
+            return fail("expected a range", self.pos);
+        };
+        self.bump(punctuation(open), inside);
+        let network = if open == '[' {
+            scan::cidr(self.text, inside)
+        } else {
+            None
+        };
+        if let Some((from, end)) = network {
+            proof! {
+                lemma_cur(self.text@, inside);
+                lemma_cur(self.text@, from);
+            }
+            self.pos = from;
+            self.bump(K::Word, end);
             self.expect(']')?;
-            self.complete(K::Range);
+            self.tree.complete(K::Range);
             return Ok(());
         }
         self.bound()?;
         self.ws();
-        let Some(end) = range_to_end(self.text, self.pos) else {
+        let Some(end) = scan::range_to(self.text, self.pos) else {
             return fail("a range is [low TO high]", self.pos);
         };
-        self.token(K::Keyword, self.pos, end);
-        self.pos = end;
+        self.bump(K::Keyword, end);
         self.bound()?;
-        self.ws();
-        let Some(close @ (']' | '}')) = self.rest().chars().next() else {
+        if !self.eat(']') && !self.eat('}') {
             return fail("a range closes with ] or }", self.pos);
-        };
-        self.expect(close)?;
-        self.complete(K::Range);
+        }
+        self.tree.complete(K::Range);
         Ok(())
     }
 
-    fn bound(&mut self) -> Read<()> {
-        self.ws();
-        if self.rest().starts_with(['"', '\'']) {
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::bound(old(self).text@, old(self).cur())),
+    )]
+    fn bound(&mut self) -> Read {
+        if self.at_quote() {
             return self.string();
         }
-        let start = self.pos;
-        let mut end = start;
-        for (i, c) in self.rest().char_indices() {
-            if c.is_whitespace() || c == ']' || c == '}' {
-                break;
-            }
-            end = start + i + c.len_utf8();
+        self.word_of(Class::Bound, "expected a range bound")
+    }
+
+    /// The run of `class` that is the next token; `message` when there is none.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::past(
+                old(self).text@,
+                g::some_run(old(self).text@, old(self).cur(), class),
+            )),
+    )]
+    fn word_of(&mut self, class: Class, message: &str) -> Read {
+        self.ws();
+        let end = scan::run(self.text, self.pos, class);
+        proof! { lemma_at(self.text@, self.pos, end); }
+        if end == self.pos {
+            return fail(message, self.pos);
         }
-        if end == start {
-            return fail("expected a range bound", self.pos);
-        }
-        self.token(K::Word, start, end);
-        self.pos = end;
+        self.bump(K::Word, end);
         Ok(())
     }
 
-    /// A filter function's call: its name over `s..e`, then `(` arguments `)`.
-    fn call(&mut self, s: usize, e: usize) -> Read<()> {
-        self.start(Some(K::Call));
-        self.token(K::Word, s, e);
-        self.pos = e;
+    /// A filter function's call: its name up to `name`, then `(` arguments `)`.
+    #[verus_spec(r =>
+        requires
+            old(self).word(name),
+        ensures
+            reads(*old(self), *final(self), r, g::call(
+                old(self).text@,
+                g::after(old(self).text@, at(old(self).text@, name)),
+            )),
+    )]
+    fn call(&mut self, name: usize) -> Read {
+        proof! {
+            reveal(g::call);
+            lemma_cur(self.text@, self.pos);
+        }
+        self.tree.start(K::Call);
+        self.bump(K::Word, name);
         self.expect('(')?;
-        while self.peek() != Some(')') {
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.onward(*old(self)),
+                0 <= old(self).cur(),
+            invariant_except_break
+                g::call(self.text@, g::after(self.text@, at(self.text@, name))) == g::arguments(self.text@, self.cur()),
+            ensures
+                self.onward(*old(self)),
+                g::call(self.text@, g::after(self.text@, at(self.text@, name))) == g::lit(self.text@, self.cur(), ')'),
+            decreases self.left(),
+        ))]
+        loop {
+            proof! { lemma_cur(self.text@, self.pos); }
+            if self.at(')') {
+                break;
+            }
             if self.at_end() {
                 return fail("unclosed function call", self.pos);
             }
-            if matches!(self.peek(), Some('"' | '\'')) {
+            if self.at_quote() {
                 self.string()?;
             } else {
-                let Some(end) = bare_end(self.text, self.pos) else {
-                    return fail("expected a function argument", self.pos);
-                };
-                self.token(K::Word, self.pos, end);
-                self.pos = end;
+                self.word_of(Class::Bare, "expected a function argument")?;
             }
-            if self.peek() == Some(',') {
-                self.expect(',')?;
-                if self.peek() == Some(')') {
+            proof! { lemma_cur(self.text@, self.pos); }
+            if self.eat(',') {
+                proof! { lemma_cur(self.text@, self.pos); }
+                if self.at(')') {
                     return fail("expected a function argument", self.pos);
                 }
             }
         }
         self.expect(')')?;
-        self.complete(K::Call);
+        self.tree.complete(K::Call);
         Ok(())
     }
 
     // -- advanced (Search only) -------------------------------------------------
 
-    fn advanced(&mut self) -> Read<()> {
-        self.statement()?;
-        while self.peek() == Some('|') {
-            self.expect('|')?;
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            reads(*old(self), *final(self), r, g::advanced(old(self).text@, old(self).cur())),
+    )]
+    fn advanced(&mut self) -> Read {
+        proof! { lemma_cur(self.text@, self.pos); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.wf(),
+                self.text == old(self).text,
+                self.depth == old(self).depth,
+                0 <= old(self).cur() <= self.cur(),
+                self.depth <= MAX_DEPTH,
+            invariant_except_break
+                g::advanced(self.text@, old(self).cur()) == g::advanced(self.text@, self.cur()),
+            ensures
+                self.onward(*old(self)),
+                g::advanced(self.text@, old(self).cur()) == Some(self.cur()),
+            decreases self.left(),
+        ))]
+        loop {
+            proof! { lemma_cur(self.text@, self.pos); }
             self.statement()?;
+            proof! { lemma_cur(self.text@, self.pos); }
+            if !self.eat('|') {
+                break;
+            }
+            proof! { lemma_cur(self.text@, self.pos); }
         }
         Ok(())
     }
 
-    fn statement(&mut self) -> Read<()> {
-        if self.keyword_at(&["FOREACH"]).is_some() {
-            return self.foreach();
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            reads(*old(self), *final(self), r, g::statement(old(self).text@, old(self).cur())),
+    )]
+    fn statement(&mut self) -> Read {
+        proof! {
+            reveal(g::statement);
+            lemma_words();
         }
-        self.start(Some(K::Statement));
-        if self.at_end() || matches!(self.peek(), Some('|' | ']')) {
+        match self.keyword("foreach") {
+            Some(end) => self.foreach(end),
+            None => self.clauses(),
+        }
+    }
+
+    /// Whether a statement ends here.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).still(*old(self)),
+            r == g::statement_end(final(self).text@, final(self).cur()),
+    )]
+    fn statement_end(&mut self) -> bool {
+        self.at_end() || self.at('|') || self.at(']')
+    }
+
+    /// A statement's clauses, in any order: the checks report the order.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            reads(*old(self), *final(self), r, g::clauses(
+                old(self).text@,
+                old(self).cur(),
+                Last::Nothing,
+            )),
+    )]
+    fn clauses(&mut self) -> Read {
+        self.tree.start(K::Statement);
+        if self.statement_end() {
             return fail("an empty statement: a pipe joins two statements", self.pos);
         }
-        let mut seen: Vec<&'static str> = Vec::new();
-        while !self.at_end() && !matches!(self.peek(), Some('|' | ']')) {
-            let Some(kw) = self.keyword_at(&CLAUSES) else {
-                if seen.is_empty() || seen.last() == Some(&"FROM") {
-                    // A bare filter is an implicit WHERE.
-                    self.start(Some(K::Filter));
-                    self.or_expr(&STOP)?;
-                    self.complete(K::Filter);
-                    seen.push("WHERE");
-                    continue;
-                }
-                return fail("expected a clause", self.pos);
-            };
-            let word = CLAUSES
-                .iter()
-                .copied()
-                .find(|c| kw.0.eq_ignore_ascii_case(c))
-                .unwrap_or(CLAUSES[0]);
-            seen.push(word);
-            let kind = match word {
-                "SELECT" => K::SelectClause,
-                "FROM" => K::FromClause,
-                "WHERE" => K::WhereClause,
-                "AS" => K::AsClause,
-                "GROUP-BY" => K::GroupByClause,
-                "ORDER-BY" => K::OrderByClause,
-                _ => K::LimitClause,
-            };
-            self.start(Some(kind));
-            self.take_keyword(&[word]);
-            match word {
-                "SELECT" => self.select_list()?,
-                "FROM" | "AS" => self.alias(K::TableName)?,
-                "WHERE" => {
-                    self.start(Some(K::Filter));
-                    self.or_expr(&STOP)?;
-                    self.complete(K::Filter);
-                }
-                "GROUP-BY" => self.name_list(false)?,
-                "ORDER-BY" => self.name_list(true)?,
-                _ => self.limit()?,
+        let mut last = Last::Nothing;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.wf(),
+                self.text == old(self).text,
+                self.depth == old(self).depth,
+                self.depth <= MAX_DEPTH,
+                last is Nothing ==> self.cur() == old(self).cur() && !g::statement_end(
+                    self.text@,
+                    self.cur(),
+                ),
+                !(last is Nothing) ==> old(self).cur() < self.cur(),
+                g::clauses(self.text@, old(self).cur(), Last::Nothing) == g::clauses(
+                    self.text@,
+                    self.cur(),
+                    last,
+                ),
+            ensures
+                self.onward(*old(self)),
+                g::clauses(self.text@, old(self).cur(), Last::Nothing) == Some(self.cur()),
+            decreases self.left(),
+        ))]
+        loop {
+            proof! { lemma_cur(self.text@, self.pos); }
+            if self.statement_end() {
+                break;
             }
-            self.complete(kind);
+            self.clause(&mut last)?;
+            proof! { lemma_cur(self.text@, self.pos); }
         }
-        self.complete(K::Statement);
+        self.tree.complete(K::Statement);
         Ok(())
     }
 
-    fn limit(&mut self) -> Read<()> {
+    /// One clause, after `last`, which it becomes.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            r matches Ok(_) ==> final(self).onward(*old(self)) && g::clause(
+                old(self).text@,
+                old(self).cur(),
+                *old(last),
+            ) == Some((final(self).cur(), *final(last))) && !(*final(last) is Nothing),
+            r matches Err(e) ==> g::clause(old(self).text@, old(self).cur(), *old(last)) is None
+                || e.limit,
+    )]
+    fn clause(&mut self, last: &mut Last) -> Read {
+        proof! {
+            reveal(g::clause);
+            lemma_words();
+        }
+        let before = *last;
+        *last = Last::Other;
+        if let Some(end) = self.keyword("select") {
+            self.open(K::SelectClause, end);
+            self.columns()?;
+            self.tree.complete(K::SelectClause);
+        } else if let Some(end) = self.keyword("from") {
+            *last = Last::From;
+            self.open(K::FromClause, end);
+            self.alias(K::TableName)?;
+            self.tree.complete(K::FromClause);
+        } else if let Some(end) = self.keyword("where") {
+            self.open(K::WhereClause, end);
+            self.filter()?;
+            self.tree.complete(K::WhereClause);
+        } else if let Some(end) = self.keyword("as") {
+            self.open(K::AsClause, end);
+            self.alias(K::TableName)?;
+            self.tree.complete(K::AsClause);
+        } else if let Some(end) = self.keyword("group-by") {
+            self.open(K::GroupByClause, end);
+            self.names(false)?;
+            self.tree.complete(K::GroupByClause);
+        } else if let Some(end) = self.keyword("order-by") {
+            self.open(K::OrderByClause, end);
+            self.names(true)?;
+            self.tree.complete(K::OrderByClause);
+        } else if let Some(end) = self.keyword("limit") {
+            self.open(K::LimitClause, end);
+            self.positive()?;
+            self.tree.complete(K::LimitClause);
+        } else if matches!(before, Last::Other) {
+            return fail("expected a clause", self.pos);
+        } else {
+            // A bare filter is an implicit WHERE.
+            self.filter()?;
+        }
+        Ok(())
+    }
+
+    /// Opens a clause of `kind` with its keyword, which ends at `end`.
+    #[verus_spec(
+        requires
+            old(self).settled(),
+            boundary(old(self).text@, end),
+            at(old(self).text@, end) > old(self).cur(),
+        ensures
+            final(self).onward(*old(self)),
+            final(self).cur() == g::after(old(self).text@, at(old(self).text@, end)),
+    )]
+    fn open(&mut self, kind: K, end: usize) {
+        proof! { lemma_at(self.text@, self.pos, end); }
+        self.tree.start(kind);
+        self.bump(K::Keyword, end);
+    }
+
+    /// A statement's filter.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+            old(self).depth <= MAX_DEPTH,
+        ensures
+            reads(*old(self), *final(self), r, g::filter(old(self).text@, old(self).cur())),
+    )]
+    fn filter(&mut self) -> Read {
+        proof! { reveal(g::filter); }
+        self.tree.start(K::Filter);
+        self.or_expr(true)?;
+        self.tree.complete(K::Filter);
+        Ok(())
+    }
+
+    /// A positive integer.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::positive(old(self).text@, old(self).cur())),
+    )]
+    fn positive(&mut self) -> Read {
+        proof! { reveal(g::positive); }
         self.ws();
-        let start = self.pos;
-        let digits = self.rest().bytes().take_while(u8::is_ascii_digit).count();
-        let value = span(self.text, start, start + digits);
-        if digits == 0 || value.bytes().all(|b| b == b'0') {
+        let end = scan::run(self.text, self.pos, Class::Digit);
+        proof! { lemma_at(self.text@, self.pos, end); }
+        if end == self.pos || scan::zeros(self.text, self.pos, end) {
             return fail("LIMIT takes a positive integer", self.pos);
         }
-        self.token(K::Word, start, start + digits);
-        self.pos = start + digits;
+        self.bump(K::Word, end);
         Ok(())
     }
 
-    fn foreach(&mut self) -> Read<()> {
-        self.start(Some(K::ForeachStatement));
-        self.take_keyword(&["FOREACH"]);
-        let Some((_, s, e)) = self.column_at() else {
-            return fail("FOREACH names a field", self.pos);
-        };
-        self.name(K::FieldName, s, e);
+    /// `FOREACH`, which ends at `end`, a field, a statement in brackets, and a
+    /// `LIMIT`.
+    #[verus_spec(r =>
+        requires
+            old(self).settled(),
+            old(self).depth <= MAX_DEPTH,
+            boundary(old(self).text@, end),
+            at(old(self).text@, end) > old(self).cur(),
+        ensures
+            reads(*old(self), *final(self), r, g::foreach(
+                old(self).text@,
+                g::after(old(self).text@, at(old(self).text@, end)),
+            )),
+    )]
+    fn foreach(&mut self, end: usize) -> Read {
+        proof! {
+            reveal(g::foreach);
+            lemma_words();
+        }
+        self.open(K::ForeachStatement, end);
+        self.column_name("FOREACH names a field")?;
         self.expect('[')?;
-        if self.keyword_at(&["FOREACH"]).is_some() {
+        if self.keyword("foreach").is_some() {
             return fail("a FOREACH sub-query holds no FOREACH", self.pos);
         }
-        self.statement()?;
+        self.clauses()?;
         self.expect(']')?;
-        if self.keyword_at(&["LIMIT"]).is_some() {
-            self.start(Some(K::LimitClause));
-            self.take_keyword(&["LIMIT"]);
-            self.limit()?;
-            self.complete(K::LimitClause);
+        if let Some(end) = self.keyword("limit") {
+            self.open(K::LimitClause, end);
+            self.positive()?;
+            self.tree.complete(K::LimitClause);
         }
-        self.complete(K::ForeachStatement);
+        self.tree.complete(K::ForeachStatement);
         Ok(())
     }
 
-    /// The columns of `SELECT`, each `*`, a field or an aggregation, then `AS
-    /// name`.
-    fn select_list(&mut self) -> Read<()> {
-        self.take_keyword(&["DISTINCT"]);
-        loop {
-            self.ws();
-            self.start(Some(K::Column));
-            if self.rest().starts_with('*') {
-                self.token(K::Star, self.pos, self.pos + 1);
-                self.pos += 1;
-            } else {
-                let Some((name, s, e)) = self.column_at() else {
-                    return fail("expected a column", self.pos);
-                };
-                if tail(self.text, e).trim_start().starts_with('(') {
-                    self.select_call(name, s, e)?;
-                } else {
-                    self.name(K::FieldName, s, e);
-                }
-            }
-            if self.take_keyword(&["AS"]).is_some() {
-                self.alias(K::Alias)?;
-            }
-            self.complete(K::Column);
-            if self.peek() == Some(',') {
-                self.expect(',')?;
-                continue;
-            }
-            return Ok(());
+    /// `[ DISTINCT ]` and the columns of `SELECT`.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::selection(old(self).text@, old(self).cur())),
+    )]
+    fn columns(&mut self) -> Read {
+        proof! {
+            reveal(g::selection);
+            lemma_words();
+            lemma_cur(self.text@, self.pos);
         }
+        let _ = self.take("distinct");
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.wf(),
+                self.text == old(self).text,
+                self.depth == old(self).depth,
+                0 <= old(self).cur() <= self.cur(),
+            invariant_except_break
+                g::selection(self.text@, old(self).cur()) == g::columns(self.text@, self.cur()),
+            ensures
+                self.onward(*old(self)),
+                g::selection(self.text@, old(self).cur()) == Some(self.cur()),
+            decreases self.left(),
+        ))]
+        loop {
+            proof! { lemma_cur(self.text@, self.pos); }
+            self.column()?;
+            proof! { lemma_cur(self.text@, self.pos); }
+            if !self.eat(',') {
+                break;
+            }
+            proof! { lemma_cur(self.text@, self.pos); }
+        }
+        Ok(())
     }
 
-    fn select_call(&mut self, name: &str, s: usize, e: usize) -> Read<()> {
-        self.start(Some(K::Aggregate));
-        self.token(K::Word, s, e);
-        self.pos = e;
-        if name.eq_ignore_ascii_case("RGX_EXTRACT") {
-            self.expect('(')?;
-            while self.peek() != Some(')') {
-                if matches!(self.peek(), Some('"' | '\'')) {
-                    self.string()?;
-                } else {
-                    let Some((_, fs, fe)) = self.column_at() else {
-                        return fail("expected a field or a pattern", self.pos);
-                    };
-                    self.name(K::FieldName, fs, fe);
-                }
-                if self.peek() != Some(',') {
-                    break;
-                }
-                self.expect(',')?;
-                if self.peek() == Some(')') {
-                    return fail("expected a field or a pattern", self.pos);
-                }
-            }
-            self.expect(')')?;
-            self.complete(K::Aggregate);
-            return Ok(());
+    /// `*`, a field or an aggregation, then `AS name`.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::column(old(self).text@, old(self).cur())),
+    )]
+    fn column(&mut self) -> Read {
+        proof! {
+            reveal(g::column);
+            reveal(g::selected);
+            lemma_words();
         }
-        self.expect('(')?;
         self.ws();
-        if self.rest().starts_with('*') {
-            self.token(K::Star, self.pos, self.pos + 1);
-            self.pos += 1;
-        } else {
-            let Some((_, fs, fe)) = self.column_at() else {
-                return fail("an aggregation takes one field", self.pos);
+        self.tree.start(K::Column);
+        if !self.eat('*') {
+            let Some(end) = self.column_end() else {
+                return fail("expected a column", self.pos);
             };
-            self.name(K::FieldName, fs, fe);
+            let next = scan::run(self.text, end, Class::Blank);
+            if scan::on(self.text, next, '(') {
+                self.select_call(end)?;
+            } else {
+                self.name(K::FieldName, end);
+            }
         }
-        if self.peek() == Some(',') {
-            // More than one field: the reference checker passes over the rest
-            // to the `)`, a character at a time, strings or not.
-            while self.peek() != Some(')') && !self.at_end() {
-                let start = self.pos;
-                let mut end = start;
-                for (i, c) in self.rest().char_indices() {
-                    if c.is_whitespace() || c == ')' {
-                        break;
-                    }
-                    end = start + i + c.len_utf8();
+        if self.take("as") {
+            self.alias(K::Alias)?;
+        }
+        self.tree.complete(K::Column);
+        Ok(())
+    }
+
+    /// An aggregation or `RGX_EXTRACT`, its name up to `name`.
+    #[verus_spec(r =>
+        requires
+            old(self).word(name),
+            g::on(old(self).text@, g::after(old(self).text@, at(old(self).text@, name)), '('),
+            g::column_end(old(self).text@, old(self).cur()) == Some(at(old(self).text@, name)),
+        ensures
+            reads(*old(self), *final(self), r, g::selected(old(self).text@, old(self).cur())),
+    )]
+    fn select_call(&mut self, name: usize) -> Read {
+        proof! {
+            reveal(g::selected);
+            reveal(g::aggregated);
+            lemma_words();
+        }
+        let extract = scan::is(self.text, self.pos, name, "rgx_extract");
+        self.tree.start(K::Aggregate);
+        self.bump(K::Word, name);
+        self.expect('(')?;
+        if extract {
+            if !self.at(')') {
+                self.extracted()?;
+            }
+        } else {
+            if !self.eat('*') {
+                self.column_name("an aggregation takes one field")?;
+            }
+            if self.at(',') {
+                // More than one field: all up to the `)` is passed over, strings
+                // or not.
+                let end = scan::run(self.text, self.pos, Class::Skipped);
+                proof! {
+                    lemma_at(self.text@, self.pos, end);
+                    lemma_run(self.text@, self.cur(), Class::Skipped);
                 }
-                self.token(K::Skipped, start, end);
+                self.tree.skipped(self.pos, end);
                 self.pos = end;
             }
         }
         self.expect(')')?;
-        self.complete(K::Aggregate);
+        self.tree.complete(K::Aggregate);
         Ok(())
     }
 
     /// A name after `AS` or `FROM`, in a node of `kind`.
-    fn alias(&mut self, kind: K) -> Read<()> {
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::alias(old(self).text@, old(self).cur())),
+    )]
+    fn alias(&mut self, kind: K) -> Read {
+        proof! { reveal(g::alias); }
         self.ws();
-        let start = self.pos;
-        let Some(end) = ident_end(self.text, start).filter(|&end| {
-            !span(self.text, start, end).contains('.') && !tail(self.text, end).starts_with(runs_on)
-        }) else {
-            return fail("expected a name: letters, digits and `_`", start);
-        };
-        self.name(kind, start, end);
+        match scan::name_end(self.text, self.pos) {
+            Some(end) => {
+                self.name(kind, end);
+                Ok(())
+            }
+            None => fail("expected a name: letters, digits and `_`", self.pos),
+        }
+    }
+
+    /// The arguments of `RGX_EXTRACT`, up to its `)`: strings and fields.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            r is Ok ==> final(self).onward(*old(self)) && g::extracted(
+                old(self).text@,
+                old(self).cur(),
+            ) == g::lit(final(self).text@, final(self).cur(), ')'),
+            r matches Err(e) ==> g::extracted(old(self).text@, old(self).cur()) is None || e.limit,
+    )]
+    fn extracted(&mut self) -> Read {
+        proof! { lemma_cur(self.text@, self.pos); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.wf(),
+                self.text == old(self).text,
+                self.depth == old(self).depth,
+                0 <= old(self).cur() <= self.cur(),
+            invariant_except_break
+                g::extracted(self.text@, old(self).cur()) == g::extracted(self.text@, self.cur()),
+            ensures
+                self.onward(*old(self)),
+                g::extracted(self.text@, old(self).cur()) == g::lit(self.text@, self.cur(), ')'),
+            decreases self.left(),
+        ))]
+        loop {
+            proof! {
+                reveal(g::extracted);
+                lemma_cur(self.text@, self.pos);
+            }
+            if self.at_quote() {
+                self.string()?;
+            } else {
+                self.column_name("expected a field or a pattern")?;
+            }
+            proof! { lemma_cur(self.text@, self.pos); }
+            if !self.eat(',') {
+                break;
+            }
+            proof! { lemma_cur(self.text@, self.pos); }
+        }
         Ok(())
     }
 
-    fn name_list(&mut self, order_by: bool) -> Read<()> {
+    /// Fields with a comma between; `ordered`, each with its `ASC` or `DESC`.
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            reads(*old(self), *final(self), r, g::names(old(self).text@, old(self).cur(), ordered)),
+    )]
+    fn names(&mut self, ordered: bool) -> Read {
+        proof! { lemma_cur(self.text@, self.pos); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.wf(),
+                self.text == old(self).text,
+                self.depth == old(self).depth,
+                0 <= old(self).cur() <= self.cur(),
+            invariant_except_break
+                g::names(self.text@, old(self).cur(), ordered) == g::names(self.text@, self.cur(), ordered),
+            ensures
+                self.onward(*old(self)),
+                g::names(self.text@, old(self).cur(), ordered) == Some(self.cur()),
+            decreases self.left(),
+        ))]
         loop {
-            let Some((_, s, e)) = self.column_at() else {
-                return fail("expected a column", self.pos);
-            };
-            self.name(K::FieldName, s, e);
-            if order_by {
-                self.take_keyword(&["ASC", "DESC"]);
+            proof! {
+                reveal(g::names);
+                lemma_words();
+                lemma_cur(self.text@, self.pos);
             }
-            if self.peek() == Some(',') {
-                self.expect(',')?;
-                continue;
+            self.column_name("expected a column")?;
+            proof! { lemma_cur(self.text@, self.pos); }
+            if ordered && !self.take("asc") {
+                let _ = self.take("desc");
             }
-            return Ok(());
+            proof! { lemma_cur(self.text@, self.pos); }
+            if !self.eat(',') {
+                break;
+            }
+            proof! { lemma_cur(self.text@, self.pos); }
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the proof takes on trust: an error names a limit exactly when the
+    /// nesting is what is refused.
+    #[test]
+    fn only_the_nesting_error_names_a_limit() {
+        let error = |text: &str| parse(text).error.map(|e| (e.limit, e.pos, e.message));
+        let deep = "(".repeat(MAX_DEPTH + 1);
+        let (limit, pos, message) = error(&deep).unwrap();
+        assert!(limit, "{message}");
+        assert_eq!(pos, MAX_DEPTH);
+        for (text, pos, message) in [
+            ("a:\"b\" AND", 9, "expected a term"),
+            ("(a", 2, "expected `)`"),
+            ("a:\"b", 2, "unterminated string"),
+            ("a b)", 3, "unexpected `)`"),
+            (
+                "OR a",
+                0,
+                "`OR` is an operator, not a term: an operand is missing",
+            ),
+        ] {
+            assert_eq!(
+                error(text),
+                Some((false, pos, message.to_owned())),
+                "{text:?}"
+            );
+        }
+        assert_eq!(error("a:\"b\""), None);
     }
 }
