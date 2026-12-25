@@ -24,8 +24,10 @@ pub struct Open {
     pub id: String,
     /// What is not known.
     pub reason: String,
-    /// Where the query depends on it.
+    /// Where the query depends on it, when no exclusion added it.
     pub at: Option<(usize, usize)>,
+    /// The exclusion that added it.
+    pub exclusion: Option<String>,
 }
 
 /// A part whose answer cannot be computed from the query.
@@ -38,8 +40,10 @@ pub struct Closed {
     /// Whether it is only the reading of a column as another type, which matters
     /// where the column holds a value of a type that the query does not expect.
     pub conversion: bool,
-    /// Where the query has it.
+    /// Where the query has it, when no exclusion added it.
     pub at: Option<(usize, usize)>,
+    /// The exclusion that added it.
+    pub exclusion: Option<String>,
 }
 
 /// A limit that the query does not write.
@@ -51,8 +55,10 @@ pub struct Added {
     pub value: String,
     /// `default`, which the rule may change, or `engine`, which it may not.
     pub from: String,
-    /// Where it holds.
+    /// Where it holds, when no exclusion added it.
     pub at: Option<(usize, usize)>,
+    /// The exclusion that added it.
+    pub exclusion: Option<String>,
 }
 
 /// What an author does not see in the query, in the order of the module.
@@ -66,23 +72,45 @@ pub struct Notes {
     pub added: Vec<Added>,
 }
 
+/// What a part of a module is of.
+#[derive(Clone, Default)]
+struct Of {
+    /// Its place in the query.
+    at: Option<(usize, usize)>,
+    /// The exclusion that added it.
+    exclusion: Option<Rc<str>>,
+}
+
 /// The notes of a module.
 #[must_use]
 pub fn notes(module: &Json) -> Notes {
     let mut notes = Notes::default();
     // Its own stack: a module may nest deep. Each is a value, the name of its key,
-    // what it is part of, its place, and what the conversion above it converts.
-    let mut todo = vec![(module, "", String::new(), None, None::<Rc<str>>)];
-    while let Some((json, key, part, at, inside)) = todo.pop() {
+    // what it is part of, its place or the exclusion that added it, and what the
+    // conversion above it converts.
+    let mut todo = vec![(module, "", String::new(), Of::default(), None::<Rc<str>>)];
+    while let Some((json, key, part, of, inside)) = todo.pop() {
         match &json.kind {
             Is::Object(members) => {
-                let at = place(json).or(at);
+                let around = of.clone();
+                let of = match exclusions(json).as_slice() {
+                    [] => Of {
+                        at: place(json).or(of.at),
+                        exclusion: of.exclusion,
+                    },
+                    [name, ..] => Of {
+                        at: None,
+                        exclusion: Some((*name).into()),
+                    },
+                };
+                let (at, exclusion) = (of.at, of.exclusion.as_deref().map(str::to_owned));
                 let inside = conversion(json).map_or(inside, |(read, _)| Some(plain(read).into()));
                 if let (Some(_), Some(id)) = (json_get(json, "open"), word(json, "id")) {
                     let one = Open {
                         id: id.to_owned(),
                         reason: word(json, "reason").unwrap_or_default().to_owned(),
                         at,
+                        exclusion: exclusion.clone(),
                     };
                     if !notes.open.contains(&one) {
                         notes.open.push(one);
@@ -96,6 +124,7 @@ pub fn notes(module: &Json) -> Notes {
                         conversion: inside.is_some()
                             && matches!(listed(json, "args"), [of] if Some(plain(of).as_str()) == inside.as_deref()),
                         at,
+                        exclusion: exclusion.clone(),
                     };
                     if !notes.closed.contains(&one) {
                         notes.closed.push(one);
@@ -109,6 +138,7 @@ pub fn notes(module: &Json) -> Notes {
                         value: plain(value),
                         from: from.to_owned(),
                         at,
+                        exclusion: exclusion.clone(),
                     };
                     if !notes.added.contains(&one) {
                         notes.added.push(one);
@@ -125,12 +155,14 @@ pub fn notes(module: &Json) -> Notes {
                         }
                         _ => part.clone(),
                     };
-                    todo.push((below, name.as_str(), part, at, inside.clone()));
+                    // An exclusion's filter reads rows that are not the exclusion's.
+                    let of = if name == "input" { &around } else { &of };
+                    todo.push((below, name.as_str(), part, of.clone(), inside.clone()));
                 }
             }
             Is::List(all) => {
                 for below in all.iter().rev() {
-                    todo.push((below, key, part.clone(), at, inside.clone()));
+                    todo.push((below, key, part.clone(), of.clone(), inside.clone()));
                 }
             }
             _ => {}
@@ -202,6 +234,14 @@ fn place(json: &Json) -> Option<(usize, usize)> {
     }
 }
 
+/// The exclusions that a part names as what added it.
+fn exclusions(json: &Json) -> Vec<&str> {
+    listed(json, "via")
+        .iter()
+        .filter_map(|step| word(step, "name")?.strip_prefix("exclusion::"))
+        .collect()
+}
+
 /// Lines, each behind its margin.
 struct Page(String);
 
@@ -246,7 +286,18 @@ impl Page {
             ),
             "ref" => self.line(deep, &format!("rows of the plan {}", name("plan"))),
             "filter" => {
-                self.line(deep, &format!("where{}", rest(node, &["where"])));
+                let head = match exclusions(node).as_slice() {
+                    [] => format!("where{}", rest(node, &["where"])),
+                    [one] => format!("where, by the exclusion {one}"),
+                    all => format!("where, by the exclusions {}", all.join(", ")),
+                };
+                let engine = word(node, "from") == Some("engine");
+                let by = if engine && !exclusions(node).is_empty() {
+                    " (from: engine)"
+                } else {
+                    ""
+                };
+                self.line(deep, &format!("{head}{by}"));
                 if let Some(of) = json_get(node, "where") {
                     self.predicate(of, deep + 1);
                 }
@@ -772,5 +823,48 @@ fn options(of: &Json) -> String {
         String::new()
     } else {
         format!(" ({})", more.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What an exclusion adds has its name and not the place of what is around it, and
+    /// the rows that its filter reads are not its own.
+    #[test]
+    fn what_an_exclusion_adds_has_its_name() {
+        let call = |name: &str, more: &str| {
+            format!(
+                r#"{{"test":{{"box":"{name}","args":[],"reads":"args","why":"closed"{more}}},"op":"eq","values":[{{"const":1}}],"missing":false}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"mir":"1.0","language":"test","profile":"test/1","plans":{{"main":{{
+                "node":"filter","at":[0,9],"where":{},"input":{{
+                "node":"filter","from":"rule","via":[{{"name":"exclusion::lab","definition":"rule"}}],"where":{},"input":{{
+                "node":"filter","where":{},"input":{{"node":"source","name":"events"}}}}}}}}}},"alert":null}}"#,
+            call("last", ""),
+            call("mine", ""),
+            call("first", r#","at":[2,4]"#),
+        );
+        let module = opentide_mir::read(&text).unwrap();
+        let notes = notes(module.json());
+        let mut found: Vec<_> = notes
+            .closed
+            .iter()
+            .map(|one| (one.name.as_str(), one.at, one.exclusion.as_deref()))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(
+            found,
+            [
+                ("first", Some((2, 4)), None),
+                ("last", Some((0, 9)), None),
+                ("mine", None, Some("lab")),
+            ]
+        );
+        let page = super::text(module.json());
+        assert!(page.contains("where, by the exclusion lab\n"), "{page}");
     }
 }

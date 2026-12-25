@@ -253,7 +253,9 @@ impl Added<'_> {
                     }
                     Some(_) => {
                         members.retain(|(name, _)| name != "at");
-                        if filters && !members.iter().any(|(name, _)| name == "from") {
+                        // One within an exclusion's test (a lookup) is a part of it.
+                        let whole = filters && !named.is_empty();
+                        if whole && !members.iter().any(|(name, _)| name == "from") {
                             members.push(("from".to_owned(), text("rule")));
                         }
                         self.put_via(members, &named);
