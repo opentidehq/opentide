@@ -2249,6 +2249,10 @@ mod tests {
         let neighbour = held_of(200, r#"{"data":[{"id":1900000000000000002}]}"#);
         assert_eq!(neighbour.unwrap(), None);
         assert_eq!(held_of(200, r#"{"data":[]}"#).unwrap(), None);
+        for clean in ["null", "[]"] {
+            let text = format!(r#"{{"data":[],"errors":{clean}}}"#);
+            assert_eq!(held_of(200, &text).unwrap(), None, "{text}");
+        }
         // Not the envelope, an item without a readable id, two items for one id,
         // an omitted id with an error or a next page: unreadable, never a pass.
         for text in [
@@ -2260,9 +2264,12 @@ mod tests {
             r#"{"data":[{"id":1.9e18}]}"#,
             r#"{"data":[{"id":"1900000000000000001"},{"id":1900000000000000001}]}"#,
             r#"{"data":[],"errors":[{"detail":"denied"}]}"#,
-            r#"{"data":[],"errors":{"detail":"denied"}}"#,
-            r#"{"data":[],"errors":"denied"}"#,
             r#"{"data":[{"id":"1900000000000000001"}],"errors":[{"detail":"x"}]}"#,
+            // An error in any form, not only a list of them.
+            r#"{"data":[],"errors":{"detail":"denied"}}"#,
+            r#"{"data":[],"errors":{}}"#,
+            r#"{"data":[],"errors":"denied"}"#,
+            r#"{"data":[{"id":"1900000000000000001"}],"errors":{"detail":"x"}}"#,
             r#"{"data":[],"pagination":{"nextCursor":"abc"}}"#,
         ] {
             let error = held_of(200, text).unwrap_err();

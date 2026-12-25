@@ -133,5 +133,5 @@ The pinned opentide's catalogue does not have the `google_secops` block yet: unt
 
 - `crates/testdata/corpus/yaral/`: one valid and one invalid fixture per production (`crates/opentide-analysis/tests/corpus_gate.rs`).
 - `crates/testdata/conformance/external/yaral/`: 79 community rules from chronicle/detection-rules (Apache-2.0), unmodified, each with a `.broken.` twin (`scripts/engine/sync_yaral_corpus.py`, `crates/opentide-yaral/tests/external_corpus.rs`). Every public file parses and has no error; every twin has an error. Over the whole `rules/community` tree (410 rules) the grammar parses every rule and the engine reports no error; the one rule with `\T` and `\L` escapes in its meta gets the `yaral_string_escape` warning.
-- `crates/testdata/conformance/specifications-google-secops/`: the spec's fixtures and golden texts, CC BY 4.0.
+- `crates/testdata/conformance/specifications-google-secops/`: the spec's fixtures and golden texts, EUPL-1.2.
 - `crates/testdata/conformance/google-yaral/`: Google's own examples (Apache-2.0 code samples) for the forms yara-l-1.0 1.1 added, with the error codes each must give (`cases.tsv`, `crates/opentide-yaral/tests/google_examples.rs`).

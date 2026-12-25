@@ -424,6 +424,10 @@ changes, under `PR gate`, and on every push and the nightly.
   returns an `Option` (`TokenKind::new`), so the function that needs it takes the type and cannot
   fail (`TokenSet::with`). A value known at build time is checked in a `const { }` block
   (`token_set!`), where a failure stops the build and never a run.
+- **A type invariant that plain code can break.** Verus holds it only where it reads the code that
+  builds or changes the type. Put every such function under `#[verus_verify]`, write `Default` and
+  `Deserialize` by hand there, and keep the fields private. `cargo xtask verify-scope` names what
+  is left.
 - **A private field in a public contract.** State the contract on a `closed spec fn view(self)`
   and write `ensures r@ == ...`.
 - **A type from another crate.** Declare it with `#[verifier::external_type_specification]`
@@ -471,17 +475,9 @@ changes, under `PR gate`, and on every push and the nightly.
 
 ### Spec gaps: is the contract enough?
 
-A proof says the code meets its contract, never that the contract says enough. The nightly's
-spec-gap run mutates the proved functions (`#[verus_spec]`, `#[verus_verify]`; not inside
-`verus!`) and runs `cargo xtask verify -p <crate>` and then the package's tests on each mutant: one
-that **verifies and passes the tests** is a "proved-code gap" in the night's mutation report (label `mutants`,
-[`mutants`](../mutants/SKILL.md), section 5). Answer it by strengthening the contract (the
-result's value in `ensures`, a loop `invariant` that pins the state, a `requires` the change
-breaks) until the mutant no longer verifies, or with the test that fails on it, or show it is
-equivalent. Writing the contract, ask what mutants of the body would still verify: a result left
-unconstrained, a loop whose invariant says nothing about the output, a branch no `ensures` mentions.
-Method and cost: [`docs/internal/test-strength.md`](../../../docs/internal/test-strength.md), "The
-proved code: spec gaps".
+A proof says the code meets its contract, never that the contract says enough. Ask what mutants of
+the body would still verify; how, and how to answer a "proved-code gap" of the nightly's mutation
+report: [`references/spec-gaps.md`](references/spec-gaps.md).
 
 ## 5. A proof issue
 
