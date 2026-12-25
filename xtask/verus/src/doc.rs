@@ -18,11 +18,11 @@
 //! which compiles the spec functions out, and a documented crate's `#[cfg(verus_keep_ghost)] use`
 //! of another crate's spec function does not resolve.
 //!
-//! A const with a contract is the exception ([`consts`]): Verus's macros write no `ensures` of an
-//! `exec const` into its docs, and rustdoc cannot evaluate its ghost-mode body, so rustdoc reads
-//! the files that have one from a rewritten copy, `<target>/verusdoc/sources`, made from the
-//! proved source on each run. A page without the contract fails the run. The docs' Source pages of
-//! those files show the copy, where a comment on each such const says what is cut.
+//! A const or a `const fn` with a contract is the exception ([`consts`]): Verus's macros write no
+//! `ensures` of a const into its docs, and rustdoc cannot evaluate the ghost-mode body of either,
+//! so rustdoc reads the files that have one from a rewritten copy, `<target>/verusdoc/sources`,
+//! made from the proved source on each run. A page without the contract fails the run. The docs'
+//! Source pages of those files show the copy, where a comment on each such item says what is cut.
 //!
 //! The result is `<target>/verusdoc/doc`, with an `index.html` of its own that lists the crates.
 //! `docs/internal/proofs.md` points at it for the exact contracts.

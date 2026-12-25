@@ -73,13 +73,16 @@ for attr in 'feature(stmt_expr_attributes)' 'feature(negative_impls)' 'feature(r
   attrs+=("-Zcrate-attr=${attr}")
 done
 
-# rustdoc evaluates every const it documents, and the ghost-mode body of an `exec const … ensures`
-# calls proof code (E0015): rustdoc alone reads those files from the copy of the workspace that
+# rustdoc evaluates every const it documents, and the ghost-mode body of a const with a contract,
+# or of a `const fn` it calls, calls proof code (E0015): rustdoc alone reads those files from the copy of the workspace that
 # `cargo xtask verusdoc` rewrote them in (xtask/verus/src/doc/consts.rs). Cargo names a crate's
 # root from the workspace's root, where it runs rustdoc, so the copy's root is where to run it.
 if [[ -n "${VERUSDOC_SOURCES:-}" ]]; then
   cd "${VERUSDOC_SOURCES}"
 fi
 
+# `--document-hidden-items`: a crate hides what is no API of it, its parser and grammar among it,
+# and those are proved too.
 VERUSDOC=1 RUSTC_BOOTSTRAP=1 exec rustdoc "${args[@]}" \
-  --cfg verus_keep_ghost --cfg verus_keep_ghost_body "${attrs[@]}"
+  --cfg verus_keep_ghost --cfg verus_keep_ghost_body "${attrs[@]}" \
+  -Zunstable-options --document-hidden-items

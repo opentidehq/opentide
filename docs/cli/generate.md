@@ -168,7 +168,17 @@ Tenant targeting lists every candidate tenant, with the runs that reach it or wh
 
 #### Platform configuration
 
-Each platform block is documented in full, walked from its model: every value it holds, by YAML path (`scheduling.frequency`, `entities[0].entity`), with the field's description (plain-language values such as a rule name read as text; identifiers, numbers, cron expressions and templates as code), and model defaults the author did not write marked *(default)*. Code is fenced in its own language: KQL (Sentinel, Defender), SPL (Splunk), S1QL (SentinelOne), CQL (CrowdStrike), Lucene (Carbon Black), Kibana KQL, Lucene, EQL or ES|QL by the Elastic rule's `type` and `language`, YARA (HarfangLab, Bitdefender), Falco conditions (Sysdig) and Markdown (Elastic investigation guides). A list of small objects (exclusions without a query, criteria, entity mappings, Sysdig lists) is a table of its own.
+Each platform block is documented in full, walked from its model: every value it holds, by YAML path (`scheduling.frequency`, `entities[0].entity`), with the field's description (plain-language values such as a rule name read as text; identifiers, numbers, cron expressions and templates as code), and model defaults the author did not write marked *(default)*. Code is fenced in its own language: KQL (Sentinel, Defender), SPL (Splunk), S1QL (SentinelOne), CQL (CrowdStrike), Lucene (Carbon Black), Kibana KQL, Lucene, EQL or ES|QL by the Elastic rule's `type` and `language`, YARA (HarfangLab, Bitdefender), Falco conditions (Sysdig) and Markdown (Elastic investigation guides). A list of small objects (criteria, entity mappings, Sysdig lists) is a table of its own.
+
+#### Exclusions
+
+A rule page shows each of the rule's [exclusions](../usage/concepts/platforms.md#exclusions) that apply on every tenant in full. It does not show an exclusion that names `tenants`, nor an entry of `exclusions.toml`: under the platform's settings, **Exclusions per tenant** gives how many of those each tenant has.
+
+- An exclusion that is turned off (`enabled: false`) is not counted. An expired one is, until it is removed, so a page changes when a file changes and not when a date passes.
+- A tenant whose exclusions cannot be read is `unknown`. `opentide validate` says why.
+- `--changed` follows object files. After a change to `exclusions.toml` alone, run `opentide generate docs` without it to update the counts.
+
+[`opentide exclusions list`](./exclusions.md) shows every entry.
 
 Internal wiki links are relative to the current folder (`../objectives/…`, `./slug.md` on indexes).
 

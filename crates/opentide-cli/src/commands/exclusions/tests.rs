@@ -222,6 +222,53 @@ fn explain_refuses_an_unknown_rule_or_tenant() {
     }
 }
 
+/// Deploy sends a `manual` tenant only the rules that list it, so no entry of
+/// another rule is said to reach it.
+#[test]
+fn a_manual_tenant_takes_the_entries_of_the_rules_that_list_it() {
+    let dir = workspace();
+    let sentinel = dir
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let written = std::fs::read_to_string(&sentinel).unwrap();
+    std::fs::write(
+        &sentinel,
+        written.replace("name = \"prod\"\n", "name = \"prod\"\nmanual = true\n"),
+    )
+    .unwrap();
+    let only = Some("sentinel");
+    let found = rows(dir.path(), &Filters::default());
+    assert_eq!(names(&found), ["gone", "scanner", "soon"]);
+    assert_eq!(held(&found[0]), ["sentinel/lab false changed"]);
+    assert_eq!(held(&found[1]), ["crowdstrike/prod true none"]);
+    let report = run(dir.path(), |cx| explain(SCAN, "prod", only, cx));
+    assert_ne!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(
+        report
+            .outcome
+            .data
+            .get("platforms")
+            .is_none_or(|platforms| items_of(platforms).is_empty()),
+        "{report:?}"
+    );
+
+    let rule = dir.path().join("objects/rules/r.yaml");
+    let text_of = std::fs::read_to_string(&rule).unwrap();
+    std::fs::write(
+        &rule,
+        text_of.replacen("    query: T\n", "    tenants: [prod]\n    query: T\n", 1),
+    )
+    .unwrap();
+    let found = rows(dir.path(), &Filters::default());
+    assert_eq!(held(&found[0]), ["sentinel/prod false none"]);
+    assert_eq!(
+        held(&found[1]),
+        ["sentinel/prod true none", "crowdstrike/prod true none"]
+    );
+    let report = run(dir.path(), |cx| explain(SCAN, "prod", only, cx));
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+}
+
 /// A Google SecOps rule is no query: `explain` shows its `events` with the
 /// entries, and fails for one they cannot hold.
 #[test]

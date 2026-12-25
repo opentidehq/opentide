@@ -274,7 +274,7 @@ fn settings_put_code_first_then_rows_then_tables() {
 #[test]
 fn a_platform_section_is_named_by_its_label() {
     let block = json(r#"{"enabled": true, "status": "S", "name": "Rule name"}"#);
-    let section = platform_section("sentinel", &block, None, None);
+    let section = platform_section("sentinel", &block, None, None, &[]);
     assert_eq!(section.title, "Microsoft Sentinel");
     assert!(
         section.body.starts_with("Status `S`\n\n| Setting |"),
