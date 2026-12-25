@@ -3,7 +3,7 @@
 //! written.
 //!
 //! What is proved: the definition reads what a word is written as as that word
-//! ([`crate::made::Reads`]).
+//! (`Reads`, in [`crate::made`]).
 
 pub use opentide_semantics::truth::Truth;
 pub use opentide_semantics::words::{

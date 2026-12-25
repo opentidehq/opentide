@@ -2,7 +2,7 @@
 //! constructors say what they make, so that the proof of a language's lowering
 //! speaks of predicates, terms and plans, and never of JSON.
 //!
-//! [`says`] is read the one way that a proof needs: *if* the formal definition
+//! `says` is read the one way that a proof needs: *if* the formal definition
 //! reads what was written as `p`, then `p` is what the constructor's name says,
 //! of what its parts are read as. That it is read as something is for
 //! [`crate::seal`], which gives out no draft that is not.
