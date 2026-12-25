@@ -55,12 +55,24 @@ struct Session {
     /// could leave nothing to read; Linux keeps it. Held, the output stays
     /// readable whenever the reader gets to it.
     slave: Option<Box<dyn SlavePty + Send>>,
-    _master: Box<dyn MasterPty + Send>,
+    master: Box<dyn MasterPty + Send>,
 }
 
 /// `opentide tui` in `repo`, at a terminal of [`COLUMNS`] × [`ROWS`], in a
 /// clean environment: no CI variable, no colour setting.
 fn spawn(repo: &Path, home: &Path, extra: &[(&str, &str)]) -> Session {
+    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_opentide-cli"));
+    command.arg("tui");
+    spawn_command(command, repo, home, extra)
+}
+
+/// `command` at that terminal, in that environment.
+fn spawn_command(
+    mut command: CommandBuilder,
+    repo: &Path,
+    home: &Path,
+    extra: &[(&str, &str)],
+) -> Session {
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: ROWS,
@@ -69,13 +81,15 @@ fn spawn(repo: &Path, home: &Path, extra: &[(&str, &str)]) -> Session {
             pixel_height: 0,
         })
         .expect("open a pseudo-terminal");
-    let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_opentide-cli"));
-    command.arg("tui");
     command.cwd(repo);
     command.env_clear();
     command.env("PATH", std::env::var("PATH").unwrap_or_default());
     command.env("HOME", home);
     command.env("TERM", "xterm-256color");
+    // Where a run that measures the binary writes what it ran.
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     for (name, value) in isolate::env() {
         command.env(name, value);
     }
@@ -111,7 +125,7 @@ fn spawn(repo: &Path, home: &Path, extra: &[(&str, &str)]) -> Session {
         ended,
         seen: 0,
         slave: Some(pair.slave),
-        _master: pair.master,
+        master: pair.master,
     }
 }
 
@@ -244,4 +258,72 @@ fn a_terminal_in_plain_mode_is_refused_with_the_setting_named() {
     );
     session.expect("set OPENTIDE_OUTPUT=human to open it anyway");
     assert_eq!(session.finish(), 2);
+}
+
+/// The wheel reaches the UI (the terminal reports the mouse to it), and
+/// quitting gives the terminal back as it was: its settings, the main screen,
+/// no mouse reports and the cursor shown.
+#[test]
+fn the_wheel_scrolls_and_quitting_gives_the_terminal_back() {
+    let (base, repo) = tutorial::tutorial();
+    let mut shell = CommandBuilder::new("sh");
+    shell.args(["-c", "stty -g; \"$0\" tui; stty -g"]);
+    shell.arg(env!("CARGO_BIN_EXE_opentide-cli"));
+    let mut session = spawn_command(shell, &repo, base.path(), &[]);
+    let mut screen = screen();
+    session.wait_for(&mut screen, "Simulated Actor  threat");
+    // Wheel down over the detail pane: SGR mouse button 65 at column 80, row 10.
+    session.press("\x1b[<65;80;10M");
+    let deadline = Instant::now() + TIMEOUT;
+    while screen
+        .screen()
+        .contents()
+        .contains("Simulated Actor  threat")
+    {
+        assert!(Instant::now() < deadline, "the pane never scrolled");
+        std::thread::sleep(Duration::from_millis(25));
+        let printed = session.printed.lock().unwrap();
+        screen.process(&printed[session.seen..]);
+        session.seen = printed.len();
+    }
+    assert!(screen.screen().contents().contains("Language server"));
+    // A resize is no key: the UI stays, drawn again at the new size.
+    session
+        .master
+        .resize(PtySize {
+            rows: 30,
+            cols: COLUMNS,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    let size = |cells: u16| std::num::NonZeroU16::new(cells).unwrap();
+    let mut resized = vt100::Parser::new(size(30), size(COLUMNS), 0);
+    session.wait_for(&mut resized, "Quit");
+    let drawn = resized.screen().contents();
+    assert!(
+        drawn
+            .lines()
+            .nth(29)
+            .is_some_and(|row| row.contains("Quit")),
+        "{drawn}"
+    );
+    session.press("q");
+    let printed = Arc::clone(&session.printed);
+    assert_eq!(session.finish(), 0);
+    let printed = String::from_utf8_lossy(&printed.lock().unwrap()).into_owned();
+    let lines: Vec<&str> = printed.lines().map(str::trim).collect();
+    let before = lines.first().copied().unwrap_or_default();
+    let after = lines.last().copied().unwrap_or_default();
+    assert!(before.contains(':'), "stty -g printed {before:?}");
+    assert!(after.ends_with(before), "{before} then {after}");
+    // Each switched on, and off again after.
+    for (on, off) in [
+        ("\x1b[?1049h", "\x1b[?1049l"),
+        ("\x1b[?1000h", "\x1b[?1000l"),
+        ("\x1b[?25l", "\x1b[?25h"),
+    ] {
+        let at = printed.rfind(on).expect(on);
+        assert!(printed[at..].contains(off), "{off:?} never followed {on:?}");
+    }
 }

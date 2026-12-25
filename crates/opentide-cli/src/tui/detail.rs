@@ -1003,4 +1003,227 @@ mod tests {
         let rows = grid_row(&left, &[], 5, 2, 10);
         assert_eq!(rows.iter().map(plain).collect::<Vec<_>>(), ["tlp:   "]);
     }
+
+    use opentide_workspace::views::object::{Section, UnsetField};
+
+    fn texts(lines: &[Line<'_>]) -> Vec<String> {
+        lines.iter().map(plain).collect()
+    }
+
+    fn severe(severity: &str, line: usize) -> Finding {
+        let mut item = finding(Some(line), None, From::LanguageServer);
+        item.severity = severity.into();
+        item
+    }
+
+    #[test]
+    fn a_note_and_an_unknown_severity_have_their_own_marks_and_rank_last() {
+        let note = Style::new().add_modifier(Modifier::BOLD);
+        assert_eq!(severity_style("note"), note.fg(Color::Blue));
+        assert_eq!(severity_style("hint"), note);
+        assert_eq!(
+            span_style("note"),
+            Style::new()
+                .add_modifier(Modifier::UNDERLINED)
+                .bg(Color::Rgb(0x1f, 0x2f, 0x4f))
+        );
+        let [hint, note, warning, error] =
+            ["hint", "note", "warning", "error"].map(|severity| severe(severity, 1));
+        let ordered = placed(&[&hint, &note, &warning, &error]);
+        let ordered: Vec<&str> = ordered.iter().map(|item| item.severity.as_str()).collect();
+        assert_eq!(ordered, ["error", "warning", "note", "hint"]);
+    }
+
+    #[test]
+    fn markdown_links_are_cyan_and_underlined() {
+        assert_eq!(
+            capture_style("markdown.link"),
+            Some(
+                Style::new()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::UNDERLINED)
+            )
+        );
+    }
+
+    #[test]
+    fn a_finding_with_no_file_is_placed_by_its_field_alone() {
+        let mut item = finding(None, None, From::Validate);
+        item.path = None;
+        assert_eq!(
+            texts(&diagnostic_text(&item, Path::new("ws"), Path::new("ws")))[1],
+            "  ╰─▶ metadata.tlp"
+        );
+    }
+
+    #[test]
+    fn the_summary_names_six_lines_and_counts_notes() {
+        let items: Vec<Finding> = (1..=7).map(|line| severe("note", line)).collect();
+        let items: Vec<&Finding> = items.iter().collect();
+        assert_eq!(
+            texts(&findings_summary(&items, Path::new("ws"), Path::new("ws"))),
+            ["· 7  on lines 1, 2, 3, 4, 5, 6 …  · n next finding, p previous"]
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gone.yaml");
+        let view = source_view(Some(&path), &[], None, 60);
+        let shown = texts(&view.lines);
+        assert!(
+            shown.len() == 1 && shown[0].starts_with(&format!("Cannot read {}: ", path.display())),
+            "{shown:?}"
+        );
+        assert_eq!(view.lines[0].style.fg, Some(Color::Red));
+        assert_eq!(view.marked_row, None);
+    }
+
+    /// Only a finding with a column inside the file is underlined; each
+    /// keeps its mark and its annotation, on an empty line too.
+    #[test]
+    fn a_finding_outside_the_text_underlines_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("short.yaml");
+        std::fs::write(&path, "name: R\n\nlast: x\n").unwrap();
+        let mut no_column = severe("warning", 1);
+        no_column.column = None;
+        let mut past_the_end = severe("note", 2);
+        past_the_end.column = Some(4);
+        let mut past_the_file = severe("hint", 9);
+        past_the_file.column = Some(1);
+        let view = source_view(
+            Some(&path),
+            &[&no_column, &past_the_end, &past_the_file],
+            None,
+            80,
+        );
+        assert!(
+            view.lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .all(|span| !span.style.add_modifier.contains(Modifier::UNDERLINED))
+        );
+        assert_eq!(
+            texts(&view.lines),
+            [
+                "1 ! name: R",
+                "    ╰─ warning[vocab_unknown]: 'clearr' is not a TLP value",
+                "2 · ",
+                "    ╰─ note[vocab_unknown]: 'clearr' is not a TLP value",
+                "3   last: x",
+            ]
+        );
+        assert_eq!(gutter_mark("hint"), "·");
+    }
+
+    fn row(path: &str, title: &str, values: Vec<Scalar>) -> FieldRow {
+        FieldRow {
+            path: path.into(),
+            schema_path: path.into(),
+            title: title.into(),
+            depth: 0,
+            kind: RowKind::Value,
+            description: String::new(),
+            values,
+            meanings: Vec::new(),
+            links: Vec::new(),
+            severity: false,
+        }
+    }
+
+    fn text(value: &str) -> Scalar {
+        Scalar::Text(value.into())
+    }
+
+    fn view(rows: Vec<FieldRow>) -> ObjectView {
+        ObjectView {
+            name: "R".into(),
+            kind: "rule".into(),
+            schema: "rule::9.9".into(),
+            header: [("schema".to_owned(), "rule::9.9".to_owned())]
+                .into_iter()
+                .collect(),
+            tlp_meaning: String::new(),
+            sections: vec![Section {
+                title: "Overview".into(),
+                path: String::new(),
+                description: String::new(),
+                rows,
+            }],
+            unset: Vec::new(),
+            links: Vec::new(),
+            unknown_schema: Some("opentide does not know the fields of \"rule::9.9\"".into()),
+        }
+    }
+
+    #[test]
+    fn the_page_shows_long_text_by_line_an_empty_value_and_an_unknown_schema() {
+        let view = view(vec![
+            row("description", "Text", vec![text("one\ntwo\n")]),
+            row("references", "Refs", Vec::new()),
+        ]);
+        let lines = object_page(&view, &[], &BTreeMap::new(), 60);
+        assert_eq!(
+            texts(&lines),
+            [
+                "",
+                "rule::9.9",
+                "opentide does not know the fields of \"rule::9.9\"",
+                "",
+                &format!("Overview {}", "─".repeat(51)),
+                "Text  one",
+                "      two",
+                "Refs  —",
+            ]
+        );
+        assert_eq!(lines[2].spans[0].style.fg, Some(Color::Yellow));
+        assert!(unset_fields(&view, true, 60).is_empty());
+    }
+
+    /// A query outside a platform block is titled by its field, with the
+    /// language the engine reads it in and its empty lines kept.
+    #[test]
+    fn a_query_outside_a_platform_block_is_titled_by_its_field() {
+        let view = view(vec![row("search", "Search", vec![text("a\n\nb\n")])]);
+        let languages = BTreeMap::from([("search".to_owned(), "kql".to_owned())]);
+        let lines = texts(&object_page(&view, &[], &languages, 30));
+        assert!(
+            lines[6].starts_with("╭─ Search  kql ─") && lines[6].ends_with("─╮"),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines[7..],
+            [
+                format!("│ a{} │", " ".repeat(25)),
+                format!("│ {} │", " ".repeat(26)),
+                format!("│ b{} │", " ".repeat(25)),
+                format!("╰{}╯", "─".repeat(28)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_recommended_field_is_starred_and_one_with_no_description_shows_its_title() {
+        let mut view = view(Vec::new());
+        view.unset = vec![UnsetField {
+            path: "references".into(),
+            title: "Public references".into(),
+            description: String::new(),
+            choices: Vec::new(),
+            recommended: true,
+        }];
+        assert_eq!(
+            texts(&unset_fields(&view, true, 60)),
+            ["", "▼ Not set (1)", "references ★  Public references",]
+        );
+        let spans = &unset_fields(&view, true, 60)[2].spans;
+        assert!(
+            spans
+                .iter()
+                .any(|span| span.content.contains('★') && span.style.fg == Some(Color::Yellow)),
+            "{spans:?}"
+        );
+    }
 }
