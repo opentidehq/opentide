@@ -796,7 +796,8 @@ impl Lower<'_> {
 
     /// `EXP`.
     fn power_of_e(&mut self, args: &[SyntaxNode]) -> Option<Val> {
-        let of = self.value(args.first()?);
+        let [of] = args else { return None };
+        let of = self.value(of);
         // Past this it is infinite, which no number of a module is.
         let most = vec![Term::constant(Constant::Real(709.0))];
         let fits = Predicate::test(of.term.again(), Op::Le, most, Truth::False);
@@ -909,8 +910,8 @@ impl Lower<'_> {
                 }
                 _ => return None,
             },
-            "round" => self.rounded(args)?,
-            "substring" => {
+            "round" if args.len() < 3 => self.rounded(args)?,
+            "substring" if args.len() < 4 => {
                 let of = self.value(args.first()?).term;
                 let start = self.value(args.get(1)?).int()?;
                 let from = if start >= 0 {
@@ -1025,7 +1026,7 @@ impl Lower<'_> {
                 let term = self.rank(&of).choose(sorted, boxed);
                 Val { term, ..of }
             }
-            "mv_slice" => {
+            "mv_slice" if args.len() < 4 => {
                 let start = self.value(args.get(1)?).int()?;
                 let end = self.value(args.get(2)?).int()?;
                 if start < 0 || end < start {
@@ -1497,13 +1498,18 @@ impl Lower<'_> {
         differ: bool,
         under_not: bool,
     ) -> Predicate {
+        let place = at(read);
         let read = self.value(read);
         if !in_case(says, lower) {
             // What `under_not` gives stands under a `not`.
             return match (differ, under_not) {
                 (true, false) => Predicate::present(read.term),
                 (false, true) => Predicate::not(Predicate::present(read.term)),
-                (differ, _) => Predicate::literal(if differ { Truth::True } else { Truth::False }),
+                (differ, _) => {
+                    let because = "no text in one letter case is equal to one in the other";
+                    self.s.leave_out(place, because);
+                    Predicate::literal(if differ { Truth::True } else { Truth::False })
+                }
             };
         }
         let of = if says.is_ascii() {

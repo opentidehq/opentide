@@ -13,7 +13,7 @@ use opentide_parse::ast::AstNode as _;
 
 use super::scalar::{Expressed, Row, captured, text_of, whole_of};
 use super::types::Type;
-use super::{Kql, Scope};
+use super::{Kql, Scope, name_of, span};
 use crate::form::{Constant, Duration, Op, Predicate, Term, int, list};
 use crate::words::{Case, Dialect, Truth};
 
@@ -107,12 +107,16 @@ impl Kql<'_> {
                     Type::Dyn,
                 ))
             }
-            ("replace_string", [of, what, new]) => {
+            ("replace_string", [of, what, by]) => {
                 let of = self.typed(of, Type::Str, env, row);
                 let what = self.typed(what, Type::Str, env, row);
-                let new = self.typed(new, Type::Str, env, row);
+                let new = self.typed(by, Type::Str, env, row);
                 match text_of(&what) {
-                    Some("") => return text(of),
+                    Some("") => {
+                        let because = "it replaces an empty text, which is in none";
+                        self.s.leave_out(span(by.syntax()), because);
+                        return text(of);
+                    }
                     Some(_) => {}
                     None => return None,
                 }
@@ -142,20 +146,24 @@ impl Kql<'_> {
                 }
                 text(of)
             }
-            ("extract", [pattern, group, of, rest @ ..]) => {
+            ("extract", [pattern, group, from, rest @ ..]) => {
                 let pattern = self.typed(pattern, Type::Str, env, row);
                 let (group, _) = self.term(group, env, row);
-                let of = self.typed(of, Type::Str, env, row);
+                let of = self.typed(from, Type::Str, env, row);
                 let pattern = text_of(&pattern)?;
                 let group = whole_of(&group)?;
                 let to = match rest {
                     [] => Type::Str,
-                    [Expr::FunctionCall(of)] => {
+                    [Expr::FunctionCall(of)]
+                        if of.name().is_some_and(|t| name_of(&t) == "typeof") =>
+                    {
                         Type::named(self.text(of.arguments().next()?.syntax()))
                     }
                     _ => return None,
                 };
                 if group > i64::try_from(groups(pattern)).unwrap_or(0) {
+                    let because = "the pattern has no such group, whatever the text is";
+                    self.s.leave_out(span(from.syntax()), because);
                     return Some(match to {
                         Type::Str => Expressed::Value(Term::text(""), to),
                         _ => Expressed::Value(Term::constant(Constant::Missing), to),

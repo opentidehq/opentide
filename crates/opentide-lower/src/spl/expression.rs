@@ -708,6 +708,12 @@ impl Lowering<'_> {
         )
     }
 
+    /// The answer of a function does not depend on this argument.
+    fn unread(&mut self, of: &Node, because: &'static str) {
+        let at = self.place(of).0;
+        self.session.leave_out(at, because);
+    }
+
     #[expect(clippy::too_many_lines, reason = "one arm for each function")]
     fn coded(&mut self, name: &str, args: &[Node], table: &Table) -> Option<Made> {
         let list = |of: Term| Val::made(full(of), Kind::Text).listed(true);
@@ -728,11 +734,12 @@ impl Lowering<'_> {
             }
             ("cidrmatch", [net, ip]) => {
                 let net = self.value(net, table);
-                let ip = self.value(ip, table);
                 if net.literal().is_some_and(|n| !n.contains('/')) {
+                    self.unread(ip, "no address is in what is no network");
                     return Some(Made::Test(Predicate::literal(Truth::False)));
                 }
                 net.literal()?;
+                let ip = self.value(ip, table);
                 Made::Test(is(ip.plain(), Op::Cidr, net.term).elements(Elements::Single))
             }
             ("match", [of, regex]) => {
@@ -751,8 +758,12 @@ impl Lowering<'_> {
                 Made::Test(self.one_of(&of, values))
             }
             ("isnum" | "isstr" | "isint", [of]) => {
-                let of = self.value(of, table);
-                Made::Test(typed(name, &of)?)
+                let made = self.value(of, table);
+                let test = typed(name, &made)?;
+                if under(test.draft(), "lit").is_some() {
+                    self.unread(of, "what a function makes has one type, whatever it is");
+                }
+                Made::Test(test)
             }
             ("urldecode", [of]) => {
                 // What is broken stays and the rest is decoded, which no
@@ -784,12 +795,15 @@ impl Lowering<'_> {
                 Val::made(term, Kind::Str).listed(of.list).into()
             }
             ("substr", [of, start, rest @ ..]) if rest.len() < 2 => {
-                let of = self.value(of, table);
                 let start = self.value(start, table).integer()?;
                 let many = match rest {
                     [many] => Some(self.value(many, table).integer()?),
                     _ => None,
                 };
+                if many.is_some_and(|n| n < 0) {
+                    self.unread(of, "a negative length gives null, whatever the text is");
+                }
+                let of = self.value(of, table);
                 Val::made(cut(&of.plain(), start, many), Kind::Str).into()
             }
             ("replace", [of, what, new]) => {

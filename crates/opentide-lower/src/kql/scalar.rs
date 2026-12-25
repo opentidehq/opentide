@@ -1269,7 +1269,9 @@ impl Kql<'_> {
             let (term, ty) = self.term(arg, env, row);
             // Only a text is read as JSON: a `dynamic` value stays what it is,
             // a text in it too.
-            if matches!(name.as_str(), "parse_json" | "todynamic" | "parsejson") && ty == Type::Dyn
+            if matches!(name.as_str(), "parse_json" | "todynamic" | "parsejson")
+                && ty == Type::Dyn
+                && args.len() == 1
             {
                 return Expressed::Value(term, ty);
             }
@@ -1609,7 +1611,7 @@ impl Kql<'_> {
         let count = |n: Option<i64>| n.and_then(|n| u32::try_from(n).ok());
         let (agg, ty, otherwise) = match (name, args) {
             ("row_number", []) => (Agg::RowNumber, Type::Long, None),
-            ("prev" | "next", [value, rest @ ..]) => {
+            ("prev" | "next", [value, rest @ ..]) if rest.len() < 3 => {
                 let (term, ty) = self.term(value, env, row);
                 let offset = match rest.first() {
                     // A module's offset is 1 at least.

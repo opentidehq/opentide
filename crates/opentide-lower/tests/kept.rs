@@ -194,3 +194,131 @@ fn stages_that_nest_too_deep_are_plans_of_their_own() {
         "{module}"
     );
 }
+
+/// An answer that is the same whatever an argument is: the module has the
+/// answer, and the argument is said to be left out. Before, it was gone without
+/// a word, and a condition in it made the whole query a box.
+#[test]
+fn an_argument_that_the_answer_does_not_depend_on_is_said() {
+    let queries = [
+        (
+            "kql",
+            r#"T | where replace_string(a, "", tostring(not(b))) == "x""#,
+            "tostring(not(b))",
+            "it replaces an empty text, which is in none",
+        ),
+        (
+            "kql",
+            r#"T | where extract("(a)", 2, tostring(not(b))) == "x""#,
+            "tostring(not(b))",
+            "the pattern has no such group, whatever the text is",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_UPPER(TO_STRING(NOT b)) == "x""#,
+            "TO_STRING(NOT b)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "spl",
+            r#"index=a | eval y=if(cidrmatch("10", tostring(NOT b=1)), 1, 2)"#,
+            "tostring(NOT b=1)",
+            "no address is in what is no network",
+        ),
+        (
+            "spl",
+            r#"index=a | eval y=if(isnum(if(NOT b=1, "p", "q")), 1, 2)"#,
+            r#"if(NOT b=1, "p", "q")"#,
+            "what a function makes has one type, whatever it is",
+        ),
+        (
+            "spl",
+            "index=a | eval y=substr(tostring(NOT b=1), 5, -1)",
+            "tostring(NOT b=1)",
+            "a negative length gives null, whatever the text is",
+        ),
+    ];
+    for (language, query, argument, because) in queries {
+        let lowered = lower(language, query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let said: Vec<(&str, &str)> = lowered
+            .left_out
+            .iter()
+            .map(|one| (query.get(one.at.start..one.at.end).unwrap(), one.because))
+            .collect();
+        assert_eq!(said, [(argument, because)], "{query}");
+    }
+    // Where the answer reads the argument, nothing is left out.
+    for (language, query) in [
+        (
+            "kql",
+            r#"T | where replace_string(a, "y", tostring(not(b))) == "x""#,
+        ),
+        (
+            "kql",
+            r#"T | where extract("(a)", 1, tostring(not(b))) == "x""#,
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_UPPER(TO_STRING(NOT b)) == "X""#,
+        ),
+        (
+            "spl",
+            r#"index=a | eval y=if(cidrmatch("10.0.0.0/8", tostring(NOT b=1)), 1, 2)"#,
+        ),
+        ("spl", "index=a | eval y=if(isnum(b), 1, 2)"),
+        ("spl", "index=a | eval y=substr(tostring(NOT b=1), 5, 0)"),
+    ] {
+        let lowered = lower(language, query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert_eq!(lowered.left_out, [], "{query}");
+    }
+}
+
+/// A call with more arguments than its function takes is a box with all of
+/// them. Before, the last was gone without a word.
+#[test]
+fn a_call_with_an_argument_too_many_is_a_box() {
+    for (language, query, name) in [
+        ("kql", "T | extend x = parse_json(a, not(b))", "parse_json"),
+        ("kql", "T | extend x = parse_json(not(b), a)", "parse_json"),
+        (
+            "kql",
+            r#"T | extend x = extract("a", 0, a, not(b))"#,
+            "extract",
+        ),
+        (
+            "kql",
+            "T | sort by c | extend x = prev(a, 1, 0, not(b))",
+            "prev",
+        ),
+        (
+            "kql",
+            "T | sort by c | extend x = next(a, 1, 0, not(b))",
+            "next",
+        ),
+        ("esql", "FROM t | EVAL x = EXP(a, NOT b)", "EXP"),
+        ("esql", "FROM t | EVAL x = ROUND(a, 1, NOT b)", "ROUND"),
+        (
+            "esql",
+            "FROM t | EVAL x = SUBSTRING(a, 1, 2, NOT b)",
+            "SUBSTRING",
+        ),
+        (
+            "esql",
+            "FROM t | EVAL x = MV_SLICE(a, 0, 1, NOT b)",
+            "MV_SLICE",
+        ),
+    ] {
+        let lowered = lower(language, query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert_eq!(lowered.left_out, [], "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+        assert!(module.contains(r#""field":"b""#), "{query}: {module}");
+    }
+}
