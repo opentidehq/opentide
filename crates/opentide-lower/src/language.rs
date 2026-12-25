@@ -294,11 +294,32 @@ mod tests {
             assert_eq!(lowered.unread.len(), 1, "{language}: {module}");
             let own = format!("{{\"box\":\"{name}\",\"args\":[");
             assert!(module.contains(&own), "{language}: {module}");
-            assert!(!module.contains("\"dialect\""), "{language}: {module}");
+            assert!(!module.contains("\"dialect\":"), "{language}: {module}");
             assert!(module.contains("{\"const\":\"k\""), "{language}: {module}");
         }
         let read = lower("kql", "T | where b matches regex 'a+'", &Given::default());
         assert!(read.is_ok_and(|of| of.unread.is_empty() && of.module.write().contains("re2")));
+        // Two groups of one pattern are two questions.
+        let two = lower(
+            "spl",
+            r#"index=main | rex "(?<a>\p{Greek}+) (?<b>\d+)""#,
+            &Given::default(),
+        );
+        let two = two.map(|of| of.module.write()).unwrap_or_default();
+        for group in ["a", "b"] {
+            let own = format!("[\"group\",{{\"const\":\"{group}\"}}]");
+            assert!(two.contains(&own), "{group}: {two}");
+        }
+        // A constant that looks like a part of a module is a constant.
+        let part = r#"{"call":"capture","pattern":"\\p{Greek}","dialect":"re2","case":"exact"}"#;
+        let value = lower(
+            "kql",
+            &format!("print x = dynamic({part})"),
+            &Given::default(),
+        );
+        assert!(value.is_ok_and(|of| of.unread.is_empty()
+            && of.gave_up.is_none()
+            && of.module.write().contains("\"call\":\"capture\"")));
     }
 
     #[test]

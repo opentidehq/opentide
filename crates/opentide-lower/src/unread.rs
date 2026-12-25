@@ -5,8 +5,8 @@
 //! It is done once, over the finished draft ([`crate::session::Session::finish_boxing`]),
 //! so that no language can forget it.
 //!
-//! What is proved: every part but those is kept, and where no pattern is
-//! reported nothing at all is changed.
+//! What is proved: only what [`instead`] gives something for is changed, never
+//! what a constant holds, and where no pattern is reported nothing at all is.
 
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
@@ -17,7 +17,7 @@ use opentide_semantics::text::Asks;
 use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
-use crate::form::{Json, boolean, list, object, text, under};
+use crate::form::{Json, boolean, copy, list, object, text, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_json, listed, members_of};
 
@@ -25,6 +25,13 @@ verus! {
 
 /// Whether a part holds a pattern that is not read, and what is there instead.
 pub uninterp spec fn box_of(j: formal::Json) -> Option<formal::Json>;
+
+/// Whether what is under this key is a value, which is no part of the module
+/// whatever it looks like: a constant, an example, or what an aggregate gives
+/// for no rows.
+pub open spec fn is_held(key: Seq<char>) -> bool {
+    key == "const"@ || key == "example"@ || key == "empty"@
+}
 
 /// A value with the parts in it that hold such a pattern as boxes, from the
 /// inside out.
@@ -58,7 +65,14 @@ pub open spec fn boxed_inside(j: formal::Json) -> formal::Json
                 of.len(),
                 |i: int|
                     if 0 <= i < of.len() {
-                        (of[i].0, boxed(of[i].1))
+                        (
+                            of[i].0,
+                            if is_held(of[i].0) {
+                                of[i].1
+                            } else {
+                                boxed(of[i].1)
+                            },
+                        )
                     } else {
                         (Seq::empty(), formal::Json::Null)
                     },
@@ -75,8 +89,13 @@ pub open spec fn boxed_all(of: Seq<(Seq<char>, formal::Json)>) -> Seq<(Seq<char>
 
 } // verus!
 
+#[verus_spec(r => ensures r == is_held(key@))]
+fn is_value(key: &str) -> bool {
+    key == "const" || key == "example" || key == "empty"
+}
+
 /// A value with the parts in it that hold a pattern that is not read as boxes.
-/// Adds each such pattern to those found.
+/// Adds the first such pattern of each to those found.
 #[verus_spec(r =>
     ensures
         json(r) == boxed(json(of)),
@@ -118,7 +137,7 @@ pub(crate) fn boxing(of: Json, found: &mut Vec<String>) -> Json {
                     all@.len() == iter.index(),
                     old(found)@.len() <= found@.len(),
                     forall|k: int| 0 <= k < all@.len() ==> (#[trigger] all@[k]).0@ == j->Object_0[k].0
-                        && json(all@[k].1) == boxed(j->Object_0[k].1),
+                        && json(all@[k].1) == if is_held(j->Object_0[k].0) { j->Object_0[k].1 } else { boxed(j->Object_0[k].1) },
                     found@.len() == old(found)@.len() ==>
                         forall|k: int| 0 <= k < all@.len() ==> json((#[trigger] all@[k]).1) == j->Object_0[k].1,
             ))]
@@ -127,7 +146,11 @@ pub(crate) fn boxing(of: Json, found: &mut Vec<String>) -> Json {
                     assert(j->Object_0[iter.index() as int].0 == name@);
                     assert(j->Object_0[iter.index() as int].1 == json(member));
                 }
-                let member = boxing(member, found);
+                let member = if is_value(&name) {
+                    member
+                } else {
+                    boxing(member, found)
+                };
                 all.push((name, member));
             }
             Is::Object(all)
@@ -170,80 +193,99 @@ fn instead(of: &Json) -> Option<(String, Json)> {
         Some(Is::List(items)) => items.as_slice(),
         _ => &[],
     };
-    let (name, asks, patterns, args) = if is("op", "regex") {
-        let asks: &[Asks] = match under(of, "span").and_then(word_of) {
-            Some("whole") => &[Asks::Whole],
-            Some(_) => &[Asks::Part],
-            None => &[Asks::Whole, Asks::Part],
+    // One match, all of them, or both where the module leaves it open.
+    let asked = |key: &str, yes: Asks, no: Asks| match under(of, key).map(|is| &is.kind) {
+        Some(Is::Bool(true)) => vec![yes],
+        Some(Is::Bool(false)) | None => vec![no],
+        Some(_) => vec![yes, no],
+    };
+    let mut patterns = Vec::new();
+    let (name, asks, args) = if is("op", "regex") {
+        let asks = match under(of, "span").and_then(word_of) {
+            Some("whole") => vec![Asks::Whole],
+            Some(_) => vec![Asks::Part],
+            None => vec![Asks::Whole, Asks::Part],
         };
         let values = items("values");
-        let mut patterns = Vec::new();
         for value in values {
             constants(value, &mut patterns);
         }
         let args = under(of, "test").into_iter().chain(values);
-        (
-            "regex",
-            asks,
-            patterns,
-            args.map(crate::form::copy).collect(),
-        )
+        ("regex", asks, args.map(copy).collect())
     } else if is("call", "capture") {
-        let asks: &[Asks] = match under(of, "all").map(|all| &all.kind) {
-            Some(Is::Bool(true)) => &[Asks::Groups],
-            _ => &[Asks::First],
-        };
         let pattern = under(of, "pattern").and_then(word_of)?;
-        let mut args: Vec<Json> = items("args").iter().map(crate::form::copy).collect();
-        args.push(object(vec![("const", text(pattern))]));
-        ("capture", asks, vec![pattern], args)
+        patterns.push(pattern);
+        let mut args: Vec<Json> = items("args").iter().map(copy).collect();
+        args.push(constant(text(pattern)));
+        ("capture", asked("all", Asks::Groups, Asks::First), args)
     } else if is("call", "replace") && under(of, "dialect").is_some() {
-        let asks: &[Asks] = match under(of, "first").map(|first| &first.kind) {
-            Some(Is::Bool(true)) => &[Asks::First],
-            _ => &[Asks::Groups],
-        };
         let args = items("args");
-        let mut patterns = Vec::new();
         constants(args.get(1)?, &mut patterns);
-        (
-            "replace",
-            asks,
-            patterns,
-            args.iter().map(crate::form::copy).collect(),
-        )
+        let asks = asked("first", Asks::First, Asks::Groups);
+        ("replace", asks, args.iter().map(copy).collect())
     } else {
         return None;
     };
-    let unread = first_unread(of, asks, &patterns)?.to_owned();
+    let unread = first_unread(of, &asks, &patterns)?.to_owned();
+    Some((unread, box_for(name, args, of.at, members)))
+}
+
+/// The box of a part with these members, or the test that asks whether it is
+/// true. An environment answers a box by its name and arguments, so every
+/// option is an argument with its name: two parts that differ in one, such as
+/// the group they capture, have to be two questions.
+fn box_for(name: &str, mut args: Vec<Json>, at: usize, members: &[(String, Json)]) -> Json {
+    const AROUND: [&str; 6] = ["missing", "negated", "written", "from", "at", "via"];
+    let is_test = name == "regex";
+    let around = &AROUND[if is_test { 0 } else { 2 }..];
+    let said = ["test", "op", "values", "call", "args", "pattern"];
+    for (key, of) in members {
+        if !around.contains(&key.as_str()) && !said.contains(&key.as_str()) {
+            args.push(list(vec![text(key), option(of)]));
+        }
+    }
     let mut made = vec![
         ("box", text(name)),
         ("args", list(args)),
         ("why", text("unsupported")),
     ];
-    let keep = |to: &mut Vec<(&str, Json)>, keys: &[&'static str]| {
-        for key in keys {
-            if let Some((_, of)) = members.iter().find(|(name, _)| name == key) {
-                to.push((key, crate::form::copy(of)));
-            }
-        }
-    };
-    let mut instead = if name == "regex" {
-        let mut test = vec![
+    if is_test {
+        made = vec![
             ("test", object(made)),
             ("op", text("eq")),
-            ("values", list(vec![object(vec![("const", boolean(true))])])),
+            ("values", list(vec![constant(boolean(true))])),
         ];
-        keep(
-            &mut test,
-            &["missing", "negated", "written", "from", "at", "via"],
-        );
-        object(test)
-    } else {
-        keep(&mut made, &["at", "via"]);
-        object(made)
+    }
+    for (key, of) in members {
+        if around.contains(&key.as_str()) {
+            made.push((key, copy(of)));
+        }
+    }
+    let mut made = object(made);
+    made.at = at;
+    made
+}
+
+fn constant(of: Json) -> Json {
+    object(vec![("const", of)])
+}
+
+/// What an option is set to, as a term. An open one stays open, over the same
+/// candidates.
+fn option(of: &Json) -> Json {
+    let (Is::Object(members), Some(Is::List(_))) =
+        (&of.kind, under(of, "open").map(|any| &any.kind))
+    else {
+        return constant(copy(of));
     };
-    instead.at = of.at;
-    Some((unread, instead))
+    let each = members.iter().map(|(key, of)| match &of.kind {
+        Is::List(any) if key == "open" => {
+            let any = any.iter().map(|one| constant(copy(one))).collect();
+            (key.as_str(), list(any))
+        }
+        _ => (key.as_str(), copy(of)),
+    });
+    object(each.collect())
 }
 
 /// The texts a term is, where it is a constant or an open one of them.
@@ -271,7 +313,11 @@ fn first_unread<'j>(of: &Json, asks: &[Asks], patterns: &[&'j str]) -> Option<&'
     {
         Some(Is::List(any)) => any.iter().filter_map(word_of).filter_map(case_of).collect(),
         Some(_) => vec![Case::Exact, Case::Ascii, Case::Simple],
-        None => Vec::from_iter(case.and_then(word_of).and_then(case_of)),
+        None => vec![
+            case.and_then(word_of)
+                .and_then(case_of)
+                .unwrap_or(Case::Exact),
+        ],
     };
     patterns.iter().copied().find(|pattern| {
         cases.iter().any(|case| {
@@ -362,7 +408,7 @@ mod tests {
     #[test]
     fn what_a_test_says_beside_its_pattern_stays() {
         let of = r#"{"test":{"field":"a"},"op":"regex","values":[{"const":"b"},{"const":"\\p{Greek}"}],"case":"exact","dialect":"re2","span":"part","missing":true,"negated":true,"written":"!~","at":[1,2]}"#;
-        let to = r#"{"test":{"box":"regex","args":[{"field":"a"},{"const":"b"},{"const":"\\p{Greek}"}],"why":"unsupported"},"op":"eq","values":[{"const":true}],"missing":true,"negated":true,"written":"!~","at":[1,2]}"#;
+        let to = r#"{"test":{"box":"regex","args":[{"field":"a"},{"const":"b"},{"const":"\\p{Greek}"},["case",{"const":"exact"}],["dialect",{"const":"re2"}],["span",{"const":"part"}]],"why":"unsupported"},"op":"eq","values":[{"const":true}],"missing":true,"negated":true,"written":"!~","at":[1,2]}"#;
         becomes(of, to, 1);
         // The same inside another part, whose own members stay.
         let around = |part: &str| format!(r#"{{"any":[{part},{part}],"at":[0,2]}}"#);
@@ -373,12 +419,12 @@ mod tests {
     fn a_call_keeps_its_arguments() {
         becomes(
             r#"{"call":"capture","args":[{"field":"a"}],"pattern":"\\p{Greek}","dialect":"java","case":"exact","at":[1,2]}"#,
-            r#"{"box":"capture","args":[{"field":"a"},{"const":"\\p{Greek}"}],"why":"unsupported","at":[1,2]}"#,
+            r#"{"box":"capture","args":[{"field":"a"},{"const":"\\p{Greek}"},["dialect",{"const":"java"}],["case",{"const":"exact"}]],"why":"unsupported","at":[1,2]}"#,
             1,
         );
         becomes(
             r#"{"call":"replace","args":[{"field":"a"},{"const":"\\p{Greek}"},{"const":""}],"dialect":"java","case":"exact"}"#,
-            r#"{"box":"replace","args":[{"field":"a"},{"const":"\\p{Greek}"},{"const":""}],"why":"unsupported"}"#,
+            r#"{"box":"replace","args":[{"field":"a"},{"const":"\\p{Greek}"},{"const":""},["dialect",{"const":"java"}],["case",{"const":"exact"}]],"why":"unsupported"}"#,
             1,
         );
         // Without a dialect the text is no pattern.
@@ -428,5 +474,46 @@ mod tests {
         };
         stays(&replace(r#","first":true"#));
         is_boxed(&replace(""));
+    }
+
+    #[test]
+    fn parts_that_differ_in_an_option_are_boxes_that_differ() {
+        let capture = |more: &str| {
+            let part = format!(
+                r#"{{"call":"capture","args":[{{"field":"a"}}],"pattern":"\\p{{Greek}}","dialect":"re2"{more}}}"#
+            );
+            boxing(read(&part), &mut Vec::new())
+        };
+        let every = [
+            "",
+            r#","case":"simple""#,
+            r#","group":1"#,
+            r#","group":2"#,
+            r#","all":true"#,
+            r#","all":true,"max":5"#,
+            r#","no_match":"empty""#,
+            r#","flags":"s""#,
+            r#","lists":"each""#,
+        ];
+        for (n, one) in every.iter().enumerate() {
+            for other in &every[..n] {
+                assert!(!same(&capture(one), &capture(other)), "{one} {other}");
+            }
+        }
+        // An open one is open in the box too.
+        becomes(
+            r#"{"call":"capture","args":[],"pattern":"\\p{Greek}","dialect":"re2","case":{"open":["exact","simple"],"id":"x","reason":"y"}}"#,
+            r#"{"box":"capture","args":[{"const":"\\p{Greek}"},["dialect",{"const":"re2"}],["case",{"open":[{"const":"exact"},{"const":"simple"}],"id":"x","reason":"y"}]],"why":"unsupported"}"#,
+            1,
+        );
+    }
+
+    #[test]
+    fn a_value_is_no_part_whatever_it_looks_like() {
+        let part = r#"{"call":"capture","pattern":"\\p{Greek}","dialect":"re2","case":"exact"}"#;
+        for key in ["const", "example", "empty"] {
+            stays(&format!(r#"{{"{key}":{part}}}"#));
+        }
+        is_boxed(&format!(r#"{{"of":{part}}}"#));
     }
 }

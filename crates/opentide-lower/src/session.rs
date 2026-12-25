@@ -52,8 +52,8 @@ pub struct Lowered {
     /// Why the whole query is one box, where it is: a lowering whose draft
     /// did not keep the query, which is a bug here and never the query's.
     pub gave_up: Option<String>,
-    /// The regular expressions of the query that a module does not read. Each
-    /// part that has one is a box.
+    /// Regular expressions of the query that a module does not read: the first of
+    /// each part that has one, which is a box.
     pub unread: Vec<String>,
 }
 
