@@ -25,6 +25,16 @@ tokens = [
 ]
 length = 4
 
+# The three levels of comparisons, and where a `*` stands among them (#5346).
+[[kql]]
+name = "comparisons"
+frames = ["T | where a {}", "T | where * {}"]
+tokens = [
+  "== b", "<> b", "< b", ">= b", "=~ b", "has b", "matches regex 's'", ": b", "in (1)", "!in (1)",
+  "between (1 .. 2)", "== *", "< *", "has *", ": *", "+ *", "- - *", "+ 1", "and b",
+]
+length = 4
+
 [[kql]]
 name = "sorting"
 frames = [
