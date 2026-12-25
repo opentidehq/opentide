@@ -24,6 +24,9 @@ pub mod catalog;
 mod catalog_model;
 mod check;
 mod distance;
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 mod highlight;
 mod lexer;
 mod parser;
