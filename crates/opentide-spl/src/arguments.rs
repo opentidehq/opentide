@@ -545,7 +545,7 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
     );
     wrong
         .or_else(|| groups(&word, family, &fields))
-        .or_else(|| grouped_output(&items, family, &fields))
+        .or_else(|| grouped_output(&items, &word, family, &fields))
         .or_else(|| twice(&items, &word, family))
 }
 
@@ -935,15 +935,20 @@ fn groups(word: &str, family: Family, fields: &[(Cow<'_, str>, &SyntaxNode)]) ->
 /// A result with the name of a field the command groups by.
 fn grouped_output(
     items: &[Item],
+    word: &str,
     family: Family,
     fields: &[(Cow<'_, str>, &SyntaxNode)],
 ) -> Option<Finding> {
     let grouped = |output: &str| {
         fields.iter().any(|(name, _)| name == output) || family == Family::Time && output == "_time"
     };
-    let item = items
-        .iter()
-        .find(|i| i.key.0 != "eval" && grouped(&i.output))?;
+    // `sum` alone is of every field: its results have names of their own.
+    let is_grouped = |i: &&Item| {
+        i.key.0 != "eval" && (!i.several || i.output.contains('*')) && grouped(&i.output)
+    };
+    let Some(item) = items.iter().find(is_grouped) else {
+        return own_name_grouped(items, word, fields);
+    };
     Some(Finding::new(
         format!(
             "the result `{0}` has the name of the field `{0}` that the command groups by; give it another name with `as`",
@@ -951,6 +956,44 @@ fn grouped_output(
         ),
         item.node.text_range(),
     ))
+}
+
+/// `count as a by count`: some commands compute the result under its own name first, which a field
+/// of `by` then has.
+fn own_name_grouped(
+    items: &[Item],
+    word: &str,
+    fields: &[(Cow<'_, str>, &SyntaxNode)],
+) -> Option<Finding> {
+    if matches!(word, "eventstats" | "streamstats" | "tstats") {
+        return None;
+    }
+    let named = |name: &str| fields.iter().any(|(field, _)| field == name);
+    // Hardly any field has such a name: no text is made for the others.
+    if !fields
+        .iter()
+        .any(|(field, _)| field == "count" || field.contains('('))
+    {
+        return None;
+    }
+    items.iter().find_map(|item| {
+        let spec = item.node.first_child()?;
+        let text = plain(&spec);
+        let name = match text.strip_prefix("c(") {
+            Some(of) => Cow::Owned(format!("count({of}")),
+            None => text,
+        };
+        // Splunk computes these two under other names.
+        let other = item.key.0 == "sparkline" || percentile(&item.key.0).is_some();
+        (!other && named(&name)).then(|| {
+            Finding::new(
+                format!(
+                    "`{word}` computes `{name}` under that name first, and it groups by a field `{name}`; rename the field before"
+                ),
+                item.node.text_range(),
+            )
+        })
+    })
 }
 
 /// Two results of one name; in a chart also one aggregate with two names.
@@ -991,16 +1034,21 @@ fn twice(items: &[Item], word: &str, family: Family) -> Option<Finding> {
 fn dedup(node: &SyntaxNode) -> Option<Finding> {
     let children: Vec<SyntaxNode> = node.children().collect();
     let mut seen = Vec::new();
+    let after_comma = number_after_comma(node);
     for child in &children {
+        let is_number =
+            child.kind() == K::NUMBER || after_comma.as_ref().is_some_and(|n| n == child);
         match child.kind() {
-            K::NUMBER if seen.is_empty() && !is_positive(&plain(child)) => {
-                return Some(Finding::new(
-                    format!(
-                        "`dedup {}` keeps nothing: the number must be 1 or more",
-                        plain(child)
-                    ),
-                    child.text_range(),
-                ));
+            _ if is_number => {
+                if !is_positive(&plain(child)) {
+                    return Some(Finding::new(
+                        format!(
+                            "`dedup {}` keeps nothing: the number must be 1 or more",
+                            plain(child)
+                        ),
+                        child.text_range(),
+                    ));
+                }
             }
             K::IDENTIFIER | K::STR | K::GLOB => {
                 let name = plain(child);
@@ -1020,7 +1068,27 @@ fn dedup(node: &SyntaxNode) -> Option<Finding> {
             _ => {}
         }
     }
-    None
+    after_comma
+        .filter(|_| seen.is_empty())
+        .map(|number| no_field("dedup", &number))
+}
+
+/// `dedup , 2` and `sort , 2`: commas before a number do not make it a field.
+fn number_after_comma(command: &SyntaxNode) -> Option<SyntaxNode> {
+    let first = command
+        .children_with_tokens()
+        .skip(1)
+        .find(|part| !matches!(part.kind(), K::WHITESPACE | K::COMMENT | K::COMMA))?;
+    let first = first.into_node()?;
+    let is_number = plain(&first).bytes().all(|b| b.is_ascii_digit());
+    (is_number && first.kind() != K::NUMBER).then_some(first)
+}
+
+fn no_field(word: &str, number: &SyntaxNode) -> Finding {
+    Finding::new(
+        format!("`{word}` needs a field after the number of results"),
+        number.text_range(),
+    )
 }
 
 /// `sort limit=x a`.
@@ -1028,6 +1096,13 @@ fn sort(node: &SyntaxNode) -> Option<Finding> {
     node.children()
         .filter(|n| n.kind() == K::COMMAND_OPTION && option_name(n).eq_ignore_ascii_case("limit"))
         .find_map(|n| not_whole(&n, 0))
+        .or_else(|| {
+            let number = number_after_comma(node)?;
+            let items = node
+                .children()
+                .filter(|n| matches!(n.kind(), K::SORT_ITEM | K::MACRO_CALL));
+            (items.count() == 1).then(|| no_field("sort", &number))
+        })
 }
 
 /// A whole number from 1.

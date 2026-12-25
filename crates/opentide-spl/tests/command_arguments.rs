@@ -352,6 +352,46 @@ fn what_is_not_known_is_not_reported() {
     }
 }
 
+/// A field of `by` with the name of a result, or with the name an aggregate has before `as`.
+#[test]
+fn a_result_and_a_split_field_have_different_names() {
+    for (query, wrong) in [
+        ("| stats count by count", true),
+        ("| stats count as a by count", true),
+        ("| chart count as a by count", true),
+        ("| eventstats count as a by count", false),
+        ("| tstats count as a by count", false),
+        ("| stats sum(b) as a by \"sum(b)\"", true),
+        ("| stats c(b) as a by \"count(b)\"", true),
+        ("| stats c(b) as a by \"c(b)\"", false),
+        ("| stats p95(b) as a by \"p95(b)\"", false),
+        ("| stats sparkline as a by sparkline", false),
+        // Of every field: the results have names of their own.
+        ("| stats sum by sum", false),
+    ] {
+        assert_eq!(found(query).len(), usize::from(wrong), "{query}");
+    }
+}
+
+/// A comma before the number of results does not make it a field.
+#[test]
+fn a_number_after_a_comma_is_still_the_number_of_results() {
+    for (query, wrong) in [
+        ("| dedup , 2", true),
+        ("| dedup , 2 a", false),
+        ("| dedup , 2 2", false),
+        ("| dedup , 0 a", true),
+        ("| dedup a , 2 2", true),
+        ("| dedup 2 , 2", false),
+        ("| sort , 2", true),
+        ("| sort , 2 a", false),
+        ("| sort 2 , 2", false),
+        ("| sort , -2", false),
+    ] {
+        assert_eq!(found(query).len(), usize::from(wrong), "{query}");
+    }
+}
+
 /// Splunk stops at a command's syntax error, and the next command is still checked.
 #[test]
 fn a_syntax_error_is_reported_alone() {
