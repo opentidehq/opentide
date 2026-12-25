@@ -229,20 +229,10 @@ fn dashes(values: &[Values]) -> Read<bool> {
             let Made::Text(pattern, None) = made else {
                 return Err(unsupported("windash"));
             };
-            any |= !same_dashes(pattern);
+            any |= !pattern.same_dashes();
         }
     }
     Ok(any)
-}
-
-/// Whether pySigma's values are all that the specification has.
-fn same_dashes(pattern: &Pattern) -> bool {
-    pattern.windash(false).is_some_and(|made| {
-        u32::try_from(pattern.dashes())
-            .ok()
-            .and_then(|n| 5_usize.checked_pow(n))
-            .is_some_and(|all| made.len() == all)
-    })
 }
 
 fn windash(value: &mut Values, encoded: bool, one_dash: bool) -> Read<()> {
