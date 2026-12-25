@@ -72,6 +72,16 @@ fn cut(text: &str) -> Option<Vec<&str>> {
     Some(words)
 }
 
+/// Whether a text surely has no word.
+pub fn none(text: &str) -> bool {
+    cut(text).is_some_and(|words| words.is_empty())
+}
+
+/// Whether a text is one word, or nothing, by itself.
+pub fn plain(text: &str) -> bool {
+    text.is_empty() || cut(text).is_some_and(|words| words == [text])
+}
+
 fn op(part: WordPart) -> Op {
     Op::Word(Case::Simple.into(), "uax29".into(), part)
 }

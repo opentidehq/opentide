@@ -19,13 +19,13 @@ use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
     list, under,
 };
-use crate::kuery;
 use crate::profile::{Given, Lowers, Signature, asks};
 use crate::seal::Connective;
 use crate::session::Session;
 use crate::words::{
     Case, Depends, Dialect, Elements, OnFailure, Repeats, Span, Truth, Wildcards, WordPart,
 };
+use crate::{kuery, lucene};
 
 /// A column of the query: the module's name for it, and what is known of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -813,9 +813,9 @@ impl Lower<'_> {
         Some(Val::one(term, of.ty))
     }
 
-    /// `KQL("…")`, whose query reads the fields of the index. The engine takes it
-    /// only where nothing has changed those yet.
-    fn kql(&mut self, args: &[SyntaxNode], node: &SyntaxNode) -> Option<Val> {
+    /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
+    /// engine takes them only where nothing has changed those yet.
+    fn held(&mut self, function: &str, args: &[SyntaxNode], node: &SyntaxNode) -> Option<Val> {
         let [held] = args else { return None };
         if !self.env.open || held.kind() != K::STRING {
             return None;
@@ -825,8 +825,12 @@ impl Lower<'_> {
         let says = string_value(&raw)?;
         let from = at(held).start + quotes;
         let written = self.text.get(from..from + says.len()) == Some(says.as_str());
-        let ecs = self.env.ecs;
-        let of = kuery::held(&mut self.s, &says, at(node), written.then_some(from), ecs)?;
+        let (from, ecs) = (written.then_some(from), self.env.ecs);
+        let of = if function == "kql" {
+            kuery::held(&mut self.s, &says, at(node), from, ecs)?
+        } else {
+            lucene::held(&mut self.s, &says, at(node), from, ecs)?
+        };
         Some(Val::one(Term::bool(of), Ty::Bool))
     }
 
@@ -841,8 +845,7 @@ impl Lower<'_> {
                 let of = self.matches(field, query, function == "match_phrase");
                 Val::one(Term::bool(of), Ty::Bool)
             }
-            "kql" => self.kql(args, node)?,
-            "qstr" => return None,
+            "kql" | "qstr" => self.held(function, args, node)?,
             "greatest" | "least" => {
                 let given: Vec<Val> = args.iter().map(|n| self.value(n)).collect();
                 let there = given

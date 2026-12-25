@@ -48,6 +48,20 @@ pub struct Field {
     pub analyzed: bool,
 }
 
+impl Field {
+    /// Whether the schema has it cut into words.
+    #[must_use]
+    pub const fn is_analyzed(&self) -> bool {
+        self.analyzed
+    }
+
+    /// Whether the schema has it lower-cased.
+    #[must_use]
+    pub const fn is_lowercase(&self) -> bool {
+        self.lowercase
+    }
+}
+
 /// The whole of `fields.toml`; only the test reads it as one document.
 #[cfg(test)]
 #[derive(Deserialize)]

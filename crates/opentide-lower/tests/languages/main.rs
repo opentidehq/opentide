@@ -11,6 +11,7 @@ mod exabeam;
 mod falco;
 mod kql;
 mod kuery;
+mod lucene;
 mod powerquery;
 mod s1ql;
 mod sigma;

@@ -19,6 +19,7 @@ pub mod form;
 mod index;
 pub mod kql;
 pub mod kuery;
+pub mod lucene;
 pub mod profile;
 pub mod s1ql;
 pub mod seal;

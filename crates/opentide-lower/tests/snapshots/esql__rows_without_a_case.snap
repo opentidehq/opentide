@@ -6,7 +6,6 @@ function::earliest
 function::field_extract
 function::latest
 function::now
-function::qstr
 function::to_text
 function::to_version
 type::aggregate_metric_double

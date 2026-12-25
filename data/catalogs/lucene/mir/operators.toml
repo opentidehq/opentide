@@ -1,0 +1,86 @@
+# The operators of Lucene's query syntax, for the three products that take it
+# (#4520). `profile` and `language` are the reading product's own.
+
+[[row]]
+of = "operator"
+names = ['AND', 'OR', 'NOT', '+', '-']
+code = "`all`, `any`, and `not` of a settled clause. Neither `AND` nor `OR` binds more tightly: `AND` requires the clauses beside it, and beside a required clause one that is not changes only the score, so it is left out: `a OR b AND c` is `b AND c`. A list of nothing but `NOT` finds the rest. Carbon Black requires each clause where nothing says otherwise; a list that has both `AND` and `OR`, and one of nothing but `NOT` within another, are boxes there, for nobody states them."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['side by side']
+code = 'One of the clauses is enough, for Carbon Black all are required. In the parentheses of a field two terms or more side by side are one text (`f:(foo bar)` is `f:"foo bar"` for a field that is not cut into words), but for a last one before `AND`, `OR`, `^` or `~`.'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['field:text']
+code = "`eq` with each value the text stands for, `cidr` for a network, all the time a date names, and `word` for a field cut into words. A box for a field that holds others and for a name with a `*`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['"phrase"']
+code = "As a text without quotes, and `word` with `phrase` for a field cut into words. `*` and `?` are characters of it."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['*', '?']
+code = "`present` for `*` alone and else `glob`. No other type than a text has patterns, and one finds nothing there. In a field cut into words, `word` or a `regex` of a word. A field of versions, which has patterns of its own, is not followed where nobody says it is one. A box there for one with `?`, and for Elasticsearch, which Kibana has cut patterns into words, for one that is more than a word."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['/regexp/']
+code = "`regex` in the dialect of Lucene, of the whole value. One that Lucene refuses finds nothing, as does one of another type than a text. A box for a field cut into words, whose words it is asked of, for one that is too complex, and for Carbon Black."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['~']
+code = "A box: the words within a distance. After a phrase it is one of words, and nothing for a field that keeps its values whole."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['^']
+code = "Nothing: it changes only the score."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['[ TO ]', '{ TO }']
+code = "The order of the values, both ends asked of one value; `*` is no end. Of addresses, versions and words a box. One with an end the type cannot have finds nothing; an empty text as an end is a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['>', '>=', '<', '<=']
+code = "A range with one end, for Elasticsearch and Graylog: also where the sign is escaped, and not within quotes. A date is its first moment beside `<` and `>=` and its last beside `>` and `<=`. For Carbon Black the sign is a character of the text."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['_exists_']
+code = "`present`. For Carbon Black it is a field of that name."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
+
+[[row]]
+of = "operator"
+names = ['text']
+code = "A text without a field: `true` for `*`, and else a box, for it is looked for in the default fields."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"

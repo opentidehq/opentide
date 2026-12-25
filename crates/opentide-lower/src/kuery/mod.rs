@@ -23,7 +23,7 @@ use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{Case, Truth, Wildcards};
 
-mod words;
+pub(crate) mod words;
 
 pub use opentide_kuery::reading::Reader;
 
@@ -169,7 +169,7 @@ struct Within<'p> {
 }
 
 /// What a mapping makes of a clause.
-enum Mapped {
+pub(crate) enum Mapped {
     /// Compared as a value: the type, and whether a pattern of it is read as
     /// words, each a pattern of the whole value.
     Value(Ty, bool),
@@ -294,32 +294,7 @@ impl Lower<'_, '_> {
     }
 
     fn mapped(&self, name: &str) -> Mapped {
-        if name == "@timestamp" {
-            return Mapped::Value(Ty::Time, false);
-        }
-        if name.starts_with('_') {
-            // Of the index and not of the event: `_index`, `_id`.
-            return Mapped::Other;
-        }
-        if !self.ecs {
-            return Mapped::Unknown;
-        }
-        let Some(field) = opentide_ecs::field(name) else {
-            return if opentide_ecs::with_prefix(&format!("{name}.")).is_empty() {
-                Mapped::Unknown
-            } else {
-                Mapped::Other
-            };
-        };
-        match field.type_name.as_str() {
-            "text" | "match_only_text" => Mapped::Words,
-            "scaled_float" => Mapped::Rounded,
-            "wildcard" | "constant_keyword" => Mapped::Value(Ty::Text, true),
-            other => match Ty::mapped(other) {
-                Ty::Other | Ty::Unknown => Mapped::Other,
-                ty => Mapped::Value(ty, false),
-            },
-        }
+        mapped(name, self.ecs)
     }
 
     /// `field:value`, or a value alone.
@@ -376,7 +351,7 @@ impl Lower<'_, '_> {
         match field.mapped {
             Mapped::Words => words(),
             Mapped::Value(ty, _) => {
-                let (literal, mut readings) = self.literal(text, value.quoted, ty);
+                let (literal, mut readings) = literal(text, value.quoted, ty);
                 if matches!(ty, Ty::Int | Ty::Long) && beyond(text) {
                     // No whole number is.
                     return Predicate::literal(Truth::False);
@@ -387,42 +362,11 @@ impl Lower<'_, '_> {
                 equal(&field.val(ty), &literal, readings)
             }
             _ => {
-                let (literal, readings) = self.literal(text, value.quoted, Ty::Unknown);
+                let (literal, readings) = literal(text, value.quoted, Ty::Unknown);
                 let exact = equal(&field.val(Ty::Unknown), &literal, readings);
                 Predicate::open(&self.unknown("mapping", &field.name), exact, words())
             }
         }
-    }
-
-    /// What a value stands for beside a field of a type.
-    fn literal(&self, text: &str, quoted: bool, ty: Ty) -> (Literal, Vec<Reading>) {
-        let millis = || {
-            let digits = text.trim_start_matches('-').len() > 4 && !text.starts_with(['0', '+']);
-            text.parse().ok().filter(|_| digits).map(Literal::Int)
-        };
-        let is = match text {
-            "true" | "false" if !quoted => Literal::Bool(text == "true"),
-            _ if matches!(ty, Ty::Time | Ty::Unknown) => {
-                millis().unwrap_or_else(|| Literal::Text(text.to_owned()))
-            }
-            _ if matches!(ty, Ty::Int | Ty::Long) => {
-                // A whole number with its fraction: as a real it may be another.
-                let whole = text
-                    .split_once('.')
-                    .filter(|(_, part)| !part.is_empty() && part.bytes().all(|b| b == b'0'));
-                let whole = whole.and_then(|(whole, _)| whole.parse().ok());
-                whole.map_or_else(|| Literal::Text(text.to_owned()), Literal::Int)
-            }
-            _ => Literal::Text(text.to_owned()),
-        };
-        let readings = match (&is, ty) {
-            // No number is `true`, and Elasticsearch refuses to look for one.
-            (Literal::Bool(_), Ty::Int | Ty::Long | Ty::Double) => vec![Reading::Unread],
-            // Elasticsearch refuses some networks, and reads others in its own way.
-            (Literal::Text(text), Ty::Ip) if odd_network(text) => vec![Reading::Unread],
-            _ => is.beside(ty),
-        };
-        (is, readings)
     }
 
     /// `field:va*ue`.
@@ -505,7 +449,7 @@ impl Lower<'_, '_> {
         let asked = || boxed(order.sign(), vec![field.of.again(), Term::text(text)]);
         let version = self.unknown("version", &field.name);
         let compared = |ty: Ty| {
-            let (literal, readings) = self.literal(text, value.quoted, ty);
+            let (literal, readings) = literal(text, value.quoted, ty);
             ordered(&field.val(ty), order, &literal, readings, &version)
         };
         if text == "null" && !value.quoted && self.reader == Reader::Kibana {
@@ -527,6 +471,67 @@ impl Lower<'_, '_> {
     }
 }
 
+/// How a field is mapped, where the indices hold ECS documents or may hold any.
+pub(crate) fn mapped(name: &str, ecs: bool) -> Mapped {
+    if name == "@timestamp" {
+        return Mapped::Value(Ty::Time, false);
+    }
+    if name.starts_with('_') {
+        // Of the index and not of the event: `_index`, `_id`.
+        return Mapped::Other;
+    }
+    if !ecs {
+        return Mapped::Unknown;
+    }
+    let Some(field) = opentide_ecs::field(name) else {
+        return if opentide_ecs::with_prefix(&format!("{name}.")).is_empty() {
+            Mapped::Unknown
+        } else {
+            Mapped::Other
+        };
+    };
+    match field.type_name.as_str() {
+        "text" | "match_only_text" => Mapped::Words,
+        "scaled_float" => Mapped::Rounded,
+        "wildcard" | "constant_keyword" => Mapped::Value(Ty::Text, true),
+        other => match Ty::mapped(other) {
+            Ty::Other | Ty::Unknown => Mapped::Other,
+            ty => Mapped::Value(ty, false),
+        },
+    }
+}
+
+/// What a value stands for beside a field of a type.
+pub(crate) fn literal(text: &str, quoted: bool, ty: Ty) -> (Literal, Vec<Reading>) {
+    let millis = || {
+        let digits = text.trim_start_matches('-').len() > 4 && !text.starts_with(['0', '+']);
+        text.parse().ok().filter(|_| digits).map(Literal::Int)
+    };
+    let is = match text {
+        "true" | "false" if !quoted => Literal::Bool(text == "true"),
+        _ if matches!(ty, Ty::Time | Ty::Unknown) => {
+            millis().unwrap_or_else(|| Literal::Text(text.to_owned()))
+        }
+        _ if matches!(ty, Ty::Int | Ty::Long) => {
+            // A whole number with its fraction: as a real it may be another.
+            let whole = text
+                .split_once('.')
+                .filter(|(_, part)| !part.is_empty() && part.bytes().all(|b| b == b'0'));
+            let whole = whole.and_then(|(whole, _)| whole.parse().ok());
+            whole.map_or_else(|| Literal::Text(text.to_owned()), Literal::Int)
+        }
+        _ => Literal::Text(text.to_owned()),
+    };
+    let readings = match (&is, ty) {
+        // No number is `true`, and Elasticsearch refuses to look for one.
+        (Literal::Bool(_), Ty::Int | Ty::Long | Ty::Double) => vec![Reading::Unread],
+        // Elasticsearch refuses some networks, and reads others in its own way.
+        (Literal::Text(text), Ty::Ip) if odd_network(text) => vec![Reading::Unread],
+        _ => is.beside(ty),
+    };
+    (is, readings)
+}
+
 /// Whether an unquoted text is no value of a type, by which `KQL()` finds nothing
 /// where Kibana's query fails.
 fn never(text: &str, ty: Ty) -> bool {
@@ -542,7 +547,7 @@ fn never(text: &str, ty: Ty) -> bool {
 }
 
 /// Whether a number is past those of 64 bits.
-fn beyond(text: &str) -> bool {
+pub(crate) fn beyond(text: &str) -> bool {
     const PAST: f64 = 9_223_372_036_854_775_808.0;
     let digits = text.ends_with(|c: char| c.is_ascii_digit() || c == '.');
     let of = text.parse::<f64>().ok().filter(|_| digits);
@@ -552,7 +557,7 @@ fn beyond(text: &str) -> bool {
 
 /// Whether a network is of IPv4 addresses as IPv6 ones, or has a length that is
 /// not written plainly or is too long.
-fn odd_network(text: &str) -> bool {
+pub(crate) fn odd_network(text: &str) -> bool {
     text.split_once('/').is_some_and(|(at, length)| {
         let four = !at.contains(':');
         let plain = length
@@ -571,7 +576,7 @@ const fn blank(c: char) -> bool {
 }
 
 /// A text in a pattern whose only wildcard is `*`.
-fn literally(text: &str) -> String {
+pub(crate) fn literally(text: &str) -> String {
     text.replace('\\', r"\\").replace('*', r"\*")
 }
 

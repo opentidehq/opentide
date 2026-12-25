@@ -1,0 +1,110 @@
+//! Lucene's query syntax as Elastic Security, Graylog and Carbon Black Cloud
+//! take it: `src/lucene/`.
+
+use opentide_lower::lucene::{Context, lower, profile};
+use opentide_lucene::Dialect;
+use serde::Deserialize;
+
+use crate::common::{cases, census, corpus};
+
+/// What a case gives beside its query.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct With {
+    /// The indices; ECS documents are in `logs-*`.
+    indices: Vec<String>,
+    /// The platform that takes the query; Elastic Security when left out.
+    platform: String,
+}
+
+const DIALECTS: [Dialect; 3] = [Dialect::Elastic, Dialect::Graylog, Dialect::CarbonBlack];
+
+/// The operators of the grammar: the language has no catalogue, for it has no
+/// functions.
+const OPERATORS: [&str; 20] = [
+    "AND",
+    "OR",
+    "NOT",
+    "+",
+    "-",
+    "side by side",
+    "field:text",
+    "\"phrase\"",
+    "*",
+    "?",
+    "/regexp/",
+    "~",
+    "^",
+    "[ TO ]",
+    "{ TO }",
+    ">",
+    ">=",
+    "<",
+    "<=",
+    "_exists_",
+];
+
+#[test]
+fn every_entry_has_a_row() {
+    for dialect in DIALECTS {
+        let operators = OPERATORS.iter().chain(&["text"]);
+        let operators = operators.map(|&name| ("operator", name.to_owned()));
+        census(profile(dialect), operators, &[]);
+    }
+}
+
+#[test]
+fn a_query_gives_what_the_product_gives() {
+    cases(profile(Dialect::Elastic), |case| {
+        let with: Option<With> = serde_json::from_value(case.with.clone()).unwrap();
+        let with = with.unwrap_or_default();
+        let indices: Vec<&str> = with.indices.iter().map(String::as_str).collect();
+        let context = Context {
+            indices: &indices,
+            dialect: Dialect::for_platform(&with.platform),
+        };
+        lower(&case.query, context)
+    });
+}
+
+#[test]
+fn every_query_lowers() {
+    let queries = crate::corpus_of("lucene", opentide_lucene::parses);
+    corpus(profile(Dialect::Elastic), &queries, |query| {
+        lower(query, Context::default())
+    });
+    for dialect in [Dialect::Graylog, Dialect::CarbonBlack] {
+        for (name, query) in &queries {
+            let context = Context {
+                dialect,
+                ..Context::default()
+            };
+            let lowered = lower(query, context).unwrap();
+            assert_eq!(lowered.gave_up, None, "{name}");
+        }
+    }
+}
+
+/// However deep a query nests, it keeps its connectives.
+#[test]
+fn a_deep_query_lowers() {
+    for deep in [
+        format!("{}a:1{}", "NOT (".repeat(12), ")".repeat(12)),
+        format!("{}a:1{}", "b:2 OR (c:3 AND (".repeat(6), "))".repeat(6)),
+        format!(
+            "{}a:\"-\"{}",
+            "b:_ OR (c:\"-\" AND (".repeat(6),
+            "))".repeat(6)
+        ),
+        ["a:1"; 400].join(" OR "),
+    ] {
+        for dialect in DIALECTS {
+            let context = Context {
+                dialect,
+                ..Context::default()
+            };
+            let lowered = lower(&deep, context).unwrap();
+            assert_eq!(lowered.gave_up, None, "{deep}");
+        }
+    }
+}
