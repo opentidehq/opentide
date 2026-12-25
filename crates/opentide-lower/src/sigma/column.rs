@@ -9,7 +9,7 @@ use vstd::prelude::*;
 use super::unknown;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, Sym, each_read, dashed, field_of, is_dash, itself, part_of, text_in, with_one_dash, zone_of,
+    Asked, Sym, each_read, dashed, field_of, is_dash, itself, part_of, part_read, text_in, with_one_dash, zone_of,
 };
 use crate::form::{Choice, Json, Term, Value as _, text};
 #[cfg(verus_keep_ghost)]
@@ -655,11 +655,6 @@ fn as_time(of: Term) -> Term {
 }
 
 verus! {
-
-/// How a part of a time is read.
-pub(super) open spec fn part_read(q: Asked, part: DatePart) -> spec_fn(Value) -> Value {
-    |a: Value| part_of(q, a, part)
-}
 
 /// One value as a time.
 pub(super) open spec fn to_time() -> spec_fn(Value) -> Value {

@@ -911,6 +911,19 @@ pub open spec fn undecided(q: Asked, of: Truth) -> Truth {
     }
 }
 
+/// What a value says beside one of the things that a field is compared with.
+pub type Says = spec_fn(Value, What) -> Truth;
+
+/// What one value of a field says of some things: one of them is enough.
+pub open spec fn one_says(of: Several, says: Says) -> spec_fn(Value) -> Truth {
+    |a: Value| some(of, |w: What| says(a, w))
+}
+
+/// What a comparison of a field with some things says.
+pub open spec fn tested(q: Asked, v: Value, of: Several, says: Says) -> Truth {
+    undecided(q, over_values(q, v, one_says(of, says)))
+}
+
 /// What comparing two texts says; nothing where one side is none.
 pub open spec fn both_texts(a: Value, b: Value, says: spec_fn(Text, Text) -> bool) -> Truth {
     if is_nothing(a) || is_nothing(b) {
@@ -924,11 +937,12 @@ pub open spec fn both_texts(a: Value, b: Value, says: spec_fn(Text, Text) -> boo
 }
 
 /// Whether one value of a field is a text of an entry.
-pub open spec fn like_one(v: Value, of: What, case: Case) -> Truth {
-    match as_text(v) {
-        Some(text) if !is_nothing(v) => said(is_like(text, as_syms(of), case)),
-        _ => Truth::Unknown,
-    }
+pub open spec fn like(case: Case) -> Says {
+    |v: Value, of: What|
+        match as_text(v) {
+            Some(text) if !is_nothing(v) => said(is_like(text, as_syms(of), case)),
+            _ => Truth::Unknown,
+        }
 }
 
 /// How a regular expression is read beside its pattern.
@@ -980,6 +994,24 @@ pub open spec fn matches_one(q: Asked, v: Value, r: Regex) -> Truth {
     }
 }
 
+/// The same of any that is one.
+pub open spec fn matching(q: Asked) -> Says {
+    |v: Value, of: What|
+        match of {
+            What::Pattern(r) => matches_one(q, v, r),
+            _ => Truth::Unknown,
+        }
+}
+
+/// Whether one value is an address of a network.
+pub open spec fn within() -> Says {
+    |v: Value, of: What|
+        match of {
+            What::Network(n) if !is_nothing(v) => in_network(one(v), Value::Str(n)),
+            _ => Truth::Unknown,
+        }
+}
+
 /// The values of another field that one is compared with, by what a field of several values does.
 pub open spec fn values_of(q: Asked, name: Text) -> Seq<Value> {
     let how = answer(q, "lists"@, 4);
@@ -1005,6 +1037,24 @@ pub open spec fn beside(a: Text, b: Text, before: bool, after: bool) -> bool {
     }
 }
 
+/// The values that some other fields have.
+pub open spec fn theirs(q: Asked, of: Several) -> spec_fn(Value) -> bool {
+    |b: Value| exists|w: What| #[trigger] of(w) && (w matches What::Other(name, ..) && values_of(
+        q,
+        name,
+    ).contains(b))
+}
+
+/// Whether one value is one of another field.
+pub open spec fn is_theirs(case: Case, before: bool, after: bool, a: Value) -> spec_fn(Value) -> Truth {
+    |b: Value| both_texts(a, b, |a: Text, b: Text| beside(fold(case, a), fold(case, b), before, after))
+}
+
+/// Whether one value is one of those of some fields.
+pub open spec fn one_of_theirs(q: Asked, of: Several, case: Case, before: bool, after: bool) -> spec_fn(Value) -> Truth {
+    |a: Value| some(theirs(q, of), is_theirs(case, before, after, a))
+}
+
 /// Whether a field is another one. "Sigma does not say whether two fields that are both absent are
 /// equal" (`fieldref`).
 pub open spec fn as_other(q: Asked, v: Value, of: Several, before: bool, after: bool, exact: bool) -> Truth {
@@ -1013,28 +1063,10 @@ pub open spec fn as_other(q: Asked, v: Value, of: Several, before: bool, after: 
     } else {
         any_case(q)
     };
-    let theirs = |b: Value| exists|w: What| #[trigger] of(w) && (w matches What::Other(name, ..)
-        && values_of(q, name).contains(b));
-    if one(v) is Missing && theirs(Value::Missing) && answer(q, "fieldref"@, 2) == 1 {
+    if one(v) is Missing && theirs(q, of)(Value::Missing) && answer(q, "fieldref"@, 2) == 1 {
         Truth::True
     } else {
-        undecided(
-            q,
-            over_values(
-                q,
-                v,
-                |a: Value|
-                    some(
-                        theirs,
-                        |b: Value|
-                            both_texts(
-                                a,
-                                b,
-                                |a: Text, b: Text| beside(fold(case, a), fold(case, b), before, after),
-                            ),
-                    ),
-            ),
-        )
+        undecided(q, over_values(q, v, one_of_theirs(q, of, case, before, after)))
     }
 }
 
@@ -1043,17 +1075,14 @@ pub open spec fn is_there(v: Value) -> bool {
     !(v is Missing) && v != Value::List(Seq::empty())
 }
 
+/// The empty text alone.
+pub open spec fn empty_text() -> Several {
+    |w: What| w == What::Text(Seq::empty())
+}
+
 /// Whether a field is an empty text.
 pub open spec fn is_empty(q: Asked, v: Value) -> Truth {
-    over_values(
-        q,
-        v,
-        |a: Value|
-            match as_text(a) {
-                Some(text) if !is_nothing(a) => said(text == Seq::<char>::empty()),
-                _ => Truth::Unknown,
-            },
-    )
+    over_values(q, v, one_says(empty_text(), like(Case::Exact)))
 }
 
 /// Whether a field is not there, or is an empty text.
@@ -1078,46 +1107,10 @@ pub open spec fn compared(q: Asked, v: Value, all: Several, sort: Sort, exact: b
         } else {
             absent_or_empty(q, v)
         },
-        Sort::Texts => {
-            let case = case_of(q, of, exact);
-            undecided(q, over_values(q, v, |a: Value| some(of, |w: What| like_one(a, w, case))))
-        },
-        Sort::Patterns(_) => undecided(
-            q,
-            over_values(
-                q,
-                v,
-                |a: Value|
-                    some(
-                        of,
-                        |w: What|
-                            match w {
-                                What::Pattern(r) => matches_one(q, a, r),
-                                _ => Truth::Unknown,
-                            },
-                    ),
-            ),
-        ),
+        Sort::Texts => tested(q, v, of, like(case_of(q, of, exact))),
+        Sort::Patterns(_) => tested(q, v, of, matching(q)),
         Sort::Others(before, after) => as_other(q, v, of, before, after, exact),
-        Sort::Networks => undecided(
-            q,
-            over_values(
-                q,
-                v,
-                |a: Value|
-                    some(
-                        of,
-                        |w: What|
-                            match w {
-                                What::Network(n) if !is_nothing(a) => in_network(
-                                    one(a),
-                                    Value::Str(n),
-                                ),
-                                _ => Truth::Unknown,
-                            },
-                    ),
-            ),
-        ),
+        Sort::Networks => tested(q, v, of, within()),
     }
 }
 
@@ -1237,29 +1230,26 @@ pub open spec fn zone_of(q: Asked) -> Text {
     )
 }
 
+/// The same of any that is a number.
+pub open spec fn sizes(size: Option<Size>, how: int) -> Says {
+    |v: Value, of: What|
+        match of {
+            What::Number(n) => sized(v, number_of(n), size, how),
+            _ => Truth::Unknown,
+        }
+}
+
+/// How a part of a time is read.
+pub open spec fn part_read(q: Asked, part: DatePart) -> spec_fn(Value) -> Value {
+    |a: Value| part_of(q, a, part)
+}
+
 /// What a comparison of size, or with a part of a time, says.
 pub open spec fn measured(q: Asked, v: Value, of: Several, ms: Seq<Modifier>) -> Truth {
     let size = size_in(ms);
-    let numbered = |v: Value, how: int|
-        undecided(
-            q,
-            over_values(
-                q,
-                v,
-                |a: Value|
-                    some(
-                        of,
-                        |w: What|
-                            match w {
-                                What::Number(n) => sized(a, number_of(n), size, how),
-                                _ => Truth::Unknown,
-                            },
-                    ),
-            ),
-        );
     match part_in(ms) {
-        Some(part) => numbered(each_read(v, |a: Value| part_of(q, a, part)), 2),
-        None => numbered(v, answer(q, "conversion"@, 3)),
+        Some(part) => tested(q, each_read(v, part_read(q, part)), of, sizes(size, 2)),
+        None => tested(q, v, of, sizes(size, answer(q, "conversion"@, 3))),
     }
 }
 
