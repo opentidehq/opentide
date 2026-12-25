@@ -97,7 +97,9 @@ pub const LANGUAGES: &[&str] = &[
 /// [`Error::Language`] for another language, and else what its lowering refuses.
 pub fn lower(language: &str, query: &str, given: &Given<'_>) -> Result<Lowered, Error> {
     let rule = given.runs == Runs::Rule;
-    let indices: Vec<&str> = given.elastic.indices.iter().map(String::as_str).collect();
+    // An index without a name is one that nobody names.
+    let named = given.elastic.indices.iter().filter(|name| !name.is_empty());
+    let indices: Vec<&str> = named.map(String::as_str).collect();
     match language {
         "kql" => {
             let dialect = if given.platform == "microsoft_defender" {
@@ -174,6 +176,27 @@ pub fn lower(language: &str, query: &str, given: &Given<'_>) -> Result<Lowered, 
 mod tests {
     use super::{Error, Given, LANGUAGES, Runs, lower};
     use crate::alert::{Alert, Schedule, Unit, When};
+
+    #[test]
+    fn an_index_without_a_name_is_as_none() {
+        for language in ["kuery", "lucene", "eql"] {
+            let query = if language == "eql" {
+                "any where true"
+            } else {
+                "a:1"
+            };
+            let module = |indices: &[&str]| {
+                let mut given = Given::default();
+                given.elastic.indices = indices.iter().map(|&n| n.to_owned()).collect();
+                let lowered = lower(language, query, &given).unwrap();
+                assert_eq!(lowered.gave_up, None, "{language}");
+                assert!(lowered.mended.is_empty(), "{language}");
+                lowered.module.write()
+            };
+            assert_eq!(module(&[""]), module(&[]), "{language}");
+            assert_eq!(module(&["", "logs-*"]), module(&["logs-*"]), "{language}");
+        }
+    }
 
     /// One small query for each language, so that a name in the list has a
     /// lowering and the language of its module is its own.

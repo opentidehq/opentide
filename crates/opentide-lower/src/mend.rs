@@ -181,8 +181,8 @@ fn below(of: &Json) -> Box<dyn Iterator<Item = &Json> + '_> {
 /// that of the query: a name in the stage may stand for something that another
 /// part defines, a `let` say, and only the query's text says what.
 ///
-/// Rows that hold what is broken have no stage of their own that could be the
-/// box, a table without a name say, and are not read by this one.
+/// A node below it that holds what is broken has no place of its own, so it is
+/// a part of the stage, and what that node reads is read by the box.
 fn boxed(stage: &Json, broken: &Json, language: &str, query: &str) -> Option<Json> {
     let written = under(stage, "at").map(copy)?;
     let place = span(&written)?;
@@ -235,9 +235,9 @@ fn reads(node: &Json, place: (usize, usize), broken: &Json, into: &mut Vec<Json>
             _ => continue,
         };
         for one in of {
-            if under(one, "at").and_then(span) == Some(place) {
+            if under(one, "at").and_then(span) == Some(place) || holds(one, broken) {
                 reads(one, place, broken, into);
-            } else if !holds(one, broken) {
+            } else {
                 into.push(copy(one));
             }
         }
