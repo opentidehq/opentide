@@ -35,12 +35,18 @@
 use std::time::Duration;
 
 use opentide_core::duration::duration_seconds;
+use opentide_lower::alert::{
+    Alert, Calendar, Cap as Most, Count, Grammar, Schedule as Timing, Setting, Unit as Of, When,
+};
+use opentide_lower::words::{PastCap, TriggerOp};
 use opentide_schema::objects::platform::graylog::condition::Expr;
 use opentide_schema::objects::platform::graylog::{cron_ok, parse_condition, timezone_ok};
 
-use super::{Extracted, Unsupported, bounded};
+use super::{Extracted, Read, Unsupported, bounded};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Cap, Comparator, Past, Trigger, Unit};
+#[cfg(test)]
+use crate::backtest::alert_model::{Cap, Comparator, Past, Trigger, Unit};
+use crate::backtest::level::Level;
 use crate::backtest::schedule::{Clock, Schedule};
 use crate::graylog::default_streams;
 
@@ -72,7 +78,7 @@ fn zone_note(zone: &str) -> Option<String> {
 /// The schedule and alert model of `block`, a Graylog event definition's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (`streams` is its default stream aliases).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     // Deploy sends `stream_categories` beside `streams`, and the deployed
     // definition searches every stream of each category. Graylog's search API
     // as the replay uses it (`/api/search/messages`, `/api/search/aggregate`)
@@ -96,7 +102,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         None => None,
     };
 
-    let schedule = if let Some(expression) = cron {
+    let mut unverified = Vec::new();
+    let timing = if let Some(expression) = cron {
         // A cron schedule has no interval, so the window is the lookback and
         // is required.
         let lookback = window.ok_or_else(|| {
@@ -115,25 +122,23 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
                 "schedule.timezone {zone:?} is not an IANA time zone"
             )));
         }
-        Schedule::Cron {
-            expression: expression.to_owned(),
-            zone: zone.to_owned(),
-            lookback,
-            delay: Duration::ZERO,
-            clock: Clock::Event,
-        }
+        unverified.extend(zone_note(zone));
+        let times = Calendar {
+            grammar: Grammar::Quartz,
+            text: expression.to_owned(),
+            zone: Ok(zone.to_owned()),
+            start: None,
+        };
+        Timing::new(When::Times(times), Some(Setting::rule(lookback)))
     } else {
         let every = match schedule.and_then(|schedule| text(schedule, "every")) {
-            Some(written) => span("schedule.every", written)?,
-            None => DEFAULT_EVERY,
+            Some(written) => Setting::rule(span("schedule.every", written)?),
+            None => Setting::default(DEFAULT_EVERY),
         };
-        Schedule::interval(every, window.unwrap_or(every), Duration::ZERO, Clock::Event)
+        let lookback = window.map_or_else(|| every.clone(), Setting::rule);
+        Timing::new(When::Every(every), Some(lookback))
     };
 
-    let mut unverified = Vec::new();
-    if let Schedule::Cron { zone, .. } = &schedule {
-        unverified.extend(zone_note(zone));
-    }
     // `alert` defaults to true; only a written `false` turns it off.
     let not_counted = (block.get("alert").and_then(Json::as_bool) == Some(false)).then(|| {
         "alert is false: the definition's events are not alerts, so they are reported beside \
@@ -145,52 +150,53 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     // condition or limit says: a condition the replay cannot judge, or a limit
     // deploy refuses, is no reason to call it `unsupported`.
     let uncounted = not_counted.is_some();
-    let model = match block.get("aggregation").filter(|a| a.as_object().is_some()) {
+    let mut alert = Alert::new(timing, Of::Row);
+    match block.get("aggregation").filter(|a| a.as_object().is_some()) {
         Some(aggregation) => {
             let group_by = list(aggregation.get("group_by"));
-            let unit = if group_by.is_empty() {
-                Unit::PerRun
-            } else {
-                Unit::PerGroup
+            alert.trigger = match trigger(text(aggregation, "condition"), group_by.is_empty()) {
+                Ok(trigger) => Some(trigger),
+                Err(_) if uncounted => None,
+                Err(error) => return Err(error),
             };
-            AlertModel {
-                group_by,
-                trigger: match trigger(text(aggregation, "condition"), unit) {
-                    Ok(trigger) => Some(trigger),
-                    Err(_) if uncounted => None,
-                    Err(error) => return Err(error),
-                },
-                ..AlertModel::new(unit)
-            }
+            alert.unit = if group_by.is_empty() {
+                Of::Run
+            } else {
+                Of::Group(group_by)
+            };
         }
-        None => AlertModel {
-            cap: Some(Cap {
+        None => {
+            alert.cap = Some(Most {
                 n: match event_limit(block) {
                     Ok(limit) => limit,
-                    Err(_) if uncounted => DEFAULT_EVENT_LIMIT,
+                    Err(_) if uncounted => Setting::default(DEFAULT_EVENT_LIMIT),
                     Err(error) => return Err(error),
                 },
-                past: Past::Drop,
-            }),
-            ..AlertModel::new(Unit::PerResult)
-        },
-    };
+                past: PastCap::Drop,
+            });
+        }
+    }
+    let level = Level::new(alert, Clock::Event);
+    let schedule = level.schedule();
 
     let source_note = source_note(block, tenant_setup, &schedule);
     let scope = list(block.get("streams"));
-    Ok(Extracted {
-        schedule,
-        model,
-        retention: None,
-        source_note,
-        unverified,
-        not_counted,
-        append_search: None,
-        // The block's own streams, as deploy sends them; the tenant's default
-        // is the backtester's when this is empty.
-        scope: scope.clone(),
-        // No stream named: deploy sends the tenant's default streams.
-        reads_tenant_default: scope.is_empty(),
+    Ok(Read {
+        extracted: Extracted {
+            schedule,
+            model: level.model(),
+            retention: None,
+            source_note,
+            unverified,
+            not_counted,
+            append_search: None,
+            // The block's own streams, as deploy sends them; the tenant's default
+            // is the backtester's when this is empty.
+            scope: scope.clone(),
+            // No stream named: deploy sends the tenant's default streams.
+            reads_tenant_default: scope.is_empty(),
+        },
+        level,
     })
 }
 
@@ -199,7 +205,10 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
 /// so that is all of Graylog's condition it can judge; another function, a
 /// `count` of a field, `AND`, `OR`, `NOT` or a threshold that is not a whole
 /// number is [`Unsupported`], never a count with the condition left out.
-fn trigger(condition: Option<&str>, unit: Unit) -> Result<Trigger, Unsupported> {
+fn trigger(
+    condition: Option<&str>,
+    of_the_run: bool,
+) -> Result<(TriggerOp, Setting<Count>), Unsupported> {
     let Some(condition) = condition else {
         return Err(Unsupported::Kind(
             "aggregation.condition is missing, so the alerts of the aggregation cannot be counted"
@@ -242,11 +251,11 @@ fn trigger(condition: Option<&str>, unit: Unit) -> Result<Trigger, Unsupported> 
         }
     };
     let comparator = match *op {
-        ">" => Comparator::Gt,
-        ">=" => Comparator::Ge,
-        "<" => Comparator::Lt,
-        "<=" => Comparator::Le,
-        "==" => Comparator::Eq,
+        ">" => TriggerOp::Gt,
+        ">=" => TriggerOp::Ge,
+        "<" => TriggerOp::Lt,
+        "<=" => TriggerOp::Le,
+        "==" => TriggerOp::Eq,
         _ => {
             return Err(not_modelled(
                 "its comparison is not one Graylog's grammar has",
@@ -258,22 +267,18 @@ fn trigger(condition: Option<&str>, unit: Unit) -> Result<Trigger, Unsupported> 
     // raises an event for a search that matched nothing is not documented, so
     // a condition that holds at 0 is not guessed at.
     let holds_at_zero = match comparator {
-        Comparator::Gt => false,
-        Comparator::Ge | Comparator::Eq => threshold == 0,
-        Comparator::Lt => threshold > 0,
-        Comparator::Le => true,
-        Comparator::Ne => false,
+        TriggerOp::Gt | TriggerOp::Ne => false,
+        TriggerOp::Ge | TriggerOp::Eq => threshold == 0,
+        TriggerOp::Lt => threshold > 0,
+        TriggerOp::Le => true,
     };
-    if unit == Unit::PerRun && holds_at_zero {
+    if of_the_run && holds_at_zero {
         return Err(not_modelled(
             "it holds for a run that matched no message, and Graylog's documentation does not \
              say whether such a run raises an event",
         ));
     }
-    Ok(Trigger {
-        comparator,
-        threshold,
-    })
+    Ok((comparator, Setting::rule(Count(threshold))))
 }
 
 /// A non-empty string at `key` of `object`.
@@ -294,13 +299,14 @@ fn span(path: &str, written: &str) -> Result<Duration, Unsupported> {
 
 /// `event_limit`, or its default: the most events a filter raises a run, 1 to
 /// 1,000.
-fn event_limit(block: &Json) -> Result<u32, Unsupported> {
+fn event_limit(block: &Json) -> Result<Setting<u32>, Unsupported> {
     match block.get("event_limit") {
-        None | Some(Json::Null) => Ok(DEFAULT_EVENT_LIMIT),
+        None | Some(Json::Null) => Ok(Setting::default(DEFAULT_EVENT_LIMIT)),
         Some(value) => value
             .as_i64()
             .filter(|limit| EVENT_LIMIT_RANGE.contains(limit))
             .and_then(|limit| u32::try_from(limit).ok())
+            .map(Setting::rule)
             .ok_or_else(|| {
                 Unsupported::Kind(format!(
                     "event_limit {} is not a whole number from 1 to 1000",
@@ -360,6 +366,10 @@ fn hops(schedule: &Schedule) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
     use crate::backtest::alert_model::Dedup;
 
     const MINUTE: Duration = Duration::from_mins(1);

@@ -15,18 +15,24 @@
 
 use std::time::Duration;
 
+use opentide_lower::alert::{
+    Alert, Schedule as Timing, Setting, Stops, Suppression as Quiet, Unit as Of, When,
+};
 use opentide_schema::objects::platform::sentinel_one::window_minutes;
 
 use super::unsupported::SENTINEL_ONE_MATCH_COUNTS;
-use super::{Extracted, Unsupported, bounded};
+use super::{Extracted, Read, Unsupported, bounded, no_key};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Correlation, Suppression, Unit};
-use crate::backtest::schedule::{Clock, Schedule};
+#[cfg(test)]
+use crate::backtest::alert_model::Suppression;
+use crate::backtest::alert_model::{Correlation, Unit};
+use crate::backtest::level::Level;
+use crate::backtest::schedule::Clock;
 
 /// The schedule and alert model of `block`, a SentinelOne STAR rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (not read).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     let _ = tenant_setup;
     let condition = block
         .get("condition")
@@ -36,7 +42,9 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .and_then(Json::as_str)
         .ok_or_else(|| Unsupported::Kind("condition.type is required".to_owned()))?;
     let mut unverified = Vec::new();
-    let mut model = AlertModel::new(Unit::PerEvent);
+    // A correlation is a sequence in the rule's query: each row of it is an alert.
+    let mut alert = Alert::new(Timing::new(When::Stream, None), Of::Event);
+    let mut correlation_read = None;
 
     // The entity a cool-off is counted for, where the condition names one.
     let mut entity = None;
@@ -50,10 +58,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
                     Unsupported::Kind("condition.correlation is required for a Correlation".into())
                 })?;
             let (read, name) = correlation_of(correlation)?;
-            model.correlation = Some(read);
-            // The simulator keys a correlation on `group_by`: an entity's
-            // matches correlate with its own and no other's.
-            model.group_by = vec![name.clone()];
+            correlation_read = Some(read);
+            alert.unit = Of::Row;
             entity = Some(name);
         }
         other => {
@@ -72,9 +78,11 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             Unsupported::Kind("condition.cool_off is not a duration in minutes or hours".to_owned())
         })?;
         let duration = span("condition.cool_off", text)?;
-        model.suppression = Some(Suppression {
-            duration,
-            group_by: entity.iter().cloned().collect(),
+        alert.suppression = Some(Quiet {
+            lasts: Setting::rule(duration),
+            by: entity.iter().cloned().collect(),
+            missing_key: Err(no_key("sentinel_one", "SentinelOne")),
+            stops: Stops::Alert,
         });
         unverified.push(match &entity {
             Some(entity) => format!(
@@ -87,19 +95,29 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         });
     }
 
-    Ok(Extracted {
-        schedule: Schedule::Streaming {
-            delay: Duration::ZERO,
-            clock: Clock::Event,
+    let level = Level::new(alert, Clock::Event);
+    let mut model = level.model();
+    if correlation_read.is_some() {
+        // The simulator correlates the sub-queries' matches itself, each event a
+        // candidate, and keys them on `group_by`: an entity's matches correlate
+        // with its own and no other's.
+        model.unit = Unit::PerEvent;
+        model.group_by = entity.into_iter().collect();
+        model.correlation = correlation_read;
+    }
+    Ok(Read {
+        extracted: Extracted {
+            schedule: level.schedule(),
+            model,
+            retention: None,
+            source_note: None,
+            unverified,
+            not_counted: None,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
         },
-        model,
-        retention: None,
-        source_note: None,
-        unverified,
-        not_counted: None,
-        append_search: None,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+        level,
     })
 }
 
@@ -182,6 +200,10 @@ fn correlation_of(correlation: &Json) -> Result<(Correlation, String), Unsupport
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
 
     fn run(block: &str) -> Result<Extracted, Unsupported> {
         let loaded = opentide_schema::node::load_bytes(block.as_bytes()).unwrap();
