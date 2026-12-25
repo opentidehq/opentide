@@ -969,8 +969,7 @@ struct Frame {
     after_where: bool,
     /// The class is that of the `where` of a `tstats` or an `inputlookup`.
     clause: bool,
-    /// The stage is a `transaction`, and how far its `startswith=(` was read.
-    transaction: bool,
+    /// How far the `startswith=(` of a `transaction` was read.
     filter: Filter,
     /// Significant tokens since the command word (`by` is an aggregate first).
     stage_tokens: u32,
@@ -979,7 +978,10 @@ struct Frame {
 /// How far the `startswith=(` or `endswith=(` of a `transaction` was read: what it holds is a search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Filter {
+    /// The stage is another command.
     None,
+    /// At none of the two options.
+    Idle,
     /// `startswith`.
     Named,
     /// `startswith=`.
@@ -1002,7 +1004,6 @@ impl Frame {
             after_by: false,
             after_where: false,
             clause: false,
-            transaction: false,
             filter: Filter::None,
             stage_tokens: 0,
             prev: None,
@@ -1234,7 +1235,11 @@ impl Modes<'_> {
     /// a group after it. Splunk reads a directive after a comma only in parentheses, and in the
     /// `where` of a command that is in no subsearch.
     // unproved(pending #5394)
+    #[inline(never)]
     fn after_comma(&mut self, start: usize, end: usize) -> bool {
+        if start == 0 || self.source.as_bytes().get(start - 1) != Some(&b',') {
+            return false;
+        }
         let nested = self.frames.len() > 1;
         let f = self.frame();
         if f.prev != Some((K::COMMA, start)) || f.class != Class::Search {
@@ -1248,12 +1253,17 @@ impl Modes<'_> {
     /// Updates the stage tracker after a significant token.
     // unproved(pending #5394)
     fn observe(&mut self, kind: K, start: usize, end: usize) {
-        let text = self.source.get(start..end).unwrap_or_default();
-        let rest = tail(self.source, end);
+        let source = self.source;
+        // Only a name, or what starts a stage, is looked at.
+        let text = if kind == K::IDENT || self.frame().at_start {
+            source.get(start..end).unwrap_or_default()
+        } else {
+            ""
+        };
         self.raw = false;
         let mut raw = false;
         let f = self.frame();
-        if f.begin_stage_or_clause(kind, text, rest, end) {
+        if f.begin_stage_or_clause(kind, text, source, end) {
             return;
         }
         match kind {
@@ -1266,7 +1276,6 @@ impl Modes<'_> {
                 f.class = Class::Search;
                 f.spelling = Spelling::default();
                 f.clause = false;
-                f.transaction = false;
                 f.filter = Filter::None;
             }
             K::L_BRACKET => {
@@ -1286,11 +1295,6 @@ impl Modes<'_> {
                 self.raw = self.frame().directive;
                 return;
             }
-            K::L_PAREN if f.filter == Filter::Due => {
-                f.filter = Filter::Open;
-                f.class = Class::Search;
-                f.parens.push(Paren::Search);
-            }
             // A directive's text goes on to its `)`, past blanks and macros, and a `(` alone is of it.
             K::TERM_TEXT_TOKEN | K::MACRO_TOKEN | K::L_PAREN if f.directive => raw = true,
             K::L_PAREN => raw = f.open_paren(start),
@@ -1303,22 +1307,8 @@ impl Modes<'_> {
             }
             _ => f.directive = false,
         }
-        if f.transaction {
-            f.filter = match (f.filter, kind) {
-                (Filter::Open, _) if f.parens.is_empty() => {
-                    f.class = Class::Generic;
-                    Filter::None
-                }
-                (Filter::Open, _) => Filter::Open,
-                (Filter::Named, K::EQ) => Filter::Due,
-                (_, K::IDENT)
-                    if text.eq_ignore_ascii_case("startswith")
-                        || text.eq_ignore_ascii_case("endswith") =>
-                {
-                    Filter::Named
-                }
-                _ => Filter::None,
-            };
+        if f.filter != Filter::None {
+            f.step_filter(kind, text);
         }
         f.after_where = false;
         // A macro stands for anything: it does not make `by` a clause.
@@ -1404,7 +1394,7 @@ fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K
 impl Frame {
     /// Starts a stage at its first token, or turns `by` or `where` into a
     /// clause. Returns true after a tstats `where`, which is the whole token.
-    fn begin_stage_or_clause(&mut self, kind: K, text: &str, rest: &str, end: usize) -> bool {
+    fn begin_stage_or_clause(&mut self, kind: K, text: &str, source: &str, end: usize) -> bool {
         let f = self;
         if f.at_start && !matches!(kind, K::PIPE | K::R_BRACKET | K::L_BRACKET) {
             f.at_start = false;
@@ -1414,14 +1404,17 @@ impl Frame {
             );
             // A stage starts as a search unless a plain name begins a command: a
             // directive (`TERM(`), a field word or a number can only begin terms.
-            let (class, spelling) =
-                if f.bare || !named || operator_follows(rest) || matches!(text, "TERM" | "CASE") {
-                    (Class::Search, Spelling::default())
-                } else if kind == K::IDENT {
-                    command_class(text)
-                } else {
-                    (Class::Search, Spelling::default())
-                };
+            let (class, spelling) = if f.bare
+                || !named
+                || operator_follows(tail(source, end))
+                || matches!(text, "TERM" | "CASE")
+            {
+                (Class::Search, Spelling::default())
+            } else if kind == K::IDENT {
+                command_class(text)
+            } else {
+                (Class::Search, Spelling::default())
+            };
             f.class = if kind == K::MACRO_TOKEN && !f.bare {
                 Class::Search
             } else {
@@ -1430,7 +1423,9 @@ impl Frame {
             f.spelling = spelling;
             f.agg = class == Class::Agg;
             f.tstats = f.agg && spelling.search_where;
-            f.transaction = f.class == Class::Generic && text.eq_ignore_ascii_case("transaction");
+            if f.class == Class::Generic && text.eq_ignore_ascii_case("transaction") {
+                f.filter = Filter::Idle;
+            }
             f.stage_tokens = 0;
             f.after_where = false;
         } else if kind == K::IDENT
@@ -1468,11 +1463,38 @@ impl Frame {
         false
     }
 
+    /// Follows the `startswith=(` of a `transaction` past a token.
+    // unproved(pending #5394)
+    #[cold]
+    fn step_filter(&mut self, kind: K, text: &str) {
+        self.filter = match (self.filter, kind) {
+            (Filter::Open, _) if self.parens.is_empty() => {
+                self.class = Class::Generic;
+                Filter::Idle
+            }
+            (Filter::Open, _) => Filter::Open,
+            (Filter::Named, K::EQ) => Filter::Due,
+            (_, K::IDENT)
+                if text.eq_ignore_ascii_case("startswith")
+                    || text.eq_ignore_ascii_case("endswith") =>
+            {
+                Filter::Named
+            }
+            _ => Filter::Idle,
+        };
+    }
+
     /// Opens a parenthesis at `start`; returns whether the next token is a
     /// directive's raw text.
     // unproved(pending #5394)
     fn open_paren(&mut self, start: usize) -> bool {
         let f = self;
+        if f.filter == Filter::Due {
+            f.filter = Filter::Open;
+            f.class = Class::Search;
+            f.parens.push(Paren::Search);
+            return false;
+        }
         let name = f.prev.is_some_and(|(k, _)| k == K::IDENT);
         // In a search `a (b)` is a term and a group; elsewhere a name and
         // its parenthesis are a call, space or not.
@@ -1691,7 +1713,7 @@ fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) -> K {
     if matches!(kind, K::WHITESPACE | K::COMMENT) {
         return kind;
     }
-    let kind = if kind == K::IDENT && modes.after_comma(pos, end) {
+    let kind = if kind == K::IDENT && end - pos == 4 && modes.after_comma(pos, end) {
         K::SEARCH_WORD_TOKEN
     } else {
         kind

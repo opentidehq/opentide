@@ -853,14 +853,15 @@ fn is_clause(expression: &SyntaxNode) -> bool {
     command.is_some_and(|n| matches!(n.kind(), K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND))
 }
 
-fn is_nested(node: &SyntaxNode) -> bool {
-    node.ancestors().any(|n| n.kind() == K::SUBSEARCH)
-}
-
 /// `a='x',b='y'`: a single quote is a character like another to Splunk's search, so that the comma is
 /// in the value, as in `a=x,b=y`.
 // unproved(pending #5394)
-fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+fn quoted_list(
+    value: &SyntaxNode,
+    nested: &dyn Fn() -> bool,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
     // Read off the green tree: a cursor allocates, and most strings have double quotes.
     let green = value.green();
     let quote = green.children().next().and_then(NodeOrToken::into_token);
@@ -881,7 +882,7 @@ fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnost
     // A comma is a blank in a group, and in a `where` that is in no subsearch.
     let free = comparison.parent().is_some_and(|terms| {
         terms.parent().is_some_and(|n| n.kind() == K::SEARCH_GROUP)
-            || is_clause(&terms) && !is_nested(&terms)
+            || is_clause(&terms) && !nested()
     });
     if !free {
         out.push(Diagnostic::error(
@@ -898,8 +899,7 @@ fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnost
 fn nested_clause(command: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
     let Some(terms) = command
         .children()
-        .find(|n| n.kind() == K::SEARCH_EXPRESSION && is_clause(n))
-        .filter(is_nested)
+        .find(|n| n.kind() == K::SEARCH_EXPRESSION)
     else {
         return;
     };
@@ -928,18 +928,16 @@ fn nested_clause(command: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diag
 /// `TERM([ search b IN (c) ])`: Splunk ends a directive at the first `)`, one of a nested search too,
 /// and what is after it is unbalanced. One error a parenthesis: directives nest.
 ///
-/// The closing tokens are listed once, so that a directive costs a binary search, however deep.
+/// `nested` are the searches in directives. The closing tokens are listed once, so that a directive
+/// costs a binary search, however deep.
 // unproved(pending #5394)
-fn closed_early(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    let mut nested = index
-        .nodes
-        .iter()
-        .filter(|n| matches!(n.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE))
-        .flat_map(SyntaxNode::children)
-        .filter(|n| n.kind() == K::SUBSEARCH)
-        .map(|n| n.text_range())
-        .peekable();
-    if nested.peek().is_none() {
+fn closed_early(
+    index: &TreeIndex,
+    nested: &[TextRange],
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    if nested.is_empty() {
         return;
     }
     let mut closing: Vec<(TextSize, TextSize)> = index
@@ -971,36 +969,56 @@ fn closed_early(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnost
 /// aggregate.
 // unproved(pending #5394)
 fn rejects(index: &TreeIndex, sound: bool, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    if sound {
-        closed_early(index, lines, out);
-    }
+    // Where the subsearches seen so far end: the nodes come in source order, so that one which starts
+    // before it is in a subsearch.
+    let mut subsearch_end = TextSize::default();
+    let mut in_directives = Vec::new();
     for node in &index.nodes {
-        if node.kind() == K::TSTATS_COMMAND
-            && let Some(clause) =
-                with_ast(node, |c: ast::TstatsCommand| c.search_expression()).flatten()
-        {
-            loose_operators(&clause, lines, out);
-        }
-        if sound && matches!(node.kind(), K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND) {
-            nested_clause(node, lines, out);
-        }
-        if sound && node.kind() == K::STR {
-            quoted_list(node, lines, out);
-        }
-        if let Some(first) = with_ast(node, |c: ast::StatsCommand| {
-            c.geostats_token().and_then(|_| c.stats_items().next())
-        })
-        .flatten()
-        {
-            let first = first.syntax();
-            if first.text().to_string().eq_ignore_ascii_case("by") {
-                out.push(Diagnostic::error(
-                    codes::SPL_PARSE_ERROR,
-                    "SPL syntax error: `geostats ... by` needs an aggregate before `by` (`geostats count by x`)",
-                    lines.range(shown(first.text_range())),
-                ));
+        let kind = node.kind();
+        let nested = || node.text_range().start() < subsearch_end;
+        match kind {
+            K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND => {
+                if let Some(clause) =
+                    with_ast(node, |c: ast::TstatsCommand| c.search_expression()).flatten()
+                {
+                    loose_operators(&clause, lines, out);
+                }
+                if sound && nested() {
+                    nested_clause(node, lines, out);
+                }
             }
+            K::STR if sound => quoted_list(node, &nested, lines, out),
+            K::SUBSEARCH if sound => {
+                let range = node.text_range();
+                subsearch_end = subsearch_end.max(range.end());
+                let within = node.parent().map(|n| n.kind());
+                if matches!(within, Some(K::TERM_CLAUSE | K::CASE_CLAUSE)) {
+                    in_directives.push(range);
+                }
+            }
+            K::STATS_COMMAND => geostats_by(node, lines, out),
+            _ => {}
         }
+    }
+    closed_early(index, &in_directives, lines, out);
+}
+
+/// `geostats by x`, with no aggregate.
+// unproved(pending #5394)
+fn geostats_by(node: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    let Some(first) = with_ast(node, |c: ast::StatsCommand| {
+        c.geostats_token().and_then(|_| c.stats_items().next())
+    })
+    .flatten() else {
+        return;
+    };
+    let first = first.syntax();
+    if first.text().to_string().eq_ignore_ascii_case("by") {
+        out.push(Diagnostic::error(
+            codes::SPL_PARSE_ERROR,
+            "SPL syntax error: `geostats ... by` needs an aggregate before `by` (`geostats count by x`)",
+            lines.range(shown(first.text_range())),
+        ));
     }
 }
 
