@@ -1,0 +1,1 @@
+- **`opentide validate` takes less memory** ([#5375](https://github.com/opentidehq/opentide/issues/5375)). The fields of HarfangLab's Sigma catalogue are kept once instead of once per log source, about 2 MB less at the peak of a workspace of 500 rules.
