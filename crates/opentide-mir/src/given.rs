@@ -80,13 +80,7 @@ pub struct Environment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[verus_verify]
 pub enum Kernel {
-    /// Unicode's letter cases.
-    LetterCase,
-    /// Unicode's white space.
-    Space,
-    /// Unicode's words, or those of a tokenizer's pattern.
-    Words,
-    /// Regular expressions.
+    /// Regular expressions, and the words of a tokenizer that is one.
     Regex,
     /// Roots, logarithms and trigonometry.
     RealFunction,

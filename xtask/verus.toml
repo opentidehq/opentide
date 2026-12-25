@@ -144,6 +144,8 @@ verified = [
   "opentide-lower",
   # What those proofs take as given of doubles: its functions are trusted.
   "opentide-real",
+  # What they take as given of characters: Unicode's tables, which are data.
+  "opentide-unicode",
   # And of time zones: the database's files (#5234).
   "opentide-zones",
   # `yara`, `text`: the escapers and templates that write what goes to
@@ -915,9 +917,7 @@ baseline = [
   "crates/opentide-spl/src/index.rs",
   "crates/opentide-spl/src/lib.rs",
   "crates/opentide-spl/src/parens.rs",
-  "crates/opentide-spl/src/parser/expr.rs",
   "crates/opentide-spl/src/parser/rest.rs",
-  "crates/opentide-spl/src/parser/search.rs",
   "crates/opentide-spl/src/parser/stats.rs",
   "crates/opentide-spl/src/parser/table.rs",
   "crates/opentide-spl/src/perf.rs",

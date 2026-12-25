@@ -18,6 +18,8 @@ use crate::number::*;
 #[cfg(verus_keep_ghost)]
 use crate::test::has_key;
 use crate::text::*;
+#[cfg(verus_keep_ghost)]
+use crate::unicode::{unicode_lower, unicode_space, unicode_upper};
 use crate::value::*;
 use crate::words::*;
 

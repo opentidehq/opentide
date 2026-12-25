@@ -1,0 +1,37 @@
+{
+  "about": "Unicode's word boundaries: a point or an apostrophe between letters, and a comma between digits, belong to the word",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["point", {"bool": {"test": {"const": "www.example.com"}, "op": "word", "values": [{"const": "example"}], "case": "exact", "tokenizer": "uax29", "part": "whole", "missing": false}}],
+          ["apostrophe", {"bool": {"test": {"const": "don't"}, "op": "word", "values": [{"const": "don"}], "case": "exact", "tokenizer": "uax29", "part": "whole", "missing": false}}],
+          ["comma", {"bool": {"test": {"const": "1,000"}, "op": "word", "values": [{"const": "000"}], "case": "exact", "tokenizer": "uax29", "part": "whole", "missing": false}}],
+          ["comma_of_letters", {"bool": {"test": {"const": "a,b"}, "op": "word", "values": [{"const": "b"}], "case": "exact", "tokenizer": "uax29", "part": "whole", "missing": false}}],
+          ["hyphen", {"bool": {"test": {"const": "well-known"}, "op": "word", "values": [{"const": "known"}], "case": "exact", "tokenizer": "uax29", "part": "whole", "missing": false}}],
+          ["underscore", {"bool": {"test": {"const": "a_b"}, "op": "word", "values": [{"const": "b"}], "case": "exact", "tokenizer": "uax29", "part": "whole", "missing": false}}],
+          ["alone", {"bool": {"test": {"const": "a _ b"}, "op": "word", "values": [{"const": "a b"}], "case": "exact", "tokenizer": "uax29", "part": "phrase", "missing": false}}],
+          ["last_point", {"bool": {"test": {"const": "the end."}, "op": "word", "values": [{"const": "end"}], "case": "exact", "tokenizer": "uax29", "part": "whole", "missing": false}}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {"point": false, "apostrophe": false, "comma": false, "comma_of_letters": true, "hyphen": true, "underscore": false, "alone": true, "last_point": true}
+        }
+      ]
+    }
+  ]
+}

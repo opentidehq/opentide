@@ -4191,6 +4191,7 @@ dependencies = [
  "opentide-real",
  "opentide-semantics",
  "opentide-spec",
+ "opentide-unicode",
  "opentide-zones",
  "percent-encoding",
  "proptest",
@@ -4367,6 +4368,14 @@ dependencies = [
  "serde",
  "strsim",
  "toml",
+ "vstd",
+]
+
+[[package]]
+name = "opentide-unicode"
+version = "1.5.2"
+dependencies = [
+ "opentide-semantics",
  "vstd",
 ]
 

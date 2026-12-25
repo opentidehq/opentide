@@ -652,6 +652,7 @@ Language id `yaral` (`.yaral`, `.yl2`). YARA-L 2.0, Google Security Operations (
 | yaral.search | `search_query` | `search_query__valid`, `search_query__invalid` | `keyword` |
 | yaral.stage | `stage` | `stage__valid`, `stage__invalid` | `keyword`, `type` |
 | yaral.cross-join | `cross_join` | `cross_join__valid`, `cross_join__invalid` | `keyword`, `variable` |
+| yaral.outer-join | `outer_join` | `outer_join__valid`, `outer_join__invalid` | `keyword`, `property` |
 | yaral.match | `match_section` | `match_section__valid`, `match_section__invalid` | `keyword`, `variable` |
 | yaral.match-window | `match_window` | `match_window__valid`, `match_window__invalid` | `keyword`, `number` |
 | yaral.duration | `duration` | `duration__valid`, `duration__invalid` | `number` |

@@ -4,7 +4,8 @@
 //! The crate is proved in full. Every function is checked by Verus against
 //! `opentide-semantics`, the formal definition; nothing here is assumed or
 //! left out; and what a proof must take as given of the standard library is
-//! in `opentide-spec`, `opentide-real` and `opentide-zones`.
+//! in `opentide-spec`, `opentide-real`, `opentide-unicode` and
+//! `opentide-zones`.
 //!
 //! So far it reads, checks and writes a module: [`read`] gives the one a text
 //! writes when it is well formed, or what is wrong and where; [`Checked::write`]
@@ -195,6 +196,7 @@ mod tested;
 mod texts;
 mod told;
 mod turns;
+mod unicode;
 mod units;
 mod value;
 mod view;
@@ -204,6 +206,7 @@ mod well;
 mod whole;
 mod window;
 mod windowed;
+mod worded;
 mod wording;
 mod words;
 mod work;
@@ -254,6 +257,7 @@ pub use sums::list_sum;
 pub use tested::{Testing, test};
 pub use value::Value;
 pub use walk::{Found, all_parts};
+pub use worded::{Tokenizer, all_words};
 pub use wording::{
     change_case, join_texts, position_in_text, replace_text, reverse, split_text, substring,
     text_length, trim, truncate,

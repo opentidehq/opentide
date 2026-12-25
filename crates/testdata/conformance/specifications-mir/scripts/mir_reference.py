@@ -29,6 +29,7 @@ import operator
 import random
 import re
 import sys
+import unicodedata
 import urllib.parse
 from datetime import datetime, timedelta, timezone, tzinfo
 from fractions import Fraction
@@ -293,19 +294,67 @@ def ascii_fold(text: str) -> str:
     return "".join(c.lower() if "A" <= c <= "Z" else c for c in text)
 
 
+# Simple foldings that Python has no function for: `casefold` gives several characters for these.
+FOLDS = {"\u1fd3": "\u0390", "\u1fe3": "\u03b0", "\ufb05": "\ufb06"}
+
+
+def one_of(c: str, *mapped: str) -> str:
+    """The first of some mappings of a character that is one character, or itself."""
+    return next((m for m in mapped if len(m) == 1), c)
+
+
 def simple_fold(text: str) -> str:
     """Fold each character to one character."""
-    return "".join(next((f for f in (c.casefold(), c.lower()) if len(f) == 1), c) for c in text)
+    return "".join(FOLDS.get(c) or one_of(c, c.casefold(), c.lower()) for c in text)
+
+
+def simple_case(text: str, name: str) -> str:
+    """Each character's simple lower or upper case."""
+    if name == "lower":
+        return "".join("i" if c == "\u0130" else one_of(c, c.lower()) for c in text)
+    return "".join(one_of(c, c.upper(), c.title()) for c in text)
+
+
+# Unicode's White_Space: `str.isspace` and `\s` also take U+001C to U+001F.
+BLANKS = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+
+def letter_or_digit(c: str) -> bool:
+    """Whether Unicode calls a character a letter or a digit."""
+    return unicodedata.category(c)[0] == "L" or unicodedata.category(c) == "Nd"
+
+
+def stretches(text: str, of: Any) -> list[tuple[int, int]]:
+    """Where the longest runs of such characters stand."""
+    found, start = [], None
+    for i, c in enumerate(text + "\0"):
+        inside = i < len(text) and of(c)
+        if inside and start is None:
+            start = i
+        elif not inside and start is not None:
+            found.append((start, i))
+            start = None
+    return found
 
 
 FOLD = {"exact": str, "ascii": ascii_fold, "simple": simple_fold, "full": str.casefold}
-TOKENIZERS = {
-    "letters_digits": r"[^\W_]+",
-    "ascii": r"[A-Za-z0-9]+",
-    "letters_digits_underscore": r"\w+",
-    "not_space": r"\S+",
+TOKENIZERS: dict[str, Any] = {
+    "letters_digits": letter_or_digit,
+    "ascii": lambda c: c.isascii() and c.isalnum(),
+    "letters_digits_underscore": lambda c: c == "_" or letter_or_digit(c),
+    "not_space": lambda c: c not in BLANKS,
+    # Near enough for letters of European scripts: Python has no table of word breaks.
     "uax29": r"(?:\w|(?<=[^\W\d_])[.:'’·](?=[^\W\d_])|(?<=\d)[.,;'’](?=\d))+",
 }
+
+
+def cut(text: str, words: Any) -> list[tuple[int, int]]:
+    """Where the words of a text stand, by a tokenizer or a pattern of one word."""
+    if callable(words):
+        return stretches(text, words)
+    spans = [m.span() for m in re.finditer(words, text)]
+    return [(a, b) for a, b in spans if words != TOKENIZERS["uax29"] or any(map(letter_or_digit, text[a:b]))]
+
 
 # --- Structure ----------------------------------------------------------------------------------
 
@@ -696,7 +745,7 @@ class Run:
             if case == "ascii":
                 return ascii_fold(text) if name == "lower" else re.sub("[a-z]+", lambda m: m[0].upper(), text)
             if case == "simple":
-                return simple_fold(text) if name == "lower" else "".join(c.upper() if len(c.upper()) == 1 else c for c in text)
+                return simple_case(text, name)
             return text.lower() if name == "lower" else text.upper()
         if name in ("length", "substring", "truncate"):
             unit = self.option(term.get("unit"), "char")
@@ -716,8 +765,8 @@ class Run:
         if name == "concat":
             return "".join(as_text(a) for a in args)
         if name == "trim":
-            cut = {"both": text.strip, "start": text.lstrip, "end": text.rstrip}[self.option(term.get("side"), "both")]
-            return cut(term.get("chars"))
+            trimmed = {"both": text.strip, "start": text.lstrip, "end": text.rstrip}[self.option(term.get("side"), "both")]
+            return trimmed(term.get("chars", BLANKS))
         if name == "replace":
             what, new, count = as_text(args[1]), as_text(args[2]), 1 if self.option(term.get("first"), False) else 0
             if "dialect" in term:
@@ -1920,16 +1969,16 @@ def glob(text: str, pattern: str, fold: Any, wildcards: str) -> bool:
     return bool(re.fullmatch(out, text, re.DOTALL))
 
 
-def word(text: str, value: str, words: str, part: str) -> bool:
+def word(text: str, value: str, words: Any, part: str) -> bool:
     """A test on a text cut into words."""
     if part in ("phrase", "all_words"):
-        have, want = re.findall(words, text), re.findall(words, value)
+        have, want = ([t[a:b] for a, b in cut(t, words)] for t in (text, value))
         if part == "all_words":
             return bool(want) and set(want) <= set(have)
         return bool(want) and any(have[i : i + len(want)] == want for i in range(len(have)))
-    spans = [m.span() for m in re.finditer(words, text)]
+    spans = cut(text, words)
     inside = {i for a, b in spans for i in range(a + 1, b)}  # places no word may be cut
-    alone = [m.span() for m in re.finditer(words, value)]
+    alone = cut(value, words)
     at = text.find(value)
     while value and at >= 0:
         end = at + len(value)

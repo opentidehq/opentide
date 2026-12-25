@@ -21,6 +21,7 @@ workspace = true
 opentide-real.workspace = true
 opentide-semantics.workspace = true
 opentide-spec.workspace = true
+opentide-unicode.workspace = true
 opentide-zones.workspace = true
 vstd.workspace = true
 

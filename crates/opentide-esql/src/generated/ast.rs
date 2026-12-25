@@ -45,7 +45,7 @@ impl SourceFile {
     }
 }
 
-/// `SetCommand = 'set' name:Identifier '=' value:MapValue ';'`
+/// `SetCommand = 'set' name:OptionName '=' value:MapValue ';'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SetCommand {
     syntax: SyntaxNode,
@@ -67,7 +67,14 @@ impl AstNode for SetCommand {
 impl SetCommand {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("set_token", self.set_token(), &[T![set] as u16]);
-        probe.node("name", self.name(), &[SyntaxKind::IDENTIFIER as u16]);
+        probe.node(
+            "name",
+            self.name(),
+            &[
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::QUOTED_IDENTIFIER as u16,
+            ],
+        );
         probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
         probe.node(
             "value",
@@ -75,6 +82,7 @@ impl SetCommand {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::MAP_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NULL as u16,
                 SyntaxKind::QUALIFIED_INTERVAL as u16,
                 SyntaxKind::NUMBER as u16,
@@ -89,8 +97,8 @@ impl SetCommand {
     pub fn set_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![set])
     }
-    /// The `Identifier` child.
-    pub fn name(&self) -> Option<Identifier> {
+    /// The `OptionName` child.
+    pub fn name(&self) -> Option<OptionName> {
         support::child(&self.syntax)
     }
     /// The token child.
@@ -185,40 +193,55 @@ impl Query {
     }
 }
 
-/// `Identifier = 'ident'`
+/// `OptionName = Identifier | QuotedIdentifier`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Identifier {
-    syntax: SyntaxNode,
+pub enum OptionName {
+    /// A `Identifier`.
+    Identifier(Identifier),
+    /// A `QuotedIdentifier`.
+    QuotedIdentifier(QuotedIdentifier),
 }
 
-impl AstNode for Identifier {
+impl AstNode for OptionName {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        kind == SyntaxKind::IDENTIFIER
+        Identifier::can_cast(kind) || QuotedIdentifier::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
-        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+        let node = match syntax.kind() {
+            SyntaxKind::IDENTIFIER => Self::Identifier(Identifier { syntax }),
+            SyntaxKind::QUOTED_IDENTIFIER => Self::QuotedIdentifier(QuotedIdentifier { syntax }),
+            _ => return None,
+        };
+        Some(node)
     }
     fn syntax(&self) -> &SyntaxNode {
-        &self.syntax
+        match self {
+            Self::Identifier(it) => it.syntax(),
+            Self::QuotedIdentifier(it) => it.syntax(),
+        }
     }
 }
 
-impl Identifier {
-    fn probe(&self, probe: &mut Probe<Lang>) {
-        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
-    }
-    /// The token child.
-    pub fn ident_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![ident])
+impl From<Identifier> for OptionName {
+    fn from(node: Identifier) -> Self {
+        Self::Identifier(node)
     }
 }
 
-/// `MapValue = Constant | MapExpression`
+impl From<QuotedIdentifier> for OptionName {
+    fn from(node: QuotedIdentifier) -> Self {
+        Self::QuotedIdentifier(node)
+    }
+}
+
+/// `MapValue = Constant | UnaryExpression | MapExpression`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MapValue {
     /// A `Constant`.
     Constant(Constant),
+    /// A `UnaryExpression`.
+    UnaryExpression(UnaryExpression),
     /// A `MapExpression`.
     MapExpression(MapExpression),
 }
@@ -226,10 +249,11 @@ pub enum MapValue {
 impl AstNode for MapValue {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        Constant::can_cast(kind) || MapExpression::can_cast(kind)
+        Constant::can_cast(kind) || UnaryExpression::can_cast(kind) || MapExpression::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
+            SyntaxKind::UNARY_EXPRESSION => Self::UnaryExpression(UnaryExpression { syntax }),
             SyntaxKind::MAP_EXPRESSION => Self::MapExpression(MapExpression { syntax }),
             _ => return Constant::cast(syntax.clone()).map(Self::Constant),
         };
@@ -238,6 +262,7 @@ impl AstNode for MapValue {
     fn syntax(&self) -> &SyntaxNode {
         match self {
             Self::Constant(it) => it.syntax(),
+            Self::UnaryExpression(it) => it.syntax(),
             Self::MapExpression(it) => it.syntax(),
         }
     }
@@ -246,6 +271,12 @@ impl AstNode for MapValue {
 impl From<Constant> for MapValue {
     fn from(node: Constant) -> Self {
         Self::Constant(node)
+    }
+}
+
+impl From<UnaryExpression> for MapValue {
+    fn from(node: UnaryExpression) -> Self {
+        Self::UnaryExpression(node)
     }
 }
 
@@ -1612,8 +1643,8 @@ impl FieldAssignmentOrExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -1706,8 +1737,8 @@ impl WhereCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -1981,8 +2012,8 @@ impl LimitCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -2421,8 +2452,8 @@ impl JoinCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -2510,8 +2541,8 @@ impl ChangePointCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -2818,7 +2849,7 @@ impl RerankCommand {
     }
 }
 
-/// `FuseCommand = 'fuse' Identifier? ((('score' | 'key' | 'group' | 'by' | ',')* QualifiedName) | NamedParameters)*`
+/// `FuseCommand = 'fuse' method:OptionName? ((('score' | 'key' | 'group' | 'by' | ',')* QualifiedName) | NamedParameters)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FuseCommand {
     syntax: SyntaxNode,
@@ -2841,9 +2872,12 @@ impl FuseCommand {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("fuse_token", self.fuse_token(), &[T![fuse] as u16]);
         probe.node(
-            "identifier",
-            self.identifier(),
-            &[SyntaxKind::IDENTIFIER as u16],
+            "method",
+            self.method(),
+            &[
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::QUOTED_IDENTIFIER as u16,
+            ],
         );
         probe.token("score_token", self.score_token(), &[T![score] as u16]);
         probe.token("key_token", self.key_token(), &[T![key] as u16]);
@@ -2865,8 +2899,8 @@ impl FuseCommand {
     pub fn fuse_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![fuse])
     }
-    /// The `Identifier` child.
-    pub fn identifier(&self) -> Option<Identifier> {
+    /// The `OptionName` child.
+    pub fn method(&self) -> Option<OptionName> {
         support::child(&self.syntax)
     }
     /// The token child.
@@ -3382,7 +3416,7 @@ impl MmrCommand {
     }
 }
 
-/// `HighlightCommand = 'highlight' query:BooleanExpression? ('on' NamePattern (',' NamePattern)*)? NamedParameters?`
+/// `HighlightCommand = 'highlight' prefix_name:OptionName? '='? BooleanExpression* ('on' NamePattern (',' NamePattern)*)? NamedParameters?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HighlightCommand {
     syntax: SyntaxNode,
@@ -3409,8 +3443,17 @@ impl HighlightCommand {
             &[T![highlight] as u16],
         );
         probe.node(
-            "query",
-            self.query(),
+            "prefix_name",
+            self.prefix_name(),
+            &[
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::QUOTED_IDENTIFIER as u16,
+            ],
+        );
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.nodes(
+            "boolean_expressions",
+            self.boolean_expressions(),
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
@@ -3421,8 +3464,8 @@ impl HighlightCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -3452,9 +3495,17 @@ impl HighlightCommand {
     pub fn highlight_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![highlight])
     }
-    /// The `BooleanExpression` child.
-    pub fn query(&self) -> Option<BooleanExpression> {
+    /// The `OptionName` child.
+    pub fn prefix_name(&self) -> Option<OptionName> {
         support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn eq_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![=])
+    }
+    /// The `BooleanExpression` children.
+    pub fn boolean_expressions(&self) -> AstChildren<BooleanExpression> {
+        support::children(&self.syntax)
     }
     /// The token child.
     pub fn on_token(&self) -> Option<SyntaxToken> {
@@ -3474,7 +3525,7 @@ impl HighlightCommand {
     }
 }
 
-/// `DenseVectorCommand = 'dense_vector' PrimaryExpression? (('=' | ',') PrimaryExpression)* NamedParameters?`
+/// `DenseVectorCommand = 'dense_vector' PrimaryExpression? (('=' | ',' | 'on') PrimaryExpression)* NamedParameters?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DenseVectorCommand {
     syntax: SyntaxNode,
@@ -3519,6 +3570,7 @@ impl DenseVectorCommand {
         );
         probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("on_token", self.on_token(), &[T![on] as u16]);
         probe.node(
             "named_parameters",
             self.named_parameters(),
@@ -3540,6 +3592,10 @@ impl DenseVectorCommand {
     /// The token child.
     pub fn comma_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![,])
+    }
+    /// The token child.
+    pub fn on_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![on])
     }
     /// The `NamedParameters` child.
     pub fn named_parameters(&self) -> Option<NamedParameters> {
@@ -3843,8 +3899,8 @@ impl OrderExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -3917,8 +3973,8 @@ impl AggregateField {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -4025,7 +4081,7 @@ impl From<InlineCast> for PrimaryExpression {
     }
 }
 
-/// `CommandOption = name:Identifier '=' value:Constant`
+/// `CommandOption = name:OptionName '=' value:Constant`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CommandOption {
     syntax: SyntaxNode,
@@ -4046,7 +4102,14 @@ impl AstNode for CommandOption {
 
 impl CommandOption {
     fn probe(&self, probe: &mut Probe<Lang>) {
-        probe.node("name", self.name(), &[SyntaxKind::IDENTIFIER as u16]);
+        probe.node(
+            "name",
+            self.name(),
+            &[
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::QUOTED_IDENTIFIER as u16,
+            ],
+        );
         probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
         probe.node(
             "value",
@@ -4062,8 +4125,8 @@ impl CommandOption {
             ],
         );
     }
-    /// The `Identifier` child.
-    pub fn name(&self) -> Option<Identifier> {
+    /// The `OptionName` child.
+    pub fn name(&self) -> Option<OptionName> {
         support::child(&self.syntax)
     }
     /// The token child.
@@ -4397,6 +4460,35 @@ impl JoinQualifier {
     }
 }
 
+/// `Identifier = 'ident'`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Identifier {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for Identifier {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::IDENTIFIER
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl Identifier {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
+    }
+    /// The token child.
+    pub fn ident_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
+    }
+}
+
 /// `QuotedIdentifier = 'quoted_ident'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct QuotedIdentifier {
@@ -4699,8 +4791,8 @@ impl NotExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -4758,8 +4850,8 @@ impl AndExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -4818,8 +4910,8 @@ impl OrExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -4871,8 +4963,8 @@ impl InExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -4958,8 +5050,8 @@ impl IsNullExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -5021,8 +5113,8 @@ impl LikeExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -5072,7 +5164,7 @@ impl LikeExpression {
     }
 }
 
-/// `MatchExpression = PrimaryExpression (':' PrimaryExpression)*`
+/// `MatchExpression = PrimaryExpression (':' (PrimaryExpression | UnaryExpression))*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MatchExpression {
     syntax: SyntaxNode,
@@ -5111,6 +5203,11 @@ impl MatchExpression {
             ],
         );
         probe.token("colon_token", self.colon_token(), &[T![:] as u16]);
+        probe.nodes(
+            "unary_expressions",
+            self.unary_expressions(),
+            &[SyntaxKind::UNARY_EXPRESSION as u16],
+        );
     }
     /// The `PrimaryExpression` children.
     pub fn primary_expressions(&self) -> AstChildren<PrimaryExpression> {
@@ -5119,6 +5216,10 @@ impl MatchExpression {
     /// The token child.
     pub fn colon_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![:])
+    }
+    /// The `UnaryExpression` children.
+    pub fn unary_expressions(&self) -> AstChildren<UnaryExpression> {
+        support::children(&self.syntax)
     }
 }
 
@@ -5191,8 +5292,8 @@ impl InTuple {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -5223,6 +5324,58 @@ impl InTuple {
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
+    }
+}
+
+/// `UnaryExpression = operator:('-' | '+') operand:OperatorExpression`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UnaryExpression {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for UnaryExpression {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::UNARY_EXPRESSION
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl UnaryExpression {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("operator", self.operator(), &[T![-] as u16, T![+] as u16]);
+        probe.node(
+            "operand",
+            self.operand(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::INLINE_CAST as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::QUALIFIED_INTERVAL as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+            ],
+        );
+    }
+    /// The token child.
+    pub fn operator(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[T![-], T![+]])
+    }
+    /// The `OperatorExpression` child.
+    pub fn operand(&self) -> Option<OperatorExpression> {
+        support::child(&self.syntax)
     }
 }
 
@@ -5368,58 +5521,6 @@ impl From<PrimaryExpression> for OperatorExpression {
     }
 }
 
-/// `UnaryExpression = operator:('-' | '+') operand:OperatorExpression`
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct UnaryExpression {
-    syntax: SyntaxNode,
-}
-
-impl AstNode for UnaryExpression {
-    type Language = Lang;
-    fn can_cast(kind: SyntaxKind) -> bool {
-        kind == SyntaxKind::UNARY_EXPRESSION
-    }
-    fn cast(syntax: SyntaxNode) -> Option<Self> {
-        Self::can_cast(syntax.kind()).then_some(Self { syntax })
-    }
-    fn syntax(&self) -> &SyntaxNode {
-        &self.syntax
-    }
-}
-
-impl UnaryExpression {
-    fn probe(&self, probe: &mut Probe<Lang>) {
-        probe.token("operator", self.operator(), &[T![-] as u16, T![+] as u16]);
-        probe.node(
-            "operand",
-            self.operand(),
-            &[
-                SyntaxKind::STRING as u16,
-                SyntaxKind::QUALIFIED_NAME as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
-                SyntaxKind::BINARY_EXPRESSION as u16,
-                SyntaxKind::FUNCTION_CALL as u16,
-                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
-                SyntaxKind::INLINE_CAST as u16,
-                SyntaxKind::NULL as u16,
-                SyntaxKind::QUALIFIED_INTERVAL as u16,
-                SyntaxKind::NUMBER as u16,
-                SyntaxKind::BOOLEAN as u16,
-                SyntaxKind::PARAMETER as u16,
-                SyntaxKind::ARRAY as u16,
-            ],
-        );
-    }
-    /// The token child.
-    pub fn operator(&self) -> Option<SyntaxToken> {
-        support::token_in(&self.syntax, &[T![-], T![+]])
-    }
-    /// The `OperatorExpression` child.
-    pub fn operand(&self) -> Option<OperatorExpression> {
-        support::child(&self.syntax)
-    }
-}
-
 /// `BinaryExpression = OperatorExpression (operator:('*' | '/' | '%' | '+' | '-') OperatorExpression)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BinaryExpression {
@@ -5521,8 +5622,8 @@ impl FunctionCall {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -5610,8 +5711,8 @@ impl ParenthesizedExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
@@ -5703,7 +5804,7 @@ impl InlineCast {
     }
 }
 
-/// `TypeName = Identifier`
+/// `TypeName = Identifier? QuotedIdentifier?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TypeName {
     syntax: SyntaxNode,
@@ -5729,9 +5830,18 @@ impl TypeName {
             self.identifier(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.node(
+            "quoted_identifier",
+            self.quoted_identifier(),
+            &[SyntaxKind::QUOTED_IDENTIFIER as u16],
+        );
     }
     /// The `Identifier` child.
     pub fn identifier(&self) -> Option<Identifier> {
+        support::child(&self.syntax)
+    }
+    /// The `QuotedIdentifier` child.
+    pub fn quoted_identifier(&self) -> Option<QuotedIdentifier> {
         support::child(&self.syntax)
     }
 }
@@ -5794,6 +5904,7 @@ impl MapEntry {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::MAP_EXPRESSION as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NULL as u16,
                 SyntaxKind::QUALIFIED_INTERVAL as u16,
                 SyntaxKind::NUMBER as u16,
@@ -6256,7 +6367,7 @@ impl From<Parameter> for PatternPart {
     }
 }
 
-/// `IdPattern = 'id_pattern'`
+/// `IdPattern = ('id_pattern' | 'quoted_ident')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IdPattern {
     syntax: SyntaxNode,
@@ -6282,10 +6393,19 @@ impl IdPattern {
             self.id_pattern_token(),
             &[T![id_pattern] as u16],
         );
+        probe.token(
+            "quoted_ident_token",
+            self.quoted_ident_token(),
+            &[T![quoted_ident] as u16],
+        );
     }
     /// The token child.
     pub fn id_pattern_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![id_pattern])
+    }
+    /// The token child.
+    pub fn quoted_ident_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![quoted_ident])
     }
 }
 
@@ -6365,16 +6485,6 @@ impl Query {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
             let mut probe = Probe::new(node, "Query", grammar);
-            it.probe(&mut probe);
-            probe.finish(visits);
-        }
-    }
-}
-
-impl Identifier {
-    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
-        if let Some(it) = Self::cast(node.clone()) {
-            let mut probe = Probe::new(node, "Identifier", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
@@ -6981,6 +7091,16 @@ impl JoinQualifier {
     }
 }
 
+impl Identifier {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Identifier", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl QuotedIdentifier {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -7121,20 +7241,20 @@ impl InTuple {
     }
 }
 
-impl Comparison {
+impl UnaryExpression {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
-            let mut probe = Probe::new(node, "Comparison", grammar);
+            let mut probe = Probe::new(node, "UnaryExpression", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
     }
 }
 
-impl UnaryExpression {
+impl Comparison {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
-            let mut probe = Probe::new(node, "UnaryExpression", grammar);
+            let mut probe = Probe::new(node, "Comparison", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
@@ -7296,7 +7416,6 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     SourceFile::exercise_node,
     SetCommand::exercise_node,
     Query::exercise_node,
-    Identifier::exercise_node,
     FromCommand::exercise_node,
     TsCommand::exercise_node,
     RowCommand::exercise_node,
@@ -7357,6 +7476,7 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     PolicyName::exercise_node,
     QualifiedName::exercise_node,
     JoinQualifier::exercise_node,
+    Identifier::exercise_node,
     QuotedIdentifier::exercise_node,
     NamedParameters::exercise_node,
     MapExpression::exercise_node,
@@ -7371,8 +7491,8 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     LikeExpression::exercise_node,
     MatchExpression::exercise_node,
     InTuple::exercise_node,
-    Comparison::exercise_node,
     UnaryExpression::exercise_node,
+    Comparison::exercise_node,
     BinaryExpression::exercise_node,
     FunctionCall::exercise_node,
     ParenthesizedExpression::exercise_node,
@@ -7418,10 +7538,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SET_COMMAND as u16,
         name: "SetCommand",
-        text: "'set' name:Identifier '=' value:MapValue ';'",
+        text: "'set' name:OptionName '=' value:MapValue ';'",
         rule: Rule::Seq(&[
             Rule::Kind(T![set] as u16),
-            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::QUOTED_IDENTIFIER as u16),
+            ]),
             Rule::Kind(T![=] as u16),
             Rule::Alt(&[
                 Rule::Alt(&[
@@ -7433,6 +7556,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::STRING as u16),
                     Rule::Kind(SyntaxKind::ARRAY as u16),
                 ]),
+                Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
                 Rule::Kind(SyntaxKind::MAP_EXPRESSION as u16),
             ]),
             Rule::Kind(T![;] as u16),
@@ -7539,12 +7663,6 @@ pub static RULES: &[NodeRule] = &[
                 ]),
             ])),
         ]),
-    },
-    NodeRule {
-        kind: SyntaxKind::IDENTIFIER as u16,
-        name: "Identifier",
-        text: "'ident'",
-        rule: Rule::Kind(T![ident] as u16),
     },
     NodeRule {
         kind: SyntaxKind::FROM_COMMAND as u16,
@@ -8476,10 +8594,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::FUSE_COMMAND as u16,
         name: "FuseCommand",
-        text: "'fuse' Identifier? ((('score' | 'key' | 'group' | 'by' | ',')* QualifiedName) | NamedParameters)*",
+        text: "'fuse' method:OptionName? ((('score' | 'key' | 'group' | 'by' | ',')* QualifiedName) | NamedParameters)*",
         rule: Rule::Seq(&[
             Rule::Kind(T![fuse] as u16),
-            Rule::Opt(&Rule::Kind(SyntaxKind::IDENTIFIER as u16)),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::QUOTED_IDENTIFIER as u16),
+            ])),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Seq(&[
                     Rule::Rep(&Rule::Alt(&[
@@ -8666,10 +8787,15 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::HIGHLIGHT_COMMAND as u16,
         name: "HighlightCommand",
-        text: "'highlight' query:BooleanExpression? ('on' NamePattern (',' NamePattern)*)? NamedParameters?",
+        text: "'highlight' prefix_name:OptionName? '='? BooleanExpression* ('on' NamePattern (',' NamePattern)*)? NamedParameters?",
         rule: Rule::Seq(&[
             Rule::Kind(T![highlight] as u16),
             Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::QUOTED_IDENTIFIER as u16),
+            ])),
+            Rule::Opt(&Rule::Kind(T![=] as u16)),
+            Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::NOT_EXPRESSION as u16),
                 Rule::Kind(SyntaxKind::AND_EXPRESSION as u16),
                 Rule::Kind(SyntaxKind::OR_EXPRESSION as u16),
@@ -8714,7 +8840,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::DENSE_VECTOR_COMMAND as u16,
         name: "DenseVectorCommand",
-        text: "'dense_vector' PrimaryExpression? (('=' | ',') PrimaryExpression)* NamedParameters?",
+        text: "'dense_vector' PrimaryExpression? (('=' | ',' | 'on') PrimaryExpression)* NamedParameters?",
         rule: Rule::Seq(&[
             Rule::Kind(T![dense_vector] as u16),
             Rule::Opt(&Rule::Alt(&[
@@ -8733,7 +8859,11 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::INLINE_CAST as u16),
             ])),
             Rule::Rep(&Rule::Seq(&[
-                Rule::Alt(&[Rule::Kind(T![=] as u16), Rule::Kind(T![,] as u16)]),
+                Rule::Alt(&[
+                    Rule::Kind(T![=] as u16),
+                    Rule::Kind(T![,] as u16),
+                    Rule::Kind(T![on] as u16),
+                ]),
                 Rule::Alt(&[
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::NULL as u16),
@@ -8929,9 +9059,12 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::COMMAND_OPTION as u16,
         name: "CommandOption",
-        text: "name:Identifier '=' value:Constant",
+        text: "name:OptionName '=' value:Constant",
         rule: Rule::Seq(&[
-            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::QUOTED_IDENTIFIER as u16),
+            ]),
             Rule::Kind(T![=] as u16),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::NULL as u16),
@@ -9008,6 +9141,12 @@ pub static RULES: &[NodeRule] = &[
         name: "JoinQualifier",
         text: "'source_text'",
         rule: Rule::Kind(T![source_text] as u16),
+    },
+    NodeRule {
+        kind: SyntaxKind::IDENTIFIER as u16,
+        name: "Identifier",
+        text: "'ident'",
+        rule: Rule::Kind(T![ident] as u16),
     },
     NodeRule {
         kind: SyntaxKind::QUOTED_IDENTIFIER as u16,
@@ -9520,7 +9659,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::MATCH_EXPRESSION as u16,
         name: "MatchExpression",
-        text: "PrimaryExpression (':' PrimaryExpression)*",
+        text: "PrimaryExpression (':' (PrimaryExpression | UnaryExpression))*",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Alt(&[
@@ -9541,18 +9680,21 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![:] as u16),
                 Rule::Alt(&[
                     Rule::Alt(&[
-                        Rule::Kind(SyntaxKind::NULL as u16),
-                        Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
-                        Rule::Kind(SyntaxKind::NUMBER as u16),
-                        Rule::Kind(SyntaxKind::BOOLEAN as u16),
-                        Rule::Kind(SyntaxKind::PARAMETER as u16),
-                        Rule::Kind(SyntaxKind::STRING as u16),
-                        Rule::Kind(SyntaxKind::ARRAY as u16),
+                        Rule::Alt(&[
+                            Rule::Kind(SyntaxKind::NULL as u16),
+                            Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
+                            Rule::Kind(SyntaxKind::NUMBER as u16),
+                            Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                            Rule::Kind(SyntaxKind::PARAMETER as u16),
+                            Rule::Kind(SyntaxKind::STRING as u16),
+                            Rule::Kind(SyntaxKind::ARRAY as u16),
+                        ]),
+                        Rule::Kind(SyntaxKind::QUALIFIED_NAME as u16),
+                        Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                        Rule::Kind(SyntaxKind::PARENTHESIZED_EXPRESSION as u16),
+                        Rule::Kind(SyntaxKind::INLINE_CAST as u16),
                     ]),
-                    Rule::Kind(SyntaxKind::QUALIFIED_NAME as u16),
-                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                    Rule::Kind(SyntaxKind::PARENTHESIZED_EXPRESSION as u16),
-                    Rule::Kind(SyntaxKind::INLINE_CAST as u16),
+                    Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
                 ]),
             ])),
         ]),
@@ -9614,6 +9756,33 @@ pub static RULES: &[NodeRule] = &[
         ]),
     },
     NodeRule {
+        kind: SyntaxKind::UNARY_EXPRESSION as u16,
+        name: "UnaryExpression",
+        text: "operator:('-' | '+') operand:OperatorExpression",
+        rule: Rule::Seq(&[
+            Rule::Alt(&[Rule::Kind(T![-] as u16), Rule::Kind(T![+] as u16)]),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
+                Rule::Kind(SyntaxKind::BINARY_EXPRESSION as u16),
+                Rule::Alt(&[
+                    Rule::Alt(&[
+                        Rule::Kind(SyntaxKind::NULL as u16),
+                        Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
+                        Rule::Kind(SyntaxKind::NUMBER as u16),
+                        Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                        Rule::Kind(SyntaxKind::PARAMETER as u16),
+                        Rule::Kind(SyntaxKind::STRING as u16),
+                        Rule::Kind(SyntaxKind::ARRAY as u16),
+                    ]),
+                    Rule::Kind(SyntaxKind::QUALIFIED_NAME as u16),
+                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                    Rule::Kind(SyntaxKind::PARENTHESIZED_EXPRESSION as u16),
+                    Rule::Kind(SyntaxKind::INLINE_CAST as u16),
+                ]),
+            ]),
+        ]),
+    },
+    NodeRule {
         kind: SyntaxKind::COMPARISON as u16,
         name: "Comparison",
         text: "left:OperatorExpression operator:('==' | '!=' | '<' | '<=' | '>' | '>=') right:OperatorExpression",
@@ -9645,33 +9814,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![>] as u16),
                 Rule::Kind(T![>=] as u16),
             ]),
-            Rule::Alt(&[
-                Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
-                Rule::Kind(SyntaxKind::BINARY_EXPRESSION as u16),
-                Rule::Alt(&[
-                    Rule::Alt(&[
-                        Rule::Kind(SyntaxKind::NULL as u16),
-                        Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
-                        Rule::Kind(SyntaxKind::NUMBER as u16),
-                        Rule::Kind(SyntaxKind::BOOLEAN as u16),
-                        Rule::Kind(SyntaxKind::PARAMETER as u16),
-                        Rule::Kind(SyntaxKind::STRING as u16),
-                        Rule::Kind(SyntaxKind::ARRAY as u16),
-                    ]),
-                    Rule::Kind(SyntaxKind::QUALIFIED_NAME as u16),
-                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                    Rule::Kind(SyntaxKind::PARENTHESIZED_EXPRESSION as u16),
-                    Rule::Kind(SyntaxKind::INLINE_CAST as u16),
-                ]),
-            ]),
-        ]),
-    },
-    NodeRule {
-        kind: SyntaxKind::UNARY_EXPRESSION as u16,
-        name: "UnaryExpression",
-        text: "operator:('-' | '+') operand:OperatorExpression",
-        rule: Rule::Seq(&[
-            Rule::Alt(&[Rule::Kind(T![-] as u16), Rule::Kind(T![+] as u16)]),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
                 Rule::Kind(SyntaxKind::BINARY_EXPRESSION as u16),
@@ -9931,8 +10073,11 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TYPE_NAME as u16,
         name: "TypeName",
-        text: "Identifier",
-        rule: Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+        text: "Identifier? QuotedIdentifier?",
+        rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Kind(SyntaxKind::IDENTIFIER as u16)),
+            Rule::Opt(&Rule::Kind(SyntaxKind::QUOTED_IDENTIFIER as u16)),
+        ]),
     },
     NodeRule {
         kind: SyntaxKind::STAR as u16,
@@ -9957,6 +10102,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::STRING as u16),
                     Rule::Kind(SyntaxKind::ARRAY as u16),
                 ]),
+                Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
                 Rule::Kind(SyntaxKind::MAP_EXPRESSION as u16),
             ]),
         ]),
@@ -10033,7 +10179,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::ID_PATTERN as u16,
         name: "IdPattern",
-        text: "'id_pattern'",
-        rule: Rule::Kind(T![id_pattern] as u16),
+        text: "('id_pattern' | 'quoted_ident')*",
+        rule: Rule::Rep(&Rule::Alt(&[
+            Rule::Kind(T![id_pattern] as u16),
+            Rule::Kind(T![quoted_ident] as u16),
+        ])),
     },
 ];

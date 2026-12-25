@@ -64,6 +64,8 @@ pub(super) struct Scope {
     /// Outcome variable: the event variables its value reads, directly or
     /// through placeholders and earlier outcomes.
     outcome_events: BTreeMap<String, BTreeSet<String>>,
+    /// The data tables `events` reads, as `condition` counts them (`#hosts`).
+    tables: BTreeSet<String>,
 }
 
 /// What a condition term says about an event variable or placeholder.
@@ -382,7 +384,7 @@ impl<'s> Checker<'s> {
         {
             self.unfiltered(&events.node, &scope);
         }
-        self.cross_joins(sections);
+        self.search_joins(sections);
     }
 
     /// The sections' profile, repeats and order.
@@ -492,21 +494,30 @@ impl<'s> Checker<'s> {
         }
     }
 
-    /// `cross join` joins the stages of a multi-stage search: a rule has none.
-    fn cross_joins(&mut self, sections: &[Section]) {
-        if self.profile != Profile::Rule {
-            return;
-        }
+    /// `cross join` joins the stages of a multi-stage search, which a rule does
+    /// not have, and `left join` and `right join` are a search's too.
+    fn search_joins(&mut self, sections: &[Section]) {
+        let rule = self.profile == Profile::Rule;
         let mut joins = Vec::new();
         for s in sections {
-            joins.extend(self.under(&s.node).filter(|n| n.kind() == K::CROSS_JOIN));
-        }
-        for join in joins {
-            self.error(
-                codes::YARAL_PARSE_ERROR,
-                "`cross join` belongs to a multi-stage search; a rule joins events through placeholders".to_string(),
-                at(&join),
+            if !rule && s.name == "events" {
+                continue;
+            }
+            joins.extend(
+                self.under(&s.node)
+                    .filter(|n| matches!(n.kind(), K::CROSS_JOIN | K::OUTER_JOIN))
+                    .map(|n| (s.name, n)),
             );
+        }
+        for (section, join) in joins {
+            let why = if !rule {
+                format!("a join belongs to the events of a search, not to `{section}`")
+            } else if join.kind() == K::CROSS_JOIN {
+                "`cross join` belongs to a multi-stage search; a rule joins events through placeholders".to_owned()
+            } else {
+                "`left join` and `right join` belong to a search; a rule compares the two sides with `=`, and `#table >= 0` or `#event >= 0` in `condition` keeps the events that match nothing".to_owned()
+            };
+            self.error(codes::YARAL_PARSE_ERROR, why, at(&join));
         }
     }
 
@@ -530,22 +541,22 @@ impl<'s> Checker<'s> {
         reads
     }
 
-    /// Whether a body joins: `cross join`, two event variables, or events
+    /// Whether a body joins: a join keyword, two event variables, or events
     /// read with an earlier stage (multi-stage "Window size limits").
     fn joined(&self, sections: &[Section], scope: &Scope) -> bool {
-        let mut cross = false;
+        let mut join = false;
         let mut events = false;
         for s in sections {
             for n in self.under(&s.node) {
                 match n.kind() {
-                    K::CROSS_JOIN => cross = true,
+                    K::CROSS_JOIN | K::OUTER_JOIN => join = true,
                     K::BARE_FIELD => events = true,
                     K::UDM_FIELD => events |= !self.stage_field(&n),
                     _ => {}
                 }
             }
         }
-        cross || scope.events.len() >= 2 || (events && self.reads_stages(sections))
+        join || scope.events.len() >= 2 || (events && self.reads_stages(sections))
     }
 
     /// The names a `match` groups by.
@@ -697,6 +708,12 @@ impl<'s> Checker<'s> {
                         if !self.stages.contains(&name) {
                             scope.placeholders.entry(name).or_insert(at(&n));
                         }
+                    }
+                }
+                K::DATA_TABLE_COLUMN => {
+                    let table = n.children().find(|c| c.kind() == K::REFERENCE_LIST);
+                    if let Some(name) = table.and_then(|t| self.text(&t).strip_prefix('%')) {
+                        scope.tables.insert(format!("#{name}"));
                     }
                 }
                 _ => {}
@@ -1075,7 +1092,8 @@ impl<'s> Checker<'s> {
             let known = scope.events.contains_key(&name)
                 || scope.placeholders.contains_key(&name)
                 || scope.outcomes.contains(&name)
-                || self.stages.contains(&name);
+                || self.stages.contains(&name)
+                || (section == "condition" && scope.tables.contains(self.text(&n)));
             if !known {
                 self.error(
                     codes::YARAL_UNDEFINED_VARIABLE,

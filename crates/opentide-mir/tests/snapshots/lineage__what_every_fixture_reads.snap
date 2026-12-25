@@ -329,6 +329,9 @@ keep-newest-per-key
 keep-ties
   reads events: every column
   decides events: n
+letter-case-of-unicode
+  reads events: no column
+  decides events: no column
 list-among-the-values
   reads events: every column
   decides events: old u
@@ -539,6 +542,9 @@ text-operators-as-auto
 text-operators-on-a-number
   reads events: x y
   decides events: x y
+trim-white-space
+  reads events: no column
+  decides events: no column
 types-differ
   reads events: every column
   decides events: n
@@ -593,6 +599,12 @@ word-pattern
 word-prefix
   reads events: every column
   decides events: u
+word-uax29
+  reads events: no column
+  decides events: no column
+word-unicode
+  reads events: no column
+  decides events: no column
 word-whole
   reads events: every column
   decides events: u

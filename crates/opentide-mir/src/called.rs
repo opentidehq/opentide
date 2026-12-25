@@ -12,6 +12,8 @@ use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_space;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value as Means, one as formal_one};
@@ -265,19 +267,25 @@ fn trimmed(
     chars: Option<&String>,
     side: &Choice<TextSide>,
 ) -> Result<Value, Ended> {
-    let Some(chars) = chars else {
-        return without(Kernel::Space);
+    let named = match chars {
+        Some(chars) => Some(chars.as_str()),
+        None => None,
     };
-    let made = trim(v, chars.as_str(), word(g, side)?);
+    let made = trim(v, named, word(g, side)?);
     proof! {
         reveal(formal::function);
-        let named = Some(chars@);
-        let of = |c: char|
-            match named {
+        let asked = chars_of(chars);
+        let want = |c: char|
+            match asked {
                 Some(chars) => chars.contains(c),
-                None => opentide_semantics::text::unicode_space(c),
+                None => unicode_space(c),
             };
-        assert(of =~= crate::texts::some_of(chars@));
+        let have = |c: char|
+            match named {
+                Some(chars) => chars@.contains(c),
+                None => unicode_space(c),
+            };
+        assert(want =~= have);
     }
     Ok(made)
 }
@@ -346,14 +354,8 @@ fn of_wording(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value,
         assert(args@.len() > 2 ==> values_of(*args)[2] == value_of(args@[2]));
     }
     match f {
-        Function::Lower { case } => match change_case(v, word(g, case)?, false) {
-            Some(v) => Ok(v),
-            None => without(Kernel::LetterCase),
-        },
-        Function::Upper { case } => match change_case(v, word(g, case)?, true) {
-            Some(v) => Ok(v),
-            None => without(Kernel::LetterCase),
-        },
+        Function::Lower { case } => Ok(change_case(v, word(g, case)?, false)),
+        Function::Upper { case } => Ok(change_case(v, word(g, case)?, true)),
         Function::Length { unit } => Ok(text_length(v, word(g, unit)?)),
         Function::Substring { unit } => {
             let count = if args.len() < 3 { None } else { Some(&args[2]) };
@@ -371,10 +373,13 @@ fn of_wording(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value,
             if dialect.is_some() {
                 return without(Kernel::Regex);
             }
-            match replace_text(v, &args[1], &args[2], word(g, case)?, word(g, first)?) {
-                Some(v) => Ok(v),
-                None => without(Kernel::LetterCase),
-            }
+            Ok(replace_text(
+                v,
+                &args[1],
+                &args[2],
+                word(g, case)?,
+                word(g, first)?,
+            ))
         }
         _ => Ok(Value::Missing),
     }

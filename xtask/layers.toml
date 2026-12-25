@@ -33,6 +33,8 @@
 # - opentide-real (#4515) is foundation tier 0: what the processor and the
 #   standard library do with doubles, taken as given by the MIR's proofs. It is
 #   a crate of its own, so that opentide-mir holds nothing unproved.
+# - opentide-unicode (#5234) is foundation tier 0 beside it, for the same reason:
+#   Unicode's tables, taken as given.
 # - opentide-zones (#5234) is foundation tier 0, beside it: the time zone
 #   database, taken as given by the same proofs.
 # - opentide-mir (#4515) is foundation tier 1: the detection MIR, proved in
@@ -142,7 +144,7 @@ tiers = [
 [[layer]]
 name = "foundation"
 tiers = [
-    ["opentide-core", "opentide-dataset", "opentide-real", "opentide-schema-derive",
+    ["opentide-core", "opentide-dataset", "opentide-real", "opentide-schema-derive", "opentide-unicode",
      "opentide-zones"],
     ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-ocsf", "opentide-mir", "opentide-cassette"],
     ["opentide-kql", "opentide-spl", "opentide-kuery", "opentide-falco", "opentide-cql",

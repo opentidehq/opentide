@@ -578,6 +578,8 @@ fn long_searches_lack_budget() {
     let inside = json!({"any": vec![present("l.x"); 200]});
     let glob = json!({"test": field("t"), "op": "glob", "values": [{"const": stars}],
         "case": "exact", "missing": false});
+    let word = json!({"test": field("t"), "op": "word", "values": [{"const": "a".repeat(1_000)}],
+        "case": "full", "missing": false, "tokenizer": "uax29", "part": "whole"});
     let filter = |of: Json| json!({"node": "filter", "input": source(), "where": of});
     let cases = [
         ("a wildcard name of a source", apply),
@@ -588,6 +590,7 @@ fn long_searches_lack_budget() {
         ("a name with many dots", filter(present(&dots))),
         ("a name read in each element", filter(inside)),
         ("a pattern", filter(glob)),
+        ("words", filter(word)),
         (
             "the names of an object",
             map(json!({"set": [["a", call("size",

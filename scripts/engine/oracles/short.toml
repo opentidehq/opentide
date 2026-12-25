@@ -588,6 +588,62 @@ tokens = [
 ]
 length = 4
 
+[[esql]]
+name = "names"
+frames = ["from i | enrich {}", "from i | change_point {}", "from i | rename {}"]
+tokens = ["a", "on", "with", "as", "by", "null", "=", ",", ":", ".", "`q`", "b*", "?p"]
+length = 4
+
+# Without spaces: a mode and its policy, and the pieces of one pattern, touch.
+[[esql]]
+name = "names in pieces"
+join = ""
+frames = ["from i | enrich {}", "from i | keep {}", "from i | highlight on {}"]
+tokens = ["a", " on ", " with ", "`q`", "*", ".", ":", ",", "?p", " "]
+length = 4
+
+[[esql]]
+name = "sources"
+frames = ["from {}", "from i | lookup join {}"]
+tokens = [
+  "a", "metadata", "with", "as", "on", "join", "using", ",", ":", "::data", "\"s\"", "(from b)", "| limit 1",
+]
+length = 4
+
+[[esql]]
+name = "constants"
+frames = ["from i | where a in ({})", "from i | where f(a, {{}})", "from i | where a : {}"]
+tokens = ["a", "1", "1.5", "-", "\"s\"", "true", "null", "?p", "[", "]", ",", ":", "{", "}"]
+length = 4
+
+[[esql]]
+name = "tuples"
+frames = ["from i | where ({}) in (from j)", "from i | where (a, b) {} (from j)"]
+tokens = ["a", "not", "or", "in", "is null", "==", ",", "(", ")", "-", "1", "\"s\""]
+length = 4
+
+[[esql]]
+name = "search commands"
+frames = ["from i | highlight {}", "from i | dense_vector {}", "from i | mmr {}", "from i | completion {}"]
+tokens = [
+  "a", "\"s\"", "1", "1.5", "?p", "=", ",", ".", "on", "with", "{\"k\": 1}", "limit", "null",
+]
+length = 4
+
+[[esql]]
+name = "options"
+frames = ["from i | dissect a \"s\" {}", "from i | fuse {}", "from i | mv_expand {}", "set {}; from i"]
+tokens = [
+  "a", "null", "on", "`q`", "=", "1", "\"s\"", ",", ".", "score by", "key by", "with", "{\"k\": 1}",
+]
+length = 4
+
+[[esql]]
+name = "promql"
+frames = ["promql {}"]
+tokens = ["a", "(", ")", "\"s\"", "=", "|", "| limit 1", "[5m]"]
+length = 4
+
 [[eql]]
 name = "operators"
 frames = ["any where {}"]
@@ -645,6 +701,14 @@ length = 4
 name = "conditions"
 frames = ["index=i | where {}"]
 tokens = ["a", "1", "\"s\"", "NOT", "AND", "=", "+", "(", ")", "isnull(a)", "IN"]
+length = 4
+
+# With and without a blank before the parenthesis: `NOT(` is the call of a function.
+[[spl]]
+name = "negations"
+join = ""
+frames = ["index=i | where {}"]
+tokens = ["a=1", "NOT(", "NOT ", "not(", "not ", "!", "(", ")", "=2"]
 length = 4
 
 [[spl]]
