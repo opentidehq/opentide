@@ -295,9 +295,9 @@ impl Reader<'_> {
             .map(String::as_str)
             .filter(|step| !step.bytes().all(|byte| byte.is_ascii_digit()))
             .collect();
-        !matches!(own.as_slice(), [shared] if SHARED.contains(shared))
-            && !self.silent.contains(&own.join(".").as_str())
-            && !(self.any_row && own == ["trigger"])
+        let shared = matches!(own.as_slice(), [field] if SHARED.contains(field));
+        let any_row = self.any_row && own == ["trigger"];
+        !(shared || any_row || self.silent.contains(&own.join(".").as_str()))
     }
 }
 
@@ -428,9 +428,8 @@ mod tests {
     #[test]
     fn the_examples_of_the_page() {
         let rule = |finding: &str| {
-            let query = format!("Paths\n| where Finding == \"{finding}\"\n");
-            let lines: String = query.lines().map(|line| format!("  {line}\n")).collect();
-            runs("sentinel", &format!("query: |\n{lines}"))
+            let query = format!("query: |\n  Paths\n  | where Finding == \"{finding}\"\n");
+            runs("sentinel", &query)
         };
         let remote = rule("LargeGroupsPSRemote");
         assert_eq!(rule("LargeGroupsPSRemote"), remote);
