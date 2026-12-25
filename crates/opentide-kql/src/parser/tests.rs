@@ -308,17 +308,57 @@ fn a_hyphen_keyword_after_with_is_an_operator_only_in_facet() {
     assert!(errors("T | facet by a with project-away b").is_empty());
 }
 
-/// Found by the switch's full differential (seed 2, scale 2): after the `(`
-/// of a call or a parenthesised expression, a hyphen keyword is a
-/// subtraction of names, as tree-sitter read it; the lexer takes it for an
-/// operator after any `(`, so the parser has it lexed again.
+/// Kusto reads an operator's name with a hyphen as one word, and as no name
+/// (#5314): opentide read a subtraction there.
 #[test]
-fn a_hyphen_keyword_that_starts_an_expression_is_a_subtraction() {
+fn a_hyphen_keyword_is_no_name_and_no_subtraction() {
+    for word in [
+        "top-nested",
+        "top-hitters",
+        "mv-expand",
+        "mv-apply",
+        "make-series",
+        "make-graph",
+        "parse-kv",
+        "parse-where",
+        "project-away",
+        "graph-match",
+        "graph-mark-components",
+        "graph-shortest-paths",
+        "granny-asc",
+    ] {
+        for source in [
+            format!("T | where {word} == 1"),
+            format!("T | where a-{word} == 1"),
+            format!("T | where a.{word} == 1"),
+            format!("T | where {word}-a == 1"),
+            format!("T | where {word}(1)"),
+            format!("T | extend a = f(b, {word})"),
+            format!("T | extend a = ({word})"),
+            format!("T | summarize count({word} ) by a"),
+            format!("T | summarize by {word}"),
+            format!("T | sort by {word}"),
+            format!("T | mv-expand a, {word}"),
+            format!("print {word}"),
+        ] {
+            assert!(!errors(&source).is_empty(), "{source} parses");
+        }
+        assert_eq!(
+            errors(&format!("T | where {word} == 1")),
+            [format!(
+                "`{word}` is a keyword; to use it as a name, bracket it as ['{word}']"
+            )]
+        );
+        let bracketed = format!("T | where ['{word}'] == 1");
+        assert!(errors(&bracketed).is_empty(), "{bracketed}");
+    }
+    // The word goes on, or has blanks in it: a subtraction.
     for source in [
-        "SecurityEvent | summarize count(make-series ) by bin(TimeGenerated, 1h), Computer",
-        "T | extend z = strlen(mv-expand)",
-        "T | extend a = (make-series)",
-        "T | extend a = f(b, mv-apply)",
+        "T | where top-nestedb == 1",
+        "T | where mv-expand1 == 1",
+        "T | project mv-expand_",
+        "T | where top - nested == 1",
+        "T | where amv-expand == 1",
     ] {
         assert!(errors(source).is_empty(), "{source}: {:?}", errors(source));
         let tree = SyntaxNode::new_root(parse(source).green);
@@ -326,14 +366,6 @@ fn a_hyphen_keyword_that_starts_an_expression_is_a_subtraction() {
             tree.descendants().any(|n| n.kind() == K::ADDITIVE_EXPR),
             "{source}"
         );
-    }
-    // A subtraction of a word Kusto keeps is an error (#1650): `project`
-    // and `where` are no names.
-    for source in [
-        "SecurityEvent | summarize count(project-away ) by Computer",
-        "T | extend a = f(b, parse-where)",
-    ] {
-        assert!(!errors(source).is_empty(), "{source} parses");
     }
     // Where a sub-pipeline starts, it is still an operator.
     for source in [
