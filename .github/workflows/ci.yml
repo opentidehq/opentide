@@ -540,9 +540,20 @@ jobs:
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask check-toml-values
 
+      # A pull request is asked about the functions it adds or edits, a push about all of them
+      # (xtask/verus.toml's [functions]).
       - name: Verus scope
         if: steps.bins.outputs.xtask == 'true'
-        run: target/debug/xtask verify-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -n "${BASE_SHA}" ]]; then
+            git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+            target/debug/xtask verify-scope --base "${BASE_SHA}" --issues
+          else
+            target/debug/xtask verify-scope
+          fi
 
       - name: Language artefacts
         if: steps.bins.outputs.xtask == 'true'

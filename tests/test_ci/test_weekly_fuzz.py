@@ -543,22 +543,18 @@ def report(week: dict[str, Any]) -> FakeGh:
     return week["gh"]
 
 
-def test_the_report_files_one_issue_per_crate_for_new_survivors_only(week: dict[str, Any]) -> None:
+def test_a_week_files_one_issue_with_every_new_survivor(week: dict[str, Any]) -> None:
     gh = report(week)
-    titles = sorted(i["title"] for i in gh.filed)
-    assert titles == [
-        "Fuzz replay mutation testing: 1 survivor in opentide-kql",
-        "Fuzz replay mutation testing: 1 survivor in opentide-lucene",
-    ]
-    for issue in gh.filed:
-        assert issue["labels"] == ["area:fuzzing", "fuzz-mutants"]
-        assert re.search(r"<!-- fuzz-mutants-keys: [0-9a-f ]+ -->\n$", issue["body"])
-        assert (
-            "--test-package opentide-fuzz" in issue["body"] and "-- --test replay" in issue["body"]
-        )
-        assert "run 42" in issue["body"]
-    kql = next(i for i in gh.filed if "opentide-kql" in i["title"])
-    assert "replace a with ()" in kql["body"] and "replace b with ()" not in kql["body"]
+    [issue] = gh.filed
+    assert re.fullmatch(
+        r"Fuzz replay mutation report \d{4}-\d\d-\d\d: 2 survivors in 2 files", issue["title"]
+    )
+    assert issue["labels"] == ["area:fuzzing", "fuzz-mutants"]
+    body = issue["body"]
+    assert re.search(r"<!-- fuzz-mutants-keys: [0-9a-f ]+ -->\n$", body)
+    assert "--test-package opentide-fuzz" in body and "-- --test replay" in body
+    assert "run 42" in body and "`opentide-kql`" in body and "`opentide-lucene`" in body
+    assert "`replace a with ()`" in body and "`replace b with ()`" not in body
     assert gh.labels == ["fuzz-mutants", "area:fuzzing"]
     # Its keys are looked up under its own label, not the nightly's `mutants`.
     assert all("labels=fuzz-mutants" in q for q in gh.queried)
@@ -586,7 +582,7 @@ def test_the_nightlys_label_does_not_hold_the_replays_keys(week: dict[str, Any])
     # An issue of the nightly (its marker) holding a's key is no reason to skip the replay's.
     week["gh"].existing.append(f"y <!-- mutants-keys: {key} -->")
     gh = report(week)
-    assert any("opentide-kql" in i["title"] for i in gh.filed)
+    assert any("`replace a with ()`" in i["body"] for i in gh.filed)
 
 
 def test_off_development_nothing_is_filed_and_the_issues_are_written(
@@ -597,10 +593,7 @@ def test_off_development_nothing_is_filed_and_the_issues_are_written(
     week["args"].dry_run_dir = tmp_path / "dry"
     gh = report(week)
     assert gh.filed == [] and gh.labels == []
-    assert sorted(p.name for p in (tmp_path / "dry").iterdir()) == [
-        "opentide-kql.md",
-        "opentide-lucene.md",
-    ]
+    assert [p.name for p in (tmp_path / "dry").iterdir()] == ["replay.md"]
     assert "not filed" in week["summary"].read_text()
 
 
@@ -688,18 +681,6 @@ def test_a_run_that_tested_no_mutant_is_red(
     )  # fmt: skip
     cargo = json.dumps(listed)
     assert wf.mutants_report(args, run_gh=FakeGh(), cargo=lambda *a, **k: cargo) == code
-
-
-def test_groups_past_the_cap_fold_into_one_issue_that_names_its_crates() -> None:
-    groups = [
-        nm.Group(title="", reference=f"c{i}", mutants=[object()] * (20 - i)) for i in range(12)
-    ]
-    folded = wf.fold_groups(groups, 10)
-    assert len(folded) == 10
-    assert folded[-1].reference == "3 more crates"
-    assert folded[-1].title == "c9, c10, c11"
-    assert len(folded[-1].mutants) == 11 + 10 + 9
-    assert wf.fold_groups(groups[:4], 10) == groups[:4]
 
 
 # --- The week's new corpus entries -------------------------------------------------
@@ -1258,13 +1239,6 @@ def test_a_caught_canary_passes_and_a_surviving_or_untested_one_fails(
     assert wf.canary_check(canary_out(tmp_path / "c", unviable=["m"])) == 1
     assert "no judge" in capsys.readouterr().out
     assert wf.canary_check(argparse.Namespace(out=tmp_path / "none")) == 1
-
-
-def test_a_run_has_at_most_three_new_issues_and_the_rest_fold_into_the_last() -> None:
-    assert wf.MAX_ISSUES == 3
-    groups = [nm.Group(title="", reference=f"c{i}", mutants=[object()] * (9 - i)) for i in range(7)]
-    folded = wf.fold_groups(groups, wf.MAX_ISSUES)
-    assert [g.reference for g in folded] == ["c0", "c1", "5 more crates"]
 
 
 def test_every_query_unreadable_from_one_binary_is_a_failure_not_zero_disagreements(

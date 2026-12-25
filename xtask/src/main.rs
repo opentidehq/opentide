@@ -133,19 +133,24 @@ enum Cmd {
     /// disagrees or a crate is past its budget, 2 usage error or Verus
     /// could not run.
     Verify(xtask_verus::VerifyArgs),
-    /// Check that every workspace crate and every module of a verified crate
-    /// has answered the Verus scope question (#4115)
+    /// Check that every workspace crate, module and function has answered the
+    /// proof question: proved, or why not (#4115, #5275)
     ///
-    /// A crate is in xtask/verus.toml's `[crates] verified`, or in `unverified`
-    /// with the rule it fails (1 to 5) or the issue that plans its proofs. A
+    /// A function of a shipped crate that decides something is proved, or says
+    /// above it `// unproved(<cause>): <reason>` or `// unproved(pending #N)`.
+    /// `--base` asks the functions a branch adds or edits. xtask/verus.toml's
+    /// `[functions]` has each crate's number of "no", and whether an
+    /// unanswered function fails the run or is only printed.
+    ///
+    /// A crate is in `[crates] verified`, or in `unverified` with a reason. A
     /// `.rs` file of a verified crate holds a proof (`verus!`, `#[verus_spec]`,
-    /// `#[verus_verify]`) or says why not in its first doc comment: `//! Verus:
-    /// proved in #N`, `pending #N` or `out of scope (rule K): <reason>`;
-    /// generated files and tests are exempt, and `[modules] baseline` lists the
-    /// files that predate the gate. The baseline only shrinks:
-    /// `--update-baseline` removes what has no use left and refuses to grow it.
+    /// `#[verus_verify]`), or its functions answer, or its first doc comment
+    /// has an older `//! Verus:` line. Generated files and tests are exempt,
+    /// and `[modules] baseline` lists the files that predate the gate. The
+    /// baseline only shrinks: `--update-baseline` removes what has no use left,
+    /// lowers the budgets and refuses to grow either.
     ///
-    /// Exit status: 0 every crate and module is answered, 1 one is not, 2 it
+    /// Exit status: 0 everything asked is answered, 1 something is not, 2 it
     /// could not run.
     VerifyScope(xtask_verus::ScopeArgs),
     /// Format what stays in `verus!` with the pinned verusfmt (#4122)

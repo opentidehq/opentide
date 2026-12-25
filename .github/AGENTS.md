@@ -260,7 +260,7 @@ pull request runs its release check before it is queued.
 | Workflow | When (UTC) | What it does | What it files |
 |---|---|---|---|
 | [`nightly.yml`](workflows/nightly.yml) | 01:11 every night | What is too slow or too wide for a push: [its jobs](#the-nightlys-jobs) | "Nightly CI failure" |
-| [`mutants.yml`](workflows/mutants.yml) | 21:41 every night | Mutates the Rust code that changed since it was last tested | "Mutants CI failure"; survivors, and one issue on the files that wait over a week, label `mutants` |
+| [`mutants.yml`](workflows/mutants.yml) | 21:41 every night | Mutates the Rust code that changed since it was last tested | "Mutants CI failure"; one report a run with every new survivor, label `mutants` |
 | [`engine-fuzz.yml`](workflows/engine-fuzz.yml) | 23:11 every night; Sundays 06:23, `weekly` mode | Fuzzes every target; on Sundays longer, with the bug history | "Fuzzing CI failure", on Sundays "Weekly fuzzing CI failure"; crashes, label `area:fuzzing` |
 | [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) | 04:23 on Sundays | Scores the fuzz replay by mutation; compares the week's corpus with the last release and the vendors' parsers | Labels `fuzz-mutants`, `fuzz-differential` |
 | [`rust-audit.yml`](workflows/rust-audit.yml) | 04:17 every day | `cargo audit` on every Rust lock file | One issue |
@@ -275,10 +275,12 @@ pull request runs its release check before it is queued.
 - **One issue each for a red run**, from the last job, **Report**
   ([`run_report.py`](../scripts/ci/run_report.py)). It is found by its exact title: retitle one to keep
   it for something else. A green run on `development` closes it; the fuzzing's, on its schedule only.
-  engine-fuzz-weekly.yml has no such job. It also books the issues that jobs filed without a milestone
+  engine-fuzz-weekly.yml has no such job. **Whoever handles the failures closes the issue** when their
+  fixes are merged, without waiting for a green night: the next red run opens a new one, for the same
+  reason or another. It never reopens a closed one. The job also books the issues that jobs filed without a milestone
   on the next release's.
-- **A finding is an issue, not a failure.** A surviving mutant, a crash or a disagreement with another
-  parser is filed once, found again by a hidden key. A red run means the machinery broke, a floor
+- **A finding is an issue, not a failure.** A crash or a disagreement with another parser is filed
+  once, and a run's surviving mutants as one report; hidden keys keep any from being filed twice. A red run means the machinery broke, a floor
   fell, or a check compared too little.
 - **A check says how much it compared** (#4762). [`compared.py`](../scripts/ci/compared.py) fails it below
   its minimum in [`minimums.toml`](../scripts/ci/minimums.toml); a new oracle needs an entry. A fuzz
