@@ -2,7 +2,7 @@
 //! "Aggregates"), in every world and scope that these are.
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_aggregate};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::aggregate_own;
 use vstd::prelude::*;
@@ -50,7 +50,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{aggregate_of, ordering_of, term_of};
+use crate::view::{aggregate_of, module_of, ordering_of, term_of};
 
 /// A value an aggregate reads.
 #[verus_verify]
@@ -193,6 +193,7 @@ fn place_here(
     v: &Value,
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
+    proof! { lemma_aggregate(module_of(*w.module), *a); }
     let Some(order) = &a.order else {
         let none: Vec<Value> = Vec::new();
         proof! { assert(as_keys(values_of(none)) =~= Seq::empty()); }
@@ -331,6 +332,7 @@ fn row_items(
     let Some(of) = &a.of else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_aggregate(module_of(*w.module), *a); }
     let found = term(w, of, at);
     proof_decl! { let ghost given = to_value(found); }
     proof! {

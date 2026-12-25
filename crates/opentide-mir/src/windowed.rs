@@ -3,7 +3,9 @@
 use std::cmp::Ordering;
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{
+    all_held, lemma_aggregate, lemma_aggregate_well, lemma_each_aggregate, lemma_plan,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{aggregate_own, plan};
 use vstd::prelude::*;
@@ -57,7 +59,9 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{agg_of, aggregate_of, aggregates_of, frame_of, ordering_of, plan_of, term_of};
+use crate::view::{
+    agg_of, aggregate_of, aggregates_of, frame_of, module_of, ordering_of, plan_of, term_of,
+};
 use crate::work::compare_key;
 
 verus! {
@@ -219,6 +223,7 @@ fn read_there(
     if j < 0 || j >= part.len() as i128 {
         return Ok(Value::Missing);
     }
+    proof! { lemma_aggregate(module_of(*w.module), *a); }
     let row = part[j as usize].row;
     let on = Scope {
         row: &table[row].row,
@@ -349,6 +354,12 @@ fn over_frame(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        let m = module_of(*w.module);
+        lemma_plan(m, *p);
+        lemma_each_aggregate(m, *aggs, nth as int);
+        lemma_aggregate_well(*aggs, true, nth as int);
+    }
     let one = &aggs[nth];
     proof_decl! {
         let ghost lines = lines_of(table@);
@@ -433,6 +444,11 @@ pub(crate) fn nth_value(
     let Plan::Window { aggs, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        let m = module_of(*w.module);
+        lemma_plan(m, *p);
+        lemma_each_aggregate(m, *aggs, nth as int);
+    }
     let one = &aggs[nth];
     proof_decl! {
         let ghost (of, order) = read_by(*p);

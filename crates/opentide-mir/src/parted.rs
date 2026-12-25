@@ -3,7 +3,7 @@
 //! (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_both, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{maybe_predicate, plan};
 use vstd::prelude::*;
@@ -35,7 +35,7 @@ use crate::terms::pred;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{plan_of, predicate_of};
+use crate::view::{module_of, plan_of, predicate_of};
 
 verus! {
 
@@ -204,6 +204,13 @@ fn borders(
     let Plan::Window { before, after, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        // A test that is left out has no parts, which are held as any.
+        let m = module_of(*w.module);
+        lemma_plan(m, *p);
+        assert(plan(plan_of(*p)) + Seq::empty() =~= plan(plan_of(*p)));
+        lemma_both(m, plan(plan_of(*p)), Seq::empty());
+    }
     let starts = holds(w, before, table, row, at);
     let ends = holds(w, after, table, row, at);
     let r = match (starts, ends) {

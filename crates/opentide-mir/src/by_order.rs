@@ -2,7 +2,7 @@
 //! that these are (specs/mir.md, "Keys, order and frames").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_each_key, lemma_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{key_terms, order_terms as ordering_parts};
 use vstd::prelude::*;
@@ -43,7 +43,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{open_ordering_of, order_of, ordering_of, term_of};
+use crate::view::{module_of, open_ordering_of, order_of, ordering_of, term_of};
 
 verus! {
 
@@ -144,6 +144,7 @@ fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Ve
         decreases order@.len() - i,
     ))]
     while i < order.len() {
+        proof! { broadcast use lemma_each_key; }
         let made = term(w, &order[i].by, at);
         proof! {
             assert(order_terms(order_of(*order))[i as int] == term_of(order@[i as int].by));
@@ -235,10 +236,8 @@ verus! {
 proof fn lemma_as_many(w: Here, order: Choice<Vec<OrderKey>>, keys: Vec<OrderKey>, ways: Seq<Way>)
     requires
         all_run(w, ordering_of(order), ways),
-        forall|f: World| #[trigger] suits(w, f) ==> ordering(f, ordering_of(order)) == by(
-            f,
-            order_of(keys),
-        ),
+        forall|f: World| #[trigger]
+            suits(w, f) ==> ordering(f, ordering_of(order)) == by(f, order_of(keys)),
     ensures
         ways.len() == keys@.len(),
 {
@@ -265,13 +264,20 @@ proof fn lemma_as_many(w: Here, order: Choice<Vec<OrderKey>>, keys: Vec<OrderKey
         r matches Ok(r) ==> r@.len() == ways@.len(),
     decreases w.left, *order, 0nat,
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "only the proof reads the ways")
+)]
 pub(crate) fn place(
     w: &Here<'_>,
     order: &Choice<Vec<OrderKey>>,
     ways: &Vec<Way>,
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
-    proof! { reveal(ordering); }
+    proof! {
+        lemma_order(module_of(*w.module), *order);
+        reveal(ordering);
+    }
     match order {
         Choice::Set(keys) => {
             proof! { lemma_as_many(*w, *order, *keys, ways@); }
@@ -308,6 +314,7 @@ fn first_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Value,
     if order.is_empty() {
         return Ok(Value::Missing);
     }
+    proof! { lemma_each_key(module_of(*w.module), *order, 0); }
     let r = term(w, &order[0].by, at);
     proof! { assert(order_of(*order)[0].by == term_of(order@[0].by)); }
     r
@@ -331,7 +338,10 @@ pub(crate) fn first_value(
     order: &Choice<Vec<OrderKey>>,
     at: Scope<'_>,
 ) -> Result<Value, Ended> {
-    proof! { reveal(ordering); }
+    proof! {
+        lemma_order(module_of(*w.module), *order);
+        reveal(ordering);
+    }
     match order {
         Choice::Set(order) => first_by(w, order, at),
         Choice::Open(open) => match &open.candidates {

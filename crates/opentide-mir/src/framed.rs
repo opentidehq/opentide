@@ -2,7 +2,7 @@
 //! "Keys, order and frames"), in every world and scope that these are.
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::all_held;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{frame_terms, one_term};
 use vstd::prelude::*;

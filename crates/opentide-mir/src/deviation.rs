@@ -1,12 +1,16 @@
 //! How far values lie apart, and the value below which some of them lie
 //! (specs/mir.md, "Aggregates"): exact, and rounded once.
 
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::lemma_fundamental_div_mod;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{
     percentile as formal_percentile, sort_of, squares, sum, variance as formal_variance,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::is_percent;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number as numbers;
 #[cfg(verus_keep_ghost)]
@@ -256,6 +260,48 @@ pub(crate) fn variance(of: &Vec<Value>, over: Over, of_one: OfOne) -> Value {
     real_value(&top, &under)
 }
 
+verus! {
+
+/// A part of a whole, rounded down, is no more than the whole: of `k`, `n` in
+/// `under` hundredths.
+proof fn lemma_part_down(n: int, under: int, k: int)
+    requires
+        0 <= n <= 100 * under,
+        under > 0,
+        k >= 0,
+    ensures
+        0 <= numbers::down(n * k, 100 * under) <= k,
+        -k <= numbers::down(-(n * k), 100 * under) <= 0,
+{
+    let (x, m) = (n * k, 100 * under);
+    assert(0 <= x <= m * k) by (nonlinear_arith)
+        requires
+            x == n * k,
+            0 <= n <= m,
+            k >= 0,
+    ;
+    lemma_fundamental_div_mod(x, m);
+    lemma_fundamental_div_mod(-x, m);
+    let (q, r) = (x / m, x % m);
+    assert(0 <= q <= k) by (nonlinear_arith)
+        requires
+            x == m * q + r,
+            0 <= r < m,
+            0 <= x <= m * k,
+            m > 0,
+    ;
+    let (q, r) = ((-x) / m, (-x) % m);
+    assert(-k <= q <= 0) by (nonlinear_arith)
+        requires
+            -x == m * q + r,
+            0 <= r < m,
+            0 <= x <= m * k,
+            m > 0,
+    ;
+}
+
+} // verus!
+
 /// The value below which p in a hundred of some lie, these being in order;
 /// nothing when p is not from 0 to 100.
 #[verus_verify(spinoff_prover)]
@@ -265,15 +311,22 @@ pub(crate) fn variance(of: &Vec<Value>, over: Over, of_one: OfOne) -> Value {
         forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]),
     ensures
         r matches Some(r) ==> value_of(r) == formal_percentile(values_of(*of), value_of(*p), method),
+        is_percent(value_of(*p)) ==> r is Some,
 )]
 pub(crate) fn percentile(of: &Vec<Value>, p: &Value, method: Method) -> Option<Value> {
     let many = of.len();
+    proof_decl! { let ghost given = p; }
     let p = fraction(p);
     let hundred = Big::of(100).times(&p.under);
     proof! {
         assert(values_of(*of).len() == many);
         assert(hundred.is() > 0) by (nonlinear_arith)
             requires hundred.is() == 100 * p.under.is(), p.under.is() > 0;
+        if is_percent(value_of(*given)) {
+            reveal(is_percent);
+            lemma_part_down(signed_of(p.top), p.under.is() as int, many as int);
+            lemma_part_down(signed_of(p.top), p.under.is() as int, many - 1);
+        }
     }
     if matches!(method, Method::Nearest) {
         let (low, _) = lowered(&p.top.by(&Big::of(many as u128)).turned(), &hundred)?;

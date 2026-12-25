@@ -2,7 +2,7 @@
 //! "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -73,7 +73,7 @@ use crate::value::Value;
 use crate::value::{value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{
-    aggregate_of, aggregates_of, frame_of, keyed_of, names_of, ordering_of, plan_of,
+    aggregate_of, aggregates_of, frame_of, keyed_of, module_of, names_of, ordering_of, plan_of,
 };
 use crate::windowed::nth_value;
 #[cfg(verus_keep_ghost)]
@@ -986,6 +986,7 @@ fn partition_rows(
     let Plan::Window { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = rows_ordered(w, order, how.0, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -1215,6 +1216,7 @@ fn window_made(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let names = columns_of_aggs(aggs);
@@ -1298,7 +1300,10 @@ pub(crate) fn window(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>,
     let Plan::Window { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_window_node(*w, at, *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_window_node(*w, at, *p);
+    }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,
         Err(why) => {

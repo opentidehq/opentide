@@ -2,7 +2,7 @@
 //! that these are (specs/mir.md, "Keys, order and frames").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::all_held;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::some_terms;
 use vstd::prelude::*;
