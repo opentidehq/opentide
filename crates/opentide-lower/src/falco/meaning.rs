@@ -1702,6 +1702,8 @@ pub ghost enum Wrote {
 // `rule_loader_collector.cpp`, and `build_rule_exception_infos` in
 // `rule_loader_compiler.cpp`.
 /// "Value must be non-empty": whether a value is an empty text, or holds one.
+/// Falco lets a YAML `null` be, which an [`Item`] does not tell from an empty
+/// text.
 pub open spec fn holds_empty(of: Item) -> bool
     decreases of,
 {
@@ -1715,7 +1717,8 @@ pub open spec fn holds_empty(of: Item) -> bool
 pub open spec fn has_empty_text(of: Option<Strs>) -> bool {
     match of {
         Some(Strs::One(of)) => of@.len() == 0,
-        Some(Strs::Many(all)) => exists|i: int| 0 <= i < all@.len() && (#[trigger] all@[i])@.len() == 0,
+        Some(Strs::Many(all)) => exists|i: int|
+            0 <= i < all@.len() && (#[trigger] all@[i])@.len() == 0,
         None => false,
     }
 }
@@ -2019,11 +2022,9 @@ pub open spec fn may_meet(q: Asked, text: Text, b: bool, room: Room) -> bool {
 /// holds of it.
 pub open spec fn may_pass(q: Asked, n: nat, b: bool, room: Room) -> bool {
     if b {
-        forall|i: int|
-            0 <= i < n ==> may_except(q, #[trigger] q.rule.exceptions@[i], false, room)
+        forall|i: int| 0 <= i < n ==> may_except(q, #[trigger] q.rule.exceptions@[i], false, room)
     } else {
-        exists|i: int|
-            0 <= i < n && may_except(q, #[trigger] q.rule.exceptions@[i], true, room)
+        exists|i: int| 0 <= i < n && may_except(q, #[trigger] q.rule.exceptions@[i], true, room)
     }
 }
 

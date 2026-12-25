@@ -171,6 +171,7 @@ fn holds_empty(item: &Item) -> bool {
 }
 
 /// Whether a `fields` or a `comps` has an empty text.
+#[expect(clippy::ref_option, reason = "the contract names the field as it is")]
 #[verus_spec(r =>
     ensures
         r == meaning::has_empty_text(*of),
@@ -450,14 +451,16 @@ fn row_checks(fields: &[String], comps: &[String], row: &[Item]) -> String {
         if i > 0 {
             out.push_str(" and ");
         }
-        out.push_str(" ");
+        out.push(' ');
         out.push_str(fields[i].as_str());
-        out.push_str(" ");
+        out.push(' ');
         out.push_str(comps[i].as_str());
-        out.push_str(" ");
+        out.push(' ');
         let value = value_in_row(comps[i].as_str(), &row[i]);
         out.push_str(value.as_str());
         proof! {
+            reveal_strlit(" ");
+            assert(" "@ =~= seq![' ']);
             let check = " "@ + views(fields@)[i as int] + " "@ + views(comps@)[i as int] + " "@
                 + meaning::value_in_row(views(comps@)[i as int], row@[i as int]);
             if i == 0 {
@@ -472,6 +475,7 @@ fn row_checks(fields: &[String], comps: &[String], row: &[Item]) -> String {
 }
 
 /// The text for one field.
+#[expect(clippy::ref_option, reason = "the contract names the field as it is")]
 #[verus_spec(r =>
     ensures
         is_wrote(r, meaning::one_field_text(field@, *comps, values@)),
@@ -503,21 +507,26 @@ fn one_field(field: &str, comps: &Option<Strs>, values: &[Item]) -> Result<Optio
         return Ok(None);
     }
     let mut out = String::new();
-    out.push_str("(");
+    out.push('(');
     out.push_str(field);
-    out.push_str(" ");
+    out.push(' ');
     out.push_str(comp.as_str());
     out.push_str(" (");
     let inside = listing(values);
     out.push_str(inside.as_str());
     out.push_str("))");
     proof! {
+        reveal_strlit("(");
+        reveal_strlit(" ");
+        assert("("@ =~= seq!['(']);
+        assert(" "@ =~= seq![' ']);
         assert(out@ =~= "("@ + field@ + " "@ + comp@ + " ("@ + meaning::listing(values@) + "))"@);
     }
     Ok(Some(out))
 }
 
 /// The comps of some fields.
+#[expect(clippy::ref_option, reason = "the contract names the field as it is")]
 #[verus_spec(r =>
     ensures
         views(r@) == meaning::comps_of(*comps, fields as nat),
@@ -563,18 +572,21 @@ fn comps_of(comps: &Option<Strs>, fields: usize) -> Vec<String> {
 }
 
 /// The text for a list of fields.
+#[expect(clippy::ref_option, reason = "the contract names the field as it is")]
 #[verus_spec(r =>
     ensures
         is_wrote(r, meaning::tuples_text(views(fields@), *comps, rows@)),
 )]
-fn tuples(
-    fields: &[String],
-    comps: &Option<Strs>,
-    rows: &[Item],
-) -> Result<Option<String>, Why> {
+fn tuples(fields: &[String], comps: &Option<Strs>, rows: &[Item]) -> Result<Option<String>, Why> {
     let each = comps_of(comps, fields.len());
+    proof! {
+        reveal_strlit("(");
+        reveal_strlit(")");
+        assert("("@ =~= seq!['(']);
+        assert(")"@ =~= seq![')']);
+    }
     proof_decl! { let ghost (names, ops) = (views(fields@), views(each@)); }
-    if fields.len() == 0 || each.len() != fields.len() {
+    if fields.is_empty() || each.len() != fields.len() {
         return Err(Why::Closed);
     }
     let mut i = 0;
@@ -601,7 +613,7 @@ fn tuples(
         i += 1;
     }
     let mut out = String::new();
-    out.push_str("(");
+    out.push('(');
     let mut i = 0;
     proof! {
         assert(rows@.take(0) =~= Seq::<Item>::empty());
@@ -632,11 +644,15 @@ fn tuples(
         if i > 0 {
             out.push_str(" or ");
         }
-        out.push_str("(");
+        out.push('(');
         let checks = row_checks(fields, &each, items);
         out.push_str(checks.as_str());
-        out.push_str(")");
+        out.push(')');
         proof! {
+            reveal_strlit("(");
+            reveal_strlit(")");
+            assert("("@ =~= seq!['(']);
+            assert(")"@ =~= seq![')']);
             let next = rows@.take(i + 1);
             assert(next.drop_last() =~= rows@.take(i as int));
             assert(next.last() == rows@[i as int]);
@@ -655,7 +671,8 @@ fn tuples(
     if rows.is_empty() {
         return Ok(None);
     }
-    out.push_str(")");
+    out.push(')');
+    proof! { assert(out@ =~= "("@ + meaning::rows_text(names, ops, rows@) + ")"@); }
     Ok(Some(out))
 }
 

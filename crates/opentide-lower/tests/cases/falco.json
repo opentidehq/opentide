@@ -5584,5 +5584,126 @@
    "a",
    "b"
   ]
+ },
+ {
+  "name": "an exception with an empty list of comps",
+  "query": "evt.type = open",
+  "with": {
+   "exceptions": [
+    {
+     "name": "tuple",
+     "fields": [
+      "proc.name"
+     ],
+     "comps": [],
+     "values": [
+      [
+       "apt"
+      ]
+     ]
+    },
+    {
+     "name": "one",
+     "fields": "proc.pname",
+     "comps": [],
+     "values": [
+      "sshd"
+     ]
+    }
+   ]
+  },
+  "covers": [
+   "name::exception"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/falco/blob/b3c37fe82155ce58b6c4fb440b2a72559bb7453f/userspace/engine/rule_loader_collector.cpp: an empty list of comps is no comps, so they are `=` for each field, or `in`",
+  "quiet": true,
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.name": "apt"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.pname": "sshd"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.name": "sh",
+     "proc.pname": "init"
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "a list inside a list in a row of an exception",
+  "query": "evt.type = open",
+  "with": {
+   "exceptions": [
+    {
+     "name": "nested",
+     "fields": [
+      "proc.name"
+     ],
+     "comps": [
+      "in"
+     ],
+     "values": [
+      [
+       [
+        [
+         "x"
+        ],
+        "apt"
+       ]
+      ]
+     ]
+    }
+   ]
+  },
+  "covers": [
+   "name::exception"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/falco/blob/b3c37fe82155ce58b6c4fb440b2a72559bb7453f/userspace/engine/rule_loader_compiler.cpp: the inner list has no text of its own and no `, ` follows nothing, so Falco writes `in (apt)`",
+  "quiet": true,
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.name": "apt"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.name": "x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.name": "sh"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
  }
 ]

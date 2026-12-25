@@ -384,6 +384,40 @@ fn what_falco_refuses_is_a_box() {
             &exception(json!({"name": "e", "values": ["a"]})),
             "unresolved",
         ),
+        (
+            "evt.type = open",
+            &exception(json!({"name": "e", "fields": "proc.name", "values": [""]})),
+            "closed",
+        ),
+        (
+            "evt.type = open",
+            &exception(json!({"name": "e", "fields": [], "values": []})),
+            "closed",
+        ),
+        (
+            "evt.type = open",
+            &exception(
+                json!({"name": "e", "fields": ["proc.name"], "comps": "=", "values": [["a"]]}),
+            ),
+            "closed",
+        ),
+        (
+            "evt.type = open",
+            &exception(json!({"name": "e", "fields": ["proc.name"], "comps": ["~"], "values": []})),
+            "closed",
+        ),
+        (
+            "evt.type = open",
+            &exception(
+                json!({"name": "e", "fields": "proc.name", "comps": "= a or proc.name in", "values": ["b"]}),
+            ),
+            "closed",
+        ),
+        (
+            "evt.type = open",
+            &exception(json!({"name": "e", "comps": "in", "values": ["a"]})),
+            "closed",
+        ),
     ] {
         let lowered = lower(query, &definitions(with)).expect("a module");
         assert_eq!(lowered.gave_up, None, "{query}");
