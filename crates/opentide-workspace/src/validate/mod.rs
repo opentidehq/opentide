@@ -1917,7 +1917,7 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     graph.exclusions.base = std::sync::Arc::new(
         ws.lifetime_base(options.compile_check.and_then(CompileCheck::read_base)),
     );
-    graph.exclusions.declared = exclusions::declared_datasets(fs, root);
+    graph.exclusions.declared = exclusions::declared_datasets(resolved.get("visibility"));
     let work = run.work();
     let object_workers = workers(work.len());
     let id_workers = if run.has(Check::IdUniqueness) {
@@ -2830,7 +2830,7 @@ impl<'a> Run<'a> {
             self.displaced_uuid_issues(graph, issues);
         }
         if checks.schema {
-            self.exclusion_file_findings(graph, issues, warnings);
+            self.exclusion_file_findings(work, graph, issues, warnings);
         }
         // What only the compiled query shows of an exclusion, whatever else
         // failed: deploy would refuse the rule's tenants for it.
@@ -2852,6 +2852,7 @@ impl<'a> Run<'a> {
     /// The findings of `exclusions.toml` against the workspace's rules.
     fn exclusion_file_findings(
         &self,
+        work: &[Subject<'_>],
         graph: &Graph<'_>,
         issues: &mut Vec<Diagnostic>,
         warnings: &mut Vec<Diagnostic>,
@@ -2867,11 +2868,18 @@ impl<'a> Run<'a> {
         let rules: Vec<(&str, Node<'_>)> = rules.collect();
         let (fs, root) = (self.fs, self.root);
         let shown = |path: &str| exclusions::shown_file(path);
+        let selected: Option<HashSet<&str>> =
+            (!self.scope.is_full()).then(|| work.iter().map(|subject| subject.uuid).collect());
         let (errors, found) = exclusions::file_issues(
             &graph.exclusions,
             rules.iter().copied(),
             self.ws.configuration().resolved.get("platforms"),
             &shown,
+            &|uuid| {
+                selected
+                    .as_ref()
+                    .is_none_or(|selected| selected.contains(uuid))
+            },
         );
         let relative = |mut diagnostic: Diagnostic| {
             if let Some(path) = diagnostic.file_path.clone() {
@@ -3457,7 +3465,8 @@ impl Workspace {
             tenants: exclusions::configured_tenants(resolved.get("platforms"), &enabled),
             file: std::sync::Arc::clone(&resolved.exclusions),
             sysdig_rule_sources: std::sync::Arc::clone(&resolved.sysdig_rule_sources),
-            declared: exclusions::declared_datasets(&**self.fs(), self.root()),
+            declared: exclusions::declared_datasets(resolved.get("visibility")),
+            fields: std::sync::Arc::default(),
         }
     }
 
@@ -3538,6 +3547,7 @@ impl Workspace {
             pairs(),
             self.configuration().resolved.get("platforms"),
             &|path| exclusions::shown_file(path),
+            &|_| true,
         );
         findings.extend(warnings);
         findings.extend(exclusions::entry_query_issues(

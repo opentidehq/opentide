@@ -37,7 +37,6 @@ use super::lifetime::{Base, Written};
 use super::objects::Subject;
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::exclusions::{self as compiler, Culprit, Unsafe, Variant};
-use crate::fs::FileSystem;
 
 /// What the checks read besides the rule.
 #[derive(Debug, Clone)]
@@ -53,8 +52,11 @@ pub struct Context {
     pub file: Arc<WorkspaceExclusions>,
     /// The event source of each rule in the Sysdig tenants' snapshots.
     pub sysdig_rule_sources: Arc<opentide_core::sysdig::RuleSources>,
-    /// The datasets `visibility.toml` declares, whose columns are not unknown.
-    pub declared: Arc<DeclaredDatasets>,
+    /// The datasets the merged `visibility.toml` declares, whose columns are
+    /// not unknown; `None` for none, where the datasets in use stay.
+    pub declared: Option<Arc<DeclaredDatasets>>,
+    /// What `exclusion_field_unknown` has worked out under this context.
+    pub fields: Arc<compiler::FieldMemo>,
 }
 
 impl Default for Context {
@@ -66,21 +68,19 @@ impl Default for Context {
             tenants: BTreeMap::new(),
             file: Arc::default(),
             sysdig_rule_sources: Arc::default(),
-            declared: Arc::default(),
+            declared: None,
+            fields: Arc::default(),
         }
     }
 }
 
-/// The datasets the workspace's `visibility.toml` declares. A file that does
-/// not read is the `configuration` check's finding, and declares nothing.
-pub fn declared_datasets(fs: &dyn FileSystem, root: &Path) -> Arc<DeclaredDatasets> {
-    let file = root.join(".opentide/configurations/visibility.toml");
-    let declared = fs
-        .read(&file)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .and_then(|text| DeclaredDatasets::from_visibility(&text).ok());
-    Arc::new(declared.unwrap_or_default())
+/// The datasets `visibility`, the merged `visibility.toml`, declares. `None`
+/// where it declares none or does not read, which is the `configuration`
+/// check's finding.
+pub fn declared_datasets(visibility: Option<Node<'_>>) -> Option<Arc<DeclaredDatasets>> {
+    let text = toml::to_string(&Json::from_node(visibility?)).ok()?;
+    let declared = DeclaredDatasets::from_visibility(&text).ok()?;
+    (!declared.is_empty()).then(|| Arc::new(declared))
 }
 
 /// The `[[tenants]]` names of each of `enabled` in the merged `platforms`
@@ -580,7 +580,7 @@ fn file_unknown_fields<'a, 'r: 'a>(
     platform: &str,
     reached: impl Iterator<Item = &'a (&'r str, Node<'r>)>,
     rules: impl Iterator<Item = (&'r str, Node<'r>)> + Clone,
-) -> Vec<(usize, String)> {
+) -> Vec<(String, Diagnostic)> {
     let (Some(id), Some(exclusion)) = (PlatformId::parse(platform), entry.on(platform)) else {
         return Vec::new();
     };
@@ -605,7 +605,8 @@ fn file_unknown_fields<'a, 'r: 'a>(
         .map(|((condition, why), uuids)| {
             let (name, uuids) = (&entry.name, uuids.join(", "));
             let message = format!("exclusion `{name}`: {why}, in rule {uuids}");
-            (condition, message)
+            let found = Diagnostic::warning(codes::EXCLUSION_FIELD_UNKNOWN, message);
+            (condition.to_string(), found)
         })
         .collect()
 }
@@ -613,12 +614,14 @@ fn file_unknown_fields<'a, 'r: 'a>(
 /// The findings of the entries of `exclusions.toml` against `rules`, each a
 /// rule's uuid and document root: errors, then warnings. `platforms` is the
 /// merged platform configuration, `shown` gives a layer's file as findings
-/// name it.
+/// name it. `exclusion_field_unknown`, which reads each query, is found in the
+/// rules `fields_of` holds: a narrowed run's are the ones it selects.
 pub(super) fn file_issues<'r>(
     context: &Context,
     rules: impl Iterator<Item = (&'r str, Node<'r>)> + Clone,
     platforms: Option<Node<'_>>,
     shown: &dyn Fn(&str) -> std::path::PathBuf,
+    fields_of: &dyn Fn(&str) -> bool,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -692,13 +695,12 @@ pub(super) fn file_issues<'r>(
                     }),
                 );
             }
-            let blocks = reached_blocks.iter().filter(|_| live);
+            let blocks = reached_blocks
+                .iter()
+                .filter(|(uuid, _)| live && fields_of(uuid));
             let unknown = file_unknown_fields(context, entry, platform, blocks, rules.clone());
-            for (condition, message) in unknown {
-                warnings.push(placed(
-                    Diagnostic::warning(codes::EXCLUSION_FIELD_UNKNOWN, message),
-                    &["match", platform, &condition.to_string()],
-                ));
+            for (condition, found) in unknown {
+                warnings.push(placed(found, &["match", platform, &condition]));
             }
             // One finding per reason: the platform's, or a kind of rule's.
             let mut refused: IndexMap<String, Vec<&str>> = IndexMap::new();
@@ -963,10 +965,13 @@ fn unknown_of(
     block: &Json,
     entry: &Exclusion,
 ) -> BTreeMap<usize, String> {
-    let _declared = datasets::scope_shared(Arc::clone(&context.declared));
+    let declared = context.declared.as_ref().map(Arc::clone);
+    let _declared = declared.map(datasets::scope_shared);
     let mut found = BTreeMap::new();
     for base in bases(root, block, target.platform()) {
-        for (condition, why) in compiler::unknown_fields(target, block, &base, entry) {
+        for (condition, why) in
+            compiler::unknown_fields(target, block, &base, entry, &context.fields)
+        {
             found.entry(condition).or_insert(why);
         }
     }

@@ -24,6 +24,7 @@ use opentide_schema::platforms::{self, ExclusionSupport, PlatformId};
 
 use crate::validate::exclusions::{let_faults, let_literal};
 pub use reach::{Reach, Row, Unsafe, rule_label};
+pub use unknown::Memo as FieldMemo;
 pub(crate) use unknown::unknown_fields;
 
 pub mod reach;

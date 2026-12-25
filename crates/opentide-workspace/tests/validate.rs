@@ -5561,6 +5561,98 @@ configurations:
         }
     }
 
+    /// The declared columns are those of the merged configuration, so the
+    /// parent instance's `visibility.toml` declares them too.
+    #[test]
+    fn a_column_the_parent_s_visibility_declares_does_not_warn() {
+        let fs = excluding("sentinel", "      []\n");
+        fs.create_dir("/.opentide/configurations");
+        fs.write(
+            "/.opentide/configurations/visibility.toml",
+            "[[logsources]]\nname = \"SigninLogs\"\ndescription = \"d\"\nsystem = \"sentinel\"\n\
+             [logsources.columns]\nA = { type = \"string\" }\n",
+        );
+        let exclusions = |field: &str| {
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  sentinel:\n    status: X\n    query: SigninLogs\n    \
+                     exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+                     match: [{{field: {field}, is: b}}]\n",
+                    rule(U1, "A")
+                ),
+            );
+            exclusion_codes(&on_pinned_day(&fs))
+                .into_iter()
+                .map(|(code, _, path)| (code.to_owned(), path))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(exclusions("A"), []);
+        // The declaration is what silences it.
+        assert_eq!(exclusions("Zzz_no_column").len(), 1);
+        fs.write(
+            "/.opentide/configurations/visibility.toml",
+            "logsources = []\n",
+        );
+        assert_eq!(exclusions("A").len(), 1);
+    }
+
+    /// A custom detection takes `TimeGenerated` on a Defender table, whose
+    /// schema calls the column `Timestamp`.
+    #[test]
+    fn time_generated_on_a_defender_table_does_not_warn() {
+        let block = "    query: DeviceProcessEvents\n";
+        assert_eq!(on_field("microsoft_defender", block, "TimeGenerated"), []);
+    }
+
+    /// A run narrowed to some rules looks for unknown fields of
+    /// `exclusions.toml` in those alone: reading every rule's query on each
+    /// edit would be too slow.
+    #[test]
+    fn a_narrowed_run_reads_the_fields_of_the_selected_rules_only() {
+        let fs = excluding("sentinel", "      []\n");
+        for (file, uuid) in [("a", U1), ("b", U2)] {
+            fs.write(
+                format!("/ws/objects/rules/{file}.yaml"),
+                format!(
+                    "{}configurations:\n  sentinel:\n    status: X\n    query: SigninLogs\n",
+                    rule(uuid, file)
+                ),
+            );
+        }
+        fs.write(
+            "/ws/.opentide/configurations/exclusions.toml",
+            format!(
+                "[[exclusions]]\nname = \"a\"\nreason = \"r\"\nowner = \"o\"\n\
+                 expires = 2026-12-01\n[exclusions.conditions]\nrules = [\"{U1}\", \"{U2}\"]\n\
+                 [[exclusions.match.sentinel]]\nfield = \"NoSuchColumn\"\nis = \"b\"\n"
+            ),
+        );
+        let named = |files: &[&str]| -> Vec<bool> {
+            let selection = Selection {
+                files: files.iter().map(|file| (*file).to_owned()).collect(),
+                ..Selection::default()
+            };
+            let validation = run(
+                &fs,
+                &Options {
+                    selection: Some(&selection),
+                    today: Some(jiff::civil::date(2026, 6, 1)),
+                    ..Options::default()
+                },
+            );
+            let messages: Vec<&str> = all(&validation)
+                .into_iter()
+                .filter(|d| d.code == "exclusion_field_unknown")
+                .map(|d| d.message.as_str())
+                .collect();
+            assert_eq!(messages.len(), 1, "{messages:?}");
+            [U1, U2].map(|uuid| messages[0].contains(uuid)).to_vec()
+        };
+        assert_eq!(named(&[]), [true, true]);
+        assert_eq!(named(&["objects/rules/b.yaml"]), [false, true]);
+    }
+
     /// The other catalogues say what their language's own check says: ECS a
     /// near miss on ECS indices, Graylog, Exabeam and SentinelOne theirs.
     /// YARA-L refuses an unknown UDM field already.
