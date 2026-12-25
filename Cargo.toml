@@ -392,13 +392,20 @@ strip = "symbols"
 inherits = "release"
 opt-level = "s"
 
-# The browser module (`scripts/engine/build-wasm.sh browser`, the release's `opentide-wasm-web`): a page
-# downloads it and the `.vsix` carries it, so it is optimised for size too. Against opt-level 3 it is
-# 16% smaller (16.8 to 14.2 MB, 7.35 to 6.20 MB deflated). On a 265-object workspace under Node, reading
-# the workspace and checking it takes the same time within noise and an edit 4 ms longer (42 to 46 ms).
+# The browser module (`scripts/engine/build-wasm.sh browser`, the release's `opentide-wasm-web`): built for
+# speed, except the crates named here, which hold much code and little of what a check of a query runs. A
+# crate added to the workspace is built for speed until it is named. Under Node 22, per keystroke in a query,
+# against opt-level 3: these four at `s` cost nothing in any of the 14 query languages, and `s` for the whole
+# module cost 44%. The module is 7.1 MB deflated so, 7.4 MB at 3 and 6.3 MB at `s`; an edit of a rule file
+# takes 8% longer than at 3 (#5328). The size budget is in tests/bench/sizes.toml. No job measures the speed.
 [profile.wasm-web]
 inherits = "release"
-opt-level = "s"
+
+[profile.wasm-web.package]
+opentide = { opt-level = "s" }
+opentide-schema = { opt-level = "s" }
+opentide-spec = { opt-level = "s" }
+opentide-workspace = { opt-level = "s" }
 
 # The WASI build of the command line (`scripts/engine/build-wasm.sh cli`), the
 # one module the VS Code extension runs (ADR 0007's amendment): optimised for
