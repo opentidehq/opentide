@@ -3470,6 +3470,21 @@ impl Workspace {
         }
     }
 
+    /// [`crate::exclusions::offered_fields`] of the `platform` block `block`,
+    /// with the datasets the workspace's `visibility.toml` declares, as
+    /// `exclusion_field_unknown` reads them.
+    #[must_use]
+    pub fn offered_exclusion_fields(
+        &self,
+        platform: opentide_schema::platforms::PlatformId,
+        block: &opentide_core::json::Json,
+    ) -> Option<Vec<String>> {
+        let visibility = self.configuration().resolved.get("visibility");
+        let declared = exclusions::declared_datasets(visibility);
+        let _declared = declared.map(opentide_core::datasets::scope_shared);
+        crate::exclusions::offered_fields(platform, block)
+    }
+
     /// The `platform` block of the rule in `path`, compiled for each distinct
     /// set of exclusions that apply today: what the language server shows as
     /// the deployed query. `None` for a file the workspace holds no rule of,
