@@ -123,8 +123,8 @@ pub enum Lacks {
     /// A function.
     Function(Kernel),
     /// Room for something that nests this deep: a text read as JSON, or a
-    /// module's plans, terms and tests, each inside the next
-    /// ([`MOST_NESTED`](crate::MOST_NESTED)).
+    /// module's plans, terms and tests, each inside the next,
+    /// or lists and maps ([`MOST_NESTED`](crate::MOST_NESTED)).
     Depth,
     /// Steps: it takes more than the budget allows.
     Budget,

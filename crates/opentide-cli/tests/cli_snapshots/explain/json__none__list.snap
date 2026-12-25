@@ -2497,6 +2497,10 @@ exit: 0
       "meaning": "A trailing | with no command; Splunk ignores it."
     },
     {
+      "code": "spl_function_arguments",
+      "meaning": "An eval function with too few or too many arguments, which Splunk refuses."
+    },
+    {
       "code": "spl_leading_not",
       "meaning": "A base search that starts with NOT scans every event before excluding any."
     },
@@ -2513,6 +2517,10 @@ exit: 0
       "meaning": "A subsearch is silently truncated at its result or time limit."
     },
     {
+      "code": "spl_type_mismatch",
+      "meaning": "An eval or where expression with a value of the wrong type, which Splunk refuses."
+    },
+    {
       "code": "spl_unknown_command",
       "meaning": "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms."
     },
@@ -2523,6 +2531,10 @@ exit: 0
     {
       "code": "spl_unknown_datamodel_field",
       "meaning": "The field is not in the CIM data model the search reads."
+    },
+    {
+      "code": "spl_unknown_function",
+      "meaning": "A function Splunk's eval and where do not have."
     },
     {
       "code": "spl_wildcard",
@@ -3225,13 +3237,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "803 diagnostic codes",
+  "message": "806 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 803
+    "codes": 806
   }
 }
 

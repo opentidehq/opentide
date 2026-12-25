@@ -30,7 +30,7 @@ use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
 use crate::asked::lists;
 use crate::boxed::boxed;
-use crate::budget::deeper;
+use crate::budget::{Budget, deeper};
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{
@@ -61,6 +61,7 @@ use crate::simple::{
     heads, hopping, laid, lemma_filter, lemma_flat, lemma_hop, lemma_map, lemma_written, mapped,
     passes,
 };
+use crate::size::{hold_expanded, keep_lines};
 use crate::source::{kept_fields, read_source};
 use crate::spread::{Grid, expand_row, hop_row};
 use crate::table::{Line, lay, same_ids, same_line, stay};
@@ -162,6 +163,7 @@ pub(crate) proof fn lemma_tables(f: World, xs: Seq<means::Plan>, s: Sees)
     decreases w.left, *p, 2 * usize::MAX as nat + 20,
 )]
 pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
+    let before = w.budget.held();
     let at = deeper(w, at)?;
     let rows = match p {
         Plan::Source { .. } | Plan::Alerts { .. } => events(w, p, at),
@@ -187,6 +189,7 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Opaque { .. } => boxed(w, p, at),
     }?;
     w.budget.spend(rows.len() as u64)?;
+    keep_lines(w.budget, before, &rows)?;
     Ok(rows)
 }
 
@@ -1041,7 +1044,7 @@ fn expand(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         }
     };
     proof_with! { Ghost(*w), Ghost(at), Ghost(of) }
-    let r = expand_rows(&rows, columns, index, (missing, empty, maps));
+    let r = expand_rows(w.budget, &rows, columns, index, (missing, empty, maps));
     proof! {
         lemma_node(*w, at, plan_of(*p), plan_of(**input), expand_node(of), Ok(rows), r);
     }
@@ -1063,6 +1066,7 @@ fn expand(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         makes(w, at, expand_node(of), lines_of(rows@), r),
 )]
 fn expand_rows(
+    budget: &Budget,
     rows: &Vec<Line>,
     columns: &Vec<(String, String)>,
     index: &Option<String>,
@@ -1087,6 +1091,7 @@ fn expand_rows(
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
+        hold_expanded(budget, &rows[i], columns, how.2)?;
         let made = expand_row(&rows[i], columns, index, how.0, how.1, how.2);
         proof! {
             assert(lines_of(rows@)[i as int] == line_of(rows@[i as int]));

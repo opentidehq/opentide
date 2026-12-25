@@ -1,0 +1,129 @@
+# What Splunk 10.6.1 takes as the arguments of each eval function (#5109): `search/parser` with
+# `parse_only`, every function with every one of `shapes`. An argument is a field (f: a), a number
+# (n: 1), a text (s: "s") or a condition (b: isnull(a)); `-` is a call without arguments. After `:`,
+# whether it takes the call as `| where <call>`, `| where 1=<call>` and `| where "s"=<call>`.
+# A shape that is not listed for a function is refused.
+shapes - f n s b ff fn fs fb nf nn ns nb sf sn ss sb bf bn bs bb fff ffn ffs ffb fnf fnn fns fnb fsf fsn fss fsb fbf fbn fbs fbb nff nfn nfs nfb nnf nnn nns nnb nsf nsn nss nsb nbf nbn nbs nbb sff sfn sfs sfb snf snn sns snb ssf ssn sss ssb sbf sbn sbs sbb bff bfn bfs bfb bnf bnn bns bnb bsf bsn bss bsb bbf bbn bbs bbb ffff fffff ffffff nfff sfff bfff fnff fsff fbff ffnf ffsf ffbf fffn fffs fffb nffff sffff bffff fnfff fsfff fbfff ffnff ffsff ffbff fffnf fffsf fffbf ffffn ffffs ffffb
+abs f:010 n:010
+acos f:010 n:010
+acosh f:010 n:010
+asin f:010 n:010
+asinh f:010 n:010
+atan f:010 n:010
+atan2 ff:010 fn:010 nf:010 nn:010
+atanh f:010 n:000
+avg f:010 n:010 ff:010 fn:010 nf:010 nn:010 fff:010 ffn:010 fnf:010 fnn:010 nff:010 nfn:010 nnf:010 nnn:010 ffff:010 fffff:010 ffffff:010 nfff:010 fnff:010 ffnf:010 fffn:010 nffff:010 fnfff:010 ffnff:010 fffnf:010 ffffn:010
+bit_and ff:010 fn:010 nf:010 nn:010 fff:010 ffn:010 fnf:010 fnn:010 nff:010 nfn:010 nnf:010 nnn:010 ffff:010 fffff:010 ffffff:010 nfff:010 fnff:010 ffnf:010 fffn:010 nffff:010 fnfff:010 ffnff:010 fffnf:010 ffffn:010
+bit_not f:010 n:010 ff:010 fn:010 nf:010 nn:010
+bit_or ff:010 fn:010 nf:010 nn:010 fff:010 ffn:010 fnf:010 fnn:010 nff:010 nfn:010 nnf:010 nnn:010 ffff:010 fffff:010 ffffff:010 nfff:010 fnff:010 ffnf:010 fffn:010 nffff:010 fnfff:010 ffnff:010 fffnf:010 ffffn:010
+bit_shift_left ff:010 fn:010 nf:010 nn:010
+bit_shift_right ff:010 fn:010 nf:010 nn:010
+bit_xor ff:010 fn:010 nf:010 nn:010 fff:010 ffn:010 fnf:010 fnn:010 nff:010 nfn:010 nnf:010 nnn:010 ffff:010 fffff:010 ffffff:010 nfff:010 fnff:010 ffnf:010 fffn:010 nffff:010 fnfff:010 ffnff:010 fffnf:010 ffffn:010
+case bf:011 bn:010 bs:001 bb:100
+ceil f:010 n:010
+ceiling f:010 n:010
+cidrmatch ff:100 fs:100 sf:100 ss:100
+coalesce ff:011 fn:011 fs:011 fb:011 nf:010 nn:010 ns:010 nb:010 sf:001 sn:001 ss:001 sb:001 bf:011 bn:010 bs:101 bb:100 fff:011 ffn:011 ffs:011 ffb:011 fnf:011 fnn:011 fns:011 fnb:011 fsf:011 fsn:011 fss:011 fsb:011 fbf:011 fbn:011 fbs:011 fbb:011 nff:010 nfn:010 nfs:010 nfb:010 nnf:010 nnn:010 nns:010 nnb:010 nsf:010 nsn:010 nss:010 nsb:010 nbf:010 nbn:010 nbs:010 nbb:010 sff:001 sfn:001 sfs:001 sfb:001 snf:001 snn:001 sns:001 snb:001 ssf:001 ssn:001 sss:001 ssb:001 sbf:001 sbn:001 sbs:001 sbb:001 bff:011 bfn:011 bfs:011 bfb:011 bnf:011 bnn:010 bns:011 bnb:010 bsf:011 bsn:011 bss:101 bsb:101 bbf:011 bbn:010 bbs:101 bbb:100 ffff:011 fffff:011 ffffff:011 nfff:010 sfff:001 bfff:011 fnff:011 fsff:011 fbff:011 ffnf:011 ffsf:011 ffbf:011 fffn:011 fffs:011 fffb:011 nffff:010 sffff:001 bffff:011 fnfff:011 fsfff:011 fbfff:011 ffnff:011 ffsff:011 ffbff:011 fffnf:011 fffsf:011 fffbf:011 ffffn:011 ffffs:011 ffffb:011
+commands f:001 s:001 ff:001 fn:001 sf:001 sn:001
+cos f:010 n:010
+cosh f:010 n:010
+exact f:010 n:010
+exp f:010 n:010
+extract ff:011 fn:011 fs:011 fb:011 nf:011 nn:000 ns:000 nb:011 sf:011 sn:000 ss:000 sb:011 bf:011 bn:011 bs:011 bb:011 fff:011 ffn:011 ffs:011 ffb:011 fnf:011 fnn:011 fns:011 fnb:011 fsf:011 fsn:011 fss:011 fsb:011 fbf:011 fbn:011 fbs:011 fbb:011 nff:011 nfn:011 nfs:011 nfb:011 nnf:011 nnn:000 nns:000 nnb:011 nsf:011 nsn:000 nss:000 nsb:011 nbf:011 nbn:011 nbs:011 nbb:011 sff:011 sfn:011 sfs:011 sfb:011 snf:011 snn:000 sns:000 snb:011 ssf:011 ssn:000 sss:000 ssb:011 sbf:011 sbn:011 sbs:011 sbb:011 bff:011 bfn:011 bfs:011 bfb:011 bnf:011 bnn:011 bns:011 bnb:011 bsf:011 bsn:011 bss:011 bsb:011 bbf:011 bbn:011 bbs:011 bbb:011
+false -:100
+floor f:010 n:010
+geohex fff:001 ffn:001 fnf:001 fnn:001 nff:001 nfn:001 nnf:001 nnn:001
+hypot ff:010 fn:010 nf:010 nn:010
+if bff:011 bfn:011 bfs:011 bfb:011 bnf:011 bnn:010 bns:011 bnb:010 bsf:011 bsn:011 bss:001 bsb:101 bbf:011 bbn:010 bbs:101 bbb:100
+ifnull ff:011 fn:011 fs:011 fb:011 nf:010 nn:010 ns:010 nb:010 sf:001 sn:001 ss:001 sb:001 bf:011 bn:010 bs:101 bb:100 fff:011 ffn:011 ffs:011 ffb:011 fnf:011 fnn:011 fns:011 fnb:011 fsf:011 fsn:011 fss:011 fsb:011 fbf:011 fbn:011 fbs:011 fbb:011 nff:010 nfn:010 nfs:010 nfb:010 nnf:010 nnn:010 nns:010 nnb:010 nsf:010 nsn:010 nss:010 nsb:010 nbf:010 nbn:010 nbs:010 nbb:010 sff:001 sfn:001 sfs:001 sfb:001 snf:001 snn:001 sns:001 snb:001 ssf:001 ssn:001 sss:001 ssb:001 sbf:001 sbn:001 sbs:001 sbb:001 bff:011 bfn:011 bfs:011 bfb:011 bnf:011 bnn:010 bns:011 bnb:010 bsf:011 bsn:011 bss:101 bsb:101 bbf:011 bbn:010 bbs:101 bbb:100 ffff:011 fffff:011 ffffff:011 nfff:010 sfff:001 bfff:011 fnff:011 fsff:011 fbff:011 ffnf:011 ffsf:011 ffbf:011 fffn:011 fffs:011 fffb:011 nffff:010 sffff:001 bffff:011 fnfff:011 fsfff:011 fbfff:011 ffnff:011 ffsff:011 ffbff:011 fffnf:011 fffsf:011 fffbf:011 ffffn:011 ffffs:011 ffffb:011
+in f:100 n:100 s:100 b:100 ff:100 fn:100 fs:100 fb:100 nf:100 nn:100 ns:100 nb:100 sf:100 sn:100 ss:100 sb:100 bf:100 bn:100 bs:100 bb:100 fff:100 ffn:100 ffs:100 ffb:100 fnf:100 fnn:100 fns:100 fnb:100 fsf:100 fsn:100 fss:100 fsb:100 fbf:100 fbn:100 fbs:100 fbb:100 nff:100 nfn:100 nfs:100 nfb:100 nnf:100 nnn:100 nns:100 nnb:100 nsf:100 nsn:100 nss:100 nsb:100 nbf:100 nbn:100 nbs:100 nbb:100 sff:100 sfn:100 sfs:100 sfb:100 snf:100 snn:100 sns:100 snb:100 ssf:100 ssn:100 sss:100 ssb:100 sbf:100 sbn:100 sbs:100 sbb:100 bff:100 bfn:100 bfs:100 bfb:100 bnf:100 bnn:100 bns:100 bnb:100 bsf:100 bsn:100 bss:100 bsb:100 bbf:100 bbn:100 bbs:100 bbb:100 ffff:100 fffff:100 ffffff:100 nfff:100 sfff:100 bfff:100 fnff:100 fsff:100 fbff:100 ffnf:100 ffsf:100 ffbf:100 fffn:100 fffs:100 fffb:100 nffff:100 sffff:100 bffff:100 fnfff:100 fsfff:100 fbfff:100 ffnff:100 ffsff:100 ffbff:100 fffnf:100 fffsf:100 fffbf:100 ffffn:100 ffffs:100 ffffb:100
+ipmask
+isarray f:100 n:100 s:100 b:100
+isbool f:100 n:100 s:100 b:100
+isdouble f:100 n:100 s:100 b:100
+isint f:100 n:100 s:100 b:100
+isjson f:100 n:100 s:100 b:100
+ismv f:100 n:100 s:100 b:100
+isnotnull f:100 n:100 s:100 b:100
+isnull f:100 n:100 s:100 b:100
+isnum f:100 n:100 s:100 b:100
+isobject f:100 n:100 s:100 b:100
+isstr f:100 n:100 s:100 b:100
+json f:001 s:000
+json_append fff:011 ffn:011 ffs:011 ffb:011 fsf:011 fsn:011 fss:011 fsb:011 sff:001 sfn:001 sfs:001 sfb:001 ssf:001 ssn:001 sss:001 ssb:001 fffff:011 sffff:001 fsfff:011 ffnff:011 ffsff:011 ffbff:011 fffsf:011 ffffn:011 ffffs:011 ffffb:011
+json_array -:001 f:001 n:001 s:001 b:001 ff:001 fn:001 fs:001 fb:001 nf:001 nn:001 ns:001 nb:001 sf:001 sn:001 ss:001 sb:001 bf:001 bn:001 bs:001 bb:001 fff:001 ffn:001 ffs:001 ffb:001 fnf:001 fnn:001 fns:001 fnb:001 fsf:001 fsn:001 fss:001 fsb:001 fbf:001 fbn:001 fbs:001 fbb:001 nff:001 nfn:001 nfs:001 nfb:001 nnf:001 nnn:001 nns:001 nnb:001 nsf:001 nsn:001 nss:001 nsb:001 nbf:001 nbn:001 nbs:001 nbb:001 sff:001 sfn:001 sfs:001 sfb:001 snf:001 snn:001 sns:001 snb:001 ssf:001 ssn:001 sss:001 ssb:001 sbf:001 sbn:001 sbs:001 sbb:001 bff:001 bfn:001 bfs:001 bfb:001 bnf:001 bnn:001 bns:001 bnb:001 bsf:001 bsn:001 bss:001 bsb:001 bbf:001 bbn:001 bbs:001 bbb:001 ffff:001 fffff:001 ffffff:001 nfff:001 sfff:001 bfff:001 fnff:001 fsff:001 fbff:001 ffnf:001 ffsf:001 ffbf:001 fffn:001 fffs:001 fffb:001 nffff:001 sffff:001 bffff:001 fnfff:001 fsfff:001 fbfff:001 ffnff:001 ffsff:001 ffbff:001 fffnf:001 fffsf:001 fffbf:001 ffffn:001 ffffs:001 ffffb:001
+json_array_to_mv f:001 s:000 fb:001 sb:001
+json_delete ff:011 fs:011 sf:001 ss:000 fff:011 ffs:011 fsf:011 fss:011 sff:001 sfs:001 ssf:001 sss:000 ffff:011 fffff:011 ffffff:011 sfff:001 fsff:011 ffsf:011 fffs:011 sffff:001 fsfff:011 ffsff:011 fffsf:011 ffffs:011
+json_entries f:001 s:000
+json_extend fff:011 ffs:011 fsf:011 fss:011 sff:001 sfs:001 ssf:001 sss:001 fffff:011 sffff:001 fsfff:011 ffsff:011 fffsf:011 ffffs:011
+json_extract f:011 s:000 ff:011 fs:011 sf:011 ss:000 fff:011 ffs:011 fsf:011 fss:011 sff:011 sfs:011 ssf:011 sss:000 ffff:011 fffff:011 ffffff:011 sfff:011 fsff:011 ffsf:011 fffs:011 sffff:011 fsfff:011 ffsff:011 fffsf:011 ffffs:011
+json_extract_exact f:011 s:000 ff:011 fs:011 sf:011 ss:000 fff:011 ffs:011 fsf:011 fss:011 sff:011 sfs:011 ssf:011 sss:000 ffff:011 fffff:011 ffffff:011 sfff:011 fsff:011 ffsf:011 fffs:011 sffff:011 fsfff:011 ffsff:011 fffsf:011 ffffs:011
+json_has_key_exact ff:100 fs:100 sf:100 ss:000
+json_keys f:001 s:000
+json_object -:001 ff:001 fn:001 fs:001 fb:001 nf:001 nn:001 ns:001 nb:001 sf:001 sn:001 ss:001 sb:001 bf:001 bn:001 bs:001 bb:001 ffff:001 ffffff:001 nfff:001 sfff:001 bfff:001 fnff:001 fsff:001 fbff:001 ffnf:001 ffsf:001 ffbf:001 fffn:001 fffs:001 fffb:001
+json_set fff:011 ffn:011 ffs:011 ffb:011 fsf:011 fsn:011 fss:011 fsb:011 sff:001 sfn:001 sfs:001 sfb:001 ssf:001 ssn:001 sss:001 ssb:001 fffff:011 sffff:001 fsfff:011 ffnff:011 ffsff:011 ffbff:011 fffsf:011 ffffn:011 ffffs:011 ffffb:011
+json_set_exact fff:011 ffn:011 ffs:011 ffb:011 fsf:011 fsn:011 fss:011 fsb:011 sff:001 sfn:001 sfs:001 sfb:001 ssf:001 ssn:001 sss:001 ssb:001 fffff:011 sffff:001 fsfff:011 ffnff:011 ffsff:011 ffbff:011 fffsf:011 ffffn:011 ffffs:011 ffffb:011
+json_valid f:100 s:100
+len f:010 s:010
+length f:010 s:010
+like ff:100 fs:100 sf:100 ss:100
+ln f:010 n:010
+log f:010 n:010 ff:010 fn:010 nf:010 nn:010
+lookup sff:001 sfn:001 sfs:001 sfb:001 snf:001 snn:001 sns:001 snb:001 ssf:001 ssn:001 sss:001 ssb:001 sbf:001 sbn:001 sbs:001 sbb:001
+lower f:001 s:001
+ltrim f:001 n:001 s:001 ff:001 fs:001 nf:001 ns:001 sf:001 ss:001
+match ff:100 fs:100 sf:100 ss:100
+max f:011 n:010 s:001 ff:011 fn:011 fs:011 nf:011 nn:010 ns:001 sf:011 sn:001 ss:001 fff:011 ffn:011 ffs:011 fnf:011 fnn:011 fns:011 fsf:011 fsn:011 fss:011 nff:011 nfn:011 nfs:011 nnf:011 nnn:010 nns:001 nsf:011 nsn:001 nss:001 sff:011 sfn:011 sfs:011 snf:011 snn:001 sns:001 ssf:011 ssn:001 sss:001 ffff:011 fffff:011 ffffff:011 nfff:011 sfff:011 fnff:011 fsff:011 ffnf:011 ffsf:011 fffn:011 fffs:011 nffff:011 sffff:011 fnfff:011 fsfff:011 ffnff:011 ffsff:011 fffnf:011 fffsf:011 ffffn:011 ffffs:011
+md5 f:001 s:001
+min f:011 n:010 s:001 ff:011 fn:011 fs:011 nf:011 nn:010 ns:010 sf:011 sn:010 ss:001 fff:011 ffn:011 ffs:011 fnf:011 fnn:011 fns:011 fsf:011 fsn:011 fss:011 nff:011 nfn:011 nfs:011 nnf:011 nnn:010 nns:010 nsf:011 nsn:010 nss:010 sff:011 sfn:011 sfs:011 snf:011 snn:010 sns:010 ssf:011 ssn:010 sss:001 ffff:011 fffff:011 ffffff:011 nfff:011 sfff:011 fnff:011 fsff:011 ffnf:011 ffsf:011 fffn:011 fffs:011 nffff:011 sffff:011 fnfff:011 fsfff:011 ffnff:011 ffsff:011 fffnf:011 fffsf:011 ffffn:011 ffffs:011
+mv_to_json_array f:001 s:001 fb:001 sb:001
+mvappend ff:001 fs:001 sf:001 ss:001 fff:001 ffs:001 fsf:001 fss:001 sff:001 sfs:001 ssf:001 sss:001 ffff:001 fffff:001 ffffff:001 sfff:001 fsff:001 ffsf:001 fffs:001 sffff:001 fsfff:001 ffsff:001 fffsf:001 ffffs:001
+mvcount f:010 s:010
+mvdedup f:001 s:001
+mvfilter b:001
+mvfind ff:010 fs:010 sf:010 ss:010
+mvindex ff:001 fn:001 sf:001 sn:000 fff:001 ffn:001 fnf:001 fnn:001 sff:001 sfn:001 snf:001 snn:000
+mvjoin ff:001 fs:001 sf:001 ss:001
+mvmap ff:001 fn:001 fs:001 ffn:001 ffs:001 fnn:001 fns:001 fsn:001 fss:001 sfn:001 sfs:001 snn:001 sns:001 ssn:001 sss:001
+mvrange ff:001 fn:001 nf:001 fff:001 ffn:001 ffs:001 fnf:001 fnn:001 fns:001 nff:001 nfn:001 nfs:001
+mvreverse f:001
+mvsort f:001 s:001
+mvzip ff:001 fff:001 ffs:001
+now -:010
+null -:000
+nullif ff:011 fn:011 fs:011 fb:011 nf:010 nn:000 ns:010 nb:010 sf:001 sn:001 ss:000 sb:001 bf:000 bn:000 bs:000 bb:000
+pi -:010
+pow ff:010 fn:010 nf:010 nn:010
+printf f:001 s:001 ff:001 fn:001 fs:001 fb:001 fff:001 ffn:001 ffs:001 ffb:001 fnf:001 fnn:001 fns:001 fnb:001 fsf:001 fsn:001 fss:001 fsb:001 fbf:001 fbn:001 fbs:001 fbb:001 ffff:001 fffff:001 ffffff:001 fnff:001 fsff:001 fbff:001 ffnf:001 ffsf:001 ffbf:001 fffn:001 fffs:001 fffb:001 fnfff:001 fsfff:001 fbfff:001 ffnff:001 ffsff:001 ffbff:001 fffnf:001 fffsf:001 fffbf:001 ffffn:001 ffffs:001 ffffb:001
+random -:010
+relative_time ff:011 fs:011 nf:011 ns:011 sf:011 ss:011
+replace fff:001 ffs:001 fsf:001 fss:001 sff:001 sfs:001 ssf:001 sss:001
+round f:010 n:010 ff:010 fn:010 nf:010 nn:010
+rtrim f:001 n:001 s:001 ff:001 fs:001 nf:001 ns:001 sf:001 ss:001
+searchmatch s:100
+sha1 f:001 s:001
+sha256 f:001 s:001
+sha512 f:001 s:001
+sigfig f:010 n:010
+sin f:010 n:010
+sinh f:010 n:010
+spath ff:001 fs:001 sf:001 ss:000
+split ff:001 fs:001 sf:001 ss:001
+sqrt f:010 n:010
+strftime ff:001 fs:001 nf:001 ns:001 sf:001 ss:001
+strptime ff:011 fs:011 sf:011 ss:011
+substr ff:001 fn:001 sf:001 sn:001 fff:001 ffn:001 fnf:001 fnn:001 sff:001 sfn:001 snf:001 snn:001
+sum f:010 n:010 ff:010 fn:010 nf:010 nn:010 fff:010 ffn:010 fnf:010 fnn:010 nff:010 nfn:010 nnf:010 nnn:010 ffff:010 fffff:010 ffffff:010 nfff:010 fnff:010 ffnf:010 fffn:010 nffff:010 fnfff:010 ffnff:010 fffnf:010 ffffn:010
+tan f:010 n:010
+tanh f:010 n:010
+time -:011
+todouble f:010 n:010 s:000 b:010 ff:010 fb:010 sf:010 sb:010
+toint f:010 n:010 s:000 b:010 ff:010 fb:010 sf:010 sb:010
+tonumber f:010 n:010 ff:010 sf:010
+tostring f:001 n:001 s:001 b:001 ff:001 fb:001 nf:001 nb:001
+trim f:001 n:001 s:001 ff:001 fs:001 nf:001 ns:001 sf:001 ss:001
+true -:100
+typeof f:001 n:001 s:001 b:001 ff:100 fs:100 nf:100 ns:100 sf:100 ss:100 bf:100 bs:100
+upper f:001 s:001
+urldecode f:001 s:001
+validate bf:001 bs:001

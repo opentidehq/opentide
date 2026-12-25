@@ -35,6 +35,7 @@ use crate::option::word;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
 use crate::scope::{Here, Scope};
+use crate::size::hold_ways;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
@@ -255,7 +256,10 @@ fn keys_on(
     let found = terms(w, of, at);
     proof_decl! { let ghost given = to_values(found); }
     let r = match found {
-        Ok(values) => Ok(keys_of(&values, how.0, how.1)),
+        Ok(values) => match hold_ways(w.budget, &values, how.1) {
+            Ok(()) => Ok(keys_of(&values, how.0, how.1)),
+            Err(why) => Err(why),
+        },
         Err(why) => Err(why),
     };
     proof! {

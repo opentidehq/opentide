@@ -43,6 +43,7 @@ use crate::rows::{lemma_no_rows, rows_give, to_table};
 #[cfg(verus_keep_ghost)]
 use crate::scope::bound_of;
 use crate::scope::{Bound, Here, Scope};
+use crate::size::{hold_line, hold_lines};
 use crate::some_groups::add_ids;
 use crate::stirred::row_set;
 #[cfg(verus_keep_ghost)]
@@ -333,6 +334,8 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
         proof! { assert(lines_of(out@) =~= seq![line_of(*line)]); }
         return Ok(out);
     }
+    hold_line(w.budget, line, found.len())?;
+    hold_lines(w.budget, &found)?;
     Ok(all_joined(line, &found))
 }
 

@@ -620,6 +620,11 @@ jobs:
           # here.
           MUTANTS_TEST_AS_MB: "2048"
         run: |
+          # The temporary folder has a second name, as on macOS (a link) and Windows (a short name):
+          # what is read, reported or compared by path must hold under both (#5127).
+          mkdir "${RUNNER_TEMP}/real"
+          ln -s real "${RUNNER_TEMP}/link"
+          export TMPDIR="${RUNNER_TEMP}/link"
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
           cargo nextest run --locked --profile "${PROFILE}" "${pkg_args[@]}" "${feature_args[@]}" \

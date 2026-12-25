@@ -34,6 +34,7 @@ use crate::module::{Choice, OrderKey};
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_more_rows, lemma_no_rows, rows_give};
 use crate::scope::{Bound, Here, Scope};
+use crate::size::hold_read;
 use crate::standing::Way;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
@@ -340,6 +341,7 @@ fn row_items(
         alone(again(one(&v)))
     };
     proof! { assert(values_of(values) == counted(value_of(v), a.each)); }
+    hold_read(w.budget, &values, ways.len())?;
     let r = placed_items(w, a, ways, &values, row, at);
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(

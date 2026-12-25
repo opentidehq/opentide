@@ -1,0 +1,1 @@
+- **SPL: an `IN` list of `where` and `eval` takes any expression.** `where user IN (lower(owner), "root")` and `x IN (-2.5, a.b)` are valid in Splunk, and `opentide validate` refused them. A list without commas (`x IN (1 2)`) or with a wildcard word (`x IN (a*)`) passed, and Splunk refuses it: it is now an error. ([#5109](https://github.com/opentidehq/opentide/issues/5109))

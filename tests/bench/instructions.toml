@@ -127,24 +127,24 @@ parse_external = 9600656
 parse_external_allocations = 4777
 
 [kuery]
-analyze_corpus = 771022
-analyze_corpus_allocations = 2375
-analyze_external = 860145
+analyze_corpus = 773085
+analyze_corpus_allocations = 2363
+analyze_external = 861351
 analyze_external_allocations = 2846
-parse_corpus = 378483
+parse_corpus = 379956
 parse_corpus_allocations = 1058
-parse_external = 458978
+parse_external = 460252
 parse_external_allocations = 1367
 
 [lucene]
-analyze_corpus = 629062
-analyze_corpus_allocations = 2457
-analyze_external = 6198096
-analyze_external_allocations = 25034
-parse_corpus = 275407
-parse_corpus_allocations = 779
-parse_external = 3160617
-parse_external_allocations = 8701
+analyze_corpus = 628811
+analyze_corpus_allocations = 2433
+analyze_external = 6197194
+analyze_external_allocations = 24699
+parse_corpus = 274556
+parse_corpus_allocations = 755
+parse_external = 3158248
+parse_external_allocations = 8366
 
 [modifiers]
 deploy-plan = 285097520
@@ -171,13 +171,13 @@ parse_external = 17181363
 parse_external_allocations = 12675
 
 [spl]
-analyze_corpus = 7135013
-analyze_corpus_allocations = 16663
-analyze_external = 6737594
+analyze_corpus = 7109211
+analyze_corpus_allocations = 16665
+analyze_external = 6685317
 analyze_external_allocations = 8264
-parse_corpus = 3061530
+parse_corpus = 3051400
 parse_corpus_allocations = 5575
-parse_external = 2523883
+parse_external = 2495000
 parse_external_allocations = 1965
 
 [yara]

@@ -21,6 +21,7 @@ use opentide_semantics::nodes::{self, Link, chains, holds_on, prefixed, under};
 use opentide_semantics::value::{Record, Text, Value as Means, key, over, own as is_own, with};
 
 use crate::aggregated::how_many;
+use crate::budget::Budget;
 use crate::chained::{Linked, all_chains};
 #[cfg(verus_keep_ghost)]
 use crate::chained::{are_chains, first_chains, link_of, links_of, may_start, most_of, started};
@@ -51,6 +52,7 @@ use crate::rows::to_table;
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
 use crate::sides::all_matches;
+use crate::size::hold_line;
 use crate::some_groups::events_behind;
 #[cfg(verus_keep_ghost)]
 use crate::stand::key_of;
@@ -611,10 +613,12 @@ fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>) -> Result<Line, Ended>
                 min as nat,
                 all_matches(all@),
             ),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module),
+            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module) || why
+                == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
         },
 )]
 fn told(
+    budget: &Budget,
     p: &Plan,
     rows: &Vec<Line>,
     links: &Vec<Linked>,
@@ -667,6 +671,9 @@ fn told(
             assert(of[last as int] == link_of(links@[last as int]));
         }
         if min <= chain.len() as u64 && links[last].ends {
+            hold_line(budget, &rows[chain[0]], 1)?;
+            hold_line(budget, &rows[last], 1)?;
+            budget.hold((chain.len() as u64).saturating_mul(80))?;
             out.push(row_of(p, rows, chain)?);
             proof! { assert(lines_of(out@) =~= was.push(row(own))); }
         }
@@ -708,7 +715,7 @@ fn path_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
     let r = match links {
         Err(why) => Err(why),
         Ok(links) => match all_chains(&links, max, w.budget) {
-            Ok(all) => told(p, rows, &links, min, &all),
+            Ok(all) => told(w.budget, p, rows, &links, min, &all),
             Err(why) => Err(why),
         },
     };

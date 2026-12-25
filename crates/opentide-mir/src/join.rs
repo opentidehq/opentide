@@ -25,6 +25,7 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::Text;
 use opentide_semantics::words::{Clash, JoinKind, ListKey, MissingKey};
 
+use crate::budget::Budget;
 use crate::by_key::how_missing;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
@@ -52,6 +53,7 @@ use crate::sides::{
     side_by, sides_by, to_all_keys, to_matches,
 };
 use crate::sides::{Pairing, every_match, keys_of_side};
+use crate::size::hold_pairs;
 use crate::some_groups::add_ids;
 use crate::table::{Line, same_ids, same_line};
 #[cfg(verus_keep_ghost)]
@@ -109,6 +111,21 @@ spec fn reached(found: Seq<Seq<int>>, n: int, j: int) -> bool {
 /// Which right rows match none, and did not go.
 spec fn unreached(of: Both, found: Seq<Seq<int>>) -> spec_fn(int) -> bool {
     |j: int| of.right_keys[j].len() > 0 && !reached(found, of.left.len() as int, j)
+}
+
+/// Takes the steps of the pairs, where the join makes them.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+fn hold_found(budget: &Budget, kind: JoinKind, of: &Pairing<'_>, found: &Vec<Vec<usize>>) -> Result<
+    (),
+    Ended,
+> {
+    if matches!(kind, JoinKind::Semi | JoinKind::Anti) {
+        return Ok(());
+    }
+    hold_pairs(budget, of.left, of.right, found)
 }
 
 /// The rows of a join, from its matches.
@@ -1051,7 +1068,10 @@ fn join_made(
     }
     let r = match found {
         Err(why) => Err(why),
-        Ok(found) => Ok(assembled(*kind, &of, names, clash, &found)),
+        Ok(found) => match hold_found(w.budget, *kind, &of, &found) {
+            Err(why) => Err(why),
+            Ok(()) => Ok(assembled(*kind, &of, names, clash, &found)),
+        },
     };
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(

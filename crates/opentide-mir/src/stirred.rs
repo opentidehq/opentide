@@ -39,6 +39,7 @@ use crate::plans::{names_set, set_values};
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
 use crate::simple::heads;
+use crate::size::{keep_lines, state_bytes};
 use crate::some_groups::add_ids;
 use crate::table::{Line, lay, same_ids};
 #[cfg(verus_keep_ghost)]
@@ -583,6 +584,10 @@ fn output(
 fn stir(w: &Here<'_>, p: &Plan, line: &Line, was: Stirs, at: Scope<'_>) -> Result<Stirs, Ended> {
     proof! { reveal(stirred); }
     proof_decl! { let ghost before = stirs_of(was); }
+    let before_it = w.budget.held();
+    let old = state_bytes(&was.state, &was.from)?;
+    // A row over the state, and the new state while the old one is there.
+    w.budget.hold(old.saturating_mul(2))?;
     let row = row_over(&line.row, &was.state);
     let on = Scope { row: &row, ..at };
     let after = state_after(w, p, line, &was.state, &was.from, on);
@@ -609,13 +614,20 @@ fn stir(w: &Here<'_>, p: &Plan, line: &Line, was: Stirs, at: Scope<'_>) -> Resul
     }
     let (state, from) = match after {
         Ok(after) => after,
-        Err(Ended::Row) => return Ok(was),
+        Err(Ended::Row) => {
+            w.budget.leave(before_it)?;
+            return Ok(was);
+        }
         Err(why) => return Err(why),
     };
     let more = output(w, p, line, &state, &from, at);
     let Stirs { mut out, .. } = was;
     let mut more = more?;
     proof! { assert(lines_of(out@ + more@) =~= lines_of(out@) + lines_of(more@)); }
+    // The new state takes the place of the old one, and the rows stay.
+    let new = state_bytes(&state, &from)?;
+    let stays = before_it.saturating_sub(old).saturating_add(new);
+    keep_lines(w.budget, stays, &more)?;
     out.append(&mut more);
     Ok(Stirs { state, from, out })
 }
@@ -694,6 +706,7 @@ pub(crate) fn scan_rows(
     start: &Row,
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
+    w.budget.hold(state_bytes(start, &Vec::new())?)?;
     let mut stirs = Stirs {
         state: map_again(start),
         from: Vec::new(),

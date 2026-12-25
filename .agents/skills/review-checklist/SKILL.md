@@ -88,6 +88,9 @@ mistake already fixed somewhere else. Check these on every diff, before the sect
 - [ ] **Names derived from titles collide**: two rules slug to the same filename, or differ
       only by case on macOS/Windows. Detect the collision (suffix with the UUID) and use
       `Path.samefile` for case-only renames.
+- [ ] **A path has more than one name**: the folder a user opens can be under a link (macOS's temporary
+      folder is). Compare resolved paths, name a file as the user named its root, and ask whether a
+      link leads somewhere before calling it broken. CI's Rust tests run in a linked temporary folder.
 - [ ] **State writes are atomic** (a temporary file beside it, then a rename: `write_durable` in
       `crates/opentide-cli/src/commands/deploy_state.rs`).
 - [ ] **Paths from data stay inside the workspace** (no `..`, no absolute paths from YAML).
