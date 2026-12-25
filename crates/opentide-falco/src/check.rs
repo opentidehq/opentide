@@ -9,7 +9,7 @@ use crate::catalog::Lookup;
 use crate::event_types::EventCodes;
 use crate::highlight::{self, Element};
 use crate::loader::{
-    BARE_OPERAND_REFUSED_SOURCE, TUNED, collect_bare_list_operands, collect_identifiers,
+    BARE_OPERAND_REFUSED_SOURCE, TOO_LONG, TUNED, collect_bare_list_operands, collect_identifiers,
     collect_list_identifiers, collect_listed_names, expand_in_ast, expand_lists, leading_bool_op,
     misplaced_lists,
 };
@@ -198,6 +198,14 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
     }
 
     let expanded = expand_lists(&full, ctx);
+    if expanded.too_long {
+        out.push(Diagnostic::error(
+            codes::FALCO_PARSE_ERROR,
+            TOO_LONG.to_owned(),
+            range(text, to_text((0, full.len()))),
+        ));
+        return out;
+    }
     // Falco parses the text after expansion. When no list expanded, that is
     // the text already read; where the lists' items only stand in for their
     // names among a list's items, the AST already read takes them
@@ -419,7 +427,10 @@ fn condition_diagnostics(text: &str, ctx: &Context, tree: &cst::Parsed) -> Vec<D
             .filter(|rule| rule.source == ctx.source())
             .and_then(|rule| {
                 let combined = format!("{} {text}", rule.condition);
-                lower::parse_plain(expand_lists(&combined, ctx).text()).ok()
+                let expanded = expand_lists(&combined, ctx);
+                (!expanded.too_long)
+                    .then(|| lower::parse_plain(expanded.text()).ok())
+                    .flatten()
             })
     } else {
         None
