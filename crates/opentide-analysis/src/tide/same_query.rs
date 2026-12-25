@@ -26,10 +26,15 @@ pub(crate) struct Block {
 }
 
 /// The fields every block has that do not change what it finds: whether, where
-/// and as what it is deployed.
-const SHARED: [&str; 8] = [
+/// and as what it is deployed, and what an exclusion says of itself.
+const SHARED: [&str; 13] = [
     "contributors",
     "enabled",
+    "exclusions.false_positive",
+    "exclusions.name",
+    "exclusions.owner",
+    "exclusions.reason",
+    "exclusions.ticket",
     "flags",
     "name",
     "schema",
@@ -40,9 +45,10 @@ const SHARED: [&str; 8] = [
 
 /// The fields of a block of `platform` that do not change what it finds, the
 /// items of a list as the list: its schedule, its suppression, and how the
-/// alert looks, is grouped into incidents and is answered.
+/// alert looks, is grouped into incidents and is answered. A field that says
+/// when a rule is active, where it runs or whether it alerts at all is none of
+/// these.
 // unproved(no-promise): a table of the vendors' field names, one row for each platform
-#[expect(clippy::too_many_lines, reason = "a table, one row for each platform")]
 const fn silent(platform: PlatformId) -> &'static [&'static str] {
     match platform {
         PlatformId::Sentinel => &[
@@ -103,8 +109,8 @@ const fn silent(platform: PlatformId) -> &'static [&'static str] {
             "severity",
             "suppression",
         ],
-        PlatformId::Sysdig => &["minimum_engine_version", "output", "policies", "priority"],
-        PlatformId::Bitdefender => &["actions", "detection.alert", "severity"],
+        PlatformId::Sysdig => &["minimum_engine_version", "output", "priority"],
+        PlatformId::Bitdefender => &["actions", "severity"],
         PlatformId::Graylog => &[
             "backlog",
             "event_limit",
@@ -112,21 +118,16 @@ const fn silent(platform: PlatformId) -> &'static [&'static str] {
             "notifications",
             "priority",
             "remediation",
-            "schedule",
             "summary",
         ],
         PlatformId::Exabeam => &[
             "delay",
             "email",
-            "outcome",
-            "schedule",
             "sequences.name",
             "severity",
             "suppression",
-            "test_mode",
         ],
         PlatformId::GoogleSecops => &[
-            "alerting",
             "export",
             "meta",
             "options.suppression_window",
@@ -152,7 +153,7 @@ const fn silent(platform: PlatformId) -> &'static [&'static str] {
 
 /// The enabled blocks of the object `document` was read from that have a
 /// query. A block whose query is still a placeholder has none.
-// unproved(library): the queries are read from the YAML tree
+// unproved(pending #5382)
 pub(crate) fn blocks(document: &opentide_core::node::Document) -> Vec<Block> {
     let source = document.source();
     let root = yaml::root_of(document);
@@ -196,7 +197,7 @@ pub(crate) fn blocks(document: &opentide_core::node::Document) -> Vec<Block> {
             Reader {
                 queries: &own,
                 silent: silent(platform),
-                any_row: platform == PlatformId::Sentinel && any_row(entry.value),
+                idle: idle(platform, entry.value),
             }
             .write(entry.value, &mut path, &mut runs);
             Some(Block {
@@ -207,6 +208,19 @@ pub(crate) fn blocks(document: &opentide_core::node::Document) -> Vec<Block> {
             })
         })
         .collect()
+}
+
+/// The field of `block` that says nothing there: the `trigger` of a Sentinel
+/// rule that alerts on any row, and the `schedule` of a Graylog one without an
+/// `aggregation`, whose window decides how often a message is found and not
+/// which.
+// unproved(pending #5382)
+fn idle(platform: PlatformId, block: Node<'_>) -> Option<&'static str> {
+    match platform {
+        PlatformId::Sentinel => any_row(block).then_some("trigger"),
+        PlatformId::Graylog => block.get("aggregation").is_none().then_some("schedule"),
+        _ => None,
+    }
 }
 
 /// Whether the Sentinel `block` alerts on any row: as a near-real-time rule
@@ -221,7 +235,7 @@ fn any_row(block: Node<'_>) -> bool {
 }
 
 /// The first line of `query` that has a text, without the blanks around it.
-// unproved(library): `str::lines` and `str::trim`
+// unproved(pending #5382)
 fn first_line(query: &str) -> ByteSpan {
     let text = query.trim_start();
     let start = query.len() - text.len();
@@ -236,14 +250,14 @@ fn first_line(query: &str) -> ByteSpan {
 struct Reader<'a> {
     queries: &'a [&'a InjectedQuery],
     silent: &'static [&'static str],
-    /// Whether its `trigger` says what a block without one does.
-    any_row: bool,
+    /// A field that says nothing in this block.
+    idle: Option<&'static str>,
 }
 
 impl Reader<'_> {
     /// Adds what `node`, at `path`, says to `out`: a mapping by its keys in
-    /// order, without the ones that are `null` or do not count.
-    // unproved(library): walks the YAML tree
+    /// order, without the ones that are `null`, empty or do not count.
+    // unproved(pending #5382)
     fn write(&self, node: Node<'_>, path: &mut Vec<String>, out: &mut String) {
         match node.value() {
             Value::Map(entries) => {
@@ -256,10 +270,12 @@ impl Reader<'_> {
                 out.push('{');
                 for (key, value) in entries {
                     path.push(key);
+                    let mut said = String::new();
                     if self.counts(path) {
-                        out.push_str(&format!("{:?}:", path.last()));
-                        self.write(value, path, out);
-                        out.push(',');
+                        self.write(value, path, &mut said);
+                    }
+                    if !matches!(said.as_str(), "" | "{}") {
+                        out.push_str(&format!("{:?}:{said},", path.last()));
                     }
                     path.pop();
                 }
@@ -287,7 +303,7 @@ impl Reader<'_> {
     }
 
     /// Whether the field at `path` changes what the block finds.
-    // unproved(library): looks the path up in a table of texts
+    // unproved(pending #5382)
     fn counts(&self, path: &[String]) -> bool {
         let own: Vec<&str> = path
             .iter()
@@ -295,16 +311,16 @@ impl Reader<'_> {
             .map(String::as_str)
             .filter(|step| !step.bytes().all(|byte| byte.is_ascii_digit()))
             .collect();
-        let shared = matches!(own.as_slice(), [field] if SHARED.contains(field));
-        let any_row = self.any_row && own == ["trigger"];
-        !(shared || any_row || self.silent.contains(&own.join(".").as_str()))
+        let field = own.join(".");
+        let field = field.as_str();
+        !(SHARED.contains(&field) || self.silent.contains(&field) || self.idle == Some(field))
     }
 }
 
 /// `query` in its lexical units, without comments and the spacing between
 /// them. A Sigma rule is a YAML document, whose spacing has a meaning: it is
 /// compared by its log source and its detection.
-// unproved(vendor): which bytes are a comment is the language's lexer's to say
+// unproved(pending #5382)
 fn units(language: LanguageId, query: &str) -> Vec<String> {
     if language == LanguageId::Sigma {
         return sigma(query).unwrap_or_else(|| vec![query.to_owned()]);
@@ -330,7 +346,7 @@ fn units(language: LanguageId, query: &str) -> Vec<String> {
 
 /// Adds the words of `text`, which the highlighter says nothing about. One with
 /// a quote may be a part of a string, whose spacing counts: it is one unit.
-// unproved(library): the words are those `str::split_whitespace` finds
+// unproved(pending #5382)
 fn between(text: &str, out: &mut Vec<String>) {
     if text.contains(['"', '\'', '`', '/']) {
         out.push(text.to_owned());
@@ -501,6 +517,7 @@ mod tests {
             "scheduling:\n  frequency: PT1H\n",
             "alert:\n  title: A\n  severity: High\n",
             "grouping:\n",
+            "grouping:\n  alert:\n    enabled: true\n",
             "trigger:\n  operator: GreaterThan\n  threshold: 0\n",
             "scheduling:\n  nrt: true\ntrigger:\n  operator: LessThan\n  threshold: 4\n",
         ] {
@@ -538,6 +555,61 @@ mod tests {
             splunk("trigger:\n  threshold: 1\n  severity: 2\n"),
             splunk("trigger:\n  threshold: 1\n")
         );
+    }
+
+    /// What a platform does with a field decides whether it counts, not what the
+    /// field is called.
+    #[test]
+    fn a_setting_that_changes_the_alerts_counts() {
+        let same = |platform: &str, rule: &str, a: &str, b: &str| {
+            runs(platform, &format!("{rule}{a}")) == runs(platform, &format!("{rule}{b}"))
+        };
+        let count = "aggregation:\n  condition: count() > 9\n";
+        let every = |window: &str| format!("schedule: {{every: 5m, window: {window}}}\n");
+        let graylog = "query: a:b\n";
+        assert!(same("graylog", graylog, &every("5m"), &every("1d")));
+        let counted = format!("{graylog}{count}");
+        assert!(!same("graylog", &counted, &every("5m"), &every("1d")));
+        assert!(same("graylog", &counted, "priority: 1\n", ""));
+
+        let exabeam = "sequences:\n  - query: a:\"b\"\n";
+        for lines in [
+            "outcome: none\n",
+            "test_mode: true\n",
+            "schedule: [{every: day}]\n",
+        ] {
+            assert!(!same("exabeam", exabeam, lines, ""), "{lines}");
+        }
+        let secops = "events: $e.metadata.id = \"a\"\ncondition: $e\n";
+        assert!(!same("google_secops", secops, "alerting: false\n", ""));
+        assert!(same(
+            "google_secops",
+            secops,
+            "options: {suppression_window: 1h}\n",
+            ""
+        ));
+        assert!(!same("sysdig", "condition: a = b\n", "policies: [x]\n", ""));
+    }
+
+    #[test]
+    fn what_an_exclusion_says_of_itself_does_not_count() {
+        let with = |entry: &str| {
+            runs(
+                "sentinel",
+                &format!("query: T\nexclusions:\n  - raw: a == 1\n    {entry}\n"),
+            )
+        };
+        for entry in [
+            "name: b",
+            "reason: b",
+            "owner: b",
+            "ticket: b",
+            "false_positive: b",
+        ] {
+            assert_eq!(with(entry), with(""), "{entry}");
+        }
+        assert_ne!(with("expires: 2027-01-01"), with(""));
+        assert_ne!(with("tenants: [b]"), with(""));
     }
 
     /// The queries in a list are compared as queries, and their names in the
@@ -603,25 +675,31 @@ mod tests {
             }
             found
         }
-        let schema = concat!(
+        let schema = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../data/catalogs/tide/schemas/rule.1.1.schema.json"
-        );
-        let schema = std::fs::read_to_string(schema).unwrap();
-        let schema: serde_json::Value = serde_json::from_str(&schema).unwrap();
-        for platform in opentide_schema::platforms::PLATFORMS {
-            let id = PlatformId::parse(platform.id).unwrap();
-            for path in silent(id).iter().chain(&SHARED) {
-                let path = format!("configurations.{}.{path}", platform.id);
-                let mut nodes = vec![&schema];
-                for step in path.split('.') {
-                    nodes = nodes
-                        .iter()
-                        .flat_map(|node| field(&schema, node, step))
-                        .collect();
-                }
-                assert!(!nodes.is_empty(), "{path}");
+        ));
+        let schema: serde_json::Value = serde_json::from_str(schema).unwrap();
+        let exists = |platform: &str, path: &str| {
+            let path = format!("configurations.{platform}.{path}");
+            let mut nodes = vec![&schema];
+            for step in path.split('.') {
+                nodes = nodes
+                    .iter()
+                    .flat_map(|node| field(&schema, node, step))
+                    .collect();
             }
+            !nodes.is_empty()
+        };
+        let platforms = opentide_schema::platforms::PLATFORMS;
+        for platform in platforms {
+            for path in silent(PlatformId::parse(platform.id).unwrap()) {
+                assert!(exists(platform.id, path), "{}.{path}", platform.id);
+            }
+        }
+        // Not each platform has each of these: seven have no `tags`.
+        for path in SHARED {
+            assert!(platforms.iter().any(|it| exists(it.id, path)), "{path}");
         }
     }
 }

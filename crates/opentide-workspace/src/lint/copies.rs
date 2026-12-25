@@ -47,9 +47,9 @@ impl Candidate {
     }
 }
 
-/// The blocks of `record` that may have a copy: the enabled ones that deploy
+/// The blocks of `record` that may have a copy: the enabled ones that run
 /// somewhere, as far as `reach` knows.
-// unproved(library): the blocks come from the engines, and the tenants from the host's routing
+// unproved(pending #5382)
 pub(super) fn candidates(
     check: &dyn LintQueryCheck,
     record: &Record,
@@ -72,6 +72,9 @@ pub(super) fn candidates(
         .into_iter()
         .filter_map(|query| {
             let block = configurations.get(&query.platform)?;
+            if reach.is_some_and(|reach| !reach.runs(block)) {
+                return None;
+            }
             let tenants = tenants(reach, &query.platform, block)?;
             Some(Candidate {
                 query,
@@ -85,7 +88,7 @@ pub(super) fn candidates(
 /// The tenants of `block`: the ones a deploy sends it to where the workspace
 /// has tenants of `platform`, and the ones it names where it has none. The
 /// outer `None` is for a block that no deploy sends anywhere.
-// unproved(library): the routing is the host's
+// unproved(pending #5382)
 fn tenants(reach: Option<&dyn TenantReach>, platform: &str, block: Node<'_>) -> Option<Tenants> {
     if let Some(reach) = reach.filter(|reach| reach.has_tenants(platform)) {
         let reached: BTreeSet<String> = reach.tenants(platform, block).into_iter().collect();

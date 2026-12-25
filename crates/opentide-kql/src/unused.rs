@@ -228,6 +228,8 @@ mod tests {
             "let x = T | take 1; T | where a == toscalar(x | take 1)",
             // The other spelling of the name, both ways.
             "let x = 1; T | where a > ['x']",
+            "let x = T | take 1; ['x'] | take 1",
+            "let x = T | take 1; [\"x\"] | take 1",
             "let ['x'] = 1; T | where a > x",
             "let x = T | take 1; ['x'] | take 1",
             // By another definition, a function's body and a parameter's default.

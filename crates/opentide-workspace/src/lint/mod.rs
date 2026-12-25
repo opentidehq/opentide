@@ -1344,7 +1344,7 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
     /// are off or, in the others, that a comment allows. The others are read
     /// where the run is narrowed (`files` is `None` for one that is not) and
     /// has a block to compare them with; their queries are not checked for it.
-    // unproved(library): reads the files
+    // unproved(pending #5382)
     fn copies(
         &self,
         mut blocks: Vec<copies::Candidate>,
@@ -1519,8 +1519,7 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
 
     /// `found` in `records`, files the run does not report on, without what is
     /// off or what a comment allows.
-    // unproved(library): the levels are the proved resolver's and the comments' effect the
-    // proved `split`'s
+    // unproved(pending #5382)
     fn settled(&self, records: &[Record], found: Vec<LintFinding>) -> Vec<LintFinding> {
         let every: Vec<usize> = (0..records.len()).collect();
         let found = self.judge.engine(found, &facts_of(records, &every));
@@ -1601,7 +1600,7 @@ impl<'a> Judge<'a> {
 
     /// Whether a finding of `code` may be on in this run: a setting that reads
     /// the objects may turn it on for some.
-    // unproved(no-decision): the proved resolver's answer, or a setting it has yet to read
+    // unproved(pending #5382)
     fn may_report(&self, code: &str) -> bool {
         self.resolver.reads_objects()
             || self.level(code, None, false, &Object::default()) != Some(Level::Off)
@@ -2495,8 +2494,8 @@ impl Draft {
 /// Writes the edit of each finding of the rules check that has one, through
 /// [`crate::fix`]. A finding whose edit is in its file has none left; one whose
 /// file changed since it was read, or cannot be written, keeps it. A finding
-/// that a comment allows is not among them: its text stays. Without a writer
-/// nothing is written.
+/// that a comment allows is not among them: its text stays. A finding whose
+/// edit was not made says why. Without a writer nothing is written.
 // unproved(pending #5382)
 fn write_fixes(fs: &dyn FileSystem, writer: Option<&dyn WriteFs>, findings: &mut [LintFinding]) {
     let Some(writer) = writer else {
@@ -2504,24 +2503,69 @@ fn write_fixes(fs: &dyn FileSystem, writer: Option<&dyn WriteFs>, findings: &mut
     };
     let asked = findings.iter().filter(|finding| has_edit(finding));
     let plan = crate::fix::plan(fs, asked.map(|finding| &finding.diagnostic));
-    let (written, _) = plan.write(writer);
-    for finding in findings.iter_mut().filter(|finding| has_edit(finding)) {
+    let (written, failed) = plan.write(writer);
+    let written = written.changes;
+    for finding in findings.iter_mut() {
+        let asked = has_edit(finding);
         let (entry, diagnostic) = (&mut finding.entry, &mut finding.diagnostic);
-        let change = written.changes.iter().find(|change| {
+        let at = |change: &&crate::fix::FixChange| {
             change.path == entry.path
                 && (Some(change.line), Some(change.column)) == (entry.line, entry.column)
-        });
-        entry.fixed = Some(change.is_some());
-        if let Some(change) = change {
-            let note = format!("replaced {} with {}", change.before, change.after);
+        };
+        let change = written.iter().find(at).filter(|_| asked);
+        if asked {
+            entry.fixed = Some(change.is_some());
+            let note = change.map_or_else(
+                || not_written(&entry.path, &failed),
+                |change| format!("replaced {} with {}", change.before, change.after),
+            );
             diagnostic.notes.push(("note".to_owned(), note));
-            // The span is that of the text that is there now.
-            let end = Some(change.column + change.after.chars().count());
-            (entry.end_column, diagnostic.end_column) = (end, end);
+        }
+        // The place is that of the text that is there now.
+        let moved = |column: usize| moved(&written, &entry.path, entry.line, column);
+        let start = entry.column.map(moved);
+        let end = match change {
+            Some(change) => start.map(|start| start + change.after.chars().count()),
+            None if entry.end_line == entry.line => entry.end_column.map(moved),
+            None => entry.end_column,
+        };
+        (entry.column, diagnostic.column) = (start, start);
+        (entry.end_column, diagnostic.end_column) = (end, end);
+        if change.is_some() {
             (entry.fix, diagnostic.fix) = (None, None);
             (entry.help, diagnostic.help) = (None, None);
         }
     }
+}
+
+/// Where the text at `column` of the line `line` of `path` is after `written`,
+/// which are edits of one line each.
+// unproved(pending #5382)
+fn moved(
+    written: &[crate::fix::FixChange],
+    path: &str,
+    line: Option<usize>,
+    column: usize,
+) -> usize {
+    let before = |change: &&crate::fix::FixChange| {
+        change.path == path && Some(change.line) == line && change.column < column
+    };
+    written.iter().filter(before).fold(column, |at, change| {
+        (at + change.after.chars().count()).saturating_sub(change.before.chars().count())
+    })
+}
+
+/// Why no edit was made in `path`, of which `failed` holds the files that could
+/// not be written.
+// unproved(no-promise): the wording of a note
+fn not_written(path: &str, failed: &[String]) -> String {
+    let refused = failed
+        .iter()
+        .find_map(|line| line.strip_prefix(path)?.strip_prefix(": "));
+    refused.map_or_else(
+        || "not written: opentide cannot change this text safely, so edit it by hand".to_owned(),
+        |error| format!("not written: {error}"),
+    )
 }
 
 /// Whether `lint --fix` can write the finding's fix in its file.
@@ -3083,7 +3127,11 @@ fn report(
     } else {
         LintStatus::Completed
     };
-    let replaceable = findings.iter().filter(|f| has_edit(f)).count();
+    // One `--fix` has just failed on is not offered again.
+    let replaceable = findings
+        .iter()
+        .filter(|f| has_edit(f) && f.entry.fixed.is_none())
+        .count();
     let renamable = findings
         .iter()
         .filter(|f| f.entry.expected.as_deref().is_some_and(|e| !e.is_empty()) && !f.is_fixed())

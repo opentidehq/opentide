@@ -4,7 +4,7 @@ Two or more enabled blocks on one platform, with a tenant in common, run the sam
 
 Severity: warning. Reported by `opentide lint` (its `queries` check) once for the whole group, at the query of the first rule. The other rules are named with it, and listed as `places` in `--json`. With `--file` or `--changed` a rule is compared with every other one, and the finding is reported if one of the group is in the selected files. The editor does not show it: it needs the other files.
 
-The queries are compared without their comments and spacing, together with every setting of the block that decides what is found or when it alerts, such as a threshold, an index or an exclusion. The schedule, suppression, severity, title and response actions do not count, so a scheduled rule beside its near-real-time twin is reported. On a platform without a configured tenant, blocks are compared unless their `tenants` lists have nothing in common.
+The queries are compared without their comments and spacing, together with every setting of the block that decides what is found or whether it alerts, such as a threshold, an index or an exclusion. A HarfangLab YARA rule written as `strings` and `condition` is compared with its comments. The schedule, suppression, severity, title and response actions do not count, so a scheduled rule beside its near-real-time twin is reported. A rule whose status disables or removes it is not compared. On a platform without a configured tenant, blocks are compared unless their `tenants` lists have nothing in common.
 
 ## Example
 
