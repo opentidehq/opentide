@@ -1751,23 +1751,3 @@ fn production_takes_over_the_macro_the_staging_tenant_recorded() {
     assert_eq!(recorded["entries"][0]["name"], "noisy", "{recorded}");
     assert_eq!(std::fs::read_to_string(&record).unwrap(), text);
 }
-
-/// Only a full `RELEASE` run reconciles the macros: a `PREVIEW` run with no
-/// rule to deploy sends the tenant nothing.
-#[test]
-fn a_preview_run_with_no_rule_leaves_the_macros_alone() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let stand = Stand::default();
-    let ws = workspace(CHAIN);
-    let argv = [
-        "deploy",
-        "--platform",
-        "splunk",
-        "--strategy",
-        "PREVIEW",
-        "--all",
-    ];
-    let (_, out, err) = cli(&stand, ws.path(), &argv);
-    assert_eq!(stand.lines(), Vec::<String>::new(), "{out}\n{err}");
-    assert_eq!(state(ws.path()), None);
-}

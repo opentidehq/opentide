@@ -866,7 +866,7 @@ fn splunk_macros(
 
 /// Whether the run has Splunk macros to deploy with no rule changed: a full
 /// `RELEASE` run reconciles them, and a run narrowed to macros (a drift
-/// fix's) sends them.
+/// fix's) sends them. Any other run plans none with no rule selected.
 fn splunk_macros_pending(
     args: &Args,
     cx: &Context<'_>,
@@ -874,20 +874,16 @@ fn splunk_macros_pending(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
 ) -> bool {
-    (!args.splunk_macros.is_empty()
-        || (runs.contains(&StatusStrategy::Release)
-            && args.uuids.is_empty()
-            && args.files.is_empty()))
-        && splunk_macros(
-            args,
-            cx,
-            workspace,
-            owned,
-            runs,
-            &IndexMap::new(),
-            Ownership::StateFile,
-        )
-        .map_or(true, |run| !run.is_empty())
+    splunk_macros(
+        args,
+        cx,
+        workspace,
+        owned,
+        runs,
+        &IndexMap::new(),
+        Ownership::StateFile,
+    )
+    .map_or(true, |run| !run.is_empty())
 }
 
 /// A run outside a [`Sender`] (the dry run, the bulk guard), as the guards on
