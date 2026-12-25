@@ -604,6 +604,33 @@ mod lint {
         assert_eq!(shown, ["T1685", "T1686", "T0807"]);
     }
 
+    /// Two files with an edit at the same place: each finding is told its own.
+    #[test]
+    fn a_fix_is_told_to_the_finding_of_its_file() {
+        let fs = workspace();
+        fs.write("/ws/objects/threats/a.yaml", threat("A", "[T1562.001]"));
+        let other = threat("B", "[T1562.004]").replace(U1, U2);
+        fs.write("/ws/objects/threats/b.yaml", other);
+        let options = LintOptions {
+            fix: true,
+            ..options()
+        };
+        let report = run(&fs, &LintConfig::default(), &options);
+        let notes = report.findings.iter().map(|finding| {
+            let [(_, note)] = finding.diagnostic.notes.as_slice() else {
+                panic!("{:?}", finding.diagnostic.notes)
+            };
+            (finding.path(), note.as_str())
+        });
+        assert_eq!(
+            notes.collect::<Vec<_>>(),
+            [
+                ("objects/threats/a.yaml", "replaced T1562.001 with T1685"),
+                ("objects/threats/b.yaml", "replaced T1562.004 with T1686"),
+            ]
+        );
+    }
+
     #[test]
     fn a_rule_without_a_word_on_false_alarms_gets_a_note() {
         let fs = workspace();

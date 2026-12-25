@@ -2545,12 +2545,13 @@ fn write_fixes(fs: &dyn FileSystem, writer: Option<&dyn WriteFs>, findings: &mut
             diagnostic.notes.push(("note".to_owned(), note));
         }
         // The place is that of the text that is there now.
-        let moved = |column: usize| moved(&written, &entry.path, entry.line, column);
-        let start = entry.column.map(moved);
+        let moved = |line, column: Option<usize>| {
+            column.map(|column| moved(&written, &entry.path, line, column))
+        };
+        let start = moved(entry.line, entry.column);
         let end = match change {
             Some(change) => start.map(|start| start + change.after.chars().count()),
-            None if entry.end_line == entry.line => entry.end_column.map(moved),
-            None => entry.end_column,
+            None => moved(entry.end_line, entry.end_column),
         };
         (entry.column, diagnostic.column) = (start, start);
         (entry.end_column, diagnostic.end_column) = (end, end);
