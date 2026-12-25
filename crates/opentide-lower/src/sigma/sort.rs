@@ -63,6 +63,10 @@ use opentide_semantics::value::{Key, Text, Value, key, one};
 /// How a regular expression is read beside its pattern.
 #[verus_verify]
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the flags of a regular expression"
+)]
 pub(super) struct Flags {
     pub(super) any_case: bool,
     pub(super) lines: bool,
@@ -415,6 +419,10 @@ pub(super) fn number(of: &Scalar) -> Term {
         *of is Int || *of is Real,
     ensures
         as_text(number_of(*of)) == Some(r@),
+)]
+#[expect(
+    clippy::manual_unwrap_or_default,
+    reason = "the prover has no contract for `unwrap_or_default`"
 )]
 pub(super) fn as_shown(of: &Scalar) -> String {
     let of = match of {

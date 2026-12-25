@@ -2,3 +2,4 @@
   - `windash` and time modifiers on a field with a list of values
   - a regular expression or a keyword against a number
   - `windash` before `wide`, `utf16`, `cidr` or `fieldref`
+  - `windash` for a dash after a vowel sign, such as the one in `की-x`

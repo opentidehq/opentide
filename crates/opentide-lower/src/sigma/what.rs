@@ -33,6 +33,10 @@ pub(super) fn unsupported(name: &str) -> Cannot {
 
 /// A regular expression.
 #[verus_verify]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the flags of a regular expression"
+)]
 pub(super) struct Regex {
     pub(super) pattern: String,
     pub(super) any_case: bool,

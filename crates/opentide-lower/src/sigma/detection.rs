@@ -315,6 +315,7 @@ fn joined(plans: Vec<Plan>) -> Option<Plan> {
             says_plan(r.formal(), p) ==> is_rule(p, dialect, *document, *of, bare(filters@)),
         final(s).named() == old(s).named(),
 )]
+#[expect(clippy::too_many_lines, reason = "most are its proof")]
 pub(super) fn detection(
     s: &mut Session<'_>,
     dialect: Dialect,
@@ -463,6 +464,10 @@ fn aggregated(s: &Session<'_>, of: Plan, at: ByteSpan) -> Plan {
         each_comes(parts_of(*unknown, *own, filters@), dialect, each),
     ensures
         comes(r, dialect, all_say(parts_of(*unknown, *own, filters@).len(), each)),
+)]
+#[expect(
+    clippy::ref_option,
+    reason = "the contract is of the rule's own `Option`"
 )]
 fn put_together(unknown: &Option<Predicate>, own: &Predicate, filters: &[Predicate]) -> Predicate {
     proof_decl! { let ghost parts = parts_of(*unknown, *own, filters@); }
@@ -832,6 +837,10 @@ pub(super) fn is_for(filter: &Filter, document: &Document, logsource: &Logsource
     ensures
         r == (text_of(*word) == Some(text@)),
 )]
+#[expect(
+    clippy::ref_option,
+    reason = "the contract is of the rule's own `Option`"
+)]
 fn is_called(word: &Option<Word>, text: &str) -> bool {
     match word {
         Some(word) => word.text.as_str() == text,
@@ -854,6 +863,10 @@ fn covers(filter: &Logsource, rule: &Logsource) -> bool {
 #[verus_spec(r =>
     ensures
         r == (*filter is Some ==> text_of(*filter) == text_of(*rule)),
+)]
+#[expect(
+    clippy::ref_option,
+    reason = "the contract is of the rule's own `Option`"
 )]
 fn has_part(filter: &Option<Word>, rule: &Option<Word>) -> bool {
     match filter {
@@ -896,6 +909,10 @@ fn source(of: &Logsource) -> Option<Vec<String>> {
 #[verus_spec(r =>
     ensures
         r == meaning::can_name(*part),
+)]
+#[expect(
+    clippy::ref_option,
+    reason = "the contract is of the rule's own `Option`"
 )]
 fn can_name(part: &Option<Word>) -> bool {
     match part {
@@ -945,6 +962,10 @@ fn is_name(text: &str) -> bool {
 #[verus_spec(r =>
     ensures
         r@ == part_named(*of),
+)]
+#[expect(
+    clippy::ref_option,
+    reason = "the contract is of the rule's own `Option`"
 )]
 fn part(of: &Option<Word>) -> &str {
     match of {

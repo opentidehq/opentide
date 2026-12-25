@@ -139,8 +139,12 @@ pub open spec fn of_word(of: Sym) -> bool {
     of matches Sym::Is(c) && (letter_or_digit(c) || c == '_')
 }
 
-/// Whether Unicode has a character as a letter or a number.
-pub uninterp spec fn letter_or_digit(c: char) -> bool;
+/// Whether Unicode has a character as a letter or a number: what `\w` is in Python, besides `_`. A
+/// mark that is written on a letter is neither.
+pub open spec fn letter_or_digit(c: char) -> bool {
+    let kind = opentide_semantics::unicode::category(c).0;
+    kind == 'L' || kind == 'N'
+}
 
 /// Whether pySigma replaces the character at a place: a `-` or `/` with no word before it and one
 /// behind it (`\B[-/]\b`).

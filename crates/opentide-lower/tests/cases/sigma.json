@@ -2663,6 +2663,33 @@
   ]
  },
  {
+  "name": "windash of a dash after a vowel's sign, as pySigma",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: 'की-x'\n  condition: s\n",
+  "covers": [
+   "modifier::windash"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (modifiers)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "की-x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "की/x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
   "name": "windash of a dash within a word, as the specification",
   "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: 'a-b'\n  condition: s\n",
   "covers": [

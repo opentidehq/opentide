@@ -358,6 +358,10 @@ proof fn lemma_fields(q: Asked, w: World, r: Predicate, subject: Term, op: Op, t
         r@.len() == picked(all@, sort(kind)).len(),
         forall|i: int| 0 <= i < r@.len() ==> is_field(#[trigger] r@[i], name_of(picked(all@, sort(kind))[i])),
 )]
+#[expect(
+    clippy::collapsible_if,
+    reason = "the prover reads no `let` in a condition with more"
+)]
 fn terms(all: &[Made], kind: Kind) -> Vec<Term> {
     let mut out = Vec::new();
     let mut n = 0;

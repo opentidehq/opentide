@@ -274,6 +274,7 @@ pub use source::Event;
 pub use stand::{same_key, stand};
 pub use sums::list_sum;
 pub use tested::{Testing, test};
+pub use unicode::category;
 pub use value::Value;
 pub use walk::{Found, all_parts};
 pub use worded::{Cut, Tokenizer, all_words};

@@ -570,9 +570,7 @@ fn exists(
         return Err(unsupported("exists"));
     };
     // What the other modifiers make of `true` is not compared, but has to be something.
-    if let Err(cannot) = groups(f, ms, says, Reading::Flags) {
-        return Err(cannot);
-    }
+    groups(f, ms, says, Reading::Flags)?;
     let field = Term::field(name, None);
     proof_decl! { let ghost field_is = field; }
     let there = Predicate::present(field);
@@ -640,10 +638,7 @@ fn readings(
         }
     };
     proof! { assert(two_readings(*f)); }
-    let (all, _) = match groups(f, ms, says, second) {
-        Ok(all) => all,
-        Err(cannot) => return Err(cannot),
-    };
+    let (all, _) = groups(f, ms, says, second)?;
     let other = under(s, name, f, all, says, second, dialect);
     let Some(first) = first else {
         // What pySigma refuses has only the specification's reading.
@@ -679,10 +674,7 @@ pub(super) fn lowered(
     if says.exists {
         return exists(name, f, &ms, &says, dialect);
     }
-    let of = match readings(s, name, f, &ms, &says, dialect) {
-        Ok(of) => of,
-        Err(cannot) => return Err(cannot),
-    };
+    let of = readings(s, name, f, &ms, &says, dialect)?;
     proof_decl! { let ghost of_is = of; }
     let r = if says.negated { Predicate::not(of) } else { of };
     proof! {

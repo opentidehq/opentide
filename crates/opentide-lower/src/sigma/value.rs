@@ -1739,14 +1739,13 @@ fn is_word(of: Step) -> bool {
 }
 
 /// Whether Unicode has a character as a letter or a number.
-// unproved(library): the standard library's tables of Unicode
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == letter_or_digit(c),
 )]
 fn is_letter_or_digit(c: char) -> bool {
-    c.is_alphanumeric()
+    let (kind, _) = opentide_mir::category(c);
+    kind == 'L' || kind == 'N'
 }
 
 /// How the bytes of a text are made before Base64 encodes them.
@@ -2063,14 +2062,13 @@ mod tests {
         );
     }
 
-    /// What the proof takes on trust: which characters are letters or numbers. A combining mark
-    /// is one where Unicode has it as alphabetic.
+    /// As Python's `\w` has it, which is not what Unicode calls alphabetic: a vowel's sign is a
+    /// mark.
     #[test]
     fn a_letter_or_a_number_is_one_of_any_script() {
         let yes = [
             'a', 'Z', '0', '9', // ASCII
             'é', 'ß', 'ª', 'µ', '²', '½', // Latin-1
-            '\u{345}', '\u{940}', // combining marks that are alphabetic
             '٣', '३', '௰', 'Ⅻ', // numbers of other scripts
             '中', 'ا',
         ];
@@ -2080,7 +2078,7 @@ mod tests {
         let no = [
             '_', '-', '/', ' ', '\0', // ASCII
             '×', '÷', '·', '«', '©', '\u{a0}', '\u{ad}', // Latin-1
-            '\u{300}', '\u{301}', '\u{94d}', // combining marks that are not
+            '\u{300}', '\u{301}', '\u{94d}', '\u{345}', '\u{940}', // marks, some alphabetic
             '\u{2013}', '\u{2014}', '\u{2015}', '😀',
         ];
         for c in no {

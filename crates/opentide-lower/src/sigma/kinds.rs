@@ -432,6 +432,10 @@ proof fn lemma_together(
     ensures
         says_one(r, subject, all@, exact, dialect),
 )]
+#[expect(
+    clippy::collapsible_if,
+    reason = "the prover reads no `let` in a condition with more"
+)]
 pub(super) fn one_of_all(subject: Term, all: &[Made], exact: bool, dialect: Dialect) -> Predicate {
     let kinds = kinds(all);
     let mut parts = tests(&subject, all, &kinds, exact, dialect);
