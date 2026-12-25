@@ -1,6 +1,6 @@
 //! ES|QL's grammar, as the specification the parser is proved equal to: each
 //! rule is a reader, from where it starts to where it ends (`None` when the
-//! tokens there are not one). It restates Elasticsearch's `EsqlBaseParser.g4`
+//! tokens there are not one). It states Elasticsearch's `EsqlBaseParser.g4`
 //! with its precedence written out, one level per operator (`expr`).
 //!
 //! It is read by a proof run alone. The rules read significant tokens
@@ -12,7 +12,8 @@
 //!
 //! What it accepts that Elasticsearch refuses, and the analysis reports: a
 //! command the grammar does not know (`unknown`), and a reserved word as a
-//! name (`x == not`).
+//! name (`x == not`). What it refuses that Elasticsearch accepts, such as a
+//! signed number as a command's constant: opentidehq/opentide#5359.
 
 use crate::parser::{
     ADDITIVE, AND, CAST, COMPARISON, CONDITION, Item, MULTIPLICATIVE, OR, Reserved, UNARY,

@@ -108,4 +108,14 @@ fn every_recursive_construct_survives_1000_and_1100_levels() {
     // A call is two levels: 1,000 calls past the limit are one diagnostic.
     assert_eq!(errors(wrap("f(", ")", 1_000)), 1);
     assert_eq!(errors(wrap("f(", ")", 500)), 0);
+    // A map in a map is one level.
+    let maps = |n: usize| {
+        format!(
+            "FROM logs-* | WHERE f(1, {}1{})",
+            "{\"k\": ".repeat(n),
+            "}".repeat(n)
+        )
+    };
+    assert_eq!(errors(maps(1_000)), 0);
+    assert_eq!(errors(maps(5_000)), 1);
 }
