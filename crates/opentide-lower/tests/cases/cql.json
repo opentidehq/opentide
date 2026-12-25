@@ -11132,7 +11132,7 @@
   "query": "x=45*",
   "covers": [],
   "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
   "events": [
    {
     "fields": {
@@ -11163,7 +11163,7 @@
   "query": "x=*56",
   "covers": [],
   "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
   "events": [
    {
     "fields": {
@@ -11194,7 +11194,7 @@
   "query": "x=*5*",
   "covers": [],
   "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
   "events": [
    {
     "fields": {
@@ -11225,7 +11225,7 @@
   "query": "x=/45/",
   "covers": [],
   "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
   "events": [
    {
     "fields": {
@@ -11256,7 +11256,7 @@
   "query": "in(field=\"x\", values=[\"456\",\"7\"])",
   "covers": [],
   "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "source": "https://library.humio.com/data-analysis/functions-in.html",
   "events": [
    {
     "fields": {
@@ -11287,7 +11287,7 @@
   "query": "in(field=\"x\", values=[\"45*\"])",
   "covers": [],
   "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "source": "https://library.humio.com/data-analysis/functions-in.html",
   "events": [
    {
     "fields": {
@@ -11306,6 +11306,92 @@
    },
    {
     "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a boolean is read as its text",
+  "query": "x=true",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "x": true
+    }
+   },
+   {
+    "fields": {
+     "x": "true"
+    }
+   },
+   {
+    "fields": {
+     "x": false
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a boolean is read as its text: not equal",
+  "query": "x!=true",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "x": true
+    }
+   },
+   {
+    "fields": {
+     "x": "true"
+    }
+   },
+   {
+    "fields": {
+     "x": false
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "a number is read as its text: free text",
+  "query": "4625",
+  "covers": [],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "x": 4625
+    }
+   },
+   {
+    "fields": {
+     "x": "a4625"
+    }
+   },
+   {
+    "fields": {
+     "x": 12
+    }
    }
   ],
   "ids": [

@@ -105,9 +105,24 @@ pub(super) enum Grammar {
 }
 
 /// An undecided comparison is false, in both grammars, but for an order that
-/// `search` negates.
+/// `search` negates. A pattern reads a number as its text, which every field
+/// of Splunk is.
 pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
-    Predicate::test(of, op, vec![value], Truth::False)
+    let on_text = matches!(
+        op,
+        Op::Prefix(_)
+            | Op::Suffix(_)
+            | Op::Contains(_)
+            | Op::Glob(..)
+            | Op::Regex(..)
+            | Op::Word(..)
+    );
+    let test = Predicate::test(of, op, vec![value], Truth::False);
+    if on_text {
+        test.converted(As::Str)
+    } else {
+        test
+    }
 }
 
 /// A pattern without a leading `(?i)`, and the letter case that says.

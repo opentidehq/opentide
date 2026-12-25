@@ -487,8 +487,7 @@ impl Lowerer<'_> {
                 As::Str,
                 As::Number,
             )),
-            (false, true) => test.converted(As::Str),
-            (false, false) => test,
+            (false, _) => test.converted(As::Str),
         }
     }
 
