@@ -138,7 +138,7 @@ pub(super) fn tabular_expression(p: &mut P<'_>) {
         ready(*final(p)),
         within(final(p)@, old(p)@, g::stages(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
 )]
-fn stages(p: &mut P<'_>) {
+pub(super) fn stages(p: &mut P<'_>) {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant_except_break
             ready(*p),
@@ -1912,7 +1912,7 @@ fn search_body(p: &mut P<'_>, find: Find) {
     }
     // `search *`: every row, the star standing alone where the predicate is.
     // Elsewhere a bare `*` is no expression (`T | where *` is an error).
-    if !find && p.at(K::STAR) && matches!(p.nth(1), K::EOF | K::PIPE | K::R_PAREN | K::SEMICOLON) {
+    if !find && p.at(K::STAR) && statement::value_ends(p, 1) {
         let m = p.start();
         p.bump();
         p.done(m, K::STAR_EXPR);

@@ -1109,15 +1109,24 @@ pub open spec fn materialized(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `let_value: function | table | expr stages`. A lone name or call is a table.
-/// An expression that a `|` follows is a query to Kusto.
+/// `let_value: function | bound`.
 #[verifier::opaque]
 pub open spec fn let_value(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 2nat,
 {
     if function_starts(t, i) {
         function(t, i)
-    } else if names_dynamic(t, i) {
+    } else {
+        bound(t, i)
+    }
+}
+
+/// `bound: table | expr stages`, what a name is bound to and a body ends in: a
+/// table or a scalar. A lone name or call is a table. An expression that a `|`
+/// follows is a query to Kusto.
+#[verifier::opaque]
+pub open spec fn bound(t: Seq<Tok>, i: int) -> Option<int> {
+    if names_dynamic(t, i) {
         expr(t, i)
     } else if table_starts(t, i) {
         table(t, i)
@@ -1129,19 +1138,21 @@ pub open spec fn let_value(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// Whether a function starts at `i`: `(...) {` or `view(...) {`. `view()` is one
-/// whatever follows it, as Kusto reads it.
+/// Whether a function starts at `i`, where a `let` binds one: `(...) {` or
+/// `view(...) {`. `view()` is one whatever follows it, as Kusto reads it.
 pub open spec fn function_starts(t: Seq<Tok>, i: int) -> bool {
+    opens_body(t, i) || view(t, i) && on(t, i + 1, K::L_PAREN) && on(t, i + 2, K::R_PAREN)
+}
+
+/// Whether the parameters of a function are at `i` with the `{` of its body
+/// after them.
+pub open spec fn opens_body(t: Seq<Tok>, i: int) -> bool {
     let open = if view(t, i) {
         i + 1
     } else {
         i
     };
-    on(t, open, K::L_PAREN) && (view(t, i) && on(t, i + 2, K::R_PAREN) || on(
-        t,
-        after_group(t, open),
-        K::L_BRACE,
-    ))
+    on(t, open, K::L_PAREN) && on(t, after_group(t, open), K::L_BRACE)
 }
 
 /// Whether the word at `i` is `view`.
@@ -1240,7 +1251,9 @@ pub open spec fn function(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `body: let_statement* let_value ";"? "}"`.
+/// `body: let_statement* bound ";"? "}"`. A function is no value of a body,
+/// though a `let` in it may bind one. A `view()` that no `{` follows is a call
+/// there.
 #[verifier::opaque]
 pub open spec fn body(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 3nat,
@@ -1255,7 +1268,7 @@ pub open spec fn body(t: Seq<Tok>, i: int) -> Option<int>
             None => None,
         }
     } else {
-        match let_value(t, i) {
+        match body_value(t, i) {
             Some(e) => then(
                 t,
                 Some(
@@ -1269,6 +1282,15 @@ pub open spec fn body(t: Seq<Tok>, i: int) -> Option<int>
             ),
             None => None,
         }
+    }
+}
+
+/// What a body ends in: `bound`, and never a function.
+pub open spec fn body_value(t: Seq<Tok>, i: int) -> Option<int> {
+    if opens_body(t, i) {
+        None
+    } else {
+        bound(t, i)
     }
 }
 
