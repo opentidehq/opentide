@@ -819,6 +819,26 @@ mod tests {
         );
     }
 
+    /// What is wrong between brackets ends at the bracket that closes them: one
+    /// error, and what follows is read.
+    #[test]
+    fn an_error_between_brackets_ends_at_their_own_closing_one() {
+        for source in ["a: { b: c : d } and e: f", "(a: b : c) and e: f"] {
+            let errors = parse(source, false).1.errors;
+            let messages: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
+            assert_eq!(messages, [UNEXPECTED], "{source}");
+        }
+        // The other kind of bracket closes nothing.
+        for (source, missing) in [
+            ("a: { b: c : d )", MISSING_BRACE),
+            ("(a: b : c }", MISSING_PAREN),
+        ] {
+            let errors = parse(source, false).1.errors;
+            let messages: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
+            assert_eq!(messages, [UNEXPECTED, missing], "{source}");
+        }
+    }
+
     /// A rejected text builds no tree through the public `parses` (ADR 0014
     /// §7): the other engine asks it of every query its own grammar rejects.
     #[test]

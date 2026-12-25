@@ -170,7 +170,7 @@ fn only_what_no_alert_reads_is_left_out() {
     );
 }
 
-/// The grammar reads a call, or a value in brackets, as a table.
+/// The grammar reads a call as a table, also one in brackets.
 #[test]
 fn a_let_of_a_value_reads_as_the_value_written_in_place() {
     let module = |query: &str| {

@@ -580,8 +580,6 @@ mod tests {
     use opentide_core::LanguageId;
     use opentide_workspace::FileSystem as _;
 
-    /// A host keeps an [`ObjectFindings`] while the disk changes: where a link
-    /// leads is read for each file it asks about.
     /// What the first check of a process reads once is parsed ahead of it.
     #[test]
     fn warming_up_generates_the_configuration_schemas() {
@@ -593,6 +591,8 @@ mod tests {
         }
     }
 
+    /// A host keeps an [`ObjectFindings`] while the disk changes: where a link
+    /// leads is read for each file it asks about.
     #[cfg(unix)]
     #[test]
     fn object_findings_follow_a_link_that_was_pointed_elsewhere() {
