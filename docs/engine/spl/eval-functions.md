@@ -238,6 +238,25 @@ Rare in detections. Citation: [Trig and Hyperbolic functions](https://docs.splun
 
 ---
 
+## Types
+
+Splunk checks the types of an `eval` or `where` expression before the search runs, and refuses the search where they do not fit. opentide reports the same as `spl_type_mismatch`, `spl_function_arguments` and `spl_unknown_function` (`crates/opentide-spl/src/types.rs`). The rules are measured on Splunk 10.6.1 ([#5109](https://github.com/opentidehq/opentide/issues/5109)); `crates/opentide-spl/tests/data/eval_functions.txt` holds its answer for each function with each mix of argument types.
+
+- A **field** is a number or a text, so it fits where either does. It is never a condition: `where user` and `NOT user` are refused.
+- `=`, `!=`, `<`, `<=`, `>` and `>=` compare two values of one type. `=` and `!=` also compare two conditions.
+- `+` takes two numbers or two texts. `-`, `*`, `/` and `%` take numbers. `.` takes numbers and texts, and gives a text.
+- `*`, `/`, `%` and a sign bind tighter than `.`, and `+`, `-` and `.` are one level, read from the left: `a.b*2` is `a . (b*2)`, and `1-a.b` is `(1-a) . b`. Both are texts.
+- A **name with a point** outside single quotes joins fields: `foo.bar > 5` is refused, `'foo.bar' > 5` is not.
+- `AND`, `OR`, `XOR` and `NOT` take conditions, `where` needs one, and `eval` cannot assign one.
+- `if` and `case` give the type their values share. With a number and a text among them the result fits as a field does.
+- `json_extract` and the other functions that return a value of the JSON fit everywhere, but as the whole of a `where`.
+- `IN` takes a list of expressions between commas, or an empty one.
+- A sign stands right before its value (`a > -1`, not `a > - 1`). A negation is no side of another operator without parentheses: `a = (NOT isnull(b))`.
+
+A type that opentide cannot know is not reported: a macro, a `$token$`, a subsearch, and what is made of one. Nor is what depends on a constant's value (`ln(0)` is null).
+
+---
+
 ## Detection snippets
 
 ```spl

@@ -48,6 +48,7 @@ pub use catalog_model::{CommandOption, CommandRow, DatamodelRow, FieldRow, Funct
 mod catalog_model;
 mod index;
 mod parens;
+mod types;
 
 pub use opentide_highlight::AnalyzeResult;
 

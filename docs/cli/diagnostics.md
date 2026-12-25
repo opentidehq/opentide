@@ -634,13 +634,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
 | [`spl_empty_command`](#spl_empty_command) | A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time. |
 | [`spl_empty_stage`](#spl_empty_stage) | A trailing | with no command; Splunk ignores it. |
+| [`spl_function_arguments`](#spl_function_arguments) | An eval function with too few or too many arguments, which Splunk refuses. |
 | [`spl_leading_not`](#spl_leading_not) | A base search that starts with NOT scans every event before excluding any. |
 | [`spl_parse_error`](#spl_parse_error) | The SPL search does not parse. |
 | [`spl_search_operator`](#spl_search_operator) | A search clause compares with an operator search does not have (`==`, `<>`, `=>`, `=<`, `!~`): Splunk accepts it but the comparison never matches, or `=~`, which compares with a value that starts with `~`. |
 | [`spl_subsearch_truncation`](#spl_subsearch_truncation) | A subsearch is silently truncated at its result or time limit. |
+| [`spl_type_mismatch`](#spl_type_mismatch) | An eval or where expression with a value of the wrong type, which Splunk refuses. |
 | [`spl_unknown_command`](#spl_unknown_command) | The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms. |
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
+| [`spl_unknown_function`](#spl_unknown_function) | A function Splunk's eval and where do not have. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
 | [`splunk_frequency`](#splunk_frequency) | A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule. |
 | [`splunk_frequency_uneven`](#splunk_frequency_uneven) | A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart. |
@@ -12379,6 +12382,22 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
+## spl_function_arguments
+
+An eval function with too few or too many arguments, which Splunk refuses.
+
+Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```bash
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
+
 ## spl_leading_not
 
 A base search that starts with NOT scans every event before excluding any.
@@ -12443,6 +12462,28 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
+## spl_type_mismatch
+
+An eval or where expression with a value of the wrong type, which Splunk refuses.
+
+Reported by the analysis engine in an SPL query (`splunk`), at the value or the operator. It is an error, a query the platform would reject: `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and an editor running `opentide lsp start` shows it. Splunk checks these types before a search runs and answers `Type checking failed` or `The arguments to the 'len' function are invalid`.
+
+A field can hold a number or a text, so a field alone is never reported where either fits. What a function or an operator returns has one type: `strftime` and `substr` return a text, `round` and `len` a number, `isnull` and `match` a condition (true or false).
+
+A name with a point is a text too: outside single quotes `.` joins two values, so `foo.bar > 5` joins the fields `foo` and `bar` and compares a text with a number.
+
+Nothing is reported about a macro, a `$token$` or a subsearch, nor about what is made of one.
+
+#### Example
+
+```spl
+index=main | eval hour=strftime(_time, "%H") | where strftime(_time, "%H") > 18
+```
+
+#### How to fix
+
+Make both sides one type: `tonumber(strftime(_time, "%H")) > 18`, or `substr(code, 1, 2)="10"` with the number in quotes. Write a field whose name has a point in single quotes (`'foo.bar' > 5`). Give `where` a comparison (`where isnotnull(user)`, not `where user`), and give `eval` a value: `eval ok=if(a=1, 1, 0)`, not `eval ok=(a=1)`.
+
 ## spl_unknown_command
 
 The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms.
@@ -12488,6 +12529,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## spl_unknown_datamodel_field
 
 The field is not in the CIM data model the search reads.
+
+Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```bash
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
+
+## spl_unknown_function
+
+A function Splunk's eval and where do not have.
 
 Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

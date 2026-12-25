@@ -5173,7 +5173,7 @@ impl Comparison {
     }
 }
 
-/// `BinExpr = (Expr | ValueList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*`
+/// `BinExpr = (Expr | ExprList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BinExpr {
     syntax: SyntaxNode,
@@ -5211,9 +5211,9 @@ impl BinExpr {
             ],
         );
         probe.nodes(
-            "value_lists",
-            self.value_lists(),
-            &[SyntaxKind::VALUE_LIST as u16],
+            "expr_lists",
+            self.expr_lists(),
+            &[SyntaxKind::EXPR_LIST as u16],
         );
         probe.token("or_token", self.or_token(), &[T![or] as u16]);
         probe.token("xor_token", self.xor_token(), &[T![xor] as u16]);
@@ -5242,8 +5242,8 @@ impl BinExpr {
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
     }
-    /// The `ValueList` children.
-    pub fn value_lists(&self) -> AstChildren<ValueList> {
+    /// The `ExprList` children.
+    pub fn expr_lists(&self) -> AstChildren<ExprList> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -5426,6 +5426,65 @@ impl ParenExpr {
     /// The `Expr` child.
     pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
+    }
+}
+
+/// `ExprList = '(' (Expr | ',')* ')'`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ExprList {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for ExprList {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::EXPR_LIST
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl ExprList {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SUBSEARCH as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+            ],
+        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The `Expr` children.
+    pub fn exprs(&self) -> AstChildren<Expr> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
@@ -6103,6 +6162,16 @@ impl ParenExpr {
     }
 }
 
+impl ExprList {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "ExprList", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 /// Every node kind's reader for [`exercise`].
 static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     SourceFile::exercise_node,
@@ -6172,6 +6241,7 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     BinExpr::exercise_node,
     UnaryExpr::exercise_node,
     ParenExpr::exercise_node,
+    ExprList::exercise_node,
 ];
 
 /// Reads every accessor of every typed node in `root`'s tree, checks each
@@ -7235,7 +7305,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::BIN_EXPR as u16,
         name: "BinExpr",
-        text: "(Expr | ValueList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*",
+        text: "(Expr | ExprList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*",
         rule: Rule::Rep(&Rule::Alt(&[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::BIN_EXPR as u16),
@@ -7249,7 +7319,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::NUMBER as u16),
                 Rule::Kind(SyntaxKind::BOOLEAN as u16),
             ]),
-            Rule::Kind(SyntaxKind::VALUE_LIST as u16),
+            Rule::Kind(SyntaxKind::EXPR_LIST as u16),
             Rule::Kind(T![or] as u16),
             Rule::Kind(T![xor] as u16),
             Rule::Kind(T![and] as u16),
@@ -7315,6 +7385,30 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::NUMBER as u16),
                 Rule::Kind(SyntaxKind::BOOLEAN as u16),
             ]),
+            Rule::Kind(T![')'] as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::EXPR_LIST as u16,
+        name: "ExprList",
+        text: "'(' (Expr | ',')* ')'",
+        rule: Rule::Seq(&[
+            Rule::Kind(T!['('] as u16),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                    Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::NUMBER as u16),
+                    Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                ]),
+                Rule::Kind(T![,] as u16),
+            ])),
             Rule::Kind(T![')'] as u16),
         ]),
     },

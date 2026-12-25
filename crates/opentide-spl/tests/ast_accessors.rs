@@ -225,9 +225,10 @@ accessors! {
         CatalogCommandName => [catalog_command_word_token],
         ArgumentList => [macro_calls, subsearches, search_booleans, command_options, comparisons, function_calls, strs, identifiers, numbers, globs, search_words, comma_token],
         Comparison => [field, operator, value],
-        BinExpr => [exprs, value_lists, or_token, xor_token, and_token, eqeq_token, neq_token, l_angle_token, r_angle_token, lteq_token, gteq_token, eq_token, like_token, in_token, plus_token, minus_token, dot_token, star_token, slash_token, percent_token],
+        BinExpr => [exprs, expr_lists, or_token, xor_token, and_token, eqeq_token, neq_token, l_angle_token, r_angle_token, lteq_token, gteq_token, eq_token, like_token, in_token, plus_token, minus_token, dot_token, star_token, slash_token, percent_token],
         UnaryExpr => [operator, expr],
         ParenExpr => [l_paren_token, expr, r_paren_token],
+        ExprList => [l_paren_token, exprs, comma_token, r_paren_token],
 }
 
 /// Every `.spl` file under `crates/testdata`, without a corpus file's tag line.

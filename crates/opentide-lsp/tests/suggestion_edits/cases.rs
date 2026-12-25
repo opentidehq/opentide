@@ -24,6 +24,7 @@ const CASES: &[Case] = &[
     edit("tide", "microsoft_defender_unprojected_output", "  microsoft_defender:\n    query: DeviceProcessEvents | where FileName == \"cmd.exe\"\n"),
     // SPL
     edit("spl", "spl_unknown_command", "index=main | stast count by host"),
+    edit("spl", "spl_unknown_function", "index=main | eval size=lenn(user)"),
     edit("spl", "spl_search_operator", "index=main host==web01"),
     edit("spl", "spl_search_operator", "index=main host<>web01"),
     edit("spl", "spl_command_without_pipe", "stats count by host"),

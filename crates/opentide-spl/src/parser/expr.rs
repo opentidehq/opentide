@@ -108,7 +108,7 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
             p.bump_as(kind.raw());
             if kind == K::IN_KW {
                 if at(p, K::L_PAREN) {
-                    search::value_list(p);
+                    expression_list(p);
                 } else if at(p, K::MACRO_TOKEN) {
                     // A macro that expands to the list.
                     leaf_marker(p, K::MACRO_CALL, K::MACRO_TOKEN);
@@ -130,6 +130,32 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
         p.exit();
     }
     Some(lhs)
+}
+
+/// `( a, len(b), c = 1 )`, the list of `IN`: expressions between commas, or none (measured on
+/// Splunk 10.6.1). A search's list, which has words and blanks, is `search::value_list`.
+fn expression_list(p: &mut Parser<'_>) {
+    if !p.enter() {
+        return;
+    }
+    let m = p.start();
+    p.bump();
+    if !at(p, K::R_PAREN) {
+        loop {
+            if expression(p).is_none() {
+                p.error("expected a value");
+                break;
+            }
+            if !p.eat(K::COMMA.raw()) {
+                break;
+            }
+        }
+    }
+    if !p.eat(K::R_PAREN.raw()) {
+        p.error("missing `)`");
+    }
+    m.complete(p, K::EXPR_LIST.raw());
+    p.exit();
 }
 
 /// A negation over a comparison, a sign over one primary, or a primary.
@@ -401,7 +427,7 @@ mod tests {
             assert!(render(valid).ends_with("--\n"), "{valid}");
         }
         let out = render(r#"| where x IN ("a", b) and not y"#);
-        assert!(out.contains("VALUE_LIST") && out.ends_with("--\n"), "{out}");
+        assert!(out.contains("EXPR_LIST") && out.ends_with("--\n"), "{out}");
         let out = render("| where x IN `private_ranges` and not y");
         assert!(out.contains("MACRO_CALL") && out.ends_with("--\n"), "{out}");
         assert!(render("| where x IN y").contains("expected a list of values after `IN`"));
