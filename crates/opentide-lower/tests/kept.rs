@@ -41,6 +41,24 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
             "let f = (e: string) { T | foo e }; f(not(a or b))",
             vec!["foo e", "f(not(a or b))"],
         ),
+        // An argument more than `g` takes.
+        (
+            "kql",
+            "let g = (e: long) { e + 1 }; T | extend x = g(1, b)",
+            vec!["g(1, b)"],
+        ),
+        (
+            "kql",
+            "let h = (t: (a: long), n: long) { t | take n }; T | where c == 7 | invoke h(1, 2)",
+            vec!["invoke h(1, 2)", r#""field":"c""#],
+        ),
+        // A row that is short.
+        (
+            "kql",
+            r#"datatable(a: long, b: string)[1, "x", 2]"#,
+            vec![r#"[1, \"x\", 2]"#],
+        ),
+        ("kql", "T | invoke z(k=5)", vec!["k=5"]),
         ("kql", "T | union not(a or b)", vec![r#""box":"not""#]),
         (
             "spl",

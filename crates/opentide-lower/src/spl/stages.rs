@@ -48,16 +48,12 @@ fn fits(name: &str, keys: &[(String, String)], outputs: &[(String, String)]) -> 
     !name.is_empty() && !keys.is_empty() && !outputs.is_empty() && !twice && !unnamed
 }
 
-fn is_name(of: &Node) -> bool {
-    matches!(of.kind(), K::IDENTIFIER | K::STR | K::GLOB)
-}
-
 /// The names a stage lists, `None` where one is no name.
 fn listed(of: &Node) -> Option<Vec<String>> {
     of.children()
         .filter(|n| !matches!(n.kind(), K::COMMAND_OPTION | K::DEDUP_OPTION))
         .map(|n| match n.kind() {
-            _ if is_name(&n) => Some(tree::name(&n)),
+            K::IDENTIFIER | K::STR | K::GLOB => Some(tree::name(&n)),
             _ => None,
         })
         .collect()
@@ -66,8 +62,8 @@ fn listed(of: &Node) -> Option<Vec<String>> {
 /// `a as b`: the two names of an item.
 fn pair(of: &Node) -> Option<(String, String)> {
     match nodes(of).as_slice() {
-        // A call or a condition is no name, and what is in it would be lost.
-        [old, new] if tree::has(of, K::AS_KW) && [old, new].into_iter().all(is_name) => {
+        // `count(x)` is a column's name. A condition is none, and would be lost.
+        [old, new] if tree::has(of, K::AS_KW) && ![old, new].into_iter().any(tree::joins) => {
             Some((tree::name(old), tree::name(new)))
         }
         _ => None,
@@ -156,7 +152,10 @@ impl Lowering<'_> {
             let inputs = if first { Vec::new() } else { vec![table.plan] };
             return Table::unknown(Plan::boxed(boxed, inputs, BoxRows::Any));
         };
-        let sets = self.sets(name, of);
+        // A column without a name is none that a box can say it sets.
+        let sets = self
+            .sets(name, of)
+            .filter(|all| all.iter().all(|n| !n.is_empty()));
         let plan = Plan::boxed(boxed, vec![table.plan], rows);
         let mut after = Table { plan, ..table };
         if let Some(sets) = sets {

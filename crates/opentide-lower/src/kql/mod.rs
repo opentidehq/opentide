@@ -400,14 +400,23 @@ impl Kql<'_> {
         of.extend(self.definitions(text, span(node).start));
         for call in self.s.via() {
             let Some(at) = call.at else { continue };
-            let text = self.source.get(at.start..at.end).unwrap_or_default();
-            if text.ends_with(')') {
-                let text = vec![BoxArgument::Of(Term::text(text))];
+            let text = self.called(at);
+            if !text.is_empty() {
                 let call = Term::boxed(Boxed::new("call", Why::Unsupported, text));
                 of.push(BoxArgument::Of(call.at(at, &[])));
             }
         }
         of
+    }
+
+    /// The text of a call, for a box that has the function's name alone. A name
+    /// that is no call says no more.
+    fn called(&self, at: ByteSpan) -> Vec<BoxArgument> {
+        let text = self.source.get(at.start..at.end).unwrap_or_default();
+        let call = text
+            .ends_with(')')
+            .then(|| BoxArgument::Of(Term::text(text)));
+        call.into_iter().collect()
     }
 
     /// The `let`s that a text reads, of those that end before a place, and the

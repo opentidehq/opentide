@@ -464,7 +464,7 @@ impl Kql<'_> {
             Some(Bound::Tabular(..) | Bound::Plan(..)) => {
                 let table = self.table_named(name, at, env);
                 self.scalar(table)
-                    .unwrap_or_else(|| self.undefined(name, at.start))
+                    .unwrap_or_else(|| self.undefined(name, at))
             }
             Some(Bound::Function(..)) => self.function(name, at, &[], env, row),
             Some(Bound::Root) | None => Expressed::Value(
@@ -486,7 +486,7 @@ impl Kql<'_> {
         make: impl FnOnce(&mut Self) -> Expressed,
     ) -> Expressed {
         if !self.may_expand() {
-            return self.undefined(name.trim_start_matches("let::"), at.start);
+            return self.undefined(name.trim_start_matches("let::"), at);
         }
         self.enter(name, at);
         let result = make(self);
@@ -515,11 +515,13 @@ impl Kql<'_> {
     }
 
     /// A name of the query that is not lowered: a box with its definition.
-    fn undefined(&mut self, name: &str, before: usize) -> Expressed {
-        let mut of = self.definitions(name, before);
+    fn undefined(&mut self, name: &str, at: ByteSpan) -> Expressed {
+        let mut of = self.called(at);
+        of.extend(self.definitions(name, at.start));
         of.push(BoxArgument::Row);
         let of = Boxed::new(name, Why::Unsupported, of);
-        Expressed::Value(Term::boxed(of), Type::Dyn)
+        let of = Term::boxed(of).at(self.s.place(at), self.s.via());
+        Expressed::Value(of, Type::Dyn)
     }
 
     /// A value as another type, as the profile's row of the pair says.
@@ -1684,7 +1686,7 @@ impl Kql<'_> {
         row: &Row<'_>,
     ) -> Expressed {
         let Some((definition, scope)) = self.entered(name, args, None, env, row) else {
-            return self.undefined(name, at.start);
+            return self.undefined(name, at);
         };
         self.expanded(name, at, |kql| match definition.body() {
             Some(LetValue::Expr(body)) => kql.expr(&body, &scope, &mut Row::nothing()),
@@ -1744,21 +1746,24 @@ impl Kql<'_> {
                 }
                 _ => None,
             });
-            let mut written = true;
             let given = match named {
                 Some(value) => Some(value),
                 None => match plain.next() {
                     Some(Argument::Expr(value)) => Some(value.clone()),
                     Some(_) => return None,
-                    None => {
-                        written = false;
-                        parameter.default()
-                    }
+                    None => parameter.default(),
                 },
             };
             let given = given?;
-            if !reads(&definition, &parameter_name) && written {
-                unread.push(span(given.syntax()));
+            if !reads(&definition, &parameter_name) {
+                let because = "the function does not read this argument";
+                unread.push((span(given.syntax()), because));
+            }
+            if let Some(default) = parameter.default() {
+                let at = span(default.syntax());
+                if at != span(given.syntax()) {
+                    unread.push((at, "a call that gives this argument reads no default"));
+                }
             }
             let ty = parameter.r#type();
             let bound = if ty.as_ref().is_some_and(|t| t.table_type().is_some()) {
@@ -1783,29 +1788,46 @@ impl Kql<'_> {
             };
             inner = Env::with(&parameter_name, bound, &inner);
         }
+        let known = |name: &str| {
+            (definition.parameters()).any(|p| p.name().is_some_and(|t| name_of(&t) == name))
+        };
+        let stray = args.iter().any(|a| match a {
+            Argument::NamedArgument(n) => n.name().is_none_or(|t| !known(&name_of(&t))),
+            _ => false,
+        });
+        if stray || plain.next().is_some() {
+            // An argument that is no parameter's: the call does not fit.
+            return None;
+        }
         let depth = self.s.expansions() + 1;
         for of in definition.let_statements() {
             inner = self.bind(&of, &inner, depth);
         }
         // Used only now: a call whose arguments do not fit reads no body.
         self.uses(place);
-        for at in unread {
-            self.s
-                .leave_out(at, "the function does not read this argument");
+        for (at, because) in unread {
+            self.s.leave_out(at, because);
         }
         Some((definition, inner))
     }
 }
 
-/// Whether a function names a parameter after its list of them.
+/// Whether a function names a parameter after its list of them. A call by its
+/// name is of a function, and a parameter is none.
 fn reads(of: &opentide_kql::ast::FunctionDefinition, parameter: &str) -> bool {
     let mut all = of
         .syntax()
         .descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token);
+        .filter_map(rowan::NodeOrToken::into_token)
+        .filter(|token| !token.text().trim().is_empty())
+        .peekable();
+    let mut times = 0;
+    while let Some(token) = all.next() {
+        let called = (all.peek()).is_some_and(|t| t.kind() == opentide_kql::SyntaxKind::L_PAREN);
+        times += usize::from(!called && name_of(&token) == parameter);
+    }
     // The list itself has the name once.
-    all.by_ref().any(|token| name_of(&token) == parameter);
-    all.any(|token| name_of(&token) == parameter)
+    times > 1
 }
 
 /// The start of one bin of a width that Kusto counts from the year 1, the one

@@ -212,25 +212,24 @@ impl Kql<'_> {
             }
             TabularPrimary::UnionOperator(of) => self.union(of, None, env),
             TabularPrimary::DatatableExpression(of) => self.written(of, env),
-            TabularPrimary::ExternaldataExpression(of)
-                if of.exprs().count() > 1
-                    || (of.exprs().next()).is_some_and(|of| self.text(of.syntax()).len() < 3) =>
-            {
-                // A reference has the name of one file.
-                self.no_table("externaldata", of.syntax())
-            }
             TabularPrimary::ExternaldataExpression(of) => {
                 let columns: Columns = of
                     .datatable_columns()
                     .filter_map(|c| Some((name_of(&c.name()?), self.type_of(c.r#type().as_ref()))))
                     .collect();
-                let name = of.exprs().next().map_or_else(
-                    || "externaldata".to_owned(),
-                    |first| {
-                        let (term, _) = self.term(&first, env, &mut Row::nothing());
-                        text_of(&term).unwrap_or("externaldata").to_owned()
-                    },
-                );
+                let mut files = of.exprs();
+                let name = match (files.next(), files.next()) {
+                    (None, _) => Some("externaldata".to_owned()),
+                    (Some(file), None) => {
+                        let (term, _) = self.term(&file, env, &mut Row::nothing());
+                        text_of(&term).filter(|n| !n.is_empty()).map(str::to_owned)
+                    }
+                    (Some(_), Some(_)) => None,
+                };
+                let Some(name) = name else {
+                    // A reference has the name of one file.
+                    return self.no_table("externaldata", of.syntax());
+                };
                 let names = columns.iter().map(|(n, _)| n.clone()).collect();
                 self.never_missing(Table::new(Plan::reference(&name, names), columns, false))
             }
@@ -456,7 +455,7 @@ impl Kql<'_> {
                     return table;
                 }
                 if !self.may_expand() {
-                    return self.too_many(name);
+                    return self.too_many(name, at, Vec::new());
                 }
                 // What it stands for is in no expansion but those its `let` is in.
                 let kept = self.s.step_out(*depth);
@@ -479,7 +478,7 @@ impl Kql<'_> {
                 self.uses(*place);
                 let (value, scope) = (value.clone(), scope.clone());
                 if !self.may_expand() {
-                    return self.too_many(name);
+                    return self.too_many(name, at, Vec::new());
                 }
                 self.enter(&format!("let::{name}"), at);
                 let table = match self.table_of(&value, &scope) {
@@ -503,11 +502,13 @@ impl Kql<'_> {
         }
     }
 
-    fn too_many(&mut self, name: &str) -> Table {
+    fn too_many(&mut self, name: &str, at: ByteSpan, inputs: Vec<Plan>) -> Table {
         // It is a function or a `let` of the query, or no name of one.
-        let of = self.definitions(name, usize::MAX);
+        let mut of = self.called(at);
+        of.extend(self.definitions(name, usize::MAX));
         let of = Boxed::new(name, Why::Unsupported, of);
-        Self::nowhere(Plan::boxed(of, Vec::new(), BoxRows::Any))
+        let plan = Plan::boxed(of, inputs, BoxRows::Any).at(self.s.place(at), self.s.via());
+        Self::nowhere(plan)
     }
 
     /// The events of a table: `name` as the query writes it, `table` its own.
@@ -708,21 +709,22 @@ impl Kql<'_> {
         piped: Option<Table>,
         env: &Scope,
     ) -> Table {
+        let before: Vec<Plan> = piped.iter().map(|t| t.plan.again()).collect();
         let Some((definition, scope)) = self.entered(name, args, piped, env, &Row::nothing())
         else {
-            return self.too_many(name);
+            return self.too_many(name, at, before);
         };
         if !self.may_expand() {
-            return self.too_many(name);
+            return self.too_many(name, at, before);
         }
         self.enter(name, at);
         let table = match definition.body() {
             Some(LetValue::TabularExpression(body)) => self.tabular(&body, &scope),
             Some(LetValue::Expr(body)) => match self.table_of(&body, &scope) {
                 Some(table) => table,
-                None => self.too_many(name),
+                None => self.too_many(name, at, before),
             },
-            _ => self.too_many(name),
+            _ => self.too_many(name, at, before),
         };
         self.s.leave();
         table
@@ -737,12 +739,12 @@ impl Kql<'_> {
         // Kusto refuses a column that is declared twice.
         if (columns.iter().enumerate()).any(|(i, (n, _))| columns[..i].iter().any(|(c, _)| c == n))
         {
-            return self.too_many("datatable");
+            return self.no_table("datatable", of.syntax());
         }
         let values: Vec<Expr> = of.exprs().collect();
         // Rows are full ones, or Kusto refuses the table.
         if !values.len().is_multiple_of(columns.len().max(1)) {
-            return self.too_many("datatable");
+            return self.no_table("datatable", of.syntax());
         }
         let rows = values
             .chunks(columns.len().max(1))
@@ -2133,6 +2135,8 @@ impl Kql<'_> {
                 let column = (enriches && given.is_empty()).then(|| text_of(&term));
                 let read = column.flatten().map(|name| Term::field(name, None));
                 given.push(BoxArgument::Of(read.unwrap_or(term)));
+            } else {
+                given.extend(self.whole_text(arg.syntax()));
             }
         }
         let known = self.catalog.function(&name).is_some() || enriches;
