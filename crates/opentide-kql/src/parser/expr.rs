@@ -19,7 +19,7 @@ pub(super) fn expr(p: &mut P<'_>) -> bool {
     if !p.enter() {
         return false;
     }
-    if or_expr(p).is_none() {
+    if chain(p, OR).is_none() {
         p.expected(AN_EXPRESSION);
     }
     p.exit();
@@ -32,7 +32,7 @@ pub(super) fn expr_value(p: &mut P<'_>) -> Option<CompletedMarker> {
     if !p.enter() {
         return None;
     }
-    let value = or_expr(p);
+    let value = chain(p, OR);
     if value.is_none() {
         p.expected(AN_EXPRESSION);
     }
@@ -69,9 +69,7 @@ fn literal_tokens(p: &P<'_>) -> Option<usize> {
             Some(n)
         }
         K::NUMBER | K::TIMESPAN | K::TYPED_LITERAL | K::BOOLEAN => Some(1),
-        K::MINUS | K::PLUS
-            if matches!(p.nth(1), K::NUMBER | K::TIMESPAN) && p.tokens_touch(0, 1) =>
-        {
+        K::MINUS | K::PLUS if matches!(p.nth(1), K::NUMBER | K::TIMESPAN) && p.touches(0) => {
             Some(2)
         }
         _ => None,
@@ -104,34 +102,54 @@ pub(super) fn literal(p: &mut P<'_>, place: &str) {
     expr(p);
 }
 
-/// One level of a flat chain: `operand (op operand)*` as one `kind` node.
-fn chain(
-    p: &mut P<'_>,
-    kind: K,
-    is_op: fn(&mut P<'_>) -> bool,
-    operand: fn(&mut P<'_>) -> Option<CompletedMarker>,
-) -> Option<CompletedMarker> {
-    let first = operand(p)?;
-    if !is_op(p) {
+/// The operator levels that chain, from the loosest. The comparisons, which
+/// don't, are between `AND` and `ADDITIVE`.
+const OR: u8 = 1;
+const AND: u8 = 2;
+const ADDITIVE: u8 = 4;
+const MULTIPLICATIVE: u8 = 5;
+
+/// Whether an operator of `level` is at the cursor.
+fn at_level(p: &mut P<'_>, level: u8) -> bool {
+    match level {
+        OR => p.at(K::OR_KW),
+        AND => p.at(K::AND_KW),
+        ADDITIVE => p.at(K::PLUS) || p.at(K::MINUS),
+        _ => p.at(K::STAR) || p.at(K::SLASH) || p.at(K::PERCENT),
+    }
+}
+
+/// An operand of `level`: what binds tighter.
+fn operand(p: &mut P<'_>, level: u8) -> Option<CompletedMarker> {
+    match level {
+        OR => chain(p, AND),
+        AND => negated(p),
+        ADDITIVE => chain(p, MULTIPLICATIVE),
+        _ => unary(p),
+    }
+}
+
+/// One level of a flat chain: `operand (op operand)*` as one node.
+fn chain(p: &mut P<'_>, level: u8) -> Option<CompletedMarker> {
+    let first = operand(p, level)?;
+    if !at_level(p, level) {
         return Some(first);
     }
     let m = p.precede(first);
-    while is_op(p) {
+    while at_level(p, level) {
         p.bump();
-        if operand(p).is_none() {
+        if operand(p, level).is_none() {
             p.expected(AN_EXPRESSION);
             break;
         }
     }
+    let kind = match level {
+        OR => K::OR_EXPR,
+        AND => K::AND_EXPR,
+        ADDITIVE => K::ADDITIVE_EXPR,
+        _ => K::MULTIPLICATIVE_EXPR,
+    };
     Some(p.done(m, kind))
-}
-
-fn or_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
-    chain(p, K::OR_EXPR, |p| p.at(K::OR_KW), and_expr)
-}
-
-fn and_expr(p: &mut P<'_>) -> Option<CompletedMarker> {
-    chain(p, K::AND_EXPR, |p| p.at(K::AND_KW), negated)
 }
 
 /// Kusto's `not` is a function and no operator: `not(...)` is a call and a
@@ -167,7 +185,7 @@ fn operand_after_not(p: &P<'_>) -> bool {
 /// `a == b`, `a matches regex b`, `a in (..)`, `a between (x .. y)`: one
 /// operator, not a chain.
 fn comparison(p: &mut P<'_>) -> Option<CompletedMarker> {
-    let mut lhs = additive(p)?;
+    let mut lhs = chain(p, ADDITIVE)?;
     let mut next = p.current();
     // `a : "x" == true`: the search term binds first. Read from the token the
     // operator match reads anyway: a level of its own cost every operand a
@@ -197,11 +215,10 @@ fn comparison(p: &mut P<'_>) -> Option<CompletedMarker> {
     match shape {
         // `a == "x" : true`; after a string operator the right side is no
         // search term (`a has "y" : "x"` is an error).
-        Shape::Operand if equality => operand_or_error(p, colon_operand),
-        Shape::Operand => operand_or_error(p, additive),
+        Shape::Operand => right_operand(p, equality),
         Shape::Matches => {
             p.expect(K::REGEX_KW);
-            operand_or_error(p, additive);
+            right_operand(p, false);
         }
         Shape::List => expression_list(p),
         Shape::Range => range(p),
@@ -216,18 +233,20 @@ fn comparison(p: &mut P<'_>) -> Option<CompletedMarker> {
 fn colon_rest(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
     let m = p.precede(lhs);
     p.bump();
-    operand_or_error(p, additive);
+    right_operand(p, false);
     p.done(m, K::COMPARISON_EXPR)
 }
 
-/// The right operand of a comparison, a search term included.
-fn colon_operand(p: &mut P<'_>) -> Option<CompletedMarker> {
-    let rhs = additive(p)?;
-    Some(if p.current() == K::COLON {
-        colon_rest(p, rhs)
-    } else {
-        rhs
-    })
+/// The right operand of a comparison, a search term included where `term`, or
+/// an error.
+fn right_operand(p: &mut P<'_>, term: bool) {
+    let Some(rhs) = chain(p, ADDITIVE) else {
+        p.expected(AN_EXPRESSION);
+        return;
+    };
+    if term && p.current() == K::COLON {
+        colon_rest(p, rhs);
+    }
 }
 
 /// `==`, `!=`, `<>` and the orderings: the comparisons a search term goes with.
@@ -241,30 +260,6 @@ enum Shape {
     Matches,
     List,
     Range,
-}
-
-fn operand_or_error(p: &mut P<'_>, operand: fn(&mut P<'_>) -> Option<CompletedMarker>) {
-    if operand(p).is_none() {
-        p.expected(AN_EXPRESSION);
-    }
-}
-
-fn additive(p: &mut P<'_>) -> Option<CompletedMarker> {
-    chain(
-        p,
-        K::ADDITIVE_EXPR,
-        |p| p.at(K::PLUS) || p.at(K::MINUS),
-        multiplicative,
-    )
-}
-
-fn multiplicative(p: &mut P<'_>) -> Option<CompletedMarker> {
-    chain(
-        p,
-        K::MULTIPLICATIVE_EXPR,
-        |p| p.at(K::STAR) || p.at(K::SLASH) || p.at(K::PERCENT),
-        unary,
-    )
 }
 
 /// A sign, once, then a primary: `--a` is an error.
@@ -468,14 +463,17 @@ fn call_arguments(p: &mut P<'_>) {
     p.expect(K::R_PAREN);
 }
 
+/// Whether a scalar type's name is here.
+fn at_type(p: &P<'_>) -> bool {
+    p.current() == K::DYNAMIC_KW || reserved::is_type(p.nth_text(0), false)
+}
+
 /// What `typeof` takes: one type (`long`), or the columns of a table, `*`
 /// among them (`*, a: string`); or nothing.
 fn typeof_arguments(p: &mut P<'_>) {
-    let one =
-        |p: &mut P<'_>| p.current() == K::DYNAMIC_KW || reserved::is_type(p.nth_text(0), false);
     if p.current() == K::R_PAREN {
         // `typeof()`
-    } else if one(p) || (p.any_name_at(0) && p.nth(1) == K::R_PAREN) {
+    } else if at_type(p) || (p.any_name_at(0) && p.nth(1) == K::R_PAREN) {
         name_ref(p);
     } else if p.any_name_at(0) || p.current() == K::STAR {
         loop {
@@ -483,7 +481,7 @@ fn typeof_arguments(p: &mut P<'_>) {
                 let m = p.start();
                 p.bump();
                 p.done(m, K::STAR_ARG);
-            } else if one(p) {
+            } else if at_type(p) {
                 p.expected("a column");
                 break;
             } else {
@@ -628,27 +626,13 @@ fn json_value(p: &mut P<'_>) {
         K::L_BRACKET => {
             let m = p.start();
             p.bump();
-            json_items(p, K::R_BRACKET, |p| {
-                if p.enter() {
-                    json_value(p);
-                    p.exit();
-                }
-            });
+            json_items(p, K::R_BRACKET);
             p.done(m, K::JSON_ARRAY);
         }
         K::L_BRACE => {
             let m = p.start();
             p.bump();
-            json_items(p, K::R_BRACE, |p| {
-                let property = p.start();
-                p.expect(K::STRING);
-                p.expect(K::COLON);
-                if p.enter() {
-                    json_value(p);
-                    p.exit();
-                }
-                p.done(property, K::JSON_PROPERTY);
-            });
+            json_items(p, K::R_BRACE);
             p.done(m, K::JSON_OBJECT);
         }
         K::DYNAMIC_KW if p.nth(1) == K::L_PAREN => {
@@ -683,15 +667,37 @@ fn json_value(p: &mut P<'_>) {
     }
 }
 
-/// `item, item` up to `close`, or nothing: no comma ends the list, as in JSON.
-fn json_items(p: &mut P<'_>, close: K, item: fn(&mut P<'_>)) {
+/// The values of an array or the properties of an object, up to `close`, or
+/// nothing: no comma ends the list, as in JSON.
+fn json_items(p: &mut P<'_>, close: K) {
     if p.current() != close && !p.at_eof() {
         loop {
-            item(p);
+            if close == K::R_BRACE {
+                json_property(p);
+            } else {
+                nested_json_value(p);
+            }
             if !p.eat(K::COMMA) {
                 break;
             }
         }
     }
     p.expect(close);
+}
+
+/// `"name": value`
+fn json_property(p: &mut P<'_>) {
+    let m = p.start();
+    p.expect(K::STRING);
+    p.expect(K::COLON);
+    nested_json_value(p);
+    p.done(m, K::JSON_PROPERTY);
+}
+
+/// A value inside another: one level deeper.
+fn nested_json_value(p: &mut P<'_>) {
+    if p.enter() {
+        json_value(p);
+        p.exit();
+    }
 }
