@@ -1139,17 +1139,21 @@ pub open spec fn absent_or_empty(q: Asked, v: Value) -> Truth {
     said(!is_there(v) || is_empty(q, v) is True)
 }
 
+/// What `null` says of a field: "The meaning of `null` depends on the system" (`null`).
+pub open spec fn is_null(q: Asked, v: Value) -> Truth {
+    if answer(q, "null"@, 2) == 0 {
+        said(!is_there(v))
+    } else {
+        absent_or_empty(q, v)
+    }
+}
+
 /// What a comparison with the things of one kind says, one of which is enough: "lists of values:
 /// linked with a logical OR".
 pub open spec fn compared(q: Asked, v: Value, all: Several, sort: Sort, exact: bool) -> Truth {
     let of = of_sort(all, sort);
     match sort {
-        // "The meaning of `null` depends on the system" (`null`).
-        Sort::Null => if answer(q, "null"@, 2) == 0 {
-            said(!is_there(v))
-        } else {
-            absent_or_empty(q, v)
-        },
+        Sort::Null => is_null(q, v),
         // And so does that of `''` (`empty`).
         Sort::Empty => if answer(q, "empty"@, 2) == 0 {
             undecided(q, is_empty(q, v))
@@ -1349,17 +1353,19 @@ pub open spec fn two_readings(f: Field) -> bool {
         0 <= i < f.values@.len() && parts((#[trigger] f.values@[i]).of, ms)
 }
 
-/// Whether an entry of a map says something that this language defines.
+/// Whether an entry of a map says something that this language defines. An empty list is
+/// `null` to pySigma ("no value: map to none type"), after any modifier that means something,
+/// but `exists`, which wants one value.
 pub open spec fn has_meaning(f: Field) -> bool {
     let ms = modifiers(f.modifiers@);
     if has(ms, Modifier::Exists) {
         f.values@.len() == 1 && f.values@[0].of is Bool && all_readable(f, Reading::Flags)
+    } else if f.values@.len() == 0 {
+        once(ms) && !(has(ms, Modifier::Other))
+    } else if two_readings(f) {
+        all_readable(f, as_specified(ms))
     } else {
-        f.values@.len() > 0 && if two_readings(f) {
-            all_readable(f, as_specified(ms))
-        } else {
-            all_readable(f, Reading::Flags)
-        }
+        all_readable(f, Reading::Flags)
     }
 }
 
@@ -1417,6 +1423,9 @@ pub open spec fn entry(q: Asked, name: Text, f: Field) -> Truth {
     let of = if has(ms, Modifier::Exists) {
         // "Checks if a field exists."
         said(is_there(v) == (f.values@[0].of == Scalar::Bool(true)))
+    } else if n == 0 {
+        // An empty list says what `null` does, with no modifier but `neq`.
+        is_null(q, v)
     } else if has(ms, Modifier::All) {
         // "The values are linked with a logical AND."
         all(Seq::new(n, |i: int| some_values(q, v, f, how, i, i + 1)))

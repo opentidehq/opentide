@@ -7,6 +7,7 @@ use opentide_core::ByteSpan;
 use opentide_sigma::rule::{Field, Scalar};
 use vstd::prelude::*;
 
+use super::absent::null;
 use super::column::one_dash;
 #[cfg(verus_keep_ghost)]
 use super::column::{as_one, lemma_one_is_one};
@@ -18,8 +19,9 @@ use super::kinds::one_of_all;
 use super::kinds::{fits, lemma_any_one, says_one};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, all_readable, answer, as_specified, asks_size, between, entry, field_of, has,
-    has_meaning, is_there, reading, some_values, turned_if, two_readings,
+    Asked, Several, Sort, What, all_readable, answer, as_specified, asks_size, between, compared,
+    entry, field_of, has, has_meaning, is_null, is_there, reading, some_values, turned_if,
+    two_readings,
 };
 #[cfg(verus_keep_ghost)]
 use super::modifier::modifiers;
@@ -32,7 +34,7 @@ use super::sort::{all_sound, lemma_either};
 use super::unknown;
 #[cfg(verus_keep_ghost)]
 use super::what::are;
-use super::what::{Cannot, Made, unsupported};
+use super::what::{Cannot, Made, again, unsupported};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Predicate, Term};
@@ -588,12 +590,115 @@ fn exists(
     Ok(r)
 }
 
+/// What an entry with an empty list says: pySigma reads it as `null`, after no modifier but
+/// `neq`.
+#[verus_spec(r =>
+    requires
+        ms@ == modifiers(f.modifiers@),
+        is_said(*says, ms@),
+        !says.exists,
+        f.values@.len() == 0,
+    ensures
+        match r {
+            Ok(r) => has_meaning(*f) && known(r, dialect, entry_says(name@, *f)),
+            Err(_) => !has_meaning(*f),
+        },
+)]
+fn listless(
+    name: &str,
+    #[expect(unused_variables, reason = "the proof names it")] f: &Field,
+    ms: &[Modifier],
+    says: &Said,
+    #[expect(unused_variables, reason = "the proof names it")] dialect: Dialect,
+) -> Result<Predicate, Cannot> {
+    if says.other || again(ms).is_some() {
+        return Err(unsupported("value"));
+    }
+    let field = Term::field(name, None);
+    proof_decl! { let ghost field_is = field; }
+    let there = null(field);
+    proof_decl! { let ghost there_is = there; }
+    let r = if says.negated {
+        Predicate::not(there)
+    } else {
+        there
+    };
+    proof! { lemma_listless(r, there_is, field_is, name@, *f, dialect); }
+    Ok(r)
+}
+
+verus! {
+
+/// What `null` says of a field of the event.
+spec fn null_say(name: Text) -> Tells {
+    |q: Asked| is_null(q, field_of(q, name))
+}
+
+/// The test of `null`, turned with `neq`, says what an entry with an empty list does.
+proof fn lemma_listless(
+    r: Predicate,
+    there: Predicate,
+    field: Term,
+    name: Text,
+    f: Field,
+    dialect: Dialect,
+)
+    requires
+        f.values@.len() == 0,
+        !(has(modifiers(f.modifiers@), Modifier::Exists)),
+        forall|x: means::Term| #[trigger]
+            says_term(field.formal(), x) ==> x == means::Term::Field(name, None),
+        forall|q: Asked, w: World, at: Scope, v: Value, set: Several, exact: bool|
+            w.env == q.env && #[trigger] as_one(w, field, at, v) ==> may_be(
+                w,
+                there,
+                at,
+                only(#[trigger] compared(q, v, set, Sort::Null, exact)),
+            ),
+        if has(modifiers(f.modifiers@), Modifier::Neq) {
+            forall|p: means::Predicate| #[trigger]
+                says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                    there.formal(),
+                    *q,
+                ))
+        } else {
+            r == there
+        },
+    ensures
+        known(r, dialect, entry_says(name, f)),
+{
+    let none = |w: What| false;
+    assert(known(there, dialect, null_say(name))) by {
+        reveal(known);
+        assert forall|q: Asked, w: World, at: Scope| #[trigger]
+            fits(q, w, at, dialect) implies may_be(w, there, at, only(null_say(name)(q))) by {
+            lemma_subject(q, w, at, dialect, field, name);
+            let v = field_of(q, name);
+            assert(as_one(w, field, at, v));
+            assert(compared(q, v, none, Sort::Null, false) == null_say(name)(q));
+        }
+    }
+    let (a, b) = (null_say(name), entry_says(name, f));
+    assert forall|q: Asked| #[trigger] b(q) == turned_if(
+        has(modifiers(f.modifiers@), Modifier::Neq),
+        a(q),
+    ) by {}
+    if has(modifiers(f.modifiers@), Modifier::Neq) {
+        lemma_known_not(r, there, dialect, a, b);
+    } else {
+        lemma_known_as(r, dialect, a, b);
+    }
+}
+
+} // verus!
+
 /// What an entry says without `neq`: under each reading of `windash` where they part.
 #[verus_spec(r =>
     requires
         ms@ == modifiers(f.modifiers@),
         is_said(*says, ms@),
         !says.exists,
+        f.values@.len() > 0,
     ensures
         match r {
             Ok(r) => has_meaning(*f) && known(r, dialect, plain_say(name@, *f)),
@@ -608,9 +713,6 @@ fn readings(
     says: &Said,
     dialect: Dialect,
 ) -> Result<Predicate, Cannot> {
-    if f.values.is_empty() {
-        return Err(unsupported("value"));
-    }
     let second = if says.dashes {
         Reading::Alike
     } else {
@@ -674,6 +776,9 @@ pub(super) fn lowered(
     if says.exists {
         return exists(name, f, &ms, &says, dialect);
     }
+    if f.values.is_empty() {
+        return listless(name, f, &ms, &says, dialect);
+    }
     let of = readings(s, name, f, &ms, &says, dialect)?;
     proof_decl! { let ghost of_is = of; }
     let r = if says.negated { Predicate::not(of) } else { of };
@@ -695,6 +800,7 @@ verus! {
 proof fn lemma_entry(name: Text, f: Field)
     requires
         !(has(modifiers(f.modifiers@), Modifier::Exists)),
+        f.values@.len() > 0,
     ensures
         forall|q: Asked| #[trigger]
             entry_says(name, f)(q) == turned_if(

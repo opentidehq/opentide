@@ -42,6 +42,8 @@ pub(super) struct Said {
     pub(super) windash: bool,
     /// `contains`.
     pub(super) contains: bool,
+    /// Whether one has no lowering.
+    pub(super) other: bool,
     /// Whether every modifier leaves the dashes of a value as they are.
     pub(super) dashes: bool,
     /// The last of `lt` and the others.
@@ -60,6 +62,7 @@ pub(super) open spec fn is_said(of: Said, ms: Seq<Modifier>) -> bool {
     &&& of.exists == has(ms, Modifier::Exists)
     &&& of.windash == has(ms, Modifier::Windash)
     &&& of.contains == has(ms, Modifier::Contains)
+    &&& of.other == has(ms, Modifier::Other)
     &&& of.dashes == forall|i: int| 0 <= i < ms.len() ==> meaning::leaves_dashes(#[trigger] ms[i])
     &&& of.size == meaning::size_in(ms)
     &&& of.part == meaning::part_in(ms)
@@ -96,6 +99,7 @@ proof fn lemma_more(before: Said, after: Said, ms: Seq<Modifier>, m: Modifier)
         after.exists == (before.exists || m is Exists),
         after.windash == (before.windash || m is Windash),
         after.contains == (before.contains || m is Contains),
+        after.other == (before.other || m is Other),
         after.dashes == (before.dashes && meaning::leaves_dashes(m)),
         after.size == match m {
             Modifier::Size(size) => Some(size),
@@ -115,6 +119,7 @@ proof fn lemma_more(before: Said, after: Said, ms: Seq<Modifier>, m: Modifier)
     lemma_has_more(ms, m, Modifier::Exists);
     lemma_has_more(ms, m, Modifier::Windash);
     lemma_has_more(ms, m, Modifier::Contains);
+    lemma_has_more(ms, m, Modifier::Other);
     assert(more.drop_last() =~= ms);
     assert(more.last() == m);
     if after.dashes {
@@ -146,6 +151,7 @@ pub(super) fn said(ms: &[Modifier]) -> Said {
         exists: false,
         windash: false,
         contains: false,
+        other: false,
         dashes: true,
         size: None,
         part: None,
@@ -168,6 +174,7 @@ pub(super) fn said(ms: &[Modifier]) -> Said {
             exists: of.exists || matches!(m, Modifier::Exists),
             windash: of.windash || matches!(m, Modifier::Windash),
             contains: of.contains || matches!(m, Modifier::Contains),
+            other: of.other || matches!(m, Modifier::Other),
             dashes: of.dashes && leaves(m),
             size: match m {
                 Modifier::Size(size) => Some(size),

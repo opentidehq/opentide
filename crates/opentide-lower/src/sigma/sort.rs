@@ -1192,25 +1192,57 @@ pub(super) proof fn lemma_either(
             ),
         ),
 {
-    let may = seq![only(a), only(b)];
+    // What a part may come to is said of whatever is read of it, and so is what `r` is: with all
+    // three in view the prover reads candidates out of candidates and does not end.
+    hide(may_be);
+    let taken = only(
+        if answer(q, name, 2) == 0 {
+            a
+        } else {
+            b
+        },
+    );
     assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
         w,
         p,
         at,
-        only(
-            if answer(q, name, 2) == 0 {
-                a
-            } else {
-                b
-            },
-        ),
+        taken,
     ) by {
         let open = p->Open_0;
         let of = open.candidates->0;
+        lemma_read_comes(w, first, at, only(a), of[0]);
+        lemma_read_comes(w, other, at, only(b), of[1]);
+        let may = seq![only(a), only(b)];
         assert(comes_to(w, of[0], at, may[0]));
         assert(comes_to(w, of[1], at, may[1]));
         lemma_open_comes(w, open, at, may);
     }
+    lemma_all_come(w, r, at, taken);
+}
+
+/// What a predicate may come to is what whatever is read of it may.
+proof fn lemma_read_comes(
+    w: World,
+    of: Predicate,
+    at: Scope,
+    may: crate::told::exact::May,
+    p: means::Predicate,
+)
+    requires
+        may_be(w, of, at, may),
+        says(of.formal(), p),
+    ensures
+        comes_to(w, p, at, may),
+{
+}
+
+/// And the other way about.
+proof fn lemma_all_come(w: World, of: Predicate, at: Scope, may: crate::told::exact::May)
+    requires
+        forall|p: means::Predicate| #[trigger] says(of.formal(), p) ==> comes_to(w, p, at, may),
+    ensures
+        may_be(w, of, at, may),
+{
 }
 
 /// What the meaning says of the regular expressions with some flags, by how much is matched.
