@@ -303,6 +303,57 @@ pub proof fn lemma_grouped(by: KeyedBy, table: Table, at: Scope, n: nat)
     }
 }
 
+/// Some rows as an order has them are some of them, and of the order.
+pub proof fn all_as_ordered(order: Seq<int>, rows: Seq<int>, p: spec_fn(int) -> bool)
+    requires
+        all(rows, p) || all(order, p),
+    ensures
+        all(as_ordered(order, rows), p),
+    decreases order.len(),
+{
+    broadcast use all_none;
+
+    if order.len() > 0 {
+        let row = order.last();
+        if !all(rows, p) {
+            all_take(order, order.len() - 1, p);
+            assert(order.take(order.len() - 1) =~= order.drop_last());
+        }
+        all_as_ordered(order.drop_last(), rows, p);
+        let again = Seq::new(times_in(rows, row), |k: int| row);
+        assert(all(again, p)) by {
+            if again.len() > 0 {
+                if all(rows, p) {
+                    lemma_among(rows, row);
+                    let i = choose|i: int| 0 <= i < rows.len() && rows[i] == row;
+                    lemma_one(rows, p, i);
+                } else {
+                    lemma_one(order, p, order.len() - 1);
+                }
+            }
+            reveal(all);
+        }
+        reveal(all);
+    }
+}
+
+/// A row that stands among some at all is one of them.
+proof fn lemma_among(rows: Seq<int>, row: int)
+    requires
+        times_in(rows, row) > 0,
+    ensures
+        exists|i: int| 0 <= i < rows.len() && rows[i] == row,
+    decreases rows.len(),
+{
+    if rows.last() == row {
+        assert(rows[rows.len() - 1] == row);
+    } else {
+        lemma_among(rows.drop_last(), row);
+        let i = choose|i: int| 0 <= i < rows.len() - 1 && rows.drop_last()[i] == row;
+        assert(rows[i] == row);
+    }
+}
+
 /// Rows in an order are those that were given.
 pub proof fn lemma_ordered(e: Env, order: Seq<By>, table: Table, rows: Seq<int>, at: Scope, n: nat)
     requires
@@ -313,16 +364,7 @@ pub proof fn lemma_ordered(e: Env, order: Seq<By>, table: Table, rows: Seq<int>,
     broadcast use {all_sorted, all_shuffled};
 
     let picked = in_picked_order(e, table, rows, at);
-    assert(all(picked, below(n))) by {
-        let all_picked = crate::env::picked(e, at.site, table.len());
-        let given = |i: int| rows.contains(i);
-        assert forall|k: int| 0 <= k < picked.len() implies 0 <= #[trigger] picked[k] < n by {
-            all_picked.lemma_filter_pred(given, k);
-            let i = choose|i: int| 0 <= i < rows.len() && rows[i] == picked[k];
-            lemma_one(rows, below(n), i);
-        }
-        reveal(all);
-    }
+    all_as_ordered(crate::env::picked(e, at.site, table.len()), rows, below(n));
     let f = |k: int|
         match place_of(order, at.on(picked[k] as nat, table[picked[k]].row)) {
             Ok(place) => Ok(seq![Placed { row: picked[k], place }]),

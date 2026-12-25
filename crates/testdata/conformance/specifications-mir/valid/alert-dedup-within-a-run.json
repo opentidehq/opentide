@@ -17,5 +17,6 @@
       {"id": "late", "source": "events", "time": "2026-01-01T11:55:00Z", "arrived": "2026-01-01T12:03:00Z", "fields": {"u": 2}}
     ]
   },
+  "environment": {"pick": "first"},
   "expect": [{"rows": [{"events": ["b"]}, {"events": ["c"]}], "alerts": [{"events": ["b"]}]}]
 }

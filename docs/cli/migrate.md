@@ -43,7 +43,7 @@ After the rewrite, run `opentide validate`. It reports what only you can fix: a 
 | Flag | Purpose |
 |------|---------|
 | `--exclusions-owner <team>` | The `owner` of each old entry that has none |
-| `--exclusions-expire-in <n>d` | The last day of each old entry of a tenant: `<n>` days from today. No more than `max_lifetime` of [`exclusions.toml`](../usage/concepts/platforms.md) (`365d` by default) |
+| `--exclusions-expire-in <n>d` | The last day of each old entry of a tenant: `<n>` days from today. No more than `max_lifetime` of [`exclusions.toml`](../usage/configuration.md#exclusions) (`365d` by default) |
 | `--apply` | Rewrite the rules (default: dry run) |
 
 These flags belong to `opentide migrate` alone: given before a subcommand, they are refused.

@@ -29,6 +29,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -133,8 +134,10 @@ EXECUTABLE_COMMANDS = list(
 DOC_OUTPUTS = documented_outputs()
 #: An output sample may also pair with `deploy`: its tests stub the vendor
 #: boundary, so a sample cannot reach a platform API. And with `tui`, which
-#: refuses to start without a terminal, as it always is in a captured run.
-SAMPLE_ROOTS = EXECUTABLE_ROOTS | {"deploy", "tui"}
+#: refuses to start without a terminal, as it always is in a captured run. And
+#: with `exclusions`, whose samples run only `explain` and `hygiene` without its
+#: writing flags, on their own copy of the repository.
+SAMPLE_ROOTS = EXECUTABLE_ROOTS | {"deploy", "tui", "exclusions"}
 
 _TUTORIAL_RULE = Path("objects", "rules", "sentinel-kql-rule.yaml")
 
@@ -149,6 +152,47 @@ def _edit_tutorial_rule(old: str, new: str) -> Callable[[Path], None]:
     return edit
 
 
+_EXCLUSIONS_PAGE = DOCS / "usage" / "concepts" / "exclusions.md"
+
+
+def _write_exclusions_example(repo: Path) -> None:
+    """The rule and `exclusions.toml` of the exclusions page, on a tenant of each platform.
+
+    The page's dates are moved ahead of today, so that the samples do not change
+    once the printed ones pass; no sample shows a date.
+    """
+    ahead = (datetime.now(tz=UTC).date() + timedelta(days=90)).isoformat()
+
+    def example(language: str, marker: str) -> str:
+        (block,) = [b for b in fenced_blocks(_EXCLUSIONS_PAGE, language) if marker in b]
+        return re.sub(r"(expires(?::| =) )\d{4}-\d{2}-\d{2}", rf"\g<1>{ahead}", block) + "\n"
+
+    platforms = repo / ".opentide" / "configurations" / "platforms"
+    (repo / "objects" / "rules" / "powershell-smb.yaml").write_text(
+        example("yaml", "name: PowerShell connects over SMB"), encoding="utf-8"
+    )
+    (platforms.parent / "exclusions.toml").write_text(
+        example("toml", 'name = "vulnerability-scanner"'), encoding="utf-8"
+    )
+    tenant = '\n[[tenants]]\nname = "prod"\n'
+    with (platforms / "sentinel.toml").open("a", encoding="utf-8") as sentinel:
+        sentinel.write(tenant)
+    (platforms / "splunk.toml").write_text(
+        '[platform]\nenabled = true\nname = "Splunk"\n' + tenant, encoding="utf-8"
+    )
+
+
+def _refuse_exclusions_example(repo: Path) -> None:
+    """The exclusions example, its Sentinel rule alerting on fewer than three results."""
+    _write_exclusions_example(repo)
+    rule = repo / "objects" / "rules" / "powershell-smb.yaml"
+    text = rule.read_text(encoding="utf-8")
+    old = "    alert:\n      title:"
+    assert old in text, "the exclusions page's Sentinel block has no alert.title"
+    trigger = "    trigger:\n      operator: LessThan\n      threshold: 3\n"
+    rule.write_text(text.replace(old, trigger + old, 1), encoding="utf-8")
+
+
 #: What `state=NAME` on a sample does to its copy of the tutorial repository
 #: before the command runs, so a sample can show a failure the finished
 #: tutorial does not produce.
@@ -160,6 +204,8 @@ REPO_STATES: dict[str, Callable[[Path], None]] = {
     ),
     # A vocabulary value in the wrong case: a safe fix (`validate --fix`).
     "vocabulary-case": _edit_tutorial_rule("  tlp: clear\n", "  tlp: Clear\n"),
+    "exclusions": _write_exclusions_example,
+    "exclusions-adds-alerts": _refuse_exclusions_example,
 }
 
 
