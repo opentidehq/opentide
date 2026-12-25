@@ -585,6 +585,91 @@ exit: 0
       "title": "BacktestException",
       "type": "object"
     },
+    "BacktestExclusion": {
+      "additionalProperties": false,
+      "description": "One exclusion that applies to the rule on the tenant, and the alerts it removed.",
+      "properties": {
+        "alerts_removed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Alerts Removed"
+        },
+        "at_least": {
+          "title": "At Least",
+          "type": "boolean"
+        },
+        "cause": {
+          "title": "Cause",
+          "type": "string"
+        },
+        "estimated": {
+          "title": "Estimated",
+          "type": "boolean"
+        },
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expires"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "removes",
+            "removes_nothing",
+            "overlaps",
+            "unknown"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "overlaps_with": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Overlaps With",
+          "type": "array"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "rule",
+            "workspace"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "owner",
+        "expires",
+        "outcome",
+        "alerts_removed",
+        "at_least",
+        "estimated"
+      ],
+      "title": "BacktestExclusion",
+      "type": "object"
+    },
     "BacktestInert": {
       "additionalProperties": true,
       "description": "A rule block whose status deploys nothing.",
@@ -1134,6 +1219,14 @@ exit: 0
             }
           ],
           "title": "Exception"
+        },
+        "exclusions": {
+          "description": "Present with `--exclusions` on a measured rule",
+          "items": {
+            "$ref": "#/$defs/BacktestExclusion"
+          },
+          "title": "Exclusions",
+          "type": "array"
         },
         "fidelity": {
           "anyOf": [
@@ -18653,6 +18746,21 @@ exit: 0
           "is_flag": true,
           "multiple": false,
           "name": "as_deployed",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--exclusions"
+          ],
+          "help": "Count the alerts each exclusion removed: one more measurement for each",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions",
           "required": false,
           "secondary_flags": [],
           "type": "boolean"

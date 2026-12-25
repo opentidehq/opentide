@@ -575,6 +575,7 @@ The tool is listed in `tools/list` while a platform's backtest is available (the
 | `tenant` | string | `""` | Only these tenants, comma-separated; never adds one |
 | `window` | string | `""` | Whole days, `1d` to `90d`; `[backtest] window` when empty |
 | `as_deployed` | boolean | `false` | Measure the deployed version of the rule |
+| `exclusions` | boolean | `false` | Add [what each exclusion removed](../cli/backtest.md#what-each-exclusion-removes) to each result, at one more measurement for each |
 | `samples` | integer | `0` | Add up to this many grouping keys (the noisiest entities), at most `20`; the output goes to the agent, not to a pull-request comment |
 | `plan` | boolean | `false` | Return the plan only: what would be measured and where. Needs no `live`, and with `live` it is still a plan |
 | `live` | boolean | `false` | Measure. Without it, and without `plan`, the call refuses (`isError`), and the refusal carries the plan and the call that measures |

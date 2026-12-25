@@ -24,6 +24,7 @@ pub mod sparkline;
 pub mod table;
 
 use jiff::civil::Date;
+use opentide_compile::backtest::exclusions::{Effect, Outcome};
 use opentide_compile::backtest::{
     BacktestResult, Breach, Level, Measurement, Sample, Source, Status, Window,
 };
@@ -165,6 +166,14 @@ pub fn redacted(results: &[BacktestResult], secrets: &[String]) -> Vec<BacktestR
                     Source::Budget | Source::AsBreach => {}
                 }
             }
+            for effect in result.exclusions.iter_mut().flatten() {
+                effect.entry.name = mask(&effect.entry.name, &secrets);
+                effect.entry.owner = mask(&effect.entry.owner, &secrets);
+                for name in &mut effect.overlaps_with {
+                    *name = mask(name, &secrets);
+                }
+                effect.cause = effect.cause.take().map(|cause| mask(&cause, &secrets));
+            }
             for sample in &mut result.samples {
                 for part in &mut sample.key {
                     *part = mask(part, &secrets);
@@ -209,6 +218,43 @@ pub fn reproduce(result: &BacktestResult) -> String {
     let uuid = opentide_core::text::shell_word(&result.rule.uuid);
     let tenant = opentide_core::text::shell_word(&result.tenant);
     format!("opentide backtest --uuid {uuid} --tenant {tenant} --samples 5")
+}
+
+/// What `effect` says of its exclusion, the names it overlaps with through
+/// `name` and its cause through `words`.
+pub fn effect_text(
+    effect: &Effect,
+    name: impl Fn(&str) -> String,
+    words: impl Fn(&str) -> String,
+) -> String {
+    match effect.outcome {
+        Outcome::Removes => {
+            let alerts = effect.alerts_removed.unwrap_or_default();
+            let about = match (effect.at_least, effect.estimated) {
+                (true, _) => "at least ",
+                (false, true) => "about ",
+                (false, false) => "",
+            };
+            let plural = if alerts == 1 { "" } else { "s" };
+            format!("removed {about}{alerts} alert{plural}")
+        }
+        Outcome::RemovesNothing => "removed nothing: a candidate for removal".to_owned(),
+        Outcome::Overlaps => {
+            let others: Vec<String> = effect
+                .overlaps_with
+                .iter()
+                .map(|other| name(other))
+                .collect();
+            format!(
+                "removed nothing on its own, but overlaps with {}: remove one, then measure again",
+                others.join(", ")
+            )
+        }
+        Outcome::Unknown => format!(
+            "not known: {}",
+            words(effect.cause.as_deref().unwrap_or("the counts do not tell"))
+        ),
+    }
 }
 
 /// `text` on one line, with control characters as spaces and the bidirectional
