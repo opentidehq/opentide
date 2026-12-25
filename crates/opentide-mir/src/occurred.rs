@@ -20,7 +20,7 @@ use opentide_semantics::sequence::{self as formal, Entry, Found};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value as Means, over, value_at};
 
-use crate::behind::Behind;
+use crate::behind::{Behind, Union};
 use crate::columns::own_value;
 use crate::constant::set;
 use crate::entered::Entered;
@@ -315,7 +315,7 @@ fn time_of(found: &Vec<Met<'_>>, latest: bool) -> Value {
         r.ids() == behind(found_of(found@).map_values(|r: Entry| r.tuple)),
 )]
 fn events(found: &Vec<Met<'_>>) -> Behind {
-    let mut out = Behind::none();
+    let mut out = Union::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = found_of(found@).map_values(|r: Entry| r.tuple); }
     proof! { assert(all.take(0).len() == 0); }
@@ -332,11 +332,11 @@ fn events(found: &Vec<Met<'_>>) -> Behind {
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all.take(i + 1).last() == line_of(found@[i as int].of.line));
         }
-        out.add(&found[i].of.line.behind);
+        out = out.and(&found[i].of.line.behind);
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out
+    out.all()
 }
 
 /// The columns of all steps.

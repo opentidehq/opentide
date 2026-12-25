@@ -58,6 +58,9 @@ use crate::scope::suits;
 use crate::shown::_VERUS_VERIFIED_payload;
 use crate::shown::payload;
 use crate::size::{check_given, hold_tables, keep_run};
+#[cfg(verus_keep_ghost)]
+use crate::source::are_behind;
+use crate::source::identities;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::lines_of;
@@ -234,7 +237,7 @@ fn with_raised(
     while i < out.kept.len() {
         let one = &all[out.kept[i]];
         let one = raise(w, rule, lines_again(&one.rows), false)?;
-        look_behind(w.budget, &one.rows, 1)?;
+        look_behind(w.budget, &one.rows)?;
         proof! {
             assert(now[i as int] == (tables[out.kept@[i as int] as int], false));
             assert(now.take(i + 1) =~= now.take(i as int).push(now[i as int]));
@@ -257,7 +260,7 @@ fn with_raised(
     if let Some(of) = &out.more {
         let rows = flat(all, of);
         let one = raise(w, rule, rows, true)?;
-        look_behind(w.budget, &one.rows, 1)?;
+        look_behind(w.budget, &one.rows)?;
         proof_decl! { let ghost held = raised@; }
         raised.push(one);
         proof! {
@@ -980,6 +983,7 @@ pub(crate) fn history(
 ) -> Result<Past, Ended> {
     let budget = budget::of(env);
     check_given(t, env)?;
+    let behind = identities(t);
     let mut raised: u64 = 0;
     let mut past = Past {
         raised: Vec::new(),
@@ -1013,6 +1017,7 @@ pub(crate) fn history(
             m.plans@.len() == module.plans.dom().len(),
             reads_for(*m, readers@),
             all_started(*t, turns@),
+            are_behind(behind@, t.events@),
             counts_fit(past, *rule),
             forall|f: World| f.module == module && #[trigger] extends(f.env, given_of(*env)) ==> past_is(
                 past, formal::history(module, formal_rule, f.env, runs, i as nat), f, formal_rule),
@@ -1027,7 +1032,7 @@ pub(crate) fn history(
         let turn = &turns[i];
         budget.spend(t.events.len() as u64 / 128 + 1)?;
         let had = (past.raised.len(), past.known.len());
-        let events = arrived(t, turn.times.now);
+        let events = arrived(t, &behind, turn.times.now);
         let w = Here {
             module: m,
             env,

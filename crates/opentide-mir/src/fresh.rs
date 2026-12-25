@@ -14,7 +14,7 @@ use opentide_semantics::module as means;
 
 #[cfg(verus_keep_ghost)]
 use crate::alike::key_if;
-use crate::behind::Behind;
+use crate::behind::{Behind, Union};
 use crate::keyed::same_keys;
 use crate::module::Dedup;
 use crate::past::{Found, Past};
@@ -38,7 +38,7 @@ use crate::view::dedup_of;
         r.ids() == behind(lines_of(rows@)),
 )]
 pub(crate) fn all_behind(rows: &Vec<Line>) -> Behind {
-    let mut out = Behind::none();
+    let mut out = Union::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = lines_of(rows@); }
     proof! { assert(all.take(0) =~= Seq::empty()); }
@@ -54,11 +54,11 @@ pub(crate) fn all_behind(rows: &Vec<Line>) -> Behind {
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all.take(i + 1).last() == line_of(rows@[i as int]));
         }
-        out.add(&rows[i].behind);
+        out = out.and(&rows[i].behind);
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out
+    out.all()
 }
 
 /// Whether an alert is the same for `dedup` as an earlier one.
@@ -73,7 +73,10 @@ pub(crate) fn all_behind(rows: &Vec<Line>) -> Behind {
 )]
 fn same(dedup: &Dedup, a: &Found, b: &Found) -> bool {
     if let Dedup::SameEvents(_) = dedup {
-        return all_behind(&a.rows).is_same(&all_behind(&b.rows));
+        return match (&a.events, &b.events) {
+            (Some(one), Some(other)) => one.is_same(other),
+            _ => all_behind(&a.rows).is_same(&all_behind(&b.rows)),
+        };
     }
     match (&a.keys.dedup, &b.keys.dedup) {
         (Some(one), Some(other)) => same_keys(one, other),

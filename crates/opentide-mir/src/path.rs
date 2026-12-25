@@ -52,7 +52,7 @@ use crate::rows::to_table;
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
 use crate::sides::all_matches;
-use crate::size::hold_line;
+use crate::size::{hold_behind, hold_line};
 use crate::some_groups::events_behind;
 #[cfg(verus_keep_ghost)]
 use crate::stand::key_of;
@@ -674,7 +674,7 @@ fn told(
         if min <= chain.len() as u64 && links[last].ends {
             hold_line(budget, &rows[chain[0]], 1)?;
             hold_line(budget, &rows[last], 1)?;
-            budget.hold((chain.len() as u64).saturating_mul(80))?;
+            hold_behind(budget, rows, chain)?;
             let wide = (rows[chain[0]].row.len() as u64).saturating_add(4);
             let next = &rows[last].row;
             lay_columns(budget, wide, next.len() as u64, widths(next))?;

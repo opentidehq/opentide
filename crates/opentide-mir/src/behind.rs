@@ -2,41 +2,75 @@
 //! rows that have them.
 //!
 //! A row of a running `scan` has the events of every row before it behind it,
-//! so a list for each would hold half the square of their number. Here the
-//! identities stand once, as the leaves of trees that rows share. No tree is
-//! higher than [`HIGHEST`], as only trees of the same height are joined: to walk
-//! one, or to drop it, takes a stack no deeper than that.
+//! so a list for each would hold half the square of their number. Here a set of
+//! identities is a tree that rows share parts of. Each fork parts them by one
+//! bit of their digests, which gives three things: an identity stands in a tree
+//! once, however often it was added; it is found by going down one way; and two
+//! sets are compared by going down both at once.
+//!
+//! A tree is as high as the longest beginning that two digests share, so some 20
+//! forks for a million events. Past 64 bits no fork parts anything, which takes
+//! two identities of the same 64 bits.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
+use crate::digest::place;
+#[cfg(verus_keep_ghost)]
+use crate::digest::place_of;
 #[cfg(verus_keep_ghost)]
 use crate::table::ids_of;
 
-/// The height from which trees are no longer joined: 2^60 identities.
+/// How many bits part identities.
 #[verus_verify]
-const HIGHEST: u8 = 60;
+const BITS: u32 = 64;
+
+/// The bytes a fork takes.
+#[verus_verify]
+const FORK: u64 = 64;
+
+/// An identity.
+#[verus_verify]
+struct Leaf {
+    /// Its place.
+    at: u64,
+    /// Itself.
+    id: String,
+}
+
+/// Two sets.
+#[verus_verify]
+struct Fork {
+    /// How many identities both have.
+    many: u64,
+    /// Those whose bit is not set.
+    low: Tree,
+    /// Those whose bit is.
+    high: Tree,
+}
 
 /// Some identities.
 #[verus_verify]
 enum Tree {
+    /// None.
+    None,
     /// This one.
-    One(String),
+    One(Arc<Leaf>),
     /// Those of both.
-    Two(Rc<Tree>, Rc<Tree>),
+    Two(Arc<Fork>),
 }
 
 /// The identities of the events behind a row.
 #[verus_verify]
 pub struct Behind {
-    /// Trees and their heights.
-    trees: Vec<(u8, Rc<Tree>)>,
-    /// How many leaves they have, an identity as often as it was added.
-    many: u64,
+    /// They.
+    tree: Tree,
+    /// The bytes that it holds and does not share.
+    held: u64,
 }
 
 verus! {
@@ -46,125 +80,506 @@ closed spec fn leaves(of: Tree) -> Set<Text>
     decreases of,
 {
     match of {
-        Tree::One(id) => Set::empty().insert(id@),
-        Tree::Two(a, b) => leaves(*a).union(leaves(*b)),
+        Tree::None => Set::empty(),
+        Tree::One(one) => Set::empty().insert(one.id@),
+        Tree::Two(both) => leaves(both.low).union(leaves(both.high)),
     }
 }
 
-/// Those of one that is shared.
-closed spec fn held(of: Rc<Tree>) -> Set<Text> {
-    leaves(*of)
+/// Whether the bit of an identity's digest is set.
+closed spec fn is_high(id: Text, bit: u32) -> bool {
+    (place_of(id) >> (bit as u64)) & 1 == 1
 }
 
-/// Those of all of some trees.
-closed spec fn all_leaves(of: Seq<(u8, Rc<Tree>)>) -> Set<Text>
+/// The bit of the next fork.
+closed spec fn next(bit: u32) -> u32 {
+    if bit < BITS {
+        (bit + 1) as u32
+    } else {
+        BITS
+    }
+}
+
+/// Whether two sets are parted by a bit.
+closed spec fn parted(low: Set<Text>, high: Set<Text>, bit: u32) -> bool {
+    &&& forall|x: Text| #[trigger] low.contains(x) ==> !is_high(x, bit)
+    &&& forall|x: Text| #[trigger] high.contains(x) ==> is_high(x, bit)
+}
+
+/// Whether each fork from this bit on parts its identities.
+closed spec fn sound(of: Tree, bit: u32) -> bool
+    decreases of,
+{
+    match of {
+        Tree::None => true,
+        Tree::One(one) => one.at == place_of(one.id@),
+        Tree::Two(both) => {
+            &&& sound(both.low, next(bit))
+            &&& sound(both.high, next(bit))
+            &&& bit < BITS ==> parted(leaves(both.low), leaves(both.high), bit)
+        },
+    }
+}
+
+impl Behind {
+    /// Its forks part what they say.
+    #[verifier::type_invariant]
+    closed spec fn wf(self) -> bool {
+        sound(self.tree, 0)
+    }
+
+    /// The identities, to the definition.
+    pub closed spec fn ids(self) -> Set<Text> {
+        leaves(self.tree)
+    }
+}
+
+/// A set is inside another where each part of it is.
+proof fn lemma_inside(low: &Tree, high: &Tree, all_low: &Tree, all_high: &Tree, bit: u32)
+    requires
+        parted(leaves(*low), leaves(*high), bit),
+        parted(leaves(*all_low), leaves(*all_high), bit),
+    ensures
+        leaves(*low).union(leaves(*high)).subset_of(leaves(*all_low).union(leaves(*all_high)))
+            == (leaves(*low).subset_of(leaves(*all_low)) && leaves(*high).subset_of(leaves(*all_high))),
+{
+    let (low, high) = (leaves(*low), leaves(*high));
+    let (all_low, all_high) = (leaves(*all_low), leaves(*all_high));
+    let (a, b) = (low.union(high), all_low.union(all_high));
+    if a.subset_of(b) {
+        assert forall|x: Text| low.contains(x) implies all_low.contains(x) by {
+            assert(a.contains(x));
+            assert(b.contains(x));
+        }
+        assert forall|x: Text| high.contains(x) implies all_high.contains(x) by {
+            assert(a.contains(x));
+            assert(b.contains(x));
+        }
+    }
+}
+
+/// The same, where the other is not parted.
+proof fn lemma_both_inside(low: &Tree, high: &Tree, all: &Tree)
+    ensures
+        leaves(*low).union(leaves(*high)).subset_of(leaves(*all)) == (leaves(*low).subset_of(
+            leaves(*all),
+        ) && leaves(*high).subset_of(leaves(*all))),
+{
+    let (low, high, all) = (leaves(*low), leaves(*high), leaves(*all));
+    let a = low.union(high);
+    if a.subset_of(all) {
+        assert forall|x: Text| low.contains(x) implies all.contains(x) by {
+            assert(a.contains(x));
+        }
+        assert forall|x: Text| high.contains(x) implies all.contains(x) by {
+            assert(a.contains(x));
+        }
+    }
+}
+
+/// The identities of some trees.
+closed spec fn all_leaves(of: Seq<Tree>) -> Set<Text>
     decreases of.len(),
 {
     if of.len() == 0 {
         Set::empty()
     } else {
-        all_leaves(of.drop_last()).union(leaves(*of.last().1))
+        all_leaves(of.drop_last()).union(leaves(of.last()))
     }
 }
 
-impl Behind {
+/// Whether each of them is sound.
+closed spec fn all_sound(of: Seq<Tree>, bit: u32) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> sound(#[trigger] of[i], bit)
+}
+
+/// One tree more.
+proof fn lemma_leaves_pushed(of: Seq<Tree>, one: &Tree)
+    ensures
+        all_leaves(of.push(*one)) == all_leaves(of).union(leaves(*one)),
+{
+    assert(of.push(*one).drop_last() =~= of);
+}
+
+impl Union {
+    /// Each tree parts what it says.
+    #[verifier::type_invariant]
+    closed spec fn wf(self) -> bool {
+        all_sound(self.trees@, 0)
+    }
+
     /// The identities, to the definition.
-    pub closed spec fn ids(self) -> Set<Text> {
+    pub(crate) closed spec fn ids(self) -> Set<Text> {
         all_leaves(self.trees@)
     }
 }
 
-/// An identity is one of theirs where it is one of some tree's.
-proof fn lemma_all(of: Seq<(u8, Rc<Tree>)>, x: Text)
+/// One identity more in a list.
+proof fn lemma_ids_pushed(of: Seq<String>, id: Text)
     ensures
-        all_leaves(of).contains(x) <==> exists|i: int|
-            0 <= i < of.len() && leaves(*(#[trigger] of[i]).1).contains(x),
-    decreases of.len(),
+        forall|one: String| one@ == id ==> ids_of(#[trigger] of.push(one)) == ids_of(of).insert(id),
 {
-    if of.len() > 0 {
-        let front = of.drop_last();
-        lemma_all(front, x);
-        if all_leaves(front).contains(x) {
-            let i = choose|i: int|
-                0 <= i < front.len() && leaves(*(#[trigger] front[i]).1).contains(x);
-            assert(of[i] == front[i]);
-        }
-        if exists|i: int| 0 <= i < of.len() && leaves(*(#[trigger] of[i]).1).contains(x) {
-            let i = choose|i: int| 0 <= i < of.len() && leaves(*(#[trigger] of[i]).1).contains(x);
-            if i < front.len() {
-                assert(front[i] == of[i]);
-            }
-        }
-        assert(of[of.len() - 1] == of.last());
+    assert forall|one: String| one@ == id implies ids_of(#[trigger] of.push(one)) == ids_of(
+        of,
+    ).insert(id) by {
+        assert(of.push(one).drop_last() =~= of);
     }
-}
-
-/// One tree more.
-proof fn lemma_pushed(of: Seq<(u8, Rc<Tree>)>, one: (u8, Rc<Tree>))
-    ensures
-        all_leaves(of.push(one)) == all_leaves(of).union(leaves(*one.1)),
-{
-    assert(of.push(one).drop_last() =~= of);
-}
-
-/// A tree taken out, the last one put in its place.
-proof fn lemma_taken(of: Seq<(u8, Rc<Tree>)>, at: int)
-    requires
-        0 <= at < of.len(),
-    ensures
-        all_leaves(of) == all_leaves(of.update(at, of.last()).drop_last()).union(leaves(*of[at].1)),
-{
-    let rest = of.update(at, of.last()).drop_last();
-    assert forall|x: Text|
-        all_leaves(of).contains(x) == all_leaves(rest).union(leaves(*of[at].1)).contains(x) by {
-        lemma_all(of, x);
-        lemma_all(rest, x);
-        if all_leaves(of).contains(x) {
-            let i = choose|i: int| 0 <= i < of.len() && leaves(*(#[trigger] of[i]).1).contains(x);
-            if i != at {
-                let j = if i == of.len() - 1 {
-                    at
-                } else {
-                    i
-                };
-                assert(rest[j] == of[i]);
-            }
-        }
-        if all_leaves(rest).contains(x) {
-            let j = choose|j: int|
-                0 <= j < rest.len() && leaves(*(#[trigger] rest[j]).1).contains(x);
-            let i = if j == at {
-                of.len() - 1
-            } else {
-                j
-            };
-            assert(of[i] == rest[j]);
-        }
-    }
-    assert(all_leaves(of) =~= all_leaves(rest).union(leaves(*of[at].1)));
-}
-
-/// A tree has an identity.
-proof fn lemma_some(of: &Tree) -> (x: Text)
-    ensures
-        leaves(*of).contains(x),
-    decreases *of,
-{
-    match of {
-        Tree::One(id) => id@,
-        Tree::Two(a, _) => lemma_some(a),
-    }
-}
-
-/// Two lists of identities, one after the other.
-proof fn lemma_ids_pushed(of: Seq<String>, id: String)
-    ensures
-        ids_of(of.push(id)) == ids_of(of).insert(id@),
-{
-    assert(of.push(id).drop_last() =~= of);
 }
 
 } // verus!
+
+/// The events of many rows, before they are brought together.
+#[verus_verify]
+pub(crate) struct Union {
+    /// Those of each.
+    trees: Vec<Tree>,
+    /// The bytes that these hold and do not share.
+    held: u64,
+}
+
+/// The same tree.
+#[verus_spec(r =>
+    ensures
+        r == *of,
+)]
+fn same(of: &Tree) -> Tree {
+    match of {
+        Tree::None => Tree::None,
+        Tree::One(one) => Tree::One(Arc::clone(one)),
+        Tree::Two(both) => Tree::Two(Arc::clone(both)),
+    }
+}
+
+/// How many identities a tree has.
+#[verus_spec]
+fn count(of: &Tree) -> u64 {
+    match of {
+        Tree::None => 0,
+        Tree::One(_) => 1,
+        Tree::Two(both) => both.many,
+    }
+}
+
+/// A fork with these behind it. `made` counts it.
+#[verus_spec(r =>
+    ensures
+        r matches Tree::Two(both) && both.low == low && both.high == high,
+)]
+fn fork(low: Tree, high: Tree, made: &mut u64) -> Tree {
+    *made = made.saturating_add(1);
+    Tree::Two(Arc::new(Fork {
+        many: count(&low).saturating_add(count(&high)),
+        low,
+        high,
+    }))
+}
+
+/// A tree with what it holds itself: these bytes, and the forks made for it,
+/// but no more than a tree of these identities takes. One has some three
+/// forks for two identities.
+#[verus_spec(r =>
+    requires
+        sound(tree, 0),
+    ensures
+        r.ids() == leaves(tree),
+)]
+fn holding(tree: Tree, held: u64, made: u64) -> Behind {
+    let most = count(&tree).saturating_mul(3 * FORK / 2);
+    let held = held.saturating_add(made.saturating_mul(FORK));
+    Behind {
+        tree,
+        held: if held < most { held } else { most },
+    }
+}
+
+/// Whether a bit is set.
+#[verus_spec(r =>
+    requires
+        bit < BITS,
+    ensures
+        r == ((at >> (bit as u64)) & 1 == 1),
+)]
+fn is_set(at: u64, bit: u32) -> bool {
+    (at >> u64::from(bit)) & 1 == 1
+}
+
+/// Whether a tree has an identity.
+#[verus_spec(r =>
+    requires
+        sound(*of, bit),
+        bit <= BITS,
+        at == place_of(id@),
+    ensures
+        r == leaves(*of).contains(id@),
+    decreases *of,
+)]
+fn holds(of: &Tree, at: u64, id: &str, bit: u32) -> bool {
+    match of {
+        Tree::None => false,
+        Tree::One(one) => one.at == at && one.id.as_str() == id,
+        Tree::Two(both) => {
+            if bit >= BITS {
+                holds(&both.low, at, id, bit) || holds(&both.high, at, id, bit)
+            } else if is_set(at, bit) {
+                holds(&both.high, at, id, bit + 1)
+            } else {
+                holds(&both.low, at, id, bit + 1)
+            }
+        }
+    }
+}
+
+/// Whether a tree's identities are all another's.
+#[verus_spec(r =>
+    requires
+        sound(*of, bit),
+        sound(*all, bit),
+        bit <= BITS,
+    ensures
+        r == leaves(*of).subset_of(leaves(*all)),
+    decreases *of,
+)]
+fn inside(of: &Tree, all: &Tree, bit: u32) -> bool {
+    match of {
+        Tree::None => true,
+        Tree::One(one) => {
+            proof! {
+                let x = one.id@;
+                assert(leaves(*of).contains(x));
+                assert(leaves(*all).contains(x) ==> leaves(*of).subset_of(leaves(*all)));
+            }
+            holds(all, one.at, one.id.as_str(), bit)
+        }
+        Tree::Two(both) => {
+            proof! {
+                lemma_both_inside(&both.low, &both.high, all);
+            }
+            if bit >= BITS {
+                return inside(&both.low, all, bit) && inside(&both.high, all, bit);
+            }
+            if let Tree::Two(other) = all {
+                proof! {
+                    lemma_inside(&both.low, &both.high, &other.low, &other.high, bit);
+                }
+                return inside(&both.low, &other.low, bit + 1)
+                    && inside(&both.high, &other.high, bit + 1);
+            }
+            inside(&both.low, all, bit + 1) && inside(&both.high, all, bit + 1)
+        }
+    }
+}
+
+/// A tree parted by a bit.
+#[verus_spec(r =>
+    requires
+        sound(*of, bit),
+        bit < BITS,
+    ensures
+        sound(r.0, (bit + 1) as u32),
+        sound(r.1, (bit + 1) as u32),
+        parted(leaves(r.0), leaves(r.1), bit),
+        leaves(*of) == leaves(r.0).union(leaves(r.1)),
+)]
+fn halves(of: &Tree, bit: u32) -> (Tree, Tree) {
+    match of {
+        Tree::None => {
+            proof! { assert(leaves(*of) =~= leaves(Tree::None).union(leaves(Tree::None))); }
+            (Tree::None, Tree::None)
+        }
+        Tree::One(one) => {
+            proof! {
+                assert(leaves(*of) =~= leaves(*of).union(leaves(Tree::None)));
+                assert(leaves(*of) =~= leaves(Tree::None).union(leaves(*of)));
+            }
+            if is_set(one.at, bit) {
+                (Tree::None, same(of))
+            } else {
+                (same(of), Tree::None)
+            }
+        }
+        Tree::Two(both) => (same(&both.low), same(&both.high)),
+    }
+}
+
+/// The identities of both trees. `made` counts the forks that takes.
+#[verus_spec(r =>
+    requires
+        sound(*a, bit),
+        sound(*b, bit),
+        bit <= BITS,
+    ensures
+        sound(r, bit),
+        leaves(r) == leaves(*a).union(leaves(*b)),
+    decreases BITS - bit,
+)]
+fn joined(a: &Tree, b: &Tree, bit: u32, made: &mut u64) -> Tree {
+    proof! {
+        assert(Set::<Text>::empty().union(leaves(*b)) =~= leaves(*b));
+        assert(leaves(*a).union(Set::<Text>::empty()) =~= leaves(*a));
+    }
+    if let Tree::None = a {
+        return same(b);
+    }
+    if let Tree::None = b {
+        return same(a);
+    }
+    if let (Tree::One(one), Tree::One(other)) = (a, b) {
+        if one.at == other.at && one.id.as_str() == other.id.as_str() {
+            proof! { assert(leaves(*a).union(leaves(*b)) =~= leaves(*a)); }
+            return same(a);
+        }
+    }
+    let (low, high) = if bit >= BITS {
+        if inside(b, a, bit) {
+            proof! { assert(leaves(*a).union(leaves(*b)) =~= leaves(*a)); }
+            return same(a);
+        }
+        (same(a), same(b))
+    } else {
+        let (a_low, a_high) = halves(a, bit);
+        let (b_low, b_high) = halves(b, bit);
+        let low = joined(&a_low, &b_low, bit + 1, made);
+        let high = joined(&a_high, &b_high, bit + 1, made);
+        proof! {
+            assert(leaves(*a).union(leaves(*b)) =~= leaves(low).union(leaves(high)));
+        }
+        (low, high)
+    };
+    fork(low, high, made)
+}
+
+/// The identities of all these trees. Each fork is made once, which adding one
+/// tree after the other does not do.
+#[verus_spec(r =>
+    requires
+        all_sound(of@, bit),
+        bit <= BITS,
+    ensures
+        sound(r, bit),
+        leaves(r) == all_leaves(of@),
+    decreases BITS - bit,
+)]
+fn gathered(of: Vec<Tree>, bit: u32, made: &mut u64) -> Tree {
+    if of.is_empty() {
+        return Tree::None;
+    }
+    if bit >= BITS || of.len() <= 4 {
+        return in_turn(&of, bit, made);
+    }
+    if are_one(&of) {
+        return same(&of[0]);
+    }
+    let mut lows: Vec<Tree> = Vec::with_capacity(of.len());
+    let mut highs: Vec<Tree> = Vec::with_capacity(of.len());
+    let mut i: usize = 0;
+    proof! { assert(all_leaves(of@.take(0)) =~= Set::<Text>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            bit < BITS,
+            all_sound(of@, bit),
+            all_sound(lows@, (bit + 1) as u32),
+            all_sound(highs@, (bit + 1) as u32),
+            parted(all_leaves(lows@), all_leaves(highs@), bit),
+            all_leaves(of@.take(i as int)) == all_leaves(lows@).union(all_leaves(highs@)),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof_decl! {
+            let ghost (was_low, was_high) = (lows@, highs@);
+        }
+        let (low, high) = halves(&of[i], bit);
+        proof! {
+            assert(of@.take(i + 1).drop_last() =~= of@.take(i as int));
+            lemma_leaves_pushed(lows@, &low);
+            lemma_leaves_pushed(highs@, &high);
+        }
+        if !matches!(low, Tree::None) {
+            lows.push(low);
+        }
+        if !matches!(high, Tree::None) {
+            highs.push(high);
+        }
+        proof! {
+            assert(all_leaves(of@.take(i + 1)) =~= all_leaves(lows@).union(all_leaves(highs@)));
+        }
+        i += 1;
+    }
+    proof! { assert(of@.take(i as int) =~= of@); }
+    let low = gathered(lows, bit + 1, made);
+    let high = gathered(highs, bit + 1, made);
+    fork(low, high, made)
+}
+
+/// The same, one after the other.
+#[verus_spec(r =>
+    requires
+        all_sound(of@, bit),
+        bit <= BITS,
+    ensures
+        sound(r, bit),
+        leaves(r) == all_leaves(of@),
+)]
+fn in_turn(of: &Vec<Tree>, bit: u32, made: &mut u64) -> Tree {
+    let mut out = Tree::None;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            bit <= BITS,
+            all_sound(of@, bit),
+            sound(out, bit),
+            leaves(out) == all_leaves(of@.take(i as int)),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! { assert(of@.take(i + 1).drop_last() =~= of@.take(i as int)); }
+        out = joined(&out, &of[i], bit, made);
+        i += 1;
+    }
+    proof! { assert(of@.take(i as int) =~= of@); }
+    out
+}
+
+/// Whether all of these are one identity.
+#[verus_spec(r =>
+    requires
+        of@.len() > 0,
+    ensures
+        r ==> all_leaves(of@) == leaves(of@[0]),
+)]
+fn are_one(of: &Vec<Tree>) -> bool {
+    let Tree::One(first) = &of[0] else {
+        return false;
+    };
+    let mut i: usize = 1;
+    proof! {
+        assert(of@.take(1).drop_last() =~= Seq::empty());
+        assert(all_leaves(of@.take(1)) =~= leaves(of@[0])) by {
+            reveal_with_fuel(all_leaves, 2);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= of@.len(),
+            of@[0] == Tree::One(*first),
+            all_leaves(of@.take(i as int)) == leaves(of@[0]),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        match &of[i] {
+            Tree::One(one) if one.at == first.at && one.id.as_str() == first.id.as_str() => {}
+            _ => return false,
+        }
+        proof! {
+            assert(of@.take(i + 1).drop_last() =~= of@.take(i as int));
+            assert(all_leaves(of@.take(i + 1)) =~= leaves(of@[0]));
+        }
+        i += 1;
+    }
+    proof! { assert(of@.take(i as int) =~= of@); }
+    true
+}
 
 /// Writes the identities of a tree after others.
 #[verus_spec(
@@ -174,46 +589,48 @@ proof fn lemma_ids_pushed(of: Seq<String>, id: String)
 )]
 fn write(of: &Tree, out: &mut Vec<String>) {
     match of {
-        Tree::One(id) => {
-            proof! { lemma_ids_pushed(out@, *id); }
-            out.push(id.clone());
-            proof! {
-                assert(ids_of(out@) =~= ids_of(old(out)@).union(leaves(*of)));
-            }
+        Tree::None => {}
+        Tree::One(one) => {
+            proof! { lemma_ids_pushed(out@, one.id@); }
+            out.push(one.id.clone());
         }
-        Tree::Two(a, b) => {
-            write(a, out);
-            write(b, out);
-            proof! {
-                assert(ids_of(out@) =~= ids_of(old(out)@).union(leaves(*of)));
-            }
+        Tree::Two(both) => {
+            write(&both.low, out);
+            write(&both.high, out);
         }
     }
+    proof! { assert(ids_of(out@) =~= ids_of(old(out)@).union(leaves(*of))); }
 }
 
-/// Whether a tree has this identity.
+/// Whether a tree has no identity.
 #[verus_spec(r =>
     ensures
-        r == leaves(*of).contains(id@),
+        r == (leaves(*of) == Set::<Text>::empty()),
     decreases *of,
 )]
-fn is_leaf(of: &Tree, id: &str) -> bool {
+fn is_none(of: &Tree) -> bool {
     match of {
-        Tree::One(one) => one.as_str() == id,
-        Tree::Two(a, b) => is_leaf(a, id) || is_leaf(b, id),
-    }
-}
-
-/// Whether all identities of a tree are among others.
-#[verus_spec(r =>
-    ensures
-        r == leaves(*of).subset_of(all.ids()),
-    decreases *of,
-)]
-fn are_leaves(of: &Tree, all: &Behind) -> bool {
-    match of {
-        Tree::One(one) => all.has(one.as_str()),
-        Tree::Two(a, b) => are_leaves(a, all) && are_leaves(b, all),
+        Tree::None => true,
+        Tree::One(_) => {
+            proof! { assert(*of matches Tree::One(one) && leaves(*of).contains(one.id@)); }
+            false
+        }
+        Tree::Two(both) => {
+            let r = is_none(&both.low) && is_none(&both.high);
+            proof! {
+                let none = Set::<Text>::empty();
+                if r {
+                    assert(leaves(*of) =~= none);
+                } else if leaves(*of) == none {
+                    assert forall|x: Text| !leaves(both.low).contains(x) && !leaves(both.high).contains(x) by {
+                        assert(!leaves(*of).contains(x));
+                    }
+                    assert(leaves(both.low) =~= none);
+                    assert(leaves(both.high) =~= none);
+                }
+            }
+            r
+        }
     }
 }
 
@@ -226,8 +643,8 @@ impl Behind {
     )]
     pub(crate) fn none() -> Self {
         Self {
-            trees: Vec::new(),
-            many: 0,
+            tree: Tree::None,
+            held: 0,
         }
     }
 
@@ -236,16 +653,12 @@ impl Behind {
         ensures
             r.ids() == Set::<Text>::empty().insert(id@),
     )]
-    #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
     pub(crate) fn one(id: &String) -> Self {
-        let mut trees = Vec::new();
-        proof_decl! { let ghost was = trees@; }
-        trees.push((0, Rc::new(Tree::One(id.clone()))));
-        proof! {
-            lemma_pushed(was, trees@[0]);
-            assert(all_leaves(trees@) =~= Set::<Text>::empty().insert(id@));
-        }
-        Self { trees, many: 1 }
+        let tree = Tree::One(Arc::new(Leaf {
+            at: place(id.as_str()),
+            id: id.clone(),
+        }));
+        Self { tree, held: 0 }
     }
 
     /// The same events.
@@ -254,66 +667,36 @@ impl Behind {
             r.ids() == self.ids(),
     )]
     pub(crate) fn again(&self) -> Self {
-        let mut trees: Vec<(u8, Rc<Tree>)> = Vec::with_capacity(self.trees.len());
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= self.trees@.len(),
-                trees@ == self.trees@.take(i as int),
-            decreases self.trees@.len() - i,
-        ))]
-        while i < self.trees.len() {
-            let (height, tree) = &self.trees[i];
-            trees.push((*height, Rc::clone(tree)));
-            proof! { assert(trees@ =~= self.trees@.take(i + 1)); }
-            i += 1;
-        }
-        proof! { assert(self.trees@.take(i as int) =~= self.trees@); }
+        proof! { use_type_invariant(self); }
         Self {
-            trees,
-            many: self.many,
+            tree: same(&self.tree),
+            held: self.held,
         }
     }
 
-    /// One tree more, joined with one of its height while there is one.
-    #[verus_spec(
+    /// The events of both, which holds these bytes and what is made here.
+    #[verus_spec(r =>
         ensures
-            final(self).ids() == old(self).ids().union(leaves(*tree)),
+            r.ids() == self.ids().union(more.ids()),
     )]
-    fn put(&mut self, height: u8, tree: Rc<Tree>) {
-        let mut height = height;
-        let mut tree = tree;
-        let mut i: usize = 0;
-        proof_decl! { let ghost all = self.ids().union(held(tree)); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= self.trees@.len(),
-                all == self.ids().union(leaves(*tree)),
-            decreases self.trees@.len(), self.trees@.len() - i,
-        ))]
-        while i < self.trees.len() {
-            if height < HIGHEST && self.trees[i].0 == height {
-                proof! { lemma_taken(self.trees@, i as int); }
-                proof_decl! {
-                    let ghost was = self.ids();
-                    let ghost mine = held(tree);
-                }
-                let (_, other) = self.trees.swap_remove(i);
-                proof_decl! { let ghost theirs = held(other); }
-                tree = Rc::new(Tree::Two(other, tree));
-                proof! {
-                    assert(was == self.ids().union(theirs));
-                    assert(leaves(*tree) == theirs.union(mine));
-                    assert(all =~= self.ids().union(leaves(*tree)));
-                }
-                height += 1;
-                i = 0;
-            } else {
-                i += 1;
-            }
+    fn with(&self, more: &Self, held: u64) -> Self {
+        proof! {
+            use_type_invariant(self);
+            use_type_invariant(more);
         }
-        proof! { lemma_pushed(self.trees@, (height, tree)); }
-        self.trees.push((height, tree));
+        let mut made: u64 = 0;
+        let tree = match (&self.tree, &more.tree) {
+            (Tree::One(one), all) if holds(all, one.at, one.id.as_str(), 0) => {
+                proof! { assert(self.ids().union(more.ids()) =~= more.ids()); }
+                same(all)
+            }
+            (all, Tree::One(one)) if holds(all, one.at, one.id.as_str(), 0) => {
+                proof! { assert(self.ids().union(more.ids()) =~= self.ids()); }
+                same(all)
+            }
+            (a, b) => joined(a, b, 0, &mut made),
+        };
+        holding(tree, held, made)
     }
 
     /// Adds the events of another.
@@ -322,32 +705,16 @@ impl Behind {
             final(self).ids() == old(self).ids().union(more.ids()),
     )]
     pub(crate) fn add(&mut self, more: &Self) {
-        let mut i: usize = 0;
-        proof! {
-            assert(more.trees@.take(0) =~= Seq::empty());
-            assert(self.ids() =~= self.ids().union(all_leaves(more.trees@.take(0))));
-        }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= more.trees@.len(),
-                self.ids() == old(self).ids().union(all_leaves(more.trees@.take(i as int))),
-            decreases more.trees@.len() - i,
-        ))]
-        while i < more.trees.len() {
-            let (height, tree) = &more.trees[i];
-            self.put(*height, Rc::clone(tree));
-            proof! {
-                lemma_pushed(more.trees@.take(i as int), more.trees@[i as int]);
-                assert(more.trees@.take(i as int).push(more.trees@[i as int])
-                    =~= more.trees@.take(i + 1));
-                assert(self.ids() =~= old(self).ids().union(
-                    all_leaves(more.trees@.take(i + 1)),
-                ));
-            }
-            i += 1;
-        }
-        proof! { assert(more.trees@.take(i as int) =~= more.trees@); }
-        self.many = self.many.saturating_add(more.many);
+        *self = self.with(more, self.held.saturating_add(more.held));
+    }
+
+    /// Adds the events of another that stays: its bytes are not counted here.
+    #[verus_spec(
+        ensures
+            final(self).ids() == old(self).ids().union(more.ids()),
+    )]
+    pub(crate) fn share(&mut self, more: &Self) {
+        *self = self.with(more, self.held);
     }
 
     /// Whether there is none.
@@ -357,25 +724,20 @@ impl Behind {
     )]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        proof! {
-            if self.trees@.len() > 0 {
-                let x = lemma_some(&self.trees@[0].1);
-                lemma_all(self.trees@, x);
-            }
-        }
-        self.trees.is_empty()
+        is_none(&self.tree)
     }
 
-    /// How many identities [`Behind::names`] writes at most.
+    /// How many there are.
     #[verus_spec]
-    pub(crate) fn many(&self) -> u64 {
-        self.many
+    #[must_use]
+    pub fn many(&self) -> u64 {
+        count(&self.tree)
     }
 
-    /// How many trees hold them, which is what a copy of this takes.
+    /// The bytes that it holds and does not share.
     #[verus_spec]
-    pub(crate) fn trees(&self) -> usize {
-        self.trees.len()
+    pub(crate) fn bytes(&self) -> u64 {
+        self.held
     }
 
     /// Whether the event with this identity is one of them.
@@ -385,56 +747,11 @@ impl Behind {
     )]
     #[must_use]
     pub fn has(&self, id: &str) -> bool {
-        let mut i: usize = 0;
-        proof! { lemma_all(self.trees@, id@); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= self.trees@.len(),
-                forall|k: int| 0 <= k < i ==> !leaves(*(#[trigger] self.trees@[k]).1).contains(id@),
-            decreases self.trees@.len() - i,
-        ))]
-        while i < self.trees.len() {
-            if is_leaf(&self.trees[i].1, id) {
-                proof! { lemma_all(self.trees@, id@); }
-                return true;
-            }
-            i += 1;
+        proof! { use_type_invariant(self); }
+        if let Tree::One(one) = &self.tree {
+            return one.id.as_str() == id;
         }
-        proof! { lemma_all(self.trees@, id@); }
-        false
-    }
-
-    /// Whether all are among those of another.
-    #[verus_spec(r =>
-        ensures
-            r == self.ids().subset_of(all.ids()),
-    )]
-    fn among(&self, all: &Self) -> bool {
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= self.trees@.len(),
-                forall|k: int| 0 <= k < i ==> leaves(*(#[trigger] self.trees@[k]).1).subset_of(
-                    all.ids()),
-            decreases self.trees@.len() - i,
-        ))]
-        while i < self.trees.len() {
-            if !are_leaves(&self.trees[i].1, all) {
-                proof! {
-                    let one = held(self.trees@[i as int].1);
-                    let x = choose|x: Text| one.contains(x) && !all.ids().contains(x);
-                    lemma_all(self.trees@, x);
-                }
-                return false;
-            }
-            i += 1;
-        }
-        proof! {
-            assert forall|x: Text| self.ids().contains(x) implies all.ids().contains(x) by {
-                lemma_all(self.trees@, x);
-            }
-        }
-        true
+        holds(&self.tree, place(id), id, 0)
     }
 
     /// Whether both are the same events.
@@ -443,7 +760,11 @@ impl Behind {
             r == (self.ids() == other.ids()),
     )]
     pub(crate) fn is_same(&self, other: &Self) -> bool {
-        let r = self.among(other) && other.among(self);
+        proof! {
+            use_type_invariant(self);
+            use_type_invariant(other);
+        }
+        let r = inside(&self.tree, &other.tree, 0) && inside(&other.tree, &self.tree, 0);
         proof! {
             if r {
                 assert(self.ids() =~= other.ids());
@@ -452,7 +773,7 @@ impl Behind {
         r
     }
 
-    /// The identities in a list, in no order, some perhaps more than once.
+    /// The identities in a list, each once, in no order.
     #[verus_spec(r =>
         ensures
             ids_of(r@) == self.ids(),
@@ -460,24 +781,55 @@ impl Behind {
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        let mut i: usize = 0;
-        proof! { assert(self.trees@.take(0) =~= Seq::empty()); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= self.trees@.len(),
-                ids_of(out@) == all_leaves(self.trees@.take(i as int)),
-            decreases self.trees@.len() - i,
-        ))]
-        while i < self.trees.len() {
-            write(&self.trees[i].1, &mut out);
-            proof! {
-                lemma_pushed(self.trees@.take(i as int), self.trees@[i as int]);
-                assert(self.trees@.take(i as int).push(self.trees@[i as int])
-                    =~= self.trees@.take(i + 1));
-            }
-            i += 1;
-        }
-        proof! { assert(self.trees@.take(i as int) =~= self.trees@); }
+        write(&self.tree, &mut out);
+        proof! { assert(ids_of(out@) =~= self.ids()); }
         out
+    }
+}
+
+#[verus_verify]
+impl Union {
+    /// No events.
+    #[verus_spec(r =>
+        ensures
+            r.ids() == Set::<Text>::empty(),
+    )]
+    pub(crate) fn none() -> Self {
+        Self {
+            trees: Vec::new(),
+            held: 0,
+        }
+    }
+
+    /// These events and some more.
+    #[verus_spec(r =>
+        ensures
+            r.ids() == self.ids().union(more.ids()),
+    )]
+    pub(crate) fn and(self, more: &Behind) -> Self {
+        proof! {
+            use_type_invariant(&self);
+            use_type_invariant(more);
+            lemma_leaves_pushed(self.trees@, &more.tree);
+        }
+        let Self { mut trees, held } = self;
+        trees.push(same(&more.tree));
+        Self {
+            trees,
+            held: held.saturating_add(more.held),
+        }
+    }
+
+    /// All of them.
+    #[verus_spec(r =>
+        ensures
+            r.ids() == self.ids(),
+    )]
+    pub(crate) fn all(self) -> Behind {
+        proof! { use_type_invariant(&self); }
+        let Self { trees, held } = self;
+        let mut made: u64 = 0;
+        let tree = gathered(trees, 0, &mut made);
+        holding(tree, held, made)
     }
 }

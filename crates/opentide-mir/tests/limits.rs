@@ -1034,39 +1034,105 @@ fn a_scan_that_counts_every_row_is_evaluated() {
     assert_eq!(rows.len(), 5_000);
     let mut many: Vec<usize> = rows.iter().map(|r| r.behind.names().len()).collect();
     many.sort_unstable();
-    // Each has its own event twice: as its own, and as one that set its state.
-    assert_eq!((many[0], many[4_999]), (2, 5_001));
+    // Its own event stands once, though it set the row's state too.
+    assert_eq!((many[0], many[4_999]), (1, 5_000));
     let last = rows.iter().find(|r| r.behind.has("e4999")).unwrap();
     assert!((0..5_000).all(|i| last.behind.has(&format!("e{i}"))));
     assert!(!last.behind.has("e5000"));
 }
 
-/// Rows that stand 16 times and are then grouped have 16 times as much behind
-/// them with each plan. That takes no memory, so it takes steps as soon as it is
-/// read: here by whoever the alert is for.
+/// Rows that stand 16 times and are then grouped have the same events behind
+/// them as before, so 12 plans of it cost what they read, also where a join
+/// looks each of them up.
 #[test]
-fn events_that_multiply_behind_a_row_lack_budget() {
+fn an_event_stands_once_behind_a_row() {
     let copies: Vec<u32> = (0..16).collect();
-    let grown = |times: usize| {
-        chain(times + 1, |before| {
-            let many = json!({"node": "expand", "columns": [["copies", "each"]],
-                "missing": "drop", "empty": "drop",
-                "input": with(&before, "copies", &json!({"const": copies}))});
-            json!({"node": "group", "input": many, "keys": [["u", field("u")]],
-                "missing_key": "drop", "aggs": [{"name": "n", "agg": "count"}]})
-        })
-    };
-    let trace = events(1, user);
-    let got = given(&grown(2), &trace, Some(FEW)).map_or(0, |all| {
+    let mut plans = chain(13, |before| {
+        let many = json!({"node": "expand", "columns": [["copies", "each"]],
+            "missing": "drop", "empty": "drop",
+            "input": with(&before, "copies", &json!({"const": copies}))});
+        grouped(&many)
+    });
+    let got = given(&plans, &events(1, user), Some(FEW)).map_or(0, |all| {
         let behind = &all[0].rows[0].behind;
         behind.names().len()
     });
-    assert_eq!(got, 256);
-    let alert = json!({"schedule": {"every": "1h", "lookback": "1h"}, "unit": "event"});
-    for alert in [&Json::Null, &alert] {
-        assert!(matches!(
-            raised(&grown(12), alert, &trace, Some(FEW)),
-            Err(Lacks::Budget)
-        ));
+    assert_eq!(got, 1);
+    plans["main"] = json!({"node": "join", "kind": "semi", "left": source(),
+        "right": {"node": "ref", "plan": "p12"}, "on": [[field("u"), field("u")]],
+        "missing_key": "drop"});
+    assert!(given(&plans, &events(1, user), Some(FEW)).is_ok());
+}
+
+/// Its rows, counted by `u`.
+fn grouped(input: &Json) -> Json {
+    json!({"node": "group", "input": input, "keys": [["u", field("u")]],
+        "missing_key": "drop", "aggs": [{"name": "n", "agg": "count"}]})
+}
+
+/// Rules that people write, whose rows have many events behind them.
+#[test]
+fn rows_with_many_events_behind_them_are_evaluated() {
+    let ten = |i: usize| {
+        let n = i64::try_from(i).unwrap();
+        vec![("u".to_owned(), Value::Int(n % 10))]
+    };
+    let trace = events(20_000, ten);
+    let plans = json!({"main": grouped(&source())});
+    let schedule = json!({"every": "5m", "lookback": "10000h"});
+    let mut twice = events(20_000, ten);
+    twice.times.push(twice.times[0] + 5 * MINUTE);
+    for (what, alert, trace, alerts) in [
+        (
+            "an alert for each set of events",
+            json!({"schedule": schedule, "unit": "event"}),
+            &trace,
+            10,
+        ),
+        (
+            "alerts that are the same by their events",
+            json!({"schedule": schedule, "unit": "row", "dedup": {"by": "events", "for": "24h"}}),
+            &twice,
+            10,
+        ),
+    ] {
+        let got = raised(&plans, &alert, trace, Some(FEW)).map(|all| all.len());
+        assert!(matches!(got, Ok(many) if many == alerts), "{what}");
     }
+}
+
+/// What reads the events behind rows takes steps: rows share them, so they can
+/// be far more than the rows.
+#[test]
+fn events_behind_rows_take_steps() {
+    let count = call("add", &json!([field("n"), {"const": 1}]));
+    let scan = state(&json!({"const": 0}), &count);
+    let trace = events(3_000, user);
+    let few = 400_000;
+    assert!(given(&json!({"main": scan}), &trace, Some(few)).is_ok());
+    let schedule = json!({"every": "5m", "lookback": "10000h"});
+    let by_event = json!({"schedule": schedule, "unit": "event"});
+    let by_run = json!({"schedule": schedule, "unit": "run"});
+    let group = grouped(&scan);
+    let join = json!({"node": "join", "kind": "inner", "left": scan, "right": scan,
+        "on": [[field("$id"), field("$id")]], "missing_key": "drop"});
+    for (what, plan, alert) in [
+        ("a group of them", &group, &Json::Null),
+        ("a join of them", &join, &Json::Null),
+        ("an alert for each set of them", &scan, &by_event),
+        ("an alert with all of them", &scan, &by_run),
+    ] {
+        let plans = json!({"main": plan});
+        assert!(
+            matches!(raised(&plans, alert, &trace, Some(few)), Err(Lacks::Budget)),
+            "{what}"
+        );
+    }
+}
+
+/// What a run gives can go to another thread.
+#[test]
+fn alerts_can_be_sent() {
+    fn sent<T: Send + Sync>() {}
+    sent::<RaisedAlert>();
 }

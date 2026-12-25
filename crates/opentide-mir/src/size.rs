@@ -22,7 +22,7 @@ use crate::read::characters;
 use crate::schedule::Trace;
 use crate::table::Line;
 use crate::value::Value;
-use crate::work::read_json;
+use crate::work::{join_behind, read_json};
 
 /// The bytes a value takes, its texts and what is inside it included. `None`
 /// when it nests deeper than `room`.
@@ -87,11 +87,10 @@ fn bytes_of_row(of: &Vec<(String, Value)>, room: usize) -> Option<u64> {
     Some(sum)
 }
 
-/// The bytes of the events behind a row: its trees, and one more that joins two
-/// of them. The identities stand once for all rows, since the source's.
+/// The bytes of the events behind a row that it does not share.
 #[verus_spec]
 fn bytes_of_ids(of: &Behind) -> u64 {
-    (of.trees() as u64).saturating_mul(80).saturating_add(64)
+    of.bytes().saturating_add(24)
 }
 
 /// Holds this many bytes this many times.
@@ -357,7 +356,8 @@ pub(crate) fn hold_read(budget: &Budget, of: &Vec<Value>, places: usize) -> Resu
     }
 }
 
-/// Holds the events behind some rows of a table.
+/// Holds the events behind some rows of a table, and takes the steps of bringing
+/// them together.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -368,6 +368,7 @@ pub(crate) fn hold_behind(
     rows: &Vec<usize>,
 ) -> Result<(), Ended> {
     let mut sum: u64 = 0;
+    let mut events: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -376,10 +377,16 @@ pub(crate) fn hold_behind(
     ))]
     while i < rows.len() {
         if rows[i] < table.len() {
-            sum = sum.saturating_add(bytes_of_ids(&table[rows[i]].behind));
+            let behind = &table[rows[i]].behind;
+            sum = sum.saturating_add(bytes_of_ids(behind));
+            let many = behind.many();
+            if many > 1 {
+                events = events.saturating_add(many);
+            }
         }
         i += 1;
     }
+    budget.spend((rows.len() as u64 / 2).saturating_add(events / 8))?;
     budget.hold(sum)
 }
 
@@ -455,6 +462,7 @@ pub(crate) fn hold_pairs(
     ))]
     while i < found.len() && i < left.len() {
         hold_line(budget, &left[i], found[i].len())?;
+        let own = left[i].behind.many();
         let mut k: usize = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -466,6 +474,8 @@ pub(crate) fn hold_pairs(
             let j = found[i][k];
             if j < right.len() {
                 hold_line(budget, &right[j], 1)?;
+                let more = right[j].behind.many();
+                budget.spend(if more < own { more } else { own } / 8)?;
             }
             k += 1;
         }
@@ -495,7 +505,9 @@ pub(crate) fn hold_found(budget: &Budget, of: &Vec<Vec<Met<'_>>>) -> Result<(), 
             decreases of@[i as int]@.len() - k,
         ))]
         while k < of[i].len() {
-            hold_line(budget, &of[i][k].of.line, 1)?;
+            let line = &of[i][k].of.line;
+            hold_line(budget, line, 1)?;
+            budget.spend(line.behind.many() / 8)?;
             k += 1;
         }
         i += 1;
@@ -517,6 +529,8 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
     ))]
     while i < of.len() {
         take(budget, bytes_of_lines(&of[i]), 3)?;
+        budget.hold(bytes_behind(&of[i]))?;
+        join_behind(budget, &of[i])?;
         i += 1;
     }
     Ok(())
@@ -737,7 +751,24 @@ fn long(of: &Value) -> u64 {
     }
 }
 
-/// The bytes of some rows.
+/// The bytes of the events behind some rows. A copy of the rows shares them.
+#[verus_spec]
+fn bytes_behind(of: &Vec<Line>) -> u64 {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        sum = sum.saturating_add(of[i].behind.bytes());
+        i += 1;
+    }
+    sum
+}
+
+/// The bytes of some rows, but for the events behind them.
 #[verus_spec]
 fn bytes_of_lines(of: &Vec<Line>) -> Option<u64> {
     let mut sum: u64 = 0;
@@ -750,8 +781,7 @@ fn bytes_of_lines(of: &Vec<Line>) -> Option<u64> {
     while i < of.len() {
         sum = sum
             .saturating_add(bytes_of_row(&of[i].row, MOST_NESTED)?)
-            .saturating_add(bytes_of_ids(&of[i].behind))
-            .saturating_add(160);
+            .saturating_add(184);
         i += 1;
     }
     Some(sum)
@@ -787,7 +817,8 @@ fn bytes_of_keys(of: &Keys) -> Option<u64> {
     Some(sum)
 }
 
-/// The bytes of the alerts that later runs know, from this one on.
+/// The bytes of the alerts that later runs know, from this one on. The events
+/// behind their rows are counted where they were raised.
 #[verus_spec]
 fn bytes_of_known(of: &Vec<Known>, from: usize) -> Option<u64> {
     let mut sum: u64 = 0;
@@ -799,6 +830,10 @@ fn bytes_of_known(of: &Vec<Known>, from: usize) -> Option<u64> {
         sum = sum
             .saturating_add(bytes_of_lines(&of[i].found.rows)?)
             .saturating_add(bytes_of_keys(&of[i].found.keys)?)
+            .saturating_add(match &of[i].found.events {
+                Some(all) if of[i].found.rows.len() > 1 => all.bytes(),
+                _ => 0,
+            })
             .saturating_add(64);
         i += 1;
     }
@@ -853,6 +888,7 @@ pub(crate) fn keep_run(
         };
         raised = raised
             .saturating_add(rows.saturating_mul(2))
+            .saturating_add(bytes_behind(&one.rows))
             .saturating_add(shown.saturating_mul(2))
             .saturating_add(128);
         i += 1;
@@ -875,7 +911,9 @@ pub(crate) fn keep_run(
         let Some(rows) = bytes_of_lines(&past.waiting[k]) else {
             return Err(Ended::Lacks(Lacks::Depth));
         };
-        waiting = waiting.saturating_add(rows);
+        waiting = waiting
+            .saturating_add(rows)
+            .saturating_add(bytes_behind(&past.waiting[k]));
         k += 1;
     }
     budget.leave(raised.saturating_add(waiting).saturating_add(open))?;

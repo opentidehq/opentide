@@ -6,7 +6,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{self as formal, History, carried, found_in, waiting};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Table;
+use opentide_semantics::env::{Table, behind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
@@ -19,6 +19,7 @@ use opentide_semantics::value::Text;
 use crate::alike::Keys;
 #[cfg(verus_keep_ghost)]
 use crate::alike::keys_are;
+use crate::behind::Behind;
 use crate::given::Row;
 #[cfg(verus_keep_ghost)]
 use crate::scope::{Here, suits};
@@ -36,6 +37,8 @@ pub(crate) struct Found {
     pub(crate) rows: Vec<Line>,
     /// What it is known by.
     pub(crate) keys: Keys,
+    /// The events behind its rows, where the rule compares alerts by them.
+    pub(crate) events: Option<Behind>,
 }
 
 /// An alert that was raised, on its own or inside the one more alert of a
@@ -101,9 +104,10 @@ pub open(crate) spec fn all_rows_in(of: Seq<Found>) -> Seq<Table> {
     of.map_values(|x: Found| rows_in(x))
 }
 
-/// Whether an alert's keys are those it has in a world.
+/// Whether an alert's keys are those it has in a world, and its events its own.
 pub open(crate) spec fn is_known(of: Found, f: World, rule: means::Alert) -> bool {
-    keys_are(of.keys, f, rule, rows_in(of))
+    &&& keys_are(of.keys, f, rule, rows_in(of))
+    &&& of.events matches Some(all) ==> all.ids() == behind(rows_in(of))
 }
 
 /// Whether the keys of some are, in every world.

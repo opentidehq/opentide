@@ -14,7 +14,7 @@ use opentide_semantics::nodes::some_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
-use crate::behind::Behind;
+use crate::behind::{Behind, Union};
 use crate::given::{Ended, Environment, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lacking};
@@ -286,7 +286,7 @@ pub(crate) fn some_rows(g: &Environment, rows: &Vec<usize>) -> Result<Vec<usize>
         r.ids() == behind(those(lines_of(table@), ints_of(rows@))),
 )]
 pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Behind {
-    let mut out = Behind::none();
+    let mut out = Union::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = those(lines_of(table@), ints_of(rows@)); }
     proof! { assert(all.take(0).len() == 0); }
@@ -306,9 +306,9 @@ pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Behind {
             assert(ints_of(rows@)[i as int] == rows@[i as int]);
             assert(all.take(i + 1).last() == line_of(table@[rows@[i as int] as int]));
         }
-        out.add(&one.behind);
+        out = out.and(&one.behind);
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out
+    out.all()
 }

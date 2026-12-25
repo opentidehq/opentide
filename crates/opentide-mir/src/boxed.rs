@@ -20,7 +20,7 @@ use opentide_semantics::spelled::lemma_arguments;
 use opentide_semantics::value::{Record, Text, Value as Means, one as formal_one, over};
 use opentide_semantics::words::BoxRows;
 
-use crate::behind::Behind;
+use crate::behind::{Behind, Union};
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
@@ -50,6 +50,7 @@ use crate::value::Value;
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{arguments_of, opaque_of, plan_of, plans_of};
+use crate::work::join_behind;
 
 verus! {
 
@@ -237,7 +238,7 @@ fn with_more(of: &Line, more: &Row) -> Line {
         r.ids() == behind(tables_of(of@).flatten()),
 )]
 fn all_behind(of: &Vec<Vec<Line>>) -> Behind {
-    let mut out = Behind::none();
+    let mut out = Union::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = tables_of(of@); }
     proof! {
@@ -276,7 +277,7 @@ fn all_behind(of: &Vec<Vec<Line>>) -> Behind {
                 assert(more.drop_last() =~= before + rows.take(k as int));
                 assert(more.last() == line_of(of@[i as int]@[k as int]));
             }
-            out.add(&of[i][k].behind);
+            out = out.and(&of[i][k].behind);
             k += 1;
         }
         proof! {
@@ -287,7 +288,7 @@ fn all_behind(of: &Vec<Vec<Line>>) -> Behind {
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out
+    out.all()
 }
 
 /// The rows of an answer to all inputs together.
@@ -499,6 +500,16 @@ fn answer_all(
         Err(why) => Err(why),
     };
     proof_decl! { let ghost known = said; }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= inputs@.len(),
+        decreases inputs@.len() - i,
+    ))]
+    while i < inputs.len() {
+        join_behind(w.budget, &inputs[i])?;
+        i += 1;
+    }
     let r = match said {
         Ok(v) => Ok(answer_rows(&v, inputs)),
         Err(why) => Err(why),

@@ -559,7 +559,7 @@ fn output(
     match said {
         Ok(Truth::True) => {
             let mut behind = line.behind.again();
-            behind.add(from);
+            behind.share(from);
             out.push(Line { row, behind });
             proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
             Ok(out)
@@ -586,8 +586,11 @@ fn stir(w: &Here<'_>, p: &Plan, line: &Line, was: Stirs, at: Scope<'_>) -> Resul
     proof_decl! { let ghost before = stirs_of(was); }
     let before_it = w.budget.held();
     let old = state_bytes(&was.state, &was.from)?;
-    // A row over the state, and the new state while the old one is there.
-    w.budget.hold(old.saturating_mul(2))?;
+    // A row over the state, and the new state while the old one is there. Both
+    // states share the events behind them.
+    w.budget
+        .hold(old.saturating_sub(was.from.bytes()).saturating_mul(2))?;
+    w.budget.spend(line.behind.many() / 8)?;
     let row = row_over(&line.row, &was.state);
     let on = Scope { row: &row, ..at };
     let after = state_after(w, p, line, &was.state, &was.from, on);

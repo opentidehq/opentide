@@ -25,9 +25,9 @@ use crate::cap::{Capped, capped};
 use crate::consumed::lemma_first_stop;
 #[cfg(verus_keep_ghost)]
 use crate::family::agrees;
-use crate::fresh::fresh;
 #[cfg(verus_keep_ghost)]
 use crate::fresh::{_VERUS_VERIFIED_fresh, limit_in, span_as};
+use crate::fresh::{all_behind, fresh};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
 use crate::given::{ends, lacking};
@@ -163,6 +163,10 @@ pub(crate) fn found_again(of: &Found) -> Found {
     Found {
         rows: lines_again(&of.rows),
         keys: keys_again(&of.keys),
+        events: match &of.events {
+            Some(all) => Some(all.again()),
+            None => None,
+        },
     }
 }
 
@@ -202,6 +206,10 @@ fn one_known(w: &Here<'_>, rule: &Alert, rows: &Vec<Line>) -> Result<Found, Ende
         None => Ok(Found {
             rows: lines_again(rows),
             keys,
+            events: match rule.dedup {
+                Some(Dedup::SameEvents(_)) => Some(all_behind(rows)),
+                _ => None,
+            },
         }),
     }
 }

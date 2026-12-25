@@ -61,7 +61,7 @@ use crate::table::{line_of, lines_of};
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{alert_of, module_of, plan_of, terms_of};
-use crate::work::{compare_events, look_behind};
+use crate::work::compare_events;
 
 verus! {
 
@@ -166,7 +166,7 @@ pub(crate) fn rows_given(
     }
     match (found, by) {
         (Ok(rows), Some(id)) => {
-            look_behind(w.budget, &rows, 1)?;
+            w.budget.spend(rows.len() as u64)?;
             Ok(with_event(rows, id))
         }
         (found, _) => found,
