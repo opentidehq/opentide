@@ -427,6 +427,7 @@ fn kind_of_lexeme(l: &Lexeme) -> rowan::SyntaxKind {
 /// reads the string only when it is the next lexeme. Trusted to return; the
 /// tiling holds whatever it answers.
 #[verus_verify(external_body)]
+#[inline]
 fn opens_name(
     source: &str,
     lexemes: &[Lexeme],
@@ -436,7 +437,11 @@ fn opens_name(
     index_at: &[TextSize],
 ) -> usize {
     let lexemes = lexemes.get(i..).unwrap_or_default();
-    let (Some(open), Some(taken)) = (lexemes.first(), bracketed_name(lexemes)) else {
+    // The bracket first: nearly every lexeme is none.
+    let Some(open) = lexemes.first().filter(|l| l.kind == K::L_BRACKET.raw()) else {
+        return 0;
+    };
+    let Some(taken) = bracketed_name(lexemes) else {
         return 0;
     };
     let broken = taken == 3
@@ -456,13 +461,16 @@ fn opens_name(
 /// How many parentheses of a `dynamic(...)` are open after `l`, which comes
 /// after `previous`: a pipe is in none. Trusted to return.
 #[verus_verify(external_body)]
+#[inline]
 fn dynamic_after(l: &Lexeme, previous: Option<rowan::SyntaxKind>, open: usize) -> usize {
+    if open == 0 {
+        // Nearly every lexeme: one comparison.
+        return usize::from(l.kind == K::L_PAREN.raw() && previous == Some(K::DYNAMIC_KW.raw()));
+    }
     match K::from_raw(l.kind) {
         K::PIPE | K::SEMICOLON => 0,
-        K::L_PAREN if open > 0 || previous.map(K::from_raw) == Some(K::DYNAMIC_KW) => {
-            open.saturating_add(1)
-        }
-        K::R_PAREN => open.saturating_sub(1),
+        K::L_PAREN => open.saturating_add(1),
+        K::R_PAREN => open - 1,
         _ => open,
     }
 }
