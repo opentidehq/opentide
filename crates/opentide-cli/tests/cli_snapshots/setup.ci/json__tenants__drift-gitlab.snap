@@ -1967,8 +1967,14 @@ drift:
           raise SystemExit(0)
       if exit_code == "0" and status != "passed":
           raise SystemExit(0)
-      found = call("GET", "/issues?" + urllib.parse.urlencode({"labels": label, "state": "opened", "per_page": 1}))
-      issue = found[0]["iid"] if found else None
+      def own_issue():
+          page = 1
+          while found := call("GET", "/issues?" + urllib.parse.urlencode({"state": "opened", "labels": label, "per_page": 100, "page": page})):
+              for issue in found:
+                  if (issue.get("description") or "").startswith("<!-- opentide-drift -->"):
+                      return issue["iid"]
+              page += 1
+      issue = own_issue()
       if exit_code == "1":
           with open("opentide-reports/drift.md", encoding="utf-8") as report:
               text = report.read()
