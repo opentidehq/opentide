@@ -785,17 +785,41 @@ proof fn lemma_spliced(all: bool, of: Seq<Node<'_>>, node: Node<'_>, inner: Seq<
 } // verus!
 
 /// Tells the session of every connective.
-// unproved(no-promise): what the query's tree has, for `crate::seal` to look for
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+    decreases *node,
+)]
 pub fn connectives(s: &mut Session<'_>, node: &Node<'_>) {
     let (what, of) = match &node.is {
-        Is::All(of) => (Connective::All, of.iter().collect()),
-        Is::Any(of) => (Connective::Any, of.iter().collect()),
-        Is::Not(of) => (Connective::Not, vec![&**of]),
+        Is::All(of) => (Connective::All, of),
+        Is::Any(of) => (Connective::Any, of),
+        Is::Not(of) => {
+            s.connective(node.at, Connective::Not, &[of.at]);
+            connectives(s, of);
+            return;
+        }
         Is::Asks(..) | Is::Unstated => return,
     };
-    let places: Vec<ByteSpan> = of.iter().map(|n| n.at).collect();
+    let mut places: Vec<ByteSpan> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec())]
+    for part in of {
+        places.push(part.at);
+    }
     s.connective(node.at, what, &places);
-    for node in of {
-        connectives(s, node);
+    proof_decl! { let ghost named = s.named(); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            s.named() == named,
+            i <= of@.len(),
+            node.is matches Is::All(all) ==> all == *of,
+            node.is matches Is::Any(any) ==> any == *of,
+            node.is is All || node.is is Any,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        connectives(s, &of[i]);
+        i += 1;
     }
 }

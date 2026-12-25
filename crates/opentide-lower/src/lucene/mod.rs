@@ -10,16 +10,19 @@
 //!
 //! What it all means are the profiles, `data/catalogs/lucene/mir/`.
 //!
-//! What is proved: the module of a query (`alerting`) gives an event of the indices
+//! What is proved: the module of a query (`lower`) gives an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for each product
-//! and for every query, event and answer of the index. `docs/internal/proofs.md`
-//! lists what it trusts.
+//! and for every query, event and answer of the index. A query within one of
+//! ES|QL's (`held`) is true or false exactly as it holds. `docs/internal/proofs.md`
+//! lists what they trust.
 
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_lucene::Dialect;
-use opentide_lucene::reading::{self, Bit, Bound, Name, Part, Query, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_lucene::reading::Role;
+use opentide_lucene::reading::{self, Bit, Bound, Clause, Name, Part, Query, Says};
 use opentide_lucene::regexp::{Stack, Verdict, check};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Stop, Table};
@@ -60,6 +63,10 @@ use crate::pattern::views;
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
+use crate::told::exact::{
+    as_known, comes_to, lemma_literal_comes, lemma_only_tells, lemma_settle_exact, may_be, only,
+};
+#[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, gives, kept as rows_kept, lemma_all_tells, lemma_any_tells, lemma_box_of,
     lemma_filter_tells, lemma_literal_tells, lemma_not_tells, lemma_plain_gives, lemma_regex_op,
@@ -75,7 +82,8 @@ mod tree;
 
 #[cfg(verus_keep_ghost)]
 use meaning::{
-    Asked, Edge, End, Reads, clause, end_of, field_of, holds, no_clause, shown, undecided, value_of,
+    Asked, Edge, End, Reads, clause, end_of, field_of, gone, holds, no_clause, said, shown,
+    some_are, undecided, unstated, value_of,
 };
 use tree::{Is, Node};
 #[cfg(verus_keep_ghost)]
@@ -105,7 +113,9 @@ static CARBON_BLACK: LazyLock<Profile> = LazyLock::new(|| {
 });
 
 /// What the language means for a product.
+// unproved(library): std reads a profile when it is first asked for
 #[must_use]
+#[verus_verify(external_body)]
 pub fn profile(dialect: Dialect) -> &'static Profile {
     match dialect {
         Dialect::Elastic | Dialect::Esql { .. } => &ELASTIC,
@@ -126,18 +136,31 @@ pub struct Context<'c> {
 }
 
 /// Why an optional clause is left out.
+#[verus_verify]
 const IDLE: &str = "beside a required clause it changes only the score";
 
-/// A query as a module.
+/// A query as a module: the events of its indices that its tree holds for.
 ///
 /// # Errors
 ///
-/// When it does not parse.
-// unproved(library): it hands the tree of a text to `alerting`, and tells the
-// session what the tree has
+/// When it does not parse, or has no clause.
+#[verus_spec(r =>
+    ensures
+        tree_of(source@, context.dialect) is None ==> r is Err,
+        tree_of(source@, context.dialect) matches Some(part) ==> {
+            &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
+            &&& source.len() <= i32::MAX && part is None ==> r == Err::<Lowered, Refused>(
+                Refused::Empty,
+            )
+            &&& r matches Ok(it) ==> part matches Some(part) && (it.gave_up is None
+                && it.unread@.len() == 0 ==> {
+                &&& it.module@.plans.dom().contains("main"@)
+                &&& keeps(it.module@.plans["main"@], context, part)
+            })
+        },
+)]
 pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
-    let part = reading::read(source, context.dialect)
-        .map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))?;
+    let part = parsed(source, context.dialect)?;
     if source.len() > i32::MAX as usize {
         return Err(Refused::Long);
     }
@@ -149,12 +172,40 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         s.used("index".to_owned());
     }
     let mut idle = Vec::new();
-    let solr = context.dialect == Dialect::CarbonBlack;
+    let solr = matches!(context.dialect, Dialect::CarbonBlack);
     tree::connectives(&mut s, &tree::read(&part, solr, &mut idle));
+    leave_idle(&mut s, idle);
+    alerting(s, context, &part)
+}
+
+/// The tree of a text: `None` where it has no clause.
+// unproved(library): `opentide_lucene::reading` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(part) => tree_of(source@, dialect) == Some(part),
+            Err(_) => tree_of(source@, dialect) is None,
+        },
+)]
+fn parsed(source: &str, dialect: Dialect) -> Result<Option<Part>, Refused> {
+    reading::read(source, dialect).map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))
+}
+
+/// Tells the session of the optional clauses that are left out.
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+)]
+fn leave_idle(s: &mut Session<'_>, idle: Vec<ByteSpan>) {
+    proof_decl! { let ghost named = s.named(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            s.named() == named,
+    ))]
     for at in idle {
         s.leave_out(at, IDLE);
     }
-    alerting(s, context, &part)
 }
 
 /// The module of a query that is read: the events of its indices that it holds
@@ -196,8 +247,14 @@ fn alerting(s: Session<'_>, context: Context<'_>, part: &Part) -> Result<Lowered
 ///
 /// `call` is the place of what holds it, and `body` where its text begins, where
 /// the other query writes that as it is.
-// unproved(library): it hands the tree of a text to `met`, and tells the session
-// what the tree has
+#[verus_spec(r =>
+    ensures
+        final(s).named() == old(s).named(),
+        r is None <==> tree_of(source@, Dialect::Esql { lenient: true }) is None,
+        r matches Some(of) ==> forall|w: World, at: Scope|
+            #![trigger may_be(w, of, at, only(as_known(found_by(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), tree_of(source@, Dialect::Esql { lenient: true })->0))))]
+            admits(w.module, w.env) ==> may_be(w, of, at, only(as_known(found_by(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), tree_of(source@, Dialect::Esql { lenient: true })->0)))),
+)]
 pub fn held(
     s: &mut Session<'_>,
     source: &str,
@@ -206,38 +263,104 @@ pub fn held(
     ecs: bool,
 ) -> Option<Predicate> {
     let dialect = Dialect::Esql { lenient: true };
-    // One without a clause finds nothing.
-    let Some(mut part) = reading::read(source, dialect).ok()? else {
-        return Some(Predicate::literal(Truth::False));
+    let Ok(part) = parsed(source, dialect) else {
+        return None;
     };
+    proof_decl! { let ghost read = part; }
+    // One without a clause finds nothing.
+    let Some(mut part) = part else {
+        let r = Predicate::literal(Truth::False);
+        proof! {
+            assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(found_by(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), read))))]
+                admits(w.module, w.env) implies may_be(w, r, at, only(as_known(found_by(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), read)))) by {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(as_known(false))) by {
+                    lemma_literal_comes(w, Truth::False, at);
+                }
+            }
+        }
+        return Some(r);
+    };
+    proof_decl! { let ghost first = part; }
+    proof! { lemma_same_itself(part); }
     if let Some(body) = body {
-        moved(&mut part, body);
+        part = moved(part, body);
         let mut idle = Vec::new();
         tree::connectives(s, &tree::read(&part, false, &mut idle));
-        for at in idle {
-            s.leave_out(at, IDLE);
+        leave_idle(s, idle);
+    }
+    let r = met(s, &part, call, body.is_some(), ecs);
+    proof! {
+        lemma_same_said(first, part);
+        assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(found_by(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), read))))]
+            admits(w.module, w.env) implies may_be(w, r, at, only(as_known(found_by(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), read)))) by {
+            let q = asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row);
+            assert(said(q, first, true) == said(q, part, true));
+            assert(may_be(w, r, at, only(as_known(holds(q, part)))));
         }
     }
-    Some(met(s, &part, call, body.is_some(), ecs))
+    Some(r)
 }
 
 /// Moves every place of a query to where its text begins in another.
-// unproved(no-promise): places, of which nothing is claimed here
-fn moved(part: &mut Part, by: usize) {
-    let to = |at: ByteSpan| ByteSpan::new(at.start + by, at.end + by);
-    part.at = to(part.at);
-    if let Says::List { of, .. } = &mut part.says {
-        for clause in of {
-            clause.whole = to(clause.whole);
-            moved(&mut clause.part, by);
+#[verus_spec(r =>
+    ensures
+        same_says(part, r),
+    decreases part,
+)]
+fn moved(part: Part, by: usize) -> Part {
+    let at = ByteSpan {
+        start: part.at.start.saturating_add(by),
+        end: part.at.end.saturating_add(by),
+    };
+    let says = match part.says {
+        Says::List { of, mixed } => Says::List {
+            of: all_moved(of, by),
+            mixed,
+        },
+        Says::Asks(name, query) => Says::Asks(name, query),
+    };
+    Part { at, says }
+}
+
+/// The same of each clause of a list.
+#[verus_spec(r =>
+    ensures
+        r@.len() == of@.len(),
+        forall|i: int| 0 <= i < of@.len() ==> (#[trigger] of@[i]).role == r@[i].role && same_says(of@[i].part, r@[i].part),
+    decreases of,
+)]
+fn all_moved(of: Vec<Clause>, by: usize) -> Vec<Clause> {
+    let mut all: Vec<Clause> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            all@.len() == iter.index(),
+            forall|i: int| 0 <= i < all@.len() ==> (#[trigger] of@[i]).role == all@[i].role && same_says(of@[i].part, all@[i].part),
+    ))]
+    for clause in of {
+        proof! {
+            lemma_clause(of, iter.index() as int);
+            assert(clause == of@[iter.index() as int]);
         }
+        let whole = ByteSpan {
+            start: clause.whole.start.saturating_add(by),
+            end: clause.whole.end.saturating_add(by),
+        };
+        all.push(Clause {
+            role: clause.role,
+            whole,
+            part: moved(clause.part, by),
+        });
     }
+    all
 }
 
 /// Whether an event meets a query that ES|QL holds. `placed` says whether its parts
 /// have places of their own.
 #[verus_spec(r =>
     ensures
+        forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part))))]
+            admits(w.module, w.env) ==> may_be(w, r, at, only(as_known(holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part)))),
         forall|w: World, at: Scope| #![trigger true_when(w, r, at, holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part))]
             admits(w.module, w.env) ==> true_when(w, r, at, holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part)),
 )]
@@ -253,14 +376,22 @@ fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) ->
     // The call and what it holds are two parts, each at its own place.
     let r = settled.at(s.place(call), s.via());
     proof! {
-        assert forall|w: World, at: Scope| #![trigger true_when(w, r, at, holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part))]
-            admits(w.module, w.env) implies true_when(w, r, at, holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part)) by {
+        assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part))))]
+            admits(w.module, w.env) implies may_be(w, r, at, only(as_known(holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part)))) by {
             let q = asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row);
             assert(lower.fits(q, w, at));
             assert(true_when(w, of, at, holds(q, *part)));
-            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, holds(q, *part)) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(as_known(holds(q, *part)))) by {
                 lemma_dressed(r.formal(), settled.formal(), p);
-                lemma_settle_tells(w, *p->Settle_0, at, holds(q, *part));
+                lemma_settle_exact(w, *p->Settle_0, at, holds(q, *part));
+            }
+        }
+        assert forall|w: World, at: Scope| #![trigger true_when(w, r, at, holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part))]
+            admits(w.module, w.env) implies true_when(w, r, at, holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part)) by {
+            let q = asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row);
+            assert(may_be(w, r, at, only(as_known(holds(q, *part)))));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, holds(q, *part)) by {
+                lemma_only_tells(w, p, at, as_known(holds(q, *part)));
             }
         }
     }
@@ -269,15 +400,99 @@ fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) ->
 
 verus! {
 
+/// What `opentide_lucene::reading` reads a text as: `None` where it does not parse,
+/// and `Some(None)` where it has no clause.
+pub uninterp spec fn tree_of(source: Seq<char>, dialect: Dialect) -> Option<Option<Part>>;
+
+/// Whether an event meets a query within one of ES|QL's: none meets one without a
+/// clause.
+pub closed spec fn found_by(q: Asked, of: Option<Part>) -> bool {
+    match of {
+        Some(part) => holds(q, part),
+        None => false,
+    }
+}
+
+/// Whether two trees differ in the places of their parts alone.
+spec fn same_says(a: Part, b: Part) -> bool
+    decreases a,
+{
+    match (a.says, b.says) {
+        (Says::List { of: x, mixed: m }, Says::List { of: y, mixed: n }) => m == n && x@.len()
+            == y@.len() && forall|i: int|
+            0 <= i < x@.len() ==> (#[trigger] x@[i]).role == y@[i].role && same_says(
+                x@[i].part,
+                y@[i].part,
+            ),
+        (Says::Asks(..), _) => a.says == b.says,
+        _ => false,
+    }
+}
+
+/// What a clause asks is within its list.
+proof fn lemma_clause(of: Vec<Clause>, i: int)
+    requires
+        0 <= i < of@.len(),
+    ensures
+        is_smaller_than_lexicographic((of@[i].part,), (of,)),
+{
+}
+
+/// A tree says what it says.
+proof fn lemma_same_itself(a: Part)
+    ensures
+        same_says(a, a),
+    decreases a,
+{
+    if let Says::List { of, .. } = a.says {
+        assert forall|i: int| 0 <= i < of@.len() implies same_says(
+            (#[trigger] of@[i]).part,
+            of@[i].part,
+        ) by {
+            lemma_same_itself(of@[i].part);
+        }
+    }
+}
+
+/// The places of a query's parts change nothing of what it means.
+proof fn lemma_same_said(a: Part, b: Part)
+    requires
+        same_says(a, b),
+    ensures
+        forall|q: Asked, top: bool| #[trigger] said(q, a, top) == said(q, b, top),
+        gone(a) == gone(b),
+    decreases a,
+{
+    if let (Says::List { of: x, mixed }, Says::List { of: y, .. }) = (a.says, b.says) {
+        assert forall|i: int| #![trigger x@[i]] #![trigger y@[i]] 0 <= i < x@.len() implies x@[i].role
+            == y@[i].role && gone(x@[i].part) == gone(y@[i].part) && (forall|q: Asked, top: bool|
+            #[trigger] said(q, x@[i].part, top) == said(q, y@[i].part, top)) by {
+            lemma_same_said(x@[i].part, y@[i].part);
+        }
+        assert(gone(a) == gone(b));
+        assert forall|q: Asked, top: bool| #[trigger] said(q, a, top) == said(q, b, top) by {
+            let solr = q.dialect is CarbonBlack;
+            assert forall|i: int| #![trigger x@[i]] #![trigger y@[i]] 0 <= i < x@.len() implies said(
+                q,
+                x@[i].part,
+                false,
+            ) == said(q, y@[i].part, false) by {}
+            assert(some_are(x@, Role::Must) == some_are(y@, Role::Must));
+            assert(some_are(x@, Role::Should) == some_are(y@, Role::Should));
+            assert(unstated(solr, x@, mixed, top) == unstated(solr, y@, mixed, top));
+        }
+    }
+}
+
 /// What a query is asked of where a module reads a row of its indices.
-spec fn asked_of(w: World, dialect: Dialect, ecs: bool, row: Record) -> Asked {
+pub closed spec fn asked_of(w: World, dialect: Dialect, ecs: bool, row: Record) -> Asked {
     Asked { env: w.env, own: w.module.tokenizers, dialect, ecs, now: w.run.now, row }
 }
 
 /// Whether a plan gives, in every run, the events of a query's indices that the
 /// query holds for, in their order. It stops only where the reading of the indices
 /// does.
-spec fn keeps(p: means::Plan, context: Context<'_>, part: Part) -> bool {
+pub closed spec fn keeps(p: means::Plan, context: Context<'_>, part: Part) -> bool {
     let ecs = context.indices@.len() > 0 && kibana::hold_ecs(context.indices@);
     p matches means::Plan::Filter { input, .. } && reads_all(
         *input,
