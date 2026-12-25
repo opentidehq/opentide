@@ -4903,5 +4903,454 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "week and week with neq are two questions",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|week: 5\n  n:\n    f|week|neq: 5\n  condition: s and not n\n",
+  "covers": [
+   "modifier::week",
+   "condition::and",
+   "condition::not"
+  ],
+  "says": "hand",
+  "source": "Each box says its modifiers, so an answer to one is none to the other.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-01-29T00:00:00Z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "week": {
+     "cases": [
+      {
+       "args": [
+        "2026-01-29T00:00:00Z",
+        5,
+        "week"
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        "2026-01-29T00:00:00Z",
+        5,
+        "week",
+        "neq"
+       ],
+       "gives": false
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the box of a faulty entry may answer anew each time",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|week: monday\n  condition: s\n",
+  "covers": [
+   "modifier::week"
+  ],
+  "says": "hand",
+  "source": "A week is a number: the entry has an error, so the box has nothing of what the profile says of `week`.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-01-29T00:00:00Z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "week": {
+     "else": true
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an aggregation of Sigma 1 counts what a filter leaves",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s | count() > 0\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "condition::| count()",
+   "filter::filter"
+  ],
+  "says": "hand",
+  "source": "The box answers one row, whose events are those it is given: the one that the filter leaves.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "aggregation": {
+     "else": [
+      {}
+     ]
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an aggregation in the condition of a filter is a box",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: u | count() > 1\n",
+  "covers": [
+   "filter::filter.condition",
+   "condition::| count()"
+  ],
+  "says": "hand",
+  "source": "Nobody says what an aggregation is in a filter: the box is asked of each event.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "aggregation": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "a",
+         "u": "x"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a filter is of every condition of its rule",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  condition:\n    - s1\n    - s2\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "condition::list",
+   "filter::filter"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "x",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "x",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x",
+     "g": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x",
+     "g": "b",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "e",
+   "e"
+  ]
+ },
+ {
+  "name": "a filter with two conditions has both",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  h:\n    h: cron\n  condition:\n    - not u\n    - not h\n",
+  "covers": [
+   "filter::filter.condition"
+  ],
+  "says": "hand",
+  "source": "The conditions of a filter are all added to that of the rule, each with AND.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin",
+     "h": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "cron"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a rule without a log source has a filter",
+  "query": "title: r\nname: r\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource: {}\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "detection::logsource",
+   "filter::logsource"
+  ],
+  "says": "hand",
+  "source": "Which events the rule reads is a box beside its condition and the filter, in one filter of every event.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "logsource": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "a",
+         "u": "x"
+        }
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        {
+         "f": "a",
+         "u": "admin"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a condition nested past twelve operators is a box",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: not not not not not not not not not not not not not s\n",
+  "covers": [
+   "condition::not"
+  ],
+  "says": "hand",
+  "source": "The thirteenth operator and what is in it is a box, whose answer the twelve around it keep.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "condition": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "a"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "1 of them where every name starts with an underscore is a box",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  _x:\n    f: a\n  condition: 1 of them\n",
+  "covers": [
+   "condition::1 of",
+   "condition::them"
+  ],
+  "says": "hand",
+  "source": "`them` leaves such a name out, so it stands for no search here.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "them": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "b"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a file with two rules finds what either does",
+  "query": "title: one\nname: one\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: two\nname: two\nlogsource:\n  product: t\n  category: d\ndetection:\n  s:\n    g: b\n  condition: s\n",
+  "covers": [
+   "detection::detection"
+  ],
+  "says": "hand",
+  "source": "Each rule of a file is a query of its own, over the events of its log source.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "x"
+    }
+   },
+   {
+    "source": "t::d::s",
+    "fields": {
+     "f": "x",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::d::s",
+    "fields": {
+     "f": "a",
+     "g": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]

@@ -2048,3 +2048,198 @@ detection:
   condition: s
 
 {"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[106,107],"input":{"at":[9,46],"name":"t::c::*","node":"source"},"node":"filter","where":{"at":[67,92],"id":"sigma:windash","open":[{"id":"sigma:fieldref","open":[{"as":"string","case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"field":"a-b"}]},{"as":"string","both_missing":true,"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"field":"a-b"}]}],"reason":"Sigma does not say whether two fields that are both absent are equal."},{"id":"sigma:fieldref","open":[{"as":"string","case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"field":"a-b"},{"field":"a/b"},{"field":"a–b"},{"field":"a—b"},{"field":"a―b"}]},{"as":"string","both_missing":true,"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"field":"a-b"},{"field":"a/b"},{"field":"a–b"},{"field":"a—b"},{"field":"a―b"}]}],"reason":"Sigma does not say whether two fields that are both absent are equal."}],"reason":"The specification says that `windash` tries every permutation of its five characters; pySigma replaces a `-` or `/` between a word and no word, and no other.","via":[{"at":[106,107],"definition":"query","name":"s"}]}}},"profile":"sigma/1"}
+
+## week and week with neq are two questions
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f|week: 5
+  n:
+    f|week|neq: 5
+  condition: s and not n
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[121,132],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"all":[{"at":[75,84],"truth":{"args":[{"field":"f"},{"const":5},["modifier",{"const":"week"}]],"at":[75,84],"box":"week","reads":"args","same_answer":"always","via":[{"at":[121,122],"definition":"query","name":"s"}],"why":"unsupported"},"via":[{"at":[121,122],"definition":"query","name":"s"}]},{"at":[127,132],"not":{"at":[94,107],"truth":{"args":[{"field":"f"},{"const":5},["modifier",{"const":"week"}],["modifier",{"const":"neq"}]],"at":[94,107],"box":"week","reads":"args","same_answer":"always","via":[{"at":[131,132],"definition":"query","name":"n"}],"why":"unsupported"},"via":[{"at":[131,132],"definition":"query","name":"n"}]}}],"at":[121,132]}}},"profile":"sigma/1"}
+
+## the box of a faulty entry may answer anew each time
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f|week: monday
+  condition: s
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[103,104],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"at":[75,89],"truth":{"args":[{"field":"f"},{"const":"monday"},["modifier",{"const":"week"}]],"at":[75,89],"box":"week","via":[{"at":[103,104],"definition":"query","name":"s"}],"why":"unsupported"},"via":[{"at":[103,104],"definition":"query","name":"s"}]}}},"profile":"sigma/1"}
+
+## an aggregation of Sigma 1 counts what a filter leaves
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f: a
+  condition: s | count() > 0
+---
+title: f
+logsource:
+  product: t
+  category: c
+filter:
+  rules: any
+  u:
+    u: admin
+  condition: not u
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"args":[],"at":[95,108],"box":"aggregation","inputs":[{"at":[93,108],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[75,79],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[93,94],"definition":"query","name":"s"}]},{"all":[{"at":[212,217],"not":{"as":"string","at":[190,198],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"u"},"values":[{"const":"admin"}],"via":[{"at":[160,217],"definition":"query","name":"filter::f"},{"at":[216,217],"definition":"query","name":"u"}]},"via":[{"at":[160,217],"definition":"query","name":"filter::f"}]}],"at":[212,217],"via":[{"at":[160,217],"definition":"query","name":"filter::f"}]}]}}],"node":"box","rows":"any","why":"unsupported"}},"profile":"sigma/1"}
+
+## an aggregation in the condition of a filter is a box
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f: a
+  condition: s
+---
+title: f
+logsource:
+  product: t
+  category: c
+filter:
+  rules: any
+  u:
+    u: admin
+  condition: u | count() > 1
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[93,94],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[75,79],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[93,94],"definition":"query","name":"s"}]},{"at":[198,213],"truth":{"args":[{"row":true}],"at":[198,213],"box":"aggregation","via":[{"at":[146,213],"definition":"query","name":"filter::f"}],"why":"unsupported"},"via":[{"at":[146,213],"definition":"query","name":"filter::f"}]}]}}},"profile":"sigma/1"}
+
+## a filter is of every condition of its rule
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s1:
+    f: a
+  s2:
+    g: b
+  condition:
+    - s1
+    - s2
+---
+title: f
+logsource:
+  product: t
+  category: c
+filter:
+  rules: any
+  u:
+    u: admin
+  condition: not u
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"inputs":[{"at":[115,117],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[76,80],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[115,117],"definition":"query","name":"s1"}]},{"all":[{"at":[230,235],"not":{"as":"string","at":[208,216],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"u"},"values":[{"const":"admin"}],"via":[{"at":[178,235],"definition":"query","name":"filter::f"},{"at":[234,235],"definition":"query","name":"u"}]},"via":[{"at":[178,235],"definition":"query","name":"filter::f"}]}],"at":[230,235],"via":[{"at":[178,235],"definition":"query","name":"filter::f"}]}]}},{"at":[124,126],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[91,95],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"g"},"values":[{"const":"b"}],"via":[{"at":[124,126],"definition":"query","name":"s2"}]},{"all":[{"at":[230,235],"not":{"as":"string","at":[208,216],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"u"},"values":[{"const":"admin"}],"via":[{"at":[178,235],"definition":"query","name":"filter::f"},{"at":[234,235],"definition":"query","name":"u"}]},"via":[{"at":[178,235],"definition":"query","name":"filter::f"}]}],"at":[230,235],"via":[{"at":[178,235],"definition":"query","name":"filter::f"}]}]}}],"node":"union"}},"profile":"sigma/1"}
+
+## a filter with two conditions has both
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f: a
+  condition: s
+---
+title: f
+logsource:
+  product: t
+  category: c
+filter:
+  rules: any
+  u:
+    u: admin
+  h:
+    h: cron
+  condition:
+    - not u
+    - not h
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[93,94],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[75,79],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[93,94],"definition":"query","name":"s"}]},{"all":[{"all":[{"at":[221,226],"not":{"as":"string","at":[176,184],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"u"},"values":[{"const":"admin"}],"via":[{"at":[146,238],"definition":"query","name":"filter::f"},{"at":[225,226],"definition":"query","name":"u"}]},"via":[{"at":[146,238],"definition":"query","name":"filter::f"}]}],"at":[221,226],"via":[{"at":[146,238],"definition":"query","name":"filter::f"}]},{"all":[{"at":[233,238],"not":{"as":"string","at":[194,201],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"h"},"values":[{"const":"cron"}],"via":[{"at":[146,238],"definition":"query","name":"filter::f"},{"at":[237,238],"definition":"query","name":"h"}]},"via":[{"at":[146,238],"definition":"query","name":"filter::f"}]}],"at":[233,238],"via":[{"at":[146,238],"definition":"query","name":"filter::f"}]}]}]}}},"profile":"sigma/1"}
+
+## a rule without a log source has a filter
+title: r
+name: r
+detection:
+  s:
+    f: a
+  condition: s
+---
+title: f
+logsource: {}
+filter:
+  rules: any
+  u:
+    u: admin
+  condition: not u
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[55,56],"input":{"name":"*","node":"source"},"node":"filter","where":{"all":[{"at":[0,56],"truth":{"args":[{"row":true}],"at":[0,56],"box":"logsource","why":"unresolved"}},{"as":"string","at":[37,41],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[55,56],"definition":"query","name":"s"}]},{"all":[{"at":[136,141],"not":{"as":"string","at":[114,122],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"u"},"values":[{"const":"admin"}],"via":[{"at":[84,141],"definition":"query","name":"filter::f"},{"at":[140,141],"definition":"query","name":"u"}]},"via":[{"at":[84,141],"definition":"query","name":"filter::f"}]}],"at":[136,141],"via":[{"at":[84,141],"definition":"query","name":"filter::f"}]}]}}},"profile":"sigma/1"}
+
+## a condition nested past twelve operators is a box
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f: a
+  condition: not not not not not not not not not not not not not s
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[93,146],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"at":[93,146],"not":{"at":[97,146],"not":{"at":[101,146],"not":{"at":[105,146],"not":{"at":[109,146],"not":{"at":[113,146],"not":{"at":[117,146],"not":{"at":[121,146],"not":{"at":[125,146],"not":{"at":[129,146],"not":{"at":[133,146],"not":{"at":[137,146],"not":{"at":[141,146],"truth":{"args":[{"row":true}],"at":[141,146],"box":"condition","why":"unsupported"}}}}}}}}}}}}}}}},"profile":"sigma/1"}
+
+## 1 of them where every name starts with an underscore is a box
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  _x:
+    f: a
+  condition: 1 of them
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[94,103],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"at":[94,103],"truth":{"args":[{"row":true}],"at":[94,103],"box":"them","why":"unresolved"}}}},"profile":"sigma/1"}
+
+## a file with two rules finds what either does
+title: one
+name: one
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f: a
+  condition: s
+---
+title: two
+name: two
+logsource:
+  product: t
+  category: d
+detection:
+  s:
+    g: b
+  condition: s
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"inputs":[{"at":[97,98],"input":{"at":[21,58],"name":"t::c::*","node":"source"},"node":"filter","where":{"as":"string","at":[79,83],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[97,98],"definition":"query","name":"s"}]}},{"at":[200,201],"input":{"at":[124,161],"name":"t::d::*","node":"source"},"node":"filter","where":{"as":"string","at":[182,186],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"g"},"values":[{"const":"b"}],"via":[{"at":[200,201],"definition":"query","name":"s"}]}}],"node":"union"}},"profile":"sigma/1"}
