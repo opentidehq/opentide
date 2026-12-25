@@ -785,7 +785,6 @@ baseline = [
   "crates/opentide-kuery/src/assist.rs",
   "crates/opentide-kuery/src/highlight.rs",
   "crates/opentide-kuery/src/lib.rs",
-  "crates/opentide-kuery/src/parser.rs",
   "crates/opentide-kuery/src/syntax.rs",
   "crates/opentide-lsp/src/checks.rs",
   "crates/opentide-lsp/src/drift_config.rs",

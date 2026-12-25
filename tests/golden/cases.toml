@@ -444,8 +444,14 @@ edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "    
 [fixtures.deploy-exclusions-unsupported]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
-about = "`deploy-tenants` whose `exclusions.toml` targets a HarfangLab rule, which compiles no exclusion (exclusions 1.0)"
-edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000051\"]\n[[exclusions.match.harfanglab]]\nfield = \"Image\"\nis = \"scanner\"\n" }]
+about = "`deploy-tenants` whose `exclusions.toml` targets a HarfangLab YARA rule, which takes no exclusion (exclusions 1.0)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000052\"]\n[[exclusions.match.harfanglab]]\nfield = \"Image\"\nis = \"scanner\"\n" }]
+
+[fixtures.deploy-exclusions-harfanglab]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose `exclusions.toml` targets a HarfangLab Sigma rule: a selection of its own, and the condition around the rule's (harfanglab-1.0, \"Exclusions\")"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000051\"]\n[[exclusions.match.harfanglab]]\nfield = \"Image\"\nends_with = \"\\\\scanner.exe\"\n" }]
 
 [fixtures.deploy-exclusions-crowdstrike]
 kind = "copy"
@@ -3082,14 +3088,20 @@ normalise = ["live-frames"]
 env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
 cassette = "golden/deploy-defender-exclusions"
 
-# Exclusions 1.0: a platform that compiles none fails the rule where an entry
+# Exclusions 1.0: a rule that takes none fails the rule where an entry
 # applies, before anything is sent (there is no stand-in to answer).
 [[case]]
 command = "deploy"
 variant = "send-exclusions-unsupported"
-args = ["deploy", "--no-verify", "--platform", "harfanglab", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000051"]
+args = ["deploy", "--no-verify", "--platform", "harfanglab", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000052"]
 fixtures = ["deploy-exclusions-unsupported"]
 env = { HARFANGLAB_API_TOKEN = "golden-stand-in-credential" }
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-harfanglab"
+args = ["deploy", "--dry-run", "--platform", "harfanglab", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000051"]
+fixtures = ["deploy-exclusions-harfanglab"]
 
 [[case]]
 command = "deploy"
@@ -5183,11 +5195,11 @@ variant = "compiled"
 args = ["exclusions", "explain", "00000000-0000-4000-8047-0000000000d1", "--tenant", "lab"]
 fixtures = ["deploy-exclusions-released"]
 
-# An entry that applies on a platform that compiles none: exit 1.
+# An entry that applies on a rule that takes none: exit 1.
 [[case]]
 command = "exclusions explain"
 variant = "unsupported"
-args = ["exclusions", "explain", "00000000-0000-4000-8047-000000000051", "--tenant", "lab"]
+args = ["exclusions", "explain", "00000000-0000-4000-8047-000000000052", "--tenant", "lab"]
 fixtures = ["deploy-exclusions-unsupported"]
 
 [[case]]

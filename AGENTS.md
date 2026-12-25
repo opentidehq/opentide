@@ -166,7 +166,7 @@ capability there, never in a list of names.
 | `splunk` | Splunk Enterprise Security | ✅ | — | ✅ | SPL | SPL | available (replayed) | available (inline) |
 | `sentinel_one` | SentinelOne | ✅ | — | ✅ | S1QL 2.0 (`.s1ql`) | PowerQuery | available (estimated) | available (inline) |
 | `crowdstrike` | CrowdStrike Falcon | ✅ | — | `supported: false` | CQL | CQL | available (replayed) | available (inline) |
-| `harfanglab` | HarfangLab | ✅ | — | ✅ | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no | no (target: inline) |
+| `harfanglab` | HarfangLab | ✅ | — | ✅ | YARA (HarfangLab profile; `.yar`, `.yara`), Sigma (HarfangLab dialect; `.sigma`, `.yml`, `.yaml`) | telemetry search | no | available (inline) |
 | `carbon_black_cloud` | Carbon Black Cloud | ✅ | — | ✅ | Lucene (Carbon Black dialect) | Lucene | available (estimated) | available (inline) |
 | `elastic` | Elastic Security | ✅ | ✅ | ✅ | ES\|QL, EQL, Kibana KQL, Lucene | ES\|QL, EQL, Kibana KQL, Lucene | available (native) | available (inline) |
 | `sysdig` | Sysdig Secure | ✅ | ✅ | `supported: false` | Falco | — | no | available (native) |
@@ -176,7 +176,7 @@ capability there, never in a list of names.
 | `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 | available (native) | available (inline) |
 | `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | available (estimated) | available (inline) |
 
-All 14 deploy; 11 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 12 compile exclusions (1 pending, 1 takes none).
+All 14 deploy; 11 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 13 compile exclusions (0 pending, 1 takes none).
 A check a platform does not have is `supported: false`, never a fake pass. HarfangLab's tenant check takes
 its Sigma rules; a YARA rule is left out and said so.
 

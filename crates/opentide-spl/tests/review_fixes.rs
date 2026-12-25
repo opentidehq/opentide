@@ -347,6 +347,54 @@ fn an_escaped_quote_or_backtick_hides_no_command() {
     assert!(!unknown_command("index=a \"b | nosuchcommand c\""));
 }
 
+/// A backslash takes a parenthesis, a bracket, a `|`, a comma or an operator into its word, and a
+/// second backslash gives it back its meaning (#5099). Each verdict is Splunk 10.6's.
+#[test]
+fn a_backslash_takes_punctuation_into_its_word() {
+    for c in ["(", ")", "[", "]", "|", ",", "=", "<", ">", "!"] {
+        for query in [
+            format!("index=a \\{c}"),
+            format!("index=a x\\{c}y"),
+            format!("index=a x=a\\{c}b"),
+            format!("index=a x\\{c}y=1"),
+            format!("index=a x IN (a\\{c}b, c)"),
+            format!("index=a [search x\\{c}y]"),
+            format!("index=a x\\\\\\{c}y"),
+        ] {
+            assert!(!refused(&query), "{query:?}");
+        }
+    }
+    for query in [
+        "index=a (path=C:\\dir\\\\)",
+        "index=a path IN (C:\\a\\\\, C:\\b\\\\)",
+        "index=a [search path=C:\\a\\\\]",
+        "index=a path=C:\\dir\\ OR b=1",
+        "index=a | table x\\|y",
+        "index=a | stats count by a\\|b",
+        "index=a | rename x\\)y as b",
+    ] {
+        assert!(!refused(query), "{query:?}");
+    }
+    for query in [
+        "index=a (path=C:\\dir\\)",
+        "index=a path IN (C:\\a\\, C:\\b\\)",
+        "index=a [search path=C:\\a\\]",
+        "index=a x\\\\)y",
+        "index=a x\\\\]y",
+        "index=a | where a\\=1",
+        "index=a | eval b=a\\|c",
+    ] {
+        assert!(refused(query), "{query:?}");
+    }
+}
+
+/// An escaped `|` starts no command, and a `|` after two backslashes does (#5099).
+#[test]
+fn an_escaped_pipe_starts_no_command() {
+    assert!(!unknown_command("index=a path=C:\\dir\\| nosuchcommand b"));
+    assert!(unknown_command("index=a path=C:\\dir\\\\| nosuchcommand b"));
+}
+
 /// Splunk takes every word of a command's arguments for a field name, whatever its characters
 /// (#5043). Asked of Splunk 10.6 for each command and each word.
 #[test]

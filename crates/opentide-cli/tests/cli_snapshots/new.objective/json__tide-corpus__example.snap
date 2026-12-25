@@ -3535,6 +3535,16 @@ objective:
     #- 
   #contributors:
     #- 
+  #exclusions:
+    #- name: vulnerability-scanner
+      #reason: Sign-ins of the authorised scanner are expected.
+      #owner: detection-engineering
+      #expires: 2027-01-31
+      #tenants:
+        #- tenant-name
+      #match:
+        #- field: CommandLine
+          #contains: scanner-01
   #maturity: Experimental
   #confidence: Moderate
   #action: Alert
@@ -4412,6 +4422,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: CommandLine
+            #contains: scanner-01
     #maturity: Experimental
     #confidence: Moderate
     #action: Alert
@@ -5387,6 +5407,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: CommandLine
+            #contains: scanner-01
     #maturity: Experimental
     #confidence: Moderate
     #action: Alert

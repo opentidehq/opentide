@@ -24,10 +24,19 @@ use opentide_compile::json::Json;
 use opentide_core::stitched::{Piece, Stitched, Whose};
 use opentide_lower::exclusions::Named;
 use opentide_lower::session::Lowered;
+use opentide_schema::objects::platform::harfanglab::document::sigma;
 use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 
-const FILES: [(PlatformId, &str); 9] = [
+const FILES: [(PlatformId, &str); 12] = [
+    (
+        PlatformId::Crowdstrike,
+        include_str!("fixtures/exclusions/crowdstrike.yaml"),
+    ),
+    (
+        PlatformId::SentinelOne,
+        include_str!("fixtures/exclusions/sentinel_one.yaml"),
+    ),
     (
         PlatformId::Graylog,
         include_str!("fixtures/exclusions/graylog.yaml"),
@@ -65,7 +74,46 @@ const FILES: [(PlatformId, &str); 9] = [
         PlatformId::GoogleSecops,
         include_str!("fixtures/exclusions/google_secops.yaml"),
     ),
+    (
+        PlatformId::Harfanglab,
+        include_str!("fixtures/exclusions/harfanglab.yaml"),
+    ),
 ];
+
+/// The Sigma document of a rule whose `detection` is this map, as deploy writes it.
+fn sigma_document(detection: &serde_json::Value) -> String {
+    let mut selections = Vec::new();
+    for (name, fields) in detection.as_object().unwrap() {
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            let mut key = key.split('|');
+            selections.push(serde_json::json!({
+                "name": name,
+                "field": key.next(),
+                "modifiers": key.collect::<Vec<_>>(),
+                "value": value,
+            }));
+        }
+    }
+    let sigma = serde_json::json!({
+        "logsource": { "category": "network_connection", "product": "windows" },
+        "selections": selections,
+        "condition": detection["condition"],
+    });
+    let rule = serde_json::json!({ "configurations": { "harfanglab": { "sigma": sigma } } });
+    let rule = opentide_schema::node::load(&rule.to_string()).unwrap();
+    let mut document = String::new();
+    sigma::write(rule.root_node().unwrap(), None, &mut document).unwrap();
+    document
+}
+
+/// A golden's base as text: for HarfangLab, whose goldens are the `detection`,
+/// the document that has it.
+fn base_text(platform: PlatformId, base: &Value) -> String {
+    if platform == PlatformId::Harfanglab {
+        return sigma_document(base);
+    }
+    base.as_str().unwrap().to_owned()
+}
 
 fn lower(platform: PlatformId, query: &str) -> Lowered {
     let lowered = match platform {
@@ -96,7 +144,18 @@ fn lower(platform: PlatformId, query: &str) -> Lowered {
         PlatformId::Elastic => {
             opentide_lower::esql::lower(query, opentide_lower::esql::Context::default())
         }
+        PlatformId::Crowdstrike => {
+            opentide_lower::cql::lower(query, &opentide_lower::cql::Definitions::default())
+        }
+        PlatformId::SentinelOne => opentide_lower::s1ql::lower(query),
         PlatformId::GoogleSecops => opentide_lower::yaral::lower(query),
+        PlatformId::Harfanglab => {
+            let context = opentide_lower::sigma::Context {
+                dialect: opentide_sigma::Dialect::HarfangLab,
+                files: &[],
+            };
+            opentide_lower::sigma::lower(query, &context)
+        }
         other => panic!("{} has no lowering here", other.as_str()),
     }
     .unwrap_or_else(|error| panic!("{query}: {error}"));
@@ -201,15 +260,12 @@ fn cases() -> Vec<Case> {
         let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
         let before = all.len();
         for case in goldens["cases"].as_array().unwrap() {
-            let base = if platform == PlatformId::Elastic {
-                if case["part"] != "esql" {
-                    continue;
-                }
-                &case["base"]
-            } else {
-                &goldens["base"]
-            };
-            let base = base.as_str().unwrap();
+            if platform == PlatformId::Elastic && case["part"] != "esql" {
+                continue;
+            }
+            // A rule that takes no exclusion has an empty base.
+            let own = case.get("base").filter(|base| **base != "");
+            let base = &base_text(platform, own.unwrap_or(&goldens["base"]));
             for last_is_shared in [false, true] {
                 // An entry of the file has a `match`, never a `raw`.
                 let last = case["exclusions"].as_array().unwrap().last().unwrap();
@@ -436,6 +492,10 @@ fn without_defaults(part: &Value) -> Value {
     }
 }
 
+/// `1 of them` reads the selections an exclusion adds too, so the author's part is written
+/// longer. It means the same: what such a selection matches is then taken out.
+const ONE_OF_THEM: &str = "harfanglab/\"one-of-them\"";
+
 /// Without the exclusions the module is the one the author's query lowers to, with the
 /// same places.
 #[test]
@@ -443,6 +503,7 @@ fn the_rest_is_the_author_s_query() {
     for case in cases()
         .into_iter()
         .filter(|case| !LOOKUPS.contains(&case.name.as_str()))
+        .filter(|case| case.name != ONE_OF_THEM)
     {
         let own = lower(case.platform, &case.base);
         let expected: Vec<_> = own.left_out.iter().map(|one| one.at).collect();
@@ -472,7 +533,7 @@ fn no_exclusion_changes_nothing() {
         }
         let document = opentide_schema::node::load(file).unwrap();
         let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
-        let base = goldens["base"].as_str().unwrap();
+        let base = &base_text(platform, &goldens["base"]);
         let own = lower(platform, base);
         let expected = value(&own);
         let found = named(own, &Written::alone(base)).unwrap();
@@ -907,25 +968,24 @@ fn a_filter_takes_away_its_events() {
 /// module, each by its name, and take away what Falco's exceptions do.
 #[test]
 fn an_exception_is_a_filter_of_the_rule() {
-    use opentide_lower::falco;
-    let definitions = falco::Definitions::default();
-    let query = "evt.type = execve and not container.name startswith a";
-    let lower = || falco::lower(query, &definitions).unwrap();
-    let own = value(&lower());
     let file = include_str!("fixtures/exclusions/sysdig.yaml");
     let document = opentide_schema::node::load(file).unwrap();
     let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
-    let block = Json::object([("condition", Json::str(query))]);
-    let filter = |entries: &Value| written_in(PlatformId::Sysdig, &block, "", entries, false);
-    let mut ran = 0;
+    let mut ran = std::collections::BTreeMap::new();
     for case in goldens["cases"].as_array().unwrap() {
-        if case.get("block").is_some() {
+        // The condition of the rule that a tuning changes is not in the workspace.
+        let source = case["part"].as_str().unwrap_or("syscall");
+        if source == "tuning" {
             continue;
         }
-        let Some(written) = filter(&case["exclusions"]) else {
+        let base = case.get("base").unwrap_or(&goldens["base"]);
+        let Some(written) = exceptions(source, base, &case["exclusions"]) else {
+            assert!(case.get("refused").is_some(), "{}", case["name"]);
             continue;
         };
-        let found = value(&excepted(lower(), &written, &definitions).unwrap());
+        assert_eq!(case.get("refused"), None, "{}", case["name"]);
+        let own = value(&falco(source, None));
+        let found = value(&falco(source, Some(&written)));
         let main = &found["plans"]["main"];
         assert_eq!(main["input"], own["plans"]["main"], "{}", case["name"]);
         assert_eq!(main["from"], "rule", "{}", case["name"]);
@@ -941,31 +1001,100 @@ fn an_exception_is_a_filter_of_the_rule() {
             on_tests.extend(names(members));
         });
         assert_eq!(on_tests, expected, "{}", case["name"]);
-        ran += 1;
+        *ran.entry(source).or_insert(0) += 1;
     }
-    assert!(ran > 8, "{ran}");
+    assert!(ran["syscall"] > 8, "{ran:?}");
+    assert_eq!((ran["windows"], ran["awscloudtrail"]), (3, 1), "{ran:?}");
+}
 
-    let entries = json!([
-        { "name": "x", "match": [{ "field": "container.name", "is": "build-01" }] },
-        { "name": "y", "match": [
-            { "field": "container.name", "starts_with": "scan-" },
-            { "field": "proc.name", "contains": "NMAP" },
-        ] },
-    ]);
-    let lowered = excepted(lower(), &filter(&entries).unwrap(), &definitions).unwrap();
-    let event = |name: &str, process: &str| json!({ "evt.type": "execve", "container.name": name, "proc.name": process });
-    let events = json!([
-        event("BUILD-01", "x"),
-        event("build-02", "x"),
-        event("Scan-7", "nmap"),
-        event("Scan-7", "sh"),
-        event("app", "nmap"),
-    ]);
-    let mut case = run("falco", &lowered, &events, ("ids", json!(["1", "3"])));
-    for event in case["trace"]["events"].as_array_mut().unwrap() {
-        event["source"] = "syscall".into();
+/// The exceptions that deploy writes for `entries` on a rule of this event source, which
+/// has the exceptions `base` of its own.
+fn exceptions(source: &str, base: &Value, entries: &Value) -> Option<Written> {
+    let block = json!({ "source": source, "exceptions": base });
+    written_in(PlatformId::Sysdig, &Json::from(&block), "", entries, false)
+}
+
+/// The module of a Falco condition on this event source, with these exceptions.
+fn falco(source: &str, written: Option<&Written>) -> Lowered {
+    let query = match source {
+        "windows" => "evt.type = PROCESS_CREATE",
+        "awscloudtrail" => "ct.name = CreateUser",
+        _ => "evt.type = execve and not container.name startswith a",
+    };
+    let definitions = opentide_lower::falco::Definitions {
+        source: source.to_owned(),
+        ..opentide_lower::falco::Definitions::default()
+    };
+    let lowered = opentide_lower::falco::lower(query, &definitions).unwrap();
+    match written {
+        Some(written) => excepted(lowered, written, &definitions).unwrap(),
+        None => lowered,
     }
-    let wrong = evaluate(&[case]);
+}
+
+/// An exception takes away the events that its entry matches, in any letter case, on each
+/// event source: a Windows rule's is written as an upper-case text in quotes.
+#[test]
+fn an_exception_takes_away_its_events() {
+    let case = |source: &str, entries: Value, events: &Value, ids: Value| {
+        let lowered = falco(
+            source,
+            Some(&exceptions(source, &json!([]), &entries).unwrap()),
+        );
+        let mut case = run(source, &lowered, events, ("ids", ids));
+        for event in case["trace"]["events"].as_array_mut().unwrap() {
+            event["source"] = source.into();
+        }
+        case
+    };
+    let container = |name: &str, process: &str| json!({ "evt.type": "execve", "container.name": name, "proc.name": process });
+    let process = |line: &str| json!({ "evt.type": "PROCESS_CREATE", "proc.cmdline": line });
+    let user = |name: &str| json!({ "ct.name": "CreateUser", "ct.user": name });
+    let cases = [
+        case(
+            "syscall",
+            json!([
+                { "name": "x", "match": [{ "field": "container.name", "is": "build-01" }] },
+                { "name": "y", "match": [
+                    { "field": "container.name", "starts_with": "scan-" },
+                    { "field": "proc.name", "contains": "NMAP" },
+                ] },
+            ]),
+            &json!([
+                container("BUILD-01", "x"),
+                container("build-02", "x"),
+                container("Scan-7", "nmap"),
+                container("Scan-7", "sh"),
+                container("app", "nmap"),
+            ]),
+            json!(["1", "3"]),
+        ),
+        case(
+            "windows",
+            json!([{ "name": "x", "match": [
+                { "field": "proc.cmdline", "contains": "Program Files\\Sysmon" },
+            ] }]),
+            &json!([
+                process("\"C:\\Program Files\\Sysmon\\a.exe\" -c"),
+                process("c:\\program files\\SYSMON64.exe"),
+                process("C:\\Program Files\\Other\\a.exe"),
+                process("C:\\Program FilesSysmon"),
+            ]),
+            json!(["2", "3"]),
+        ),
+        case(
+            "awscloudtrail",
+            json!([{ "name": "x", "match": [{ "field": "ct.user", "ends_with": "-Deploy" }] }]),
+            &json!([
+                user("ci-deploy"),
+                user("CI-DEPLOY"),
+                user("deploy"),
+                user("ci-deploy-2")
+            ]),
+            json!(["2", "3"]),
+        ),
+    ];
+    let wrong = evaluate(&cases);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

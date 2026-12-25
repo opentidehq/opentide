@@ -364,21 +364,22 @@ fn space_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
 }
 
 /// The rest of a search word: characters up to white space or an operator,
-/// bracket, quote or backtick (a callback, as [`space_tail`]). A quote or a
-/// backtick that a backslash escapes belongs to the word: the backslashes are
+/// bracket, quote or backtick (a callback, as [`space_tail`]). One of these that
+/// a backslash escapes belongs to the word, white space apart: the backslashes are
 /// read as pairs from the word's start (`a=*\"x\"*` is one word, `a=x\\"y` a
-/// word and a string, #4030; #5020 for the backtick), as the proved
-/// `stops_word` has it. Three backticks open a comment whatever is before them.
+/// word and a string, #4030; #5020 for the backtick, #5099 for the others), as
+/// the proved `stops_word` has it. Three backticks open a comment whatever is
+/// before them.
 fn word_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
     let rest = lex.remainder();
     // Whether the character before the next one is a backslash no pair took.
     let mut escaped = lex.slice().ends_with('\\');
     let mut n = rest.len();
     for (at, c) in rest.char_indices() {
-        let text = c == '"' || (c == '`' && !rest.as_bytes()[at..].starts_with(b"```"));
-        if text && escaped {
+        let stop = "\"()[]|=<>!,`".contains(c);
+        if stop && escaped && !rest.as_bytes()[at..].starts_with(b"```") {
             escaped = false;
-        } else if is_blank(c) || "\"()[]|=<>!,`".contains(c) {
+        } else if is_blank(c) || stop {
             n = at;
             break;
         } else {
@@ -1906,9 +1907,9 @@ impl NameMemo {
     }
 }
 
-/// Whether byte `i` of `b`, a `"` or a backtick, is escaped: the run of backslashes before it
+/// Whether byte `i` of `b`, a word's stop byte, is escaped: the run of backslashes before it
 /// is odd. Counted back from `i`, once: runs of backslashes do not overlap, so
-/// a text's quotes and backticks read no byte twice.
+/// a text's stop bytes read no byte twice.
 #[verus_spec(r => requires i <= b@.len(), ensures r == escaped_quote(b@, i as int))]
 pub(crate) fn escaped_at(b: &[u8], i: usize) -> bool {
     let mut k = i;
@@ -1938,12 +1939,6 @@ fn word_stops(b: &[u8], i: usize) -> bool {
         return true;
     }
     let c = b[i];
-    if c == b'"' {
-        return !escaped_at(b, i);
-    }
-    if c == b'`' {
-        return (b.len() - i > 2 && b[i + 1] == b'`' && b[i + 2] == b'`') || !escaped_at(b, i);
-    }
     if (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') {
         // Most of a word: no stop, no white space.
         return false;
@@ -1951,7 +1946,15 @@ fn word_stops(b: &[u8], i: usize) -> bool {
     if c >= 0x80 {
         return is_white_space_at(b, i);
     }
-    c == b'('
+    if c == b' ' || (0x09 <= c && c <= 0x0D) {
+        return true;
+    }
+    if c == b'`' && b.len() - i > 2 && b[i + 1] == b'`' && b[i + 2] == b'`' {
+        return true;
+    }
+    let stop = c == b'"'
+        || c == b'`'
+        || c == b'('
         || c == b')'
         || c == b'['
         || c == b']'
@@ -1960,9 +1963,8 @@ fn word_stops(b: &[u8], i: usize) -> bool {
         || c == b'<'
         || c == b'>'
         || c == b'!'
-        || c == b','
-        || c == b' '
-        || (0x09 <= c && c <= 0x0D)
+        || c == b',';
+    stop && !escaped_at(b, i)
 }
 
 /// `hits`, read.
@@ -4927,7 +4929,7 @@ pub open spec fn word_stop_byte(c: u8) -> bool {
         == 0x3Du8 || c == 0x3Cu8 || c == 0x3Eu8 || c == 0x21u8 || c == 0x2Cu8 || c == 0x60u8
 }
 
-/// Whether the `"` or the backtick at `i` of `b` is escaped: Splunk reads the backslashes of
+/// Whether the stop byte at `i` of `b` is escaped: Splunk reads the backslashes of
 /// a word as pairs from its start, so it is when an odd run of backslashes
 /// ends just before it (`opentide_spec::backslashes_before`). `a=*\"x\"*`
 /// is one word, `a=x\\"y` a word and a string (#4030).
@@ -4937,12 +4939,14 @@ pub open spec fn escaped_quote(b: Seq<u8>, i: int) -> bool {
 
 /// Whether a search word stops at `i` of `b`: the end, white space, or a stop
 /// byte (logos's `Search::Word`: its first character is none of them, and
-/// `word_tail` reads up to the first). A `"` or a backtick that a backslash
-/// escapes is no stop byte: it belongs to the word (#4030, #5020). Three
-/// backticks are a comment's, which Splunk takes out before it reads escapes.
+/// `word_tail` reads up to the first). A stop byte that a backslash escapes is
+/// none: it belongs to the word (#4030, #5020, #5099), so `(path=C:\dir\)` is
+/// never closed. Three backticks are a comment's, which Splunk takes out before
+/// it reads escapes. An escaped blank ends the word here; in Splunk it does in
+/// some places (`path=C:\dir\ OR a=1`) and not in others (`a\ b=1`).
 pub open spec fn stops_word(b: Seq<u8>, i: int) -> bool {
-    i < 0 || i >= b.len() || (word_stop_byte(b[i]) && !((b[i] == 0x22u8 || (b[i] == 0x60u8
-        && !triple_at(b, i))) && escaped_quote(b, i))) || blank_at(b, i)
+    i < 0 || i >= b.len() || (word_stop_byte(b[i]) && (triple_at(b, i) || !escaped_quote(b, i)))
+        || blank_at(b, i)
 }
 
 /// Where the search word that starts at `i` ends: the first byte it stops at.
@@ -6931,14 +6935,15 @@ mod tests {
                         prefix_field_len(rest),
                         "{source:?} at {at}, with the memo"
                     );
-                    // A start in a run of backslashes, on one or on the quote it
+                    // A start in a run of backslashes, on one or on the stop byte it
                     // ends in, is one the lexer never makes: a word takes every
                     // backslash it meets, and a pair of them (`\\`) is read from
                     // the word's start, which `rest` has lost. The proved scan
                     // reads them from the source's, as `stops_word` says.
                     if at > 0
                         && source.as_bytes()[at - 1] == b'\\'
-                        && matches!(source.as_bytes()[at], b'"' | b'\\')
+                        && (source.as_bytes()[at] == b'\\'
+                            || b"\"()[]|=<>!,`".contains(&source.as_bytes()[at]))
                     {
                         continue;
                     }
@@ -7888,9 +7893,11 @@ mod tests {
     /// again for #5018: comments, macros and a backslash before a line feed are read as in Splunk,
     /// and for #5020, which keeps a backtick a backslash escapes in its word or its macro's
     /// arguments: the lexemes of the texts without such a backtick are what they were.
+    /// Computed again for #5099, which keeps a stop byte a backslash escapes in its word: the
+    /// texts with no backslash before a parenthesis, a bracket or a `|` hash as they did.
     #[test]
     fn raw_text_lexes_as_it_did_before_the_call_word_check_moved() {
-        const EXPECTED: u64 = 0x7895_9c7a_9eb3_53f5;
+        const EXPECTED: u64 = 0x313c_a59d_5123_5b4d;
         const PREFIXES: [&str; 8] = [
             "TERM(",
             "CASE(",

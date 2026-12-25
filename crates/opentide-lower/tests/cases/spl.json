@@ -2972,6 +2972,75 @@
     "ids": ["b", "c", "d", "e", "f", "h"]
   },
   {
+    "name": "regex: a quoted field",
+    "query": "index=main | rename p as \"b c\" | regex \"b c\"=\"exe$\"",
+    "covers": ["command::search", "command::rename", "command::regex"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "p": "cmd.exe"}},
+      {"fields": {"index": "main", "p": "a,b"}},
+      {"fields": {"index": "main", "p": "EXE"}},
+      {"fields": {"index": "main"}}
+    ],
+    "rows": [
+      {"b c": "cmd.exe", "index": "main"}
+    ]
+  },
+  {
+    "name": "regex: a quoted field, !=",
+    "query": "index=main | rename p as \"b c\" | regex \"b c\"!=\"exe$\"",
+    "covers": ["command::search", "command::rename", "command::regex"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "p": "cmd.exe"}},
+      {"fields": {"index": "main", "p": "a,b"}},
+      {"fields": {"index": "main", "p": "EXE"}},
+      {"fields": {"index": "main"}}
+    ],
+    "rows": [
+      {"b c": "a,b", "index": "main"},
+      {"b c": "EXE", "index": "main"},
+      {"index": "main"}
+    ]
+  },
+  {
+    "name": "makemv: a quoted field",
+    "query": "index=main | rename p as \"b c\" | makemv delim=\",\" \"b c\"",
+    "covers": ["command::search", "command::rename", "command::makemv", "option::makemv:delim"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "p": "cmd.exe"}},
+      {"fields": {"index": "main", "p": "a,b"}},
+      {"fields": {"index": "main", "p": "EXE"}},
+      {"fields": {"index": "main"}}
+    ],
+    "rows": [
+      {"b c": "cmd.exe", "index": "main"},
+      {"b c": ["a", "b"], "index": "main"},
+      {"b c": "EXE", "index": "main"},
+      {"index": "main"}
+    ]
+  },
+  {
+    "name": "sort: a quoted field",
+    "query": "index=main | rename p as \"b c\" | sort 1 \"b c\"",
+    "covers": ["command::search", "command::rename", "command::sort"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "p": "cmd.exe"}},
+      {"fields": {"index": "main", "p": "a,b"}},
+      {"fields": {"index": "main", "p": "EXE"}},
+      {"fields": {"index": "main"}}
+    ],
+    "rows": [
+      {"b c": "EXE", "index": "main"}
+    ]
+  },
+  {
     "name": "rex: named groups",
     "query": "index=main | rex field=p \"(?<name>\\w+)\\.(?<ext>\\w+)\"",
     "covers": ["command::search", "command::rex", "option::rex:field"],

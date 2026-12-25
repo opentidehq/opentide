@@ -210,6 +210,19 @@ fn a_harfanglab_rule_is_explained_as_its_sigma() {
     );
     assert!(one["module"].to_string().contains("cmd.exe"), "{one}");
     assert_eq!(one["module"]["alert"]["unit"], "event", "{one}");
+
+    // An exclusion is named in the module, and the query is the author's.
+    let path = ws.join(rule);
+    let written = std::fs::read_to_string(&path).unwrap();
+    let entry = "    exclusions:\n      - {name: lab, reason: r, owner: o, \
+                 match: [{field: User, is: x}]}\n    sigma:\n";
+    std::fs::write(&path, written.replace("    sigma:\n", entry)).unwrap();
+    let (document, ended) = self::document(&ws, &["--file", rule]);
+    assert_eq!(ended, 0, "{document}");
+    let excluded = &document["queries"][0];
+    assert_eq!(excluded["query"], one["query"], "{excluded}");
+    let module = excluded["module"].to_string();
+    assert!(module.contains("exclusion::lab"), "{excluded}");
 }
 
 /// The definition of a macro on the one tenant the rule deploys to.
@@ -355,6 +368,48 @@ fn a_yaral_rule_has_its_exclusions_by_name() {
     assert_eq!(one["exclusions"][0]["name"], "lab");
     let module = one["module"].to_string();
     assert!(module.contains("exclusion::lab"), "{module}");
+}
+
+/// A CrowdStrike rule's exclusions, and a SentinelOne rule's in each query of its
+/// correlation.
+#[test]
+fn a_falcon_and_a_sentinel_one_rule_have_their_exclusions_by_name() {
+    let (_scratch, ws) = corpus();
+    for (rule, platform, field, queries) in [
+        ("crowdstrike-minimal", "crowdstrike", "ComputerName", 1),
+        ("s1-single", "sentinel_one", "endpoint.name", 1),
+        ("s1-correlation", "sentinel_one", "endpoint.name", 2),
+    ] {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../tests/golden/payloads/corpus/objects/rules/{rule}.yaml"
+        ));
+        let block = format!("  {platform}:\n");
+        let text = std::fs::read_to_string(fixture).unwrap().replace(
+            &block,
+            &format!(
+                "{block}    exclusions:\n      - name: lab\n        reason: r\n        owner: o\n        \
+                 match: [{{field: {field}, is: lab-01}}]\n"
+            ),
+        );
+        write(&ws, "objects/rules/one.yaml", &text);
+        let (found, code) = document(&ws, &["--file", "objects/rules/one.yaml"]);
+        assert_eq!(code, 0, "{rule}: {found}");
+        let all = found["queries"].as_array().unwrap();
+        assert_eq!(all.len(), queries, "{rule}");
+        for one in all {
+            let sent = one["sent"].as_str().unwrap();
+            assert!(sent.contains("lab-01"), "{rule}: {sent}");
+            assert!(!one["query"].to_string().contains("lab-01"), "{one}");
+            assert_eq!(
+                one["exclusions"],
+                json!([{ "name": "lab", "from": "rule", "left_out": [] }])
+            );
+            let module = one["module"].to_string();
+            assert!(module.contains("exclusion::lab"), "{module}");
+            let said = one["missing"].to_string();
+            assert!(!said.contains("exclusions"), "{said}");
+        }
+    }
 }
 
 /// A Sysdig rule's exclusions are exceptions that deploy sends beside its condition: the

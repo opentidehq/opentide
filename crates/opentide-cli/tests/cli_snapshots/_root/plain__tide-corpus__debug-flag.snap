@@ -12,7 +12,7 @@ platforms  Microsoft Sentinel          enabled · deploy, validate, query, exclu
            Splunk Enterprise Security  enabled · deploy, validate, query, exclusions
            SentinelOne                 enabled · deploy, validate, query, exclusions
            CrowdStrike Falcon          enabled · deploy, query, exclusions
-           HarfangLab                  enabled · deploy, validate, query
+           HarfangLab                  enabled · deploy, validate, query, exclusions
            Carbon Black Cloud          enabled · deploy, validate, query, exclusions
            Elastic Security            enabled · deploy, validate, query, exclusions
            Sysdig Secure               enabled · deploy, exclusions

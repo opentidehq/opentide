@@ -2,7 +2,8 @@
 //! `--json` prints, that CI keeps as an artifact and that `--check` reads.
 //!
 //! Times are seconds (`f64`), memory is bytes (`u64`): the peak resident set
-//! size `wait4(2)` reports for the process and the children it waited for.
+//! size `wait4(2)` reports for the process and the children it waited for
+//! (on Linux the language server's is its own, read before it exits).
 
 use serde::{Deserialize, Serialize};
 

@@ -10,8 +10,8 @@ use super::expr;
 use super::leaf;
 use super::search;
 use super::stats::{
-    at_bare_boolean, at_call, at_field, at_option, at_stage_end, command_option, commas, kw,
-    name_leaf, option_value,
+    at_bare_boolean, at_call, at_field, at_option, at_quoted_name, at_stage_end, command_option,
+    commas, kw, name_leaf, option_name, option_value,
 };
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
@@ -91,6 +91,8 @@ fn join(p: &mut Parser<'_>) {
         } else if p.eat(K::COMMA.raw()) {
         } else if at_field(p) {
             name_leaf(p);
+        } else if at_quoted_name(p) {
+            leaf(p, K::STR, K::STRING_TOKEN);
         } else {
             break;
         }
@@ -244,6 +246,7 @@ fn spath(p: &mut Parser<'_>) {
     loop {
         if at_option(p) {
             command_option(p);
+        } else if p.eat(K::COMMA.raw()) {
         } else if p.current() == K::L_BRACKET.raw() {
             search::subsearch(p);
         } else if !table_name(p) {
@@ -317,7 +320,10 @@ fn at_comparison(p: &Parser<'_>) -> bool {
 ///
 /// With *conversions* (`convert`), a call's key may be a wildcard pattern:
 /// `ctime(*ttime)` (ESCU's Okta searches, #4030).
-fn argument_list(p: &mut Parser<'_>, filters: bool, conversions: bool) -> bool {
+///
+/// With *quoted* (`regex`, `fieldformat`), the field before an `=` or a `!=` may be in double
+/// quotes (#5084).
+fn argument_list(p: &mut Parser<'_>, filters: bool, conversions: bool, quoted: bool) -> bool {
     if !at_argument(p) {
         return false;
     }
@@ -335,9 +341,9 @@ fn argument_list(p: &mut Parser<'_>, filters: bool, conversions: bool) -> bool {
             && (super::at_word(p, "startswith") || super::at_word(p, "endswith"))
         {
             filter_option(p);
-        } else if at_option(p) {
+        } else if at_option(p) || (quoted && at_quoted_name(p) && p.nth(1) == K::EQ.raw()) {
             command_option(p);
-        } else if at_comparison(p) {
+        } else if at_comparison(p) || (quoted && at_quoted_name(p) && p.nth(1) == K::NE.raw()) {
             comparison(p);
         } else if at_bare_boolean(p) {
             p.err_and_bump("expected `(` after the name");
@@ -436,7 +442,7 @@ fn filter_option(p: &mut Parser<'_>) {
 
 fn comparison(p: &mut Parser<'_>) {
     let m = p.start();
-    name_leaf(p);
+    option_name(p);
     p.bump();
     if !option_value(p) {
         p.error("missing the value of the comparison");
@@ -457,7 +463,8 @@ pub(super) fn catalog_or_unknown(p: &mut Parser<'_>, name: &str) {
     } else {
         name_leaf(p);
     }
-    if !argument_list(p, name == "transaction", name == "convert") && needs_arguments {
+    let quoted = name == "regex" || name == "fieldformat";
+    if !argument_list(p, name == "transaction", name == "convert", quoted) && needs_arguments {
         p.error("this command needs arguments");
     }
     // What no argument takes (`| a=b`: a name, then `=`) is left to the
