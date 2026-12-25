@@ -1,5 +1,5 @@
 //! Lowers queries to modules, one JSON object a line in and out:
-//! `{"id": …, "source": …, "language": "kql" | "sigma" | "eql" | "esql"}` gives
+//! `{"id": …, "source": …, "language": …}`, with a name of `language::LANGUAGES`, gives
 //! `{"id": …, "module": …, "gave_up": …, "left_out": …}` or `{"id": …, "refused": …}`.
 //!
 //! `language` is `kql` when left out, and `"dialect": "defender"` then reads it
@@ -12,6 +12,7 @@
 use std::io::{BufRead as _, Write as _};
 
 use opentide_kql::Dialect;
+use opentide_lower::language::{self, Given};
 use opentide_lower::{eql, esql, sigma};
 use serde_json::{Value, json};
 
@@ -29,7 +30,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("eql") => opentide_lower::eql::lower(source, eql::Context::default()),
             Some("esql") => opentide_lower::esql::lower(source, esql::Context::default()),
             None | Some("kql") => opentide_lower::kql::lower(source, dialect),
-            Some(other) => return Err(format!("no lowering of `{other}` here").into()),
+            Some(other) => match language::lower(other, source, &Given::default()) {
+                Ok(lowered) => Ok(lowered),
+                Err(language::Error::Refused(refused)) => Err(refused),
+                Err(unknown) => return Err(unknown.to_string().into()),
+            },
         };
         let made = match lowered {
             Ok(lowered) => json!({

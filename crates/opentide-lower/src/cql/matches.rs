@@ -83,7 +83,7 @@ impl Lowerer<'_> {
             call.literal(self.query, "file"),
             self.listed(call, "field"),
             self.listed(call, "column"),
-            self.listed(call, "include"),
+            self.included(call),
             call.flag(self.query, "strict", true),
             call.flag(self.query, "ignoreCase", false),
         )

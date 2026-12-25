@@ -15818,5 +15818,69 @@
     "ms": 1767243600000
    }
   ]
+ },
+ {
+  "name": "rename to its own name leaves a field as it is",
+  "query": "rename(field=x, as=x) | x=abc",
+  "covers": [
+   "function::rename"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-rename.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "def"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "join gives a field that is asked for twice once",
+  "query": "t=main | join(query={t=side}, field=u, include=[dept, dept])",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-join.html",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "amy"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "bob",
+     "dept": "it"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "main",
+    "u": "bob",
+    "dept": "it"
+   }
+  ]
  }
 ]
