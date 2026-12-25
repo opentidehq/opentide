@@ -3380,7 +3380,7 @@ fn sysdig_reports_a_lost_rule_created_again_as_a_create_with_its_reason_and_id()
     assert_eq!(field("tenant"), Some("eu3-production"), "{out}");
     // The log names what the deploy did to the rule.
     assert!(err.contains("sysdig_rule_created"), "{err}");
-    assert!(!out.contains(&token), "{out}");
+    assert!(!out.contains(&token) && !err.contains(&token), "{out}{err}");
     let summary = document.get("summary").unwrap();
     assert_eq!(
         summary.get("create").and_then(Json::as_u64),

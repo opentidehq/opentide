@@ -42,9 +42,12 @@ def alike(gives, says):
 
 def wrong(mir, case):
     module, trace, environment = case["module"], case["trace"], case["environment"]
-    # Each system's C library rounds the last digit of these its own way.
+    # Each system's C library rounds the last digit of these its own way. The cases hold what Linux
+    # gives, which is compared digit for digit there.
     rounded = mir.TRIGONOMETRY | {"log", "pow"}
-    by_library = any(part.get("call") in rounded for part in mir.nodes(module))
+    by_library = sys.platform != "linux" and any(
+        part.get("call") in rounded for part in mir.nodes(module)
+    )
     unknown = set(environment) - {"references", "boxes", "open", "pick"}
     ids = {part["id"] for part in mir.nodes(module) if "open" in part and "id" in part}
     unknown |= set(environment.get("open", {})) - ids

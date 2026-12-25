@@ -1963,6 +1963,7 @@ fn a_pull_request_run_reads_its_change_from_the_event_file() {
     place.push(("GITHUB_EVENT_PATH", event.to_str().unwrap()));
     let named = deploy(workspace(BOTH, &removed()), &place, &all("RELEASE"));
     assert!(!named.log.contains("names no change"), "{}", named.log);
+    named.assert_kept();
     let unnamed = deploy(workspace(BOTH, &removed()), PULL_REQUEST, &all("RELEASE"));
     assert!(unnamed.log.contains("names no change"), "{}", unnamed.log);
 }

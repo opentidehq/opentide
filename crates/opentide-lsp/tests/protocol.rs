@@ -1787,12 +1787,6 @@ fn reported_codes(lsp: &mut Lsp) -> std::collections::BTreeMap<String, Vec<Strin
 #[test]
 fn a_folder_two_roots_read_is_followed_by_both() {
     let scratch = Scratch::new("moved-shared");
-    // A folder reached through `..` is named resolved, and Windows' temporary folder can be a short
-    // name (`RUNNER~1`).
-    let resolved = <opentide_workspace::OsFs as opentide_workspace::FileSystem>::resolve(
-        &opentide_workspace::OsFs,
-        &scratch.0,
-    );
     for (case, roots, folders, objective) in [
         ("beside", ["a", "b"], ["../shared/", "../shared/"], "shared"),
         (
@@ -1802,7 +1796,7 @@ fn a_folder_two_roots_read_is_followed_by_both() {
             "team/objects/objectives",
         ),
     ] {
-        let base = resolved.join(case);
+        let base = scratch.0.join(case);
         for (root, folder) in roots.iter().zip(folders) {
             let root = base.join(root);
             std::fs::create_dir_all(root.join("objects/rules")).unwrap();
@@ -1819,8 +1813,14 @@ fn a_folder_two_roots_read_is_followed_by_both() {
         let params = json!({ "capabilities": pulling_and_watching(), "workspaceFolders": folders });
         let (mut lsp, _) = start(params.clone());
         let before = reported_codes(&mut lsp);
+        // The folder is named as it resolves: the temporary folder is a link on macOS, and can be a
+        // short name on Windows (`RUNNER~1`).
+        let resolved = <opentide_workspace::OsFs as opentide_workspace::FileSystem>::resolve(
+            &opentide_workspace::OsFs,
+            &objective,
+        );
         assert!(
-            before.contains_key(&file_uri(&objective)),
+            before.contains_key(&file_uri(&resolved)),
             "{case}: {before:?}"
         );
 

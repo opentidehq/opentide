@@ -161,8 +161,8 @@ exclude_re = [
     "opentide-s1ql/src/check\\.rs:1533:\\d+: replace > with >= in within$",
     "opentide-cql/src/cps\\.rs:462:\\d+: replace > with >= in Schema<'s>::report$",
     "opentide-workspace/src/state/fold\\.rs:\\d+:\\d+: replace <impl serde::de::Visitor<'de> for UniqueVisitor>::visit_unit -> Result<Value, E> with Ok\\(Default::default\\(\\)\\)$",
-    "opentide-kql/src/check\\.rs:\\d+:\\d+: replace < with <= in pipelines$",
-    "opentide-yara/src/assist\\.rs:\\d+:\\d+: replace < with <= in rule_items$",
+    "opentide-kql/src/check\\.rs:(366|370):\\d+: replace < with <= in pipelines$",
+    "opentide-yara/src/assist\\.rs:1108:\\d+: replace < with <= in rule_items$",
     "opentide-kuery/src/check\\.rs:147:\\d+: replace < with <= in analyze$",
     "opentide-connectors/src/tls\\.rs:277:\\d+: replace \\| with \\^ in der_element$",
 ]
