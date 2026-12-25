@@ -670,3 +670,44 @@ async fn an_answer_during_the_first_load_is_not_settled_by_it() {
         assert_eq!(kept(&listings, "t").await, ["b"]);
     }
 }
+
+/// A rule the run creates under an id answered not found while the tenant was
+/// listed is there: the answer before it is no reason to list again.
+#[tokio::test]
+async fn a_rule_created_after_an_answer_in_the_same_load_is_not_doubted() {
+    let listings = Rules::default();
+    let read: Result<_, String> = listings
+        .get("t", || async {
+            listings.doubt("t", "a");
+            listings.record("t", "a", Rule("a", "created"));
+            Ok(listed(&["b"]))
+        })
+        .await;
+    assert_eq!(ids(&read.unwrap()), ["b", "a"]);
+    assert_eq!(kept(&listings, "t").await, ["b", "a"]);
+}
+
+/// A listing that holds a rule answered not found contradicts such answers
+/// only while it is the one kept: a newer one in its place has not.
+#[test]
+fn a_listing_no_longer_kept_contradicts_nothing() {
+    let loads = Locked::new(Loads::new());
+    let clock = Since::new(&loads);
+    let mut state = State::<Vec<Rule>>::new();
+    let answered = state.answered("a", &clock);
+    let read = |state: &mut State<Vec<Rule>>, after| match state.serve(after, &clock) {
+        Served::Load(begun) => (begun, state.finish(begun, listed(&["a"]))),
+        Served::Kept(..) => panic!("no kept listing is new enough"),
+    };
+    let (first, old) = read(&mut state, answered);
+    let (second, new) = read(&mut state, state::now(&clock));
+    let again = state.answered("a", &clock);
+    let of_first = state.judge(first, &old, "a", answered);
+    assert!(matches!(of_first, Verdict::Listed));
+    let unsettled = state.judge(second, &new, "a", again);
+    assert!(matches!(unsettled, Verdict::ListAgain(_)));
+    let of_second = state.judge(second, &new, "a", answered);
+    assert!(matches!(of_second, Verdict::Listed));
+    let settled = state.judge(second, &new, "a", again);
+    assert!(matches!(settled, Verdict::Listed));
+}

@@ -976,6 +976,47 @@ fn a_change_detection_prune_retires_what_this_change_added_then_deleted() {
     assert!(!record.exists());
 }
 
+/// A change-detection run whose diff does not read does not know which rules
+/// it deleted: what this change's record binds is left too, and the run says
+/// so.
+#[test]
+fn a_change_detection_prune_whose_diff_does_not_read_retires_no_record_binding() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    let record = bind_in_record(ws.path(), UUID, &[41]);
+    let before = std::fs::read_to_string(&record).unwrap();
+    // A file only the search for deleted rules reads, its old version lost.
+    std::fs::create_dir_all(ws.path().join("objects/rules/team")).unwrap();
+    std::fs::write(ws.path().join("objects/rules/team/old.yaml"), "a: 1\n").unwrap();
+    added_then_deleted(ws.path(), "a.yaml", &rule(UUID, "STAGING"));
+    git(ws.path(), &["rm", "-q", "objects/rules/team/old.yaml"]);
+    git(ws.path(), &["commit", "-q", "-m", "tidy"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/feature", "feature"],
+    );
+    let blob = isolate::command(&mut std::process::Command::new("git"))
+        .args(["rev-parse", "main:objects/rules/team/old.yaml"])
+        .current_dir(ws.path())
+        .output()
+        .unwrap();
+    assert!(blob.status.success(), "{blob:?}");
+    let blob = String::from_utf8(blob.stdout).unwrap();
+    let (folder, file) = blob.trim().split_at(2);
+    std::fs::remove_file(ws.path().join(".git/objects").join(folder).join(file)).unwrap();
+    let run = deploy(ws, PR_41_DIFF, &pruning_changes("sentinel_one"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    assert!(
+        (run.sent.result.warnings.iter()).any(|warning| warning
+            .starts_with("cannot tell which rule files the run deleted, so none is retired: ")),
+        "{:?}",
+        run.sent.result.warnings
+    );
+}
+
 /// B4 with B2: in a change-detection run, a record binding of another
 /// change's rule is never retired, though no file holds the rule.
 #[test]

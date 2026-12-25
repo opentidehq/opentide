@@ -240,11 +240,9 @@ fn install_termination(signals: &[i32]) -> std::io::Result<()> {
 mod signal_tests {
     /// SIGTERM has its default action in a test process; SIGPIPE, which
     /// Rust's runtime ignores, does not.
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_status_file_says_which_signals_keep_their_default() {
-        if !std::path::Path::new("/proc/self/status").exists() {
-            return;
-        }
         assert_eq!(
             super::default_action(signal_hook::consts::SIGPIPE),
             Some(false)
@@ -571,10 +569,6 @@ pub fn stopped(stop: &Stop) -> CommandResult {
         },
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "../../../testdata/skip.rs"]
-mod skip;
 
 #[cfg(test)]
 mod tests {
@@ -928,16 +922,106 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(file.restore(), Ok(Restored::Missing));
         assert!(!path.exists());
+        // A file that is there and does not read is not a missing one.
+        std::fs::create_dir(&path).unwrap();
+        let error = file.restore().unwrap_err();
+        assert!(
+            error.starts_with(&format!("{}: ", path.display())),
+            "{error}"
+        );
+        assert!(path.is_dir());
+    }
+
+    /// The events logged while `run` runs: the level, then each field as
+    /// `name=value`.
+    fn logged(run: impl FnOnce()) -> Vec<String> {
+        logged_then(|_| {}, run)
+    }
+
+    /// [`logged`], calling `then` with each event as it is logged.
+    fn logged_then(then: impl Fn(&str) + Send + Sync + 'static, run: impl FnOnce()) -> Vec<String> {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        #[derive(Clone)]
+        struct Events(Arc<Mutex<Vec<String>>>, Arc<dyn Fn(&str) + Send + Sync>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Events {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                struct Fields(String);
+                impl tracing::field::Visit for Fields {
+                    fn record_debug(
+                        &mut self,
+                        field: &tracing::field::Field,
+                        value: &dyn std::fmt::Debug,
+                    ) {
+                        use std::fmt::Write as _;
+                        let _ = write!(self.0, "{}={value:?} ", field.name());
+                    }
+                }
+                let mut fields = Fields(format!("{} ", event.metadata().level()));
+                event.record(&mut fields);
+                (self.1)(&fields.0);
+                self.0.lock().unwrap().push(fields.0);
+            }
+        }
+        let events = Events(Arc::default(), Arc::new(then));
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(events.clone()), run);
+        events.0.lock().unwrap().clone()
+    }
+
+    /// A target that is a decimal number is logged as that number, not as
+    /// text.
+    #[test]
+    fn a_target_that_is_a_decimal_number_is_logged_as_one() {
+        let settings = Settings {
+            target: None,
+            target_value: Setting::Float(1.5),
+            ..settings(true, "PRODUCTION")
+        };
+        let events = logged(|| {
+            let (outcome, _, after) =
+                promote(&settings, &[("a.yaml", RULE.as_bytes())], false, false);
+            assert_eq!(outcome, Err(Stop::Exit));
+            assert_eq!(after[0], RULE.as_bytes());
+        });
+        let invalid = events
+            .iter()
+            .find(|event| event.contains("message=invalid_promotion_target "))
+            .unwrap_or_else(|| panic!("{events:?}"));
+        assert!(invalid.starts_with("ERROR "), "{invalid}");
+        assert!(invalid.contains(" target=1.5 "), "{invalid}");
+    }
+
+    /// A preview of a run that would fail warns with the run's own message.
+    #[test]
+    fn a_preview_that_would_stop_says_what_the_run_would() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.yaml");
+        std::fs::write(&path, "title: x\n").unwrap();
+        let paths = vec![path.clone()];
+        let stop = preview(&Promotion {
+            settings: &settings(true, "PRODUCTION"),
+            changed: &paths,
+            local: &paths,
+            debug: false,
+        })
+        .unwrap_err();
+        assert_eq!(
+            stop_text(&stop),
+            format!("{}: rule has no name", path.display())
+        );
+        assert_eq!(stop_text(&Stop::Exit), "Invalid promotion target");
     }
 
     /// A write that fails part-way stops the run and returns the files
-    /// written before it, so the deploy puts them back (#1653). A folder the
-    /// user cannot write refuses the temporary file; a privileged user
-    /// writes there all the same, and the test then has nothing to show.
-    #[cfg(unix)]
+    /// written before it, so the deploy puts them back (#1653). The second
+    /// file's folder turns into a file as the first is logged as promoted,
+    /// which refuses the write to any user, root too.
     #[test]
     fn a_write_that_fails_part_way_returns_the_files_written_before_it() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let (open, shut) = (dir.path().join("1"), dir.path().join("2"));
         let paths = vec![open.join("a.yaml"), shut.join("b.yaml")];
@@ -945,33 +1029,35 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, RULE).unwrap();
         }
-        let mode = |bits| std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(bits));
-        mode(0o555).unwrap();
-        if std::fs::write(shut.join("probe"), "").is_ok() {
-            mode(0o755).unwrap();
-        }
-        if !super::skip::run(
-            std::fs::metadata(&shut).is_ok_and(|shut| shut.permissions().mode() & 0o200 == 0),
-            &["ci.yml:rust-tests"],
-            "a user a read-only folder refuses (not root)",
-        ) {
-            return;
-        }
-        let (written, outcome) = run(
-            &Promotion {
-                settings: &settings(true, "PRODUCTION"),
-                changed: &paths,
-                local: &paths,
-                debug: false,
+        let mut ran = None;
+        let events = logged_then(
+            move |event| {
+                if event.contains("message=rule_promoted ") {
+                    std::fs::remove_dir_all(&shut).unwrap();
+                    std::fs::write(&shut, "").unwrap();
+                }
             },
-            &lines(&Buffer::default(), false),
+            || {
+                ran = Some(run(
+                    &Promotion {
+                        settings: &settings(true, "PRODUCTION"),
+                        changed: &paths,
+                        local: &paths,
+                        debug: false,
+                    },
+                    &lines(&Buffer::default(), false),
+                ));
+            },
         );
-        mode(0o755).unwrap();
+        let (written, outcome) = ran.unwrap();
         settle(&written);
         let Err(Stop::Failed(message)) = outcome else {
-            panic!("{outcome:?}");
+            panic!("{outcome:?}: {events:?}");
         };
-        assert!(message.contains("b.yaml"), "{message}");
+        assert!(
+            message.starts_with(&format!("{}: ", paths[1].display())),
+            "{message}"
+        );
         assert_eq!(written.len(), 1, "{written:?}");
         assert_eq!(written[0].path, paths[0]);
         assert_eq!(written[0].original, RULE.as_bytes());

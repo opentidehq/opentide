@@ -68,6 +68,19 @@ pub(crate) fn starts_at(s: &[char], at: usize, v: &[char]) -> bool {
     true
 }
 
+/// Whether two texts are the same.
+#[verus_spec(r =>
+    ensures
+        r == (a@ == b@),
+)]
+pub(crate) fn is_same(a: &[char], b: &[char]) -> bool {
+    proof! {
+        assert(a@.skip(0) =~= a@);
+        assert(a@.take(a@.len() as int) =~= a@);
+    }
+    a.len() == b.len() && starts_at(a, 0, b)
+}
+
 /// "The text ends with" the value.
 #[verus_spec(r =>
     ensures

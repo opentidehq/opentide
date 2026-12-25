@@ -645,8 +645,8 @@ mod tests {
         );
         // a materialize
         assert_eq!(
-            source_of("materialize(T | where x) | take 1").as_deref(),
-            Some("materialize(T | where x)")
+            source_of("let m = materialize(T | where x);\nm | take 1").as_deref(),
+            Some("let m = materialize(T | where x);\nm")
         );
         // a comment with a pipe, before the pipe of the operators
         assert!(

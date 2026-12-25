@@ -1,0 +1,53 @@
+{
+  "about": "a pattern that can be empty: the next match, by dialect",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "java",
+            {"call": "replace", "args": [{"field": "f"}, {"const": "a*"}, {"const": "-"}], "dialect": "java", "case": "exact"}
+          ],
+          [
+            "pcre",
+            {"call": "replace", "args": [{"field": "f"}, {"const": "a*"}, {"const": "-"}], "dialect": "pcre", "case": "exact"}
+          ],
+          [
+            "re2",
+            {"call": "replace", "args": [{"field": "f"}, {"const": "a*"}, {"const": "-"}], "dialect": "re2", "case": "exact"}
+          ],
+          [
+            "rust",
+            {"call": "replace", "args": [{"field": "f"}, {"const": "a*"}, {"const": "-"}], "dialect": "rust", "case": "exact"}
+          ],
+          [
+            "one",
+            {
+              "call": "replace",
+              "args": [{"field": "f"}, {"const": "a*"}, {"const": "-"}],
+              "dialect": "oniguruma",
+              "case": "exact",
+              "first": true
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "baac"}}]
+  },
+  "expect": [
+    {
+      "rows": [{"events": ["a"], "columns": {"java": "-b--c-", "one": "-baac", "pcre": "-b--c-", "re2": "-b-c-", "rust": "-b-c-"}}]
+    }
+  ]
+}

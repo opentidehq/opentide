@@ -17,6 +17,11 @@ schemas and definitions are given to it, never fetched.
 | `form` | a builder for every node, term, test and aggregate; a constructor asks for each key the specification requires |
 | `made` | ghost only: what the JSON that `form` writes is read as, in the words a language's proof uses |
 | `told` | ghost only: what a predicate tells of a row, the lemmas a language's proof is made of |
+| `told::exact` | ghost only: which outcomes a predicate may have, for a bare `not` and for a box that can stop its row |
+| `clock` | ghost only: a time or a duration that a module writes is read back as the same |
+| `indexed` | ghost only: what Elasticsearch finds for a literal beside a field, for Kibana KQL, Lucene and EQL |
+| `pattern` | a pattern with `*` as a test of a whole value, proved |
+| `glob` | the same with `*` and `?`, in any letter case, proved |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
 | `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
@@ -73,7 +78,10 @@ read the modules in them.
   of how a draft was made: that is for the contracts of `form` and each language's proof (#5237).
 - A constructor's contract reads one way: *if* the definition reads its JSON as `p`, then `p` is what
   its name says of its parts (`made::says`). That it is read at all is `seal`'s. A change to a
-  constructor changes its contract, and a new one has one, but for the plan nodes #5238 still lists.
+  constructor changes its contract, and a new one has one.
+- A plan node says which members it writes (`made::nodes::is_node`), and `made::nodes` has a lemma for
+  each kind that turns them into the plan the definition reads (`lemma_group_says`, …). Its conditions
+  are the names of keys, so the proof that calls it takes them letter by letter (`letters!`).
 - A language's proof (#5237) says that its predicate is true exactly when the query's meaning holds
   (`told::true_when`), of every row and environment. The meaning is `spec` functions over the
   language's plain tree, in a file of its own. It is written from the profile's answers and never from
@@ -81,10 +89,15 @@ read the modules in them.
   the contract. It is total: a predicate that stops its row or its run meets none, so a language with a
   box that can stop says in its meaning what then happens. `told` has lemmas for `all`, `any`, `some`,
   `settle` and `not` of it, `present` and `not` of it, `truth`, an open predicate, the usual test
-  (`lemma_tests_tell`), the function `get`, and a box that fails as `missing` (`lemma_asks_worth`,
-  under `admits`). The others (`every`, `choose`, `type_of`, …) are added by the language that needs
-  them first. `true_when` takes false and unknown as one: under a bare `not`, or in a language with
-  three truth values, say the third apart.
-- What cannot be proved is `#[verus_verify(external_body)]` with no claim beyond its signature, and is
+  (`lemma_tests_tell`), the functions `get`, `type_of`, `add` and `subtract`, and a box that fails as `missing` (`lemma_asks_worth`,
+  under `admits`). The others (`every`, `choose`, …) are added by the language that needs
+  them first. `true_when` takes false and unknown as one: under a bare `not`, in a language with
+  three truth values, or with a box that can stop, say which outcomes there may be
+  (`told::exact::may_be`). `lemma_settled` is how the two relate.
+- `kuery` is the example to follow: `kuery/meaning.rs` is the meaning, and `alerting` has the
+  theorem of a whole query, down to the events its module gives. Keep nothing but the parser outside
+  that function: what stands around a theorem can be wrong and no proof says so.
+- What cannot be proved is `#[verus_verify(external_body)]`. It claims nothing, or only that its answer is
+  the one an `uninterp spec fn` names, which the meaning names too. It has a unit test, and is
   listed in [`docs/internal/proofs.md`](../../docs/internal/proofs.md).
 - An option the vendor sets is written with who set it (`From::Default`, `From::Engine`).

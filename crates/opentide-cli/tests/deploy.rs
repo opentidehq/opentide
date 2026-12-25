@@ -1116,3 +1116,200 @@ fn a_deploy_with_two_tenants_of_one_name_sends_nothing() {
         );
     }
 }
+
+/// `--prune` retires rules only in a whole `RELEASE` run: another strategy,
+/// or a selection, is a usage error and nothing is planned.
+#[test]
+fn a_dry_run_refuses_prune_outside_a_whole_release_run() {
+    let ws = workspace();
+    for (args, says) in [
+        (
+            &["--strategy", "PREVIEW", "--all"][..],
+            "only a --strategy RELEASE run does",
+        ),
+        (
+            &["--strategy", "RELEASE", "--uuid", GOOD][..],
+            "name rules that exist",
+        ),
+    ] {
+        let ran = deploy(
+            &ws,
+            &[&["--json", "deploy", "--dry-run", "--prune"], args].concat(),
+            &[],
+        );
+        assert_eq!(ran.exit_code, 2, "{}{}", ran.stdout, ran.stderr);
+        let document: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+        assert_eq!(document["failure"]["argument"], "--prune", "{document}");
+        let message = document["failure"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(says), "{message}");
+        assert_eq!(document.get("changes"), None, "{document}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// Runs git in `ws`, with no configuration of the host's.
+fn git(ws: &Path, args: &[&str]) {
+    let output = isolate::command(&mut std::process::Command::new("git"))
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(ws)
+        .envs([
+            ("GIT_AUTHOR_NAME", "t"),
+            ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
+            ("GIT_COMMITTER_NAME", "t"),
+            ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+/// The variables of a GitHub Actions push to the default branch of `ws`.
+fn push_to_main(ws: &Path) -> Vec<(&'static str, String)> {
+    vec![
+        ("GITHUB_ACTIONS", "true".to_owned()),
+        ("GITHUB_EVENT_NAME", "push".to_owned()),
+        ("GITHUB_REF", "refs/heads/main".to_owned()),
+        ("OPENTIDE_DEFAULT_BRANCH", "main".to_owned()),
+        ("GITHUB_SHA", "HEAD".to_owned()),
+        ("GITHUB_WORKSPACE", ws.display().to_string()),
+        ("SYSDIG_TOKEN", "set".to_owned()),
+    ]
+}
+
+/// `--json deploy --strategy RELEASE --dry-run` of the changes of a push.
+fn release_push(ws: &Path, env: &[(&str, String)]) -> (i32, serde_json::Value) {
+    let ran = deploy(
+        ws,
+        &["--json", "deploy", "--strategy", "RELEASE", "--dry-run"],
+        env,
+    );
+    let document = serde_json::from_str(&ran.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}{}", ran.stdout, ran.stderr));
+    (ran.exit_code, document)
+}
+
+/// With `OPENTIDE_DEBUG` the push's deploy promotes every rule file, so the
+/// dry run also plans the promoted rule the push did not change.
+#[test]
+fn a_debug_push_dry_run_also_plans_the_promoted_rules_the_push_did_not_change() {
+    let ws = workspace();
+    std::fs::remove_file(ws.join("objects/rules/bad.yaml")).unwrap();
+    git(&ws, &["init", "-q"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "base"]);
+    std::fs::write(
+        ws.join("objects/rules/new.yaml"),
+        rule(BAD, "sysdig", "    condition: proc.name = z\n"),
+    )
+    .unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "a new rule"]);
+    let planned = |env: &[(&str, String)]| {
+        let (code, document) = release_push(&ws, env);
+        assert_eq!(code, 0, "{document}");
+        let mut uuids: Vec<String> = document["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|change| change["uuid"].as_str().unwrap().to_owned())
+            .collect();
+        uuids.sort();
+        uuids
+    };
+    let mut env = push_to_main(&ws);
+    assert_eq!(planned(&env), [BAD]);
+    env.push(("OPENTIDE_DEBUG", "1".to_owned()));
+    assert_eq!(planned(&env), [BAD, GOOD]);
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// A push whose branch the job does not say promotes nothing, and the dry
+/// run says why.
+#[test]
+fn a_push_dry_run_warns_that_it_cannot_tell_the_branch_to_promote_on() {
+    let ws = workspace();
+    std::fs::remove_file(ws.join("objects/rules/bad.yaml")).unwrap();
+    git(&ws, &["init", "-q"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "base"]);
+    let mut env = push_to_main(&ws);
+    env.retain(|(name, _)| *name != "GITHUB_REF");
+    let (_, document) = release_push(&ws, &env);
+    let first = document["warnings"][0].as_str().unwrap_or_default();
+    assert!(
+        first.starts_with("status promotion skipped: the branch this push is to"),
+        "{document}"
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// A push dry run outside a git repository fails on the changes it cannot
+/// read, in the plan's own words: the promotion preview says nothing.
+#[test]
+fn a_push_dry_run_that_cannot_read_the_changes_fails_as_the_plan_does() {
+    let ws = workspace();
+    let (code, document) = release_push(&ws, &push_to_main(&ws));
+    assert_eq!(code, 1, "{document}");
+    let message = document["message"].as_str().unwrap_or_default();
+    assert!(message.contains("git"), "{document}");
+    assert!(
+        !document.to_string().contains("status promotion"),
+        "{document}"
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// Carbon Black Cloud cannot retire a deleted rule: the plan's row says so.
+#[test]
+fn a_prune_dry_run_says_why_carbon_black_keeps_a_deleted_rule() {
+    let ws = workspace();
+    std::fs::remove_file(ws.join(".opentide/configurations/platforms/sysdig.toml")).unwrap();
+    std::fs::remove_file(ws.join("objects/rules/bad.yaml")).unwrap();
+    std::fs::remove_file(ws.join("objects/rules/good.yaml")).unwrap();
+    std::fs::write(
+        ws.join(".opentide/configurations/platforms/carbon_black_cloud.toml"),
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"one\"\n\
+         strategies = [\"PREVIEW\", \"RELEASE\"]\n[tenants.setup]\nssl = true\n\
+         url = \"https://cbc.invalid\"\norg_key = \"ORGKEY01\"\ntoken = \"$CBC_TOKEN\"\n\
+         watchlist = \"opentide\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("objects/rules/gone.yaml"),
+        rule(GOOD, "carbon_black_cloud", "    query: process_name:a\n")
+            .replace("STAGING", "PRODUCTION"),
+    )
+    .unwrap();
+    git(&ws, &["init", "-q"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "base"]);
+    git(&ws, &["rm", "-q", "objects/rules/gone.yaml"]);
+    git(&ws, &["commit", "-q", "-m", "delete"]);
+    let ran = deploy(
+        &ws,
+        &[
+            "--json",
+            "deploy",
+            "--strategy",
+            "RELEASE",
+            "--prune",
+            "--dry-run",
+        ],
+        &[("CBC_TOKEN", "set".to_owned())],
+    );
+    let document: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+    let changes = document["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{document}");
+    assert_eq!(
+        changes[0]["reason"],
+        opentide_cli::commands::deploy_retire::CARBON_BLACK_UNSUPPORTED,
+        "{document}"
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
