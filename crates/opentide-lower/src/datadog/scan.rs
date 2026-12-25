@@ -1,376 +1,917 @@
 //! What the text of a term, a phrase or a number says: its escapes, its
 //! wildcards, and the signs that make it something else than a value.
 //!
-//! Verus: out of scope (rule 4): it reads the text of `rowan` nodes; what comes
-//! out of it is what `crate::seal` lets through
+//! What is proved: each function gives what `meaning` calls by the same name, for
+//! every text.
 
-use crate::form::Constant;
+use opentide_mir::{Tokenizer, all_words as cut_words, category};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::breaks::uax29;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Piece, pieces};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
 
-/// The pattern of a word of the `uax29` tokenizer of `specs/mir.md`, for a
-/// `capture` of every word. It is the pattern of Datadog's table of examples:
-/// `my.friend` and `version.2` are one word or two as the page says. `\w` is
-/// ASCII's in the dialect, so letters and digits are named by category.
-pub(super) const WORD: &str = r"(?:[\p{L}\p{M}\p{N}_]|(?<=[\p{L}\p{M}])[.:'’·](?=[\p{L}\p{M}])|(?<=\p{Nd})[.,;'’](?=\p{Nd}))+";
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+#[cfg(verus_keep_ghost)]
+use crate::words::Case;
+#[cfg(verus_keep_ghost)]
+use crate::words::Wildcards;
 
-/// A term or a phrase, read.
-#[derive(Debug, Default, Clone)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each is one sign the text may hold, and any of them may be there"
+/// A character of a term, as the query writes it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Letter {
+    /// A `"` that opens a phrase or closes it.
+    Quote,
+    /// Behind a `\`.
+    Escaped(char),
+    /// Between quotes.
+    Quoted(char),
+    /// By itself: `*` and `?` are wildcards, and `!`, `-`, `~`, `^`, `:` and `&`
+    /// may be operators.
+    Plain(char),
+}
+
+verus! {
+
+/// Some terms, as the definition has them.
+pub open spec fn terms(of: Seq<Vec<Letter>>) -> Seq<Seq<Letter>> {
+    of.map_values(|one: Vec<Letter>| one@)
+}
+
+} // verus!
+/// The characters of a term.
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::read(source@),
 )]
-pub(super) struct Written {
-    /// As the query writes it.
-    source: String,
-    /// The value, escapes and quotes taken away; `*` and `?` as they are.
-    pub text: String,
-    /// The value as a `glob` pattern: a wildcard stays, a `*`, `?` or `\` that
-    /// is literal is escaped.
-    pub pattern: String,
-    /// An unescaped `*` or `?` outside quotes.
-    pub wild: bool,
-    /// An unescaped `?` outside quotes.
-    pub question: bool,
-    /// Two `*` side by side.
-    pub double: bool,
-    /// Nothing but `*`.
-    pub stars: bool,
-    /// Where in the source each unescaped `!` is, in bytes.
-    pub bangs: Vec<usize>,
-    /// The source with a `\` before each quote, where a phrase is glued to other
-    /// text: what the term says if the quotes are characters of it.
-    pub kept: Option<String>,
-    /// An unescaped `~` or `^`.
-    pub fuzzy: bool,
-    /// An unescaped `:`.
-    pub colon: bool,
-    /// An unescaped `-` first.
-    pub minus: bool,
-    /// An unescaped `&&`.
-    pub glued_and: bool,
-}
-
-/// Reads the text of a term, which may hold a phrase glued to it.
-pub(super) fn written(source: &str) -> Written {
-    let mut of = Written {
-        source: source.to_owned(),
-        minus: source.starts_with('-'),
-        ..Written::default()
-    };
-    let mut chars = source.char_indices();
-    let mut kept = String::new();
-    let mut marks = 0_usize;
-    let (mut quoted, mut others, mut stars) = (false, false, false);
-    let (mut star_before, mut amp_before) = (false, false);
-    while let Some((at, c)) = chars.next() {
-        let (mut star, mut amp) = (false, false);
-        if c == '"' {
-            kept.push('\\');
-            marks = marks.saturating_add(1);
+pub fn read(source: &str) -> Vec<Letter> {
+    let mut out: Vec<Letter> = Vec::new();
+    let (mut quoted, mut escaped) = (false, false);
+    proof! { assert(source@.skip(0) =~= source@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == source@,
+            out@ + meaning::letters_of(source@.skip(iter.index() as int), quoted, escaped) =~= meaning::read(source@),
+    ))]
+    for c in source.chars() {
+        proof_decl! { let ghost (before, rest, quotes, escapes) = (out@, source@.skip(iter.index() as int), quoted, escaped); }
+        if escaped {
+            out.push(Letter::Escaped(c));
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            out.push(Letter::Quote);
+            quoted = !quoted;
+        } else if quoted {
+            out.push(Letter::Quoted(c));
+        } else {
+            out.push(Letter::Plain(c));
         }
-        kept.push(c);
-        match c {
-            '\\' => {
-                let next = chars.next().map_or('\\', |(_, next)| next);
-                kept.push(next);
-                of.literal(next);
-                others = true;
-            }
-            '"' => {
-                quoted = !quoted;
-                others = true;
-            }
-            _ if quoted => of.literal(c),
-            '*' => {
-                of.text.push('*');
-                of.pattern.push('*');
-                of.wild = true;
-                of.double |= star_before;
-                (stars, star) = (true, true);
-            }
-            '?' => {
-                of.text.push('?');
-                of.pattern.push('?');
-                (of.wild, of.question, others) = (true, true, true);
-            }
-            _ => {
-                match c {
-                    '!' => of.bangs.push(at),
-                    '~' | '^' => of.fuzzy = true,
-                    ':' => of.colon = true,
-                    '&' => {
-                        of.glued_and |= amp_before;
-                        amp = true;
-                    }
-                    _ => {}
-                }
-                of.literal(c);
-                others = true;
-            }
-        }
-        (star_before, amp_before) = (star, amp);
-    }
-    of.stars = stars && !others;
-    // A phrase alone starts and ends the source, with no quote in between.
-    let alone = marks == 2 && source.starts_with('"') && source.ends_with('"');
-    of.kept = (marks > 0 && !alone).then_some(kept);
-    of
-}
-
-impl Written {
-    /// The same term with the quotes glued to it as characters of it.
-    pub(super) fn with_quotes(&self) -> Self {
-        written(self.kept.as_ref().unwrap_or(&self.source))
-    }
-
-    /// The same term with the quotes glued to it taken as what groups it.
-    pub(super) fn without_quotes(&self) -> Self {
-        Self {
-            kept: None,
-            ..self.clone()
+        proof! {
+            assert(rest[0] == c);
+            assert(rest.skip(1) =~= source@.skip(iter.index() as int + 1));
+            assert(out@ + meaning::letters_of(rest.skip(1), quoted, escaped) =~= before + meaning::letters_of(rest, quotes, escapes));
         }
     }
-
-    fn literal(&mut self, c: char) {
-        self.text.push(c);
-        if matches!(c, '*' | '?' | '\\') {
-            self.pattern.push('\\');
-        }
-        self.pattern.push(c);
+    if escaped {
+        out.push(Letter::Escaped('\\'));
     }
-}
-
-/// What is before and after the one unescaped `!` of a term. Each is read from
-/// the source again, so that its escapes stay what they are.
-pub(super) fn around_bang(of: &Written) -> Option<(Written, Written)> {
-    let [at] = of.bangs.as_slice() else {
-        return None;
-    };
-    let value = of.source.get(..*at)?;
-    let rest = of.source.get(at.saturating_add(1)..)?;
-    (!value.is_empty() && !rest.is_empty()).then(|| (written(value), written(rest)))
-}
-
-/// The text of a field, a block or a bound, its escapes and quotes taken away.
-pub(super) fn plain(source: &str) -> String {
-    written(source).text
-}
-
-/// A number, as the query writes it.
-#[derive(Clone, Copy)]
-pub(super) enum Num {
-    /// A whole one.
-    Int(i64),
-    /// Any other.
-    Real(f64),
-}
-
-impl Num {
-    pub(super) fn constant(self) -> Constant {
-        match self {
-            Self::Int(n) => Constant::Int(n),
-            Self::Real(n) => Constant::Real(n),
-        }
+    proof! {
+        assert(source@.skip(source@.len() as int) =~= Seq::empty());
+        assert(out@ =~= meaning::read(source@));
     }
+    out
 }
 
-/// What a comparison or a bound of a range compares with.
-pub(super) enum Operand {
-    /// A number.
-    Number(Num),
-    /// A number with a time unit, as written, and in nanoseconds.
-    Duration(String, Num, i64),
-    /// Anything else.
-    Other(String),
-}
-
-/// The units that Datadog's number syntax takes (`datadog-1.0`, "Number"), each
-/// in nanoseconds. A unit that ends as another one does is before it.
-const UNITS: [(&str, i64); 12] = [
-    ("ns", 1),
-    ("us", 1_000),
-    ("µs", 1_000),
-    ("ms", 1_000_000),
-    ("s", 1_000_000_000),
-    ("min", 60_000_000_000),
-    ("m", 60_000_000_000),
-    ("h", 3_600_000_000_000),
-    ("days", 86_400_000_000_000),
-    ("day", 86_400_000_000_000),
-    ("d", 86_400_000_000_000),
-    ("w", 604_800_000_000_000),
-];
-
-/// The units of a measure of time on Datadog's facets page, in nanoseconds:
-/// nanosecond, microsecond, millisecond, second, minute, hour, day, week.
-pub(super) const MEASURES: [i64; 8] = [
-    1,
-    1_000,
-    1_000_000,
-    1_000_000_000,
-    60_000_000_000,
-    3_600_000_000_000,
-    86_400_000_000_000,
-    604_800_000_000_000,
-];
-
-/// A number of one unit in another one, each in nanoseconds.
-pub(super) fn in_measure(of: Num, unit: i64, measure: i64) -> Num {
-    if let Num::Int(n) = of {
-        let all = i128::from(n) * i128::from(unit);
-        if all % i128::from(measure) == 0
-            && let Ok(whole) = i64::try_from(all / i128::from(measure))
-        {
-            return Num::Int(whole);
-        }
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a measure that is not a whole number is a double"
-    )]
-    let (n, unit, measure) = (
-        match of {
-            Num::Int(n) => n as f64,
-            Num::Real(n) => n,
+/// The character a letter stands for.
+#[verus_spec(r =>
+    ensures
+        r == match of {
+            Letter::Quote => None,
+            Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => Some(c),
         },
-        unit as f64,
-        measure as f64,
-    );
-    Num::Real(n * unit / measure)
-}
-
-/// Reads an operand: a number, with `-` before it or a unit after it, or text.
-pub(super) fn operand(source: &str) -> Operand {
-    let text = plain(source);
-    let number = |of: &str| -> Option<Num> {
-        let digits = of.strip_prefix('-').unwrap_or(of);
-        let first = digits.bytes().next()?;
-        if !first.is_ascii_digit()
-            || !digits
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'E' | b'-'))
-        {
-            return None;
-        }
-        if let Ok(whole) = of.parse::<i64>() {
-            return Some(Num::Int(whole));
-        }
-        of.parse::<f64>()
-            .ok()
-            .filter(|real| real.is_finite())
-            .map(Num::Real)
-    };
-    if let Some(of) = number(&text) {
-        return Operand::Number(of);
-    }
-    let unit = UNITS
-        .iter()
-        .find_map(|(name, unit)| Some((text.strip_suffix(name).and_then(number)?, *unit)));
-    match unit {
-        Some((n, unit)) => Operand::Duration(text, n, unit),
-        None => Operand::Other(text),
+)]
+const fn shown(of: Letter) -> Option<char> {
+    match of {
+        Letter::Quote => None,
+        Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => Some(c),
     }
 }
 
-/// Which characters of a text are in a word of the `uax29` tokenizer, as
-/// [`WORD`] has it, but for the marks that are no letters.
-fn in_words(chars: &[char]) -> Vec<bool> {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let letter = |c: char| word(c) && !c.is_numeric() && c != '_';
-    let joins = |at: usize| {
-        let (Some(&before), Some(&c), Some(&after)) = (
-            at.checked_sub(1).and_then(|at| chars.get(at)),
-            chars.get(at),
-            chars.get(at.saturating_add(1)),
-        ) else {
+/// The text of a term, its escapes and quotes taken away.
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::text_of(of@),
+)]
+pub fn text(of: &[Letter]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            out@ == meaning::text_of(of@.take(i as int)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        proof! { assert(of@.take(i + 1).drop_last() =~= of@.take(i as int)); }
+        proof_decl! { let ghost before = out@; }
+        if let Some(c) = shown(of[i]) {
+            out.push(c);
+        }
+        proof! { assert(out@ =~= before + meaning::shown(of@[i as int])); }
+        i += 1;
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
+}
+
+/// Whether a letter is this character, by itself.
+#[verus_spec(r =>
+    ensures
+        r == (of == Letter::Plain(c)),
+)]
+fn is(of: Letter, c: char) -> bool {
+    match of {
+        Letter::Plain(own) => own == c,
+        _ => false,
+    }
+}
+
+/// Whether a term has it.
+#[verus_spec(r =>
+    ensures
+        r == meaning::has(of@, c),
+)]
+pub fn has(of: &[Letter], c: char) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] of@[k] != Letter::Plain(c),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if is(of[i], c) {
+            proof! { assert(of@[i as int] == Letter::Plain(c)); }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether it has two side by side.
+#[verus_spec(r =>
+    ensures
+        r == meaning::twice(of@, c),
+)]
+pub fn twice(of: &[Letter], c: char) -> bool {
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i,
+            forall|k: int| 0 < k < i && k < of@.len() ==> !(of@[k - 1] == Letter::Plain(c) && #[trigger] of@[k] == Letter::Plain(c)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if is(of[i - 1], c) && is(of[i], c) {
+            proof! { assert(of@[i as int] == Letter::Plain(c)); }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether it has a wildcard.
+#[verus_spec(r =>
+    ensures
+        r == meaning::wild(of@),
+)]
+pub fn wild(of: &[Letter]) -> bool {
+    has(of, '*') || has(of, '?')
+}
+
+/// Whether it is `*` alone, or several.
+#[verus_spec(r =>
+    ensures
+        r == meaning::starred(of@),
+)]
+pub fn starred(of: &[Letter]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] of@[k] == Letter::Plain('*'),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if !is(of[i], '*') {
             return false;
-        };
-        (matches!(c, '.' | ':' | '\'' | '’' | '·') && letter(before) && letter(after))
-            || (matches!(c, '.' | ',' | ';' | '\'' | '’')
-                && before.is_numeric()
-                && after.is_numeric())
-    };
-    chars
-        .iter()
-        .enumerate()
-        .map(|(at, &c)| word(c) || joins(at))
-        .collect()
-}
-
-/// How many words the `uax29` tokenizer cuts a text into.
-pub(super) fn words(text: &str) -> usize {
-    let chars: Vec<char> = text.chars().collect();
-    let mut inside = false;
-    let mut count = 0_usize;
-    for here in in_words(&chars) {
-        count = count.saturating_add(usize::from(here && !inside));
-        inside = here;
+        }
+        i += 1;
     }
-    count
+    i > 0
 }
 
-/// The words of a `glob` pattern, each a pattern, a wildcard being a letter of
-/// its word; and whether that is all there is to it: one word, and nothing
-/// that separates words.
-pub(super) fn pieces(pattern: &str) -> (Vec<String>, bool) {
-    // Each character, and how a pattern writes it.
-    let (mut chars, mut written) = (Vec::new(), Vec::new());
-    let mut left = pattern.chars();
-    while let Some(c) = left.next() {
-        match c {
-            '\\' => {
-                let next = left.next().unwrap_or('\\');
-                chars.push(next);
-                written.push(format!("\\{next}"));
+/// Whether a term is a phrase and nothing else.
+#[verus_spec(r =>
+    ensures
+        r == meaning::alone(of@),
+)]
+pub fn alone(of: &[Letter]) -> bool {
+    if of.len() < 2 || !matches!(of[0], Letter::Quote) || !matches!(of[of.len() - 1], Letter::Quote)
+    {
+        return false;
+    }
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= of.len() - 1,
+            forall|k: int| 0 < k < i ==> !((#[trigger] of@[k]) is Quote),
+        decreases of.len() - i
+    ))]
+    while i < of.len() - 1 {
+        if matches!(of[i], Letter::Quote) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether it has a phrase glued to other text.
+#[verus_spec(r =>
+    ensures
+        r == meaning::glued(of@),
+)]
+pub fn glued(of: &[Letter]) -> bool {
+    if alone(of) {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            !meaning::alone(of@),
+            forall|k: int| 0 <= k < i ==> !((#[trigger] of@[k]) is Quote),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if matches!(of[i], Letter::Quote) {
+            proof! { assert(of@[i as int] is Quote); }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A term whose quotes group its text.
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::grouped(of@),
+)]
+pub fn grouped(of: &[Letter]) -> Vec<Letter> {
+    proof! { reveal(Seq::filter); }
+    let mut out: Vec<Letter> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            out@ == meaning::grouped(of@.take(i as int)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        proof! {
+            reveal(Seq::filter);
+            assert(of@.take(i + 1).drop_last() =~= of@.take(i as int));
+        }
+        if !matches!(of[i], Letter::Quote) {
+            out.push(of[i]);
+        }
+        i += 1;
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
+}
+
+/// A term whose quotes are characters of it.
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::as_characters(of@),
+)]
+pub fn as_characters(of: &[Letter]) -> Vec<Letter> {
+    let mut out: Vec<Letter> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            out@ =~= meaning::as_characters(of@.take(i as int)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let one = match of[i] {
+            Letter::Quote => Letter::Escaped('"'),
+            Letter::Quoted(c) => Letter::Plain(c),
+            one => one,
+        };
+        out.push(one);
+        i += 1;
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
+}
+
+/// The part of a term from here to there.
+#[verus_spec(r =>
+    requires
+        from <= to <= of.len(),
+    ensures
+        r@ == of@.subrange(from as int, to as int),
+)]
+fn part(of: &[Letter], from: usize, to: usize) -> Vec<Letter> {
+    let mut out: Vec<Letter> = Vec::new();
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= of.len(),
+            out@ =~= of@.subrange(from as int, i as int),
+        decreases to - i
+    ))]
+    while i < to {
+        out.push(of[i]);
+        i += 1;
+    }
+    out
+}
+
+/// What is before the one `!` of a term, and what is behind it.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((value, rest)) => meaning::one_bang(of@) && value@ == of@.take(meaning::bang(of@))
+                && rest@ == of@.skip(meaning::bang(of@) + 1),
+            None => !meaning::one_bang(of@),
+        },
+)]
+pub fn around_bang(of: &[Letter]) -> Option<(Vec<Letter>, Vec<Letter>)> {
+    let mut at: Option<usize> = None;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            match at {
+                None => forall|k: int| 0 <= k < i ==> #[trigger] of@[k] != Letter::Plain('!'),
+                Some(at) => at < i && of@[at as int] == Letter::Plain('!') && forall|k: int|
+                    0 <= k < i && #[trigger] of@[k] == Letter::Plain('!') ==> k == at,
+            },
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if is(of[i], '!') {
+            if let Some(first) = at {
+                proof! {
+                    let first: usize = first;
+                    assert(of@[first as int] == of@[i as int]);
+                }
+                return None;
             }
-            '*' | '?' => {
-                chars.push('a');
-                written.push(c.to_string());
+            at = Some(i);
+        }
+        i += 1;
+    }
+    let at = at?;
+    if at == 0 || at + 1 >= of.len() {
+        proof! { assert(of@[at as int] == Letter::Plain('!')); }
+        return None;
+    }
+    proof! {
+        assert(meaning::around_bang(of@, at as int));
+        assert(meaning::bang(of@) == at);
+        assert(of@.subrange(0, at as int) =~= of@.take(at as int));
+        assert(of@.subrange(at + 1, of@.len() as int) =~= of@.skip(at + 1));
+    }
+    Some((part(of, 0, at), part(of, at + 1, of.len())))
+}
+
+// ---- Patterns
+verus! {
+
+/// How a `glob` pattern writes a letter: a wildcard as it is, and a character
+/// that would be read as one behind a `\`.
+pub open spec fn as_glob(of: Letter) -> Text {
+    match of {
+        Letter::Quote => Seq::empty(),
+        Letter::Plain('*') => seq!['*'],
+        Letter::Plain('?') => seq!['?'],
+        Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => if c == '*' || c == '?' || c
+            == '\\' {
+            seq!['\\', c]
+        } else {
+            seq![c]
+        },
+    }
+}
+
+/// A whole term so.
+pub open spec fn glob_of(of: Seq<Letter>) -> Text
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        glob_of(of.drop_last()) + as_glob(of.last())
+    }
+}
+
+/// The definition reads such a pattern as what the term asks for.
+pub proof fn lemma_glob(of: Seq<Letter>, rest: Text, case: Case)
+    ensures
+        pieces(glob_of(of) + rest, Wildcards::StarMark, case) =~= meaning::pattern(of, case)
+            + pieces(rest, Wildcards::StarMark, case),
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        assert(glob_of(of) + rest =~= rest);
+    } else {
+        let own = as_glob(of.last());
+        lemma_glob(of.drop_last(), own + rest, case);
+        assert(glob_of(of) + rest =~= glob_of(of.drop_last()) + (own + rest));
+        let all = own + rest;
+        if own.len() == 0 {
+            assert(all =~= rest);
+        } else if own.len() == 1 {
+            assert(all[0] == own[0]);
+            assert(all.skip(1) =~= rest);
+        } else {
+            assert(all[0] == own[0] && all[1] == own[1]);
+            assert(all.skip(2) =~= rest);
+        }
+        assert(pieces(all, Wildcards::StarMark, case) =~= meaning::piece(of.last(), case) + pieces(
+            rest,
+            Wildcards::StarMark,
+            case,
+        ));
+    }
+}
+
+/// The same of the pattern by itself.
+pub proof fn lemma_glob_alone(of: Seq<Letter>, case: Case)
+    ensures
+        pieces(glob_of(of), Wildcards::StarMark, case) == meaning::pattern(of, case),
+{
+    lemma_glob(of, Seq::empty(), case);
+    assert(glob_of(of) + Seq::<char>::empty() =~= glob_of(of));
+    assert(pieces(Seq::<char>::empty(), Wildcards::StarMark, case) =~= Seq::empty());
+}
+
+/// And between two wildcards.
+pub proof fn lemma_glob_between(of: Seq<Letter>, case: Case)
+    ensures
+        pieces(seq!['*'] + glob_of(of) + seq!['*'], Wildcards::StarMark, case) == seq![Piece::Run]
+            + meaning::pattern(of, case) + seq![Piece::Run],
+{
+    let last = seq!['*'];
+    let all = seq!['*'] + glob_of(of) + last;
+    assert(last.skip(1) =~= Seq::empty());
+    assert(pieces(last.skip(1), Wildcards::StarMark, case) =~= Seq::empty());
+    assert(pieces(last, Wildcards::StarMark, case) =~= seq![Piece::Run]);
+    lemma_glob(of, last, case);
+    assert(all[0] == '*');
+    assert(all.skip(1) =~= glob_of(of) + last);
+    assert(pieces(all, Wildcards::StarMark, case) =~= seq![Piece::Run] + pieces(
+        all.skip(1),
+        Wildcards::StarMark,
+        case,
+    ));
+    assert(pieces(all, Wildcards::StarMark, case) =~= seq![Piece::Run] + meaning::pattern(of, case)
+        + seq![Piece::Run]);
+}
+
+} // verus!
+/// A term as a `glob` pattern.
+#[verus_spec(r =>
+    ensures
+        r@ == glob_of(of@),
+)]
+pub fn glob(of: &[Letter]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            out@ == glob_of(of@.take(i as int)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        proof! { assert(of@.take(i + 1).drop_last() =~= of@.take(i as int)); }
+        proof_decl! { let ghost before = out@; }
+        if is(of[i], '*') {
+            out.push('*');
+        } else if is(of[i], '?') {
+            out.push('?');
+        } else if let Some(c) = shown(of[i]) {
+            if c == '*' || c == '?' || c == '\\' {
+                out.push('\\');
             }
-            c => {
-                chars.push(c);
-                written.push(c.to_string());
+            out.push(c);
+        }
+        proof! {
+            let own = as_glob(of@[i as int]);
+            assert(own.len() == 0 || own =~= seq![own[0]] || own =~= seq![own[0], own[1]]);
+            assert(out@ =~= before + own);
+        }
+        i += 1;
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
+}
+
+/// Whether a character has a meaning of its own in a regular expression.
+#[verus_spec(r =>
+    ensures
+        r == meaning::marks(c),
+)]
+fn marks(c: char) -> bool {
+    (('!'..='/').contains(&c)
+        || (':'..='@').contains(&c)
+        || ('['..='`').contains(&c)
+        || ('{'..='~').contains(&c))
+        && c != '_'
+}
+
+/// A term as a regular expression: `any` for `*`, `one` for `?`.
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::expression(of@, any@, one@),
+)]
+pub fn expression(of: &[Letter], any: &str, one: &str) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            out@ == meaning::expression(of@.take(i as int), any@, one@),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        proof! { assert(of@.take(i + 1).drop_last() =~= of@.take(i as int)); }
+        proof_decl! { let ghost before = out@; }
+        if is(of[i], '*') {
+            out.push_str(any);
+        } else if is(of[i], '?') {
+            out.push_str(one);
+        } else if let Some(c) = shown(of[i]) {
+            proof! { assert(of@[i as int] != Letter::Plain('*') && of@[i as int] != Letter::Plain('?')); }
+            if marks(c) {
+                out.push('\\');
+                out.push(c);
+                proof! { assert(out@ =~= before + seq!['\\', c]); }
+            } else {
+                out.push(c);
+                proof! { assert(out@ =~= before + seq![c]); }
             }
+        } else {
+            proof! { assert(out@ =~= before + Seq::<char>::empty()); }
+        }
+        i += 1;
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
+}
+
+// ---- Words
+/// How many words the `uax29` tokenizer cuts a text into.
+#[verus_spec(r =>
+    ensures
+        r == uax29(text@).len(),
+)]
+pub fn count_words(text: &str) -> usize {
+    let mut chars: Vec<char> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == text@,
+            chars@ =~= text@.take(iter.index() as int),
+    ))]
+    for c in text.chars() {
+        chars.push(c);
+    }
+    proof! { assert(text@.take(text@.len() as int) =~= text@); }
+    cut_words(Tokenizer::Uax29, &chars).len()
+}
+
+/// The first letter of a character's category, where a letter of a term is one.
+#[verus_spec(r =>
+    ensures
+        r == meaning::in_word(of),
+)]
+fn in_word(of: Letter) -> bool {
+    if is(of, '*') || is(of, '?') {
+        return true;
+    }
+    match shown(of) {
+        None => false,
+        Some(c) => c == '_' || {
+            let (kind, _) = category(c);
+            kind == 'L' || kind == 'M' || kind == 'N'
+        },
+    }
+}
+
+/// Whether it is a letter or a mark, or a wildcard.
+#[verus_spec(r =>
+    ensures
+        r == meaning::is_letter(of),
+)]
+fn is_letter(of: Letter) -> bool {
+    if is(of, '*') || is(of, '?') {
+        return true;
+    }
+    match shown(of) {
+        None => false,
+        Some(c) => {
+            let (kind, _) = category(c);
+            kind == 'L' || kind == 'M'
         }
     }
-    let inside = in_words(&chars);
-    let whole = !inside.is_empty() && inside.iter().all(|here| *here);
-    let mut pieces: Vec<String> = Vec::new();
+}
+
+/// Whether it is a decimal digit.
+#[verus_spec(r =>
+    ensures
+        r == meaning::is_digit(of),
+)]
+fn is_digit(of: Letter) -> bool {
+    if is(of, '*') || is(of, '?') {
+        return false;
+    }
+    match shown(of) {
+        None => false,
+        Some(c) => {
+            let (kind, more) = category(c);
+            kind == 'N' && more == 'd'
+        }
+    }
+}
+
+/// Whether a letter of a term is inside a word.
+#[verus_spec(r =>
+    requires
+        i < of.len(),
+    ensures
+        r == meaning::inside(of@, i as int),
+)]
+fn inside(of: &[Letter], i: usize) -> bool {
+    if in_word(of[i]) {
+        return true;
+    }
+    if i == 0 || i + 1 >= of.len() {
+        return false;
+    }
+    let Some(c) = shown(of[i]) else {
+        return false;
+    };
+    let joins = c == '.' || c == ':' || c == '\'' || c == '’' || c == '·';
+    let parts = c == '.' || c == ',' || c == ';' || c == '\'' || c == '’';
+    proof! {
+        assert(meaning::is_one_of(of@[i as int], seq!['.', ':', '\'', '’', '·']) == joins) by {
+            let all = seq!['.', ':', '\'', '’', '·'];
+            assert(all[0] == '.' && all[1] == ':' && all[2] == '\'' && all[3] == '’' && all[4] == '·');
+        }
+        assert(meaning::is_one_of(of@[i as int], seq!['.', ',', ';', '\'', '’']) == parts) by {
+            let all = seq!['.', ',', ';', '\'', '’'];
+            assert(all[0] == '.' && all[1] == ',' && all[2] == ';' && all[3] == '\'' && all[4] == '’');
+        }
+    }
+    (joins && is_letter(of[i - 1]) && is_letter(of[i + 1]))
+        || (parts && is_digit(of[i - 1]) && is_digit(of[i + 1]))
+}
+
+/// Puts a letter at the end of the last term, or in one of its own.
+#[verus_spec(
+    ensures
+        terms(final(out)@) == if more && old(out)@.len() > 0 {
+            terms(old(out)@).drop_last().push(terms(old(out)@).last().push(one))
+        } else {
+            terms(old(out)@).push(seq![one])
+        },
+)]
+fn put(out: &mut Vec<Vec<Letter>>, one: Letter, more: bool) {
+    proof_decl! { let ghost before = out@; }
+    let last = if more { out.pop() } else { None };
+    if let Some(mut last) = last {
+        proof! {
+            assert(before.last() == last);
+            assert(out@ =~= before.drop_last());
+        }
+        last.push(one);
+        proof_decl! { let ghost all = last@; }
+        out.push(last);
+        proof! { assert(terms(out@) =~= terms(before).drop_last().push(all)); }
+        return;
+    }
+    let alone = vec![one];
+    proof! { assert(alone@ =~= seq![one]); }
+    out.push(alone);
+    proof! { assert(terms(out@) =~= terms(before).push(seq![one])); }
+}
+
+/// The words of a term, each a pattern.
+#[verus_spec(r =>
+    ensures
+        terms(r@) == meaning::words_of(of@, of@.len()),
+)]
+fn words(of: &[Letter]) -> Vec<Vec<Letter>> {
+    let mut out: Vec<Vec<Letter>> = Vec::new();
     let mut before = false;
-    for (here, c) in inside.into_iter().zip(written) {
+    let mut i = 0;
+    proof! { assert(terms(out@) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            before == (i > 0 && meaning::inside(of@, i - 1)),
+            terms(out@) == meaning::words_of(of@, i as nat),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let here = inside(of, i);
         if here {
-            match pieces.last_mut() {
-                Some(piece) if before => piece.push_str(&c),
-                _ => pieces.push(c),
-            }
+            put(&mut out, of[i], before);
         }
         before = here;
+        i += 1;
     }
-    (pieces, whole)
+    out
 }
 
-/// A character of a pattern as a regular expression takes it literally.
-pub(super) fn escaped(c: char, into: &mut String) {
-    if c.is_ascii_punctuation() && c != '_' {
-        into.push('\\');
-    }
-    into.push(c);
-}
-
-/// A `glob` pattern as a regular expression: `any` for `*`, `one` for `?`.
-pub(super) fn regex(pattern: &str, any: &str, one: &str) -> String {
-    let mut out = String::new();
-    let mut chars = pattern.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                if let Some(next) = chars.next() {
-                    escaped(next, &mut out);
-                }
-            }
-            '*' => out.push_str(any),
-            '?' => out.push_str(one),
-            c => escaped(c, &mut out),
+/// Whether a term is one word, whole.
+#[verus_spec(r =>
+    ensures
+        r == meaning::one_word(of@),
+)]
+fn one_word(of: &[Letter]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] meaning::inside(of@, k),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if !inside(of, i) {
+            return false;
         }
+        i += 1;
+    }
+    i > 0
+}
+
+/// Whether each of some terms is.
+#[verus_spec(r =>
+    ensures
+        r == (forall|i: int| 0 <= i < terms(of@).len() ==> meaning::one_word(#[trigger] terms(of@)[i])),
+)]
+pub fn each_one_word(of: &[Vec<Letter>]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            forall|k: int| 0 <= k < i ==> meaning::one_word(#[trigger] terms(of@)[k]),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if !one_word(&of[i]) {
+            proof! { assert(!meaning::one_word(terms(of@)[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A term cut at the spaces it escapes.
+#[verus_spec(r =>
+    ensures
+        terms(r@) == meaning::segments(of@, of@.len()),
+)]
+pub fn segments(of: &[Letter]) -> Vec<Vec<Letter>> {
+    let mut out: Vec<Vec<Letter>> = Vec::new();
+    let mut before = false;
+    let mut i = 0;
+    proof! { assert(terms(out@) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            before == (i > 0 && meaning::shown(of@[i - 1]) != seq![' ']),
+            terms(out@) == meaning::segments(of@, i as nat),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let space = match shown(of[i]) {
+            Some(c) => c == ' ',
+            None => false,
+        };
+        proof! {
+            assert(seq![' '][0] == ' ');
+            assert(space == (meaning::shown(of@[i as int]) == seq![' '])) by {
+                let all = meaning::shown(of@[i as int]);
+                if space { assert(all =~= seq![' ']); }
+                if all.len() > 0 { assert(all[0] == all[0]); }
+            }
+        }
+        if !space {
+            put(&mut out, of[i], before);
+        }
+        before = !space;
+        i += 1;
+    }
+    out
+}
+
+/// Whether a term is `*` alone.
+#[verus_spec(r =>
+    ensures
+        r == (of@ == meaning::anything()),
+)]
+fn anything(of: &[Letter]) -> bool {
+    let r = of.len() == 1 && is(of[0], '*');
+    proof! {
+        if r { assert(of@ =~= meaning::anything()); }
+    }
+    r
+}
+
+/// The words of some terms, without the `*` at either end: what the terms ask for
+/// if they are cut at their separators.
+#[verus_spec(r =>
+    ensures
+        terms(r@) == meaning::begun(meaning::ended(meaning::all_words(terms(of@)))),
+)]
+pub fn cut(of: &[Vec<Letter>]) -> Vec<Vec<Letter>> {
+    let mut out: Vec<Vec<Letter>> = Vec::new();
+    let mut i = 0;
+    proof! {
+        assert(terms(out@) =~= Seq::empty());
+        assert(terms(of@).take(0) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            terms(out@) == meaning::all_words(terms(of@).take(i as int)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let mut more = words(&of[i]);
+        proof_decl! { let ghost (before, own) = (out@, more@); }
+        out.append(&mut more);
+        proof! {
+            assert(out@ =~= before + own);
+            assert(terms(out@) =~= terms(before) + terms(own));
+            let now = terms(of@).take(i + 1);
+            assert(now.drop_last() =~= terms(of@).take(i as int));
+            assert(now.last() == of@[i as int]@);
+        }
+        i += 1;
+    }
+    proof! { assert(terms(of@).take(of@.len() as int) =~= terms(of@)); }
+    proof_decl! { let ghost all = meaning::ended(terms(out@)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            meaning::ended(terms(out@)) == all,
+        ensures
+            terms(out@) == all,
+        decreases out.len()
+    ))]
+    while !out.is_empty() {
+        proof! { assert(terms(out@).last() == out@.last()@); }
+        if !anything(&out[out.len() - 1]) {
+            break;
+        }
+        proof! { assert(terms(out@.drop_last()) =~= terms(out@).drop_last()); }
+        out.pop();
+    }
+    proof_decl! { let ghost all = meaning::begun(terms(out@)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            meaning::begun(terms(out@)) == all,
+        ensures
+            terms(out@) == all,
+        decreases out.len()
+    ))]
+    while !out.is_empty() {
+        proof! { assert(terms(out@)[0] == out@[0]@); }
+        if !anything(&out[0]) {
+            break;
+        }
+        proof! { assert(terms(out@.remove(0)) =~= terms(out@).skip(1)); }
+        out.remove(0);
     }
     out
 }

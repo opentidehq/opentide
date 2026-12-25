@@ -1,650 +1,727 @@
-//! A clause with a field: its value, its group of values, a comparison, a
-//! range, and `CIDR(…)`.
+//! The clauses of a query: a field with its value or its group of values,
+//! `CIDR(…)`, free text, and what connects them.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes
-//! out of it is what `crate::seal` lets through
-
+//! What is proved: `clause` is true of an event exactly when `meaning::clause`
+//! says so, for every tree that a query is read as.
 use opentide_core::ByteSpan;
-use opentide_datadog::Profile as Surface;
-use opentide_datadog::ast::{self, FieldValue, ValueExpr};
+use opentide_datadog::reading::{Asks, Field, Kind, Part, Says, Sign, Value as Written};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, in_network};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, column, listed, one};
+use vstd::prelude::*;
 
-use crate::form::{Choice, Constant, Op, Predicate, Term, Value, Why, list};
-use crate::seal::Connective;
-use crate::words::{As, Case, Dialect, Span, Truth};
+use super::bounds::Bound;
+#[cfg(verus_keep_ghost)]
+use super::bounds::views;
+use super::fields::{other_key, same};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Asked, field_of, key_of, other, text_in, value_of};
+#[cfg(verus_keep_ghost)]
+use super::place::each_when;
+use super::place::Lower;
+use super::scan::{self, Letter};
+#[cfg(verus_keep_ghost)]
+use super::scan::terms;
+use super::values::{Leaf, leaf};
+#[cfg(verus_keep_ghost)]
+use super::values::named;
+use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Op, Predicate, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::says;
+use crate::tested::{How, tested};
+#[cfg(verus_keep_ghost)]
+use crate::tested::{asking, beside, decided, lemma_made_so_tells, passes};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_compared, tells, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use crate::words::Case;
+use crate::words::Truth;
 
-use super::scan::{self, Num, Operand, Written};
-use super::{DEEP, Lowering, one_of, span};
-
-/// What a clause reads.
-pub(super) enum Target {
-    /// One column: an attribute, a tag, a calculated field.
-    Column(String),
-    /// Every value of the event: `*:`.
-    All,
+/// How deep in predicates a connective may be and still be lowered, `not`
+/// counting two since it settles what it negates. What is deeper is a box. How
+/// deep a module may nest is bounded: at this depth the deepest of these is 44
+/// objects and lists deep. And the checker of `opentide-mir` takes a stack frame
+/// or more for each predicate: a debug build overflows 1 MB a little above 20.
+#[verus_spec(r =>
+    ensures
+        r == meaning::deep(),
+)]
+const fn deep() -> usize {
+    14
 }
 
-impl Target {
-    /// The column of a name. A name that starts with `$` is written with two,
-    /// since one is a module's own.
-    pub(super) fn column(name: &str) -> Self {
-        if name.starts_with('$') {
-            Self::Column(format!("${name}"))
-        } else {
-            Self::Column(name.to_owned())
-        }
+/// The column that a field is; none for `*`.
+#[verus_spec(r =>
+    ensures
+        match r { Some(name) => Some(name@), None => None } == field_of(*field),
+)]
+pub fn target(field: &Field) -> Option<String> {
+    match field.kind {
+        Kind::All => None,
+        Kind::Name | Kind::Quoted => Some(stored(&scan::text(&scan::read(&field.text)))),
     }
 }
 
-/// The reserved attributes. Any other bare name is a tag's key.
-const RESERVED: [&str; 7] = [
-    "device", "host", "message", "service", "source", "status", "trace_id",
-];
-
-fn is_tag(name: &str) -> bool {
-    !name.starts_with(['@', '#']) && !RESERVED.contains(&name)
-}
-
-/// A value of a field that is a term or a phrase.
-enum Leaf {
-    /// A text, with or without wildcards.
-    Plain(Written),
-    /// `*`: the field is there.
-    Presence,
-    /// A value, then `!` and more, which Datadog reads as NOT.
-    Bang(Written),
-    /// A form that the APIs refuse, or that no page describes.
-    Odd,
-}
-
-fn value_span(of: &ValueExpr) -> ByteSpan {
-    match of {
-        ValueExpr::ValueOrExpr(of) => span(of),
-        ValueExpr::ValueAndExpr(of) => span(of),
-        ValueExpr::ValueNotExpr(of) => span(of),
-        ValueExpr::ValueGroup(of) => span(of),
-        ValueExpr::Term(of) => span(of),
-        ValueExpr::Phrase(of) => span(of),
-        ValueExpr::Comparison(of) => span(of),
-        ValueExpr::Range(of) => span(of),
+/// The text of a value that is a term or a phrase.
+#[verus_spec(r =>
+    ensures
+        match r { Some(text) => Some(text@), None => None } == text_in(*of),
+)]
+fn source(of: &Written) -> Option<&String> {
+    match &of.asks {
+        Asks::Term(source) | Asks::Phrase(source) => Some(source),
+        _ => None,
     }
 }
 
-fn bare_value(mut of: ValueExpr) -> ValueExpr {
-    while let ValueExpr::ValueGroup(group) = &of {
-        match group.value_expr() {
-            Some(inner) => of = inner,
-            None => break,
-        }
-    }
-    of
-}
-
-/// The parts of a chain of one connective among values.
-fn value_chain(first: Vec<ValueExpr>, or: bool) -> Vec<ValueExpr> {
-    let mut left = first;
-    left.reverse();
-    let mut parts = Vec::new();
-    while let Some(one) = left.pop() {
-        let one = bare_value(one);
-        let mut more: Vec<ValueExpr> = match &one {
-            ValueExpr::ValueOrExpr(of) if or => of.value_exprs().collect(),
-            ValueExpr::ValueAndExpr(of) if !or => of.value_exprs().collect(),
-            _ => {
-                parts.push(one);
-                continue;
-            }
+/// The texts of values that make one test with several values.
+#[verus_spec(r =>
+    ensures
+        r is Some == meaning::all_plain(named(name), of@),
+        r matches Some(all) ==> terms(all@) =~= of@.map_values(|one: Written| meaning::read(text_in(one)->0)),
+)]
+pub fn plain(name: Option<&str>, of: &[Written]) -> Option<Vec<Vec<Letter>>> {
+    let mut out: Vec<Vec<Letter>> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            out.len() == i,
+            meaning::all_plain(named(name), of@.take(i as int)),
+            forall|k: int| 0 <= k < i ==> (#[trigger] out[k])@ == meaning::read(text_in(of@[k])->0),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        proof! { assert(of@.take(i + 1).last() == of@[i as int]); }
+        let Some(source) = source(&of[i]) else {
+            return None;
         };
-        more.reverse();
-        left.append(&mut more);
-    }
-    parts
-}
-
-/// The group of values of a clause, without its parentheses.
-fn group_of(clause: &ast::FieldClause) -> Option<ValueExpr> {
-    match clause.value()? {
-        FieldValue::ValueGroup(group) => group.value_expr().map(bare_value),
-        _ => None,
-    }
-}
-
-fn exists_word(target: &Target) -> Option<&str> {
-    match target {
-        Target::Column(name) if name == "_exists_" || name == "_missing_" => Some(name),
-        _ => None,
-    }
-}
-
-impl Lowering<'_> {
-    fn leaf(&self, of: &ValueExpr, target: &Target) -> Option<Leaf> {
-        if !matches!(of, ValueExpr::Term(_) | ValueExpr::Phrase(_)) {
+        let term = scan::read(source);
+        if !matches!(leaf(name, &term), Leaf::Plain) {
             return None;
         }
-        let written = scan::written(self.source(value_span(of)));
-        // A list of tags holds `key:value`.
-        let colon = written.colon && !matches!(target, Target::Column(name) if name == "tags");
-        Some(if written.stars {
-            Leaf::Presence
-        } else if written.fuzzy || written.minus || colon || written.bangs.first() == Some(&0) {
-            Leaf::Odd
-        } else if written.bangs.is_empty() {
-            Leaf::Plain(written)
-        } else {
-            Leaf::Bang(written)
-        })
-    }
-
-    /// The texts of values that make one test with several values.
-    fn plain(&self, parts: &[ValueExpr], target: &Target) -> Option<Vec<Written>> {
-        parts
-            .iter()
-            .map(|part| match self.leaf(part, target) {
-                Some(Leaf::Plain(written)) => Some(written),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Says the connectives among the values of a clause. The outermost one is
-    /// where the clause is: the clause as a whole is what an operator around
-    /// it takes.
-    pub(super) fn outline_values(&mut self, clause: &ast::FieldClause) {
-        let (Some(field), Some(group)) = (clause.field(), group_of(clause)) else {
-            return;
-        };
-        let (target, _) = self.target(&field);
-        if exists_word(&target).is_some() {
-            return;
+        out.push(term);
+        proof! {
+            assert forall|k: int| 0 <= k < i + 1 implies (text_in(#[trigger] of@.take(i + 1)[k]) matches Some(source) && meaning::leaf(named(name), meaning::read(source)) is Plain) by {
+                if k < i {
+                    assert(of@.take(i as int)[k] == of@.take(i + 1)[k]);
+                }
+            }
         }
-        let mut left = vec![(group, span(clause))];
-        while let Some((one, at)) = left.pop() {
-            let (what, parts) = match &one {
-                ValueExpr::ValueOrExpr(of) => {
-                    let parts = value_chain(of.value_exprs().collect(), true);
-                    if self.plain(&parts, &target).is_some() {
-                        continue;
+        i += 1;
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    Some(out)
+}
+
+/// The bounds of a range: `*` is none.
+#[verus_spec(r =>
+    ensures
+        views(r@) =~= meaning::bound(low, *from) + meaning::bound(high, *to),
+)]
+fn ends(low: Sign, from: &opentide_datadog::reading::Bound, high: Sign, to: &opentide_datadog::reading::Bound) -> Vec<Bound> {
+    let mut out: Vec<Bound> = Vec::new();
+    if !same(&from.text, "*") {
+        out.push(bound(low, from));
+    }
+    if !same(&to.text, "*") {
+        out.push(bound(high, to));
+    }
+    out
+}
+
+/// A bound of a comparison.
+#[verus_spec(r =>
+    ensures
+        r.sign == sign,
+        r.text@ == meaning::text_of(meaning::read(of.text@)),
+)]
+fn bound(sign: Sign, of: &opentide_datadog::reading::Bound) -> Bound {
+    Bound {
+        sign,
+        text: scan::text(&scan::read(&of.text)),
+        at: of.at,
+    }
+}
+
+#[verus_verify]
+impl Lower<'_, '_> {
+    /// Whether an address of a column is in one of some networks.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, in_networks(value_of(q, name@), blocks@)),
+    )]
+    fn networks(&self, name: &str, blocks: &[String], at: ByteSpan) -> Predicate {
+        let field = self.field(name, at);
+        let values = self.texts(blocks, at);
+        let op = Op::Cidr;
+        let how = How {
+            all: false,
+            every: None,
+            converted: None,
+            negated: false,
+            missing: Truth::False,
+        };
+        proof_decl! { let ghost given = values@; }
+        let made = tested(field, op, values, how);
+        let r = self.at(made, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, in_networks(value_of(q, name@), blocks@)) by {
+                let v = value_of(q, name@);
+                assert(worth(w, field, s, v));
+                let so = in_networks(v, blocks@);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, so) by {
+                    assert(says(made.formal(), p));
+                    let vs = blocks@.map_values(|one: String| Value::Str(one@));
+                    assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], s, vs[i]) by {
+                        assert(worth(w, given[i], s, Value::Str(blocks@[i]@)));
                     }
-                    (Connective::Any, parts)
+                    lemma_made_so_tells(w, p, field, op, given, how, s, v, vs);
+                    opentide_semantics::value::lemma_one_is_settled(column(Value::Map(q.row), name@));
+                    lemma_networks(q, how, v, blocks@, vs);
                 }
-                ValueExpr::ValueAndExpr(of) => (
-                    Connective::All,
-                    value_chain(of.value_exprs().collect(), false),
-                ),
-                ValueExpr::ValueNotExpr(of) => {
-                    let parts = of.operand().map(bare_value).into_iter().collect();
-                    (Connective::Not, parts)
-                }
-                _ => continue,
-            };
-            let of: Vec<ByteSpan> = parts
-                .iter()
-                .map(|p| self.session.place(value_span(p)))
-                .collect();
-            let at = self.session.place(at);
-            self.session.connective(at, what, &of);
-            left.extend(parts.into_iter().map(|p| {
-                let at = value_span(&p);
-                (p, at)
-            }));
+            }
         }
+        r
     }
 
-    pub(super) fn clause(
-        &mut self,
-        clause: &ast::FieldClause,
-        at: ByteSpan,
-        depth: usize,
-    ) -> Predicate {
-        let (Some(field), Some(value)) = (clause.field(), clause.value()) else {
-            return self.boxed("field", Why::Closed, at);
+    /// `CIDR(field,block,…)`.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::cidr_holds(q, *field, blocks@, at)),
+    )]
+    fn cidr(&self, field: &Field, blocks: &[String], at: ByteSpan) -> Predicate {
+        let Some(name) = target(field) else {
+            return self.boxed("CIDR", Why::Closed, at);
         };
-        let (target, quoted) = self.target(&field);
-        let value = match value {
-            FieldValue::ValueGroup(group) => match group.value_expr() {
-                Some(inner) => bare_value(inner),
-                None => return self.boxed("field", Why::Closed, at),
-            },
-            FieldValue::Term(of) => ValueExpr::Term(of),
-            FieldValue::Phrase(of) => ValueExpr::Phrase(of),
-            FieldValue::Comparison(of) => ValueExpr::Comparison(of),
-            FieldValue::Range(of) => ValueExpr::Range(of),
+        let mut texts: Vec<String> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= blocks.len(),
+                texts.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] texts[k])@ == meaning::text_of(meaning::read(blocks@[k]@)),
+            decreases blocks.len() - i
+        ))]
+        while i < blocks.len() {
+            texts.push(scan::text(&scan::read(&blocks[i])));
+            i += 1;
+        }
+        let as_written = self.networks(&name, &texts, at);
+        proof! {
+            assert forall|q: Asked| #[trigger] meaning::cidr_holds(q, *field, blocks@, at) == in_networks(value_of(q, key_of(q, name@)), texts@) by {
+                lemma_blocks(value_of(q, key_of(q, name@)), blocks@, texts@);
+            }
+        }
+        let Some(lower) = other_key(&name) else {
+            return as_written;
         };
-        if let Some(word) = exists_word(&target) {
-            return self.existence(word, &value, at);
-        }
-        let meets = self.values(value, &target, at, depth);
-        if !quoted {
-            return meets;
-        }
-        let why = self.unknown("quoted_field", None);
-        let nothing = self.at(Predicate::literal(Truth::False), at);
-        self.at(Predicate::open(&why, meets, nothing), at)
+        let other = self.networks(&lower, &texts, at);
+        self.either("tag_key_case", as_written, other, at)
     }
 
     /// `_exists_:field` and `_missing_:field`.
-    fn existence(&self, word: &str, value: &ValueExpr, at: ByteSpan) -> Predicate {
-        if !matches!(value, ValueExpr::Term(_) | ValueExpr::Phrase(_)) {
-            return self.boxed("_exists_", Why::Unsupported, at);
-        }
-        let written = scan::written(self.source(value_span(value)));
-        let Target::Column(name) = Target::column(&written.text) else {
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::exists_holds(q, missing, *value)),
+    )]
+    fn existence(&self, missing: bool, value: &Written) -> Predicate {
+        let at = value.at;
+        let Some(source) = source(value) else {
             return self.boxed("_exists_", Why::Unsupported, at);
         };
-        if written.wild {
+        let term = scan::grouped(&scan::read(source));
+        if scan::wild(&term) {
             // Which fields that would be is in no page.
             return self.boxed("_exists_", Why::Closed, at);
         }
-        let present = self.by_key(&name, at, |name| {
-            let field = self.term_at(Term::field(name, None), value_span(value));
-            self.at(Predicate::present(field), at)
-        });
-        if word == "_exists_" {
+        let name = stored(&scan::text(&term));
+        let present = self.presence(Some(&name), at);
+        if !missing {
             return present;
         }
-        let why = self.unknown("missing_word", None);
         let absent = self.not(present, at);
-        let tag = self.attribute("_missing_", &[written], at);
-        self.at(Predicate::open(&why, absent, tag), at)
+        let values = vec![term];
+        proof! { assert(terms(values@) =~= seq![term@]); }
+        let tag = self.attribute("_missing_", &values, at);
+        self.either("missing_word", absent, tag, at)
     }
 
-    fn values(&mut self, of: ValueExpr, target: &Target, at: ByteSpan, depth: usize) -> Predicate {
-        let connective = matches!(
-            of,
-            ValueExpr::ValueOrExpr(_) | ValueExpr::ValueAndExpr(_) | ValueExpr::ValueNotExpr(_)
-        );
-        if connective && depth >= DEEP {
+    /// A value of a field, `depth` connectives deep.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::value_holds(q, named(name), *of, depth as nat)),
+        decreases *of, 1nat
+    )]
+    fn asks(&self, name: Option<&str>, of: &Written, depth: usize) -> Predicate {
+        let at = of.at;
+        let connective = matches!(&of.asks, Asks::Or(_) | Asks::And(_) | Asks::Not(_));
+        if connective && depth >= deep() {
             return self.boxed("group", Why::Unsupported, at);
         }
-        match &of {
-            ValueExpr::ValueOrExpr(or) => {
-                let parts = value_chain(or.value_exprs().collect(), true);
-                if let Some(all) = self.plain(&parts, target) {
-                    return self.matches(target, &all, at);
+        match &of.asks {
+            Asks::Or(parts) => {
+                if let Some(all) = plain(name, parts) {
+                    return self.matched(name, &all, at);
                 }
-                let parts = self.each(parts, target, depth);
-                self.at(Predicate::some_of(parts), at)
-            }
-            ValueExpr::ValueAndExpr(and) => {
-                let parts = value_chain(and.value_exprs().collect(), false);
-                let parts = self.each(parts, target, depth);
-                self.at(Predicate::all(parts), at)
-            }
-            ValueExpr::ValueNotExpr(not) => match not.operand() {
-                Some(operand) => {
-                    let operand = bare_value(operand);
-                    let inner = value_span(&operand);
-                    let meets = self.values(operand, target, inner, depth + 2);
-                    self.not(meets, at)
+                proof_with! {Ghost(*of)}
+                let each = self.each_value(name, parts, depth + 1);
+                proof_decl! { let ghost given = each@; }
+                let r = self.any(each, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::value_holds(q, named(name), *of, depth as nat)) by {
+                        let hold = Seq::new(parts@.len(), |i: int| meaning::value_holds(q, named(name), parts@[i], (depth + 1) as nat));
+                        assert(each_when(w, given, s, hold));
+                        lemma_some_value(q, named(name), parts@, (depth + 1) as nat, hold);
+                    }
                 }
-                None => self.boxed("not", Why::Closed, at),
-            },
-            ValueExpr::Comparison(of) => self.comparison(of, target, at),
-            ValueExpr::Range(of) => self.range(of, target, at),
-            ValueExpr::Term(_) | ValueExpr::Phrase(_) => match self.leaf(&of, target) {
-                Some(Leaf::Plain(written)) => self.matches(target, &[written], at),
-                Some(Leaf::Presence) => self.presence(target, at),
-                Some(Leaf::Bang(written)) => self.bang(target, &written, at),
-                Some(Leaf::Odd) | None => self.boxed("value", Why::Closed, at),
-            },
-            // `bare_value` took the parentheses.
-            ValueExpr::ValueGroup(_) => self.boxed("group", Why::Closed, at),
-        }
-    }
-
-    fn each(&mut self, parts: Vec<ValueExpr>, target: &Target, depth: usize) -> Vec<Predicate> {
-        parts
-            .into_iter()
-            .map(|part| {
-                let at = value_span(&part);
-                self.values(part, target, at, depth + 1)
-            })
-            .collect()
-    }
-
-    fn presence(&self, target: &Target, at: ByteSpan) -> Predicate {
-        match target {
-            Target::All => self.at(Predicate::literal(Truth::True), at),
-            Target::Column(name) => self.by_key(name, at, |name| {
-                let field = self.term_at(Term::field(name, None), at);
-                let meets = self
-                    .row("value", "presence", vec![field])
-                    .unwrap_or_else(|| Predicate::present(Term::field(name, None)));
-                self.at(meets, at)
-            }),
-        }
-    }
-
-    /// `value!rest`: the value, and not the free text after the `!`.
-    fn bang(&self, target: &Target, written: &Written, at: ByteSpan) -> Predicate {
-        let Some((value, rest)) = scan::around_bang(written) else {
-            return self.boxed("!", Why::Closed, at);
-        };
-        let has = if value.stars {
-            self.presence(target, at)
-        } else {
-            self.matches(target, &[value], at)
-        };
-        let free = self.free(&rest, false, at);
-        let not = self.not(free, at);
-        self.at(Predicate::all(vec![has, not]), at)
-    }
-
-    /// A test of a tag, whose key in another letter case may be another tag.
-    fn by_key(&self, name: &str, at: ByteSpan, test: impl Fn(&str) -> Predicate) -> Predicate {
-        let as_written = test(name);
-        if !is_tag(name) || !name.chars().any(char::is_uppercase) {
-            return as_written;
-        }
-        let why = self.unknown("tag_key_case", None);
-        let lower = test(&name.to_lowercase());
-        self.at(Predicate::open(&why, as_written, lower), at)
-    }
-
-    /// Whether what a clause reads is one of some texts.
-    fn matches(&self, target: &Target, values: &[Written], at: ByteSpan) -> Predicate {
-        let without = self.matches_text(target, values, at);
-        if values.iter().all(|v| v.kept.is_none()) {
-            return without;
-        }
-        // Quotes glued to a term group its text, or are characters of it.
-        let why = self.unknown("glued_quotes", None);
-        let kept: Vec<Written> = values.iter().map(Written::with_quotes).collect();
-        let with = self.matches_text(target, &kept, at);
-        self.at(Predicate::open(&why, without, with), at)
-    }
-
-    fn matches_text(&self, target: &Target, values: &[Written], at: ByteSpan) -> Predicate {
-        match target {
-            Target::All => self.search(values, at),
-            Target::Column(name) if name == "message" => {
-                // Nobody says whether this searches words or compares.
-                let why = self.unknown("message_search", None);
-                let words = self.message(values, at);
-                let whole = self.attribute(name, values, at);
-                self.at(Predicate::open(&why, words, whole), at)
+                r
             }
-            Target::Column(name) => self.attribute(name, values, at),
-        }
-    }
-
-    /// A column compared, as text, with some values.
-    fn attribute(&self, name: &str, values: &[Written], at: ByteSpan) -> Predicate {
-        self.by_key(name, at, |name| self.column(name, values, at))
-    }
-
-    /// The letter case a column's values compare with, where it is open.
-    fn value_case(&self, name: &str, values: &[Written]) -> Option<Choice<Case>> {
-        let any = |of: fn(char) -> bool| values.iter().any(|v| v.text.chars().any(of));
-        let why = if name == "status" && any(char::is_uppercase) {
-            // Datadog writes a status in lower case.
-            "status_case"
-        } else if is_tag(name) && any(|c| c.is_uppercase() || c.is_lowercase()) {
-            "tag_case"
-        } else {
-            return None;
-        };
-        let why = self.unknown(why, None);
-        Some(Choice::open(&why, Case::Exact, Case::Simple))
-    }
-
-    fn column(&self, name: &str, values: &[Written], at: ByteSpan) -> Predicate {
-        let wild = values.iter().any(|v| v.wild);
-        let constant = |v: &Written| {
-            let of = if wild { &v.pattern } else { &v.text };
-            self.term_at(Term::text(of), at)
-        };
-        let field = self.term_at(Term::field(name, None), at);
-        let row = if wild { "wildcard" } else { "exact" };
-        let first = values.first().map_or_else(|| Term::text(""), constant);
-        let Some(mut test) = self.row("value", row, vec![field, first]) else {
-            return self.boxed("value", Why::Unsupported, at);
-        };
-        test = test.with(
-            "values",
-            list(values.iter().map(|v| constant(v).json()).collect()),
-        );
-        if let Some(case) = self.value_case(name, values) {
-            test = test.with("case", case);
-        }
-        let test = self.at(test, at);
-        if !values.iter().any(|v| v.question) {
-            return test;
-        }
-        // `?` for a letter or a digit is not said.
-        let why = self.unknown("question_mark", None);
-        let patterns = values
-            .iter()
-            .map(|v| self.term_at(Term::text(&scan::regex(&v.pattern, ".*", r"[\W_]")), at))
-            .collect();
-        let field = self.term_at(Term::field(name, None), at);
-        let special = Predicate::test(
-            field,
-            Op::Regex(
-                self.value_case(name, values).unwrap_or(Case::Exact.into()),
-                Dialect::Re2,
-                "s",
-                Span::Whole,
-            ),
-            patterns,
-            Truth::False,
-        )
-        .converted(As::Str);
-        let special = self.at(special, at);
-        self.at(Predicate::open(&why, test, special), at)
-    }
-
-    fn comparison(&self, of: &ast::Comparison, target: &Target, at: ByteSpan) -> Predicate {
-        let Target::Column(name) = target else {
-            return self.boxed("comparison", Why::Closed, at);
-        };
-        let (Some(operator), Some(term)) = (of.operator(), of.term()) else {
-            return self.boxed("comparison", Why::Closed, at);
-        };
-        let op = match operator.text() {
-            ">" => Sign::Gt,
-            ">=" => Sign::Ge,
-            "<" => Sign::Lt,
-            _ => Sign::Le,
-        };
-        let bound = Bound::new(op, self.source(span(&term)), span(&term));
-        self.bounded(name, &[bound], at)
-    }
-
-    fn range(&self, of: &ast::Range, target: &Target, at: ByteSpan) -> Predicate {
-        let Target::Column(name) = target else {
-            return self.boxed("range", Why::Closed, at);
-        };
-        let (Some(lower), Some(upper)) = (of.lower(), of.upper()) else {
-            return self.boxed("range", Why::Closed, at);
-        };
-        let low = if of.l_curly_token().is_some() {
-            Sign::Gt
-        } else {
-            Sign::Ge
-        };
-        let high = if of.r_curly_token().is_some() {
-            Sign::Lt
-        } else {
-            Sign::Le
-        };
-        let bounds: Vec<Bound> = [(low, span(&lower)), (high, span(&upper))]
-            .into_iter()
-            .filter(|(_, at)| self.source(*at) != "*")
-            .map(|(sign, at)| Bound::new(sign, self.source(at), at))
-            .collect();
-        if bounds.is_empty() {
-            return self.presence(target, at);
-        }
-        self.bounded(name, &bounds, at)
-    }
-
-    /// A column within one bound or two. Where the column has several values,
-    /// one of them is within both.
-    fn bounded(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
-        self.by_key(name, at, |name| self.column_within(name, bounds, at))
-    }
-
-    fn column_within(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
-        let text = bounds
-            .iter()
-            .any(|b| matches!(b.operand, Operand::Other(_)));
-        let number = bounds
-            .iter()
-            .any(|b| matches!(b.operand, Operand::Number(_)));
-        let within = |reads: &[Reading]| self.within(name, bounds, reads, at);
-        if text {
-            let why = self.unknown("range_of_text", None);
-            let as_text = within(&[Reading::Text]);
-            let as_number = within(&[Reading::Number]);
-            return self.at(Predicate::open(&why, as_text, as_number), at);
-        }
-        if number {
-            // What becomes of a text is the facet's to say.
-            let why = self.unknown("facet_type", Some(name));
-            let as_number = within(&[Reading::Number]);
-            let numbers_only = within(&[Reading::AsItIs]);
-            let as_text = within(&[Reading::AsItIs, Reading::Text]);
-            let any = one_of(&why, vec![as_number, numbers_only, as_text]);
-            return self.at(any, at);
-        }
-        within(&[Reading::Number])
-    }
-
-    /// Whether one value is within all bounds, in one of some readings.
-    fn within(&self, name: &str, bounds: &[Bound], reads: &[Reading], at: ByteSpan) -> Predicate {
-        let field = self.term_at(Term::field(name, None), at);
-        let several = bounds.len() > 1;
-        let of = if several {
-            self.term_at(Term::element("e"), at)
-        } else {
-            field.again()
-        };
-        let every = |mut tests: Vec<Predicate>, of: fn(Vec<Predicate>) -> Predicate| {
-            if tests.len() == 1 {
-                tests.remove(0)
-            } else {
-                self.at(of(tests), at)
+            Asks::And(parts) => {
+                proof_with! {Ghost(*of)}
+                let each = self.each_value(name, parts, depth + 1);
+                proof_decl! { let ghost given = each@; }
+                let r = self.all(each, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::value_holds(q, named(name), *of, depth as nat)) by {
+                        let hold = Seq::new(parts@.len(), |i: int| meaning::value_holds(q, named(name), parts@[i], (depth + 1) as nat));
+                        assert(each_when(w, given, s, hold));
+                        lemma_every_value(q, named(name), parts@, (depth + 1) as nat, hold);
+                    }
+                }
+                r
             }
+            Asks::Not(part) => {
+                let meets = self.asks(name, part, depth + 2);
+                self.not(meets, at)
+            }
+            Asks::Comparison(sign, than) => match name {
+                None => self.boxed("comparison", Why::Closed, at),
+                Some(name) => {
+                    let bounds = vec![bound(*sign, than)];
+                    proof! { assert(views(bounds@) =~= seq![(*sign, meaning::text_of(meaning::read(than.text@)))]); }
+                    self.bounded(name, &bounds, at)
+                }
+            },
+            Asks::Range(low, from, high, to) => {
+                let Some(column) = name else {
+                    return self.boxed("range", Why::Closed, at);
+                };
+                let bounds = ends(*low, from, *high, to);
+                proof! { assert(views(bounds@).len() == bounds@.len()); }
+                if bounds.is_empty() {
+                    self.presence(name, at)
+                } else {
+                    self.bounded(column, &bounds, at)
+                }
+            }
+            Asks::Term(source) | Asks::Phrase(source) => self.value(name, source, at),
+            Asks::Deep => self.boxed("group", Why::Unsupported, at),
+            Asks::Broken => self.boxed("field", Why::Closed, at),
+        }
+    }
+
+    /// Each value of a group.
+    #[verus_spec(r =>
+        with Ghost(whole): Ghost<Written>
+        requires
+            (whole.asks matches Asks::Or(all) && all@ == parts@) || (whole.asks matches Asks::And(all) && all@ == parts@),
+        ensures
+            r.len() == parts.len(),
+            forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), r@[k]]
+                self.fits(q, w, s) && 0 <= k < parts.len() ==> true_when(w, r@[k], s, meaning::value_holds(q, named(name), parts@[k], depth as nat)),
+        decreases whole, 0nat
+    )]
+    fn each_value(&self, name: Option<&str>, parts: &[Written], depth: usize) -> Vec<Predicate> {
+        let mut out: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                (whole.asks matches Asks::Or(all) && all@ == parts@) || (whole.asks matches Asks::And(all) && all@ == parts@),
+                i <= parts.len(),
+                out.len() == i,
+                forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), out@[k]]
+                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, out@[k], s, meaning::value_holds(q, named(name), parts@[k], depth as nat)),
+            decreases parts.len() - i
+        ))]
+        while i < parts.len() {
+            proof_decl! { let ghost before = out@; }
+            let one = self.asks(name, &parts[i], depth);
+            out.push(one);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), out@[k]]
+                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, out@[k], s, meaning::value_holds(q, named(name), parts@[k], depth as nat)) by {
+                    if k < i {
+                        assert(out@[k] == before[k]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// `field:value`.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::clause_holds(q, *field, *value, depth as nat)),
+    )]
+    fn field_clause(&self, field: &Field, value: &Written, depth: usize, at: ByteSpan) -> Predicate {
+        let name = target(field);
+        let word = match &name {
+            Some(name) if same(name, "_exists_") => Some(false),
+            Some(name) if same(name, "_missing_") => Some(true),
+            _ => None,
         };
-        let read = reads
-            .iter()
-            .map(|read| {
-                let tests = bounds
-                    .iter()
-                    .map(|bound| self.test(name, of.again(), bound, *read, at))
-                    .collect();
-                every(tests, Predicate::all)
-            })
-            .collect();
-        let meets = every(read, Predicate::some_of);
-        if !several {
+        let meets = match word {
+            Some(missing) => self.existence(missing, value),
+            None => {
+                let name = match &name {
+                    Some(name) => Some(name.as_str()),
+                    None => None,
+                };
+                self.asks(name, value, depth)
+            },
+        };
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, meets, s, named_holds(q, *field, *value, depth as nat)) by {}
+        }
+        if !matches!(field.kind, Kind::Quoted) {
             return meets;
         }
-        let some = self.at(Predicate::some(field, "e", meets), at);
-        self.at(Predicate::settle(some), at)
-    }
-
-    fn test(&self, name: &str, of: Term, bound: &Bound, read: Reading, at: ByteSpan) -> Predicate {
-        let as_number = read == Reading::Number;
-        let (value, number) = match &bound.operand {
-            Operand::Number(_) if read == Reading::Text => (Term::text(&bound.text), false),
-            Operand::Number(n) => (Term::constant(n.constant()), as_number),
-            // A time unit is read in a search, in the unit of the measure, and
-            // matches nothing in a rule: there the text is no number.
-            Operand::Duration(text, n, unit) => match self.surface {
-                Surface::Rule => (Term::text(text), true),
-                Surface::Search => (self.measured(name, *n, *unit), true),
-            },
-            Operand::Other(text) => (Term::text(text), as_number),
-        };
-        let value = self.term_at(value, bound.at);
-        let op = match bound.sign {
-            Sign::Gt => Op::Gt,
-            Sign::Ge => Op::Ge,
-            Sign::Lt => Op::Lt,
-            Sign::Le => Op::Le,
-        };
-        let mut test = Predicate::test(of, op, vec![value], Truth::False);
-        if number {
-            test = test.converted(As::Number);
+        let nothing = self.literal(false, at);
+        let r = self.either("quoted_field", meets, nothing, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::clause_holds(q, *field, *value, depth as nat)) by {
+                assert(true_when(w, meets, s, named_holds(q, *field, *value, depth as nat)));
+                assert(true_when(w, nothing, s, false));
+            }
         }
-        self.at(test, at)
+        r
     }
 
-    /// A number with a time unit, in the unit of the field's measure: one of
-    /// those that a measure has, or no value where it has none. Every number of
-    /// one field has the same.
-    fn measured(&self, name: &str, n: Num, unit: i64) -> Term {
-        let why = self.unknown("facet_unit", Some(name));
-        let mut of: Vec<_> = scan::MEASURES
-            .iter()
-            .map(|measure| Term::constant(scan::in_measure(n, unit, *measure).constant()).json())
-            .collect();
-        of.push(Term::constant(Constant::Missing).json());
-        let none = || Term::constant(Constant::Missing);
-        Term::open(&why, none(), none()).with("open", list(of))
-    }
-
-    pub(super) fn cidr(&self, of: &ast::CidrCall, at: ByteSpan) -> Predicate {
-        let Some(field) = of.field() else {
-            return self.boxed("CIDR", Why::Closed, at);
-        };
-        let (Target::Column(name), _) = self.target(&field) else {
-            return self.boxed("CIDR", Why::Closed, at);
-        };
-        let blocks: Vec<Term> = of
-            .cidr_blocks()
-            .map(|block| {
-                let at = span(&block);
-                self.term_at(Term::text(&scan::plain(self.source(at))), at)
-            })
-            .collect();
-        let Some(first) = blocks.first().map(Term::again) else {
-            return self.boxed("CIDR", Why::Closed, at);
-        };
-        let field = self.term_at(Term::field(&name, None), at);
-        let Some(test) = self.row("value", "cidr", vec![field, first]) else {
-            return self.boxed("CIDR", Why::Unsupported, at);
-        };
-        let blocks = list(blocks.into_iter().map(Value::json).collect());
-        self.at(test.with("values", blocks), at)
-    }
-}
-
-/// How the two sides of a comparison are read.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reading {
-    /// Both as numbers.
-    Number,
-    /// As they are: a text is not a number.
-    AsItIs,
-    /// The bound as a text, which only a text compares with.
-    Text,
-}
-
-#[derive(Clone, Copy)]
-enum Sign {
-    Gt,
-    Ge,
-    Lt,
-    Le,
-}
-
-struct Bound {
-    sign: Sign,
-    operand: Operand,
-    /// The operand as a text.
-    text: String,
-    at: ByteSpan,
-}
-
-impl Bound {
-    fn new(sign: Sign, source: &str, at: ByteSpan) -> Self {
-        Self {
-            sign,
-            operand: scan::operand(source),
-            text: scan::plain(source),
-            at,
+    /// A clause of a query, `depth` connectives deep.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::clause(q, *of, depth as nat)),
+        decreases *of, 1nat
+    )]
+    pub fn clause(&self, of: &Part, depth: usize) -> Predicate {
+        let at = of.at;
+        let connective = matches!(&of.says, Says::Or(_) | Says::And(_) | Says::Not(_));
+        if connective && depth >= deep() {
+            return self.boxed("group", Why::Unsupported, at);
+        }
+        match &of.says {
+            Says::Or(parts) => {
+                proof_with! {Ghost(*of)}
+                let each = self.each_clause(parts, depth + 1);
+                proof_decl! { let ghost given = each@; }
+                let r = self.any(each, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::clause(q, *of, depth as nat)) by {
+                        let hold = Seq::new(parts@.len(), |i: int| meaning::clause(q, parts@[i], (depth + 1) as nat));
+                        assert(each_when(w, given, s, hold));
+                        lemma_some_clause(q, parts@, (depth + 1) as nat, hold);
+                    }
+                }
+                r
+            }
+            Says::And(parts) => {
+                proof_with! {Ghost(*of)}
+                let each = self.each_clause(parts, depth + 1);
+                proof_decl! { let ghost given = each@; }
+                let r = self.all(each, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::clause(q, *of, depth as nat)) by {
+                        let hold = Seq::new(parts@.len(), |i: int| meaning::clause(q, parts@[i], (depth + 1) as nat));
+                        assert(each_when(w, given, s, hold));
+                        lemma_every_clause(q, parts@, (depth + 1) as nat, hold);
+                    }
+                }
+                r
+            }
+            Says::Not(part) => {
+                let meets = self.clause(part, depth + 2);
+                self.not(meets, at)
+            }
+            // No page says what `+` does.
+            Says::Plus => self.boxed("+", Why::Closed, at),
+            Says::All => self.literal(true, at),
+            Says::Cidr(field, blocks) => self.cidr(field, blocks, at),
+            Says::Clause(field, value) => self.field_clause(field, value, depth, at),
+            Says::Term(source) | Says::Phrase(source) => self.free(&scan::read(source), at),
+            // Without a field there is nothing to compare.
+            Says::Comparison => self.boxed("comparison", Why::Closed, at),
+            Says::Range => self.boxed("range", Why::Closed, at),
+            Says::Deep => self.boxed("group", Why::Unsupported, at),
+            Says::Broken => self.boxed("field", Why::Closed, at),
         }
     }
+
+    /// Each clause of a connective.
+    #[verus_spec(r =>
+        with Ghost(whole): Ghost<Part>
+        requires
+            (whole.says matches Says::Or(all) && all@ == parts@) || (whole.says matches Says::And(all) && all@ == parts@),
+        ensures
+            r.len() == parts.len(),
+            forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), r@[k]]
+                self.fits(q, w, s) && 0 <= k < parts.len() ==> true_when(w, r@[k], s, meaning::clause(q, parts@[k], depth as nat)),
+        decreases whole, 0nat
+    )]
+    fn each_clause(&self, parts: &[Part], depth: usize) -> Vec<Predicate> {
+        let mut out: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                (whole.says matches Says::Or(all) && all@ == parts@) || (whole.says matches Says::And(all) && all@ == parts@),
+                i <= parts.len(),
+                out.len() == i,
+                forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), out@[k]]
+                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, out@[k], s, meaning::clause(q, parts@[k], depth as nat)),
+            decreases parts.len() - i
+        ))]
+        while i < parts.len() {
+            proof_decl! { let ghost before = out@; }
+            let one = self.clause(&parts[i], depth);
+            out.push(one);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), out@[k]]
+                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, out@[k], s, meaning::clause(q, parts@[k], depth as nat)) by {
+                    if k < i {
+                        assert(out@[k] == before[k]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
+    }
 }
+
+verus! {
+
+/// `clause_holds` behind what quotes around the field do.
+spec fn named_holds(q: Asked, field: Field, of: Written, depth: nat) -> bool {
+    let name = field_of(field);
+    if name == Some("_exists_"@) {
+        meaning::exists_holds(q, false, of)
+    } else if name == Some("_missing_"@) {
+        meaning::exists_holds(q, true, of)
+    } else {
+        meaning::value_holds(q, name, of, depth)
+    }
+}
+
+/// Whether an address of a value is in one of some networks.
+spec fn in_networks(v: Value, blocks: Seq<String>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < listed(v).len() && 0 <= j < blocks.len() && in_network(
+            #[trigger] listed(v)[i],
+            Value::Str((#[trigger] blocks[j])@),
+        ) is True
+}
+
+/// The networks as they are written.
+proof fn lemma_blocks(v: Value, blocks: Seq<String>, texts: Seq<String>)
+    requires
+        texts.len() == blocks.len(),
+        forall|k: int|
+            0 <= k < blocks.len() ==> (#[trigger] texts[k])@ == meaning::text_of(
+                meaning::read(blocks[k]@),
+            ),
+    ensures
+        in_networks(v, texts) == exists|i: int, j: int|
+            0 <= i < listed(v).len() && 0 <= j < blocks.len() && in_network(
+                #[trigger] listed(v)[i],
+                Value::Str(meaning::text_of(meaning::read((#[trigger] blocks[j])@))),
+            ) is True,
+{
+    if in_networks(v, texts) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(v).len() && 0 <= j < texts.len() && in_network(
+                #[trigger] listed(v)[i],
+                Value::Str((#[trigger] texts[j])@),
+            ) is True;
+        assert(blocks[j] == blocks[j]);
+    }
+    if exists|i: int, j: int|
+        0 <= i < listed(v).len() && 0 <= j < blocks.len() && in_network(
+            #[trigger] listed(v)[i],
+            Value::Str(meaning::text_of(meaning::read((#[trigger] blocks[j])@))),
+        ) is True {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(v).len() && 0 <= j < blocks.len() && in_network(
+                #[trigger] listed(v)[i],
+                Value::Str(meaning::text_of(meaning::read((#[trigger] blocks[j])@))),
+            ) is True;
+        assert(texts[j]@ == meaning::text_of(meaning::read(blocks[j]@)));
+    }
+}
+
+/// The usual test of an address.
+proof fn lemma_networks(q: Asked, how: How, v: Value, blocks: Seq<String>, given: Seq<Value>)
+    requires
+        one(v) == v,
+        given == blocks.map_values(|one: String| Value::Str(one@)),
+        how == (How {
+            all: false,
+            every: None,
+            converted: None,
+            negated: false,
+            missing: Truth::False,
+        }),
+    ensures
+        passes(q.env, q.own, means::Op::Cidr, Case::Exact, how, v, given) == in_networks(v, blocks),
+{
+    hide(in_network);
+    lemma_compared(given);
+    let of = listed(v);
+    let op = means::Op::Cidr;
+    assert forall|i: int, j: int| 0 <= i < of.len() && 0 <= j < given.len() implies #[trigger] decided(
+        q.env,
+        q.own,
+        op,
+        Case::Exact,
+        None,
+        of[i],
+        given[j],
+        true,
+    ) == (in_network(of[i], Value::Str(blocks[j]@)) is True) by {
+        lemma_network(of[i], Value::Str(blocks[j]@));
+    }
+    assert forall|i: int| 0 <= i < of.len() implies beside(
+        q.env,
+        q.own,
+        op,
+        Case::Exact,
+        None,
+        #[trigger] of[i],
+        given,
+        true,
+        false,
+    ) == (exists|j: int|
+        0 <= j < blocks.len() && in_network(of[i], Value::Str((#[trigger] blocks[j])@)) is True) by {
+        if exists|j: int|
+            0 <= j < blocks.len() && in_network(of[i], Value::Str((#[trigger] blocks[j])@)) is True {
+            let j = choose|j: int|
+                0 <= j < blocks.len() && in_network(of[i], Value::Str((#[trigger] blocks[j])@)) is True;
+            assert(decided(q.env, q.own, op, Case::Exact, None, of[i], given[j], true));
+        }
+    }
+    if in_networks(v, blocks) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(v).len() && 0 <= j < blocks.len() && in_network(
+                #[trigger] listed(v)[i],
+                Value::Str((#[trigger] blocks[j])@),
+            ) is True;
+        assert(beside(q.env, q.own, op, Case::Exact, None, of[i], given, true, false));
+        lemma_network(of[i], Value::Str(blocks[j]@));
+    }
+}
+
+/// Only an address or a text is in a network, and it is read of what a list of
+/// one has.
+proof fn lemma_network(a: Value, b: Value)
+    ensures
+        in_network(one(a), one(b)) == in_network(a, b),
+        in_network(a, b) is True ==> !(one(a) is Missing) && !(one(a) is List),
+{
+    opentide_semantics::value::lemma_one_is_settled(a);
+    opentide_semantics::value::lemma_one_is_settled(b);
+}
+
+/// One of the values of a group.
+proof fn lemma_some_value(
+    q: Asked,
+    name: Option<Text>,
+    parts: Seq<Written>,
+    depth: nat,
+    hold: Seq<bool>,
+)
+    requires
+        hold == Seq::new(parts.len(), |i: int| meaning::value_holds(q, name, parts[i], depth)),
+    ensures
+        (exists|i: int| 0 <= i < hold.len() && hold[i]) == (exists|i: int|
+            0 <= i < parts.len() && meaning::value_holds(q, name, #[trigger] parts[i], depth)),
+{
+    if exists|i: int|
+        0 <= i < parts.len() && meaning::value_holds(q, name, #[trigger] parts[i], depth) {
+        let i = choose|i: int|
+            0 <= i < parts.len() && meaning::value_holds(q, name, #[trigger] parts[i], depth);
+        assert(hold[i]);
+    }
+}
+
+/// All of them.
+proof fn lemma_every_value(
+    q: Asked,
+    name: Option<Text>,
+    parts: Seq<Written>,
+    depth: nat,
+    hold: Seq<bool>,
+)
+    requires
+        hold == Seq::new(parts.len(), |i: int| meaning::value_holds(q, name, parts[i], depth)),
+    ensures
+        (forall|i: int| 0 <= i < hold.len() ==> hold[i]) == (forall|i: int|
+            0 <= i < parts.len() ==> meaning::value_holds(q, name, #[trigger] parts[i], depth)),
+{
+    if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+        assert forall|i: int| 0 <= i < parts.len() implies meaning::value_holds(
+            q,
+            name,
+            #[trigger] parts[i],
+            depth,
+        ) by {
+            assert(hold[i]);
+        }
+    }
+}
+
+/// One of the clauses of a connective.
+proof fn lemma_some_clause(q: Asked, parts: Seq<Part>, depth: nat, hold: Seq<bool>)
+    requires
+        hold == Seq::new(parts.len(), |i: int| meaning::clause(q, parts[i], depth)),
+    ensures
+        (exists|i: int| 0 <= i < hold.len() && hold[i]) == (exists|i: int|
+            0 <= i < parts.len() && meaning::clause(q, #[trigger] parts[i], depth)),
+{
+    if exists|i: int| 0 <= i < parts.len() && meaning::clause(q, #[trigger] parts[i], depth) {
+        let i = choose|i: int|
+            0 <= i < parts.len() && meaning::clause(q, #[trigger] parts[i], depth);
+        assert(hold[i]);
+    }
+}
+
+/// All of them.
+proof fn lemma_every_clause(q: Asked, parts: Seq<Part>, depth: nat, hold: Seq<bool>)
+    requires
+        hold == Seq::new(parts.len(), |i: int| meaning::clause(q, parts[i], depth)),
+    ensures
+        (forall|i: int| 0 <= i < hold.len() ==> hold[i]) == (forall|i: int|
+            0 <= i < parts.len() ==> meaning::clause(q, #[trigger] parts[i], depth)),
+{
+    if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+        assert forall|i: int| 0 <= i < parts.len() implies meaning::clause(
+            q,
+            #[trigger] parts[i],
+            depth,
+        ) by {
+            assert(hold[i]);
+        }
+    }
+}
+
+} // verus!

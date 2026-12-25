@@ -94,7 +94,7 @@ pub(crate) fn word_break(c: char) -> WordBreak {
     ensures
         r == formal::category(c),
 )]
-pub(crate) fn category(c: char) -> (char, char) {
+pub fn category(c: char) -> (char, char) {
     let table = opentide_unicode::categories();
     let mut low: usize = 0;
     let mut high = table.len();
