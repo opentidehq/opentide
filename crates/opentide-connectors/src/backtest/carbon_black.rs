@@ -634,6 +634,7 @@ impl CarbonBlackBacktest {
         Ok(())
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,

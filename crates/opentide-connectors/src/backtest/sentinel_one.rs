@@ -228,6 +228,7 @@ impl SentinelOneBacktest {
         self.pace.clone().unwrap_or_else(|| shared_pace(tenant))
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,

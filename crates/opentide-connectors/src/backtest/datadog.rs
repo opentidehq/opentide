@@ -772,6 +772,7 @@ struct Reply {
 
 /// The reply in `answer`'s `200`, by the fields the API documents; `None`
 /// when it is not an object with `data`, or its cursor can't be read.
+// unproved(pending #5281)
 fn reply_of(answer: &Answer) -> Option<Reply> {
     let value: Value = answer.read()?;
     let data = value.get("data")?.as_object()?;
@@ -913,6 +914,7 @@ fn pointer_escape(name: &str) -> String {
 
 impl DatadogBacktest {
     /// One chunk of a timeseries query: its pages, the cursor followed.
+    // unproved(pending #5281)
     #[expect(clippy::too_many_arguments, reason = "one request's parts, each named")]
     async fn series_chunk(
         &self,
@@ -990,6 +992,7 @@ impl DatadogBacktest {
     }
 
     /// The points of `query` over `span`, chunk by chunk, in time order.
+    // unproved(pending #5281)
     async fn series(
         &self,
         cx: TenantContext<'_>,
@@ -1041,6 +1044,7 @@ impl DatadogBacktest {
         Ok((points, held.extent(), run_time))
     }
 
+    // unproved(pending #5281)
     async fn bins_of(
         &self,
         cx: TenantContext<'_>,
@@ -1080,6 +1084,7 @@ impl DatadogBacktest {
         })
     }
 
+    // unproved(pending #5281)
     async fn rows_of(
         &self,
         cx: TenantContext<'_>,

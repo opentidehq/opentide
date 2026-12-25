@@ -14,6 +14,7 @@ use crate::json::{Json, Object, document_text};
 
 /// The document: `{"window", "results", "summary"}`, and `lints` when a query
 /// was slow.
+// unproved(pending #5281)
 pub fn document(window: &Window, results: &[BacktestResult], lints: &[SlowQuery]) -> Json {
     let mut counts = Object::new();
     for (status, count) in summary(results) {

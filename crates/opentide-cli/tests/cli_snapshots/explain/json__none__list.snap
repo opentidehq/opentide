@@ -2173,6 +2173,10 @@ exit: 0
       "meaning": "`validate query --live` failed because a tenant refused a rule's query as invalid."
     },
     {
+      "code": "query_slow_measured",
+      "meaning": "The platform says one run of the query took longer than `[queries] max_runtime` in `lint.toml`."
+    },
+    {
       "code": "query_unverified",
       "meaning": "`validate query --live` could not verify a query, because the tenant answered its check with a server error or a rate limit."
     },
@@ -3277,13 +3281,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "816 diagnostic codes",
+  "message": "817 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 816
+    "codes": 817
   }
 }
 

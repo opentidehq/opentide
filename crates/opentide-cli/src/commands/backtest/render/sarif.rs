@@ -40,6 +40,7 @@ pub fn rule_id(result: &BacktestResult) -> String {
 }
 
 /// What a rule id means, for the driver's rule list.
+// unproved(pending #5281)
 fn rule_text(id: &str) -> &'static str {
     match id.strip_prefix("backtest/").unwrap_or(id) {
         "daily_mean" => "The rule raises more alerts a day on average than its budget allows.",
@@ -108,6 +109,7 @@ fn message(report: &Report, result: &BacktestResult) -> String {
 }
 
 /// The result of a slow query, whose rule is the driver's `index`-th.
+// unproved(pending #5281)
 fn slow(lint: &SlowQuery, index: usize) -> Json {
     let entry = &lint.finding.entry;
     let severity = lint.finding.severity();
@@ -169,6 +171,7 @@ pub fn render(report: &Report, results: &[BacktestResult], lints: &[SlowQuery]) 
 }
 
 /// The SARIF log.
+// unproved(pending #5281)
 pub fn document(report: &Report, results: &[BacktestResult], lints: &[SlowQuery]) -> Json {
     let listed: Vec<(&BacktestResult, &'static str)> = results
         .iter()

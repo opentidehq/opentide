@@ -93,6 +93,7 @@ pub struct Report {
 impl Report {
     /// The slow queries, by platform, tenant and rule, with every secret
     /// masked: the free texts are the rule's name, its path and its UUID.
+    // unproved(pending #5281)
     pub fn masked_lints(&self) -> Vec<SlowQuery> {
         let secrets = usable(&self.secrets);
         let mut lints = self.lints.clone();
@@ -123,6 +124,7 @@ pub fn slow_text(lint: &SlowQuery) -> &str {
 }
 
 /// The secrets a text can hold: an empty one would mask everything.
+// unproved(pending #5281)
 fn usable(secrets: &[String]) -> Vec<&str> {
     secrets
         .iter()
@@ -132,6 +134,7 @@ fn usable(secrets: &[String]) -> Vec<&str> {
 }
 
 /// The report as text in `format`.
+// unproved(pending #5281)
 pub fn emit(format: Format, report: &Report) -> String {
     let mut sorted = report.results.clone();
     // The same bytes whatever order the results were measured in.
@@ -186,6 +189,7 @@ fn mask(text: &str, secrets: &[&str]) -> String {
 /// A copy of `results` whose every free text (the rule's name and path, the
 /// exception's name and owner, the override names a budget cites, the
 /// grouping keys, the cause) has its secrets masked. The tenant's name stays.
+// unproved(pending #5281)
 pub fn redacted(results: &[BacktestResult], secrets: &[String]) -> Vec<BacktestResult> {
     let secrets = usable(secrets);
     results

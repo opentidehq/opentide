@@ -939,6 +939,7 @@ fn after(start: Timestamp, seconds: u64, tenant: &str) -> Result<Timestamp, Conn
         .ok_or_else(|| unsupported(tenant, "the window is beyond the dates Elastic reads"))
 }
 
+// unproved(pending #5281)
 async fn native(
     cx: TenantContext<'_>,
     request: &NativeRequest,
@@ -1121,6 +1122,7 @@ pub(crate) fn is_max_alerts_warning(text: &str) -> bool {
 
 /// Every error and warning of every log of a preview, classed; the text is
 /// dropped.
+// unproved(pending #5281)
 fn scan_logs(preview: &Value) -> Logs {
     let mut found = Logs::default();
     let logs = preview
@@ -1423,6 +1425,7 @@ fn event_clock(tenant: &str, clock: Clock) -> Result<(), ConnectorError> {
     }
 }
 
+// unproved(pending #5281)
 async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, ConnectorError> {
     let tenant = cx.tenant.label.tenant.as_str();
     event_clock(tenant, request.clock)?;
@@ -1503,6 +1506,7 @@ fn request_partial(value: &Value) -> bool {
 }
 
 /// The rows of `hits`, at most `limit`.
+// unproved(pending #5281)
 fn observations(
     hits: &[Value],
     request: &RowsRequest,
@@ -1541,6 +1545,7 @@ fn observations(
 const NO_ES_QL_TIME: &str = "the ES|QL query does not keep `@timestamp`, so its rows have no time";
 
 /// The rows of an ES|QL answer: `columns` and `values`.
+// unproved(pending #5281)
 fn esql_rows(
     value: &Value,
     request: &RowsRequest,
@@ -1666,6 +1671,7 @@ fn quoted(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
+// unproved(pending #5281)
 fn lucene_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bins, ConnectorError> {
     let buckets = value
         .pointer("/aggregations/bins/buckets")
@@ -1719,6 +1725,7 @@ fn lucene_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bin
     })
 }
 
+// unproved(pending #5281)
 fn esql_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bins, ConnectorError> {
     let names: Vec<&str> = value
         .get("columns")

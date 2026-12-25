@@ -546,6 +546,7 @@ impl CrowdstrikeBacktest {
 
     /// Polls the job at `url` until it is done, cancelled, cut or out of time:
     /// what it came to, and whether the job is still the tenant's to stop.
+    // unproved(pending #5281)
     async fn poll(
         &self,
         cx: TenantContext<'_>,
@@ -655,6 +656,7 @@ impl CrowdstrikeBacktest {
 
     /// The events of the job of each chunk of `span`, joined: the text of a
     /// chunk is `build(budget)`, which asks for `budget` events and one more.
+    // unproved(pending #5281)
     async fn events(
         &self,
         cx: TenantContext<'_>,
@@ -695,6 +697,7 @@ impl CrowdstrikeBacktest {
         })
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -729,6 +732,7 @@ impl CrowdstrikeBacktest {
         })
     }
 
+    // unproved(pending #5281)
     async fn read_bins(
         &self,
         cx: TenantContext<'_>,

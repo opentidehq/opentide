@@ -108,6 +108,7 @@ pub(super) async fn check(
 }
 
 /// What one hunt's search got, recorded.
+// unproved(pending #5282)
 fn outcome(
     run: &mut TenantRun<'_>,
     rule: &opentide_compile::Rule,

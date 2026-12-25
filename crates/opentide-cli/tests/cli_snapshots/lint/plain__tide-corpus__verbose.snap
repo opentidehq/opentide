@@ -150,6 +150,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   │
   ╰─ help: add the missing keys under metadata
 
+skipped: query_slow_measured: `[queries] max_runtime` is not set in lint.toml, so no run is too long
 ! 24 findings in 12 files · 12 warnings, 12 notes
 → opentide lint --fix · rename 12 files to match their names
 

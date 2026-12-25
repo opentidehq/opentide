@@ -2524,6 +2524,7 @@ pub async fn run_query(
 /// # Errors
 ///
 /// As [`run_query`].
+// unproved(pending #5282)
 pub async fn check_query(
     session: &Session<'_>,
     request: &QueryRequest,

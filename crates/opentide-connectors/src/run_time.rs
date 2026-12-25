@@ -20,6 +20,7 @@ fn of_seconds(value: f64) -> Option<Duration> {
 }
 
 /// A number of `value`, or one that Splunk writes as text.
+// unproved(pending #5281)
 fn number(value: &Json) -> Option<f64> {
     match value {
         Json::Float(float) => Some(*float),
@@ -61,6 +62,7 @@ pub(crate) fn elastic_preview(log: &Value) -> Option<Duration> {
 }
 
 /// Logs Search's and Logs Aggregate's `meta.elapsed` (milliseconds).
+// unproved(pending #5281)
 pub(crate) fn datadog(answer: &Value) -> Option<Duration> {
     let elapsed = answer.pointer("/meta/elapsed")?.as_u64()?;
     Some(Duration::from_millis(elapsed))
@@ -83,6 +85,7 @@ impl Total {
     }
 
     /// A part read, which ran for `time`.
+    // unproved(pending #5281)
     pub(crate) fn add(&mut self, time: Option<Duration>) {
         self.0 = self
             .0

@@ -40,6 +40,7 @@ struct Search {
 }
 
 /// The run: the files read, then each tenant's checks, and the result.
+// unproved(pending #5282)
 pub(super) fn run(
     args: &Args,
     config: &opentide_compile::config::Config,
@@ -270,6 +271,7 @@ async fn check(
 
 /// What one search got, recorded: `true` when the tenant refused the check,
 /// so that its other searches are not sent.
+// unproved(pending #5282)
 #[expect(
     clippy::too_many_arguments,
     reason = "one search's check, its tenant and the run's records"

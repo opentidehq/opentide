@@ -27,6 +27,7 @@ pub const OVER_BUDGET: &str = "backtest_over_budget";
 pub const UNMEASURED: &str = "backtest_unmeasured";
 
 /// The report of `results`.
+// unproved(pending #5281)
 #[expect(
     clippy::too_many_arguments,
     reason = "what one report shows, each part once"

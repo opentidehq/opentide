@@ -379,6 +379,7 @@ impl SplunkBacktest {
         }
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -400,6 +401,7 @@ impl SplunkBacktest {
         })
     }
 
+    // unproved(pending #5281)
     async fn read_bins(
         &self,
         cx: TenantContext<'_>,
@@ -423,6 +425,7 @@ impl SplunkBacktest {
 
     /// The results of each chunk of `span`, joined: the search of a chunk is
     /// `build(chunk)`. Stops once [`MAX_ROWS`] are held.
+    // unproved(pending #5281)
     async fn joined(
         &self,
         cx: TenantContext<'_>,
@@ -563,6 +566,7 @@ impl SplunkBacktest {
 
     /// The results of the finished job at `job`, page by page, up to
     /// [`MAX_ROWS`].
+    // unproved(pending #5281)
     async fn pages(
         &self,
         cx: TenantContext<'_>,
@@ -1466,6 +1470,7 @@ struct Progress {
 }
 
 impl Progress {
+    // unproved(pending #5281)
     fn of(body: &Json) -> Self {
         let content = body
             .get("entry")

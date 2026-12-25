@@ -303,6 +303,7 @@ impl ExabeamBacktest {
         })
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -353,6 +354,7 @@ impl ExabeamBacktest {
         })
     }
 
+    // unproved(pending #5281)
     async fn read_bins(
         &self,
         cx: TenantContext<'_>,

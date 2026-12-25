@@ -389,6 +389,7 @@ impl Sentinel {
 
     /// [`run`](Self::run), and how long Log Analytics says the query ran when
     /// `statistics` asks it to.
+    // unproved(pending #5282)
     async fn timed(
         &self,
         cx: TenantContext<'_>,
@@ -494,6 +495,7 @@ impl Sentinel {
     }
 
     /// [`check`](Self::check), and how long Log Analytics says the query ran.
+    // unproved(pending #5282)
     async fn timed_check(
         &self,
         cx: TenantContext<'_>,

@@ -237,6 +237,7 @@ impl SentinelBacktest {
         self
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -261,6 +262,7 @@ impl SentinelBacktest {
         })
     }
 
+    // unproved(pending #5281)
     async fn read_bins(
         &self,
         cx: TenantContext<'_>,
@@ -379,6 +381,7 @@ impl SentinelBacktest {
 
     /// One send of the query: a slot and a place in the window, the token, the
     /// request, and what the status makes of it.
+    // unproved(pending #5281)
     async fn send_once(
         &self,
         cx: TenantContext<'_>,
@@ -462,6 +465,7 @@ impl SentinelBacktest {
 
     /// The first table of the answer to each chunk of `span`, joined: the
     /// query of a chunk is `build(chunk)`. Stops once [`MAX_ROWS`] are held.
+    // unproved(pending #5281)
     async fn table(
         &self,
         cx: TenantContext<'_>,

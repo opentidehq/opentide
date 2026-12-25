@@ -492,6 +492,7 @@ fn owned_of(
 
 /// A platform's check with a workspace: the strategies, the rules
 /// selected, their tenants, then the check and its result.
+// unproved(pending #5282)
 fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Context<'_>) -> Live {
     let owned = match owned_of(platform, workspace) {
         Ok(owned) => owned,
@@ -1095,6 +1096,7 @@ fn rejections(report: &CheckReport, workspace: &Workspace, env: &Env) -> Vec<Dia
 
 /// A `query_slow_measured` finding for each query that the platform says ran
 /// longer than the team's `max_runtime`, logged as it is found.
+// unproved(pending #5282)
 fn slow_queries(platform: &str, report: &CheckReport, workspace: &Workspace) -> Vec<SlowQuery> {
     let Some(budget) = slow_query::budget(workspace) else {
         return Vec::new();
@@ -1127,6 +1129,7 @@ fn slow_queries(platform: &str, report: &CheckReport, workspace: &Workspace) -> 
 
 /// Puts the slow queries in `result`, and gives them as annotations of their
 /// files under `base`, redacted as [`rejections`] are.
+// unproved(pending #5282)
 fn report_slow(
     result: &mut CommandResult,
     slow: &[SlowQuery],
@@ -1919,6 +1922,7 @@ impl Asking<'_> {
     /// check (refused, unreachable, a failure), as [`Asked::outcome`]
     /// decides. Nothing is logged or reported here: [`generic`] replays
     /// what it met, tenant by tenant.
+    // unproved(pending #5282)
     async fn tenant<'b>(&self, batch: &'b Batch) -> (Vec<Met<'b>>, Ended) {
         let platform = self.platform;
         let tenant = &batch.tenant;
@@ -2073,6 +2077,7 @@ async fn generic(
 /// Logs and reports what one tenant's check met, as a serial run does:
 /// `Ok` when the next tenant is checked (every query asked, or the tenant
 /// refused the check), the failure that stops the check otherwise.
+// unproved(pending #5282)
 fn replay(
     platform: &str,
     batch: &Batch,
@@ -2283,6 +2288,7 @@ fn live_warnings(mut warnings: Vec<String>, result: Option<&QueryOutcome>) -> Ve
 
 /// A query the tenant answered: its errors and warnings logged, and on
 /// Defender a rejected query's XDR tables named.
+// unproved(pending #5282)
 fn answered(
     platform: &str,
     rule: &opentide_compile::Rule,
@@ -2371,6 +2377,7 @@ fn rules_with_block<'a>(batch: &'a Batch, platform: &str) -> Vec<&'a opentide_co
 
 /// What Google's answer for one rule came to: a verdict, a refusal of the
 /// tenant, a timeout, or a failure that stops the check.
+// unproved(pending #5282)
 fn google_secops_outcome(
     run: &mut TenantRun<'_>,
     rule: &opentide_compile::Rule,
@@ -2566,6 +2573,7 @@ async fn google_secops(
 
 /// What Datadog's answer for one rule came to: a verdict, a refusal of the
 /// tenant, a timeout, or a failure that stops the check.
+// unproved(pending #5282)
 fn datadog_outcome(
     run: &mut TenantRun<'_>,
     rule: &opentide_compile::Rule,
@@ -2791,6 +2799,7 @@ fn log_rejected(platform: &str, rule: &opentide_compile::Rule, tenant: &str, err
 }
 
 /// A refused check.
+// unproved(pending #5282)
 fn rejected(
     platform: &str,
     rule: &opentide_compile::Rule,
@@ -2814,6 +2823,7 @@ fn rejected(
 
 /// A check the tenant answered with what says nothing about the query
 /// (`unverified`, #3425): logged as a warning, not a rejection.
+// unproved(pending #5282)
 fn unverified(
     platform: &str,
     rule: &opentide_compile::Rule,
@@ -2844,6 +2854,7 @@ fn unverified(
 }
 
 /// A check that got no answer within *timeout* (`timed_out`).
+// unproved(pending #5282)
 fn timed_out(
     platform: &str,
     rule: &opentide_compile::Rule,
@@ -3034,6 +3045,7 @@ enum RuleFailure {
 
 /// One Elastic rule: the advisories, the Elasticsearch
 /// checks, then a preview of the rule deploy would create.
+// unproved(pending #5282)
 async fn elastic_rule(
     connector: &Elastic,
     context: TenantContext<'_>,
@@ -3145,6 +3157,7 @@ async fn elastic_rule(
 
 /// What one Elastic rule's check came to: an answer, a refusal of the
 /// tenant or of the rule, a timeout, or a failure that stops the check.
+// unproved(pending #5282)
 fn elastic_outcome(
     run: &mut TenantRun<'_>,
     rule: &opentide_compile::Rule,

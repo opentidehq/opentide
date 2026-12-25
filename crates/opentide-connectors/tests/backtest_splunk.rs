@@ -371,7 +371,11 @@ async fn a_search_that_matches_nothing_is_empty_not_truncated_and_reads_no_page(
     stand.job(&fixture("job_empty"), &fixture("empty")).await;
     let request = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
     let rows = stand.backtester().rows(stand.cx(), &request).await.unwrap();
-    assert_eq!(rows, Rows::default());
+    let empty = Rows {
+        run_time: Some(Duration::from_millis(500)),
+        ..Rows::default()
+    };
+    assert_eq!(rows, empty);
     assert_eq!(stand.seen().await.last().unwrap().path, JOB);
 }
 

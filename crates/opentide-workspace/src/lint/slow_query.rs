@@ -75,6 +75,7 @@ pub struct Budget<'w> {
 impl<'w> Budget<'w> {
     /// The budget of `workspace`: none without a `max_runtime`, with the
     /// queries check off, or for a `lint.toml` that cannot be used.
+    // unproved(pending #5360)
     #[must_use]
     pub fn of(workspace: &'w Workspace, reach: Option<&dyn TenantReach>) -> Option<Self> {
         let config = workspace.configuration().resolved.lint_config().ok()?;
@@ -90,6 +91,7 @@ impl<'w> Budget<'w> {
 
     /// The finding of `measured`, when it ran longer than the budget and the
     /// lint is on there.
+    // unproved(pending #5360)
     #[must_use]
     pub fn finding(&self, measured: &Measured) -> Option<SlowQuery> {
         if measured.run_time <= self.max {
@@ -139,6 +141,7 @@ fn millis(time: Duration) -> u64 {
 
 /// `time` as a person writes it, to the millisecond: `0.25s`, `45s`, `2m`,
 /// `1m 30.5s`.
+// unproved(pending #5360)
 fn time_text(time: Duration) -> String {
     let (minutes, rest) = (time.as_secs() / 60, millis(time) % 60_000);
     let seconds = format!("{}s", Duration::from_millis(rest).as_secs_f64());
@@ -154,6 +157,7 @@ fn block_path(platform: &str) -> Vec<String> {
 }
 
 /// The platforms of the blocks of `root` that the lint is on for.
+// unproved(pending #5360)
 pub(super) fn blocks(root: Node<'_>, resolver: &Resolver, object: &Object) -> Vec<&'static str> {
     let Some(Value::Map(blocks)) = fields::mapping(root, "configurations").map(Node::value) else {
         return Vec::new();
@@ -171,6 +175,7 @@ pub(super) fn blocks(root: Node<'_>, resolver: &Resolver, object: &Object) -> Ve
 
 /// What `opentide lint` says of the lint: it asks no tenant. `blocks` are the
 /// platforms of the blocks it is on for, one a block.
+// unproved(pending #5360)
 pub(super) fn skipped(config: &LintConfig, blocks: &[&str]) -> Vec<Skipped> {
     if blocks.is_empty() {
         return Vec::new();
@@ -307,8 +312,8 @@ mod tests {
     fn the_level_is_the_one_lint_toml_gives_the_block() {
         let workspace = workspace(&format!(
             "[queries]\nmax_runtime = \"1s\"\n\n[codes]\n{CODE} = \"info\"\n\n[[overrides]]\nname = \
-             \"splunk\"\nconditions = {{ platform = [\"splunk\"] }}\ncodes = {{ {CODE} = \"off\" }}\n\n\
-             [[overrides]]\nname = \"high\"\nconditions = {{ severity = [\"High\"], platform = \
+             \"splunk\"\nconditions = {{ platforms = [\"splunk\"] }}\ncodes = {{ {CODE} = \"off\" }}\n\n\
+             [[overrides]]\nname = \"high\"\nconditions = {{ severity = [\"High\"], platforms = \
              [\"sentinel\"] }}\ncodes = {{ {CODE} = \"error\" }}\n"
         ));
         let budget = Budget::of(&workspace, None).unwrap();

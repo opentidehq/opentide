@@ -217,6 +217,7 @@ pub struct ExecInput<'a> {
 /// when it was taken for fewer keys than that and held as many as it was
 /// taken for (it would answer with a list that reads as "no values", or a cut
 /// one); else with at most `asked` of them, and none when none were asked.
+// unproved(pending #5281)
 fn fit(mut kept: Measurement, asked: u32) -> Option<Measurement> {
     // A list shorter than what was asked for is complete: it answers any
     // number. One as long as that may have been cut, and answers no more.
@@ -488,6 +489,7 @@ fn with_leftovers(
 /// (`input.now` less the tenant's retention). `scope` is the sources
 /// the platform already resolved for this execution (the self-check's fallback
 /// reuses its parent's), so that the read is made once.
+// unproved(pending #5281)
 #[expect(
     clippy::too_many_lines,
     reason = "one execution, in the order the spec's sections give"

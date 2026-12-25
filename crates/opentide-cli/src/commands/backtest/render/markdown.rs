@@ -34,6 +34,7 @@ pub const MARKER: &str = "<!-- opentide-backtest -->";
 const HEADROOM: f64 = 1.2;
 
 /// The report; `results` are the report's own, redacted.
+// unproved(pending #5281)
 pub fn render(report: &Report, results: &[BacktestResult], lints: &[SlowQuery]) -> String {
     let listed: Vec<&BacktestResult> = results.iter().filter(|result| listed(result)).collect();
     let at = |level: Level| -> Vec<&BacktestResult> {

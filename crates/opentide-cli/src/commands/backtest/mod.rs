@@ -438,6 +438,7 @@ fn run_inner(
 }
 
 /// The budget of each entry and the measurements, as a report.
+// unproved(pending #5281)
 #[expect(
     clippy::too_many_arguments,
     reason = "what one run reads, each part once"
@@ -536,6 +537,7 @@ fn run_measure(
 /// The `query_slow_measured` findings of `results`, which are those of
 /// `entries` in their order: a run of the rule that the platform says took
 /// longer than the team's `max_runtime`.
+// unproved(pending #5281)
 fn slow_queries(
     workspace: &opentide_workspace::Workspace,
     selected: &select::Selected,

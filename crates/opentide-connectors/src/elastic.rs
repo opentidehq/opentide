@@ -3171,6 +3171,7 @@ pub struct PreviewLog {
 
 impl Preview {
     /// The longest `duration` Kibana gives a run of the preview.
+    // unproved(pending #5282)
     pub fn slowest_run(&self) -> Option<std::time::Duration> {
         self.logs()
             .filter_map(|log| crate::run_time::millis(log.duration.get()?))

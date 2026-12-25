@@ -516,6 +516,7 @@ fn failure_lines(failures: &[Json], lines: &mut Vec<String>) {
 }
 
 /// Live query validation: queries sent per tenant, and the verdict.
+// unproved(pending #5285)
 pub fn query_summary(result: &Json, message: Option<&str>) -> String {
     let platform = text(result, "platform");
     let title = format!("opentide validate query --platform {platform}")
@@ -549,6 +550,7 @@ pub fn query_summary(result: &Json, message: Option<&str>) -> String {
 
 /// The queries that ran longer than the team's `max_runtime`: the query's file
 /// and line, the tenant and how long it ran.
+// unproved(pending #5285)
 fn slow_table(result: &Json, lines: &mut Vec<String>) {
     let Some(Json::Array(items)) = result.get("lints") else {
         return;

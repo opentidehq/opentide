@@ -24,6 +24,7 @@ use crate::commands::slow_query::SlowQuery;
 use crate::render::table::{Column, Table};
 
 /// The table, its footer and the samples, as text ending in a newline.
+// unproved(pending #5281)
 pub fn render(results: &[BacktestResult], slow: &[SlowQuery]) -> String {
     let rows: Vec<&BacktestResult> = results.iter().filter(|result| listed(result)).collect();
     if rows.is_empty() {
@@ -110,6 +111,7 @@ pub fn render(results: &[BacktestResult], slow: &[SlowQuery]) -> String {
 }
 
 /// The slow queries, a line each, after an empty one; nothing without one.
+// unproved(pending #5281)
 fn slow_lines(lints: &[SlowQuery]) -> String {
     if lints.is_empty() {
         return String::new();
