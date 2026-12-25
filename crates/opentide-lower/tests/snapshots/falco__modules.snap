@@ -560,3 +560,19 @@ my.port startswith 46
 ## glob over a field of no known type reads a number as its text
 my.port glob "46*"
 {"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"name":"my_plugin","node":"source"},"node":"filter","where":{"as":"string","at":[0,18],"case":"exact","missing":false,"op":"glob","test":{"field":"my.port"},"values":[{"const":"46*"}],"wildcards":"*?"}}},"profile":"falco/1"}
+
+## in of another field asks every value of one that may be a list
+x.f in val(y.g)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"at":[0,15],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,15],"elements":"all","missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"field":"y.g"}]}}},"profile":"falco/1"}
+
+## join of one part keeps a separator that is a field
+join(proc.pname, (proc.name)) = a
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"at":[0,33],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,33],"truth":{"args":[{"row":true},{"const":"join(proc.pname, (proc.name)) = a"}],"at":[0,33],"box":"join","on_failure":"missing","why":"unsupported"}}}},"profile":"falco/1"}
+
+## join of no parts keeps a separator that is a field
+join(proc.pname, ()) = ""
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"at":[0,25],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,25],"truth":{"args":[{"row":true},{"const":"join(proc.pname, ()) = \"\""}],"at":[0,25],"box":"join","on_failure":"missing","why":"unsupported"}}}},"profile":"falco/1"}
+
+## a box over the event is answered for each event
+b64(proc.cmdline) = id
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"at":[0,22],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,22],"truth":{"args":[{"row":true},{"const":"b64(proc.cmdline) = id"}],"at":[0,22],"box":"b64","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}},"profile":"falco/1"}

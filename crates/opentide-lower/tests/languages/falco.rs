@@ -429,3 +429,93 @@ fn what_falco_refuses_is_a_box() {
         assert_eq!(whys, [why], "{query}: {module}");
     }
 }
+
+/// Every box of a module, wherever it stands.
+fn boxes(of: &Value, into: &mut Vec<Value>) {
+    match of {
+        Value::Object(members) => {
+            if members.contains_key("box") {
+                into.push(of.clone());
+            }
+            members.values().for_each(|of| boxes(of, into));
+        }
+        Value::Array(items) => items.iter().for_each(|of| boxes(of, into)),
+        _ => {}
+    }
+}
+
+fn boxes_of(query: &str, with: &Value) -> Vec<Value> {
+    let lowered = lower(query, &definitions(with)).expect("a module");
+    assert_eq!(lowered.gave_up, None, "{query}");
+    let module = serde_json::from_str(&lowered.module.write()).expect("JSON");
+    let mut all = Vec::new();
+    boxes(&module, &mut all);
+    all
+}
+
+/// What only the event decides is asked of the event and the text of the test:
+/// a box that reads its arguments only has to have the event among them.
+#[test]
+fn a_box_over_the_event_is_given_the_event() {
+    for (query, name) in [
+        ("b64(proc.cmdline) = id", "b64"),
+        ("getopt(proc.args, \"nt:\")[t] = value", "getopt"),
+        ("evt.rawarg.flags = 1", "evt.rawarg"),
+    ] {
+        let all = boxes_of(query, &json!({}));
+        assert_eq!(all.len(), 1, "{query}: {all:?}");
+        let made = &all[0];
+        assert_eq!(made["box"], name, "{query}");
+        assert_eq!(
+            made["args"],
+            json!([{"row": true}, {"const": query}]),
+            "{query}"
+        );
+        assert_eq!(made["reads"], "args", "{query}");
+        assert_eq!(made["same_answer"], "always", "{query}");
+    }
+}
+
+/// A condition is true or false: where the host fails, a box is `missing`, so
+/// its test is false and its row goes on.
+#[test]
+fn no_box_stops_its_row_when_the_host_fails() {
+    let refused = json!({"exceptions": [
+        {"name": "e", "fields": ["proc.name", "fd.name"], "values": [["a"]]}
+    ]});
+    let none = json!({});
+    for (query, with) in [
+        ("proc.pid = 0x10", &none),
+        ("b64(proc.name) = x", &none),
+        ("proc.name in three", &none),
+        ("proc.name glob val(proc.pname)", &none),
+        ("fd.sip.name = a", &none),
+        ("nothing", &none),
+        ("evt.type = open", &refused),
+    ] {
+        let all = boxes_of(query, with);
+        assert!(!all.is_empty(), "{query}");
+        for made in all {
+            assert_eq!(made["on_failure"], "missing", "{query}: {made}");
+        }
+    }
+}
+
+/// Whether the bytes of one field are in those of another is no equality, so
+/// only the host says. `evt.buffer` is the one field of bytes, so no log tells
+/// the two readings apart.
+#[test]
+fn bytes_of_another_field_are_a_box() {
+    for op in ["bcontains", "bstartswith"] {
+        let query = format!("evt.buffer {op} val(evt.buffer)");
+        let all = boxes_of(&query, &json!({}));
+        assert_eq!(all.len(), 1, "{query}: {all:?}");
+        let made = &all[0];
+        assert_eq!(made["box"], op, "{query}");
+        let args = made["args"].as_array().expect("arguments");
+        assert_eq!(args.len(), 3, "{query}: {made}");
+        assert_eq!(args[0]["field"], "evt.buffer", "{query}");
+        assert_eq!(args[1]["field"], "evt.buffer", "{query}");
+        assert_eq!(args[2]["const"], query, "{query}");
+    }
+}
