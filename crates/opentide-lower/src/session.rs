@@ -12,7 +12,7 @@ use opentide_mir::{Checked, Kind as Is, Problem};
 use crate::alert::Alert;
 use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, list, object, text};
 use crate::profile::Profile;
-use crate::seal::{Broken, Connective, Outline, Shape, seal};
+use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
 use crate::words::BoxRows;
 
 /// How deep a plan may nest before the rest of it gets a plan of its own. A
@@ -324,7 +324,9 @@ impl<'q> Session<'q> {
             let all = self.tokenizers.iter().map(|(n, p)| (n.as_str(), text(p)));
             of.push(("tokenizers", object(all.collect())));
         }
-        match seal(object(of), &self.outline, self.text.len()) {
+        let draft = object(of);
+        let guide = Guide::of(&draft, &self.outline);
+        match seal(draft, &self.outline, &guide, self.text.len()) {
             Ok(module) => Ok(Lowered {
                 module,
                 left_out: self.left_out,
@@ -389,13 +391,16 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
             },
         ),
     ]);
-    seal(draft, &Outline::default(), query.len()).map_or(Err(Refused::Long), |module| {
-        Ok(Lowered {
-            module,
-            left_out: Vec::new(),
-            gave_up: Some(because),
-        })
-    })
+    seal(draft, &Outline::default(), &Guide::default(), query.len()).map_or(
+        Err(Refused::Long),
+        |module| {
+            Ok(Lowered {
+                module,
+                left_out: Vec::new(),
+                gave_up: Some(because),
+            })
+        },
+    )
 }
 
 fn said(broken: &Broken, query: &str) -> String {
