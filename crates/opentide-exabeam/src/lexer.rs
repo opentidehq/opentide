@@ -20,7 +20,9 @@ use opentide_parse::{Lexeme, lexeme_copy};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_tiles_push, lexeme_span, quoted_ref, tiled, tiles};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{Work, chain_paid, lemma_ascii_char, lemma_chain_bound, no_work, paid};
+use opentide_spec::{
+    Work, ascii_lower, chain_paid, lemma_ascii_char, lemma_chain_bound, no_work, paid,
+};
 #[cfg(test)]
 use rowan::{TextRange, TextSize};
 use vstd::prelude::*;
@@ -216,7 +218,7 @@ impl Quotes {
 pub const KEYWORD_WINDOW: usize = 8;
 
 /// `c` in lower case, as `u8::to_ascii_lowercase`.
-#[verus_verify]
+#[verus_spec(r => ensures r == ascii_lower(c))]
 #[expect(
     clippy::manual_range_contains,
     reason = "Verus has no specification of `contains`"
@@ -276,6 +278,8 @@ fn count_reads(n: usize) {
     requires
         n <= KEYWORD_WINDOW,
     ensures
+        r is Some <==> keyword@.len() <= n && starts_keyword(w@, keyword@),
+        r matches Some(l) ==> l == keyword@.len(),
         r matches Some(l) ==> 0 < l <= n && w@[l - 1] < 0x80u8,
 )]
 fn keyword_at(w: [u8; 8], n: usize, keyword: &[u8]) -> Option<usize> {
@@ -287,6 +291,7 @@ fn keyword_at(w: [u8; 8], n: usize, keyword: &[u8]) -> Option<usize> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             t <= keyword@.len() <= n <= KEYWORD_WINDOW,
+            forall|k: int| 0 <= k < t ==> ascii_lower(#[trigger] w@[k]) == ascii_lower(keyword@[k]),
         decreases keyword@.len() - t,
     ))]
     while t < keyword.len() {
@@ -814,6 +819,13 @@ pub open spec fn keyword_k() -> int {
 /// scans' `quote_k + quote_f`, and the keyword cuts' `keyword_k`.
 pub open spec fn work_c() -> int {
     quote_k() + quote_f() + keyword_k()
+}
+
+/// Whether the window starts with `keyword`, in any case, its last byte ASCII.
+pub open spec fn starts_keyword(w: Seq<u8>, keyword: Seq<u8>) -> bool {
+    &&& 0 < keyword.len() <= w.len()
+    &&& w[keyword.len() - 1] < 0x80u8
+    &&& forall|k: int| 0 <= k < keyword.len() ==> ascii_lower(#[trigger] w[k]) == ascii_lower(keyword[k])
 }
 
 /// The reference scan of a quoted string, from `i`, with no memo: a delimiter
