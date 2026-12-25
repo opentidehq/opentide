@@ -78,7 +78,7 @@ BY_HAND = {
     },
     **{
         f"crates/opentide-lower/tests/languages/{language}.rs": {
-            "every_public_rule_lowers": "reads Elastic's rules, whose licence keeps them out of here",
+            "every_public_rule_lowers": "reads Elastic's rules, which are not ours to ship",
         }
         for language in ("eql", "esql")
     },
