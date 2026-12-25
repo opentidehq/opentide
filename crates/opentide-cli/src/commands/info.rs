@@ -965,4 +965,208 @@ mod tests {
         assert_eq!(report.outcome.exit_code, ExitCode::Usage);
         assert_eq!(report.outcome.failure.unwrap().code, USAGE_INVALID_VALUE);
     }
+
+    /// A workspace in a fresh folder holding `files`.
+    fn workspace_of(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    fn info(dir: &Path, args: &Args) -> Report {
+        let env = Env::default();
+        let repo = dir.to_string_lossy().into_owned();
+        run(
+            args,
+            &Context {
+                repo: Some(&repo),
+                env: &env,
+                cwd: dir,
+                version: "0",
+                text: true,
+            },
+        )
+    }
+
+    fn section(name: &str) -> Args {
+        Args {
+            section: Some(name.into()),
+            ..Args::default()
+        }
+    }
+
+    fn printed(report: &Report) -> Vec<String> {
+        report
+            .body
+            .iter()
+            .flat_map(|block| match block {
+                Block::Lines(lines) => lines.iter().map(Text::as_plain).collect(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_family_with_no_object_says_none_was_found() {
+        let dir = workspace_of(&[]);
+        for family in ["rules", "threats", "objectives"] {
+            let report = info(dir.path(), &section(family));
+            assert_eq!(printed(&report), [format!("No {family} found")]);
+        }
+    }
+
+    #[test]
+    fn an_unknown_vocabulary_is_refused_with_the_closest_name() {
+        let dir = workspace_of(&[]);
+        let report = info(
+            dir.path(),
+            &Args {
+                name: Some("tlpp".into()),
+                ..section("vocab")
+            },
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+        assert!(
+            report
+                .outcome
+                .message
+                .starts_with("Unknown vocabulary: tlpp. Available: "),
+            "{}",
+            report.outcome.message
+        );
+        let failure = report.outcome.failure.unwrap();
+        assert_eq!(failure.code, USAGE_INVALID_CHOICE);
+        assert_eq!(failure.argument.as_deref(), Some("name"));
+        assert_eq!(failure.suggestion.as_deref(), Some("tlp"));
+    }
+
+    #[test]
+    fn strict_fails_the_run_when_a_file_did_not_load() {
+        let dir = workspace_of(&[("objects/rules/broken.yaml", "name: [unclosed\n")]);
+        let lax = info(dir.path(), &Args::default());
+        assert_eq!(lax.outcome.status, Status::Issues);
+        assert_eq!(lax.outcome.exit_code, ExitCode::Success);
+        let strict = info(
+            dir.path(),
+            &Args {
+                strict: true,
+                ..Args::default()
+            },
+        );
+        assert_eq!(strict.outcome.status, Status::Failed);
+        assert_eq!(strict.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            strict.outcome.message,
+            "Repository has objects that failed to load"
+        );
+        let failure = strict.outcome.failure.unwrap();
+        assert_eq!(
+            (failure.code.as_ref(), failure.message.as_str()),
+            (ISSUES_FOUND, "Repository has objects that failed to load")
+        );
+    }
+
+    #[test]
+    fn the_catalogue_text_counts_objects_signals_edges_and_techniques() {
+        let threat = "name: Actor\nmetadata:\n  uuid: 00000000-0000-4000-8001-000000000001\n  \
+                      schema: threat::1.0\nthreat:\n  mitre_attack: [T1059, T9999]\n";
+        let objective = "name: Detect\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  \
+                         schema: objective::1.0\nobjective:\n  \
+                         threats: [00000000-0000-4000-8001-000000000001]\n  signals:\n    \
+                         - name: Logon\n      uuid: 00000000-0000-4000-8099-000000000001\n";
+        let rule = "name: Rule\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  \
+                    schema: rule::1.0\n\
+                    detection_model: 00000000-0000-4000-8002-000000000001\n";
+        let lost = "name: Lost\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000002\n  \
+                    schema: rule::1.0\n\
+                    detection_model: 00000000-0000-4000-8002-00000000ffff\n";
+        let dir = workspace_of(&[
+            ("objects/threats/t.yaml", threat),
+            ("objects/objectives/o.yaml", objective),
+            ("objects/rules/r.yaml", rule),
+            ("objects/rules/lost.yaml", lost),
+            ("objects/rules/broken.yaml", "name: [unclosed\n"),
+        ]);
+        let lines = printed(&info(dir.path(), &section("catalog")));
+        let matrix = catalogue::build(
+            &crate::commands::open(placement(dir.path().to_str(), &Env::default(), dir.path()).1)
+                .unwrap(),
+        )
+        .attack;
+        // The counts sit in a column as wide as the ATT&CK line's.
+        let attack = format!("1 of {} techniques", matrix.techniques.len());
+        let row = |name: &str, value: &str, detail: &str| {
+            let width = attack.len();
+            format!("{name:>11}  {value:<width$}  {detail}")
+                .trim_end()
+                .to_owned()
+        };
+        assert_eq!(
+            lines,
+            [
+                row("objects", "5", "1 threat · 1 objective · 2 rules"),
+                row("signals", "1", ""),
+                row("edges", "5", ""),
+                row("", "1", "covers"),
+                row("", "2", "implements"),
+                row("", "2", "technique"),
+                row("", "1", "missing: name no object"),
+                row(
+                    "att&ck",
+                    &attack,
+                    &format!("{} tactics", matrix.tactics.len())
+                ),
+                row("load errors", "1", ""),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_platform_with_no_capability_says_none() {
+        let mut platform = PlatformInfo::default();
+        platform.name = "acme".into();
+        let lines: Vec<String> = summary_lines("0", &[platform])
+            .iter()
+            .map(Text::as_plain)
+            .collect();
+        assert_eq!(
+            lines[1],
+            format!("platforms  {}  disabled · none", data::label("acme"))
+        );
+    }
+
+    #[test]
+    fn a_pin_to_an_undefined_revision_of_a_field_no_model_has_says_both() {
+        let detail = data::VocabDetail {
+            overview: data::VocabOverview {
+                name: "tlp".into(),
+                title: "TLP".into(),
+                entries: 0,
+                removed: 0,
+                latest_revision: None,
+                staged: false,
+            },
+            key: "name",
+            stages: Vec::new(),
+            revisions: Vec::new(),
+            pins: vec![data::Pin {
+                schema: "rule::9.0".into(),
+                field: "metadata.tlp".into(),
+                revision: "1.9".into(),
+                defined: false,
+                admitted: 0,
+                scoped: None,
+            }],
+        };
+        let tables = vocab_detail_tables(&detail);
+        assert_eq!(
+            tables[2].rows,
+            [["rule::9.0", "metadata.tlp", "1.9 (undefined)", "0", "?"]]
+        );
+    }
 }

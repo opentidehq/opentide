@@ -6,7 +6,9 @@
 //!
 //! What is proved: the module of a query (`alerting`) gives an event exactly when
 //! the query finds it, as `meaning` defines that, for every query, event and answer
-//! of Datadog's. `docs/internal/proofs.md` lists what it trusts.
+//! of Datadog's, where `Lowered::unread` is empty. The pattern of a wildcard may
+//! be one that a module does not read, and its test is then a box.
+//! `docs/internal/proofs.md` lists what it trusts.
 
 pub mod bounds;
 pub mod clause;
@@ -102,7 +104,7 @@ pub fn lower(query: &str, surface: Surface) -> Result<Lowered, Refused> {
 /// The module of a query that is read: the events that it finds.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.gave_up is None && s.named().len() == 0 ==> {
+        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], query@, surface, *part)
         },
@@ -140,9 +142,12 @@ fn alerting(
             }
         }
     }
-    let r = s.finish(plan);
+    // A wildcard becomes a pattern that grows with the query and holds its
+    // characters, so it may be one a module does not read (a very long word, a
+    // `<` beside `?`): its part is a box, and the rest of the query stays.
+    let r = s.finish_boxing(plan);
     proof! {
-        if r is Ok && r->Ok_0.gave_up is None && named.len() == 0 {
+        if r is Ok && r->Ok_0.gave_up is None && r->Ok_0.unread@.len() == 0 && named.len() == 0 {
             let it = r->Ok_0;
             assert(named.push(("main"@, main)) =~= seq![("main"@, main)]);
             lemma_member_of_one("main"@, main);

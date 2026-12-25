@@ -1897,4 +1897,695 @@ mod tests {
         assert!(!app.quit);
         assert_eq!(app.visibility_filter, "q");
     }
+
+    use super::super::model::{LoadError, LogSource, TechniqueCoverage};
+    use opentide_workspace::views::chains::ChainEdge;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::MouseButton;
+
+    use crate::tui::configuration::{ConfigFile, ConfigurationView};
+
+    fn entry(catalogue: &mut Catalogue, kind: Kind, uuid: &str, name: &str, parents: &[&str]) {
+        catalogue.entries.insert(
+            uuid.to_owned(),
+            Entry {
+                uuid: uuid.to_owned(),
+                kind,
+                name: name.to_owned(),
+                path: None,
+                parents: parents.iter().map(|parent| (*parent).to_owned()).collect(),
+            },
+        );
+    }
+
+    /// One threat with an objective and a rule, two objectives without a
+    /// threat (one with a rule), a rule without an objective and a file that
+    /// did not load.
+    fn catalogue() -> Catalogue {
+        let mut catalogue = Catalogue::default();
+        entry(&mut catalogue, Kind::Threat, "t1", "Alpha", &[]);
+        entry(&mut catalogue, Kind::Objective, "o1", "Cover", &["t1"]);
+        entry(&mut catalogue, Kind::Rule, "r1", "Detect", &["o1"]);
+        entry(&mut catalogue, Kind::Objective, "o2", "Orphan", &["gone"]);
+        entry(&mut catalogue, Kind::Rule, "r2", "Below", &["o2"]);
+        entry(&mut catalogue, Kind::Objective, "o3", "Second", &[]);
+        entry(&mut catalogue, Kind::Rule, "r3", "Loose", &[]);
+        catalogue.load_errors.push(LoadError {
+            path: Some(PathBuf::from("objects/rules/bad.yaml")),
+            message: "unclosed".into(),
+        });
+        catalogue
+    }
+
+    const TREE: [&str; 11] = [
+        "▼ Alpha  1 objective · 1 rule",
+        "└── ▼ Cover  1 rule",
+        "    └── Detect",
+        "▼ Objectives without a threat (2)",
+        "├── ▼ Orphan  1 rule",
+        "│   └── Below",
+        "└── Second  0 rules",
+        "▼ Rules without an objective (1)",
+        "└── Loose",
+        "▼ Files that failed to load (1)",
+        "└── bad.yaml",
+    ];
+
+    fn shown(catalogue: Catalogue) -> App {
+        let mut app = app();
+        app.finish(Done::Loaded(Ok(catalogue)));
+        app
+    }
+
+    fn key(app: &mut App, code: KeyCode) {
+        app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn typed(app: &mut App, text: &str) {
+        for ch in text.chars() {
+            key(app, KeyCode::Char(ch));
+        }
+    }
+
+    fn control(app: &mut App, ch: char) {
+        app.on_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+    }
+
+    fn mouse(app: &mut App, kind: MouseEventKind) {
+        app.on_mouse(MouseEvent {
+            kind,
+            column: 50,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        });
+    }
+
+    /// The columns `from..to` of each row of the body on a 100 × `height`
+    /// screen.
+    fn body(app: &mut App, height: u16, from: u16, to: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(100, height)).expect("a terminal");
+        terminal.draw(|frame| app.draw(frame)).expect("drawn");
+        let buffer = terminal.backend().buffer();
+        (2..height - 2)
+            .map(|y| {
+                (from..to)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// The tree's column: 39 cells and a border.
+    fn tree_column(app: &mut App, height: u16) -> Vec<String> {
+        body(app, height, 0, 39)
+    }
+
+    /// The detail pane beside the tree.
+    fn detail_column(app: &mut App, height: u16) -> Vec<String> {
+        body(app, height, 41, 100)
+    }
+
+    fn tree(app: &App) -> Vec<String> {
+        app.tree_lines(80)
+            .iter()
+            .map(super::super::text::plain)
+            .collect()
+    }
+
+    fn detail(app: &App) -> Vec<String> {
+        app.detail_lines(80)
+            .0
+            .iter()
+            .map(super::super::text::plain)
+            .collect()
+    }
+
+    #[test]
+    fn the_tree_groups_what_no_threat_leads_to() {
+        let app = shown(catalogue());
+        assert_eq!(tree(&app), TREE);
+        assert_eq!(app.selected, Node::Object("t1".into()));
+    }
+
+    #[test]
+    fn a_file_with_no_path_is_listed_as_unknown() {
+        let mut catalogue = Catalogue::default();
+        catalogue.load_errors.push(LoadError {
+            path: None,
+            message: "unclosed".into(),
+        });
+        let mut app = shown(catalogue);
+        assert_eq!(
+            tree(&app),
+            ["▼ Files that failed to load (1)", "└── unknown file"]
+        );
+        key(&mut app, KeyCode::Down);
+        assert_eq!(
+            detail(&app),
+            [
+                "",
+                "",
+                "error[yaml_parse]: unclosed",
+                "",
+                "The index does not record this object's file.",
+            ]
+        );
+    }
+
+    #[test]
+    fn enter_folds_an_objective_or_a_group_and_opens_it_again() {
+        let mut app = shown(catalogue());
+        // An objective: its rules go.
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            tree(&app)[..3],
+            [
+                "▼ Alpha  1 objective · 1 rule",
+                "└── ▶ Cover  1 rule",
+                "▼ Objectives without a threat (2)",
+            ]
+        );
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(tree(&app), TREE);
+        // A group: its objects go, the next group stays.
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.selected, Node::Group("objective"));
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            tree(&app)[3..5],
+            [
+                "▶ Objectives without a threat (2)",
+                "▼ Rules without an objective (1)",
+            ]
+        );
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            tree(&app)[4..6],
+            [
+                "▶ Rules without an objective (1)",
+                "▼ Files that failed to load (1)",
+            ]
+        );
+    }
+
+    #[test]
+    fn enter_on_an_object_with_nothing_below_does_nothing() {
+        let mut app = shown(catalogue());
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(tree(&app), TREE);
+        assert_eq!(app.selected, Node::Object("r1".into()));
+    }
+
+    #[test]
+    fn selecting_a_folded_object_opens_the_tree_on_it() {
+        let mut app = shown(catalogue());
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(tree(&app)[0], "▶ Alpha  1 objective · 1 rule");
+        app.show_tab(1);
+        app.select("r1");
+        assert_eq!(app.tab, 0);
+        assert_eq!(tree(&app), TREE);
+        // The cursor is on it: Up goes to its objective.
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.selected, Node::Object("o1".into()));
+    }
+
+    #[test]
+    fn the_tree_scrolls_to_keep_the_cursor_in_view() {
+        let mut app = shown(catalogue());
+        assert_eq!(tree_column(&mut app, 8), TREE[..4]);
+        key(&mut app, KeyCode::End);
+        assert_eq!(app.selected, Node::LoadError(0));
+        assert_eq!(tree_column(&mut app, 8), TREE[7..]);
+        // One row up stays within the window; the top row follows the cursor.
+        for _ in 0..4 {
+            key(&mut app, KeyCode::Up);
+        }
+        assert_eq!(tree_column(&mut app, 8), TREE[6..10]);
+        key(&mut app, KeyCode::Home);
+        assert_eq!(app.selected, Node::Object("t1".into()));
+        assert_eq!(tree_column(&mut app, 8), TREE[..4]);
+    }
+
+    #[test]
+    fn keys_on_a_tree_with_no_row_do_nothing() {
+        let mut app = shown(catalogue());
+        app.rows.clear();
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.selected, Node::Object("t1".into()));
+        assert!(tree(&app).is_empty());
+    }
+
+    #[test]
+    fn page_keys_and_the_wheel_scroll_the_detail_pane() {
+        let mut app = shown(catalogue());
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        let page = [
+            "Detect  rule",
+            "r1",
+            "",
+            "",
+            "Language server",
+            "✓ Nothing to report",
+            "",
+            "Last validate run",
+        ];
+        assert_eq!(detail_column(&mut app, 8), page[..4]);
+        // Four rows of pane: a page is three.
+        key(&mut app, KeyCode::PageDown);
+        assert_eq!(detail_column(&mut app, 8), page[3..7]);
+        key(&mut app, KeyCode::PageUp);
+        assert_eq!(detail_column(&mut app, 8), page[..4]);
+        mouse(&mut app, MouseEventKind::ScrollDown);
+        mouse(&mut app, MouseEventKind::ScrollDown);
+        assert_eq!(detail_column(&mut app, 8)[0], page[6]);
+        mouse(&mut app, MouseEventKind::ScrollUp);
+        assert_eq!(detail_column(&mut app, 8), page[3..7]);
+        // A click or a move scrolls nothing.
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left));
+        mouse(&mut app, MouseEventKind::Moved);
+        assert_eq!(detail_column(&mut app, 8), page[3..7]);
+    }
+
+    #[test]
+    fn the_results_scroll_by_line_page_and_end_and_follow_again() {
+        let mut app = shown(catalogue());
+        // The page is the detail pane's height, less one.
+        body(&mut app, 8, 0, 100);
+        app.results = (0..10).map(|n| Line::raw(format!("line {n}"))).collect();
+        key(&mut app, KeyCode::Char('3'));
+        let window = |app: &mut App, first: usize| {
+            let expected: Vec<String> = (first..first + 4).map(|n| format!(" line {n}")).collect();
+            assert_eq!(body(app, 8, 0, 100), expected);
+        };
+        window(&mut app, 6);
+        key(&mut app, KeyCode::Up);
+        window(&mut app, 5);
+        key(&mut app, KeyCode::PageUp);
+        window(&mut app, 2);
+        key(&mut app, KeyCode::Down);
+        window(&mut app, 3);
+        key(&mut app, KeyCode::PageDown);
+        window(&mut app, 6);
+        key(&mut app, KeyCode::Home);
+        window(&mut app, 0);
+        mouse(&mut app, MouseEventKind::ScrollDown);
+        window(&mut app, 3);
+        mouse(&mut app, MouseEventKind::ScrollUp);
+        window(&mut app, 0);
+        // Scrolled away, new lines do not move the view; End follows again.
+        app.results.push(Line::raw("line 10"));
+        window(&mut app, 0);
+        key(&mut app, KeyCode::End);
+        window(&mut app, 7);
+    }
+
+    #[test]
+    fn the_wheel_leaves_the_other_tabs_alone() {
+        let mut app = shown(catalogue());
+        key(&mut app, KeyCode::Char('2'));
+        mouse(&mut app, MouseEventKind::ScrollDown);
+        assert_eq!(app.detail_scroll, 0);
+        assert_eq!(app.results_scroll, 0);
+        assert!(app.results_follow);
+    }
+
+    #[test]
+    fn before_the_catalogue_is_read_the_tabs_are_empty_and_their_keys_do_nothing() {
+        let mut app = app();
+        for tab in ['2', '4', '5', '6'] {
+            key(&mut app, KeyCode::Char(tab));
+            for code in [KeyCode::Down, KeyCode::Enter, KeyCode::Char('+')] {
+                key(&mut app, code);
+            }
+            assert_eq!(body(&mut app, 8, 0, 100), ["", "", "", ""], "tab {tab}");
+        }
+        assert_eq!(app.tab, 5);
+        key(&mut app, KeyCode::Char('1'));
+        key(&mut app, KeyCode::Char('f'));
+        assert_eq!(app.selected, Node::Nothing);
+        assert_eq!(app.status, "");
+        assert_eq!(
+            tree_column(&mut app, 8),
+            ["Loading the catalogue…", "", "", ""]
+        );
+        assert_eq!(detail_column(&mut app, 8), ["", "", "", ""]);
+    }
+
+    fn coverage_row(technique: &str, rules: &[&str]) -> TechniqueCoverage {
+        TechniqueCoverage {
+            technique: technique.into(),
+            rules: rules.iter().map(|rule| (*rule).to_owned()).collect(),
+            referenced_by: Vec::new(),
+            own: Vec::new(),
+            inherited: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn up_and_down_choose_the_technique_enter_opens() {
+        let mut with_coverage = catalogue();
+        with_coverage.coverage = vec![
+            coverage_row("T1001", &["r1"]),
+            coverage_row("T1002", &["r2"]),
+            coverage_row("T1003", &[]),
+            coverage_row("T1004", &["r3"]),
+        ];
+        // With no row the arrows have nothing to move.
+        let mut app = shown(catalogue());
+        key(&mut app, KeyCode::Char('2'));
+        key(&mut app, KeyCode::Down);
+        app.finish(Done::Loaded(Ok(with_coverage)));
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        // A technique no rule detects opens nothing.
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.tab, 1);
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.tab, 0);
+        assert_eq!(app.selected, Node::Object("r2".into()));
+    }
+
+    #[test]
+    fn up_and_down_choose_the_log_source_enter_opens() {
+        let mut catalogue = catalogue();
+        catalogue.visibility.present = true;
+        catalogue.visibility.logsources = ["r1", "r3"]
+            .iter()
+            .map(|rule| LogSource {
+                name: format!("source-{rule}"),
+                rules: vec![(*rule).to_owned()],
+                ..LogSource::default()
+            })
+            .collect();
+        let mut app = shown(catalogue.clone());
+        key(&mut app, KeyCode::Char('4'));
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        // Typing a filter, the arrows move nothing.
+        key(&mut app, KeyCode::Char('/'));
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.selected, Node::Object("r3".into()));
+        key(&mut app, KeyCode::Char('4'));
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.selected, Node::Object("r1".into()));
+        // Read again with one row fewer, the highlight is on the last one.
+        key(&mut app, KeyCode::Char('4'));
+        key(&mut app, KeyCode::Down);
+        catalogue.visibility.logsources.truncate(1);
+        app.finish(Done::Loaded(Ok(catalogue.clone())));
+        let mut fresh = shown(catalogue);
+        key(&mut fresh, KeyCode::Char('4'));
+        assert_eq!(body(&mut app, 20, 0, 100), body(&mut fresh, 20, 0, 100));
+        assert_eq!(app.visibility.selected(), Some(0));
+    }
+
+    fn file(key: &str, raw_lines: usize) -> ConfigFile {
+        ConfigFile {
+            key: key.into(),
+            raw: Some(
+                (1..=raw_lines)
+                    .map(|n| format!("{key} = {n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    + "\n",
+            ),
+            ..ConfigFile::default()
+        }
+    }
+
+    #[test]
+    fn the_configuration_keys_choose_a_file_and_page_through_it() {
+        let mut catalogue = catalogue();
+        catalogue.configuration = ConfigurationView {
+            files: vec![file("a.toml", 9), file("b.toml", 9)],
+            ..ConfigurationView::default()
+        };
+        let mut app = shown(catalogue.clone());
+        key(&mut app, KeyCode::Char('5'));
+        key(&mut app, KeyCode::Char('t'));
+        let detail = |app: &mut App| body(app, 8, 35, 100);
+        let lines = |key: &str, first: usize| -> Vec<String> {
+            (first..first + 4)
+                .map(|n| format!("{n} {key} = {n}"))
+                .collect()
+        };
+        assert_eq!(detail(&mut app), lines("a.toml", 1));
+        key(&mut app, KeyCode::PageDown);
+        assert_eq!(detail(&mut app), lines("a.toml", 4));
+        key(&mut app, KeyCode::PageUp);
+        assert_eq!(detail(&mut app), lines("a.toml", 1));
+        // Another file starts at its top.
+        key(&mut app, KeyCode::PageDown);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(detail(&mut app), lines("b.toml", 1));
+        // A key the tab does not use does nothing.
+        key(&mut app, KeyCode::Left);
+        assert_eq!(detail(&mut app), lines("b.toml", 1));
+        key(&mut app, KeyCode::Up);
+        assert_eq!(detail(&mut app), lines("a.toml", 1));
+        // Read again with one file fewer, the highlight is on the last one.
+        key(&mut app, KeyCode::Down);
+        catalogue.configuration.files.truncate(1);
+        app.finish(Done::Loaded(Ok(catalogue)));
+        assert_eq!(detail(&mut app), lines("a.toml", 1));
+    }
+
+    #[test]
+    fn the_chain_is_recentred_narrowed_and_walked_with_its_keys() {
+        let mut catalogue = Catalogue::default();
+        for (uuid, name) in [("a", "Alpha"), ("b", "Bravo"), ("c", "Charlie")] {
+            entry(&mut catalogue, Kind::Threat, uuid, name, &[]);
+        }
+        catalogue.chains = [("a", "b"), ("b", "c")]
+            .iter()
+            .map(|(source, target)| ChainEdge {
+                source: (*source).into(),
+                target: (*target).into(),
+                stage: "sequence".into(),
+                label: "then",
+                relations: Vec::new(),
+                descriptions: Vec::new(),
+                merged: false,
+                missing: false,
+                directed: true,
+            })
+            .collect();
+        let mut app = shown(catalogue);
+        key(&mut app, KeyCode::Char('6'));
+        let header = |app: &mut App| body(app, 30, 40, 100)[0].trim_start().to_owned();
+        assert_eq!(header(&mut app), "Alpha   1 hop (+/-)   relations: all (l)");
+        key(&mut app, KeyCode::Char('='));
+        assert_eq!(
+            header(&mut app),
+            "Alpha   2 hops (+/-)   relations: all (l)"
+        );
+        key(&mut app, KeyCode::Char('-'));
+        key(&mut app, KeyCode::Char('-'));
+        assert_eq!(header(&mut app), "Alpha   1 hop (+/-)   relations: all (l)");
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.chains.selected.as_deref(), Some("b"));
+        key(&mut app, KeyCode::Char('c'));
+        assert_eq!(header(&mut app), "Bravo   1 hop (+/-)   relations: all (l)");
+        // Bravo is first in its own list; Down then Up come back to it.
+        assert_eq!(app.chains.cursor, 0);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.chains.selected.as_deref(), Some("a"));
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.chains.selected.as_deref(), Some("b"));
+        let before = app.chains.clone();
+        key(&mut app, KeyCode::Left);
+        assert_eq!(app.chains, before);
+    }
+
+    #[test]
+    fn a_catalogue_with_no_threat_has_no_chain() {
+        let mut app = shown(Catalogue::default());
+        key(&mut app, KeyCode::Char('6'));
+        key(&mut app, KeyCode::Down);
+        let drawn = body(&mut app, 8, 0, 100);
+        assert_eq!(
+            drawn[0],
+            format!("{}No threat in this catalogue.", " ".repeat(41))
+        );
+        assert_eq!(app.chains.selected, None);
+    }
+
+    #[test]
+    fn a_group_selected_has_no_finding_reference_or_chain_of_its_own() {
+        let mut with_threats = catalogue();
+        entry(&mut with_threats, Kind::Threat, "t2", "Zulu", &[]);
+        let mut app = shown(with_threats);
+        // Every object has a finding of its own.
+        app.findings = ["t1", "t2", "o1", "o2", "o3", "r1", "r2", "r3"]
+            .map(|uuid| Finding {
+                object_uuid: uuid.into(),
+                ..found("on an object", 2)
+            })
+            .into();
+        typed(&mut app, "6");
+        app.chains.focus = Some("t2".into());
+        typed(&mut app, "1");
+        key(&mut app, KeyCode::End);
+        assert_eq!(app.selected, Node::LoadError(0));
+        typed(&mut app, "n");
+        assert_eq!(app.status, "No findings on this object");
+        typed(&mut app, "f");
+        assert_eq!(app.status, "No findings on this object");
+        // The chain stays where it was.
+        typed(&mut app, "6");
+        assert_eq!(app.chains.focus.as_deref(), Some("t2"));
+    }
+
+    #[test]
+    fn f_on_an_object_with_no_page_does_nothing() {
+        let mut app = shown(catalogue());
+        typed(&mut app, "f");
+        assert_eq!(app.selected, Node::Object("t1".into()));
+        assert_eq!(app.status, "");
+    }
+
+    fn found(message: &str, line: usize) -> Finding {
+        Finding {
+            code: "a_code".into(),
+            severity: "error".into(),
+            message: message.into(),
+            object_uuid: "r1".into(),
+            path: None,
+            line: Some(line),
+            column: Some(1),
+            end_column: None,
+            field_path: Vec::new(),
+            help: None,
+            source: Source::Validate,
+        }
+    }
+
+    #[test]
+    fn p_starts_at_the_last_finding() {
+        let mut app = shown(catalogue());
+        app.findings = vec![found("first", 2), found("second", 5)];
+        app.select("r1");
+        typed(&mut app, "p");
+        assert_eq!(app.current_finding, Some(1));
+        assert_eq!(app.status, "2/2 error[a_code]: second");
+        typed(&mut app, "p");
+        assert_eq!(app.status, "1/2 error[a_code]: first");
+    }
+
+    #[test]
+    fn an_unavailable_language_server_says_why_and_what_to_do() {
+        let mut catalogue = catalogue();
+        catalogue.language_server.unavailable = Some("The language server failed: boom".into());
+        catalogue.language_server.advice = Some("opentide doctor checks it".into());
+        let app = shown(catalogue);
+        assert_eq!(app.status, "The language server failed: boom");
+        assert_eq!(
+            detail(&app)[4..7],
+            [
+                "Language server",
+                "The language server failed: boom",
+                "  ╰─ help: opentide doctor checks it",
+            ]
+        );
+    }
+
+    #[test]
+    fn control_c_and_control_q_quit() {
+        for ch in ['c', 'q'] {
+            let mut app = shown(catalogue());
+            control(&mut app, ch);
+            assert!(app.quit, "ctrl+{ch}");
+        }
+    }
+
+    #[test]
+    fn the_palette_moves_narrows_and_runs_what_is_highlighted() {
+        let cursor = |app: &App| app.palette.as_ref().map(|palette| palette.cursor);
+        let query = |app: &App| app.palette.as_ref().map(|palette| palette.query.clone());
+        let mut app = shown(catalogue());
+        control(&mut app, 'p');
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Up);
+        assert_eq!(cursor(&app), Some(1));
+        key(&mut app, KeyCode::Up);
+        key(&mut app, KeyCode::Up);
+        assert_eq!(cursor(&app), Some(0));
+        for _ in 0..20 {
+            key(&mut app, KeyCode::Down);
+        }
+        assert_eq!(cursor(&app), Some(5));
+        // Neither an arrow sideways nor a control chord is typed.
+        key(&mut app, KeyCode::Left);
+        control(&mut app, 'x');
+        assert_eq!((cursor(&app), query(&app).as_deref()), (Some(5), Some("")));
+        typed(&mut app, "quix");
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Backspace);
+        assert_eq!(
+            (cursor(&app), query(&app).as_deref()),
+            (Some(0), Some("qui"))
+        );
+        key(&mut app, KeyCode::Enter);
+        assert!(app.palette.is_none());
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn enter_on_an_empty_palette_closes_it_and_runs_nothing() {
+        let mut app = shown(catalogue());
+        control(&mut app, 'p');
+        typed(&mut app, "zzz");
+        key(&mut app, KeyCode::Enter);
+        assert!(app.palette.is_none());
+        assert!(app.running.is_none() && !app.quit);
+    }
+
+    #[test]
+    fn the_palette_reloads_the_catalogue() {
+        let mut app = shown(catalogue());
+        control(&mut app, 'p');
+        typed(&mut app, "reload");
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.running.as_deref(), Some("the catalogue reload"));
+        assert_eq!(app.status, "Running the catalogue reload…");
+    }
+
+    #[test]
+    fn poll_takes_what_the_worker_sent_and_reports_one_that_stopped() {
+        let mut app = app();
+        app.poll();
+        assert_eq!(app.status, "");
+        let (send, receive) = channel();
+        app.worker = Some(receive);
+        app.running = Some("the catalogue reload".into());
+        app.poll();
+        assert_eq!(app.running.as_deref(), Some("the catalogue reload"));
+        assert!(app.worker.is_some());
+        assert!(send.send(Done::Loaded(Ok(catalogue()))).is_ok());
+        app.poll();
+        assert_eq!(app.running, None);
+        assert_eq!(tree(&app), TREE);
+        let (send, receive) = channel::<Done>();
+        drop(send);
+        app.worker = Some(receive);
+        app.poll();
+        assert_eq!(app.status, "error: the worker stopped");
+        assert!(app.worker.is_none());
+    }
 }

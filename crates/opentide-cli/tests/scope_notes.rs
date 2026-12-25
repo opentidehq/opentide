@@ -17,6 +17,7 @@ mod cli;
 mod isolate;
 use cli::Cli;
 use isolate::git;
+use opentide_cli::json::Json;
 
 use std::path::{Path, PathBuf};
 
@@ -325,4 +326,24 @@ fn a_wrong_push_base_is_a_usage_error_in_deploy_lint_and_validate_query() {
             );
         }
     }
+}
+
+#[test]
+fn lint_changed_before_the_first_commit_says_no_file_has_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dunce::canonicalize(dir.path()).unwrap();
+    write(&ws, "objects/rules/r.yaml", &rule(KEPT, "proc.name = x"));
+    git(&ws, &["init", "-q"]);
+    let lint = opentide(&ws, &["--json", "lint", "--changed"], &[]);
+    let document = Json::parse(&lint.stdout).unwrap();
+    let Some(Json::Array(warnings)) = document.get("warnings") else {
+        panic!("{}", lint.all())
+    };
+    assert_eq!(
+        warnings.first().and_then(Json::as_str),
+        Some(
+            "HEAD names no commit yet (a new repository or an orphan branch), so no file has \
+             changed: commit the files, or drop --changed to lint every object file"
+        )
+    );
 }

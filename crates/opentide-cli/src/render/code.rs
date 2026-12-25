@@ -474,4 +474,14 @@ mod tests {
         assert_eq!(finding_language("yaml_parse"), None);
         assert_eq!(finding_language("placeholder"), None);
     }
+
+    #[test]
+    fn a_snippet_too_long_to_quote_is_not_highlighted() {
+        let command = |length: usize| format!("opentide {}", "a".repeat(length - 9));
+        assert!(snippet_runs(&command(MAX_SNIPPET + 1), None).is_empty());
+        assert_eq!(
+            snippet_runs(&command(MAX_SNIPPET), None),
+            [(0..MAX_SNIPPET, Style::new().bold())]
+        );
+    }
 }

@@ -36,6 +36,8 @@ const A_SHARD: &str = "Fresh shard, pull request's version";
 const B_COMMITTED: &str = "Stale shard";
 const B_SHARD: &str = "Stale shard, pull request's version";
 const C_SHARD: &str = "New in a pull request";
+/// Held under an id whose every read the tenant refuses.
+const UNREADABLE: &str = "a read the tenant refuses";
 
 /// A Datadog that holds `names[remote id]` and records `(tenant, remote id)`
 /// of every read.
@@ -70,6 +72,7 @@ impl Auditor for Held {
             .unwrap_or_default()
             .to_owned();
         let audit = match self.names.get(&request.rule_id) {
+            Some(held) if held == UNREADABLE => Err(AuditError::answered(500)),
             // A rule expected absent: held absent is the deletion's result.
             None if request.expect == Expect::Absent => Ok(Audit {
                 found: None,
@@ -767,6 +770,18 @@ fn a_shard_that_fails_the_model_check_is_skipped_and_the_rule_compared_alone() {
     assert_eq!(found.state("eu", A), "drifted");
     assert_eq!(*at(found.finding("eu", A).unwrap(), "inflight"), Json::Null);
     assert_eq!(found.reads("eu", "a-eu"), 1);
+}
+
+#[test]
+fn a_rule_only_a_shard_holds_stays_unreadable_when_its_read_fails() {
+    let ws = workspace(&[]);
+    let found = run(
+        ws.path(),
+        &with(committed(), "c-eu", UNREADABLE),
+        &Args::default(),
+    );
+    assert_eq!(found.state("eu", C), "unreadable");
+    assert_eq!(*at(found.finding("eu", C).unwrap(), "inflight"), Json::Null);
 }
 
 #[test]

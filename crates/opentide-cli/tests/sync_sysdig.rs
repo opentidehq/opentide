@@ -735,3 +735,29 @@ fn check_names_only_the_tenants_that_drifted() {
         .collect();
     assert_eq!(commands, [Some("opentide --json sync sysdig --tenant lab")]);
 }
+
+/// A snapshot a stopped write moved aside cannot be put back over a link that
+/// leads nowhere: the tenant fails and the old copy stays.
+#[test]
+fn a_snapshot_that_cannot_be_put_back_fails_the_tenant() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(MockServer::start());
+    rt.block_on(tenant(&server, true));
+    let ws = workspace(&["eu3"], &server.uri());
+    let base = ws.path().join(".opentide/catalogs/sysdig");
+    std::fs::create_dir_all(base.join(".eu3.old-1")).unwrap();
+    std::fs::write(base.join(".eu3.old-1/rules.json"), "kept").unwrap();
+    std::os::unix::fs::symlink("nowhere", base.join("eu3")).unwrap();
+    let (code, out, _) = cli(ws.path(), &["--json", "sync", "sysdig"]);
+    assert_eq!(code, 1, "{out}");
+    let failed = document(&out);
+    let error = row(&failed).get("error").and_then(Json::as_str).unwrap();
+    assert!(
+        error.starts_with("cannot restore the snapshot of .opentide/catalogs/sysdig/eu3: "),
+        "{error}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(base.join(".eu3.old-1/rules.json")).unwrap(),
+        "kept"
+    );
+}

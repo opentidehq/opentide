@@ -1052,4 +1052,58 @@ mod tests {
         let none = state(Env::from_pairs::<&str, &str>([]), None, Some("repo"));
         assert_eq!(none.workspaces(), [here.join("repo"), here]);
     }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_call_queued_when_the_session_ends_does_not_start() {
+        let server = Server::new(Env::default(), None, None, "1", None);
+        server
+            .ending
+            .over
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = runtime()
+            .block_on(server.apart(&CancellationToken::new(), |_, _| "started"))
+            .unwrap_err();
+        assert_eq!(refused.message, "Request cancelled");
+    }
+
+    #[test]
+    fn a_call_whose_work_panics_is_an_internal_error_and_the_next_one_runs() {
+        let server = Server::new(Env::default(), None, None, "1", None);
+        let runtime = runtime();
+        let token = CancellationToken::new();
+        let failed = runtime
+            .block_on(server.apart(&token, |_, _| -> () { panic!("the work broke") }))
+            .unwrap_err();
+        assert_eq!(failed.code, ErrorCode::INTERNAL_ERROR);
+        assert_eq!(failed.message, "the call stopped unexpectedly");
+        let next = runtime.block_on(server.apart(&token, |_, _| 7));
+        assert_eq!(next.unwrap(), 7);
+    }
+
+    #[test]
+    fn a_query_run_hears_the_launchs_workspace_problem() {
+        let server = Server::new(
+            Env::from_pairs::<&str, &str>([]),
+            None,
+            None,
+            "1",
+            Some("workspace_not_found: nothing here".into()),
+        );
+        let arguments =
+            serde_json::from_value(json!({"platform": "sentinel", "query": "Heartbeat"})).unwrap();
+        let Answer::Result(result) = server.call("run_query", &arguments) else {
+            panic!("not a result");
+        };
+        assert_eq!(result["isError"], true);
+        assert_eq!(
+            result["content"][0]["text"],
+            "Error executing tool run_query: workspace_not_found: nothing here"
+        );
+    }
 }

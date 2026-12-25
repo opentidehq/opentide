@@ -2630,4 +2630,458 @@ name: mine
         // Nothing recorded: nothing to keep, whatever the run holds.
         assert!(warn(&plain, "", &options(fix_pr)).is_empty());
     }
+
+    /// The context of a `--json` run from `cwd`.
+    fn context<'a>(env: &'a Env, cwd: &'a Path) -> Context<'a> {
+        Context {
+            repo: None,
+            env,
+            cwd,
+            mode: Mode::Json,
+            version: "0.0.0",
+            quiet: false,
+            terminal: crate::commands::Terminal::plain(Mode::Json),
+            interrupt: crate::app::Interrupt::default(),
+            stderr: std::sync::Arc::new(std::sync::Mutex::new(std::io::sink())),
+            proxy: None,
+        }
+    }
+
+    fn bare_env() -> Env {
+        Env::from_pairs([("GIT_CONFIG_NOSYSTEM", "1")])
+    }
+
+    /// `files` written under `root`, their folders made.
+    fn holding(root: &Path, files: &[(&str, &str)]) {
+        for (path, text) in files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    fn texts(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    // `/r` is not an absolute path on Windows.
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_path_under_an_absolute_base_is_shown_as_given() {
+        assert_eq!(shown_relative(Path::new("a/b"), Path::new("/r")), "a/b");
+    }
+
+    /// An explicit `--repo` replaces the default `.`, never a path that was
+    /// named.
+    #[test]
+    fn the_repo_flag_replaces_only_the_default_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = bare_env();
+        let cases = [
+            (Some("elsewhere"), ".", dir.path().join("elsewhere")),
+            (Some("."), ".", PathBuf::from(".")),
+            (Some("elsewhere"), "named", PathBuf::from("named")),
+            (None, ".", PathBuf::from(".")),
+        ];
+        for (repo, path, wanted) in cases {
+            let mut cx = context(&env, dir.path());
+            cx.repo = repo;
+            let mut args = backtest_args(None);
+            args.path = Some(path.to_owned());
+            assert_eq!(target(&args, &cx).unwrap(), wanted, "{repo:?} {path}");
+        }
+    }
+
+    #[test]
+    fn an_agent_is_told_to_add_yes_instead_of_being_asked() {
+        for (vars, reader) in [
+            (vec![("CLAUDECODE", "1")], "a coding agent (claudecode)"),
+            (Vec::new(), "agent output mode"),
+        ] {
+            let env = Env::from_pairs(vars);
+            let mut cx = context(&env, Path::new("/w"));
+            cx.mode = Mode::Agent;
+            let refused = confirm(Path::new("."), Path::new("/w"), &cx).unwrap_err();
+            assert_eq!(refused.outcome.exit_code, ExitCode::Usage);
+            assert_eq!(
+                refused.outcome.failure.as_ref().unwrap().code,
+                USAGE_NEEDS_INPUT
+            );
+            assert_eq!(
+                refused.outcome.message,
+                format!(
+                    "Interactive setup does not prompt in {reader}. Add --yes to confirm this write."
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_deployment_file_that_is_not_toml_is_refused_with_the_parsers_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        holding(
+            dir.path(),
+            &[(".opentide/configurations/deployment.toml", "[x\n")],
+        );
+        let reason = "[x\n".parse::<toml::Table>().unwrap_err();
+        let refused =
+            promotion_override(dir.path(), Some(false), None, || Ok(Vec::new())).unwrap_err();
+        assert_eq!(
+            refused.outcome.message,
+            format!(
+                "--no-promotion: .opentide/configurations/deployment.toml is not valid TOML ({}); fix it, then re-run setup.",
+                reason.message()
+            )
+        );
+    }
+
+    #[test]
+    fn statuses_that_cannot_be_read_refuse_the_promotion_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused =
+            promotion_override(dir.path(), None, Some("STAGING"), || Err("boom".to_owned()))
+                .unwrap_err();
+        assert_eq!(
+            refused.outcome.message,
+            format!(
+                "--promotion-target: cannot read the statuses of {}: boom",
+                dir.path().display()
+            )
+        );
+    }
+
+    #[test]
+    fn the_promotion_table_is_set_off_by_a_blank_line_whatever_the_file_ends_with() {
+        let dir = tempfile::tempdir().unwrap();
+        for before in ["[x]\na = 1", "[x]\na = 1\n", "[x]\na = 1\n\n"] {
+            holding(
+                dir.path(),
+                &[(".opentide/configurations/deployment.toml", before)],
+            );
+            let written = promotion_override(dir.path(), Some(false), None, || Ok(Vec::new()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                written.content.as_deref(),
+                Some("[x]\na = 1\n\n[promotion]\nenabled = false\n"),
+                "{before:?}"
+            );
+        }
+    }
+
+    /// 1.3.0's Falco file is never read, and a folder is no platform file.
+    #[test]
+    fn only_platform_files_that_are_read_enable_a_platform() {
+        let dir = tempfile::tempdir().unwrap();
+        let enabled = "[platform]\nenabled = true\n";
+        holding(
+            dir.path(),
+            &[
+                (".opentide/configurations/platforms/elastic.toml", enabled),
+                (
+                    ".opentide/configurations/platforms/sysdig-falco.toml",
+                    enabled,
+                ),
+                (".opentide/configurations/platforms/splunk.toml/keep", ""),
+            ],
+        );
+        assert_eq!(
+            enabled_platforms(&stage::Stage::new(), dir.path()).unwrap(),
+            ["elastic"]
+        );
+    }
+
+    /// A detached checkout names no branch to deploy from.
+    #[test]
+    fn a_repository_that_names_no_branch_is_warned_about_the_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        holding(
+            dir.path(),
+            &[
+                (".git/HEAD", "0123456789012345678901234567890123456789\n"),
+                (".git/objects/info/keep", ""),
+                (".git/refs/heads/keep/keep", ""),
+            ],
+        );
+        std::fs::remove_dir_all(dir.path().join(".git/refs/heads/keep")).unwrap();
+        let env = bare_env();
+        let (branch, source) = detect_default_branch(&env, dir.path());
+        assert_eq!((branch.as_str(), source), ("main", "fallback"));
+        assert_eq!(
+            default_branch_warnings(&env, dir.path(), &branch, source),
+            [
+                "Found no origin/HEAD, checked-out branch or init.defaultBranch; the pipeline targets \"main\", which is not a branch of this repository. Re-run with --default-branch <branch>."
+            ]
+        );
+    }
+
+    /// The statuses a refused `--promotion-target` lists, as the merged
+    /// configuration holds them.
+    #[test]
+    fn statuses_without_a_text_name_are_still_listed() {
+        let env = bare_env();
+        for (text, wanted) in [
+            (
+                "[[statuses]]\nname = 3\n\n[[statuses]]\nrank = 1\n",
+                texts(&["3", "(no name)"]),
+            ),
+            ("statuses = \"PRODUCTION\"\n", Vec::new()),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            holding(
+                dir.path(),
+                &[(".opentide/configurations/deployment.toml", text)],
+            );
+            let cx = context(&env, dir.path());
+            let got = statuses(dir.path(), &cx).unwrap();
+            assert!(got.ends_with(&wanted), "{text:?}: {got:?}");
+            assert_eq!(got.is_empty(), wanted.is_empty(), "{text:?}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_pipeline_opentide_wrote_hands_on_its_variable_groups() {
+        let mut args = backtest_args(None);
+        args.provider = Provider::Azure;
+        let mut warnings = Vec::new();
+        let theirs = "variables:\n  - group: mine\n".to_owned();
+        assert!(variable_groups(&args, "p.yml", &Ok(Some(theirs)), &mut warnings).is_empty());
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn a_tenant_without_setup_asks_for_no_backtest_variable() {
+        let text = "[[tenants]]\nname = \"bare\"\n\n[[tenants]]\nname = \"a\"\n[tenants.setup]\ntoken = \"$SENTINEL_TOKEN\"\n";
+        assert_eq!(backtest_variables("sentinel", text), ["SENTINEL_TOKEN"]);
+    }
+
+    /// `ci` over an empty folder, with `change` made to the arguments.
+    fn run_ci(root: &Path, change: impl FnOnce(&mut CiArgs)) -> Report {
+        let env = bare_env();
+        let mut args = backtest_args(None);
+        args.path = Some(".".to_owned());
+        args.default_branch = Some("main".to_owned());
+        change(&mut args);
+        ci(&args, &context(&env, root))
+    }
+
+    #[test]
+    fn a_drift_flag_the_repository_cannot_take_is_a_usage_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let schedule = run_ci(dir.path(), |args| {
+            args.drift = Some(true);
+            args.drift_flags.schedule = Some("nope".to_owned());
+        });
+        let reason = ci::validate_cron("nope").unwrap_err();
+        assert_eq!(
+            schedule.outcome.message,
+            format!("--drift-schedule: \"nope\" is not a schedule: {reason}")
+        );
+        let platform = run_ci(dir.path(), |args| {
+            args.drift = Some(true);
+            args.drift_flags.platforms = texts(&["sentinel"]);
+        });
+        assert_eq!(
+            platform.outcome.message,
+            "--drift-platform: \"sentinel\" is not an enabled platform of this repository (enabled: none); enable it with `opentide setup platforms --sentinel`"
+        );
+        assert_eq!(platform.outcome.exit_code, ExitCode::Usage);
+        assert!(!dir.path().join(".github").exists());
+    }
+
+    /// `--drift-platform` replaces the recorded platforms: they are not
+    /// among the options said to be kept.
+    #[test]
+    fn a_drift_platform_flag_is_not_reported_as_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        holding(
+            dir.path(),
+            &[
+                (
+                    ".opentide/configurations/platforms/elastic.toml",
+                    "[platform]\nenabled = true\n",
+                ),
+                (
+                    ".github/workflows/opentide.yml",
+                    "# Generated by opentide \u{2014} regenerate with `opentide setup ci github --drift --drift-fix-pr`\n",
+                ),
+            ],
+        );
+        let report = run_ci(dir.path(), |args| {
+            args.plan = true;
+            args.drift_flags.platforms = texts(&["elastic"]);
+        });
+        let kept: Vec<&String> = report
+            .warnings
+            .iter()
+            .filter(|warning| warning.starts_with("keeping --drift-"))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "keeping --drift-fix-pr from .github/workflows/opentide.yml: the nightly drift run keeps these options; pass the flag again to change one, or --no-drift and then --drift to start over"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_runner_owned_variable_in_the_sharing_file_is_warned_about() {
+        let dir = tempfile::tempdir().unwrap();
+        holding(
+            dir.path(),
+            &[(
+                ".opentide/configurations/sharing.toml",
+                "token = \"$GITHUB_TOKEN\"\n",
+            )],
+        );
+        let report = run_ci(dir.path(), |args| {
+            args.plan = true;
+            args.sharing = true;
+        });
+        let wanted = runner_owned_warning(SHARING_FILE, "GITHUB_TOKEN");
+        assert!(report.warnings.contains(&wanted), "{:?}", report.warnings);
+    }
+
+    #[test]
+    fn explorer_pages_are_said_to_be_left_out_of_a_gitlab_pipeline() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = run_ci(dir.path(), |args| {
+            args.plan = true;
+            args.provider = Provider::GitLab;
+            args.explorer_pages = true;
+        });
+        assert!(
+            report
+                .warnings
+                .contains(&"Explorer pages were not written for gitlab".to_owned()),
+            "{:?}",
+            report.warnings
+        );
+    }
+
+    #[test]
+    fn several_group_flags_are_named_as_configuring_setup_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = run_ci(dir.path(), |args| {
+            args.group_only = texts(&["--ai", "--mcp"]);
+        });
+        assert_eq!(
+            report.outcome.message,
+            "--ai, --mcp configure `opentide setup` itself and would be ignored by `opentide setup ci`."
+        );
+    }
+
+    /// A pipeline that cannot be written fails the run and says which.
+    #[test]
+    fn a_pipeline_that_cannot_be_written_fails_with_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        holding(dir.path(), &[(".github", "a file, not a folder")]);
+        let report = run_ci(dir.path(), |_| {});
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        let path = resolved(dir.path(), Path::new(".")).join(".github/workflows/");
+        assert!(
+            report
+                .outcome
+                .message
+                .starts_with(&path.display().to_string()),
+            "{}",
+            report.outcome.message
+        );
+    }
+
+    #[test]
+    fn stdout_prints_no_pipeline_over_a_platform_file_that_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        holding(
+            dir.path(),
+            &[(
+                ".opentide/configurations/platforms/elastic.toml",
+                "[platform\n",
+            )],
+        );
+        let env = bare_env();
+        let mut args = backtest_args(None);
+        args.stdout = true;
+        let mut cx = context(&env, dir.path());
+        cx.mode = Mode::Plain;
+        let report = ci(&args, &cx);
+        assert_ne!(report.outcome.exit_code, ExitCode::Success);
+        assert!(
+            report.outcome.message.contains("elastic.toml"),
+            "{}",
+            report.outcome.message
+        );
+        assert!(report.body.is_empty());
+    }
+
+    /// An exclusions flag the job cannot take, and no file written.
+    #[test]
+    fn an_exclusions_flag_the_job_cannot_take_is_a_usage_error() {
+        let recorded = "# Generated by opentide \u{2014} regenerate with `opentide setup ci github --exclusions --exclusions-unused 30d`\n";
+        let not_both = "the job needs its tenant credentials to measure what the exclusions removed: give --exclusions-unused or --no-exclusions-rearm, not both (--no-exclusions and then --exclusions starts over)";
+        type Change = fn(&mut CiArgs);
+        let cases: [(Option<&str>, Change, String); 4] = [
+            (
+                None,
+                |args| {
+                    args.exclusions = Some(true);
+                    args.exclusions_flags.unused = Some("0d".to_owned());
+                },
+                "--exclusions-unused: \"0d\" is not a window: give whole days from 1d to 90d, such as 30d".to_owned(),
+            ),
+            (
+                None,
+                |args| args.exclusions_flags.pr = Some(true),
+                "--exclusions-pr: --exclusions-pr sets the nightly exclusions job: give --exclusions with it".to_owned(),
+            ),
+            (
+                None,
+                |args| {
+                    args.exclusions = Some(true);
+                    args.exclusions_flags.rearm = Some(false);
+                    args.exclusions_flags.unused = Some("30d".to_owned());
+                },
+                format!("--exclusions-unused: {not_both}"),
+            ),
+            (
+                Some(recorded),
+                |args| args.exclusions_flags.rearm = Some(false),
+                format!("--no-exclusions-rearm: {not_both}"),
+            ),
+        ];
+        for (pipeline, change, message) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(pipeline) = pipeline {
+                holding(dir.path(), &[(".github/workflows/opentide.yml", pipeline)]);
+            }
+            let report = run_ci(dir.path(), change);
+            assert_eq!(report.outcome.message, message);
+            assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{message}");
+        }
+    }
+
+    #[test]
+    fn a_regenerated_pipeline_says_what_it_keeps_of_the_exclusions_job() {
+        let dir = tempfile::tempdir().unwrap();
+        holding(
+            dir.path(),
+            &[(
+                ".github/workflows/opentide.yml",
+                "# Generated by opentide \u{2014} regenerate with `opentide setup ci github --exclusions --exclusions-unused 30d`\n",
+            )],
+        );
+        let report = run_ci(dir.path(), |args| args.plan = true);
+        let kept: Vec<&String> = report
+            .warnings
+            .iter()
+            .filter(|warning| warning.starts_with("keeping --exclusions"))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "keeping --exclusions from .github/workflows/opentide.yml: the nightly exclusions job stays; pass --no-exclusions to turn it off",
+                "keeping --exclusions-unused 30d from .github/workflows/opentide.yml: the nightly exclusions job keeps these options; pass the flag again to change one, or --no-exclusions and then --exclusions to start over",
+            ]
+        );
+    }
 }

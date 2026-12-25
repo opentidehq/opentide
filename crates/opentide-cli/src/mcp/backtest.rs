@@ -1497,4 +1497,74 @@ mod tests {
         assert_eq!(payload.get("exit_code"), Some(&Json::Int(0)));
         assert!(!is_failure(&payload));
     }
+
+    /// The call that measures repeats every choice: the file, the two flags
+    /// and the samples, capped.
+    #[test]
+    fn the_step_that_measures_keeps_the_file_the_flags_and_the_samples() {
+        let script = Script::new(plan_document(), 0);
+        let payload = script
+            .run(
+                &BacktestRule {
+                    file: " rules/a.yaml ".to_owned(),
+                    as_deployed: true,
+                    exclusions: true,
+                    samples: 50,
+                    ..BacktestRule::default()
+                },
+                true,
+            )
+            .unwrap();
+        let step = &payload
+            .get("next_actions")
+            .and_then(Json::as_array)
+            .unwrap()[0];
+        assert_eq!(
+            step.get("arguments").map(Json::to_compact).as_deref(),
+            Some(
+                r#"{"file":"rules/a.yaml","as_deployed":true,"exclusions":true,"samples":20,"live":true}"#
+            )
+        );
+        assert_eq!(
+            text(step, "command").as_deref(),
+            Some(
+                "opentide --json backtest --file rules/a.yaml --as-deployed --exclusions \
+                 --samples 20"
+            )
+        );
+    }
+
+    /// The command reads the repository `--repo` names; a launch that found
+    /// no workspace refuses with its reason instead.
+    #[test]
+    fn the_tool_runs_on_the_named_repository_or_refuses_without_a_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = super::super::tests::corpus(root.path());
+        let repo = ws.to_string_lossy().into_owned();
+        let env = crate::env::Env::default();
+        let context = Context {
+            env: &env,
+            cwd: None,
+            repo: Some(&repo),
+            version: "1.0.0",
+            workspace_problem: None,
+            interrupt: None,
+        };
+        let arguments = serde_json::json!({
+            "uuid": super::super::tests::SENTINEL_RULE,
+            "plan": true,
+        });
+        let arguments = Args::new(arguments.as_object().unwrap());
+        let payload = tool_when(&arguments, &context, true).unwrap();
+        assert_eq!(text(&payload, "mode").as_deref(), Some("plan"));
+        assert_eq!(payload.get("exit_code"), Some(&Json::Int(0)));
+        let refused = Context {
+            workspace_problem: Some("workspace_not_found: none".into()),
+            ..context
+        };
+        assert_eq!(
+            tool_when(&arguments, &refused, true),
+            Err("workspace_not_found: none".to_owned())
+        );
+    }
 }
