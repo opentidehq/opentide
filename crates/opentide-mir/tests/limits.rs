@@ -507,7 +507,8 @@ fn alerts_that_later_runs_know_lack_budget() {
 #[test]
 fn a_given_value_that_nests_too_deep_lacks_depth() {
     let mut deep = Value::Int(1);
-    for _ in 0..10_000 {
+    // Past the limit, and no deeper than Windows can drop it on a thread's stack.
+    for _ in 0..1_000 {
         deep = Value::List(vec![deep]);
     }
     let deep = std::cell::RefCell::new(Some(deep));

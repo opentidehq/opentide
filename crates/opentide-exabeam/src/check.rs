@@ -17,8 +17,9 @@
 //! character.
 
 use crate::catalog::{Catalog, FieldKind, ValueField};
-use crate::lexer::{cidr_at, is_number, span, tail};
+use crate::lexer::{span, tail};
 use crate::parser::{CLAUSES, parse_memo};
+use crate::scan::{cidr, is_number};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{AnalyzeResult, Context, ast, codes, highlight, is_warning};
 #[cfg(test)]
@@ -1990,7 +1991,7 @@ impl<'a> Walk<'a> {
                 frame.data = Data::Range {
                     time: self.field().1,
                     cidr: tail(self.text, start).starts_with('[')
-                        && cidr_at(self.text, start + 1).is_some(),
+                        && cidr(self.text, start + 1).is_some(),
                     bounds: Vec::new(),
                     close: None,
                 };
@@ -3114,10 +3115,7 @@ pub(crate) fn highlight_spans(text: &str) -> Vec<(ByteSpan, &'static str)> {
 #[cfg(test)]
 mod unit {
     use super::*;
-    use crate::lexer::{
-        bare_end, first_char, hyphen_word_end, starts_with_in, statement_alias,
-        strip_prefix_ignore_case, trailing_limit,
-    };
+    use crate::scan::{Class, hyphen_word, is_advanced, run as scan_run, word_at};
 
     /// Hinnant's `days_from_civil` as the code read before its proof
     /// (#2646): the cross-check of the restructured kernel.
@@ -3996,29 +3994,27 @@ mod unit {
     /// #1946: the checker's text helpers among multi-byte text.
     #[test]
     fn helpers_read_multi_byte_text() {
-        assert_eq!(strip_prefix_ignore_case("LiMité", "limit"), Some("é"));
-        assert_eq!(strip_prefix_ignore_case("é", "in"), None);
-        assert_eq!(strip_prefix_ignore_case("😀", "limit"), None);
-        assert_eq!(first_char("😀é"), "😀");
-        assert_eq!(first_char(""), "");
-        assert!(starts_with_in("IN (é)"));
-        assert!(!starts_with_in("iné"));
-        assert!(trailing_limit("limit 10 "));
-        assert!(!trailing_limit("limit é"));
-        assert!(!trailing_limit("limité 1"));
-        assert!(statement_alias("AS t"));
-        assert!(!statement_alias("as té"));
-        assert!(statement_alias("as t LIMIT 5"));
-        assert!(!statement_alias("as t limité"));
-        assert!(!statement_alias("asé t"));
+        assert!(word_at("IN (é)", 0, "in"));
+        assert!(!word_at("iné", 0, "in"));
+        assert!(!word_at("é", 0, "in"));
+        assert!(!word_at("😀", 0, "limit"));
+        for (text, advanced) in [
+            ("a limit 10 ", true),
+            ("a limit é", false),
+            ("a limité 1", false),
+            ("a AS t", true),
+            ("a as té", false),
+            ("a as t LIMIT 5", true),
+            ("a as t limité", false),
+            ("a asé t", false),
+        ] {
+            assert_eq!(is_advanced(text, 0), advanced, "{text:?}");
+        }
+        assert!(hyphen_word("é group-by x", "é ".len()));
+        assert!(!hyphen_word("order-byé", 0));
+        assert_eq!(scan_run("é😀 x", 0, Class::Bare), "é😀".len());
         assert_eq!(
-            hyphen_word_end("é group-by x", "é ".len()),
-            Some("é group-by".len())
-        );
-        assert_eq!(hyphen_word_end("order-byé", 0), None);
-        assert_eq!(bare_end("é😀 x", 0), Some("é😀".len()));
-        assert_eq!(
-            cidr_at("é[ 10.0.0.0/8 ]", "é[".len()),
+            cidr("é[ 10.0.0.0/8 ]", "é[".len()),
             Some(("é[ ".len(), "é[ 10.0.0.0/8".len()))
         );
         assert_eq!(datetime_ms("1970-01-01T00:00:01.5Z"), Some(1500));
