@@ -132,6 +132,13 @@ fn a_comment_does_the_same_in_the_report_and_in_the_editor() {
             vec![("allow_unused", 15)],
             vec![(CODE, 16)],
         ),
+        // Raised to an error, it is a lint still.
+        (
+            "[codes]\nkql_unscoped_search = \"error\"\n",
+            format!(" # opentide:allow {CODE} -- {reason}"),
+            vec![],
+            vec![(CODE, 16)],
+        ),
         // Off, so nobody looked for it.
         (
             "[codes]\nkql_join_summarize_before_project = \"off\"\n",

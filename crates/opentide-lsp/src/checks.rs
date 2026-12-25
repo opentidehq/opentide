@@ -1563,31 +1563,41 @@ pub(crate) fn object_diagnostics(
         .iter()
         .map(|finding| engine_diagnostic(text, finding))
         .collect();
-    let validated = shown.len();
     shown.extend(at_levels(analysis, levels, file));
-    settled(text, shown, validated, levels, file)
+    settled(text, shown, analysis, levels, file)
+}
+
+/// Whether an error on `range` is `validate`'s, which no comment allows, and not
+/// a lint that `lint.toml` raised to one: lint's own, or a finding that the
+/// engine's `analysis` has at a lower severity.
+// unproved(library): the lints are named by `str`s, which Verus does not compare by their text
+pub(crate) fn is_validates(code: &str, range: Range, analysis: &[EngineDiagnostic]) -> bool {
+    let raised = |found: &EngineDiagnostic| {
+        found.severity != Severity::Error && found.code == code && found.range == range
+    };
+    !lint::EDITOR_CODES.contains(&code) && !analysis.iter().any(raised)
 }
 
 /// `shown` without the findings that an allow comment of `text` accepts, and
-/// with those about the comments themselves. The first `validated` are lint's
-/// and `validate`'s, the others the engine's, whose errors no comment allows.
+/// with those about the comments themselves. `analysis` is the engine's, before
+/// the levels of `lint.toml`.
 // unproved(library): `Levels::settle` answers, from the proved `split`; the text is read by saphyr-parser
 fn settled(
     text: &str,
     mut shown: Vec<EngineDiagnostic>,
-    validated: usize,
+    analysis: &[EngineDiagnostic],
     levels: &Levels,
     file: Option<&Path>,
 ) -> Vec<EngineDiagnostic> {
     let places: Vec<Shown<'_>> = shown
         .iter()
-        .enumerate()
-        .map(|(at, found)| Shown {
+        .map(|found| Shown {
             code: &found.code,
             note: found.severity != Severity::Warning,
             field_path: found.field_path.as_deref().unwrap_or_default(),
             line: found.range.start.line as usize + 1,
-            error: at >= validated && found.severity == Severity::Error,
+            error: found.severity == Severity::Error
+                && is_validates(&found.code, found.range, analysis),
         })
         .collect();
     let (allowed, faults) = levels.settle(file, text, &places);

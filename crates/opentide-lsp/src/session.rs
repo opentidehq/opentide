@@ -2718,6 +2718,12 @@ impl Session {
         checked.diagnostics(&doc.text, analysis)
     }
 
+    /// What the engine finds in the open document `uri`, `doc`, before the levels
+    /// of `lint.toml`.
+    pub(crate) fn unleveled(&self, uri: &str, doc: &Document) -> Arc<AnalyzeResponse> {
+        self.engine_analysis(uri, doc, &self.host(doc.root))
+    }
+
     /// The levels of the lints on the object in the open document `uri`, and
     /// its file as they name it.
     // unproved(no-decision): one look-up of the workspace that checks the file
