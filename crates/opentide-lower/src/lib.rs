@@ -23,6 +23,7 @@ pub mod exclusions;
 pub mod explain;
 pub mod falco;
 pub mod form;
+pub mod glob;
 mod index;
 #[cfg(verus_keep_ghost)]
 pub mod indexed;
@@ -39,6 +40,7 @@ pub mod seal;
 pub mod session;
 pub mod sigma;
 pub mod spl;
+pub mod tested;
 pub mod told;
 pub mod words;
 pub mod yaral;
