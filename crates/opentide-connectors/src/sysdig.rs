@@ -3100,12 +3100,13 @@ fn record_shared(client: &Client<'_>, rule: &RuleDeploy, old: &str) -> Warning {
     }
 }
 
-/// What the author of a rename that waits for *others* can do.
+/// What the author of a block that waits for the other changes can do. The
+/// record lists a merged change as open until a production run folds it.
 fn until_closed(others: &str) -> String {
     format!(
         "To deploy the new name here, wait until {others} is merged or closed, or close it, then \
-         run this deploy again; the production run after this change merges makes the rename in \
-         any case"
+         run this deploy again (a merged one counts as open until production's next run); the \
+         production run after this change merges deploys it in any case"
     )
 }
 
@@ -3120,7 +3121,7 @@ fn left_shared(client: &Client<'_>, rule: &RuleDeploy, old: &Replaced) -> Warnin
     Warning {
         event: RULE_SHARED,
         detail: format!(
-            "the rename to '{}' was not deployed: the rule stands on this tenant as rule {} \
+            "the name '{}' was not deployed: the rule stands on this tenant as rule {} \
              ('{}'), which {others} uses too, so nothing was written. {}",
             rule.name,
             old.id,
