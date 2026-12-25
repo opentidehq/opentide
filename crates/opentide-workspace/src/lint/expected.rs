@@ -191,13 +191,14 @@ impl Stems {
     /// than it was. A file that made no claim changes none.
     pub(super) fn rename(&mut self, path: &Path, name: Option<&str>) -> Vec<PathBuf> {
         let claimed = self.at.get(path).copied().zip(path.parent());
-        let Some((folder, claim)) = claimed.and_then(|(at, parent)| {
-            let folder = self.folders.get_mut(parent)?;
-            (at < folder.claims.len()).then_some((folder, at))
-        }) else {
+        let Some((folder, at)) =
+            claimed.and_then(|(at, parent)| Some((self.folders.get_mut(parent)?, at)))
+        else {
             return Vec::new();
         };
-        let claim = &mut folder.claims[claim];
+        let Some(claim) = folder.claims.get_mut(at) else {
+            return Vec::new();
+        };
         let wanted = name.and_then(|name| expected_stem(name, &claim.style));
         if wanted == claim.wanted {
             return Vec::new();
@@ -298,6 +299,14 @@ mod tests {
             expected(&[("rule.debug.yaml", "rule"), ("rule.yaml", "rule")]),
             some(&["rule", "rule"]),
         );
+    }
+
+    #[test]
+    fn only_a_file_that_made_a_claim_is_held() {
+        let file = |name: &str| ("rules".to_owned(), name.to_owned(), "n".to_owned());
+        let stems = Stems::new(claims(&[file("a.yaml")]));
+        assert!(stems.holds(Path::new("/ws/rules/a.yaml")));
+        assert!(!stems.holds(Path::new("/ws/rules/b.yaml")));
     }
 
     proptest! {
