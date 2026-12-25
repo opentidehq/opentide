@@ -223,7 +223,8 @@ fn a_deep_rule_keeps_its_parts() {
 fn a_rule_too_large_with_its_filters_is_a_question() {
     let rule = |conditions: usize| {
         let of = "    - s\n".repeat(conditions);
-        let searches: String = (0..40).map(|n| format!("  s{n}:\n    u: x{n}\n")).collect();
+        let searches: Vec<String> = (0..40).map(|n| format!("  s{n}:\n    u: x{n}\n")).collect();
+        let searches = searches.concat();
         format!(
             "title: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition:\n{of}---\ntitle: f\nlogsource:\n  product: t\nfilter:\n  rules: any\n{searches}  condition: not 1 of s*\n"
         )
