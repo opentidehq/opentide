@@ -1212,3 +1212,11 @@ fn nested_directives_are_told_once() {
     let early = errors.iter().filter(|m| m.contains("the first `)`"));
     assert_eq!(early.count(), 1, "{errors:?}");
 }
+
+/// Outside a search a name after an operator is a value, `PREFIX` too, and its parenthesis no
+/// directive's.
+#[test]
+fn a_prefix_that_is_a_value_is_no_directive() {
+    let (root, _) = parse("| tstats count x=PREFIX(a b)");
+    assert!(!root.descendants().any(|n| n.kind() == K::TERM_TEXT));
+}

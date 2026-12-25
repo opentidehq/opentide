@@ -3,3 +3,4 @@
 - **A `Value` can be a `TermClause`, a `CaseClause` or a `Subsearch`** (`x=TERM(a)`, `x IN (CASE(a))`, `index=[search b]`). ([#5313](https://github.com/opentidehq/opentide/issues/5313))
 - **A word takes the empty parentheses that touch it** (`a.b()`), as a wildcard did. ([#5313](https://github.com/opentidehq/opentide/issues/5313))
 - **New `spl_parse_error`s, for what Splunk refuses**: a list after a comparison operator (`x=(a)`), `f()` as a field or in a list, `IN` as a value, and a `by` with no term before it in the `where` of `tstats`. ([#5313](https://github.com/opentidehq/opentide/issues/5313))
+- **Commas and `TERM(` are read as Splunk reads them**: in the `where` of `tstats`, `mstats` and `inputlookup` a comma separates terms (`index=a,sourcetype=b`), and `TERM(` or `CASE(` right after a comma is a word and a group, but in parentheses and in such a `where`. ([#5313](https://github.com/opentidehq/opentide/issues/5313))
