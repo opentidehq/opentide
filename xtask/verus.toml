@@ -61,7 +61,8 @@ verified = [
   "opentide-eql",
   # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
   # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
-  # `check`: string values and the escape quick fix agree with the check (#2670).
+  # `check`: string values and the escape quick fix agree with the check (#2670);
+  # `parser`: accepts exactly the queries `grammar` does (#5188).
   "opentide-esql",
   # `check`: the tables' scopes, each node's parent and the functions over
   # it, read from an abstract preorder (#2671).
@@ -288,6 +289,7 @@ enforce = false
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
 opentide-connectors = 1
+opentide-esql = 3
 opentide-kql = 4
 
 # Source files of the verified crates that hold no proof and carry no
@@ -739,9 +741,6 @@ baseline = [
   "crates/opentide-esql/src/ecs.rs",
   "crates/opentide-esql/src/highlight.rs",
   "crates/opentide-esql/src/lib.rs",
-  "crates/opentide-esql/src/parser/commands.rs",
-  "crates/opentide-esql/src/parser/expressions.rs",
-  "crates/opentide-esql/src/parser/processing.rs",
   "crates/opentide-esql/src/tree.rs",
   "crates/opentide-esql/src/version.rs",
   "crates/opentide-exabeam/src/assist.rs",
