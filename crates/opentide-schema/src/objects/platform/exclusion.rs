@@ -762,6 +762,7 @@ pub(crate) fn field_fault(platform: &str, condition: &Condition) -> Option<Strin
         "exabeam" => ("an Exabeam", is_exabeam_field(field)),
         "google_secops" => ("a YARA-L event", is_udm_field(field)),
         "sysdig" => ("a Falco", is_falco_field(field)),
+        "harfanglab" => ("a Sigma", is_sigma_field(field)),
         _ => return None,
     };
     (!name).then(|| format!("{field:?} is not {language} field"))
@@ -774,6 +775,14 @@ fn is_spl_field(field: &str) -> bool {
             part.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':'))
         })
+}
+
+/// `[A-Za-z_][\w.-]*`.
+fn is_sigma_field(field: &str) -> bool {
+    starts_as_a_name(field)
+        && field
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
 /// `[A-Za-z_][\w.@-]*`.

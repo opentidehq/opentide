@@ -129,7 +129,7 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "exclusions.list",
             "exclusions.explain",
         ],
-        165,
+        166,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and

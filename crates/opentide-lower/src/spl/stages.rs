@@ -581,6 +581,11 @@ impl Lowering<'_> {
                 let Some((name, rest)) = written.split_once('=') else {
                     return Err(table);
                 };
+                // Splunk splits at the first `=` even inside the name's quotes, and no row
+                // passes: not modelled.
+                if name.matches('"').count() % 2 == 1 {
+                    return Err(table);
+                }
                 let not = name.ends_with('!');
                 let name = name.trim_end_matches('!').trim();
                 let name = tree::quoted(name).map_or(name, |(inside, _)| inside);
@@ -1362,9 +1367,11 @@ pub(super) fn fields_of(of: &Json, into: &mut Vec<String>) {
     }
 }
 
+/// The field of a `makemv`: its last name, after the text of its `delim`.
 fn listed_field(of: &Node) -> Option<String> {
     of.children()
-        .find(|n| n.kind() == K::IDENTIFIER)
+        .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+        .last()
         .map(|n| tree::name(&n))
 }
 

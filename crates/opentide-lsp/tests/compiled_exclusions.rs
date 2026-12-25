@@ -522,6 +522,72 @@ fn a_sentinel_one_fault_is_on_the_query_under_its_condition() {
     }
 }
 
+/// A HarfangLab Sigma rule has no query of its own: a fault of
+/// `exclusions.toml` is on its `condition`, linked to its entry, and what is
+/// shown is the document deploy sends.
+#[test]
+fn a_harfanglab_fault_is_on_the_condition_of_its_sigma_rule() {
+    let text = format!(
+        "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
+         harfanglab:\n    status: PRODUCTION\n    sigma:\n      logsource:\n        \
+         category: process_creation\n        product: windows\n      selections:\n        \
+         - name: s\n          field: Image\n          value: a.exe\n      condition: s\n"
+    );
+    for (name, field, faults, compiled) in [
+        ("hl-fault", "Computer", 1, ""),
+        (
+            "hl-fine",
+            "AgentHostname",
+            0,
+            "    opentide_exclusion_scanner:\n        AgentHostname: lab\n    \
+             condition: (s) and not 1 of opentide_exclusion_*\n",
+        ),
+    ] {
+        let fixture = Fixture::new(name, &text);
+        std::fs::write(
+            fixture
+                .root
+                .join(".opentide/configurations/platforms/harfanglab.toml"),
+            TENANTS,
+        )
+        .unwrap();
+        let toml = format!(
+            "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{UUID}\"]\n\
+             [[exclusions.match.harfanglab]]\nfield = \"{field}\"\nis = \"lab\"\n"
+        );
+        std::fs::write(fixture.exclusions(), &toml).unwrap();
+        let mut lsp = fixture.start();
+        let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+        let found = exclusion(&published);
+        let fault: Vec<_> = found
+            .iter()
+            .filter(|found| found["code"] != "exclusion_lifetime")
+            .collect();
+        assert_eq!(fault.len(), faults, "{name}: {published:?}");
+        for fault in fault {
+            assert_eq!(fault["code"], "exclusion_query");
+            assert_eq!(
+                fault["range"]["start"]["line"],
+                line_of(&text, "condition: s")
+            );
+            assert_eq!(
+                fault["relatedInformation"][0]["location"]["range"]["start"]["line"],
+                line_of(&toml, "match.harfanglab"),
+                "{published:?}"
+            );
+        }
+        let answer = lsp.request(
+            "opentide/compiledExclusions",
+            json!({ "uri": file_uri(&fixture.rule()), "platform": "harfanglab" }),
+        );
+        let shown = answer["result"]["variants"][0]["compiled"]
+            .as_str()
+            .unwrap();
+        assert!(shown.contains(compiled), "{name}: {shown}");
+    }
+}
+
 /// An Elastic rule's variants show the filter its entries add; an `esql`
 /// rule's show the query with them.
 #[test]

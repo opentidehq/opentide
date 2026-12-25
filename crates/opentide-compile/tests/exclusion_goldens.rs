@@ -13,6 +13,7 @@ use opentide_compile::exclusions::{
 };
 use opentide_compile::json::Json;
 use opentide_core::stitched::{Place, Whose, place};
+use opentide_schema::objects::platform::harfanglab::document::sigma;
 use opentide_schema::platforms::PlatformId;
 
 const SENTINEL: &str = include_str!("fixtures/exclusions/sentinel.yaml");
@@ -27,6 +28,7 @@ const SYSDIG: &str = include_str!("fixtures/exclusions/sysdig.yaml");
 
 const CROWDSTRIKE: &str = include_str!("fixtures/exclusions/crowdstrike.yaml");
 const SENTINEL_ONE: &str = include_str!("fixtures/exclusions/sentinel_one.yaml");
+const HARFANGLAB: &str = include_str!("fixtures/exclusions/harfanglab.yaml");
 const EXABEAM: &str = include_str!("fixtures/exclusions/exabeam.yaml");
 
 fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
@@ -123,14 +125,15 @@ fn compiled(
 
 /// Sysdig's goldens are the rule's `exceptions`: the block's own, then one for
 /// each entry. `part` is the rule's event source, or `tuning` for a tuning of
-/// a rule whose source the block does not say.
+/// a rule whose source the block does not say; `snapshot` is then the source
+/// the tenant's snapshot gives the rule.
 #[test]
 fn sysdig_goldens() {
     let document = opentide_schema::node::load(SYSDIG).unwrap();
     let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
     assert_eq!(text(&goldens, "platform"), Some("sysdig"));
     let cases = goldens["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 49);
+    assert_eq!(cases.len(), 56);
     let sysdig = PlatformId::Sysdig;
     let found: Vec<String> = cases
         .iter()
@@ -142,7 +145,12 @@ fn sysdig_goldens() {
                 Some("tuning") => block["append_to_rule"] = "A rule Falco does not ship".into(),
                 Some(source) => block["source"] = source.into(),
             }
-            let target = Target::of(sysdig, Some(&Json::from(&block)), "r");
+            let sources = text(case, "snapshot").map(|source| {
+                let rule = ("A rule Falco does not ship".to_owned(), source.to_owned());
+                ("contoso".to_owned(), [rule].into())
+            });
+            let target = Target::of(sysdig, Some(&Json::from(&block)), "r")
+                .with_rule_sources(&sources.into_iter().collect());
             let found = compiled(case, sysdig, "", &target).map(|exceptions| {
                 let mut all = base.as_array().unwrap().clone();
                 all.extend(serde_json::from_str::<Vec<serde_json::Value>>(&exceptions).unwrap());
@@ -153,6 +161,67 @@ fn sysdig_goldens() {
                 None => Ok(case["compiled"].clone()),
             };
             (found != expected).then(|| mismatch(sysdig, case, &expected, &found))
+        })
+        .collect();
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The Sigma document of a rule whose `detection` is this map, as deploy writes it.
+fn sigma_document(detection: &serde_json::Value) -> String {
+    let mut selections = Vec::new();
+    for (name, fields) in detection.as_object().unwrap() {
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            let mut key = key.split('|');
+            selections.push(serde_json::json!({
+                "name": name,
+                "field": key.next(),
+                "modifiers": key.collect::<Vec<_>>(),
+                "value": value,
+            }));
+        }
+    }
+    let sigma = serde_json::json!({
+        "logsource": { "category": "network_connection", "product": "windows" },
+        "selections": selections,
+        "condition": detection["condition"],
+    });
+    let rule = serde_json::json!({ "configurations": { "harfanglab": { "sigma": sigma } } });
+    let rule = opentide_schema::node::load(&rule.to_string()).unwrap();
+    let mut document = String::new();
+    sigma::write(rule.root_node().unwrap(), None, &mut document).unwrap();
+    document
+}
+
+/// HarfangLab's goldens are the `detection` of the Sigma document a deploy
+/// sends. `part` is `yara` for a YARA file, which takes none.
+#[test]
+fn harfanglab_goldens() {
+    let document = opentide_schema::node::load(HARFANGLAB).unwrap();
+    let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
+    assert_eq!(text(&goldens, "platform"), Some("harfanglab"));
+    let cases = goldens["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 22);
+    let harfanglab = PlatformId::Harfanglab;
+    let found: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let block = match text(case, "part") {
+                Some("yara") => serde_json::json!({ "yara": { "condition": "a" } }),
+                _ => serde_json::json!({ "sigma": {} }),
+            };
+            let target = Target::of(harfanglab, Some(&Json::from(&block)), "r");
+            let base = case.get("base").filter(|base| base.is_object());
+            let base = sigma_document(base.unwrap_or(&goldens["base"]));
+            let found = compiled(case, harfanglab, &base, &target).map(|document| {
+                let document = opentide_schema::node::load(&document).unwrap();
+                let detection = document.root_node().unwrap().get("detection").unwrap();
+                serde_json::to_value(Json::from_node(detection)).unwrap()
+            });
+            let expected = match text(case, "refused") {
+                Some(code) => Err(vec![code.to_owned()]),
+                None => Ok(case["compiled"].clone()),
+            };
+            (found != expected).then(|| mismatch(harfanglab, case, &expected, &found))
         })
         .collect();
     assert!(found.is_empty(), "{}", found.join("\n"));

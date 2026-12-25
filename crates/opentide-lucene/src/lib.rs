@@ -22,6 +22,8 @@ mod assist;
 pub mod carbon_black;
 mod check;
 mod ecs;
+#[cfg(verus_keep_ghost)]
+mod grammar;
 pub mod graylog;
 pub mod graylog_schema;
 mod highlight;

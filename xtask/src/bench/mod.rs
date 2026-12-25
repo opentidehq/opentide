@@ -1190,8 +1190,8 @@ fn measure_selected(
 ///
 /// The generator runs in a child xtask (`bench --internal-generate`): the
 /// corpus it builds in memory (about 110 MiB at scale 10) would otherwise
-/// stay in this process, whose high-water mark is the floor under every
-/// measured peak RSS (`measure::own_peak_rss`).
+/// stay in this process, whose high-water mark is the floor under a child's
+/// `ru_maxrss` (`measure::own_peak_rss`).
 fn generate(scale: u32, dir: Option<&Path>) -> Result<Generated> {
     let exe = std::env::current_exe().context("find this xtask")?;
     let output = std::process::Command::new(&exe)

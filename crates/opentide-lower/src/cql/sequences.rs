@@ -231,7 +231,7 @@ impl Lowerer<'_> {
     ) {
         let by = keys
             .iter()
-            .map(|key| self.read(key, &flow.cols, at).0)
+            .map(|key| self.key(key, &flow.cols, at))
             .collect();
         let row = self.at(Term::field("$row", None), at);
         let order = Order(vec![(row, Dir::Asc.into(), Place::Last.into())]);

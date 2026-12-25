@@ -14,7 +14,7 @@ use crate::attributes::{Top, classify, find, is_reserved};
 use crate::catalog::Document as Kind;
 use crate::model::{self, FieldKey, Shape, Type, key_of, span};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
-use crate::{Dialect, Finding, ast, check, errors, parser};
+use crate::{Dialect, Finding, ast, check, condition, errors, parser};
 use foldhash::HashMap;
 use opentide_core::{ByteSpan, Severity, codes};
 use opentide_parse::ast::AstNode as _;
@@ -148,6 +148,29 @@ impl Expr {
             Self::Or(at, _) | Self::And(at, _) | Self::Not(at, _) | Self::Unread(at) => *at,
             Self::Selector { at, .. } => *at,
             Self::Name(word) => word.at,
+        }
+    }
+
+    /// The first `all of` in it that takes the search identifier `name`, as it is written:
+    /// `all of them`, `all of sel*`. An identifier that starts with `_` is only a pattern's that
+    /// does too.
+    #[must_use]
+    pub fn every_with(&self, name: &str) -> Option<String> {
+        match self {
+            Self::Or(_, all) | Self::And(_, all) => all.iter().find_map(|e| e.every_with(name)),
+            Self::Not(_, of) => of.every_with(name),
+            Self::Selector {
+                every: true,
+                pattern,
+                ..
+            } => {
+                let written = pattern.as_deref().unwrap_or("them");
+                let wanted = pattern.as_deref().unwrap_or("*");
+                (condition::glob(wanted, name)
+                    && (wanted.starts_with('_') || !name.starts_with('_')))
+                .then(|| format!("all of {written}"))
+            }
+            Self::Selector { .. } | Self::Name(_) | Self::Unread(_) => None,
         }
     }
 }

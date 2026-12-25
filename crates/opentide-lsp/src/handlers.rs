@@ -1237,6 +1237,9 @@ fn snapshot_changed(session: &Session, path: &str, sysdig: bool) {
     if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
         if sysdig {
             root.drop_sysdig();
+            // The exclusions of a tuning compile by the source its snapshot
+            // gives the rule.
+            root.checks.borrow_mut().changed([PathBuf::from(path)]);
         }
         root.drop_splunk();
     }
@@ -1454,7 +1457,8 @@ fn lsp_diagnostic(
             codes::DUPLICATE_ID => duplicates(session, root, path, d),
             codes::EXCLUSION_QUERY
             | codes::EXCLUSION_OPERATOR_UNSUPPORTED
-            | codes::EXCLUSION_FIELD => session.exclusion_related(root, path, d),
+            | codes::EXCLUSION_FIELD
+            | codes::EXCLUSION_INVALID => session.exclusion_related(root, path, d),
             codes::EXCLUSION_ADDS_ALERTS => session.refusing_form_related(root, path, d),
             _ => Vec::new(),
         })

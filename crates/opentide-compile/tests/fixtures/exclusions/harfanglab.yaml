@@ -1,0 +1,297 @@
+platform: harfanglab
+base:
+  selection:
+    CommandLine|contains: -EncodedCommand
+  condition: selection
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: AgentHostname
+      is: BUILD-01
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_build_agent:
+      AgentHostname: BUILD-01
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: AgentHostname
+      is:
+      - BUILD-01
+      - build-02
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_build_agents:
+      AgentHostname:
+      - BUILD-01
+      - build-02
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: DestinationPort
+      is: 443
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_tls_port:
+      DestinationPort: 443
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: CommandLine
+      contains: Qualys
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_qualys_agent:
+      CommandLine|contains: Qualys
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: AgentHostname
+      starts_with: svc_
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_service_accounts:
+      AgentHostname|startswith: svc_
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: AgentHostname
+      ends_with: .lab.example
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_lab_hosts:
+      AgentHostname|endswith: .lab.example
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: DestinationIp
+      cidr: 10.20.0.0/24
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_scanner_range:
+      DestinationIp|cidr: 10.20.0.0/24
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: DestinationIp
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_scanner_ranges:
+      DestinationIp|cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: DestinationIp
+      cidr: 2001:db8::/32
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_scanner_v6:
+      DestinationIp|cidr: 2001:db8::/32
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: AgentHostname
+      is:
+      - BUILD-01
+      - build-02
+    - field: CommandLine
+      contains: -EncodedCommand
+    - field: DestinationPort
+      is: 443
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_build_agents_encoded_ps:
+      AgentHostname:
+      - BUILD-01
+      - build-02
+      CommandLine|contains: -EncodedCommand
+      DestinationPort: 443
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: AgentHostname
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: CommandLine
+      contains: Qualys
+    - field: AgentHostname
+      starts_with: scan-
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_build_agent:
+      AgentHostname: BUILD-01
+    opentide_exclusion_qualys_agent:
+      CommandLine|contains: Qualys
+      AgentHostname|startswith: scan-
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: CommandLine
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_odd_path:
+      CommandLine: C:\\Tools\\"scan" (x64)/a+b.exe
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: CommandLine
+      contains: 50%*?
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_stars:
+      CommandLine|contains: 50%\*\?
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: AgentHostname) or (1==1
+      is: x
+  refused: exclusion_field
+- name: same-key-twice
+  exclusions:
+  - name: x
+    match:
+    - field: Image
+      contains: a
+    - field: Image
+      contains: b
+  refused: exclusion_invalid
+- name: cidr-address
+  exclusions:
+  - name: scanner
+    match:
+    - field: DestinationIp
+      cidr:
+      - 10.20.0.5
+      - 2001:db8::5
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_scanner:
+      DestinationIp|cidr:
+      - 10.20.0.5/32
+      - 2001:db8::5/128
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: boolean-in-a-list
+  exclusions:
+  - name: x
+    match:
+    - field: Initiated
+      is:
+      - true
+      - other
+  refused: exclusion_operator_unsupported
+- name: one-of-them
+  base:
+    first:
+      Image: a.exe
+    second:
+      Image: b.exe
+    condition: 1 of them
+  exclusions:
+  - name: lab
+    match:
+    - field: AgentHostname
+      is: LAB-01
+  compiled:
+    first:
+      Image: a.exe
+    second:
+      Image: b.exe
+    opentide_exclusion_lab:
+      AgentHostname: LAB-01
+    condition: (1 of them) and not 1 of opentide_exclusion_*
+- name: all-of-them
+  base:
+    first:
+      Image: a.exe
+    second:
+      CommandLine|contains: b
+    condition: all of them
+  exclusions:
+  - name: lab
+    match:
+    - field: AgentHostname
+      is: LAB-01
+  refused: exclusion_query
+- name: all-of-a-pattern
+  base:
+    selection_a:
+      Image: a.exe
+    selection_b:
+      CommandLine|contains: b
+    condition: all of selection_*
+  exclusions:
+  - name: lab
+    match:
+    - field: AgentHostname
+      is: LAB-01
+  compiled:
+    selection_a:
+      Image: a.exe
+    selection_b:
+      CommandLine|contains: b
+    opentide_exclusion_lab:
+      AgentHostname: LAB-01
+    condition: (all of selection_*) and not 1 of opentide_exclusion_*
+- name: raw
+  exclusions:
+  - name: r
+    raw: selection2
+  refused: exclusion_operator_unsupported
+- name: yara-file
+  part: yara
+  base: ''
+  exclusions:
+  - name: x
+    match:
+    - field: path
+      contains: a
+  refused: exclusion_unsupported

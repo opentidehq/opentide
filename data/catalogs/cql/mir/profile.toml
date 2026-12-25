@@ -25,7 +25,7 @@ source = "https://library.humio.com/crowdstrike-query-language/syntax-expression
 
 [[answer]]
 to = "conversion"
-says = "Values have no types: they are strings, read as the context asks. `<`, `<=`, `>`, `>=` and arithmetic read numbers; a value that is none gives no result. The operators page says that `=` compares numbers as numbers, the grammar that it matches a text pattern, so a literal that reads as a number makes `=` and `!=` open."
+says = "Values have no types: they are strings, read as the context asks. So a key that puts rows together, and a value told from others, is its text: 5 and \"5\" are one. `<`, `<=`, `>`, `>=` and arithmetic read numbers; a value that is none gives no result. The operators page says that `=` compares numbers as numbers, the grammar that it matches a text pattern, so a literal that reads as a number makes `=` and `!=` open."
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
 

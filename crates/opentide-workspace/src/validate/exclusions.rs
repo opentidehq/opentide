@@ -27,6 +27,7 @@ use opentide_schema::configuration::exclusions::{
 };
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion::{self, Entry};
+use opentide_schema::objects::platform::harfanglab;
 use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::quote;
@@ -47,6 +48,8 @@ pub struct Context {
     pub tenants: BTreeMap<String, Vec<String>>,
     /// `exclusions.toml`, with its `[settings]`.
     pub file: Arc<WorkspaceExclusions>,
+    /// The event source of each rule in the Sysdig tenants' snapshots.
+    pub sysdig_rule_sources: Arc<opentide_core::sysdig::RuleSources>,
 }
 
 impl Default for Context {
@@ -57,6 +60,7 @@ impl Default for Context {
             reference: today,
             tenants: BTreeMap::new(),
             file: Arc::default(),
+            sysdig_rule_sources: Arc::default(),
         }
     }
 }
@@ -352,6 +356,8 @@ pub(super) struct Unsent {
     /// compile on the block as sent.
     pub code: &'static str,
     pub message: String,
+    /// The tenants it is refused for, with this message.
+    pub tenants: Vec<String>,
 }
 
 /// The entries the `platform` block takes as written, and no more once a
@@ -373,23 +379,30 @@ pub(super) fn modified_adds_alerts(
         return Vec::new();
     }
     let rule = label(root, uuid);
-    let before = compiler::Target::of(id, Some(&written), rule.clone());
-    let after = compiler::Target::of(id, Some(&sent), rule);
-    let reaches = |entry: &Exclusion| {
-        tenants
-            .iter()
-            .any(|tenant| compiler::applies(entry, tenant, context.today))
+    let target = |block: &Json| {
+        compiler::Target::of(id, Some(block), rule.clone())
+            .with_rule_sources(&context.sysdig_rule_sources)
     };
-    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool| {
+    let (before, after) = (target(&written), target(&sent));
+    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool, tenant: &str| {
         target
             .adds_alerts(entry, file)
             .map(|message| (codes::EXCLUSION_ADDS_ALERTS, message))
-            .or_else(|| target.cannot_compile(entry))
+            .or_else(|| target.cannot_compile(entry, tenant))
     };
+    // A Sysdig tenant's snapshot can refuse what another's takes: each reason
+    // is one finding, with its tenants.
     let judged = |entry: &Exclusion, file: bool| {
-        (reaches(entry) && judge(&before, entry, file).is_none())
-            .then(|| judge(&after, entry, file))
-            .flatten()
+        let mut refused: IndexMap<(&'static str, String), Vec<String>> = IndexMap::new();
+        for tenant in tenants {
+            if compiler::applies(entry, tenant, context.today)
+                && judge(&before, entry, file, tenant).is_none()
+                && let Some(why) = judge(&after, entry, file, tenant)
+            {
+                refused.entry(why).or_default().push((*tenant).to_owned());
+            }
+        }
+        refused
     };
     let mut found = Vec::new();
     // A faulty list or file has its own findings.
@@ -397,7 +410,7 @@ pub(super) fn modified_adds_alerts(
         .get("exclusions")
         .filter(|written| !written.is_null());
     for (index, entry) in compiler::read(own, id).iter().flatten().enumerate() {
-        if let Some((code, message)) = judged(entry, false) {
+        for ((code, message), tenants) in judged(entry, false) {
             let key = if entry.raw.is_some() { "raw" } else { "match" };
             let path = ["exclusions".to_owned(), index.to_string(), key.to_owned()];
             found.push(Unsent {
@@ -405,14 +418,12 @@ pub(super) fn modified_adds_alerts(
                 path: path.to_vec(),
                 code,
                 message,
+                tenants,
             });
         }
     }
     let shared = compiler::targeting(&context.file, uuid, Some(&sent), platform);
     for entry in shared.iter().flatten() {
-        let Some((code, message)) = judged(&entry.exclusion, true) else {
-            continue;
-        };
         // On the entry of its file, as `file_issues` places one: the block
         // may hold no `exclusions` key at all.
         let name = &entry.exclusion.name;
@@ -421,12 +432,15 @@ pub(super) fn modified_adds_alerts(
             continue;
         };
         let path = ["exclusions", &index.to_string(), "match", platform];
-        found.push(Unsent {
-            file: context.file.files.get(layer).map(|path| shown_file(path)),
-            path: path.map(str::to_owned).to_vec(),
-            code,
-            message,
-        });
+        for ((code, message), tenants) in judged(&entry.exclusion, true) {
+            found.push(Unsent {
+                file: context.file.files.get(layer).map(|path| shown_file(path)),
+                path: path.map(str::to_owned).to_vec(),
+                code,
+                message,
+                tenants,
+            });
+        }
     }
     found
 }
@@ -767,7 +781,10 @@ pub fn compiled_block(
     let name = platform.as_str();
     let block = Json::from_node(root.get("configurations")?.get(name)?);
     let bases = instead.query.map_or_else(
-        || block_queries(&block, platform),
+        || match platform {
+            PlatformId::Harfanglab => sigma_document(root).into_iter().collect(),
+            _ => block_queries(&block, platform),
+        },
         |query| vec![query.to_owned()],
     );
     if bases.is_empty() {
@@ -802,7 +819,8 @@ pub fn compiled_block(
         },
         |tenant| vec![tenant.to_owned()],
     );
-    let target = compiler::Target::of(platform, Some(&block), label(root, uuid));
+    let target = compiler::Target::of(platform, Some(&block), label(root, uuid))
+        .with_rule_sources(&context.sysdig_rule_sources);
     let query_path = query_path(&block, platform);
     let variants = bases
         .iter()
@@ -841,8 +859,17 @@ fn query_path(block: &Json, platform: PlatformId) -> &'static [&'static str] {
             }
         }
         PlatformId::Sysdig => &["condition"],
+        PlatformId::Harfanglab => &["sigma", "condition"],
         _ => &["query"],
     }
+}
+
+/// The Sigma document deploy writes of a HarfangLab rule, whose status, the
+/// rule's `maturity`, is left out.
+fn sigma_document(root: Node<'_>) -> Option<String> {
+    let mut text = String::new();
+    harfanglab::document::sigma::write(root, None, &mut text)?;
+    Some(text)
 }
 
 /// The queries of a `platform` block that its entries are compiled into.
@@ -887,7 +914,7 @@ fn joined(mut all: Vec<Variant>, next: Vec<Variant>) -> Vec<Variant> {
 /// What only a compiled query shows of an entry.
 struct QueryFault {
     /// `exclusion_query`, `exclusion_operator_unsupported`,
-    /// `exclusion_field` or `exclusion_duplicate`.
+    /// `exclusion_field`, `exclusion_invalid` or `exclusion_duplicate`.
     code: &'static str,
     message: String,
     culprit: Culprit,
@@ -915,7 +942,11 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
             // Two entries of one name are the `schema` check's finding.
             let reserved = fault.finding.code == codes::EXCLUSION_DUPLICATE
                 && fault.culprit == Culprit::Together;
+            // A condition that repeats another of its entry (Sigma).
+            let repeated =
+                fault.finding.code == codes::EXCLUSION_INVALID && fault.condition.is_some();
             if !reserved
+                && !repeated
                 && !matches!(
                     fault.finding.code,
                     codes::EXCLUSION_QUERY
@@ -945,8 +976,15 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
                         field_path.push(condition.to_string());
                     }
                 }
-                // A Sysdig block's own exception with a name opentide writes.
-                Culprit::Together if reserved => field_path.push("exceptions".to_owned()),
+                // A block's own exception or selection with a name opentide writes.
+                Culprit::Together if reserved => {
+                    let names: &[&str] = if platform == PlatformId::Harfanglab.as_str() {
+                        &["sigma", "selections"]
+                    } else {
+                        &["exceptions"]
+                    };
+                    field_path.extend(names.iter().map(|&key| key.to_owned()));
+                }
                 Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
                 Culprit::Workspace(_) | Culprit::Together => {
                     field_path.extend(block.query_path.iter().map(|key| (*key).to_owned()));

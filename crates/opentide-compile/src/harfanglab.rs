@@ -14,6 +14,7 @@ use opentide_schema::objects::platform::harfanglab::{
     self, HarfangLabConfig, HarfangLabSigma, HarfangLabYara, HarfangLabYaraScore, group_issues,
     yara as yara_meta,
 };
+use opentide_schema::platforms::PlatformId;
 use std::collections::HashMap;
 
 use crate::Context;
@@ -26,7 +27,7 @@ use crate::typed;
 use opentide_schema::configuration::models::{SigmaSourceId, YaraSourceId};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Harfanglab.as_str();
+pub const PLATFORM: &str = PlatformId::Harfanglab.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "HarfangLab";
@@ -190,7 +191,8 @@ fn yara_source(tenant: &Tenant) -> Option<YaraSourceId> {
 }
 
 /// The Sigma rule body (`SigmaRule`): one body for a create and an update, with no `overwrite`
-/// (#4192: a create that sends it drops every setting the body asks for).
+/// (#4192: a create that sends it drops every setting the body asks for). Its `content` is the
+/// rule's own document: [`written_exclusions`] adds what applies on a tenant.
 fn sigma(
     rule: &Rule,
     block: &HarfangLabConfig,
@@ -214,6 +216,37 @@ fn sigma(
     body.insert("enabled".into(), Json::Bool(settings.response.enabled));
     insert_settings(&mut body, &settings);
     Ok(Json::Object(body))
+}
+
+/// The Sigma `body` of `rule` with the exclusions that apply on `tenant` in its document.
+fn excluded(
+    cx: &Context<'_>,
+    rule: &Rule,
+    mut body: Json,
+    tenant: &Tenant,
+) -> Result<Json, CompileError> {
+    if let Json::Object(members) = &mut body
+        && let Some(Json::Str(content)) = members.get_mut("content")
+    {
+        *content = written_exclusions(cx, rule, content, &tenant.name)?.query;
+    }
+    Ok(body)
+}
+
+/// `document`, the Sigma document of `rule`, with the exclusions that apply on
+/// `tenant` (harfanglab-1.0, "Exclusions"), and whose each part of it is.
+///
+/// # Errors
+///
+/// What is wrong with the entries that apply.
+pub fn written_exclusions(
+    cx: &Context<'_>,
+    rule: &Rule,
+    document: &str,
+    tenant: &str,
+) -> Result<crate::exclusions::Written, CompileError> {
+    crate::exclusions::written_block(cx, rule, document, PlatformId::Harfanglab, tenant)
+        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))
 }
 
 /// A block whose selections deploy cannot write as the author meant, refused before it is sent:
@@ -557,7 +590,12 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Vec<Wri
             Write::new(
                 "PUT",
                 format!("{endpoint}{}/", rule.uuid),
-                sigma(rule, &block, sigma_block, tenant, strategy)?,
+                excluded(
+                    cx,
+                    rule,
+                    sigma(rule, &block, sigma_block, tenant, strategy)?,
+                    tenant,
+                )?,
             )
         }
         (None, Some(yara_block)) => {

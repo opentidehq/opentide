@@ -49,7 +49,7 @@ impl Lowerer<'_> {
         let order = self.ends_order(flow, at, tail);
         let by = keys
             .iter()
-            .map(|name| self.read(name, &flow.cols, at).0)
+            .map(|name| self.key(name, &flow.cols, at))
             .collect();
         self.node(flow, at, |plan| {
             plan.keep(rows, Keys::by(by, MissingKey::Same), order)
