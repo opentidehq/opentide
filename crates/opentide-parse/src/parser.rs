@@ -197,6 +197,8 @@ impl<'i> Parser<'i> {
             r@.errors == Seq::<ErrorKind>::empty(),
     )]
     pub fn with_fuel(input: &'i Input<'i>, fuel: u32) -> Self {
+        // Read for the invariant alone: how many tokens there are fits in a `usize`.
+        let _ = input.token_count();
         Self {
             input,
             pos: 0,
@@ -214,7 +216,7 @@ impl<'i> Parser<'i> {
     #[verus_spec(r =>
         requires
             self.wf(),
-            n <= 0xffff,
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
         ensures
             r == self@.kind(n as int) || self@.stalls && r == self@.eof,
             self@.halted ==> r == self@.eof,
@@ -243,7 +245,7 @@ impl<'i> Parser<'i> {
     #[verus_spec(r =>
         requires
             self.wf(),
-            n <= 0xffff,
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
         ensures
             r@ == self@.text(n as int) || self@.stalls,
     )]
@@ -285,7 +287,7 @@ impl<'i> Parser<'i> {
     #[verus_spec(r =>
         requires
             self.wf(),
-            n <= 0xffff,
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
         ensures
             r == self@.range(n as int) || self@.stalls,
     )]
@@ -891,6 +893,7 @@ impl Marker {
             final(p).wf(),
             final(p)@.quiet(old(p)@),
             final(p)@ == old(p)@,
+            r.node() == kind,
     )]
     pub fn complete(mut self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
         self.armed = false;
@@ -972,6 +975,7 @@ impl CompletedMarker {
     }
 
     /// The node's kind.
+    #[verus_spec(r => ensures r == self.node())]
     pub fn kind(self) -> SyntaxKind {
         self.kind
     }
@@ -979,6 +983,14 @@ impl CompletedMarker {
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+#[cfg(verus_keep_ghost)]
+impl CompletedMarker {
+    /// The node's kind, as [`CompletedMarker::kind`] answers it.
+    pub closed spec fn node(self) -> SyntaxKind {
+        self.kind
+    }
+}
 
 /// What a grammar's proof reads of a [`Parser`]: the tokens, where it is and
 /// the errors so far. What is added later (the nodes) goes in new fields, so
@@ -1253,10 +1265,19 @@ impl View for Parser<'_> {
 }
 
 impl Parser<'_> {
+    /// The tokens fit in a `usize`: what counts them does not overflow.
+    pub proof fn lemma_length(&self)
+        requires
+            self.wf(),
+        ensures
+            0 <= self@.pos <= self@.toks.len() <= usize::MAX,
+    {
+    }
+
     /// The invariant: every call keeps it.
     pub closed spec fn wf(&self) -> bool {
         &&& self.rec.inv()
-        &&& self.pos <= tokens_of(*self.input).len()
+        &&& self.pos <= tokens_of(*self.input).len() <= usize::MAX
         &&& self.stall_reported ==> self.poisoned && self.fuel.stalls()
         &&& self.poisoned ==> limited(self.rec.errors()) && self@.ended()
     }

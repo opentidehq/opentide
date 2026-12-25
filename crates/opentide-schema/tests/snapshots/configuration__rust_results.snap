@@ -711,6 +711,28 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "file_path": "/w/.opentide/configurations/platforms/foo.toml",
       "message": "expected a boolean or a string",
       "severity": "error"
+    },
+    {
+      "code": "unknown_key",
+      "context": {},
+      "field_path": [
+        "tenants",
+        "0",
+        "y"
+      ],
+      "file_path": "/w/.opentide/configurations/platforms/foo.toml",
+      "message": "unknown key",
+      "severity": "error"
+    },
+    {
+      "code": "unknown_key",
+      "context": {},
+      "field_path": [
+        "x"
+      ],
+      "file_path": "/w/.opentide/configurations/platforms/foo.toml",
+      "message": "unknown key",
+      "severity": "error"
     }
   ],
   "generic-platform-tenant": [
@@ -4580,6 +4602,18 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         ],
         "file_path": null,
         "message": "documentation.toml.flavor: expected a string or a mapping",
+        "severity": "error"
+      },
+      {
+        "code": "unknown_key",
+        "context": {
+          "file": "platforms/foo.toml"
+        },
+        "field_path": [
+          "x"
+        ],
+        "file_path": null,
+        "message": "platforms/foo.toml.x: unknown key",
         "severity": "error"
       },
       {

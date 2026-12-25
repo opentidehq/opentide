@@ -2,11 +2,8 @@
 # whose request bodies are the *.api.json files beside this one.
 [platform]
 enabled = true
-identifier = "google_secops"
 name = "Google Security Operations"
-subschema = "Google SecOps SIEM"
 description = "YARA-L 2.0 detection rules for Google SecOps SIEM."
-flags = []
 
 [[tenants]]
 name = "secops-eu"

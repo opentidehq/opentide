@@ -1230,7 +1230,7 @@ fn window_made(
         }
     };
     proof_decl! { let ghost parted = grouping_of(found); }
-    let Grouping { groups, alone } = found;
+    let Grouping { groups, alone, .. } = found;
     let groups = last_first(groups);
     let r = all_partitions(w, p, (&ways, &names), rows, &groups, at);
     proof_decl! { let ghost then = to_table(r); }

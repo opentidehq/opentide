@@ -715,6 +715,13 @@ impl Lowering<'_> {
 
     fn head(&mut self, head: bool, of: &Node, table: Table) -> Result<Table, Table> {
         let options = options(of);
+        // `head (x>1)` reads up to the first row that is not so.
+        if of
+            .children()
+            .any(|n| !matches!(n.kind(), K::NUMBER | K::COMMAND_OPTION))
+        {
+            return Err(table);
+        }
         let number = child(of, K::NUMBER).map(|n| text(&n)).or_else(|| {
             options
                 .iter()
@@ -722,7 +729,6 @@ impl Lowering<'_> {
                 .map(|(_, of)| value(of))
         });
         let limit = match number.map(|n| n.parse::<u32>()) {
-            // `head (x>1)` reads up to the first row that is not so.
             None if of.children().next().is_some() => return Err(table),
             None => Limit::by(Who::Default, 10),
             Some(Ok(n)) => Limit::stated(n),

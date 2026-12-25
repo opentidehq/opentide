@@ -1020,7 +1020,8 @@ fn command_class(word: &str) -> (Class, Spelling) {
     let plain = Spelling::default();
     // A command's name is read in any case, as the parser does (#4691).
     match crate::parser::folded(word).as_ref() {
-        "eval" | "where" => (Class::Expr, plain),
+        // `head`'s argument is an expression: `head (count > 5)`.
+        "eval" | "where" | "head" => (Class::Expr, plain),
         "search" => (Class::Search, plain),
         "stats" | "eventstats" | "streamstats" | "sistats" | "chart" | "timechart" | "sichart"
         | "sitimechart" | "geostats" => (Class::Agg, plain),
@@ -1056,10 +1057,18 @@ fn command_class(word: &str) -> (Class, Spelling) {
             },
         ),
         "table" | "rex" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup"
-        | "outputlookup" | "foreach" | "spath" | "tojson" | "head" | "tail" => (
+        | "outputlookup" | "foreach" | "spath" | "tail" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
+                ..plain
+            },
+        ),
+        "tojson" => (
+            Class::Generic,
+            Spelling {
+                narrow_words: true,
+                field_calls: true,
                 ..plain
             },
         ),
@@ -1090,6 +1099,8 @@ struct Spelling {
     narrow_words: bool,
     /// `where` starts a search (tstats, inputlookup); elsewhere it is a name.
     search_where: bool,
+    /// `tojson` takes a field in a call, where a wildcard may stand: `auto(user*)`.
+    field_calls: bool,
 }
 
 /// The length of a tstats prefix field (`dst=`, `*=`) at the start of `s`.
@@ -1130,6 +1141,7 @@ fn remembered(text: &str) -> &'static str {
         b"prefix" => "prefix",
         b"xor" => "xor",
         b"like" => "like",
+        b"eval" => "eval",
         b"in" => "in",
         b"notin" => "notin",
         b"and" => "and",
@@ -1416,8 +1428,14 @@ impl Frame {
         {
             match f.class {
                 // The call of an option value (`x=if(a, b)`) takes expressions.
-                Class::Agg if f.parens.is_empty() && !f.name_after_operator => Paren::Search,
+                // And `chart eval(avg(a)/max(b)) as x` is an expression itself.
+                Class::Agg
+                    if f.parens.is_empty() && !f.name_after_operator && f.prev_word != "eval" =>
+                {
+                    Paren::Search
+                }
                 Class::Search => Paren::Search,
+                _ if f.spelling.field_calls => Paren::Search,
                 _ => Paren::Expr,
             }
         } else {
@@ -7172,7 +7190,6 @@ mod tests {
             "foreach",
             "spath",
             "tojson",
-            "head",
             "tail",
         ] {
             let source = format!("| {command} a'b'c");

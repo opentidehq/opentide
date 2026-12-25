@@ -2,11 +2,8 @@
 # requests are the *.api.json files beside this one (one set per server version).
 [platform]
 enabled = true
-identifier = "graylog"
 name = "Graylog"
-subschema = "Graylog"
 description = "Graylog event definitions (Filter & Aggregation)."
-flags = []
 
 [[tenants]]
 name = "graylog-prod"

@@ -410,8 +410,7 @@ impl Context {
         let Some(config) = self.workspace().config.as_ref() else {
             return Vec::new();
         };
-        let tree =
-            opentide_compile::config::Config::from_resolved(&config.resolved).unwrap_or_default();
+        let tree = opentide_compile::config::Config::lenient(&config.resolved).unwrap_or_default();
         let platforms = if self.platforms.is_empty() {
             self.enabled_platforms()
         } else {

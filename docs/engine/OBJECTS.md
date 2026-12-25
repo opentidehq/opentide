@@ -78,6 +78,7 @@ Query extras (the engines add these inside an injected query, and on a raw query
 - `spl_search_operator`
 - `spl_type_mismatch` (error: an `eval` or `where` expression with a value of the wrong type, `strftime(_time, "%H") > 5`)
 - `spl_function_arguments` (error: an `eval` function with too few or too many arguments)
+- `spl_command_arguments` (error: an argument of `stats`, `timechart`, `dedup`, `rename`, `head` and others that Splunk refuses, `dedup user, user`)
 - `spl_unknown_function` (warning: a function `eval` and `where` do not have; error for a typo, with the function as the suggestion, and for an aggregate of `stats`)
 - `spl_empty_command`
 - `spl_empty_stage`
@@ -92,7 +93,7 @@ Severity of the KQL and SPL extras:
 | Severity | KQL and SPL codes |
 | --- | --- |
 | warning | `kql_where_not_first`, `kql_unscoped_search`, `kql_unscoped_union`, `kql_wildcard_table`, `kql_join_summarize_before_project`, `kql_render_not_valid`, `kql_deprecated_function`, `kql_deprecated_operator`, `kql_table_not_declared`, `kql_unknown_value`, `spl_wildcard`, `spl_leading_not`, `spl_subsearch_truncation`, `spl_dataset_not_declared`, `spl_empty_stage` |
-| error | `kql_control_command_unsupported`, `kql_unknown_operator`, `kql_unknown_function`, `kql_parse_error`, `kql_unknown_column`, `kql_type_mismatch`, `kql_asim_parameter`, `kql_table_misspelt`, `spl_parse_error`, `spl_unknown_datamodel`, `spl_unknown_datamodel_field`, `spl_command_without_pipe`, `spl_type_mismatch`, `spl_function_arguments` |
+| error | `kql_control_command_unsupported`, `kql_unknown_operator`, `kql_unknown_function`, `kql_parse_error`, `kql_unknown_column`, `kql_type_mismatch`, `kql_asim_parameter`, `kql_table_misspelt`, `spl_parse_error`, `spl_unknown_datamodel`, `spl_unknown_datamodel_field`, `spl_command_arguments`, `spl_command_without_pipe`, `spl_type_mismatch`, `spl_function_arguments` |
 | hint | `spl_datamodel_value` |
 | either | `kql_unknown_table`: warning under `sentinel` (a near miss of a known or declared table, not `_CL`, is the error `kql_table_misspelt` instead), error under `microsoft_defender`. `spl_unknown_command`: warning, error within one edit of a known command ([spl/commands.md](spl/commands.md)). `spl_unknown_function`: warning, error for a typo of a function and for an aggregate ([spl/eval-functions.md](spl/eval-functions.md)). `spl_search_operator`: error, `=~` warning. `spl_empty_command`: by form ([spl/search-syntax.md](spl/search-syntax.md)). `spl_unknown_datamodel_field`: error after a data model reference, warning in a tag-scoped base search ([spl/cim-fields.md](spl/cim-fields.md)) |
 

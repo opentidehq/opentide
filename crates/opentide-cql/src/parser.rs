@@ -689,14 +689,21 @@ fn parameter_name(p: &mut Parser<'_>, braced: bool) {
     match kind(p, 0) {
         K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
         K::PARAMETER_NAME_TOKEN => wrap(p, K::PARAMETER_NAME, K::PARAMETER_NAME_TOKEN),
-        K::WORD | K::PATTERN if braced && reserved(p, 0).is_none() => {
-            let token = p.current();
-            let name = p.start();
-            p.bump_as(token);
-            name.complete(p, K::PARAMETER_NAME.raw());
+        K::WORD | K::PATTERN | K::TAG_TOKEN if braced && reserved(p, 0).is_none() => {
+            named(p, K::PARAMETER_NAME);
         }
         _ => p.expected(EXPECTED_NAME),
     }
+}
+
+/// A name written as an unquoted pattern: a word (a tag is one there), or a pattern.
+fn named(p: &mut Parser<'_>, node: K) {
+    let token = if kind(p, 0) == K::PATTERN {
+        K::PATTERN
+    } else {
+        K::WORD
+    };
+    wrap(p, node, token);
 }
 
 // ---- Steps other than filters --------------------------------------------------------------
@@ -896,7 +903,9 @@ fn saved_query_argument(p: &mut Parser<'_>) {
     let m = p.start();
     match kind(p, 0) {
         K::STRING_TOKEN => wrap(p, K::STRING, K::STRING_TOKEN),
-        K::WORD if plain_word(p, 0) => wrap(p, K::ARGUMENT_NAME, K::WORD),
+        K::WORD if reserved(p, 0).is_some() => p.expected(EXPECTED_ARGUMENT),
+        // A name is an unquoted pattern (`user-name=x`), as a parameter's is.
+        k if PATTERN_TOKENS.contains(k.raw()) => named(p, K::ARGUMENT_NAME),
         _ => p.expected(EXPECTED_ARGUMENT),
     }
     expect_what(p, K::EQ, "`=` after the argument name");
@@ -969,11 +978,15 @@ fn argument(p: &mut Parser<'_>) {
     m.complete(p, node.raw());
 }
 
-/// The `name =` of a named argument, if there is one.
+/// The `name =` of a named argument, if there is one: a field's name, which may be a tag or
+/// start with a digit (`eval(#host = 1)`).
 #[inline(never)]
 fn argument_name(p: &mut Parser<'_>) -> bool {
     let named = kind(p, 1) == K::EQ
-        && ((plain_word(p, 0) && !boolean_at(p, 0)) || kind(p, 0) == K::STRING_TOKEN);
+        && ((plain_word(p, 0) && !boolean_at(p, 0))
+            || matches!(kind(p, 0), K::STRING_TOKEN | K::TAG_TOKEN)
+            // `5` names a field, `-5` and `5e+3` do not.
+            || (kind(p, 0) == K::NUMBER_TOKEN && !p.nth_text(0).contains(['+', '-'])));
     if named {
         if at(p, K::STRING_TOKEN) {
             wrap(p, K::STRING, K::STRING_TOKEN);

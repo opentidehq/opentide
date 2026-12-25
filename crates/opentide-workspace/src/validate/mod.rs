@@ -2076,7 +2076,7 @@ fn finish(ws: &Workspace, options: &Options<'_>, prepared: Prepared) -> Validati
     issues.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
     let mut sources = match documents {
         Some(documents) => annotate::Sources::with_documents(fs, documents),
-        None => annotate::Sources::new(fs, ws.index()),
+        None => annotate::Sources::new(ws),
     };
     annotate::annotate(&mut issues, &mut sources, root);
     annotate::annotate(&mut warnings, &mut sources, root);
@@ -3644,7 +3644,7 @@ impl Workspace {
         let root = self.root().to_path_buf();
         let mut issues = state_issues(fs, &root);
         issues.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
-        let mut sources = annotate::Sources::new(fs, self.index());
+        let mut sources = annotate::Sources::new(self);
         annotate::annotate(&mut issues, &mut sources, &root);
         issues
     }
@@ -3693,7 +3693,7 @@ impl Workspace {
             })
             .collect();
         issues.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
-        let mut sources = annotate::Sources::new(fs, self.index());
+        let mut sources = annotate::Sources::new(self);
         annotate::annotate(&mut issues, &mut sources, &root);
         issues
     }
