@@ -13,10 +13,10 @@
 //! Each function's contract names the rule of [`crate::grammar`] it reads, as in `parser.rs`.
 
 use super::{
-    ADD, Ctx, EXPECTED_ARGUMENT, EXPECTED_EXPRESSION, K, LITERALS, MISSING_PAREN, NO_PIPE, OR,
-    PIPE_IN_GROUP, STRINGS, Stack, TERM_START, begins, binary, call, close_paren, ends, expr, fail,
-    field, field_set, holds, is, links, on, on_any, paren_expr, postfix, query, starts_operand,
-    word_name,
+    ADD, Ctx, EXPECTED_ARGUMENT, EXPECTED_EXPRESSION, K, LITERALS, MISSING_PAREN, NO_COMMA,
+    NO_PIPE, OR, PIPE_IN_GROUP, STRINGS, Stack, TERM_START, begins, binary, call, close_paren,
+    ends, expr, fail, field, field_set, holds, is, links, on, on_any, paren_expr, postfix, query,
+    starts_operand, word_name,
 };
 #[cfg(verus_keep_ghost)]
 use super::{fine, kept, moved, ready, settled, sole, staged, stands, takes};
@@ -45,8 +45,8 @@ pub(crate) const EXPECTED_BRANCH: &str = "expected a query in parentheses";
 #[verus_verify]
 pub(crate) const EXPECTED_COUNT: &str = "expected the number of rows";
 #[verus_verify]
-pub(crate) const SUBQUERY_FIELD: &str =
-    "a subquery stands after one field name: `field in (filter | group 1 by field)`";
+pub(crate) const SUBQUERY_FIELD: &str = "a subquery stands after one field name, and a list is literals with commas between them: \
+     `field in (filter | group 1 by field)`, `field in ('a', 'b')`";
 
 /// The words that end an expression in a stage: which of them, by the stage.
 #[verus_verify]
@@ -1058,7 +1058,11 @@ fn place(node: K) -> Ctx {
     match node {
         K::FILTER_STAGE | K::JOIN_STAGE => return ctx,
         K::COLUMNS_STAGE | K::LET_STAGE => ctx.names = true,
-        K::GROUP_STAGE | K::TOP_STAGE => ctx.stops = Words::By,
+        K::GROUP_STAGE => {
+            ctx.stops = Words::By;
+            ctx.names = true;
+        }
+        K::TOP_STAGE => ctx.stops = Words::By,
         K::SORT_STAGE => ctx.stops = Words::Direction,
         K::TRANSPOSE_STAGE => ctx.stops = Words::Transpose,
         _ => {}
@@ -1526,6 +1530,8 @@ fn nested(p: &mut Parser<'_>, stack: &mut Stack, m: Marker, node: K) -> Option<C
         return None;
     }
     let outer = stack.ctx;
+    // What starts with a name was meant as a query; anything else can be a list gone wrong.
+    let named = on(p, 1, K::IDENT);
     stack.ctx = Ctx::initial(true);
     p.bump();
     proof! {
@@ -1536,7 +1542,13 @@ fn nested(p: &mut Parser<'_>, stack: &mut Stack, m: Marker, node: K) -> Option<C
     }
     let piped = query(p, stack);
     if !piped && matches!(node, K::SUBQUERY) {
-        let message = if p.at_eof() { MISSING_PAREN } else { NO_PIPE };
+        let message = if p.at_eof() {
+            MISSING_PAREN
+        } else if named {
+            NO_PIPE
+        } else {
+            NO_COMMA
+        };
         p.error(message);
     }
     close_paren(p, stack.ctx);
@@ -1564,25 +1576,8 @@ pub(super) fn subquery(p: &mut Parser<'_>, stack: &mut Stack) -> Option<Complete
     nested(p, stack, m, K::SUBQUERY)
 }
 
-/// What goes on after the literal a subquery starts with.
-#[verus_spec(ensures AFTER_LITERAL@ =~= g::after_literal())]
-const AFTER_LITERAL: TokenSet = K::set(&[
-    K::PIPE,
-    K::AND_KW,
-    K::OR_KW,
-    K::AMP_AMP,
-    K::PIPE_PIPE,
-    K::IDENT,
-    K::SHORTCUT,
-    K::STAR,
-    K::L_PAREN,
-    K::BANG,
-    K::NOT_KW,
-]);
-
-/// Whether the `(` after `in` opens a subquery and not a list of literals. Three tokens tell: a
-/// list is a literal and then `,` or `)`, and a query is anything a filter can start with that is
-/// not that.
+/// Whether the `(` after `in` opens a subquery and not a list of literals. Four tokens tell: a
+/// list is a literal, with its sign, and then `,` or `)`, and a filter never goes on with either.
 #[verus_spec(r =>
     requires
         ready(*p),
@@ -1591,19 +1586,22 @@ const AFTER_LITERAL: TokenSet = K::set(&[
 )]
 pub(super) fn opens_subquery(p: &Parser<'_>) -> bool {
     proof! { reveal(g::opens_subquery); }
-    let literal = if on(p, 1, K::MINUS) { 2 } else { 1 };
     if on(p, 1, K::PIPE) {
-        true
-    } else if on_any(p, literal, LITERALS) {
-        on_any(p, literal + 1, AFTER_LITERAL)
-    } else {
-        on_any(p, 1, super::OPERAND_START)
-            && !(on(p, 2, K::COMMA) || on(p, 2, K::R_PAREN) || p.nth(2).0 == K::EOF.raw().0)
+        return true;
     }
+    let first = if on(p, 1, K::MINUS) && on_any(p, 2, LITERALS) {
+        2
+    } else {
+        1
+    };
+    (on_any(p, 1, super::OPERAND_START) || on(p, 1, K::PLUS) || on_any(p, 1, super::WORD_OPERATORS))
+        && !(on(p, first + 1, K::COMMA)
+            || on(p, first + 1, K::R_PAREN)
+            || p.nth(first + 1).0 == K::EOF.raw().0)
 }
 
-/// The stages of a pipeline in a group, which is no place for one: `let` and `columns` have a check
-/// that says why ([`Ctx::names`]); anywhere else it is a syntax error. The node the group is.
+/// The stages of a pipeline in a group, which is no place for one: `let`, `columns` and `group`
+/// have a check that says why ([`Ctx::names`]); anywhere else it is a syntax error. The node the group is.
 #[inline(never)]
 #[verus_spec(r =>
     requires

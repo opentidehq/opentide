@@ -1,3 +1,5 @@
 // prod:subquery valid
 endpoint.name in (event.type = 'Logon' | group 1 by endpoint.name)
 and src.process.user in:anycase (| filter a = 1 | columns src.process.user)
+and dst.port.number in (-1 < src.port.number | group 1 by dst.port.number)
+and src.process.name in ('x' contains 'y' or +a = 1 | group 1 by src.process.name)
