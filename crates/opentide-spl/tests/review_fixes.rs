@@ -398,8 +398,8 @@ fn a_backslash_takes_punctuation_into_its_word() {
     }
 }
 
-/// A comma between two terms is skipped, unless it is part of a word (#5106). Each verdict but
-/// those of `in_a_word`'s forms is Splunk 10.6's.
+/// A comma between two terms is skipped (#5106, #5116). Splunk 10.6 says the same, but for a word
+/// glued to a comparison by a comma, which it reads as a term of its own (`in_a_word`).
 #[test]
 fn a_comma_between_terms_is_skipped() {
     for query in [
@@ -414,6 +414,14 @@ fn a_comma_between_terms_is_skipped() {
         "a,\"b\"",
         "a, [search b]",
         "x=\"a\", y=\"b\"",
+        "error,fatal",
+        "a,b*",
+        "a,b=c",
+        "\"a\",\"b\"",
+        "a IN (1),b=c",
+        "(a=1),b=c",
+        "a=x,OR b",
+        "a=x, b,c",
         "| search a=b, c=d",
         "| tstats count where index=a, b=c by x",
         "| stats , count by a",
@@ -421,9 +429,14 @@ fn a_comma_between_terms_is_skipped() {
     ] {
         assert!(!refused(query), "{query:?}");
     }
-    for query in ["a=x,b=y", "a=x,b", "a=\"x\",b=\"y\"", "a,b*", "a=1,2"] {
+    for query in ["a=x,b=y", "a=x,b", "a=\"x\",b=\"y\"", "a,b=y,c=d", "a=1,2"] {
         assert!(refused(query), "{query:?}");
     }
+    // It says what its author meant.
+    let (_, parsed) = parse("user=a,b");
+    let errors = &parsed.errors;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.contains("IN (a, b)"), "{errors:?}");
 }
 
 /// The field of a comparison may hold a wildcard (#5106).
