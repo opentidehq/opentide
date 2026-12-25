@@ -9,6 +9,18 @@ exit: 0
 {
   "codes": [
     {
+      "code": "allow_code_unknown",
+      "meaning": "A `# opentide:allow` comment names something that is no code of a lint."
+    },
+    {
+      "code": "allow_reason_missing",
+      "meaning": "A `# opentide:allow` comment names no code or gives no reason, so it allows nothing."
+    },
+    {
+      "code": "allow_unused",
+      "meaning": "A `# opentide:allow` comment covers no finding of a code it names."
+    },
+    {
       "code": "analysis_engine",
       "meaning": "The analysis engine loads: the Rust module compiled into opentide (`opentide._native`) behind the `queries` checks of `opentide validate` and `opentide lint`, `opentide validate query` and `opentide lsp`."
     },
@@ -3277,13 +3289,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "816 diagnostic codes",
+  "message": "819 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 816
+    "codes": 819
   }
 }
 

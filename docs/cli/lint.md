@@ -40,7 +40,7 @@ Advisories and notes never fail the run.
 
 ## Checks
 
-All five run by default, unless [`lint.toml`](#configuration) turns one off.
+All six run by default, unless [`lint.toml`](#configuration) turns one off.
 
 | `--check` | What it reports | Fixed by `--fix` |
 |-----------|-----------------|:----------------:|
@@ -49,6 +49,7 @@ All five run by default, unless [`lint.toml`](#configuration) turns one off.
 | `recommended` | A missing recommended field: a rule's `configurations` and `response` (note) | |
 | `placeholders` | A value [`opentide new`](./new.md) filled in and you have not replaced | |
 | `queries` | Slow or deprecated query styles and risky Elastic settings | |
+| `rules` | An [allow comment](#allow-one-finding) that gives no reason, names an unknown code, or covers nothing | |
 
 The editor reports the same `recommended_field_missing` finding. `reviewed_before_modified` applies to `rule::1.1` only.
 
@@ -129,7 +130,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 
 ### JSON findings
 
-`--json` returns `findings`, `count` and `fixed`. `summary` counts `files`, `findings` and `fixed`.
+`--json` returns `findings`, `count`, `fixed` and `allowed`. `summary` counts `files`, `findings`, `fixed` and `allowed`.
 
 | Key | Value |
 |-----|-------|
@@ -147,6 +148,8 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | `fix` | Always `null`: `--fix` renames files instead |
 | `explain` | The `opentide explain` command |
 | `assumes` | What the finding takes for granted, if anything |
+
+`allowed` lists the findings that [a comment allows](#allow-one-finding). Each has the keys above, its `reason`, and `comment_line`, the one-based line of the comment.
 
 `skipped` lists what the run could not judge, such as an override whose condition it cannot read yet, with the reason. In text, `--verbose` prints it.
 
@@ -166,10 +169,45 @@ A filename mismatch adds `expected`, the path the file should have. Under `--fix
 | `placeholder` | `warning` |
 | Query or Elastic block warning | `warning` |
 | Query note | `info` |
+| `allow_reason_missing`, `allow_code_unknown` | `warning` |
+| `allow_unused` | `info` |
 
 To fail CI on a missing author, raise `metadata`'s `severity` to `warning` or `error`.
 
 </details>
+
+## Allow one finding
+
+When a finding is right in general and wrong for one rule, accept it in the file, with the reason:
+
+```yaml illustrative
+configurations:
+  sentinel:
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042"
+      | where TimeGenerated > ago(1h)
+```
+
+The finding leaves the report and the editor, and no longer fails `--strict`. The run counts it (`✓ 1 file clean · 1 allowed`). `--verbose` and `--json` list it with its reason, and SARIF has it as a suppressed result.
+
+Write the comment in one of three places:
+
+| Place | It covers |
+|-------|-----------|
+| At the end of a line | That line |
+| Alone on a line | The next line that is neither blank nor a comment |
+| On the key that holds a query | The whole query |
+
+- Name several codes with commas: `# opentide:allow kql_wildcard_table, kql_leading_wildcard -- <reason>`. A [group](#groups) is not accepted.
+- A comment without a reason allows nothing, and is `allow_reason_missing`. A misspelt code is `allow_code_unknown`.
+- `allow_unused` tells you when the finding is gone, so you can delete the comment. It is not reported when the lint did not run.
+- A finding about something absent is at the nearest key: `metadata` for a missing author, the first line for a missing `response`. One about the file's name is at `name`, and `--fix` does not rename a file whose comment allows it.
+- Only a comment of the YAML file counts. A `#` inside the query is part of the query, so an allow comment is never deployed.
+- An error of [`validate`](./validate.md) cannot be allowed.
+
+In the editor, the quick fix **Allow `<code>` with a comment** writes it, and leaves the reason to you.
+
+To silence a code everywhere, or for some objects, set its [level](#level-per-code) instead. To forbid comments on a code, set `allow = false` in an [override](#levels-for-some-objects).
 
 ## Configuration
 
@@ -193,6 +231,9 @@ enabled = true
 
 [queries]
 enabled = true
+
+[rules]
+enabled = true
 ```
 
 | Key | Tables | What it sets |
@@ -211,7 +252,7 @@ enabled = true
 - A key is missing when absent, `null`, blank or an empty list. `organisation` needs a `name`.
 - Each object is asked only for keys its schema accepts, so `reviewed` applies to `rule::1.1` only.
 - Turning `filenames` off also drops the unreadable-file and missing-`name` findings.
-- `[rules]` and `[tests]` take the same keys. No lint is under them yet.
+- `[tests]` takes the same keys. No lint is under it yet.
 - The editor and the MCP server give each finding the level `lint` gives it.
 
 For example, to require only authors and treat a missing one as an error:
@@ -292,7 +333,7 @@ codes = { evasion = "error" }
 - When several entries match, the last one that sets the code decides.
 - An entry in your file replaces the one of the same `name` in a shared configuration folder.
 - `uses` matches nothing yet: opentide does not read what a query does. `lint --verbose` says so.
-- `allow = false` marks a level nobody may lift in the object's own file.
+- `allow = false` marks a level nobody may lift in the object's own file: an [allow comment](#allow-one-finding) does nothing there.
 
 ### See what applies
 

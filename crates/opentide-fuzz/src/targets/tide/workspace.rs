@@ -262,16 +262,18 @@ fn findings_check(fs: &MemoryFs, report: &opentide_workspace::lint::LintReport) 
     }
 }
 
+/// What a run found, with the findings that a comment allows: the language
+/// server takes those out over all that it shows.
+fn found(report: &opentide_workspace::lint::LintReport) -> impl Iterator<Item = &LintFinding> {
+    let allowed = report.allowed.iter().map(|allowed| &allowed.finding);
+    report.findings.iter().chain(allowed)
+}
+
 /// The editor's findings, for every file at once, are the command line's of
 /// the codes it keeps.
 fn editor_check(workspace: &Workspace, report: &opentide_workspace::lint::LintReport) {
     let editor = keys(&workspace.editor_lint(None, None));
-    let cli = keys(
-        report
-            .findings
-            .iter()
-            .filter(|finding| EDITOR_CODES.contains(&finding.code())),
-    );
+    let cli = keys(found(report).filter(|finding| EDITOR_CODES.contains(&finding.code())));
     check!(
         "lint_editor",
         editor == cli,
@@ -293,9 +295,7 @@ fn files_check(
         let file = absolute(&entry.path);
         let alone = keys(&workspace.lint_file(config, &file, None));
         let whole = keys(
-            report
-                .findings
-                .iter()
+            found(report)
                 .filter(|finding| finding.path() == entry.path)
                 .filter(|finding| EDITOR_CODES.contains(&finding.code())),
         );

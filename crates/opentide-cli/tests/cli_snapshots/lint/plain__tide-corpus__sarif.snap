@@ -5,7 +5,7 @@ description: lint/plain/tide-corpus/sarif
 args: opentide lint --format sarif
 exit: 0
 
-━━━ stdout · json, 14389 lines
+━━━ stdout · json, 14476 lines
 {
   "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
   "runs": [
@@ -401,6 +401,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/threats/threat-0001-simulated-actor.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -427,6 +430,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/objectives/objective-0001-credential-access.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -453,6 +459,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0001-sentinel-kql.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -479,6 +488,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0002-defender-kql.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -505,6 +517,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0003-splunk-spl.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -531,6 +546,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0004-sentinel-one-s1ql.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -557,6 +575,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0005-carbon-black-lucene.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -583,6 +604,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0006-crowdstrike-deploy-only.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -609,6 +633,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -635,6 +662,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0008-staging-promote.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -661,6 +691,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0009-elastic-kql.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
@@ -687,6 +720,9 @@ exit: 0
                 "artifactLocation": {
                   "uri": "objects/rules/rule-0013-sysdig-falco.yaml",
                   "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
