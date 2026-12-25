@@ -4292,6 +4292,14 @@ pub mod codes {
         LINT_CODE_TWICE = "lint_code_twice"
             => "One `lint.toml` sets a code in `[codes]` and again in the `codes` of its check.";
 
+        // --- The comment that accepts one finding of a lint (`# opentide:allow`).
+        ALLOW_REASON_MISSING = "allow_reason_missing"
+            => "A `# opentide:allow` comment names no code or gives no reason, so it allows nothing.";
+        ALLOW_CODE_UNKNOWN = "allow_code_unknown"
+            => "A `# opentide:allow` comment names something that is no code of a lint.";
+        ALLOW_UNUSED = "allow_unused"
+            => "A `# opentide:allow` comment covers no finding of a code it names.";
+
         // --- backtest.toml, decided against the workspace's catalogue and tenants.
         BACKTEST_UNKNOWN_SELECTOR = "backtest_unknown_selector"
             => "A `[[overrides]]` entry's `conditions` in `backtest.toml` names a platform, tenant, status or severity that does not exist (severities are `Informational`, `Low`, `Medium`, `High` and `Critical`, exact case).";

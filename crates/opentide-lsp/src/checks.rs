@@ -12,7 +12,7 @@ use opentide_core::{Diagnostic as EngineDiagnostic, Position, Range, Severity};
 use opentide_workspace::fs::{DirEntry, EntryKind};
 use opentide_workspace::lint;
 use opentide_workspace::lint::TenantReach;
-use opentide_workspace::lint::levels::{Levels, severity_of};
+use opentide_workspace::lint::levels::{Levels, Shown, severity_of};
 use opentide_workspace::validate::{
     ObjectMemo, Options as ValidateOptions, QueriesMode, Selection, without_engine_reported_yara,
 };
@@ -1563,7 +1563,37 @@ pub(crate) fn object_diagnostics(
         .iter()
         .map(|finding| engine_diagnostic(text, finding))
         .collect();
+    let validated = shown.len();
     shown.extend(at_levels(analysis, levels, file));
+    settled(text, shown, validated, levels, file)
+}
+
+/// `shown` without the findings that an allow comment of `text` accepts, and
+/// with those about the comments themselves. The first `validated` are lint's
+/// and `validate`'s, the others the engine's, whose errors no comment allows.
+// unproved(library): `Levels::settle` answers, from the proved `split`; the text is read by saphyr-parser
+fn settled(
+    text: &str,
+    mut shown: Vec<EngineDiagnostic>,
+    validated: usize,
+    levels: &Levels,
+    file: Option<&Path>,
+) -> Vec<EngineDiagnostic> {
+    let places: Vec<Shown<'_>> = shown
+        .iter()
+        .enumerate()
+        .map(|(at, found)| Shown {
+            code: &found.code,
+            note: found.severity != Severity::Warning,
+            field_path: found.field_path.as_deref().unwrap_or_default(),
+            line: found.range.start.line as usize + 1,
+            error: at >= validated && found.severity == Severity::Error,
+        })
+        .collect();
+    let (allowed, faults) = levels.settle(file, text, &places);
+    let mut allowed = allowed.into_iter();
+    shown.retain(|_| !allowed.next().unwrap_or_default());
+    shown.extend(faults.iter().map(|fault| engine_diagnostic(text, fault)));
     shown
 }
 

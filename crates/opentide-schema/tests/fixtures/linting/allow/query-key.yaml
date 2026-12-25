@@ -1,0 +1,8 @@
+name: BITS transfer
+configurations:
+  sentinel:
+    query: |  # opentide:allow exclusion_attacker_controlled -- only the Terraform role can call this
+      # opentide:allow program_name_only -- this is query text, not a comment of the file
+      Events
+      | where UserAgent !contains "Terraform"
+    status: PRODUCTION

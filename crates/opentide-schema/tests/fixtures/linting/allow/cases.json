@@ -1,0 +1,239 @@
+[
+  {
+    "file": "query-key.yaml",
+    "about": "A comment on the key covers the whole query.",
+    "findings": [
+      {
+        "code": "exclusion_attacker_controlled",
+        "line": 7
+      },
+      {
+        "code": "program_name_only",
+        "line": 6
+      }
+    ],
+    "stay": [
+      {
+        "code": "program_name_only",
+        "line": 6
+      }
+    ],
+    "allowed": [
+      {
+        "code": "exclusion_attacker_controlled",
+        "line": 7
+      }
+    ]
+  },
+  {
+    "file": "line-above.yaml",
+    "about": "A comment on its own line covers the next line.",
+    "findings": [
+      {
+        "code": "technique_removed",
+        "line": 3
+      },
+      {
+        "code": "technique_removed",
+        "line": 4
+      }
+    ],
+    "stay": [
+      {
+        "code": "technique_removed",
+        "line": 4
+      }
+    ],
+    "allowed": [
+      {
+        "code": "technique_removed",
+        "line": 3
+      }
+    ]
+  },
+  {
+    "file": "two-codes.yaml",
+    "about": "One comment, two codes.",
+    "findings": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      },
+      {
+        "code": "name_unused",
+        "line": 1
+      }
+    ],
+    "stay": [],
+    "allowed": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      },
+      {
+        "code": "name_unused",
+        "line": 1
+      }
+    ]
+  },
+  {
+    "file": "no-reason.yaml",
+    "about": "Without a reason the finding stays.",
+    "findings": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      }
+    ],
+    "stay": [
+      {
+        "code": "allow_reason_missing",
+        "line": 1
+      },
+      {
+        "code": "result_recomputed",
+        "line": 1
+      }
+    ],
+    "allowed": []
+  },
+  {
+    "file": "unknown-code.yaml",
+    "about": "A code that does not exist.",
+    "findings": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      }
+    ],
+    "stay": [
+      {
+        "code": "allow_code_unknown",
+        "line": 1
+      },
+      {
+        "code": "result_recomputed",
+        "line": 1
+      }
+    ],
+    "allowed": []
+  },
+  {
+    "file": "unused.yaml",
+    "about": "The finding is gone, so the comment can go.",
+    "findings": [],
+    "stay": [
+      {
+        "code": "allow_unused",
+        "line": 1
+      }
+    ],
+    "allowed": []
+  },
+  {
+    "file": "not-allowed.yaml",
+    "about": "An override with allow = false keeps the finding.",
+    "findings": [
+      {
+        "code": "rule_tests_missing",
+        "line": 1,
+        "allow": false
+      }
+    ],
+    "stay": [
+      {
+        "code": "rule_tests_missing",
+        "line": 1
+      }
+    ],
+    "allowed": []
+  },
+  {
+    "file": "quoted.yaml",
+    "about": "A quoted text holds no comment.",
+    "findings": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      }
+    ],
+    "stay": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      }
+    ],
+    "allowed": []
+  },
+  {
+    "file": "anchor.yaml",
+    "about": "Nor does a block scalar behind an anchor.",
+    "findings": [
+      {
+        "code": "result_recomputed",
+        "line": 2
+      }
+    ],
+    "stay": [
+      {
+        "code": "result_recomputed",
+        "line": 2
+      }
+    ],
+    "allowed": []
+  },
+  {
+    "file": "one-line-two-blocks.yaml",
+    "about": "Two blocks share the line, and a mandatory setting holds for one of them.",
+    "findings": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      },
+      {
+        "code": "result_recomputed",
+        "line": 1,
+        "allow": false
+      }
+    ],
+    "stay": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      }
+    ],
+    "allowed": [
+      {
+        "code": "result_recomputed",
+        "line": 1
+      }
+    ]
+  },
+  {
+    "file": "replaced-code.yaml",
+    "about": "A comment on a replaced code counts for the new one.",
+    "findings": [
+      {
+        "code": "entities_missing",
+        "line": 1
+      }
+    ],
+    "stay": [],
+    "allowed": [
+      {
+        "code": "entities_missing",
+        "line": 1
+      }
+    ]
+  },
+  {
+    "file": "did-not-run.yaml",
+    "about": "The language does not lower yet, so the lint did not run and the comment is not called unused.",
+    "findings": [],
+    "stay": [],
+    "allowed": [],
+    "ran": [
+      "name_unused"
+    ]
+  }
+]
