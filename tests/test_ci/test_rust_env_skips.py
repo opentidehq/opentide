@@ -80,7 +80,7 @@ BY_HAND = {
         f"crates/opentide-lower/tests/languages/{language}.rs": {
             "every_public_rule_lowers": "reads Elastic's rules, which are not ours to ship",
         }
-        for language in ("eql", "esql")
+        for language in ("eql", "esql", "kuery")
     },
     "crates/opentide-parse/tests/token_cache.rs": {
         "regenerate_colliding_names": "a long search that regenerates test data",

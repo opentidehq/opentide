@@ -1,0 +1,80 @@
+# What Lucene's query syntax means to Elasticsearch, as the detection MIR needs
+# to know it (specs/mir.md, "Profiles"; #4520): the ten answers, and the values
+# nobody states. The operators are operators.toml, which the other two products
+# share.
+#
+# "Elasticsearch 9.5.6" in a `source` is what that index answered to the
+# `query_string` Kibana 9.5.6 makes of a rule's query, on a few documents with
+# missing values and several values. Those answers are cases in
+# crates/opentide-lower/tests/cases/lucene.json.
+
+profile = "lucene/1"
+language = "lucene"
+
+[[answer]]
+to = "letter case"
+says = "Exact for a field that keeps its values whole (`keyword`, `wildcard`), its patterns and regular expressions too. Ignored for a field that is cut into words, letter by letter: a text with a letter that has two lower-case forms (all of Greek, `µ`, `ı`) is a box, and of the letters of a value the index takes `İ` for `i` and keeps `ſ`, where a module takes `ſ` for `s` and keeps `İ`. `AND`, `OR`, `NOT` and `TO` are operators in upper case only."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query and Elasticsearch 9.5.6: `s:FOO` does not find `foo` in a keyword field"
+
+[[answer]]
+to = "missing"
+says = "Every clause is true or false. One of a field without a value is false, and `NOT` turns that to true. `f:*`, `_exists_:f` and `f:[* TO *]` ask whether there is a value; an empty text is one. For a field cut into words, `f:[* TO *]` asks for a word. The index finds the value of a `constant_keyword` field in every document, also in one that does not have it; a module reads what the document has."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query and Elasticsearch 9.5.6: `NOT nope:x` finds every document"
+
+[[answer]]
+to = "lists"
+says = "A clause holds when one of the values meets it, and two clauses may be met by two values. A range with two ends asks both of one value."
+status = "measured"
+source = "Elasticsearch 9.5.6: for n = [1, 2], `n:(>1 AND <7)` holds"
+
+[[answer]]
+to = "conversion"
+says = "The index reads a text as one of the field's type: a number, an address or a network of them, a date for all the time it names, a whole number beside a date as milliseconds. One it cannot read finds nothing, and the search goes on. Where a field's type is not known a text is read as each type it is one of (as a time only where it has a month, or is a whole number of milliseconds later than 1973), or, for a field cut into words, as words: which of the two is open. A number past those of the field's type finds nothing in a field of whole numbers, also as the end of a range it is outside of, which a module of a field of unknown type does not say. A number of more than six digits beside a field with fractions is a box, for the index may keep 24 bits of it."
+status = "measured"
+source = "Elasticsearch 9.5.6: `n:7.0` finds 7, `n:abc` finds nothing and `NOT n:abc` everything"
+
+[[answer]]
+to = "order"
+says = "Texts are in the order of their code points, numbers and dates in their own. The query itself orders no result."
+status = "measured"
+source = "Elasticsearch 9.5.6: `s:[a TO g]`"
+
+[[answer]]
+to = "limits"
+says = "None. The rule says how many alerts it raises (`max_signals`). A keyword field may keep no index of a value longer than its `ignore_above`, which no clause then finds: the mapping says so, and no module does."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/ignore-above"
+
+[[answer]]
+to = "time"
+says = "A clause of `@timestamp` is a clause as any other; the rule's schedule is a filter beside the query. `now` in a range is the time of the run, and a time without a zone is UTC."
+status = "measured"
+source = 'https://www.elastic.co/docs/reference/elasticsearch/rest-apis/common-options#date-math and Kibana 9.5.6, which sends `time_zone: "Zulu"`'
+
+[[answer]]
+to = "empty input"
+says = "No document gives no row."
+status = "measured"
+source = "Elasticsearch 9.5.6"
+
+[[answer]]
+to = "fields"
+says = "`@timestamp` is $time. Where every index named holds ECS documents (`logs-*` and the like), a field of ECS has the type ECS gives it. `_index` and `_id` are of the index and not of the event, and are boxes, as are a field of ECS that holds others and a name with a `*`. Any other name is taken to be of a field with values of its own, and not of an object, a nested field or a `flattened` one. A multi-field (`name.keyword`) is a column of its own, which the log has to have."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/ecs/ecs-field-reference and Elasticsearch 9.5.6"
+
+[[answer]]
+to = "words"
+says = "In a field that is cut into words, a word is what Unicode's word boundaries give: letters, digits and `_`, joined by `.`, `'` and `:` between letters and by `.`, `'`, `,` and `;` between digits; `_` alone is none. A text finds any of its words, a phrase all of them in a row. A text without a word is no clause: `t:\"-\" AND n:1` is `n:1`, and a query of nothing else finds nothing. Three things of the analyzer are not followed: it cuts a word at 255 characters, makes a word of a symbol such as an emoji, and one of each character of a script without spaces."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/text-analysis/analysis-standard-analyzer and Elasticsearch 9.5.6"
+
+[[open]]
+name = "mapping"
+reason = "The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."
+
+[[open]]
+name = "version"
+reason = "The index says whether the field is a version, whose parts are compared as numbers, and nobody gave its mapping."

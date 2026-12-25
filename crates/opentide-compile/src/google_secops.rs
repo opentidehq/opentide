@@ -8,10 +8,12 @@
 //! `compile_offline` is the `rules.create` body (`{"text": ...}`), which the
 //! dry run shows.
 
+use opentide_core::stitched::{Stitched, Whose};
 use opentide_schema::objects::platform::GoogleSecopsConfig;
 use opentide_schema::objects::platform::google_secops::assemble::{
     self as assembly, AssembledRule, RuleFacts,
 };
+use opentide_schema::objects::platform::google_secops::yaral::section_lines;
 use opentide_schema::objects::platform::google_secops::{
     GoogleSecopsSchedule, RunFrequency, duration_seconds,
 };
@@ -20,6 +22,7 @@ use opentide_schema::tree::{BuildError, NodeRef};
 
 use crate::config::Tenant;
 use crate::deploy::{self, Write};
+use crate::exclusions::Written;
 use crate::json::{Json, Object};
 use crate::path::NotASegment;
 use crate::rule::{CompileError, Rule};
@@ -105,15 +108,81 @@ pub fn assemble(
     rule: &Rule,
     tenant: &str,
 ) -> Result<AssembledRule, CompileError> {
-    let block = excluded(cx, rule, tenant)?;
+    let (block, _) = excluded(cx, rule, tenant)?;
+    assembled(cx, rule, &block)
+}
+
+fn assembled(
+    cx: &Context<'_>,
+    rule: &Rule,
+    block: &NodeRef,
+) -> Result<AssembledRule, CompileError> {
     assembly::assemble(&facts(cx, rule), block.node())
         .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
 
+/// The text [`assemble`] writes, and whose each part of it is. The author's text is
+/// the rule assembled with no exclusion.
+///
+/// # Errors
+///
+/// [`assemble`]'s.
+pub fn assemble_written(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+) -> Result<Written, CompileError> {
+    let (block, events) = excluded(cx, rule, tenant)?;
+    let whole = assembled(cx, rule, &block)?;
+    let own = assembled(cx, rule, &block_node(rule)?)?;
+    match events {
+        Some(events) if !events.entries.is_empty() => {
+            around(&own, &events).filter(|written| written.query == whole.text)
+        }
+        _ => Some(Written::alone(&own.text)),
+    }
+    .ok_or_else(|| CompileError::failed(DISPLAY, "its exclusions have no place in its text"))
+}
+
+/// The rule `own` with what `events`' entries add at the end of its `events`,
+/// indented as a section's lines are.
+fn around(own: &AssembledRule, events: &Written) -> Option<Written> {
+    let place = own.sections.iter().find(|place| place.key == "events")?;
+    let last = place.label_line + place.lines;
+    // The `events` end where their last line does.
+    let line_end = own.text.match_indices('\n').nth(last - 1)?.0;
+    let end = own.text.get(..line_end)?.trim_end().len();
+    let mut text = Stitched::around(&own.text).query(0, end);
+    for piece in &events.pieces {
+        let Whose::Entry(entry) = piece.of else {
+            continue;
+        };
+        let lines: Vec<String> = section_lines(events.query.get(piece.start..piece.end)?)
+            .0
+            .into_iter()
+            .map(|line| match line.trim() {
+                "" => String::new(),
+                _ => format!("{}{line}", assembly::INDENT),
+            })
+            .collect();
+        text = text.glue("\n").entry(entry, &lines.join("\n"));
+    }
+    let (query, pieces) = text.query(line_end, own.text.len()).done();
+    Some(Written {
+        query,
+        pieces,
+        entries: events.entries.clone(),
+    })
+}
+
 /// The rule's block as a node, its `events` holding the exclusions that apply
-/// to `tenant`. A rule to delete is not sent, so no entry holds it back, and
-/// a block with no `events` is left for the assembly to refuse.
-fn excluded(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<NodeRef, CompileError> {
+/// to `tenant`, and those `events`. A rule to delete is not sent, so no entry
+/// holds it back, and a block with no `events` is left for the assembly to refuse.
+fn excluded(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+) -> Result<(NodeRef, Option<Written>), CompileError> {
     let written = block_of(rule)?;
     let mut block = written.clone();
     let deleted = written
@@ -125,15 +194,19 @@ fn excluded(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<NodeRef, Comp
         .get("events")
         .and_then(Json::as_str)
         .filter(|events| !events.trim().is_empty());
+    let mut compiled = None;
     if let Some(events) = events.filter(|_| !deleted) {
-        let compiled =
-            crate::exclusions::compile_block(cx, rule, events, PlatformId::GoogleSecops, tenant)
+        let events =
+            crate::exclusions::written_block(cx, rule, events, PlatformId::GoogleSecops, tenant)
                 .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?;
         if let Json::Object(block) = &mut block {
-            block.insert("events".into(), Json::Str(compiled));
+            block.insert("events".into(), Json::Str(events.query.clone()));
         }
+        compiled = Some(events);
     }
-    node_of(&block).map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
+    let block =
+        node_of(&block).map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))?;
+    Ok((block, compiled))
 }
 
 /// The `rules.create` body a deploy would send `tenant` for `rule`, without

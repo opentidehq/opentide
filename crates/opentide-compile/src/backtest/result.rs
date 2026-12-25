@@ -386,8 +386,9 @@ pub struct BacktestResult {
     /// never a secret. The JSON key (`cause`) is provisional until the spec
     /// names it.
     pub cause: Option<String>,
-    /// What each exclusion removed, when the run asked (`--exclusions`) and
-    /// the rule was measured: empty for a rule no exclusion applies to.
+    /// What each exclusion removed, when the run asked (`--exclusions`): each
+    /// `unknown` for a rule that was not measured, and empty for one no
+    /// exclusion applies to. `None` for a retired or unchanged rule.
     pub exclusions: Option<Vec<super::exclusions::Effect>>,
 }
 

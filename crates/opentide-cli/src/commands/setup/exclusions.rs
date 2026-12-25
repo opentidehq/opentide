@@ -5,6 +5,7 @@
 //! Verus: out of scope (rule 3): a handful of flags, checked and kept, held row by row by tests.
 
 use opentide_compile::ci;
+use opentide_schema::configuration::backtest::{MAX_WINDOW_DAYS, Window};
 
 use super::{CiArgs, Report, bad_parameter, generated, repr};
 
@@ -20,6 +21,8 @@ pub struct ExclusionsFlags {
     pub pr: Option<bool>,
     /// `--exclusions-issue/--no-exclusions-issue`.
     pub issue: Option<bool>,
+    /// `--exclusions-unused`.
+    pub unused: Option<String>,
 }
 
 impl ExclusionsFlags {
@@ -40,11 +43,15 @@ impl ExclusionsFlags {
                 None => {}
             }
         }
+        if self.unused.is_some() {
+            given.push("--exclusions-unused");
+        }
         given
     }
 }
 
-/// The usage error of a schedule that is not a five-field cron.
+/// The usage error of a schedule that is not a five-field cron, or of a window
+/// that is not one.
 pub(super) fn check(flags: &ExclusionsFlags) -> Result<(), Box<Report>> {
     if let Some(cron) = &flags.schedule
         && let Err(reason) = ci::validate_cron(cron)
@@ -53,6 +60,18 @@ pub(super) fn check(flags: &ExclusionsFlags) -> Result<(), Box<Report>> {
             &format!("{} is not a schedule: {reason}", repr(cron)),
             &["--exclusions-schedule"],
             Some("--exclusions-schedule"),
+        ));
+    }
+    if let Some(window) = &flags.unused
+        && Window::parse(window).is_none()
+    {
+        return Err(bad_parameter(
+            &format!(
+                "{} is not a window: give whole days from 1d to {MAX_WINDOW_DAYS}d, such as 30d",
+                repr(window)
+            ),
+            &["--exclusions-unused"],
+            Some("--exclusions-unused"),
         ));
     }
     Ok(())
@@ -93,6 +112,19 @@ pub(super) fn apply(
     job.rearm = flags.rearm.unwrap_or(job.rearm);
     job.pr = flags.pr.unwrap_or(job.pr);
     job.issue = flags.issue.unwrap_or(job.issue);
+    job.unused = flags.unused.clone().or(job.unused);
+    if job.unused.is_some() && !job.rearm {
+        let flag = if flags.unused.is_some() {
+            "--exclusions-unused"
+        } else {
+            "--no-exclusions-rearm"
+        };
+        return Err(bad_parameter(
+            "the job needs its tenant credentials to measure what the exclusions removed: give --exclusions-unused or --no-exclusions-rearm, not both (--no-exclusions and then --exclusions starts over)",
+            &[flag],
+            Some(flag),
+        ));
+    }
     if old.is_some() && args.exclusions.is_none() {
         warnings.push(format!(
             "keeping --exclusions from {pipeline}: the nightly exclusions job stays; pass --no-exclusions to turn it off"
@@ -108,6 +140,7 @@ pub(super) fn apply(
         rearm: flags.rearm.is_some() || recorded.rearm,
         pr: flags.pr.is_some() || recorded.pr,
         issue: flags.issue.is_some() || recorded.issue,
+        unused: recorded.unused.filter(|_| flags.unused.is_none()),
     });
     if !kept.is_empty() {
         warnings.push(format!(

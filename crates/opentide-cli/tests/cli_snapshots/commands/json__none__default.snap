@@ -1221,7 +1221,7 @@ exit: 0
           "title": "Exception"
         },
         "exclusions": {
-          "description": "Present with `--exclusions` on a measured rule",
+          "description": "Present with `--exclusions`, but for a rule that is skipped as retired or unchanged",
           "items": {
             "$ref": "#/$defs/BacktestExclusion"
           },
@@ -5111,6 +5111,10 @@ exit: 0
           },
           "type": "array"
         },
+        "unused": {
+          "$ref": "#/$defs/ExclusionsUnused",
+          "description": "With --unused, when the backtest ran"
+        },
         "warnings": {
           "description": "Present when the command has warnings",
           "items": {
@@ -5610,6 +5614,36 @@ exit: 0
         "record"
       ],
       "title": "ExclusionsTenantRow",
+      "type": "object"
+    },
+    "ExclusionsUnused": {
+      "additionalProperties": false,
+      "description": "The exclusions that removed no alert over the window, wherever they apply.",
+      "properties": {
+        "not_judged": {
+          "description": "How many exclusions that apply the backtest did not settle",
+          "title": "Not Judged",
+          "type": "integer"
+        },
+        "owners": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsOwner"
+          },
+          "title": "Owners",
+          "type": "array"
+        },
+        "window": {
+          "description": "The window of --unused, such as 30d",
+          "title": "Window",
+          "type": "string"
+        }
+      },
+      "required": [
+        "window",
+        "owners",
+        "not_judged"
+      ],
+      "title": "ExclusionsUnused",
       "type": "object"
     },
     "ExplainQueryResult": {
@@ -18812,7 +18846,7 @@ exit: 0
       "deprecated": false,
       "example": "opentide exclusions hygiene",
       "group": false,
-      "help": "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
+      "help": "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. --unused also\nmeasures what each exclusion removed and lists those that removed no alert. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
       "name": "hygiene",
       "options": [
         {
@@ -18871,6 +18905,21 @@ exit: 0
           "is_flag": false,
           "multiple": true,
           "name": "forget",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--unused"
+          ],
+          "help": "Backtest the deployed rules over this window (1d to 90d) and list the exclusions that removed no alert; reads the tenants",
+          "is_flag": false,
+          "multiple": false,
+          "name": "unused",
           "required": false,
           "secondary_flags": [],
           "type": "string"
@@ -20713,6 +20762,21 @@ exit: 0
           "default": null,
           "envvars": [],
           "flags": [
+            "--exclusions-unused"
+          ],
+          "help": "With --exclusions, backtest the deployed rules over this window (1d to 90d) each night and list the exclusions that removed no alert in the issue. Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_unused",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
             "--default-branch"
           ],
           "help": "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)",
@@ -21741,6 +21805,21 @@ exit: 0
             "--no-exclusions-issue"
           ],
           "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-unused"
+          ],
+          "help": "With --exclusions, backtest the deployed rules over this window (1d to 90d) each night and list the exclusions that removed no alert in the issue. Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_unused",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
         },
         {
           "choices": null,

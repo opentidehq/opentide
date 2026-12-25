@@ -65,18 +65,24 @@ pub struct Effect {
 }
 
 impl Effect {
-    /// The effect of `entry`, from the rule measured `with` it and `without`
-    /// it (or why it could not be).
-    pub fn of(entry: Entry, with: &Measurement, without: Result<&Measurement, String>) -> Self {
-        let mut effect = Self {
+    /// `entry` with nothing known of what it removed, and why.
+    pub fn unknown(entry: Entry, cause: String) -> Self {
+        Self {
             entry,
             outcome: Outcome::Unknown,
             alerts_removed: None,
             at_least: false,
             estimated: false,
             overlaps_with: Vec::new(),
-            cause: None,
-        };
+            cause: Some(cause),
+        }
+    }
+
+    /// The effect of `entry`, from the rule measured `with` it and `without`
+    /// it (or why it could not be).
+    pub fn of(entry: Entry, with: &Measurement, without: Result<&Measurement, String>) -> Self {
+        let mut effect = Self::unknown(entry, String::new());
+        effect.cause = None;
         match without.and_then(|without| compare(with, without).map_err(str::to_owned)) {
             Ok(Difference::More {
                 alerts,

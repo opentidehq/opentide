@@ -1,0 +1,74 @@
+# What a process search of Carbon Black Cloud means, as the detection MIR needs to
+# know it (specs/mir.md, "Profiles"; #4520): the ten answers, and the values
+# nobody states. The operators are operators.toml.
+#
+# Nothing here is measured: there is no tenant to ask. What the vendor states is
+# read through the platform's specification, which says where, and what it does
+# not state is open or a box.
+
+profile = "lucene_carbon_black/1"
+language = "lucene"
+
+[[answer]]
+to = "letter case"
+says = "Ignored: search lowers the text of the query and of the field. `AND`, `OR`, `NOT` and `TO` are operators in upper case only."
+status = "documented"
+source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/carbon-black-cloud-1.0.md#exclusions"
+
+[[answer]]
+to = "missing"
+says = "A process without the field does not match the clause, so `NOT` keeps it. `f:*` asks whether there is a value."
+status = "documented"
+source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/carbon-black-cloud-1.0.md#exclusions"
+
+[[answer]]
+to = "lists"
+says = "A process may hold several values of a field, and a clause holds when one of them meets it. Two clauses may be met by two values."
+status = "documented"
+source = "https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/"
+
+[[answer]]
+to = "conversion"
+says = "A field has the type the vendor gives it. A number, `true` or `false`, and an address are read as such; a text that is none of the field's type is a box."
+status = "documented"
+source = "https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/"
+
+[[answer]]
+to = "order"
+says = "Numbers are in their own order. The query itself orders no result. Ranges of texts and dates are boxes."
+status = "documented"
+source = "https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/"
+
+[[answer]]
+to = "limits"
+says = "None is stated for a watchlist."
+status = "open"
+source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/carbon-black-cloud-1.0.md"
+
+[[answer]]
+to = "time"
+says = "The watchlist sees each process as it is reported; the query has no window of its own. A clause of a date is a box."
+status = "documented"
+source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/carbon-black-cloud-1.0.md"
+
+[[answer]]
+to = "empty input"
+says = "No process gives no row."
+status = "documented"
+source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/carbon-black-cloud-1.0.md"
+
+[[answer]]
+to = "fields"
+says = "The fields are those of process search. One this catalogue does not have is a box, but for `f:*`."
+status = "documented"
+source = "https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/"
+
+[[answer]]
+to = "words"
+says = "The fields the vendor marks as tokenized (paths, command lines, names, domains) are cut into parts, in a way that is not stated in full: a box. That it keeps the other texts whole is not stated either: open. `\\` and `/` are the same character, so a text with one of them is a box."
+status = "open"
+source = "https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/, \"Special Tokenizations\""
+
+[[open]]
+name = "words"
+reason = "The vendor does not mark the field as cut into parts, and does not say that it is compared whole."

@@ -139,7 +139,7 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   src/check.rs         the one walk: diagnostics, each token handed to the highlight
   src/highlight.rs     a token's capture
   src/assist.rs        hover, completion, signature help
-  src/catalog.rs       and src/catalog_model.rs, when data/catalogs/<id>/ exists
+  src/catalog.rs       and src/catalog_model.rs, when data/catalogs/<id>/ holds more than mir/
   tests/lexer_corpus.rs  tests/parser_corpus.rs  tests/ast_conformance.rs  tests/parser_depth.rs
   tests/long_runs.rs     tests/keywords.rs       tests/trees.rs
   ```

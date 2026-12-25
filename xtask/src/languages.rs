@@ -160,7 +160,8 @@ pub enum When {
     Always,
     /// When the crate has its `.ungram` ([`Artefact::Ungram`]).
     WithUngram,
-    /// When `data/catalogs/<id>/` exists.
+    /// When `data/catalogs/<id>/` holds more than `mir/`, the profile that
+    /// `opentide-lower` reads.
     WithCatalog,
 }
 
@@ -798,11 +799,11 @@ impl Files {
     }
 
     /// Whether `artefact` is required of `language` at all: a [`LAYOUT`]
-    /// role `When::WithCatalog` only when `data/catalogs/<id>/` exists.
+    /// role `When::WithCatalog` only when `data/catalogs/<id>/` holds a catalog.
     fn applies(&self, language: &Language, artefact: Artefact) -> bool {
         artefact.slot().is_none_or(|slot| {
             slot.when != When::WithCatalog
-                || self.root.join("data/catalogs").join(language.id).is_dir()
+                || holds_a_catalog(&self.root.join("data/catalogs").join(language.id))
         })
     }
 
@@ -1214,6 +1215,16 @@ fn doc_names(label: &str) -> Vec<String> {
         }
     }
     names
+}
+
+/// Whether a directory of `data/catalogs/` has anything beside `mir/`, the
+/// language's MIR profile, which is not its crate's to read.
+fn holds_a_catalog(directory: &Path) -> bool {
+    fs::read_dir(directory).is_ok_and(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_name() != "mir")
+    })
 }
 
 #[cfg(test)]

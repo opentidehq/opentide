@@ -1386,7 +1386,7 @@
             "$ref": "#/$defs/BacktestExclusion"
           },
           "type": "array",
-          "description": "Present with `--exclusions` on a measured rule",
+          "description": "Present with `--exclusions`, but for a rule that is skipped as retired or unchanged",
           "title": "Exclusions"
         }
       },
@@ -15304,6 +15304,36 @@
       "title": "ExclusionsRemoved",
       "type": "object"
     },
+    "ExclusionsUnused": {
+      "additionalProperties": false,
+      "description": "The exclusions that removed no alert over the window, wherever they apply.",
+      "properties": {
+        "window": {
+          "type": "string",
+          "description": "The window of --unused, such as 30d",
+          "title": "Window"
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExclusionsOwner"
+          },
+          "title": "Owners"
+        },
+        "not_judged": {
+          "type": "integer",
+          "description": "How many exclusions that apply the backtest did not settle",
+          "title": "Not Judged"
+        }
+      },
+      "required": [
+        "window",
+        "owners",
+        "not_judged"
+      ],
+      "title": "ExclusionsUnused",
+      "type": "object"
+    },
     "ExclusionsHygieneResult": {
       "additionalProperties": true,
       "description": "``opentide exclusions hygiene``: what each tenant holds compared with the exclusions that apply today.",
@@ -15426,6 +15456,10 @@
         "open_issue": {
           "type": "boolean",
           "description": "Whether anything needs a person"
+        },
+        "unused": {
+          "$ref": "#/$defs/ExclusionsUnused",
+          "description": "With --unused, when the backtest ran"
         },
         "removed": {
           "type": "array",
