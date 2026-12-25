@@ -262,6 +262,68 @@ mod lint {
         assert_eq!(report.outcome.as_deref(), Some("1 finding in 1 file"));
     }
 
+    /// A comment's findings follow the file `--fix` renames.
+    #[test]
+    fn a_comment_counts_in_a_file_that_fix_renames() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/rules/rule-0001.yaml",
+            format!(
+                "name: Sentinel KQL Rule\n\
+                 metadata: # opentide:allow metadata_recommended -- one team\n  uuid: {U1}\n\
+                 configurations: {{}} # opentide:allow recommended_fields\nresponse: {{}}\n"
+            ),
+        );
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        let path = "objects/rules/sentinel-kql-rule.yaml";
+        assert_eq!(report.fixed, 1);
+        let mut found = codes(&report);
+        found.sort_unstable();
+        assert_eq!(
+            found,
+            [("allow_reason_missing", path), ("filename_mismatch", path)]
+        );
+        let allowed: Vec<(&str, &str, usize)> = report
+            .allowed
+            .iter()
+            .map(|one| (one.finding.path(), one.reason.as_str(), one.comment_line))
+            .collect();
+        assert!(!allowed.is_empty());
+        for one in allowed {
+            assert_eq!(one, (path, "one team", 2));
+        }
+    }
+
+    /// A lint that needs the declared tables may have been skipped, so its
+    /// comment is not called unused; one that reads the file alone was run.
+    #[test]
+    fn a_comment_on_a_lint_that_may_be_skipped_is_not_unused() {
+        for (code, expected) in [
+            ("kql_table_not_declared", None),
+            ("name_missing", Some("allow_unused")),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                rule(U1, "A").replacen(
+                    "name: A",
+                    &format!("name: A # opentide:allow {code} -- why"),
+                    1,
+                ),
+            );
+            let report = run(&fs, &LintConfig::default(), &options());
+            let found: Vec<&str> = report.findings.iter().map(LintFinding::code).collect();
+            assert_eq!(found, expected.into_iter().collect::<Vec<_>>(), "{code}");
+        }
+    }
+
     #[test]
     fn fix_renames_through_the_writer_and_reports_where_the_file_went() {
         let fs = workspace();

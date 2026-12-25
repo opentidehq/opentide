@@ -7,10 +7,10 @@ Severity: warning. Reported by `opentide lint` (rules check), at the comment. Th
 ## Example
 
 ```yaml
-query: |  # opentide:allow kql_wildcard_tabel -- every sign-in table is wanted
-  Sign* | where ResultType == 0
+query: |  # opentide:allow kql_unscoped_serach -- the host can appear in any table
+  search "HOST-0042" | where TimeGenerated > ago(1h)
 ```
 
 ## How to fix
 
-Write the code as the finding shows it, one for each lint: `# opentide:allow kql_wildcard_table, kql_leading_wildcard -- <reason>`.
+Write the code as the finding shows it, one for each lint: `# opentide:allow kql_unscoped_search, kql_leading_wildcard -- <reason>`.

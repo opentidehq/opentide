@@ -7,8 +7,8 @@ Severity: info. Reported by `opentide lint` (rules check), at the comment, and s
 ## Example
 
 ```yaml
-query: |  # opentide:allow kql_wildcard_table -- every sign-in table is wanted
-  SigninLogs | where ResultType == 0
+query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+  DeviceEvents | where DeviceName == "HOST-0042"
 ```
 
 ## How to fix

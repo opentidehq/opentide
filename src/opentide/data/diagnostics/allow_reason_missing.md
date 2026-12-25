@@ -7,10 +7,10 @@ Severity: warning. Reported by `opentide lint` (rules check), at the comment. Th
 ## Example
 
 ```yaml
-query: |  # opentide:allow kql_wildcard_table
-  Sign* | where ResultType == 0
+query: |  # opentide:allow kql_unscoped_search
+  search "HOST-0042" | where TimeGenerated > ago(1h)
 ```
 
 ## How to fix
 
-End the comment with two dashes and why the finding is fine here: `# opentide:allow kql_wildcard_table -- every sign-in table is wanted`. If there is no reason, change the rule and delete the comment.
+End the comment with two dashes and why the finding is fine here: `# opentide:allow kql_unscoped_search -- the host can appear in any table`. If there is no reason, change the rule and delete the comment.

@@ -1422,6 +1422,47 @@ fn a_finding_is_allowed_with_a_comment_the_quick_fix_writes() {
     );
 }
 
+/// A file outside every folder the editor opened follows the `lint.toml` of the
+/// workspace its `objects/` is in; one that does not parse is offered no comment.
+#[test]
+fn a_comment_is_offered_as_the_lint_toml_around_a_loose_file_says() {
+    let elsewhere = workspace("allow-comment-elsewhere", false);
+    let scratch = workspace("allow-comment-loose", false);
+    let root = &scratch.0;
+    std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+    let uri = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    let offered = |text: &str| {
+        let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": file_uri(&elsewhere.0) }));
+        open(&mut lsp, &uri, "opentide-yaml", text);
+        let published = published_for(&mut lsp, &uri);
+        assert!(!published.is_empty());
+        let answer = lsp.request(
+            "textDocument/codeAction",
+            json!({ "textDocument": { "uri": uri },
+                    "range": { "start": { "line": 0, "character": 0 },
+                               "end": { "line": 999, "character": 0 } },
+                    "context": { "diagnostics": published } }),
+        );
+        let actions = answer["result"].as_array().unwrap().iter();
+        actions
+            .filter(|action| is_allow(action))
+            .map(|action| action["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let named = "Allow filename_mismatch with a comment".to_owned();
+    let rule = fixture(RULE);
+    assert!(offered(&rule).contains(&named));
+    assert_eq!(offered("name: [unclosed\n"), Vec::<String>::new());
+    std::fs::write(
+        root.join(".opentide/configurations/lint.toml"),
+        "[[overrides]]\nname = \"names\"\nconditions = { kinds = [\"rule\"] }\n\
+         codes = { filename_mismatch = \"warning\" }\nallow = false\n",
+    )
+    .unwrap();
+    let refused = offered(&rule);
+    assert!(!refused.contains(&named), "{refused:?}");
+}
+
 /// `allow = false` in `lint.toml`: the editor offers no comment, and one that is
 /// there does nothing. Nor is one offered for an error of `validate`.
 #[test]
