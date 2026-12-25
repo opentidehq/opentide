@@ -24,7 +24,7 @@ editors / @opentide/lsp-client / WASM worker
 ## Layers
 
 - **Parsers** are pure Rust (ADR 0012): each language crate has a logos lexer and a hand-written grammar on `opentide-parse` into a lossless rowan tree, and a `.ungram` its typed AST is generated from (`cargo xtask codegen`, checked in CI). YARA reads `yara-x-parser`. No C and no `unsafe` in the engine; the browser module links no libc (`.agents/skills/parser/SKILL.md`).
-- **Catalogs** (`data/catalogs/`) compiled into the engine with `include_str!`. The language server generates each root's Tide field catalogs from `opentide-schema` and hands them to the engine (#926); it does not read `.opentide/lsp/catalogs/`.
+- **Catalogs** (`data/catalogs/`) compiled into the engine with `include_str!`. The language server uses the compiled-in Tide field catalogs for the bundled configuration, and generates a root's own from `opentide-schema` when its configuration differs (#926, #5057); it does not read `.opentide/lsp/catalogs/`.
 - **HighlightSpec** (`highlights/spec.toml`) is frozen. Capture rename = major. Generated tmLanguage / Monaco / Helix maps are CI-checked.
 - **Injection**: block-scalar indent is stripped for analysis; tokens are remapped onto YAML coordinates.
 

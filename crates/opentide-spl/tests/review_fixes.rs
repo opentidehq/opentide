@@ -119,7 +119,7 @@ fn command_words_glue_like_tree_sitter() {
         ("| fiel-ds", true),
         ("| st*ats", true),
         ("| head-x", false),
-        ("| table-a b", false),
+        ("| table-a b", true),
         ("| a.b c", true),
         ("| a:b", true),
     ]);
@@ -345,4 +345,41 @@ fn an_escaped_quote_or_backtick_hides_no_command() {
         assert!(unknown_command(query), "{query:?}");
     }
     assert!(!unknown_command("index=a \"b | nosuchcommand c\""));
+}
+
+/// Splunk takes every word of a command's arguments for a field name, whatever its characters
+/// (#5043). Asked of Splunk 10.6 for each command and each word.
+#[test]
+fn a_field_name_may_hold_any_character_of_a_word() {
+    let words = [
+        "größe", "é", "a字b", "a\\b", "\\a", "a\\`b", "a%b", "a;b", "a#b", "a&b", "a?b", "a^b",
+        "a~b", "#a", "$a", ".a", "/a", ":a", "}a", "a\u{a0}b", "user's", "'a", ".1a",
+    ];
+    for word in words {
+        for query in [
+            format!("fields {word}"),
+            format!("fields - {word}"),
+            format!("table {word}, x"),
+            format!("stats count by {word}"),
+            format!("stats sum({word}) as {word}"),
+            format!("eventstats count by x {word}"),
+            format!("chart count over {word} by x"),
+            format!("rename {word} as x, x as {word}"),
+            format!("sort {word}"),
+            format!("sort - {word}"),
+            format!("dedup {word}"),
+            format!("rex field={word} \"(?<x>.)\""),
+            format!("mvexpand {word}"),
+            format!("fillnull value=0 {word}"),
+            format!("lookup t {word} OUTPUT x"),
+        ] {
+            let query = format!("| makeresults | {query}");
+            assert!(!refused(&query), "{query:?}");
+        }
+    }
+    // A sign is a name's own where the command reads none.
+    for word in ["-a.b", "-a-b", "-", "+a"] {
+        let query = format!("| makeresults | stats sum({word}) by {word}");
+        assert!(!refused(&query), "{query:?}");
+    }
 }

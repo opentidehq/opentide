@@ -280,7 +280,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exclusion_adds_alerts`](#exclusion_adds_alerts) | An enabled, unexpired exclusion is on a rule whose form does not show that removing events can only remove alerts. An exclusion asks for fewer alerts, and on a rule that alerts because something is missing, too few or never seen before, it can raise one. |
 | [`exclusion_duplicate`](#exclusion_duplicate) | Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it. |
 | [`exclusion_expired`](#exclusion_expired) | An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it. |
-| [`exclusion_expiring`](#exclusion_expiring) | An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it. |
+| [`exclusion_expiring`](#exclusion_expiring) | An exclusion expires within `warn_before` of `exclusions.toml` (14 days by default); from the day after its `expires`, a deploy no longer applies it. |
 | [`exclusion_field`](#exclusion_field) | A condition's `field` is not a field name of the block's language. |
 | [`exclusion_invalid`](#exclusion_invalid) | An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list. |
 | [`exclusion_let`](#exclusion_let) | A `let` of an exclusion cannot be written into the query. |
@@ -288,11 +288,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exclusion_missing_expiry`](#exclusion_missing_expiry) | An exclusion limited to some tenants, or an entry of `exclusions.toml`, has no `expires`. |
 | [`exclusion_not_a_filter`](#exclusion_not_a_filter) | The `raw` text of an exclusion does more than remove rows from the query. |
 | [`exclusion_operator_unsupported`](#exclusion_operator_unsupported) | An exclusion has an operator, a value or a `raw` that its platform cannot compile, or cannot compare without case. |
-| [`exclusion_query`](#exclusion_query) | The query compiled with an exclusion fails the KQL check, and the query without it passes. |
+| [`exclusion_query`](#exclusion_query) | The query compiled with an exclusion fails the platform's offline check, and the query without it passes. |
 | [`exclusion_state_unreadable`](#exclusion_state_unreadable) | A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`. |
 | [`exclusion_targets`](#exclusion_targets) | An entry of `.opentide/configurations/exclusions.toml` names no rule: its `conditions` has neither `rules` nor `flags`. An exclusion for every rule of a platform would name a field many of their queries do not have. |
 | [`exclusion_unknown_tenant`](#exclusion_unknown_tenant) | An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. For an entry of `exclusions.toml`, each name of `conditions.tenants` must be a tenant of at least one platform of `match`. |
-| [`exclusion_unsupported`](#exclusion_unsupported) | An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it. |
+| [`exclusion_unsupported`](#exclusion_unsupported) | An enabled, unexpired exclusion is on a platform, or a kind of rule, that compiles none, so its rule would deploy without it. |
 | [`exclusion_unused`](#exclusion_unused) | An entry of `.opentide/configurations/exclusions.toml` targets no rule block: no rule has a block for a platform of its `match` that meets its `rules`, `flags` and `status` conditions, so the entry removes nothing. |
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
@@ -5803,6 +5803,8 @@ queries:
 
 Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it.
 
+On Sysdig it is also a block's own exception whose name starts with `opentide_`, beside an entry: that is how opentide names the exceptions it writes.
+
 Severity: error. Reported by `opentide validate` (check `schema`).
 
 ### Example
@@ -5821,7 +5823,7 @@ exclusions:
 
 ### How to fix
 
-Rename one, or merge them: `is` takes a list.
+Rename one, or merge them: `is` takes a list. Rename a Sysdig exception that starts with `opentide_`.
 
 ## exclusion_expired
 
@@ -5848,7 +5850,7 @@ Delete the entry, or renew `expires` if the exclusion is still needed.
 
 ## exclusion_expiring
 
-An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it.
+An exclusion expires within `warn_before` of `exclusions.toml` (14 days by default); from the day after its `expires`, a deploy no longer applies it.
 
 Severity: warning. Reported by `opentide validate` (check `schema`).
 
@@ -5977,7 +5979,7 @@ An exclusion's `expires` is too far ahead to be reviewed.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
-The limit is 365 days after the date of the workspace's HEAD commit, or after today where there is none, as in the language server.
+The limit is `max_lifetime` of `exclusions.toml` (365 days by default) after the date of the workspace's HEAD commit, or after today where there is none, as in the language server.
 
 ### Example
 
@@ -5992,7 +5994,7 @@ exclusions:
 
 ### How to fix
 
-Set a date within a year, and renew it when it comes if the exclusion is still needed.
+Set a date within `max_lifetime`, and renew it when it comes if the exclusion is still needed.
 
 ## exclusion_missing_expiry
 
@@ -6023,7 +6025,7 @@ The `raw` text of an exclusion does more than remove rows from the query.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
-Each stage must be `where`, `filter`, `search` or `join kind=leftanti`, and the text starts with `|`. No `let`, control command or second statement.
+On a language of stages the text starts with `|`, and each stage only removes rows: `where`, `filter`, `search` or `join kind=leftanti` in KQL, `search`, `where` or `regex` in SPL, `WHERE` in ES|QL. No `let`, control command or second statement. On the other languages that take `raw`, it is one expression with no pipe.
 
 ### Example
 
@@ -6057,6 +6059,7 @@ opentide never compiles a filter that excludes more or less than the entry says.
 | Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
 | Exabeam | an IPv6 `cidr`, and `cidr` on a field that holds no IP address; a number or a boolean without quotes on a text field, which `:` matches as one word of the value (write `is: "4625"`); a string on a number, boolean or time field |
 | Google SecOps | `is: 0` and `is: false`, which a missing field equals |
+| Sysdig | `raw`; `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold, or an unquoted `1.10` on a text; on `evt.type`, all but `is` with the name of an event; on a `windows` rule, and on a tuning of a rule that is no Falco default rule, a text with a letter except through `contains` |
 
 ### Example
 
@@ -6076,7 +6079,7 @@ Use an operator and a value the platform compares (its spec's "Exclusions" secti
 
 ## exclusion_query
 
-The query compiled with an exclusion fails the KQL check, and the query without it passes.
+The query compiled with an exclusion fails the platform's offline check, and the query without it passes.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
@@ -6094,7 +6097,7 @@ exclusions:
 
 ### How to fix
 
-Fix the `raw` text so the query followed by it is valid KQL.
+Fix the `raw` text, or the field or value the message names, so that the query with the exclusion passes the check of the platform's language.
 
 ## exclusion_state_unreadable
 
@@ -6170,11 +6173,11 @@ Name a `[[tenants]]` entry of the platform's file, or leave `tenants` out to app
 
 ## exclusion_unsupported
 
-An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it.
+An enabled, unexpired exclusion is on a platform, or a kind of rule, that compiles none, so its rule would deploy without it.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
-The message says why: the platform cannot take exclusions (Bitdefender, HarfangLab YARA rules, Elastic `machine_learning` rules), or this opentide does not compile the platform's exclusions yet. `opentide info --json` prints each platform's mode and state in `platforms[].exclusions`; Microsoft Sentinel and Microsoft Defender are `available`.
+The message says why: the platform cannot take exclusions (Bitdefender, HarfangLab YARA rules, Elastic `machine_learning` rules), or this opentide does not compile the platform's exclusions yet. `opentide info --json` prints each platform's mode and state in `platforms[].exclusions`: `available` where this opentide compiles it, `pending` where it does not yet.
 
 ### Example
 

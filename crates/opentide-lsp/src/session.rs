@@ -688,9 +688,7 @@ impl CatalogSightings {
     /// `installed` is what the engine has installed (what the analyses made
     /// so far read; `None`: its compiled-in snapshot): a root whose catalog
     /// is that is not a root whose analyses change, however it is the first
-    /// the session sees of it. The bundled configuration's catalogs, which
-    /// arrive from the warm-up thread, are the compiled-in snapshot but for
-    /// their version label (#2169).
+    /// the session sees of it (#2169).
     pub(crate) fn saw(
         &mut self,
         root: Option<usize>,
@@ -1954,10 +1952,10 @@ impl Session {
 
     /// Hand the engine the Tide field catalogs hover, completion and
     /// highlighting read for a document of `root`: the ones the models
-    /// generate for the root's configuration, else, until they are generated or while its configuration
-    /// does not resolve, and outside every root, for the bundled
-    /// configuration (#926); until those are generated too, the engine keeps
-    /// the catalogs compiled into it. A catalog the engine already has is not
+    /// generate for the root's configuration (#926), else, until they are
+    /// generated or while its configuration does not resolve, and outside
+    /// every root, the ones compiled into the engine, which are those of the
+    /// bundled configuration. A catalog the engine already has is not
     /// installed again; another one bumps the generation, so analyses read
     /// it. A host that
     /// supplied its own catalogs keeps them
@@ -1969,10 +1967,7 @@ impl Session {
         let own = root
             .and_then(|i| self.roots.get(i))
             .and_then(|r| r.checks.try_borrow_mut().ok()?.field_catalog());
-        let Some(catalog) = own.or_else(crate::models::default_catalog_if_ready) else {
-            return;
-        };
-        self.use_field_catalog(root, catalog);
+        self.use_field_catalog(root, own.unwrap_or_else(crate::models::compiled_in));
     }
 
     /// Install `catalog`, which is `root`'s ([`install_field_catalog`](Self::install_field_catalog)).
@@ -2020,9 +2015,12 @@ impl Session {
     /// Keep the fields installed now, which are `root`'s, in place of the ones
     /// it had.
     fn hold_fields(&self, root: Option<usize>) {
-        if let Some(fields) = opentide_highlight::installed_tide_fields() {
-            self.held_fields.borrow_mut().insert(root, fields);
-        }
+        let mut held = self.held_fields.borrow_mut();
+        match opentide_highlight::installed_tide_fields() {
+            Some(fields) => held.insert(root, fields),
+            // The engine's own: nothing to keep built.
+            None => held.remove(&root),
+        };
     }
 
     /// The workspace the host supplied changed (`opentide/didChangeWorkspace`):
@@ -4582,11 +4580,10 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// The field catalogs the warm-up thread generates arrive whenever they
-    /// are ready; installing them declares no dataset, so the declared ones
-    /// are installed again after them: a query is checked against
-    /// `visibility.toml` whether the catalogs arrived before the first check
-    /// or between two.
+    /// A root's field catalogs arrive whenever they are ready; installing them
+    /// declares no dataset, so the declared ones are installed again after
+    /// them: a query is checked against `visibility.toml` whether the catalogs
+    /// arrived before the first check or between two.
     #[test]
     fn catalogs_that_arrive_late_keep_the_declared_datasets() {
         let _turn = super::installation::turn();
@@ -4595,8 +4592,6 @@ mod tests {
             "[[logsources]]\nname = \"NTANetAnalytics\"\ndescription = \"x\"\nsystem = \"sentinel\"\n"
                 .to_owned(),
         );
-        // Ready now: the first check installs them.
-        crate::models::default_catalog();
         let codes = |session: &Session| -> Vec<String> {
             let request = opentide_analysis::AnalyzeRequest {
                 uri: "/q.kql".to_owned(),
@@ -4617,8 +4612,9 @@ mod tests {
 
     /// #4795: a session keeps built the fields of each root's own catalog, so
     /// roots that alternate parse neither again, and no other: not the one a
-    /// root had before, whichever root installed the new one first, nor those
-    /// of folders that went.
+    /// root had before, whichever root installed the new one first, nor one
+    /// kept by a root that went back to the engine's own, nor those of folders
+    /// that went.
     #[test]
     fn a_session_holds_the_fields_of_each_roots_catalog_alone() {
         let _turn = super::installation::turn();
@@ -4647,6 +4643,12 @@ mod tests {
         let third = install(&session, 0, "c");
         assert!(install(&session, 1, "c") == third);
         assert_eq!(session.held_fields.borrow().len(), 2);
+        session.use_field_catalog(Some(0), crate::models::compiled_in());
+        assert!(opentide_highlight::installed_tide_fields().is_none());
+        assert_eq!(
+            session.held_fields.borrow().keys().collect::<Vec<_>>(),
+            [&Some(1)]
+        );
         session.set_folders(Vec::new());
         assert!(session.held_fields.borrow().is_empty());
         opentide_analysis::install_catalog(&opentide_analysis::Catalog::default())

@@ -155,9 +155,10 @@ fn named(platform: &PlatformModifiers, held: &[usize], tenants: &[&str]) -> Stri
     )
 }
 
-/// `exclusion_adds_alerts` of each entry the block takes as written, and no
-/// more as `tenants` receive it (`sent`), after the modifiers `held`: a
-/// modifier can change the form a rule's exclusions are held to.
+/// The finding of each entry the block takes as written, and no more as
+/// `tenants` receive it (`sent`), after the modifiers `held`: a modifier can
+/// change the form a rule's exclusions are held to (`exclusion_adds_alerts`),
+/// and what its platform can compile (a Falco rule's `source`).
 fn adds_alerts(
     (subject, root): (&Subject<'_>, Node<'_>),
     platform: &PlatformModifiers,
@@ -183,13 +184,10 @@ fn adds_alerts(
                 (subject.path.to_path_buf(), field)
             }
         };
-        Diagnostic::error(
-            opentide_core::codes::EXCLUSION_ADDS_ALERTS,
-            format!("{} ({named})", unsent.message),
-        )
-        .object(subject.uuid, subject.family)
-        .file(file)
-        .at(field)
+        Diagnostic::error(unsent.code, format!("{} ({named})", unsent.message))
+            .object(subject.uuid, subject.family)
+            .file(file)
+            .at(field)
     };
     found.into_iter().map(diagnostic).collect()
 }

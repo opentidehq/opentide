@@ -16157,6 +16157,17 @@
           "type": "string",
           "description": "What is not said"
         },
+        "exclusion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The exclusion that added it, which `query` does not hold"
+        },
         "line": {
           "anyOf": [
             {
@@ -16209,6 +16220,7 @@
       "required": [
         "id",
         "reason",
+        "exclusion",
         "line",
         "column",
         "end_line",
@@ -16232,6 +16244,17 @@
         "conversion": {
           "type": "boolean",
           "description": "It only makes one type of another"
+        },
+        "exclusion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The exclusion that added it, which `query` does not hold"
         },
         "line": {
           "anyOf": [
@@ -16286,6 +16309,7 @@
         "name",
         "why",
         "conversion",
+        "exclusion",
         "line",
         "column",
         "end_line",
@@ -16309,6 +16333,17 @@
         "from": {
           "type": "string",
           "description": "Who sets it: engine or default"
+        },
+        "exclusion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The exclusion that added it, which `query` does not hold"
         },
         "line": {
           "anyOf": [
@@ -16363,6 +16398,7 @@
         "of",
         "value",
         "from",
+        "exclusion",
         "line",
         "column",
         "end_line",
@@ -16438,6 +16474,37 @@
       "title": "QueryLeftOut",
       "type": "object"
     },
+    "QueryExclusion": {
+      "additionalProperties": true,
+      "description": "An exclusion that deploy compiles into the query.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "workspace"
+          ],
+          "description": "The rule's block, or `exclusions.toml`"
+        },
+        "left_out": {
+          "description": "What of it changes no result, so the module leaves it out",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "from",
+        "left_out"
+      ],
+      "title": "QueryExclusion",
+      "type": "object"
+    },
     "QueryExplained": {
       "additionalProperties": true,
       "description": "One query, explained.",
@@ -16469,7 +16536,25 @@
         },
         "query": {
           "type": "string",
-          "description": "Its text: for a rule, as deploy sends it"
+          "description": "Its text, without exclusions: each place is in it"
+        },
+        "sent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The text that deploy sends, when exclusions were compiled into it"
+        },
+        "exclusions": {
+          "description": "The exclusions in `sent`, which are filters of the module",
+          "items": {
+            "$ref": "#/$defs/QueryExclusion"
+          },
+          "type": "array"
         },
         "reason": {
           "anyOf": [
@@ -16535,6 +16620,8 @@
         "language",
         "label",
         "query",
+        "sent",
+        "exclusions",
         "reason",
         "open",
         "not_computed",

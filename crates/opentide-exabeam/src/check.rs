@@ -525,32 +525,79 @@ fn days_from_civil(y: u32, m: u32, d: u32) -> i64 {
     i64::from(era) * 146_097 + i64::from(doe) - 146_097 - 1 - 719_468
 }
 
+/// The days in month `m` of year `y`.
+#[expect(
+    clippy::manual_is_multiple_of,
+    reason = "Verus specifies no `is_multiple_of`"
+)]
+#[verus_spec(r => ensures r == month_days(y as int, m as int))]
+fn days_in(y: u32, m: u32) -> u32 {
+    if m == 2 {
+        if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) {
+            29
+        } else {
+            28
+        }
+    } else if m == 4 || m == 6 || m == 9 || m == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+/// Whether the fields of the datetime shape `b` name a date on the calendar, a
+/// time within the day and a zone of at most `±23:59`.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus specifies no `RangeInclusive::contains`"
+)]
+#[verus_spec(r =>
+    requires
+        datetime_shape(b@),
+    ensures
+        r == real_datetime(b@),
+)]
+fn fields_are_real(b: &[u8]) -> bool {
+    proof! {
+        lemma_millis_bound(b@);
+    }
+    let month = number_at(b, 5, 7);
+    let day = number_at(b, 8, 10);
+    if month < 1 || month > 12 || day < 1 || day > days_in(number_at(b, 0, 4), month) {
+        return false;
+    }
+    if number_at(b, 11, 13) > 23 || number_at(b, 14, 16) > 59 || number_at(b, 17, 19) > 59 {
+        return false;
+    }
+    let zone = if b.len() > 19 && b[19] == b'.' {
+        run_end_at(b, 20)
+    } else {
+        19
+    };
+    zone >= b.len()
+        || b[zone] == b'Z'
+        || (number_at(b, zone + 1, zone + 3) <= 23 && number_at(b, zone + 4, zone + 6) <= 59)
+}
+
 /// A `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime as epoch milliseconds
-/// (no zone is UTC), or `None` when `text` is not one.
+/// (no zone is UTC), or `None` when `text` is not one or names a date, a time
+/// or a zone that does not exist.
 ///
-/// Proved (#2646): `Some` exactly for a `datetime_shape` (which guards every
-/// index read), and then `datetime_value`: for a month 1 to 12, the UTC
-/// instant with the days counted plainly and the zone taken off once:
-/// strictly increasing in a real reading within a zone
+/// Proved (#2646): `Some` exactly for a `real_datetime` (its shape, which
+/// guards every index read, a date and a time of day that exist and a zone
+/// under a day, #5024), and then the UTC instant with the days counted plainly
+/// and the zone taken off once: strictly increasing within a zone
 /// (`lemma_datetime_increasing`). No step overflows.
 #[verus_spec(r =>
     ensures
-        r is Some <==> datetime_shape(text.spec_bytes()),
+        r is Some <==> real_datetime(text.spec_bytes()),
         r matches Some(ms) ==> ms == datetime_value(text.spec_bytes()),
-        r matches Some(ms) ==> 1 <= number(text.spec_bytes(), 5, 7) <= 12 ==> ms == utc_ms(
-            (
-                number(text.spec_bytes(), 0, 4),
-                number(text.spec_bytes(), 5, 7),
-                number(text.spec_bytes(), 8, 10),
-                number(text.spec_bytes(), 11, 13),
-                number(text.spec_bytes(), 14, 16),
-                number(text.spec_bytes(), 17, 19),
-                millis(text.spec_bytes()),
-            ),
-        ) - offset_minutes(text.spec_bytes()) * 60_000,
+        r matches Some(ms) ==> ms == utc_ms(reading(text.spec_bytes())) - offset_minutes(
+            text.spec_bytes(),
+        ) * 60_000,
 )]
 fn datetime_ms(text: &str) -> Option<i128> {
-    if !is_datetime(text) {
+    if !is_datetime(text) || !fields_are_real(text.as_bytes()) {
         return None;
     }
     let bytes = text.as_bytes();
@@ -633,8 +680,8 @@ pub(crate) open spec fn zone_at(b: Seq<u8>) -> int {
 
 /// `b` is a whole `YYYY-MM-DDThh:mm:ss[.sss][Z|±hh:mm]` datetime: the
 /// digits and separators at their places, a `.` followed by 1 to 3 digits
-/// or none, then `Z`, `+hh:mm`, `-hh:mm` or the end. The shape only, as the
-/// reference checker reads it: no field is range-checked (#2603).
+/// or none, then `Z`, `+hh:mm`, `-hh:mm` or the end. The shape only: the
+/// fields' values are `real_datetime`'s.
 pub(crate) open spec fn datetime_shape(b: Seq<u8>) -> bool {
     let i = zone_at(b);
     &&& b.len() >= 19
@@ -802,6 +849,16 @@ pub(crate) type Reading = (int, int, int, int, int, int, int);
 pub(crate) open spec fn valid(r: Reading) -> bool {
     &&& r.0 >= 0 && 1 <= r.1 <= 12 && 1 <= r.2 <= month_days(r.0, r.1)
     &&& 0 <= r.3 < 24 && 0 <= r.4 < 60 && 0 <= r.5 < 60 && 0 <= r.6 < 1000
+}
+
+/// `b` is a whole datetime whose date is on the calendar, whose time is within
+/// the day, and whose zone is at most `±23:59` (exabeam-1.0, Datetime, #5024).
+pub(crate) open spec fn real_datetime(b: Seq<u8>) -> bool {
+    let i = zone_at(b);
+    &&& datetime_shape(b)
+    &&& valid(reading(b))
+    &&& (i < b.len() && b[i] != 90u8 ==> number(b, i + 1, i + 3) < 24 && number(b, i + 4, i + 6)
+        < 60)
 }
 
 /// `a` comes before `b` on the calendar and the clock: field by field.
@@ -1066,6 +1123,18 @@ pub(crate) proof fn lemma_datetime_increasing(a: Seq<u8>, b: Seq<u8>)
     lemma_hinnant_civil(ra.0, ra.1, ra.2);
     lemma_hinnant_civil(rb.0, rb.1, rb.2);
     lemma_utc_increasing(ra, rb);
+}
+
+/// A datetime's milliseconds are fewer than a thousand.
+proof fn lemma_millis_bound(b: Seq<u8>)
+    requires
+        datetime_shape(b),
+    ensures
+        0 <= millis(b) < 1000,
+{
+    if b.len() > 19 && b[19] == 46u8 {
+        lemma_decimal_bound(b.subrange(20, zone_at(b)));
+    }
 }
 
 /// Decimal digits are fewer than ten to their count.
@@ -3064,11 +3133,37 @@ mod unit {
             datetime_ms("0000-01-01T00:00:00Z"),
             Some(-62_167_219_200_000)
         );
-        // The shape alone, as the reference checker reads it (#2603).
-        assert_eq!(
-            datetime_ms("2024-13-01T00:00:00Z"),
-            datetime_ms("2025-01-01T00:00:00Z")
-        );
+        assert_eq!(datetime_ms("1970-01-01T00:00:00+23:59"), Some(-86_340_000));
+        for text in [
+            "2024-02-29T00:00:00Z",
+            "2000-02-29T23:59:59.999",
+            "2024-12-31T00:00:00-23:59",
+            "2024-04-30T00:00:00-08:00",
+        ] {
+            assert!(datetime_ms(text).is_some(), "{text}");
+        }
+        // The shape of a datetime, and no date, time or zone (#5024).
+        for unreal in [
+            "2024-00-01T00:00:00Z",
+            "2024-13-01T00:00:00Z",
+            "2024-01-00T00:00:00Z",
+            "2024-01-32T00:00:00Z",
+            "2024-04-31T00:00:00Z",
+            "2024-06-31T00:00:00Z",
+            "2024-09-31T00:00:00Z",
+            "2024-11-31T00:00:00Z",
+            "2023-02-29T00:00:00Z",
+            "1900-02-29T00:00:00Z",
+            "2024-02-30T00:00:00Z",
+            "2024-01-01T24:00:00Z",
+            "2024-01-01T00:60:00Z",
+            "2024-01-01T00:00:60Z",
+            "2024-01-01T00:00:00+24:00",
+            "2024-01-01T00:00:00-00:60",
+        ] {
+            assert!(is_datetime(unreal), "{unreal}");
+            assert_eq!(datetime_ms(unreal), None, "{unreal}");
+        }
         assert_eq!(datetime_ms("1970-01-01T01:00:00+01:00"), Some(0));
         assert_eq!(datetime_ms("1970-01-01T00:00:00.12-00:30"), Some(1_800_120));
         assert_eq!(datetime_ms("1970-01-01T00:00:00.1234Z"), None);

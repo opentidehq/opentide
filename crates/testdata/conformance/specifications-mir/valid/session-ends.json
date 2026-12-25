@@ -35,6 +35,7 @@
       {"id": "f", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {}}
     ]
   },
+  "environment": {"pick": "first"},
   "expect": [
     {
       "rows": [

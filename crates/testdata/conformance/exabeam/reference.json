@@ -1,6 +1,6 @@
 {
- "generated_by": "scripts/sync_exabeam_conformance.py",
- "reference": "opentidehq/specifications@f400f15751b9698f2d7f89ee5b1b67dc545e345d scripts/exabeam_language.py, scripts/object_fixtures.py",
+ "generated_by": "scripts/engine/sync_exabeam_conformance.py",
+ "reference": "opentidehq/specifications@29eb21039d166318813c377cd67a4cdf323b708d scripts/exabeam_language.py, scripts/object_fixtures.py",
  "queries": [
   {
    "name": "valid/event-code-and-time-window.rule.exabeam",
@@ -2686,6 +2686,55 @@
      69,
      73,
      "property"
+    ]
+   ]
+  },
+  {
+   "name": "invalid/exabeam_range.datetime.rule.exabeam",
+   "profile": "rule",
+   "text": "time:[2026-02-30T00:00:00Z TO *]\n",
+   "diagnostics": [
+    [
+     "exabeam_range",
+     6,
+     31
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     26,
+     "constant"
+    ],
+    [
+     27,
+     29,
+     "keyword"
+    ],
+    [
+     30,
+     31,
+     "constant"
+    ],
+    [
+     31,
+     32,
+     "punctuation.bracket"
     ]
    ]
   },
@@ -16244,6 +16293,337 @@
   {
    "name": "probes.tsv:204",
    "profile": "rule",
+   "text": "time:[2024-02-29T00:00:00Z TO *]",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     26,
+     "constant"
+    ],
+    [
+     27,
+     29,
+     "keyword"
+    ],
+    [
+     30,
+     31,
+     "constant"
+    ],
+    [
+     31,
+     32,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:205",
+   "profile": "rule",
+   "text": "time:[2023-02-29T00:00:00Z TO *]",
+   "diagnostics": [
+    [
+     "exabeam_range",
+     6,
+     31
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     26,
+     "constant"
+    ],
+    [
+     27,
+     29,
+     "keyword"
+    ],
+    [
+     30,
+     31,
+     "constant"
+    ],
+    [
+     31,
+     32,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:206",
+   "profile": "rule",
+   "text": "time:[2024-13-01T00:00:00Z TO *]",
+   "diagnostics": [
+    [
+     "exabeam_range",
+     6,
+     31
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     26,
+     "constant"
+    ],
+    [
+     27,
+     29,
+     "keyword"
+    ],
+    [
+     30,
+     31,
+     "constant"
+    ],
+    [
+     31,
+     32,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:207",
+   "profile": "rule",
+   "text": "time:[* TO 2024-01-01T24:00:00Z]",
+   "diagnostics": [
+    [
+     "exabeam_range",
+     6,
+     31
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     7,
+     "constant"
+    ],
+    [
+     8,
+     10,
+     "keyword"
+    ],
+    [
+     11,
+     31,
+     "constant"
+    ],
+    [
+     31,
+     32,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:208",
+   "profile": "rule",
+   "text": "time:[* TO 2024-01-01T00:00:60Z]",
+   "diagnostics": [
+    [
+     "exabeam_range",
+     6,
+     31
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     7,
+     "constant"
+    ],
+    [
+     8,
+     10,
+     "keyword"
+    ],
+    [
+     11,
+     31,
+     "constant"
+    ],
+    [
+     31,
+     32,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:209",
+   "profile": "rule",
+   "text": "time:[* TO 2024-01-01T00:00:00+99:00]",
+   "diagnostics": [
+    [
+     "exabeam_range",
+     6,
+     36
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     7,
+     "constant"
+    ],
+    [
+     8,
+     10,
+     "keyword"
+    ],
+    [
+     11,
+     36,
+     "constant"
+    ],
+    [
+     36,
+     37,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:210",
+   "profile": "rule",
+   "text": "time:[* TO 2024-01-01T00:00:00-23:59]",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     7,
+     "constant"
+    ],
+    [
+     8,
+     10,
+     "keyword"
+    ],
+    [
+     11,
+     36,
+     "constant"
+    ],
+    [
+     36,
+     37,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:211",
+   "profile": "rule",
    "text": "bytes:[1700000000000 TO 1800000000000]",
    "diagnostics": [],
    "tokens": [
@@ -16285,7 +16665,7 @@
    ]
   },
   {
-   "name": "probes.tsv:205",
+   "name": "probes.tsv:212",
    "profile": "rule",
    "text": "ApproxLogTime:\"1730000000000\"",
    "diagnostics": [
@@ -16314,7 +16694,7 @@
    ]
   },
   {
-   "name": "probes.tsv:206",
+   "name": "probes.tsv:213",
    "profile": "rule",
    "text": "process_name:RGX(\"\\pL+\")",
    "diagnostics": [],
@@ -16352,7 +16732,7 @@
    ]
   },
   {
-   "name": "probes.tsv:207",
+   "name": "probes.tsv:214",
    "profile": "rule",
    "text": "process_name:RGX(\"\\p{Greek}\")",
    "diagnostics": [],
@@ -16390,7 +16770,7 @@
    ]
   },
   {
-   "name": "probes.tsv:208",
+   "name": "probes.tsv:215",
    "profile": "rule",
    "text": "process_name:RGX(\"end\\z\")",
    "diagnostics": [],
@@ -16428,7 +16808,7 @@
    ]
   },
   {
-   "name": "probes.tsv:209",
+   "name": "probes.tsv:216",
    "profile": "rule",
    "text": "process_name:RGX(\"\\x{263a}\")",
    "diagnostics": [],
@@ -16466,7 +16846,7 @@
    ]
   },
   {
-   "name": "probes.tsv:210",
+   "name": "probes.tsv:217",
    "profile": "rule",
    "text": "process_name:RGX(\"\\Q.*\\E\")",
    "diagnostics": [],
@@ -16504,7 +16884,7 @@
    ]
   },
   {
-   "name": "probes.tsv:211",
+   "name": "probes.tsv:218",
    "profile": "rule",
    "text": "process_name:RGX(\"(?<n>a)\")",
    "diagnostics": [],
@@ -16542,7 +16922,7 @@
    ]
   },
   {
-   "name": "probes.tsv:212",
+   "name": "probes.tsv:219",
    "profile": "rule",
    "text": "process_name:RGX(\"[a?+]\")",
    "diagnostics": [],
@@ -16580,7 +16960,7 @@
    ]
   },
   {
-   "name": "probes.tsv:213",
+   "name": "probes.tsv:220",
    "profile": "rule",
    "text": "process_name:RGX(\"[*+]\")",
    "diagnostics": [],
@@ -16618,7 +16998,7 @@
    ]
   },
   {
-   "name": "probes.tsv:214",
+   "name": "probes.tsv:221",
    "profile": "rule",
    "text": "process_name:RGX(\"[(?=]\")",
    "diagnostics": [],
@@ -16656,7 +17036,7 @@
    ]
   },
   {
-   "name": "probes.tsv:215",
+   "name": "probes.tsv:222",
    "profile": "rule",
    "text": "process_name:RGX(\"a(?i)b\")",
    "diagnostics": [],
@@ -16694,7 +17074,7 @@
    ]
   },
   {
-   "name": "probes.tsv:216",
+   "name": "probes.tsv:223",
    "profile": "rule",
    "text": "process_name:RGX(\"(?U)a+\")",
    "diagnostics": [],
@@ -16732,7 +17112,7 @@
    ]
   },
   {
-   "name": "probes.tsv:217",
+   "name": "probes.tsv:224",
    "profile": "rule",
    "text": "process_name:RGX(\"[[:alpha:]]+\")",
    "diagnostics": [],
@@ -16770,7 +17150,7 @@
    ]
   },
   {
-   "name": "probes.tsv:218",
+   "name": "probes.tsv:225",
    "profile": "rule",
    "text": "process_name:RGX(\"a$?\")",
    "diagnostics": [],
@@ -16808,7 +17188,7 @@
    ]
   },
   {
-   "name": "probes.tsv:219",
+   "name": "probes.tsv:226",
    "profile": "rule",
    "text": "process_name:RGX(\"^*a\")",
    "diagnostics": [],
@@ -16846,7 +17226,7 @@
    ]
   },
   {
-   "name": "probes.tsv:220",
+   "name": "probes.tsv:227",
    "profile": "rule",
    "text": "process_name:RGX(\"\\\\b+\")",
    "diagnostics": [],
@@ -16884,7 +17264,7 @@
    ]
   },
   {
-   "name": "probes.tsv:221",
+   "name": "probes.tsv:228",
    "profile": "rule",
    "text": "process_name:RGX(\"end\\Z\")",
    "diagnostics": [
@@ -16928,7 +17308,7 @@
    ]
   },
   {
-   "name": "probes.tsv:222",
+   "name": "probes.tsv:229",
    "profile": "rule",
    "text": "process_name:RGX(\"a{1001}\")",
    "diagnostics": [
@@ -16972,7 +17352,7 @@
    ]
   },
   {
-   "name": "probes.tsv:223",
+   "name": "probes.tsv:230",
    "profile": "rule",
    "text": "process_name:RGX(\"a{2,1001}\")",
    "diagnostics": [
@@ -17016,7 +17396,7 @@
    ]
   },
   {
-   "name": "probes.tsv:224",
+   "name": "probes.tsv:231",
    "profile": "rule",
    "text": "process_name:RGX(\"a*+\")",
    "diagnostics": [
@@ -17060,7 +17440,7 @@
    ]
   },
   {
-   "name": "probes.tsv:225",
+   "name": "probes.tsv:232",
    "profile": "rule",
    "text": "process_name:RGX(\"a{2}+\")",
    "diagnostics": [
@@ -17104,7 +17484,7 @@
    ]
   },
   {
-   "name": "probes.tsv:226",
+   "name": "probes.tsv:233",
    "profile": "rule",
    "text": "process_name:RGX(\"(?>a)\")",
    "diagnostics": [
@@ -17148,7 +17528,7 @@
    ]
   },
   {
-   "name": "probes.tsv:227",
+   "name": "probes.tsv:234",
    "profile": "rule",
    "text": "process_name:RGX(\"(?P=n)\")",
    "diagnostics": [
@@ -17192,7 +17572,7 @@
    ]
   },
   {
-   "name": "probes.tsv:228",
+   "name": "probes.tsv:235",
    "profile": "rule",
    "text": "process_name:RGX(\"(?#note)a\")",
    "diagnostics": [
@@ -17236,7 +17616,7 @@
    ]
   },
   {
-   "name": "probes.tsv:229",
+   "name": "probes.tsv:236",
    "profile": "rule",
    "text": "process_name:RGX(\"(?x)a\")",
    "diagnostics": [
@@ -17280,7 +17660,7 @@
    ]
   },
   {
-   "name": "probes.tsv:230",
+   "name": "probes.tsv:237",
    "profile": "rule",
    "text": "process_name:RGX(\"a\\ b\")",
    "diagnostics": [],
@@ -17318,7 +17698,7 @@
    ]
   },
   {
-   "name": "probes.tsv:231",
+   "name": "probes.tsv:238",
    "profile": "rule",
    "text": "process_name:RGX(\"back\\\\slash\")",
    "diagnostics": [],
@@ -17356,7 +17736,7 @@
    ]
   },
   {
-   "name": "probes.tsv:232",
+   "name": "probes.tsv:239",
    "profile": "rule",
    "text": "message:\"user signed in 'admin'\"",
    "diagnostics": [],
@@ -17379,7 +17759,7 @@
    ]
   },
   {
-   "name": "probes.tsv:233",
+   "name": "probes.tsv:240",
    "profile": "rule",
    "text": "user:\"a\" é",
    "diagnostics": [
@@ -17418,7 +17798,7 @@
    ]
   },
   {
-   "name": "probes.tsv:234",
+   "name": "probes.tsv:241",
    "profile": "rule",
    "text": "user:\"é",
    "diagnostics": [
@@ -17442,7 +17822,7 @@
    ]
   },
   {
-   "name": "probes.tsv:235",
+   "name": "probes.tsv:242",
    "profile": "search",
    "text": "vendor:\"a\" | FOREACH h [ SELECT u WHERE x:\"é\" GROUP-BY é ]",
    "diagnostics": [
@@ -17526,7 +17906,7 @@
    ]
   },
   {
-   "name": "probes.tsv:236",
+   "name": "probes.tsv:243",
    "profile": "rule",
    "text": "vendor:\"a\" AND (é",
    "diagnostics": [
@@ -17575,7 +17955,7 @@
    ]
   },
   {
-   "name": "probes.tsv:237",
+   "name": "probes.tsv:244",
    "profile": "rule",
    "text": "process_name:RGX(\"\\0\")",
    "diagnostics": [],
@@ -17613,7 +17993,7 @@
    ]
   },
   {
-   "name": "probes.tsv:238",
+   "name": "probes.tsv:245",
    "profile": "rule",
    "text": "process_name:RGX(\"\\012\")",
    "diagnostics": [],
@@ -17651,7 +18031,7 @@
    ]
   },
   {
-   "name": "probes.tsv:239",
+   "name": "probes.tsv:246",
    "profile": "rule",
    "text": "process_name:RGX(\"\\12\")",
    "diagnostics": [],
@@ -17689,7 +18069,7 @@
    ]
   },
   {
-   "name": "probes.tsv:240",
+   "name": "probes.tsv:247",
    "profile": "rule",
    "text": "process_name:RGX(\"\\1\")",
    "diagnostics": [
@@ -17733,7 +18113,7 @@
    ]
   },
   {
-   "name": "probes.tsv:241",
+   "name": "probes.tsv:248",
    "profile": "rule",
    "text": "process_name:RGX(\"\\18\")",
    "diagnostics": [
@@ -17777,7 +18157,7 @@
    ]
   },
   {
-   "name": "probes.tsv:242",
+   "name": "probes.tsv:249",
    "profile": "rule",
    "text": "process_name:RGX(\"\\8\")",
    "diagnostics": [
@@ -17821,7 +18201,7 @@
    ]
   },
   {
-   "name": "probes.tsv:243",
+   "name": "probes.tsv:250",
    "profile": "rule",
    "text": "process_name:RGX(\"[\\1]\")",
    "diagnostics": [
@@ -17865,7 +18245,7 @@
    ]
   },
   {
-   "name": "probes.tsv:244",
+   "name": "probes.tsv:251",
    "profile": "rule",
    "text": "process_name:RGX(\"[\\01]\")",
    "diagnostics": [],
@@ -17903,7 +18283,7 @@
    ]
   },
   {
-   "name": "probes.tsv:245",
+   "name": "probes.tsv:252",
    "profile": "rule",
    "text": "process_name:RGX(\"[[:foo:]]\")",
    "diagnostics": [
@@ -17947,7 +18327,7 @@
    ]
   },
   {
-   "name": "probes.tsv:246",
+   "name": "probes.tsv:253",
    "profile": "rule",
    "text": "process_name:RGX(\"[[:^alpha:]]\")",
    "diagnostics": [],
@@ -17985,7 +18365,7 @@
    ]
   },
   {
-   "name": "probes.tsv:247",
+   "name": "probes.tsv:254",
    "profile": "rule",
    "text": "process_name:RGX(\"(?P<a.b>x)\")",
    "diagnostics": [
@@ -18029,7 +18409,7 @@
    ]
   },
   {
-   "name": "probes.tsv:248",
+   "name": "probes.tsv:255",
    "profile": "rule",
    "text": "process_name:RGX(\"(?P<1a>x)\")",
    "diagnostics": [],
@@ -18067,7 +18447,7 @@
    ]
   },
   {
-   "name": "probes.tsv:249",
+   "name": "probes.tsv:256",
    "profile": "rule",
    "text": "process_name:RGX(\"(?<n>a)(?<n>b)\")",
    "diagnostics": [
@@ -18111,7 +18491,7 @@
    ]
   },
   {
-   "name": "probes.tsv:250",
+   "name": "probes.tsv:257",
    "profile": "rule",
    "text": "process_name:RGX(\"[\\Q]\\E]\")",
    "diagnostics": [
@@ -18155,7 +18535,7 @@
    ]
   },
   {
-   "name": "probes.tsv:251",
+   "name": "probes.tsv:258",
    "profile": "rule",
    "text": "process_name:RGX(\"(?i:(a))\")",
    "diagnostics": [],
@@ -18193,7 +18573,7 @@
    ]
   },
   {
-   "name": "probes.tsv:252",
+   "name": "probes.tsv:259",
    "profile": "rule",
    "text": "process_name:RGX(\"(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\")",
    "diagnostics": [],
@@ -18231,7 +18611,7 @@
    ]
   },
   {
-   "name": "probes.tsv:253",
+   "name": "probes.tsv:260",
    "profile": "rule",
    "text": "process_name:RGX(\"(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))\")",
    "diagnostics": [
@@ -18275,7 +18655,7 @@
    ]
   },
   {
-   "name": "probes.tsv:254",
+   "name": "probes.tsv:261",
    "profile": "rule",
    "text": "process_name:RGX(\"\\p{L}+\")",
    "diagnostics": [],
@@ -18313,7 +18693,7 @@
    ]
   },
   {
-   "name": "probes.tsv:255",
+   "name": "probes.tsv:262",
    "profile": "rule",
    "text": "process_name:RGX(\"\\x{41}{2}\")",
    "diagnostics": [],
@@ -18351,7 +18731,7 @@
    ]
   },
   {
-   "name": "probes.tsv:256",
+   "name": "probes.tsv:263",
    "profile": "rule",
    "text": "process_name:RGX(\"\\x{41}*\")",
    "diagnostics": [],
@@ -18389,7 +18769,7 @@
    ]
   },
   {
-   "name": "probes.tsv:257",
+   "name": "probes.tsv:264",
    "profile": "rule",
    "text": "process_name:RGX(\"\\x{202E}\")",
    "diagnostics": [],
@@ -18427,7 +18807,7 @@
    ]
   },
   {
-   "name": "probes.tsv:258",
+   "name": "probes.tsv:265",
    "profile": "rule",
    "text": "process_name:RGX(\"[^?+]\")",
    "diagnostics": [],

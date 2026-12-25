@@ -4374,6 +4374,7 @@ dependencies = [
  "opentide-eql",
  "opentide-esql",
  "opentide-exabeam",
+ "opentide-falco",
  "opentide-kql",
  "opentide-lucene",
  "opentide-schema",

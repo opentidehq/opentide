@@ -10,7 +10,7 @@ use crate::demand::Columns;
 #[cfg(verus_keep_ghost)]
 use crate::demand::*;
 #[cfg(verus_keep_ghost)]
-use crate::each::{all, all_kept, below, lemma_one};
+use crate::each::{all, all_as_ordered, below, lemma_one};
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
 use crate::keys::*;
@@ -183,11 +183,11 @@ proof fn in_picked_near(e: Env, a: Table, b: Table, rows: Seq<int>, at: Scope)
     let of = picked(e, at.site, n);
     assert(is_order(Seq::new(n, |i: int| i), n));
     assert(is_order(of, n));
-    let kept = of.filter(|i: int| rows.contains(i));
+    let kept = as_ordered(of, rows);
     assert(all(of, below(n))) by {
         reveal(all);
     }
-    all_kept(of, |i: int| rows.contains(i), below(n));
+    all_as_ordered(of, rows, below(n));
     assert forall|k: int| 0 <= k < kept.len() implies 0 <= #[trigger] kept[k] < n by {
         lemma_one(kept, below(n), k);
     }
@@ -363,6 +363,7 @@ pub proof fn aggregate_near(
     }
     if let Some(says) = a.condition {
         passing_near(says, columns, s, t, rows, at.part(1));
+        crate::nodes_near::passing_below(says, s, rows, at.part(1));
     }
     assert forall|some: Seq<int>|
         items_of(a, s, #[trigger] in_picked_order(e, s, some, at), at) == items_of(
@@ -373,6 +374,17 @@ pub proof fn aggregate_near(
         ) by {
         in_picked_near(e, s, t, some, at);
         items_near(a, columns, s, t, in_picked_order(e, s, some, at), at);
+    }
+    assert forall|some: Seq<int>| all(some, below(s.len())) implies #[trigger] items_of(
+        a,
+        s,
+        some,
+        at,
+    ) == items_of(a, t, some, at) by {
+        assert forall|k: int| 0 <= k < some.len() implies 0 <= #[trigger] some[k] < s.len() by {
+            lemma_one(some, below(s.len()), k);
+        }
+        items_near(a, columns, s, t, some, at);
     }
     assert(exact(e, a, s, rows, at) == exact(e, a, t, rows, at));
 }

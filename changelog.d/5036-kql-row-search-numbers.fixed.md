@@ -1,0 +1,1 @@
+- **`opentide explain query` says which numbers a KQL search of every column finds** ([#5036](https://github.com/opentidehq/opentide/issues/5036)). `where * has "4625"` and `search "4625"` also find the number 4625, as Kusto does, and `search "*462*"` does not.

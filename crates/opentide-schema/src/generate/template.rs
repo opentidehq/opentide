@@ -45,6 +45,7 @@ fn example_condition(platform: &str) -> [&'static str; 2] {
         "google_secops" => ["- field: $e.principal.hostname", "  is: scanner-01"],
         "graylog" => ["- field: source", "  is: scanner-01"],
         "carbon_black_cloud" => ["- field: netconn_port", "  is: 443"],
+        "sysdig" => ["- field: user.name", "  is: svc-scanner"],
         "exabeam" => ["- field: src_ip", "  cidr: 10.20.0.0/24"],
         "datadog" => ["- field: \"@network.client.ip\"", "  cidr: 10.20.0.0/24"],
         _ => ["- field: AccountName", "  is: svc-scanner"],

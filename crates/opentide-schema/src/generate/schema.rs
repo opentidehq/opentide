@@ -213,6 +213,23 @@ fn strip_except(value: &mut Value, kept: &[&str]) {
     }
 }
 
+/// The root keys the editor schema of `family` requires, whether or not its
+/// model does; none for a name that is no family.
+pub(super) fn root_required(family: &str) -> &'static [&'static str] {
+    match family {
+        "rule" => &[
+            "name",
+            "metadata",
+            "response",
+            "description",
+            "configurations",
+        ],
+        "objective" => &["name", "metadata", "objective"],
+        "threat" => &["name", "criticality", "metadata", "threat"],
+        _ => &[],
+    }
+}
+
 /// A family's title, description, required keys, closure and property
 /// hints. A required key the family adds comes
 /// first; the model's required keys are all kept.
@@ -224,28 +241,13 @@ pub struct RootExtras<'a> {
 
 impl Transform for RootExtras<'_> {
     fn transform(&mut self, schema: &mut Schema) {
-        let (title, description, required): (&str, Option<&str>, &[&str]) = match self.family {
+        let (title, description): (&str, Option<&str>) = match self.family {
             "rule" => (
                 "Detection Rule Schema",
                 Some("A detection rule defines how a detection opportunity is implemented."),
-                &[
-                    "name",
-                    "metadata",
-                    "response",
-                    "description",
-                    "configurations",
-                ],
             ),
-            "objective" => (
-                "Detection Objective Schema",
-                None,
-                &["name", "metadata", "objective"],
-            ),
-            "threat" => (
-                "Threat Vector Schema",
-                None,
-                &["name", "criticality", "metadata", "threat"],
-            ),
+            "objective" => ("Detection Objective Schema", None),
+            "threat" => ("Threat Vector Schema", None),
             _ => return,
         };
         schema.insert("title".to_owned(), title.into());
@@ -258,7 +260,10 @@ impl Transform for RootExtras<'_> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let mut merged: Vec<Value> = required.iter().map(|&key| Value::from(key)).collect();
+        let mut merged: Vec<Value> = root_required(self.family)
+            .iter()
+            .map(|&key| Value::from(key))
+            .collect();
         for key in model {
             if !merged.contains(&key) {
                 merged.push(key);
