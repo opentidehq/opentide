@@ -19,10 +19,17 @@ use opentide_core::duration::{decimal_of, decimal_u64};
 use opentide_core::duration::{decimal_text, lemma_decimal_text, parse_u64_spec};
 use opentide_core::json::Json;
 #[cfg(verus_keep_ghost)]
-use opentide_core::json::{index_of, lemma_index_of, whole};
+use opentide_core::json::whole;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::std_specs::trimmed;
 use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listed::{Entry, Shown as ShownPage, entries_of, entry_of, shown as shown_page};
+use crate::deploy::listed::{Next, Page};
+use crate::deploy::members::{get, held_id, id_text};
+#[cfg(verus_keep_ghost)]
+use crate::deploy::members::{id_at, item_id, json_id, member, unset};
 
 /// The largest id: `i64::MAX`.
 #[verus_verify]
@@ -74,68 +81,6 @@ impl RuleId {
     pub(super) fn as_str(&self) -> &str {
         proof! { use_type_invariant(self); }
         self.0.as_str()
-    }
-}
-
-/// The member *key* of *json*, when it is an object that has it.
-#[verus_spec(r =>
-    ensures
-        r matches Some(value) ==> member(*json, key@) == Some(*value),
-        r is None ==> member(*json, key@) is None,
-)]
-fn get<'j>(json: &'j Json, key: &str) -> Option<&'j Json> {
-    proof! {
-        if let Json::Object(members) = json {
-            lemma_index_of(members@, key@);
-        }
-    }
-    json.get(key)
-}
-
-/// An id as text: a string, or a whole number, never through `f64`.
-#[verus_spec(r =>
-    ensures
-        r is Some <==> json_id(*value) is Some,
-        r matches Some(id) ==> json_id(*value) == Some(id@),
-)]
-pub(super) fn id_text(value: &Json) -> Option<String> {
-    if let Json::Str(text) = value {
-        return Some(text.as_str().to_owned());
-    }
-    if let Some(number) = value.as_u64() {
-        return Some(decimal_of(number));
-    }
-    let number = value.as_i64()?;
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "`number` is negative, so -(number + 1) is not"
-    )]
-    let size = (-(number + 1)) as u64 + 1;
-    let mut text = String::new();
-    text.push('-');
-    text.push_str(decimal_of(size).as_str());
-    proof! { assert(text@ =~= seq!['-'] + decimal_text((-number) as nat)); }
-    Some(text)
-}
-
-/// The id under *key* of a listed rule: `Ok(None)` when it has none.
-///
-/// # Errors
-///
-/// It is there and cannot be read.
-#[verus_spec(r =>
-    ensures
-        r is Err <==> id_at(*item, key@) is None,
-        r matches Ok(Some(id)) ==> id_at(*item, key@) == Some(Some(id@)),
-        r matches Ok(None) ==> id_at(*item, key@) == Some(None::<Seq<char>>),
-)]
-fn held_id(item: &Json, key: &str) -> Result<Option<String>, ()> {
-    match get(item, key) {
-        None | Some(Json::Null) => Ok(None),
-        Some(value) => match id_text(value) {
-            Some(id) => Ok(Some(id)),
-            None => Err(()),
-        },
     }
 }
 
@@ -201,8 +146,7 @@ pub(super) fn item_marker(item: &Json) -> Result<Option<&str>, ()> {
 #[verus_spec(r =>
     ensures
         r is Err <==> entry_in(*item, scope@) is None,
-        r matches Ok(rule) ==> entry_in(*item, scope@) == Some(entry_of(rule)) && rule.uuids@.len()
-            <= 1,
+        r matches Ok(rule) ==> entry_in(*item, scope@) == Some(entry_of(rule)),
 )]
 #[expect(clippy::collapsible_if, reason = "Verus does not read a `let` chain")]
 pub(super) fn marked_item(item: &Json, scope: &str) -> Result<Marked, ()> {
@@ -220,19 +164,11 @@ pub(super) fn marked_item(item: &Json, scope: &str) -> Result<Marked, ()> {
             uuids.push(uuid.to_owned());
         }
     }
-    Ok(Marked { id, uuids })
-}
-
-/// One page of the listing.
-#[verus_verify]
-#[derive(Debug, PartialEq)]
-pub(super) struct ListedPage {
-    /// Every rule on the page, one of another scope with no marker.
-    pub(super) marked: Vec<Marked>,
-    /// The cursor of the next page: `None` for the last.
-    pub(super) next: Option<String>,
-    /// `pagination.totalItems`, when the page gives it as a whole number.
-    pub(super) total: Option<u64>,
+    let rule = Marked { id, uuids };
+    proof! {
+        assert(entry_of(rule).uuids =~= entry_in(*item, scope@)->Some_0.uuids);
+    }
+    Ok(rule)
 }
 
 /// Whether *body* tells of no error: no `errors`, or none in the list.
@@ -267,18 +203,9 @@ fn items(body: &Json) -> Option<&Vec<Json>> {
 #[verus_spec(r =>
     ensures
         r is Some <==> page_of(*body, scope@) is Some,
-        r matches Some(page) ==> page_of(*body, scope@) matches Some(read) && read.entries
-            == entries_of(page.marked@) && (forall|k: int|
-            0 <= k < page.marked@.len() ==> (#[trigger] page.marked@[k]).uuids@.len() <= 1)
-            && read.next == (match page.next {
-                Some(next) => Some(next@),
-                None => None,
-            }) && read.total == (match page.total {
-                Some(total) => total as nat,
-                None => 0,
-            }),
+        r matches Some(page) ==> page_of(*body, scope@) == Some(shown_page(page)),
 )]
-pub(super) fn listed_page(body: &Json, scope: &str) -> Option<ListedPage> {
+pub(super) fn listed_page(body: &Json, scope: &str) -> Option<Page> {
     let items = items(body)?;
     if !no_errors(body) {
         return None;
@@ -288,8 +215,8 @@ pub(super) fn listed_page(body: &Json, scope: &str) -> Option<ListedPage> {
         return None;
     };
     let next = match get(pagination, "nextCursor") {
-        None | Some(Json::Null) => None,
-        Some(Json::Str(text)) if !text.as_str().is_empty() => Some(text.as_str().to_owned()),
+        None | Some(Json::Null) => Next::End,
+        Some(Json::Str(text)) if !text.as_str().is_empty() => Next::At(text.as_str().to_owned()),
         Some(_) => return None,
     };
     let total = match get(pagination, "totalItems") {
@@ -306,7 +233,6 @@ pub(super) fn listed_page(body: &Json, scope: &str) -> Option<ListedPage> {
             forall|k: int| 0 <= k < i ==> entry_in(#[trigger] items@[k], scope@) == Some(
                 entry_of(marked@[k]),
             ),
-            forall|k: int| 0 <= k < i ==> (#[trigger] marked@[k]).uuids@.len() <= 1,
         decreases items@.len() - i,
     ))]
     while i < items.len() {
@@ -319,12 +245,17 @@ pub(super) fn listed_page(body: &Json, scope: &str) -> Option<ListedPage> {
         }
         i += 1;
     }
-    proof! { assert(page_of(*body, scope@)->Some_0.entries =~= entries_of(marked@)); }
-    Some(ListedPage {
-        marked,
+    let page = Page {
+        rules: marked,
+        others: Vec::new(),
         next,
         total,
-    })
+    };
+    proof! {
+        assert(page_of(*body, scope@)->Some_0.entries =~= shown_page(page).entries);
+        assert(shown_page(page).others =~= Seq::empty());
+    }
+    Some(page)
 }
 
 /// What a read of one rule by its id shows.
@@ -450,59 +381,6 @@ impl RuleId {
     }
 }
 
-/// The member `key` of `json`.
-pub(super) open(super) spec fn member(json: Json, key: Seq<char>) -> Option<Json> {
-    match json {
-        Json::Object(members) => match index_of(members@, key) {
-            Some(i) => Some(members@[i].1),
-            None => None,
-        },
-        _ => None,
-    }
-}
-
-/// The member `key` is missing, or `null`.
-pub(super) open(super) spec fn unset(json: Json, key: Seq<char>) -> bool {
-    member(json, key) matches Some(value) ==> value is Null
-}
-
-/// An id a value writes: text, or a whole number.
-pub(super) open(super) spec fn json_id(value: Json) -> Option<Seq<char>> {
-    match value {
-        Json::Str(text) => Some(text@),
-        Json::UInt(n) => Some(decimal_text(n as nat)),
-        Json::Int(n) => Some(
-            if n >= 0 {
-                decimal_text(n as nat)
-            } else {
-                seq!['-'] + decimal_text((-n) as nat)
-            },
-        ),
-        _ => None,
-    }
-}
-
-/// The id of a listed rule.
-pub(super) open(super) spec fn item_id(item: Json) -> Option<Seq<char>> {
-    match member(item, "id"@) {
-        Some(id) => json_id(id),
-        None => None,
-    }
-}
-
-/// The id under `key`: `None` when it cannot be read, `Some(None)` when there
-/// is none.
-pub(super) open(super) spec fn id_at(item: Json, key: Seq<char>) -> Option<Option<Seq<char>>> {
-    if unset(item, key) {
-        Some(None)
-    } else {
-        match json_id(member(item, key)->Some_0) {
-            Some(id) => Some(Some(id)),
-            None => None,
-        }
-    }
-}
-
 /// The scope a rule sits in: its site, else its account; `Some(None)` for a
 /// group's rule and one that names no scope; `None` when it cannot be read.
 pub(super) open(super) spec fn scope_in(item: Json) -> Option<Option<Seq<char>>> {
@@ -532,11 +410,12 @@ pub(super) open(super) spec fn marker_in(item: Json) -> Option<Option<Seq<char>>
     }
 }
 
-/// A listed rule: its id, and its marker when it is of the scope.
-#[cfg(verus_keep_ghost)]
-pub(super) ghost struct Entry {
-    pub(super) id: Seq<char>,
-    pub(super) uuid: Option<Seq<char>>,
+/// The markers of a rule whose marker is `uuid`.
+pub(super) open(super) spec fn marked(uuid: Option<Seq<char>>) -> Seq<Seq<char>> {
+    match uuid {
+        Some(uuid) => seq![uuid],
+        None => Seq::empty(),
+    }
 }
 
 /// What a listed rule says to a deploy in `scope`; `None` when it cannot be
@@ -545,31 +424,14 @@ pub(super) open(super) spec fn entry_in(item: Json, scope: Seq<char>) -> Option<
     match (item_id(item), scope_in(item)) {
         (Some(id), Some(held)) => if held == Some(scope) {
             match marker_in(item) {
-                Some(uuid) => Some(Entry { id, uuid }),
+                Some(uuid) => Some(Entry { id, uuids: marked(uuid) }),
                 None => None,
             }
         } else {
-            Some(Entry { id, uuid: None })
+            Some(Entry { id, uuids: Seq::empty() })
         },
         _ => None,
     }
-}
-
-/// `rule` as an entry.
-pub(super) open(super) spec fn entry_of(rule: Marked) -> Entry {
-    Entry {
-        id: rule.id@,
-        uuid: if rule.uuids@.len() == 0 {
-            None
-        } else {
-            Some(rule.uuids@[0]@)
-        },
-    }
-}
-
-/// `rules` as entries.
-pub(super) open(super) spec fn entries_of(rules: Seq<Marked>) -> Seq<Entry> {
-    rules.map_values(|rule: Marked| entry_of(rule))
 }
 
 /// The list of rules of an answer.
@@ -591,16 +453,8 @@ pub(super) open(super) spec fn ends(body: Json) -> bool {
     member(body, "pagination"@) matches Some(pagination) ==> unset(pagination, "nextCursor"@)
 }
 
-/// A page of the listing.
-#[cfg(verus_keep_ghost)]
-pub(super) ghost struct Page {
-    pub(super) entries: Seq<Entry>,
-    pub(super) next: Option<Seq<char>>,
-    pub(super) total: nat,
-}
-
 /// The page an answer is; `None` when any part of it cannot be read.
-pub(super) open(super) spec fn page_of(body: Json, scope: Seq<char>) -> Option<Page> {
+pub(super) open(super) spec fn page_of(body: Json, scope: Seq<char>) -> Option<ShownPage> {
     match (items_of(body), member(body, "pagination"@)) {
         (Some(items), Some(Json::Object(members))) => {
             let pagination = Json::Object(members);
@@ -611,11 +465,12 @@ pub(super) open(super) spec fn page_of(body: Json, scope: Seq<char>) -> Option<P
                 "nextCursor"@,
             ) || (next matches Some(Json::Str(text)) && text@.len() > 0)) {
                 Some(
-                    Page {
+                    ShownPage {
+                        others: Seq::empty(),
                         entries: Seq::new(items.len(), |i: int| entry_in(items[i], scope)->Some_0),
                         next: match next {
-                            Some(Json::Str(text)) => Some(text@),
-                            _ => None,
+                            Some(Json::Str(text)) => Next::At(text@),
+                            _ => Next::End,
                         },
                         total: match member(pagination, "totalItems"@) {
                             Some(total) => match whole(total) {
