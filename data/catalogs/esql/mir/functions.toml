@@ -803,7 +803,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["kql"]
 gives = "boolean"
-code = "The query it holds, read by Elasticsearch's own KQL grammar; a box where the query does not write it, or with options."
+code = "The query it holds, as the profile of Kibana's query language says Elasticsearch reads it, with its open values; a box where the query does not write it, or with options."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions/kql and Elasticsearch 9.5.6"
 

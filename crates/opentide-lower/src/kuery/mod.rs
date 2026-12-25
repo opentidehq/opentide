@@ -74,6 +74,7 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     };
     let lower = Lower {
         s: &s,
+        at: None,
         ecs: !context.indices.is_empty() && opentide_ecs::indices_are_ecs(context.indices),
         reader: context.reader,
     };
@@ -83,6 +84,46 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         None => plan,
     };
     s.finish(plan)
+}
+
+/// A query within a query of another language, which Elasticsearch reads: whether
+/// an event meets it. `None` where it does not parse.
+///
+/// `call` is the place of what holds it, and `body` where its text begins, where
+/// the other query writes that as it is.
+pub fn held(
+    s: &mut Session<'_>,
+    source: &str,
+    call: ByteSpan,
+    body: Option<usize>,
+    ecs: bool,
+) -> Option<Predicate> {
+    let Some(mut part) = reading::read(source, Reader::Elasticsearch).ok()? else {
+        return Some(Predicate::literal(Truth::True));
+    };
+    if let Some(body) = body {
+        moved(&mut part, body);
+        connectives(s, &part);
+    }
+    let lower = Lower {
+        s,
+        at: body.is_none().then_some(call),
+        ecs,
+        reader: Reader::Elasticsearch,
+    };
+    let of = lower.clause(&part, None);
+    // The call and what it holds are two parts, each at its own place.
+    Some(Predicate::settle(of).at(lower.s.place(call), lower.s.via()))
+}
+
+/// Moves every place of a query to where its text begins in another.
+fn moved(part: &mut Part, by: usize) {
+    part.at = ByteSpan::new(part.at.start + by, part.at.end + by);
+    match &mut part.says {
+        Says::Or(of) | Says::And(of) => of.iter_mut().for_each(|p| moved(p, by)),
+        Says::Not(of) | Says::Nested(_, of) => moved(of, by),
+        Says::Range(..) | Says::Value(..) => {}
+    }
 }
 
 /// The parts of a chain of one connective, whatever its parentheses.
@@ -111,7 +152,9 @@ fn connectives(s: &mut Session<'_>, part: &Part) {
     };
     let places: Vec<ByteSpan> = of.iter().map(|p| p.at).collect();
     s.connective(part.at, what, &places);
-    of.into_iter().for_each(|p| connectives(s, p));
+    for part in of {
+        connectives(s, part);
+    }
 }
 
 /// The element of a nested field that a clause is asked of.
@@ -158,6 +201,8 @@ impl Field {
 
 struct Lower<'l, 'q> {
     s: &'l Session<'q>,
+    /// The one place of all its parts, where they have none of their own.
+    at: Option<ByteSpan>,
     /// Whether every index holds documents of ECS.
     ecs: bool,
     reader: Reader,
@@ -171,7 +216,7 @@ fn boxed(name: &str, args: Vec<Term>) -> Predicate {
 impl Lower<'_, '_> {
     /// Why a value is open: a choice for each field.
     fn unknown(&self, name: &str, field: &str) -> Unknown {
-        let mut of = self.s.profile.unknown(name);
+        let mut of = profile().unknown(name);
         of.id = format!("{}:{field}", of.id);
         of
     }
@@ -197,7 +242,7 @@ impl Lower<'_, '_> {
             }
             Says::Value(name, value) => self.value(name.as_ref(), value, within),
         };
-        holds.at(self.s.place(part.at), self.s.via())
+        holds.at(self.s.place(self.at.unwrap_or(part.at)), self.s.via())
     }
 
     /// `path:{ … }`: one element of the path meets all of it.

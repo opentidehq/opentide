@@ -19,6 +19,7 @@ use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
     list, under,
 };
+use crate::kuery;
 use crate::profile::{Given, Lowers, Signature, asks};
 use crate::seal::Connective;
 use crate::session::Session;
@@ -812,6 +813,23 @@ impl Lower<'_> {
         Some(Val::one(term, of.ty))
     }
 
+    /// `KQL("…")`, whose query reads the fields of the index. The engine takes it
+    /// only where nothing has changed those yet.
+    fn kql(&mut self, args: &[SyntaxNode], node: &SyntaxNode) -> Option<Val> {
+        let [held] = args else { return None };
+        if !self.env.open || held.kind() != K::STRING {
+            return None;
+        }
+        let raw = self.of(held);
+        let quotes = if raw.starts_with("\"\"\"") { 3 } else { 1 };
+        let says = string_value(&raw)?;
+        let from = at(held).start + quotes;
+        let written = self.text.get(from..from + says.len()) == Some(says.as_str());
+        let ecs = self.env.ecs;
+        let of = kuery::held(&mut self.s, &says, at(node), written.then_some(from), ecs)?;
+        Some(Val::one(Term::bool(of), Ty::Bool))
+    }
+
     /// The functions whose lowering goes by what the query writes. `None` where
     /// it does not write what one needs: a box.
     #[expect(clippy::too_many_lines, reason = "one arm for each row")]
@@ -823,7 +841,8 @@ impl Lower<'_> {
                 let of = self.matches(field, query, function == "match_phrase");
                 Val::one(Term::bool(of), Ty::Bool)
             }
-            "kql" | "qstr" => return None,
+            "kql" => self.kql(args, node)?,
+            "qstr" => return None,
             "greatest" | "least" => {
                 let given: Vec<Val> = args.iter().map(|n| self.value(n)).collect();
                 let there = given
