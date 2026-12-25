@@ -4357,9 +4357,11 @@ fn a_folder_or_file_that_changes_while_it_is_compared() {
 }
 
 /// The events a run logs, each as `name=value` pairs.
+#[cfg(target_os = "linux")]
 #[derive(Clone, Default)]
 struct Events(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 
+#[cfg(target_os = "linux")]
 impl tracing::Subscriber for Events {
     fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
         true
