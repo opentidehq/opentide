@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::fold::id_of;
 use super::inflight::{Change, DeploymentRecord, FalcoRecord, MacrosRecord};
 use super::shard::{ExternalId, Shard, StateError};
+use super::slot::{Slot, entries_of};
 use super::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
 use crate::fs::WriteFs;
 use serde_json::Value;
@@ -419,33 +420,12 @@ pub fn inflight_sysdig(
     inflight_write(fs, workspace, object_uuid, |record| {
         let former = record.sysdig_binding(tenant);
         let (binding, pending) = over_shard(binding, former.as_ref(), shards.as_ref(), ended);
-        let named = |id: &str| {
-            [Some(&binding), shards.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|bound| names(bound, id))
-        };
-        // A displaced id stays under `displaced`.
-        let displaced = |id: &str| lists(sysdig_displaced(record, tenant), id);
-        let held = sysdig_duplicates(record, tenant).to_vec();
         let mut taken_back = binding.clone();
-        keep_listed_policies(&mut taken_back, &held);
+        keep_listed_policies(&mut taken_back, sysdig_duplicates(record, tenant));
         // A displaced rule the run takes back is its own again (#4785).
         keep_listed_policies(&mut taken_back, sysdig_displaced(record, tenant));
-        let mut list: Vec<Value> = held
-            .iter()
-            .filter(|listed| !named(id_of(listed)))
-            .cloned()
-            .collect();
-        for left in former.iter().flat_map(each_named).chain(pending) {
-            if !named(&left.id)
-                && !ended.holds(&left.id)
-                && !displaced(&left.id)
-                && let Err(at) = list.binary_search_by(|listed| id_of(listed).cmp(&left.id))
-            {
-                list.insert(at, super::sysdig::object(&left.id, &left.recorded));
-            }
-        }
+        let left = former.iter().flat_map(each_named).chain(pending);
+        let list = left_listed(record, tenant, Some(&binding), shards.as_ref(), left, ended);
         // An entry of a rule the shard binds, on whatever tenant, or the
         // binding still replaces, may go, with what it knew of the rule's
         // policies and the shard does not.
@@ -531,10 +511,19 @@ fn release_taken_back(
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
     let id = binding.id.as_str();
-    if former.is_some() && record.get(platform, tenant) == former {
+    let slot = Slot {
+        shard: former,
+        shard_replaces: None,
+        bound: record.get(platform, tenant),
+        bound_replaces: None,
+        displaced: entries_of(sysdig_displaced(record, tenant)),
+        duplicates: entries_of(sysdig_duplicates(record, tenant)),
+    };
+    let step = slot.taken_back(id);
+    if step.unbinds {
         record.unbind(platform, tenant);
     }
-    if record.get(platform, tenant).is_none_or(|bound| bound == id) {
+    if step.unlists {
         let mut list = sysdig_duplicates(record, tenant).to_vec();
         list.retain(|entry| id_of(entry) != id);
         record.set_duplicates(platform, tenant.trim(), list)?;
@@ -544,7 +533,7 @@ fn release_taken_back(
 
 /// Takes *binding*'s rule out of the *record*'s `displaced`: a run took it
 /// back. A rule its entry was still replacing, which only that entry names,
-/// takes its place there.
+/// takes its place there ([`Slot::relists`]).
 fn take_displaced(
     record: &mut DeploymentRecord,
     tenant: &str,
@@ -552,18 +541,27 @@ fn take_displaced(
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
     let id = binding.id.as_str();
-    if !lists(sysdig_displaced(record, tenant), id) {
-        return Ok(());
-    }
     let (taken, mut displaced): (Vec<Value>, Vec<Value>) = sysdig_displaced(record, tenant)
         .iter()
         .cloned()
         .partition(|entry| id_of(entry) == id);
-    if let Some((old, entry)) = taken.first().and_then(super::retire::replaced)
-        && !names(binding, &old)
-        && !lists(&displaced, &old)
-        && !lists(sysdig_duplicates(record, tenant), &old)
-    {
+    let Some(entry) = taken.first() else {
+        return Ok(());
+    };
+    let slot = Slot {
+        shard: None,
+        shard_replaces: None,
+        bound: None,
+        bound_replaces: None,
+        displaced: entries_of(sysdig_displaced(record, tenant)),
+        duplicates: entries_of(sysdig_duplicates(record, tenant)),
+    };
+    let replaces = binding.recorded.replaces.as_ref();
+    let replaces = replaces.map(|old| old.id.as_str());
+    let relisted =
+        super::retire::replaced(entry).filter(|(old, _)| slot.relists(id, replaces, old));
+    drop(slot);
+    if let Some((_, entry)) = relisted {
         displaced.push(entry);
         displaced.sort_by(|a, b| id_of(a).cmp(id_of(b)));
     }
@@ -879,21 +877,49 @@ fn list_left(
     shards: Option<&SysdigBinding>,
     ended: &OffTenant,
 ) -> Result<(), StateError> {
-    let platform = super::sysdig::PLATFORM;
-    let named = |id: &str| shards.is_some_and(|shards| names(shards, id));
-    let mut list = sysdig_duplicates(record, tenant).to_vec();
-    list.retain(|listed| !named(id_of(listed)));
-    for left in each_named(older) {
-        let displaced = lists(sysdig_displaced(record, tenant), &left.id);
-        if !named(&left.id)
-            && !ended.holds(&left.id)
-            && !displaced
+    let list = left_listed(record, tenant, None, shards, each_named(older), ended);
+    record.set_duplicates(super::sysdig::PLATFORM, tenant.trim(), list)
+}
+
+/// The *record*'s `duplicates` on *tenant* once it binds *binding* beside
+/// *shards*, the shard's: without the rules either names, and with each of
+/// *left* that [`Slot::lists_left`] lists. `after_record` of `super::slot` is
+/// what this does to the ids.
+fn left_listed(
+    record: &DeploymentRecord,
+    tenant: &str,
+    binding: Option<&SysdigBinding>,
+    shards: Option<&SysdigBinding>,
+    left: impl IntoIterator<Item = SysdigBinding>,
+    ended: &OffTenant,
+) -> Vec<Value> {
+    fn ids(binding: Option<&SysdigBinding>) -> (Option<&str>, Option<&str>) {
+        let old = binding.and_then(|binding| binding.recorded.replaces.as_ref());
+        (
+            binding.map(|binding| binding.id.as_str()),
+            old.map(|old| old.id.as_str()),
+        )
+    }
+    let held = sysdig_duplicates(record, tenant);
+    let ((shard, shard_replaces), (bound, bound_replaces)) = (ids(shards), ids(binding));
+    let slot = Slot {
+        shard,
+        shard_replaces,
+        bound,
+        bound_replaces,
+        displaced: entries_of(sysdig_displaced(record, tenant)),
+        duplicates: entries_of(held),
+    };
+    let mut list = held.to_vec();
+    list.retain(|listed| !slot.in_use(id_of(listed)));
+    for left in left {
+        if slot.lists_left(&left.id, ended.holds(&left.id))
             && let Err(at) = list.binary_search_by(|listed| id_of(listed).cmp(&left.id))
         {
             list.insert(at, super::sysdig::object(&left.id, &left.recorded));
         }
     }
-    record.set_duplicates(platform, tenant.trim(), list)
+    list
 }
 
 /// The id the rule's inflight id record binds on *tenant* of *platform*, for

@@ -1,4 +1,4 @@
-//! Verus: out of scope (rule 3): a finite table of decisions over one rule's record, held row by row by tests.
+//! Verus: out of scope (rule 4): reading and writing the JSON of the record; what the cleanup decides of an id is `super::slot`'s, proved there (#4597).
 //!
 //! What `opentide deploy retire-staging` does with one rule's inflight id
 //! record (deployment-state "Closed without merging"). [`plan`] does no
@@ -56,13 +56,16 @@
 
 use opentide_schema::platforms::PlatformId;
 use serde_json::Value;
+use vstd::prelude::*;
 
 use super::inflight::{Change, DeploymentRecord};
 use super::shard::{Shard, StateError};
+use super::slot::{self, Answers, Cleaning, Ended, Question, Retired, clean, hands_over, slot_of};
 use super::stores_ids;
 use super::sysdig::{self, Recorded};
 
 /// Where in the record an id to retire is held.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     /// A binding (`platforms`) whose list the closed changes emptied.
@@ -79,6 +82,7 @@ pub enum Held {
 }
 
 /// Why an id is left on the tenant rather than deleted.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Left {
     /// A shard (its binding, or the rule its Sysdig binding replaces), or
@@ -96,6 +100,7 @@ pub enum Left {
 }
 
 /// What the plan does with one id.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Delete it on the tenant, after the platform's own checks (the marker,
@@ -140,6 +145,7 @@ pub struct Retirement {
 }
 
 /// What became of a retirement the caller acted on.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// Deleted on the tenant, or not found there.
@@ -260,7 +266,7 @@ fn id_of(binding: &Value) -> &str {
 }
 
 /// A record's `displaced` or `duplicates`: platform to tenant to entries.
-type Section = indexmap::IndexMap<String, indexmap::IndexMap<String, Vec<Value>>>;
+pub(super) type Section = indexmap::IndexMap<String, indexmap::IndexMap<String, Vec<Value>>>;
 
 /// The keys of a Sysdig binding that name the rule it replaces.
 pub(super) const REPLACES: [&str; 3] = ["replaces", "replaces_name", "replaces_tuning"];
@@ -304,20 +310,6 @@ pub(super) fn replaced(binding: &Value) -> Option<(String, Value)> {
         }
     }
     Some((id, Value::Object(object)))
-}
-
-/// Whether the rule's shard holds *id* on *platform*'s *tenant*: its
-/// binding, or the rule its Sysdig binding replaces (a rename production
-/// has not retired yet).
-pub(super) fn shard_holds(shard: &Shard, (platform, tenant, id): (&str, &str, &str)) -> bool {
-    shard.get(platform, tenant) == Some(id)
-        || (platform == sysdig::PLATFORM
-            && shard
-                .sysdig
-                .get(tenant)
-                .and_then(|binding| binding.get("replaces"))
-                .and_then(Value::as_str)
-                == Some(id))
 }
 
 /// Whether *id* on *platform* is a derived address: the platform keeps no
@@ -425,8 +417,9 @@ fn to_take_back(
     (!taken).then(|| (listed.name.clone(), listed.tuning))
 }
 
-/// Whether the `RELEASE`-tenant guard protects *id* on *platform*'s
-/// *tenant*: for a derived address, when the tip deploys that address there
+/// The answer to *question* on *id* of *platform*'s *tenant*. Which one is
+/// asked, and what its answer decides, is [`clean`]'s, the
+/// `RELEASE`-tenant guard: for a derived address, when the tip deploys that address there
 /// (for a binding and a duplicate alike); for an id the platform keeps, a
 /// record binding or the rule a Sysdig binding replaces ([`Held::Replaced`]
 /// for a binding), when the tip deploys the rule there (an empty shard does
@@ -448,61 +441,27 @@ fn to_take_back(
 /// is a YARA file's id is guarded as a binding is while no shard binds the
 /// rule on that tenant. Production adopts a YARA file by its marker, so with
 /// no shard binding the duplicate can be the file it binds.
-fn guarded(
+fn answer(
     facts: &Facts<'_>,
-    shard: &Shard,
     record: &DeploymentRecord,
     (platform, tenant, id): (&str, &str, &str),
-    held: Held,
+    question: Question,
 ) -> Answer {
-    if !(facts.release_in_org)(platform, tenant)? {
-        return Ok(false);
+    match question {
+        Question::Owned => (facts.owned_elsewhere)(platform, tenant, id),
+        Question::Release => (facts.release_in_org)(platform, tenant),
+        Question::TipAddress => (facts.tip_derives)(platform, tenant, id),
+        Question::TipYara => (facts.tip_deploys)(platform, tenant, TipCopy::YaraFile),
+        Question::TipAny => (facts.tip_deploys)(platform, tenant, TipCopy::Any),
+        Question::TipNamed => {
+            let (name, tuning) = held_name(record, tenant, id).unwrap_or_default();
+            let copy = TipCopy::SysdigRule {
+                name: &name,
+                tuning,
+            };
+            (facts.tip_deploys)(platform, tenant, copy)
+        }
     }
-    if derived(record, platform, id) {
-        // A binding or a duplicate: these hold no `displaced`.
-        return (facts.tip_derives)(platform, tenant, id);
-    }
-    // A HarfangLab id that is not derived is a YARA file's.
-    let copy = if platform == PlatformId::Harfanglab.as_str() {
-        TipCopy::YaraFile
-    } else {
-        TipCopy::Any
-    };
-    if held == Held::Duplicate
-        && platform == PlatformId::Harfanglab.as_str()
-        && shard.get(platform, tenant).is_none()
-    {
-        return (facts.tip_deploys)(platform, tenant, copy);
-    }
-    if held != Held::Binding && held != Held::Replaced {
-        return Ok(false);
-    }
-    // The shard's rule created again under its own name and kind: the tip's
-    // name says nothing of the copy, and production deploys the shard's id.
-    if held == Held::Binding
-        && platform == sysdig::PLATFORM
-        && let Some(recorded) = record.sysdig_binding(tenant).map(|bound| bound.recorded)
-        && let Some(old) = &recorded.replaces
-        && shard.get(platform, tenant) == Some(old.id.as_str())
-        && old.name == recorded.name
-        && old.tuning == recorded.tuning
-    {
-        return Ok(false);
-    }
-    // Production deploys the rule the shard binds, so this one is its own only
-    // when the tip has its name: a run that has just adopted it and not
-    // written the shard back (deployment-state 1.39).
-    if platform == sysdig::PLATFORM
-        && shard.get(platform, tenant).is_some_and(|bound| bound != id)
-        && let Some((name, tuning)) = held_name(record, tenant, id)
-    {
-        let copy = TipCopy::SysdigRule {
-            name: &name,
-            tuning,
-        };
-        return (facts.tip_deploys)(platform, tenant, copy);
-    }
-    (facts.tip_deploys)(platform, tenant, copy)
 }
 
 /// The name the record's Sysdig binding on *tenant* gives the rule *id*, its
@@ -711,10 +670,13 @@ fn list_guarded(
 ) -> Result<(), StateError> {
     let guarded = |retirement: &Retirement| {
         let (platform, tenant, id) = at(retirement);
-        platform == sysdig::PLATFORM
-            && matches!(retirement.held, Held::Binding | Held::Replaced)
-            && retirement.action == Action::Leave(Left::Production)
-            && shard.get(platform, tenant) != Some(id)
+        hands_over(
+            shard.get(platform, tenant),
+            id,
+            retirement.held,
+            platform == sysdig::PLATFORM,
+            retirement.action,
+        )
     };
     let (moved, rest): (Vec<_>, Vec<_>) = retirements.drain(..).partition(guarded);
     for retirement in &moved {
@@ -744,33 +706,24 @@ fn list_guarded(
     Ok(())
 }
 
-/// *retirements* in their order, but each after the retirement of the rule
-/// it replaces on the same platform and tenant (deepest first in a chain); a
-/// cycle, which the record cannot prove, keeps the order it met.
+/// The retirements among *retirements*, by index, of the rules each one
+/// replaces on its tenant.
+fn replaces_of(retirements: &[Retirement]) -> Vec<Vec<usize>> {
+    let of = |retirement: &Retirement| {
+        let (platform, tenant, _) = at(retirement);
+        let mut out = Vec::new();
+        for old in &retirement.replaces {
+            let found = (retirements.iter()).position(|other| at(other) == (platform, tenant, old));
+            out.extend(found.filter(|found| !out.contains(found)));
+        }
+        out
+    };
+    retirements.iter().map(of).collect()
+}
+
+/// *retirements* in the order [`slot::replaced_first`] gives.
 fn replaced_first(retirements: Vec<Retirement>) -> Vec<Retirement> {
-    fn visit(at: usize, retirements: &[Retirement], state: &mut [u8], order: &mut Vec<usize>) {
-        if state[at] != 0 {
-            return;
-        }
-        state[at] = 1;
-        let retirement = &retirements[at];
-        for replaces in &retirement.replaces {
-            if let Some(first) = retirements.iter().position(|other| {
-                other.platform == retirement.platform
-                    && other.tenant == retirement.tenant
-                    && other.id == *replaces
-            }) {
-                visit(first, retirements, state, order);
-            }
-        }
-        state[at] = 2;
-        order.push(at);
-    }
-    let mut state = vec![0_u8; retirements.len()];
-    let mut order = Vec::with_capacity(retirements.len());
-    for at in 0..retirements.len() {
-        visit(at, &retirements, &mut state, &mut order);
-    }
+    let order = slot::replaced_first(&replaces_of(&retirements));
     let mut slots: Vec<Option<Retirement>> = retirements.into_iter().map(Some).collect();
     order
         .into_iter()
@@ -925,30 +878,41 @@ fn action(
     (platform, tenant, id): (&str, &str, &str),
     held: Held,
 ) -> Result<Action, StateError> {
-    Ok(
-        if (held != Held::Binding && record.get(platform, tenant) == Some(id))
-            || shard_holds(shard, (platform, tenant, id))
-            || (facts.owned_elsewhere)(platform, tenant, id)
-                .map_err(|why| unread(record, (platform, tenant, id), why))?
-        {
-            Action::Leave(Left::OwnedElsewhere)
-        } else if guarded(facts, shard, record, (platform, tenant, id), held)
-            .map_err(|why| unread(record, (platform, tenant, id), why))?
-        {
-            Action::Leave(Left::Production)
-        } else if platform == sysdig::PLATFORM
-            && shard
-                .sysdig
-                .get(tenant)
-                .is_some_and(|bound| replaced(bound).is_some())
-            && (facts.release_in_org)(platform, tenant)
-                .map_err(|why| unread(record, (platform, tenant, id), why))?
-        {
-            Action::Leave(Left::Unfinished)
-        } else {
-            Action::Delete
-        },
-    )
+    let slot = slot_of(record, shard, platform, tenant);
+    let sysdig = platform == sysdig::PLATFORM;
+    let bound = sysdig.then(|| record.sysdig_binding(tenant)).flatten();
+    let retired = Retired {
+        held,
+        sysdig,
+        harfanglab: platform == PlatformId::Harfanglab.as_str(),
+        derived: derived(record, platform, id),
+        same_rule: bound.is_some_and(|bound| {
+            let recorded = &bound.recorded;
+            (recorded.replaces.as_ref())
+                .is_some_and(|old| old.name == recorded.name && old.tuning == recorded.tuning)
+        }),
+        named: sysdig && held_name(record, tenant, id).is_some(),
+    };
+    let mut answers = Answers {
+        owned: None,
+        release: None,
+        tip: None,
+    };
+    loop {
+        let question = match clean(&slot, id, retired, answers) {
+            Cleaning::Act(action) => return Ok(action),
+            Cleaning::Ask(question) => question,
+        };
+        let said = answer(facts, record, (platform, tenant, id), question)
+            .map_err(|why| unread(record, (platform, tenant, id), why))?;
+        match question {
+            Question::Owned => answers.owned = Some(said),
+            Question::Release => answers.release = Some(said),
+            Question::TipAddress | Question::TipYara | Question::TipNamed | Question::TipAny => {
+                answers.tip = Some(said);
+            }
+        }
+    }
 }
 
 /// *list* without *id*.
@@ -973,26 +937,23 @@ fn without(list: &[Value], id: &str) -> Vec<Value> {
 /// A list the record refuses to hold (it cannot happen for a record
 /// [`plan`] read).
 pub fn settle(plan: &Plan, outcomes: &[Outcome]) -> Result<DeploymentRecord, StateError> {
-    let outcome_of = |at: usize, retirement: &Retirement| match retirement.action {
-        Action::Leave(Left::Unfinished) => Outcome::Unavailable,
-        Action::Leave(_) => Outcome::Left,
-        Action::Delete => outcomes.get(at).copied().unwrap_or(Outcome::Failed),
-    };
-    let kept = |outcome: Outcome| matches!(outcome, Outcome::Failed | Outcome::Unavailable);
     // In plan order, which puts the rule an entry replaces first: an entry
-    // is kept when its own retire is, or the retire of the rule it replaces
+    // is kept when its own retire is, or the retire of a rule it replaces
     // was kept (down a whole chain).
-    let mut kept_ids: std::collections::HashSet<(&str, &str, &str)> =
-        std::collections::HashSet::new();
     let mut record = plan.record.clone();
-    for (at, retirement) in plan.retirements.iter().enumerate() {
+    let ended: Vec<Ended> = replaces_of(&plan.retirements)
+        .into_iter()
+        .zip(&plan.retirements)
+        .enumerate()
+        .map(|(at, (replaces, retirement))| Ended {
+            action: retirement.action,
+            outcome: outcomes.get(at).copied(),
+            replaces,
+        })
+        .collect();
+    for (retirement, settled) in plan.retirements.iter().zip(slot::settled(&ended)) {
         let (platform, tenant) = (retirement.platform.as_str(), retirement.tenant.as_str());
-        let replacement_kept = retirement
-            .replaces
-            .iter()
-            .any(|replaces| kept_ids.contains(&(platform, tenant, replaces.as_str())));
-        if kept(outcome_of(at, retirement)) || replacement_kept {
-            kept_ids.insert((platform, tenant, retirement.id.as_str()));
+        if !settled {
             continue;
         }
         if retirement.held == Held::Binding {
