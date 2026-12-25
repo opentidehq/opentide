@@ -207,6 +207,18 @@ pub const RULE_MISSING: &str = "datadog_rule_missing";
 /// The event of a rule created (a create, or a rule created again).
 #[verus_verify]
 pub const RULE_CREATED: &str = "datadog_rule_created";
+
+/// The event of a rule updated.
+#[verus_verify]
+const RULE_UPDATED: &str = "datadog_rule_updated";
+
+/// The event of a rule turned off.
+#[verus_verify]
+const RULE_DISABLED: &str = "datadog_rule_disabled";
+
+/// The event of a rule deleted.
+#[verus_verify]
+const RULE_DELETED: &str = "datadog_rule_deleted";
 /// The stored id was gone, and deploy created a new rule.
 pub const RULE_RECREATED: &str = "datadog_rule_recreated";
 /// The stored id is a default rule: opentide never changes one.

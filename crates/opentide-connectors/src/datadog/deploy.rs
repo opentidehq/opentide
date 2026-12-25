@@ -61,19 +61,21 @@ use super::read::{holds, is_true, rule_id, rule_tags};
 use super::read::{id_in, not_custom, tags_in};
 use super::{
     Action, ApiError, CONCURRENT_MODIFICATION, CREATE_CONFIRMED, CREATE_UNCONFIRMED, Event,
-    Failure, Listings, PLATFORM, RULE_CREATED, RULE_DEFAULT, RULE_DUPLICATED, RULE_LOOKUP_FAILED,
-    RULE_MISSING, RULE_RECREATED, RULES_PATH, RuleDeploy, RuleOutcome, THIRD_PARTY_CASES_KEPT,
-    TenantFailure, api_error, differences, holds_third_party_cases, rule_failure, tenant_error,
-    unlisted,
+    Failure, Listings, PLATFORM, RULE_CREATED, RULE_DEFAULT, RULE_DELETED, RULE_DISABLED,
+    RULE_DUPLICATED, RULE_LOOKUP_FAILED, RULE_MISSING, RULE_RECREATED, RULE_UPDATED, RULES_PATH,
+    RuleDeploy, RuleOutcome, THIRD_PARTY_CASES_KEPT, TenantFailure, api_error, differences,
+    holds_third_party_cases, rule_failure, tenant_error, unlisted,
 };
 use crate::answer::Answer;
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployWarning, Operation, RULE_GONE,
     RULE_UNCHANGED,
 };
-use crate::deploy::adopt::{Sent as Answered, Target, looks_up_gone};
 #[cfg(verus_keep_ghost)]
-use crate::deploy::adopt::{id_of, left};
+use crate::connector::{events_of, raised};
+#[cfg(verus_keep_ghost)]
+use crate::deploy::adopt::{Listing, id_of, left};
+use crate::deploy::adopt::{Sent as Answered, Target, looks_up_gone};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::kept::lemma_unlisted;
 #[cfg(verus_keep_ghost)]
@@ -89,7 +91,9 @@ use crate::deploy::members::get;
 use crate::deploy::members::member;
 use crate::deploy::ours::{Staged, looked_for, ours};
 #[cfg(verus_keep_ghost)]
-use crate::deploy::ours::{lemma_right, recorded, rests, rightful, seen_of, uuid_of};
+use crate::deploy::ours::{
+    lemma_found, lemma_right, recorded, rests, rightful, seen_of, uuid_of, withheld,
+};
 use crate::deploy::outcome::IdChange;
 #[cfg(verus_keep_ghost)]
 use crate::deploy::steps::{Ask, Grounds, grounded, names};
@@ -911,11 +915,11 @@ fn concluded(rule: &RuleDeploy, did: Did, notes: Notes) -> RuleOutcome {
             outcome.done = Some((RULE_CREATED, id.as_str().to_owned()));
             outcome.state = IdChange::Record(id);
         }
-        Did::Updated => outcome.done = Some(("datadog_rule_updated", id)),
-        Did::Disabled => outcome.done = Some(("datadog_rule_disabled", id)),
+        Did::Updated => outcome.done = Some((RULE_UPDATED, id)),
+        Did::Disabled => outcome.done = Some((RULE_DISABLED, id)),
         Did::Unchanged => outcome.done = Some((RULE_UNCHANGED, id)),
         Did::Deleted => {
-            outcome.done = Some(("datadog_rule_deleted", id));
+            outcome.done = Some((RULE_DELETED, id));
             outcome.state = IdChange::Forget;
         }
         Did::Vanished => {
@@ -968,7 +972,7 @@ pub(super) async fn deploy(org: &Org<'_>, rule: Rule<'_>) -> Result<DeployOutcom
             step.sound(*rule.ask),
             step is End || no_create(org.at@, wire.log()),
             step matches Step::End(end) ==> (*end matches Ok(done) ==> reported(*rule.ask, org.at@, done)),
-            step matches Step::LookUp(looking) ==> follows_gone(*rule.ask, org.at@, looking.stale()),
+            step matches Step::LookUp(looking) ==> follows_gone(*rule.ask, org.at@, looking.stale(), looking.said()),
             step matches Step::Send(_, sending) ==> grounds_hold(*rule.ask, org.at@, sending.grounds(), seen),
         decreases step.left(),
     ))]
@@ -994,6 +998,19 @@ pub(super) async fn deploy(org: &Org<'_>, rule: Rule<'_>) -> Result<DeployOutcom
                     }
                     None => Err(unmarked(org, &rule)),
                 };
+                proof! {
+                    if let Ok(Listing::Complete(listed)) = &found {
+                        lemma_found(
+                            *rule.ask,
+                            marker_of(uuid_of(*rule.ask)),
+                            org.at@,
+                            looking.stale(),
+                            listed@,
+                            seen,
+                            answered_gone(org.at@, rule.ask.rule_id@),
+                        );
+                    }
+                }
                 looking.found(found)
             }
             Step::Send(target, sending) => {
@@ -1101,7 +1118,9 @@ async fn send_to(
             IdChange::Record(new) => id_of(done) == Some(new@),
             IdChange::Keep => id_of(done) == Some(id@),
             IdChange::Forget => done.remote_id is None,
-        },
+        } && done.operation == rule.ask.operation && !done.released && (outcome.done matches Some(
+            said,
+        ) ==> raised(events_of(done), said.0@)),
 )]
 fn told(rule: &Rule<'_>, id: &str, outcome: RuleOutcome) -> Result<DeployOutcome, DeployError> {
     let events = events(&outcome);
@@ -1942,6 +1961,7 @@ fn third_party_cases_left(
 
 /// What was done, as the deploy's event.
 #[verus_verify(external_body)]
+#[verus_spec(r => ensures outcome.done matches Some(said) ==> raised(r@, said.0@))]
 fn events(outcome: &RuleOutcome) -> Vec<DeployEvent> {
     outcome
         .done
@@ -2555,31 +2575,94 @@ pub(super) open(super) spec fn concludes(rule: RuleDeploy, did: Did, outcome: Ru
         Did::Deleted | Did::Vanished | Did::Gone => outcome.state is Forget,
         _ => outcome.state is Keep,
     }
+    &&& match event_of(rule, did) {
+        Some((name, id)) => outcome.done matches Some(said) && said.0@ == name && said.1@ == id,
+        None => outcome.done is None,
+    }
 }
 
-/// The rule that `order` is, on the org under the id `remote`, is as it says.
-pub(super) open(super) spec fn settled(
-    order: Order,
-    at: Seq<char>,
-    remote: Option<Seq<char>>,
-) -> bool {
-    match order.aim {
-        Aim::Create => remote matches Some(id) && came(at, order.body, id),
-        Aim::Update(to) => match remote {
-            Some(id) => id == to && (updated(order, at, to) || unchanged(order, at, to))
-                || !order.marked && !order.disable && came(at, order.body, id),
-            None => !order.marked && order.disable && gone_for_good(at, to),
+/// The event that says what `did` did, and the id it names: of a rule made, the
+/// new one, else the one ordered.
+pub(super) open(super) spec fn event_of(rule: RuleDeploy, did: Did) -> Option<(Seq<char>, Seq<char>)> {
+    let id = match rule.action {
+        Action::Create => Seq::empty(),
+        Action::Update(id) => id@,
+        Action::Delete(permit) => permit@,
+    };
+    match did {
+        Did::Created(made) | Did::Found(made) => Some((RULE_CREATED@, made@)),
+        Did::Updated => Some((RULE_UPDATED@, id)),
+        Did::Disabled => Some((RULE_DISABLED@, id)),
+        Did::Unchanged => Some((RULE_UNCHANGED@, id)),
+        Did::Deleted => Some((RULE_DELETED@, id)),
+        Did::Vanished => Some((RULE_GONE@, id)),
+        Did::Gone => if rule.action is Delete {
+            Some((RULE_GONE@, id))
+        } else {
+            None
         },
-        Aim::Delete(id) => gone_for_good(at, id),
+        Did::Absent | Did::Failed(_) => None,
     }
+}
+
+/// Deployment state records `new`, the id the outcome names.
+pub(super) open(super) spec fn records(done: DeployOutcome, new: Seq<char>) -> bool {
+    &&& done.id_change matches Some(IdChange::Record(id)) && id@ == new
+    &&& id_of(done) == Some(new)
+}
+
+/// Deployment state forgets the id, and the outcome names none.
+pub(super) open(super) spec fn forgets(done: DeployOutcome) -> bool {
+    done.id_change == Some(IdChange::Forget) && done.remote_id is None
+}
+
+/// The rule that `order` is, on the org, is as `done` says.
+pub(super) open(super) spec fn settled(order: Order, at: Seq<char>, done: DeployOutcome) -> bool {
+    match order.aim {
+        Aim::Create => id_of(done) matches Some(id) && records(done, id) && came(
+            at,
+            order.body,
+            id,
+        ),
+        Aim::Update(to) => {
+            // Updated, or as it was asked to be already.
+            ||| {
+                &&& id_of(done) == Some(to)
+                &&& done.id_change == Some(IdChange::Keep) || records(done, to)
+                &&& updated(order, at, to) || unchanged(order, at, to)
+            }
+            // Gone, and made again.
+            ||| {
+                &&& !order.marked
+                &&& !order.disable
+                &&& id_of(done) matches Some(id) && records(done, id) && came(at, order.body, id)
+            }
+            // To turn off, and gone.
+            ||| !order.marked && order.disable && forgets(done) && gone_for_good(at, to)
+        },
+        Aim::Delete(id) => forgets(done) && gone_for_good(at, id),
+    }
+}
+
+/// `done` is of the operation of `ask`: a create that found its rule updated
+/// it.
+pub(super) open(super) spec fn operated(ask: Ask<'_>, order: Order, done: DeployOutcome) -> bool {
+    &&& !done.released
+    &&& done.operation == ask.operation || ask.operation is Create && done.operation is Update
+        && order.aim is Update
 }
 
 /// What a deploy that did not fail says is what Datadog said: the rule was left
 /// for its delete is not permitted, and it says so; or a rule that is `ask`'s
 /// is as it asked, under the id it gives.
 pub(super) open(super) spec fn reported(ask: Ask<'_>, at: Seq<char>, done: DeployOutcome) -> bool {
-    ask.operation is Delete && left(done) || exists|target: Target| #[trigger]
-        right(ask, at, target) && settled(asked(ask, target), at, id_of(done))
+    ||| left(done) && withheld::<Place>(ask, marker_of(uuid_of(ask)), at)
+    ||| exists|target: Target| #[trigger]
+        right(ask, at, target) && settled(asked(ask, target), at, done) && operated(
+            ask,
+            asked(ask, target),
+            done,
+        )
 }
 
 /// What `send_to` ensures of its `answer`.
@@ -2590,30 +2673,46 @@ spec fn answers(
     answer: Result<Answered, DeployError>,
 ) -> bool {
     match answer {
-        Ok(Answered::Gone(_)) => named(ask) && match target {
+        Ok(Answered::Gone(done)) => named(ask) && match target {
             Target::Create => false,
-            Target::Existing(id) => ask.operation is Disable || answered_gone(at, id@),
-            Target::Delete(permit) => gone_for_good(at, permit@),
+            Target::Existing(id) => if ask.operation is Disable {
+                gone_for_good(at, id@)
+            } else {
+                answered_gone(at, id@)
+            },
+            Target::Delete(permit) => settled(asked(ask, target), at, done) && !done.released
+                && done.operation == ask.operation,
         },
-        Ok(Answered::Done(done)) => settled(asked(ask, target), at, id_of(done)),
+        Ok(Answered::Done(done)) => settled(asked(ask, target), at, done) && !done.released
+            && done.operation == ask.operation,
         Err(_) => true,
     }
 }
 
-/// `stale` is the recorded id of a rule not found, or there is none and the
-/// request adopts.
-spec fn follows_gone(ask: Ask<'_>, at: Seq<char>, stale: Option<Seq<char>>) -> bool {
+/// `stale` is the recorded id of a rule not found, which `said` answers, or
+/// there is none and the request adopts.
+spec fn follows_gone(
+    ask: Ask<'_>,
+    at: Seq<char>,
+    stale: Option<Seq<char>>,
+    said: Option<DeployOutcome>,
+) -> bool {
     match stale {
         Some(id) => {
             &&& !ask.adopt
             &&& ask.uuid is Some
             &&& id == ask.rule_id@
             &&& ask.operation is Update ==> answered_gone(at, id)
-            &&& ask.operation is Delete ==> forall|done: DeployOutcome| #[trigger]
-                reported(ask, at, done)
+            &&& ask.operation is Disable ==> gone_for_good(at, id)
+            &&& ask.operation is Delete ==> (said matches Some(done) && reported(ask, at, done))
         },
-        None => ask.adopt,
+        None => ask.adopt && said is None,
     }
+}
+
+/// [`follows_gone`], once the lookup has been made.
+spec fn looked_after(ask: Ask<'_>, at: Seq<char>, stale: Option<Seq<char>>) -> bool {
+    exists|said: Option<DeployOutcome>| #[trigger] follows_gone(ask, at, stale, said)
 }
 
 /// What the grounds of a step rest on here.
@@ -2626,7 +2725,7 @@ spec fn grounds_hold(ask: Ask<'_>, at: Seq<char>, grounds: Grounds, seen: Option
         seen,
         answered_gone(at, ask.rule_id@),
     )
-    &&& grounds matches Grounds::Looked { stale, .. } ==> follows_gone(ask, at, stale)
+    &&& grounds matches Grounds::Looked { stale, .. } ==> looked_after(ask, at, stale)
 }
 
 /// `change` says that the rule made carries the tags of `body`, as a listing
@@ -2774,24 +2873,41 @@ proof fn lemma_reported(
     ensures
         answer matches Ok(Answered::Done(sent)) ==> forall|done: DeployOutcome| #[trigger]
             names(grounds, sent, done) ==> reported(ask, at, done),
-        answer is Ok && ask.operation is Delete ==> forall|done: DeployOutcome| #[trigger]
-            reported(ask, at, done),
-        answer matches Ok(Answered::Gone(_)) ==> named(ask) && (grounds is Recorded
-            && ask.operation is Update ==> answered_gone(at, ask.rule_id@)),
+        answer matches Ok(Answered::Gone(gone)) ==> {
+            &&& named(ask)
+            &&& grounds is Recorded && ask.operation is Update ==> answered_gone(
+                at,
+                ask.rule_id@,
+            )
+            &&& grounds is Recorded && ask.operation is Disable ==> gone_for_good(
+                at,
+                ask.rule_id@,
+            )
+            &&& ask.operation is Delete ==> reported(ask, at, gone)
+        },
 {
     lemma_licensed(ask, at, target, grounds, seen);
+    let order = asked(ask, target);
     if let Ok(Answered::Done(sent)) = answer {
         assert forall|done: DeployOutcome| #[trigger] names(grounds, sent, done) implies reported(
             ask,
             at,
             done,
         ) by {
-            assert(right(ask, at, target) && settled(asked(ask, target), at, id_of(done)));
+            assert(right(ask, at, target) && settled(order, at, done) && operated(
+                ask,
+                order,
+                done,
+            ));
         }
     }
-    if answer is Ok && ask.operation is Delete {
-        assert forall|done: DeployOutcome| #[trigger] reported(ask, at, done) by {
-            assert(right(ask, at, target) && settled(asked(ask, target), at, id_of(done)));
+    if let Ok(Answered::Gone(gone)) = answer {
+        if ask.operation is Delete {
+            assert(right(ask, at, target) && settled(order, at, gone) && operated(
+                ask,
+                order,
+                gone,
+            ));
         }
     }
 }
