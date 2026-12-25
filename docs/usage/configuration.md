@@ -708,7 +708,7 @@ An entry needs `rules` or `flags`: there is no exclusion for every rule of a pla
 
 Every rule an entry reaches has to [take it](concepts/exclusions.md#which-rules-take-an-exclusion): on a rule that could then alert more, the entry is `exclusion_adds_alerts`, and `rules` or `flags` have to leave the rule out.
 
-A rule on a tenant gets its own entries, then the file's, each sorted by `name`. A name used in both places for one rule and platform is `exclusion_duplicate`. The plan and `--json` say `source: "workspace"` for an entry of the file. Only Microsoft Sentinel, Microsoft Defender, Splunk, Graylog, Carbon Black Cloud, Elastic Security, Google SecOps, Exabeam, Datadog and Sysdig compile exclusions: an entry that applies to a block of another platform fails that rule (`exclusion_unsupported`) before anything is sent.
+A rule on a tenant gets its own entries, then the file's, each sorted by `name`. A name used in both places for one rule and platform is `exclusion_duplicate`. The plan and `--json` say `source: "workspace"` for an entry of the file. Only Microsoft Sentinel, Microsoft Defender, Splunk, SentinelOne, CrowdStrike, Graylog, Carbon Black Cloud, Elastic Security, Google SecOps, Exabeam, Datadog and Sysdig compile exclusions: an entry that applies to a block of another platform fails that rule (`exclusion_unsupported`) before anything is sent.
 
 The file [layers](#how-configuration-is-layered) as `backtest.toml` does: `[settings]` merges key by key, and `[[exclusions]]` merge by `name`, *whole*. A parent instance's entry with the name of a workspace's replaces it in its place.
 

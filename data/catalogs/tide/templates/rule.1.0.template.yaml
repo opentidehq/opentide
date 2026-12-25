@@ -356,6 +356,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: endpoint.name
+            #is: scanner-01
     #condition:
       #type: "Single Event"
       #single_event:
@@ -390,6 +400,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: ComputerName
+            #is: scanner-01
     #details:
       #trigger: 
       #outcome: 

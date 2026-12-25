@@ -938,3 +938,218 @@ fn an_exabeam_raw_is_one_filter_expression() {
     }
     assert_eq!(fault("user:\"a\" OR NOT host:null"), None);
 }
+
+fn crowdstrike(query: &str, entries: &str) -> Result<String, Vec<Finding>> {
+    let target = Target::of(PlatformId::Crowdstrike, None, "r");
+    compile_written(query, Some(&list(entries)), &target, "lab", DAY)
+}
+
+#[test]
+fn crowdstrike_writes_every_condition_as_logscale_reads_it() {
+    for (condition, stage) in [
+        ("{field: '#repo', is: base}", "!((#repo=/^base$/i))"),
+        ("{field: 'a[0].b', is: x}", "!((a[0].b=/^x$/i))"),
+        ("{field: '@host', contains: '//'}", "!((@host=/\\/\\//i))"),
+        ("{field: n, is: -1}", "!((n=-1))"),
+        ("{field: n, is: [1.5, true]}", "!(((n=1.5 or n=true)))"),
+        (
+            "{field: ip, cidr: [10.0.0.7, '2001:db8::1']}",
+            "!cidr(ip, subnet=[\"10.0.0.7/32\", \"2001:db8::1/128\"])",
+        ),
+    ] {
+        let entry = format!("- {{name: a, reason: r, owner: o, match: [{condition}]}}");
+        assert_eq!(
+            crowdstrike("x=1", &entry).unwrap(),
+            format!("x=1\n| {stage}"),
+            "{condition}"
+        );
+    }
+    for field in ["a b", "a-b", "1a", "a[", "a[x]", "a[0", "a|b", "##a"] {
+        let entry =
+            format!("- {{name: a, reason: r, owner: o, match: [{{field: '{field}', is: x}}]}}");
+        let findings = crowdstrike("x=1", &entry).unwrap_err();
+        assert_eq!(findings[0].code, codes::EXCLUSION_FIELD, "{field}");
+    }
+}
+
+/// A query may end with the `|` of the stage after it, or in a comment.
+#[test]
+fn a_crowdstrike_stage_follows_whatever_the_query_ends_with() {
+    let entry = "- {name: a, reason: r, owner: o, match: [{field: h, is: x}]}";
+    let network = "- {name: a, reason: r, owner: o, match: [{field: h, cidr: 10.0.0.0/8}]}";
+    for (query, entry, compiled) in [
+        ("a=1 |\n", entry, "a=1 |\n!((h=/^x$/i))"),
+        ("a=1 | // next", entry, "a=1 | // next\n!((h=/^x$/i))"),
+        ("a=1 // last", entry, "a=1 // last\n| !((h=/^x$/i))"),
+        ("a=1 |", network, "a=1 |\n!cidr(h, subnet=[\"10.0.0.0/8\"])"),
+        (
+            "a=1 | groupBy(h)",
+            entry,
+            "a=1 | groupBy(h)\n| !((h=/^x$/i))",
+        ),
+    ] {
+        assert_eq!(crowdstrike(query, entry).unwrap(), compiled, "{query}");
+    }
+    let raw = "- {name: a, reason: r, owner: o, raw: '| h!=x'}";
+    assert_eq!(crowdstrike("a=1 |", raw).unwrap(), "a=1 |\nh!=x");
+}
+
+#[test]
+fn a_crowdstrike_network_is_a_stage_before_the_raw_ones() {
+    let entries = "- {name: a, reason: r, owner: o, raw: '| !in(h, values=[x])'}\n\
+                   - {name: b, reason: r, owner: o, match: [{field: i, cidr: 10.0.0.0/8}]}\n\
+                   - {name: c, reason: r, owner: o, match: [{field: h, is: y}]}\n";
+    assert_eq!(
+        crowdstrike("a=1", entries).unwrap(),
+        "a=1\n| !((h=/^y$/i))\n| !cidr(i, subnet=[\"10.0.0.0/8\"])\n| !in(h, values=[x])"
+    );
+}
+
+#[test]
+fn a_crowdstrike_raw_only_removes_events() {
+    let target = Target::of(PlatformId::Crowdstrike, None, "r");
+    let fault = |raw| opentide_workspace::exclusions::raw_fault(&target, raw);
+    for raw in [
+        "| h!=x",
+        "| h=x or not i=y",
+        "| !(h=x and i=y) | !cidr(i, subnet=\"10.0.0.0/8\")",
+        "| h =~ !in(values=[a, b])",
+        "| not match(file=\"known.csv\", field=h)",
+        "| !regex(\"x+\", field=h)",
+        "| test(a < b)",
+        "| !text:contains(h, substring=\"x\")",
+    ] {
+        assert_eq!(fault(raw), None, "{raw}");
+    }
+    for (raw, code) in [
+        ("h!=x", codes::EXCLUSION_NOT_A_FILTER),
+        ("|", codes::EXCLUSION_QUERY),
+        ("| // note", codes::EXCLUSION_QUERY),
+        ("| groupBy(h)", codes::EXCLUSION_NOT_A_FILTER),
+        ("| h!=x | head(1)", codes::EXCLUSION_NOT_A_FILTER),
+        ("| h := 1", codes::EXCLUSION_NOT_A_FILTER),
+        ("| sample(percentage=1)", codes::EXCLUSION_NOT_A_FILTER),
+        ("| $saved()", codes::EXCLUSION_NOT_A_FILTER),
+        ("| case { h=x | i := 1; * }", codes::EXCLUSION_NOT_A_FILTER),
+        ("| h =~ upper()", codes::EXCLUSION_NOT_A_FILTER),
+        ("| (h=x", codes::EXCLUSION_QUERY),
+    ] {
+        assert_eq!(fault(raw).map(|(code, _)| code), Some(code), "{raw}");
+    }
+}
+
+fn sentinel_one(query: &str, entries: &str) -> Result<String, Vec<Finding>> {
+    let target = Target::of(PlatformId::SentinelOne, None, "r");
+    compile_written(query, Some(&list(entries)), &target, "lab", DAY)
+}
+
+#[test]
+fn sentinel_one_writes_every_condition_as_s1ql_reads_it() {
+    for (condition, written) in [
+        (
+            "{field: a.b, is: [x, 1, 'y''z', true]}",
+            "a.b = * AND (a.b in:anycase ('x', 'y\\'z') OR a.b = 1 OR a.b = true)",
+        ),
+        ("{field: a, is: [1, 2]}", "a = * AND (a = 1 OR a = 2)"),
+        (
+            "{field: 'resources[*].name', contains: 'a\\'}",
+            "resources[*].name = * AND resources[*].name contains 'a\\\\'",
+        ),
+        (
+            "{field: 'sca:note', starts_with: '//'}",
+            "sca:note = * AND sca:note starts_with '//'",
+        ),
+        (
+            "{field: src.ip.address, cidr: 10.0.0.7}",
+            "src.ip.address = * AND net_ipsubnet(src.ip.address, '10.0.0.7/32')",
+        ),
+    ] {
+        let entry = format!("- {{name: a, reason: r, owner: o, match: [{condition}]}}");
+        assert_eq!(
+            sentinel_one("x = 1", &entry).unwrap(),
+            format!("(x = 1\n) AND !(({written}))"),
+            "{condition}"
+        );
+    }
+    for field in ["a b", "1a", "a[0].b", "a|b", "a\\ b", "#hash", "`a`", "-a"] {
+        let entry =
+            format!("- {{name: a, reason: r, owner: o, match: [{{field: '{field}', is: x}}]}}");
+        let findings = sentinel_one("x = 1", &entry).unwrap_err();
+        assert_eq!(findings[0].code, codes::EXCLUSION_FIELD, "{field}");
+    }
+}
+
+/// S1QL is not documented to compare a string with a number, so the entry
+/// could remove nothing: the refusal says how to write it.
+#[test]
+fn a_sentinel_one_string_is_refused_on_a_field_that_holds_none() {
+    for (condition, hint) in [
+        ("{field: dst.port.number, is: '443'}", "without quotes"),
+        ("{field: dst.port.number, contains: '44'}", "without quotes"),
+        (
+            "{field: event.login.loginIsSuccessful, is: 'true'}",
+            "`true` or `false`",
+        ),
+        (
+            "{field: dst.port.number, cidr: 10.0.0.0/8}",
+            "holds no IP address",
+        ),
+        ("{field: dst.ip.address, cidr: '2001:db8::/32'}", "IPv6"),
+    ] {
+        let entry = format!("- {{name: a, reason: r, owner: o, match: [{condition}]}}");
+        let findings = sentinel_one("x = 1", &entry).unwrap_err();
+        assert_eq!(findings[0].code, codes::EXCLUSION_OPERATOR_UNSUPPORTED);
+        assert!(findings[0].message.contains(hint), "{}", findings[0]);
+    }
+}
+
+/// A `//` comment that ends the query, or a `raw`, does not take the bracket.
+#[test]
+fn a_sentinel_one_comment_does_not_hide_what_follows_it() {
+    let entries = "- {name: a, reason: r, owner: o, raw: 'h = 1 // known'}\n\
+                   - {name: b, reason: r, owner: o, raw: \"h = 'http://x'\"}\n";
+    assert_eq!(
+        sentinel_one("x = 1 // last\n", entries).unwrap(),
+        "(x = 1 // last\n) AND !((h = 1 // known\n) OR (h = 'http://x'))"
+    );
+}
+
+#[test]
+fn a_sentinel_one_raw_is_one_expression() {
+    let target = Target::of(PlatformId::SentinelOne, None, "r");
+    let fault = |raw| opentide_workspace::exclusions::raw_fault(&target, raw);
+    assert_eq!(fault("h = 'x' OR !(i matches '^y')"), None);
+    for (raw, code) in [
+        ("| filter h = 'x'", codes::EXCLUSION_NOT_A_FILTER),
+        ("h = 'x' | limit 1", codes::EXCLUSION_QUERY),
+        ("h = 'x') OR (i = 'y'", codes::EXCLUSION_QUERY),
+        ("// note", codes::EXCLUSION_QUERY),
+        ("h = 'x", codes::EXCLUSION_QUERY),
+    ] {
+        assert_eq!(fault(raw).map(|(code, _)| code), Some(code), "{raw}");
+    }
+}
+
+/// A sub-query is held to SentinelOne's 8,192 characters with its exclusions;
+/// a single event's query has no such limit.
+#[test]
+fn a_sentinel_one_sub_query_keeps_its_length_limit() {
+    let block = |kind: &str| {
+        Json::Object(
+            list(&format!("condition: {{type: {kind}}}"))
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+    };
+    let query = format!("a contains '{}'", "x".repeat(8150));
+    let entry = "- {name: a, reason: r, owner: o, match: [{field: h, is: x}]}";
+    let compiled = |kind: &str| {
+        let target = Target::of(PlatformId::SentinelOne, Some(&block(kind)), "r");
+        compile_written(&query, Some(&list(entry)), &target, "lab", DAY)
+    };
+    assert!(compiled("Single Event").is_ok());
+    let findings = compiled("Correlation").unwrap_err();
+    assert_eq!(findings[0].code, codes::EXCLUSION_QUERY);
+    assert!(findings[0].message.contains("8192"), "{}", findings[0]);
+}

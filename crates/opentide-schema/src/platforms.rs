@@ -452,7 +452,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["s1ql"],
             query_file_suffixes: &["s1ql"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "crowdstrike",
@@ -469,7 +469,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["cql"],
             query_file_suffixes: &["cql"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "harfanglab",

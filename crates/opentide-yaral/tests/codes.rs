@@ -1042,3 +1042,14 @@ fn a_script_name_re2_lacks_is_reported() {
         CONDITION,
     ));
 }
+
+/// #5055: a comment between the parts of a function's name was read as part of it.
+#[test]
+fn a_comment_in_a_function_name_is_no_part_of_it() {
+    for between in [" ", " /* c */ ", " // c\n", "\n/* a */ // b\n "] {
+        let known = format!("$a = strings.{between}concat(\"a\", \"b\")");
+        assert_eq!(codes_of(&known), Vec::<String>::new(), "{known}");
+        let unknown = format!("$a = strings.{between}concatt(\"a\", \"b\")");
+        assert_eq!(codes_of(&unknown), ["yaral_unknown_function"], "{unknown}");
+    }
+}

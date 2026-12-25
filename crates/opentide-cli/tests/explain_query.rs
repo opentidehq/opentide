@@ -357,6 +357,31 @@ fn a_yaral_rule_has_its_exclusions_by_name() {
     assert!(module.contains("exclusion::lab"), "{module}");
 }
 
+/// A Sysdig rule's exclusions are exceptions that deploy sends beside its condition: the
+/// module has them, and `query` is all of the condition.
+#[test]
+fn a_sysdig_rule_has_its_exclusions_by_name() {
+    let (_scratch, ws) = corpus();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/fixtures/deploy-tenants/objects/rules/sysdig-a-create.yaml");
+    let rule = std::fs::read_to_string(fixture).unwrap().replace(
+        "  sysdig:\n",
+        "  sysdig:\n    exclusions:\n      - name: lab\n        reason: r\n        owner: o\n        match: [{field: container.name, is: build-01}]\n",
+    );
+    write(&ws, "objects/rules/sysdig.yaml", &rule);
+    let (found, code) = document(&ws, &["--file", "objects/rules/sysdig.yaml"]);
+    assert_eq!(code, 0, "{found}");
+    let one = &found["queries"][0];
+    assert_eq!(one["sent"], Value::Null, "{one}");
+    assert_eq!(
+        one["exclusions"],
+        json!([{ "name": "lab", "from": "rule", "left_out": [] }])
+    );
+    let main = &one["module"]["plans"]["main"];
+    assert_eq!(main["from"], "rule", "{main}");
+    assert_eq!(main["via"][0]["name"], "exclusion::lab", "{main}");
+}
+
 /// The options that name a query do not take the code of `opentide explain <code>`.
 #[test]
 fn a_code_is_still_explained() {
@@ -436,6 +461,55 @@ fn an_elastic_rule_is_explained_with_its_block() {
             !said.contains("indices") && !said.contains("logic is not applied"),
             "{block}: {said}"
         );
+    }
+}
+
+/// The exclusions of an Elastic rule are one of its `filters`: the module has them, and
+/// what it lacks are the filters the rule writes itself.
+#[test]
+fn an_elastic_rule_has_its_exclusions_by_name() {
+    let (_scratch, ws) = corpus();
+    let rule = "objects/rules/rule-0009-elastic-kql.yaml";
+    let written = std::fs::read_to_string(ws.join(rule)).unwrap();
+    let (head, _) = written.split_once("  elastic:\n").unwrap();
+    let common = "    enabled: true\n    schema: platform::elastic::1.0\n    status: STAGING\n    \
+                  name: a\n    index: [logs-*]\n    exclusions:\n      - name: lab\n        \
+                  reason: r\n        owner: o\n        match: [{field: host.name, is: lab-01}]\n";
+    let filters = "    filters:\n      - {field: host.name, value: x, negate: true}\n";
+    for (block, sources) in [
+        ("    type: query\n    query: 'process.name: a'\n", 1),
+        (
+            "    type: eql\n    query: 'sequence by host.id [process where true] \
+             [network where true]'\n",
+            2,
+        ),
+    ] {
+        for (filters, missing) in [("", false), (filters, true)] {
+            write(
+                &ws,
+                rule,
+                &format!("{head}  elastic:\n{common}{block}{filters}"),
+            );
+            let (document, code) = document(&ws, &["--file", rule]);
+            assert_eq!(code, 0, "{block}: {document}");
+            let one = &document["queries"][0];
+            assert_eq!(one["sent"], Value::Null, "{one}");
+            assert_eq!(
+                one["exclusions"],
+                json!([{ "name": "lab", "from": "rule", "left_out": [] }])
+            );
+            let module = one["module"].to_string();
+            // Each source has the filter and its one test.
+            assert_eq!(
+                module.matches("exclusion::lab").count(),
+                2 * sources,
+                "{module}"
+            );
+            let said = one["missing"].to_string();
+            assert!(!said.contains("exclusions"), "{said}");
+            let filters = said.contains("the rule's filters are not applied");
+            assert_eq!(filters, missing, "{said}");
+        }
     }
 }
 

@@ -20,7 +20,7 @@ use opentide_compile::{harfanglab, modifiers};
 use opentide_core::splunk_macros::{MacroWorkspace, Tenant, calls};
 use opentide_core::sysdig::{DefinitionKind, FalcoWorkspace};
 use opentide_lower::explain::{self, Notes};
-use opentide_lower::falco::{Definitions, Exception, Item, Strs};
+use opentide_lower::falco::Definitions;
 use opentide_lower::language::{self, Elastic, Given, Runs};
 use opentide_lower::session::Lowered;
 use opentide_lower::spl;
@@ -108,6 +108,9 @@ struct Asked {
     text: String,
     /// The text that deploy sends, when exclusions were compiled into the query.
     sent: Option<Written>,
+    /// The exclusions that deploy sends beside the query: a Sysdig rule's exceptions,
+    /// or one of an Elastic rule's `filters`.
+    beside: Option<Written>,
     falco: Definitions,
     /// The macros of the Splunk tenant it runs on.
     macros: Option<(Arc<MacroWorkspace>, Tenant)>,
@@ -513,17 +516,21 @@ impl Of<'_> {
                         .map_err(|findings| exclusions::described(&findings))?;
                     let language = query.language.as_deref().unwrap_or(default);
                     let mut of = one(language, query.text.clone());
-                    // Else they are in the rule's `filters`, which `note` says.
-                    if !query.target.as_ref().is_some_and(Target::is_filters) {
+                    if query.target.as_ref().is_some_and(Target::is_filters) {
+                        of.beside = Some(written).filter(|written| !written.entries.is_empty());
+                    } else {
                         of = excluded(of, written);
                     }
                     // The note is of a search of the query alone: a threshold is in
-                    // the module's alert level.
+                    // the module's alert level, and the exclusions are in the module.
                     let notes = query.note.iter().flat_map(|note| note.split("; "));
                     of.missing.extend(
                         notes
-                            .filter(|note| !note.contains("the threshold logic is not applied"))
-                            .map(str::to_owned),
+                            .filter(|note| {
+                                !note.contains("the threshold logic is not applied")
+                                    && *note != "the rule's exclusions are not applied"
+                            })
+                            .map(|note| note.replace("filters and exclusions", "filters")),
                     );
                     of.label = query.label;
                     all.push(of);
@@ -693,7 +700,11 @@ impl Of<'_> {
         }
         let mut falco = Definitions {
             source: rule.source,
-            exceptions: rule.exceptions.iter().map(exception).collect(),
+            exceptions: rule
+                .exceptions
+                .iter()
+                .map(opentide_compile::sysdig::exception)
+                .collect(),
             ..Definitions::default()
         };
         let profiles = crate::queries::Profiles::install(
@@ -703,7 +714,10 @@ impl Of<'_> {
         if let Some(workspace) = &profiles.falco_definitions {
             define(&mut falco, workspace, self.tenant, missing);
         }
+        let written = opentide_compile::sysdig::written_exclusions(&cx, sent, self.tenant())
+            .map_err(|error| error.reason)?;
         Ok(Asked {
+            beside: Some(written).filter(|written| !written.entries.is_empty()),
             platform: Some(self.platform),
             language: "falco".to_owned(),
             text: rule.condition.unwrap_or_default(),
@@ -757,36 +771,6 @@ fn define(
                 of.lists.insert(name, entry.items.clone());
             }
         }
-    }
-}
-
-/// An exception as deploy writes it.
-fn exception(of: &Json) -> Exception {
-    fn item(of: &Json) -> Item {
-        match of {
-            Json::Array(all) => Item::List(all.iter().map(item).collect()),
-            other => Item::Scalar(other.to_text()),
-        }
-    }
-    let texts = |key: &str| {
-        of.get(key)
-            .filter(|value| !value.is_null())
-            .map(|value| match value {
-                Json::Array(all) => Strs::Many(all.iter().map(Json::to_text).collect()),
-                other => Strs::One(other.to_text()),
-            })
-    };
-    Exception {
-        name: of.get("name").map(Json::to_text).unwrap_or_default(),
-        fields: texts("fields"),
-        comps: texts("comps"),
-        values: of
-            .get("values")
-            .and_then(Json::as_array)
-            .into_iter()
-            .flatten()
-            .map(item)
-            .collect(),
     }
 }
 
@@ -851,6 +835,21 @@ fn explain(mut asked: Asked) -> Explained {
             Ok(named) => (named.lowered, named.left_out),
             Err(why) => return none(asked, format!("its exclusions: {why}")),
         },
+    };
+    let lowered = match &asked.beside {
+        None => lowered,
+        Some(beside) => {
+            let made = if asked.platform == Some(PlatformId::Elastic) {
+                let indices: Vec<&str> = asked.elastic.indices.iter().map(String::as_str).collect();
+                exclusions::filtered(lowered, beside, &indices)
+            } else {
+                exclusions::excepted(lowered, beside, &asked.falco)
+            };
+            match made {
+                Ok(lowered) => lowered,
+                Err(why) => return none(asked, format!("its exclusions: {why}")),
+            }
+        }
     };
     if let Some(why) = &lowered.gave_up {
         asked
@@ -1013,9 +1012,10 @@ impl Explained {
         ])
     }
 
-    /// The exclusions that are in the query that deploy sends.
+    /// The exclusions that deploy adds to the query or sends beside it.
     fn exclusions(&self) -> Json {
-        let entries = self.asked.sent.iter().flat_map(|sent| &sent.entries);
+        let written = self.asked.sent.iter().chain(&self.asked.beside);
+        let entries = written.flat_map(|written| &written.entries);
         Json::Array(
             entries
                 .map(|(home, name)| {

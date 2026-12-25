@@ -50,7 +50,7 @@ fn info_json_validates_against_the_published_output_schema() {
     for (name, mode, state) in [
         ("sentinel", "inline", "available"),
         ("sysdig", "native", "available"),
-        ("crowdstrike", "inline", "pending"),
+        ("harfanglab", "inline", "pending"),
         ("bitdefender", "unsupported", "unsupported"),
     ] {
         let row = platforms.iter().find(|p| p["name"] == name).unwrap();

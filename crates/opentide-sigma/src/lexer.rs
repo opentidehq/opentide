@@ -212,6 +212,7 @@ impl<'s> Lexer<'s> {
             b':' if self.blank_or_end(i + 1)
                 || (self.flow > 0 && (self.flow_indicator_at(i + 1) || self.after_quoted(i))) =>
             {
+                self.mark_empty_key(i);
                 self.single(K::COLON);
             }
             b',' => self.single(K::COMMA),
@@ -401,6 +402,29 @@ impl<'s> Lexer<'s> {
             }
             self.ind = self.col(from);
         }
+    }
+
+    /// Before a colon at `colon`: when no key stands before it (`: x`, and the value line of an
+    /// explicit key, `? a` and then `: x`), its column is the indentation of its value, or that of
+    /// the anchors and tags before it.
+    fn mark_empty_key(&mut self, colon: usize) {
+        if self.flow > 0 {
+            return;
+        }
+        let mut from = colon;
+        for lexeme in self.out.iter().rev() {
+            if lexeme.kind == K::ANCHOR.raw() || lexeme.kind == K::TAG.raw() {
+                from = usize::from(lexeme.range.start());
+            } else if [K::NEWLINE, K::DASH, K::QUESTION, K::COLON]
+                .map(K::raw)
+                .contains(&lexeme.kind)
+            {
+                break;
+            } else if lexeme.kind != K::WHITESPACE.raw() {
+                return;
+            }
+        }
+        self.ind = self.col(from);
     }
 
     fn quoted(&mut self, quote: u8) {
@@ -1863,6 +1887,38 @@ mod tests {
                 .as_slice()
             )
         );
+    }
+
+    /// #5053: with no key before its colon, a value's text is deeper than the colon, so a line at
+    /// the colon's column is no part of it. PyYAML reads the explicit keys here so.
+    #[test]
+    fn a_value_with_no_key_before_its_colon_is_indented_deeper_than_the_colon() {
+        let body = |source: &str| {
+            let tokens = lexed(source);
+            let found = tokens.iter().find(|(k, _)| *k == K::BLOCK_BODY);
+            found.map(|(_, text)| (*text).to_owned())
+        };
+        for source in [
+            ": |\n# note",
+            "&a !!str : |\n# note",
+            "- : |\n  # note",
+            "? a\n: |\n# note",
+            "? - a\n: |\n# note",
+            // The colon is the first of a mapping in the value of another.
+            "? a\n: : |\n  # note",
+            "? a\n: !!str : |\n  # note",
+            "? - a\n: &x : |\n  # note",
+        ] {
+            assert_eq!(body(source), None, "{source:?}");
+            assert_eq!(lexed(source).last(), Some(&(K::COMMENT, "# note")));
+        }
+        assert_eq!(body(": |\n x\n# note").as_deref(), Some(" x"));
+        // The list in the key is deeper than the text, and the colon is not.
+        assert_eq!(body("? - a\n: |\n x\n# note").as_deref(), Some(" x"));
+        assert_eq!(body("  ? a\n  : |\n   x\n  b: 1").as_deref(), Some("   x"));
+        // A key before the colon: the key's column counts, not the colon's.
+        assert_eq!(body("a : |\n x\n").as_deref(), Some(" x"));
+        assert_eq!(body("&a 'b' : |\n x\n").as_deref(), Some(" x"));
     }
 
     #[test]

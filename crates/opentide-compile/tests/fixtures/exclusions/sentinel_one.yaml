@@ -1,0 +1,186 @@
+platform: sentinel_one
+base: event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: endpoint.name
+      is: BUILD-01
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((endpoint.name = * AND endpoint.name in:anycase ('BUILD-01')))
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: endpoint.name
+      is:
+      - BUILD-01
+      - build-02
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((endpoint.name = * AND endpoint.name in:anycase ('BUILD-01', 'build-02')))
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: dst.port.number
+      is: 443
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((dst.port.number = * AND dst.port.number = 443))
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: src.process.cmdline
+      contains: Qualys
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((src.process.cmdline = * AND src.process.cmdline contains 'Qualys'))
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: endpoint.name
+      starts_with: svc_
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((endpoint.name = * AND endpoint.name starts_with 'svc_'))
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: endpoint.name
+      ends_with: .lab.example
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((endpoint.name = * AND endpoint.name ends_with '.lab.example'))
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: dst.ip.address
+      cidr: 10.20.0.0/24
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((dst.ip.address = * AND net_ipsubnet(dst.ip.address, '10.20.0.0/24')))
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: dst.ip.address
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((dst.ip.address = * AND (net_ipsubnet(dst.ip.address, '10.20.0.0/24') OR net_ipsubnet(dst.ip.address, '192.0.2.16/28'))))
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: dst.ip.address
+      cidr: 2001:db8::/32
+  refused: exclusion_operator_unsupported
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: endpoint.name
+      is:
+      - BUILD-01
+      - build-02
+    - field: src.process.cmdline
+      contains: -EncodedCommand
+    - field: dst.port.number
+      is: 443
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((endpoint.name = * AND endpoint.name in:anycase ('BUILD-01', 'build-02') AND src.process.cmdline = * AND src.process.cmdline contains '-EncodedCommand' AND dst.port.number = * AND dst.port.number = 443))
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: endpoint.name
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: src.process.cmdline
+      contains: Qualys
+    - field: endpoint.name
+      starts_with: scan-
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((endpoint.name = * AND endpoint.name in:anycase ('BUILD-01')) OR (src.process.cmdline = * AND src.process.cmdline contains 'Qualys' AND endpoint.name = * AND endpoint.name starts_with 'scan-'))
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: src.process.cmdline
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((src.process.cmdline = * AND src.process.cmdline in:anycase ('C:\\Tools\\"scan" (x64)/a+b.exe')))
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: src.process.cmdline
+      contains: 50%*?
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((src.process.cmdline = * AND src.process.cmdline contains '50%*?'))
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: endpoint.name) or (1==1
+      is: x
+  refused: exclusion_field
+- name: raw
+  exclusions:
+  - name: temp-names
+    raw: src.process.name matches '^tmp[0-9]+'
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((src.process.name matches '^tmp[0-9]+'))
+- name: raw-ends-in-a-comment
+  exclusions:
+  - name: temp-names
+    raw: src.process.name matches '^tmp[0-9]+' // the installer's
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((src.process.name matches '^tmp[0-9]+' // the installer's
+    ))
+- name: any-element
+  exclusions:
+  - name: lab-resources
+    match:
+    - field: resources[*].name
+      starts_with: lab-
+  compiled: |-
+    (event.type = 'Process Creation' AND src.process.cmdline contains '-EncodedCommand'
+    ) AND !((resources[*].name = * AND resources[*].name starts_with 'lab-'))
+- name: text-on-a-number-field
+  exclusions:
+  - name: tls-port
+    match:
+    - field: dst.port.number
+      is: '443'
+  refused: exclusion_operator_unsupported
+- name: text-on-a-boolean-field
+  exclusions:
+  - name: logged-in
+    match:
+    - field: event.login.loginIsSuccessful
+      is: 'true'
+  refused: exclusion_operator_unsupported
+- name: cidr-on-a-number-field
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: dst.port.number
+      cidr: 10.20.0.0/24
+  refused: exclusion_operator_unsupported

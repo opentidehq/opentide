@@ -9425,7 +9425,7 @@ exit: 0
     },
     "QueryExclusion": {
       "additionalProperties": true,
-      "description": "An exclusion that deploy compiles into the query.",
+      "description": "An exclusion that deploy adds to the query.",
       "properties": {
         "from": {
           "description": "The rule's block, or `exclusions.toml`",
@@ -9459,7 +9459,7 @@ exit: 0
       "description": "One query, explained.",
       "properties": {
         "exclusions": {
-          "description": "The exclusions in `sent`, which are filters of the module",
+          "description": "The exclusions that deploy adds, which are filters of the module",
           "items": {
             "$ref": "#/$defs/QueryExclusion"
           },

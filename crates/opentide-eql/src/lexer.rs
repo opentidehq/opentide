@@ -707,6 +707,7 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
                 from <= j < e - 2 ==> !#[trigger] closes_at(bytes@, j),
             None => forall|j: int| from <= j ==> !#[trigger] closes_at(bytes@, j),
         },
+        ends(r) == first_end(bytes@, from as int),
         old(rd)@ <= final(rd)@,
         match r {
             Some(e) => final(rd)@ <= old(rd)@ + (e - from),
@@ -722,6 +723,7 @@ fn find_block_end(bytes: &[u8], from: usize) -> Option<usize> {
             from <= i,
             rd@ == old(rd)@,
             forall|j: int| from <= j < i ==> !#[trigger] closes_at(bytes@, j),
+            first_end(bytes@, from as int) == first_end(bytes@, i as int),
         decreases bytes@.len() - i,
     ))]
     while i < len && len - i >= 2 {
@@ -755,7 +757,7 @@ fn find_block_end(bytes: &[u8], from: usize) -> Option<usize> {
 /// Proved (#2667): `Some(e)` ends on a `*/` after the opener, and `None` means no `*/` follows
 /// it at all (the plain reading, which closes at the first one, is never dropped); when the
 /// second value is `true`, the end is `opentide_spec::comment_end`'s, ANTLR's reading with no bound on the
-/// depth, the paths or the work; each character costs the fuel its states take, the fuel
+/// depth, the paths or the work, and otherwise it is exactly the first `*/`'s (`first_end`, #4822); each character costs the fuel its states take, the fuel
 /// never grows, and the work (a state stepped over a character) is at most the fuel spent
 /// (`comment_scan`).
 #[verus_spec(r =>
@@ -767,6 +769,7 @@ fn find_block_end(bytes: &[u8], from: usize) -> Option<usize> {
             None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
         },
         r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
+        !r.1 ==> ends(r.0) == first_end(bytes@, start + 2),
         *final(fuel) <= *old(fuel),
 )]
 pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (Option<usize>, bool) {
@@ -785,6 +788,7 @@ pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (Option<u
         start + 2 <= bytes@.len(),
     ensures
         r.1 == false,
+        ends(r.0) == first_end(bytes@, start + 2),
         match r.0 {
             Some(e) => start + 4 <= e <= bytes@.len() && closes_at(bytes@, e - 2),
             None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
@@ -820,6 +824,7 @@ fn fallback_end(bytes: &[u8], start: usize) -> (Option<usize>, bool) {
             None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
         },
         r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
+        !r.1 ==> ends(r.0) == first_end(bytes@, start + 2),
         final(steps)@ + *final(fuel) <= old(steps)@ + *old(fuel),
         *final(fuel) <= *old(fuel),
         // The bytes read (`rd`): a character for each fuel spent, one more, and where the
@@ -1446,6 +1451,19 @@ spec fn pair_work(m: Skip, t: Triple) -> Work {
 /// Whether `bytes` holds a `*/` at `j`.
 pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
     0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
+}
+
+/// The end of the first `*/` at or after `j`: where the grammar ends a comment.
+pub open spec fn first_end(bytes: Seq<u8>, j: int) -> Option<int>
+    decreases bytes.len() - j,
+{
+    if j < 0 || j + 1 >= bytes.len() {
+        None
+    } else if closes_at(bytes, j) {
+        Some(j + 2)
+    } else {
+        first_end(bytes, j + 1)
+    }
 }
 
 /// What [`fallback_end`] reads: up to the end of the `*/` it finds, or the end of the source.
