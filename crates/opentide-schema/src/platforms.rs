@@ -227,6 +227,49 @@ pub enum ExclusionSupport {
     Available(ExclusionMode),
 }
 
+/// How far a platform's support has been checked against the real product.
+///
+/// A beta platform is built from the vendor's published sources: what it
+/// sends and reads was never checked on a tenant. It is information only:
+/// it changes no verdict and no exit code.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Maturity {
+    /// Checked against the product.
+    Stable,
+    /// Not checked on a tenant yet.
+    Beta {
+        /// What was never checked on a tenant, as `info` and the
+        /// `platform_beta` line say it.
+        reason: &'static str,
+    },
+}
+
+#[verus_verify]
+impl Maturity {
+    /// `stable` or `beta`, as `info --json` prints it.
+    #[verus_spec(r => ensures r@ == (if self is Stable { "stable"@ } else { "beta"@ }))]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta { .. } => "beta",
+        }
+    }
+
+    /// What was never checked on a tenant; `None` for a stable platform.
+    #[verus_spec(r =>
+        ensures
+            (r is None) == (self is Stable),
+            self matches Maturity::Beta { reason } ==> r == Some(reason),
+    )]
+    pub const fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Stable => None,
+            Self::Beta { reason } => Some(reason),
+        }
+    }
+}
+
 /// One built-in platform.
 #[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +287,8 @@ pub struct Platform {
     pub configuration_name: &'static str,
     /// The block model's name in messages (`SentinelConfig`).
     pub config_class: &'static str,
+    /// How far its support was checked against the product.
+    pub maturity: Maturity,
     /// How the deployment state records its remote rules.
     pub external_id: ExternalId,
     /// Whether its deployer finds a rule by its opentide marker before it
@@ -387,6 +432,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Microsoft Sentinel",
             configuration_name: "Microsoft Sentinel",
             config_class: "SentinelConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::None,
             adopts_by_marker: false,
             deploys: true,
@@ -404,6 +450,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Microsoft Defender",
             configuration_name: "Microsoft Defender",
             config_class: "MicrosoftDefenderConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::None,
             adopts_by_marker: false,
             deploys: true,
@@ -421,6 +468,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Splunk Enterprise Security",
             configuration_name: "Splunk Enterprise",
             config_class: "SplunkConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::None,
             adopts_by_marker: false,
             deploys: true,
@@ -438,6 +486,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "SentinelOne",
             configuration_name: "Sentinel One",
             config_class: "SentinelOneConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::Int,
             adopts_by_marker: true,
             deploys: true,
@@ -459,6 +508,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "CrowdStrike Falcon",
             configuration_name: "Crowdstrike Falcon Correlation Rules",
             config_class: "CrowdstrikeConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::Text { pattern: None },
             adopts_by_marker: true,
             deploys: true,
@@ -476,6 +526,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "HarfangLab",
             configuration_name: "HarfangLab",
             config_class: "HarfangLabConfig",
+            maturity: Maturity::Stable,
             // Per kind (harfanglab-1.0 1.18): a YARA file's id is the tenant's and is kept;
             // a Sigma rule keeps none (`opentide_compile::plan::keeps_no_id`).
             external_id: ExternalId::Text { pattern: None },
@@ -502,6 +553,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Carbon Black Cloud",
             configuration_name: "Carbon Black Cloud Enterprise EDR",
             config_class: "CarbonBlackConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::None,
             adopts_by_marker: false,
             deploys: true,
@@ -519,6 +571,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Elastic Security",
             configuration_name: "Elastic Security",
             config_class: "ElasticConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::None,
             adopts_by_marker: false,
             deploys: true,
@@ -536,6 +589,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Sysdig Secure",
             configuration_name: "Sysdig Secure",
             config_class: "SysdigConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::Int,
             // Rules found by their marker tag before a create (sysdig-1.1, Pull-request staging).
             adopts_by_marker: true,
@@ -554,6 +608,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Bitdefender GravityZone",
             configuration_name: "Bitdefender GravityZone",
             config_class: "BitdefenderConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::Text {
                 pattern: Some(
                     IdPattern { regex: "[0-9a-f]{24}", shape: "24 lower-case hex digits" },
@@ -577,6 +632,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Graylog",
             configuration_name: "Graylog",
             config_class: "GraylogConfig",
+            maturity: Maturity::Stable,
             external_id: ExternalId::Text {
                 pattern: Some(
                     IdPattern { regex: "[0-9a-f]{24}", shape: "24 lower-case hex digits" },
@@ -603,6 +659,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Exabeam New-Scale SIEM",
             configuration_name: "Exabeam New-Scale SIEM",
             config_class: "ExabeamConfig",
+            maturity: Maturity::Stable,
             // The rule UUID Exabeam assigns, kept lower-case and canonical.
             external_id: ExternalId::Text {
                 pattern: Some(
@@ -633,6 +690,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Google Security Operations",
             configuration_name: "Google Security Operations",
             config_class: "GoogleSecopsConfig",
+            maturity: Maturity::Stable,
             // google-secops-1.0: the rule id, never a revision (`@v_…`) or a
             // resource name.
             external_id: ExternalId::Text {
@@ -661,6 +719,7 @@ pub exec const PLATFORMS: &[Platform]
             label: "Datadog Cloud SIEM",
             configuration_name: "Datadog Cloud SIEM",
             config_class: "DatadogConfig",
+            maturity: Maturity::Stable,
             // The rule id Datadog assigns. Its format is unverified (RFC
             // rfc-datadog-cloud-siem.md §8.5, open question 4), so no pattern
             // refuses a real shard.

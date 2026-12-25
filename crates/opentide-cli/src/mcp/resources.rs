@@ -902,10 +902,16 @@ fn platforms(workspace: &Workspace) -> Json {
             .iter()
             .map(|name| {
                 let enabled = resolved.platform_enabled(name);
-                Json::object([
+                let mut entry = Json::object([
                     ("name", Json::str(*name)),
                     ("enabled", Json::Bool(enabled)),
-                    ("can_deploy", Json::Bool(true)),
+                    (
+                        "can_deploy",
+                        Json::Bool(
+                            opentide_schema::platforms::get(name)
+                                .is_some_and(|platform| platform.deploys),
+                        ),
+                    ),
                     (
                         "can_validate",
                         Json::Bool(
@@ -930,7 +936,20 @@ fn platforms(workspace: &Workspace) -> Json {
                             ))
                         }),
                     ),
-                ])
+                    (
+                        "maturity",
+                        opentide_schema::platforms::get(name)
+                            .map_or(Json::Null, |platform| Json::str(platform.maturity.name())),
+                    ),
+                ]);
+                // As `info --json`: only a beta platform has a reason.
+                if let Some(reason) = opentide_schema::platforms::get(name)
+                    .and_then(|platform| platform.maturity.reason())
+                    && let Json::Object(members) = &mut entry
+                {
+                    members.insert("reason".to_owned(), Json::str(reason));
+                }
+                entry
             })
             .collect(),
     )

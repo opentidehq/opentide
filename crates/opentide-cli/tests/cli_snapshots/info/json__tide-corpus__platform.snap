@@ -34,6 +34,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "sentinel",
       "tenants": []
     }

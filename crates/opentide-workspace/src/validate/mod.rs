@@ -1843,7 +1843,24 @@ pub fn validate_resumable(ws: &Workspace, options: &Options<'_>) -> Option<Valid
     if let Some(refusal) = refusal(options) {
         return Some(refusal);
     }
-    prepare(ws, options, false).map(|prepared| finish(ws, options, prepared))
+    prepare(ws, options, false, true).map(|prepared| finish(ws, options, prepared))
+}
+
+/// [`validate`] again, on what `--fix` wrote: the second half of one run, so
+/// it logs no `platform_beta` line of its own.
+pub(crate) fn revalidate(ws: &Workspace, options: &Options<'_>) -> Validation {
+    if let Some(refusal) = refusal(options) {
+        return refusal;
+    }
+    let never = Options {
+        memo: None,
+        stop: None,
+        ..*options
+    };
+    prepare(ws, &never, false, false).map_or_else(
+        || Validation::empty(None),
+        |prepared| finish(ws, &never, prepared),
+    )
 }
 
 /// The refusal of a run whose selection names an unknown type.
@@ -1875,7 +1892,12 @@ struct Prepared {
 /// The checks of `validate` before the queries check, in the order they
 /// run; `None` when [`Options::stop`] said to stop. `release`: the index
 /// is released before [`finish`], so nothing prepared may need it.
-fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepared> {
+fn prepare(
+    ws: &Workspace,
+    options: &Options<'_>,
+    release: bool,
+    log_beta: bool,
+) -> Option<Prepared> {
     let started = clock_start();
     let fs = ws.fs().as_ref();
     let index = ws.index();
@@ -1919,6 +1941,18 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     );
     graph.exclusions.declared = exclusions::declared_datasets(resolved.get("visibility"));
     let work = run.work();
+    if log_beta {
+        crate::info::log_beta_platforms(
+            work.iter()
+                .filter(|subject| subject.family == "rule")
+                .filter_map(|subject| subject.document.root_node()?.get("configurations"))
+                .filter_map(|configurations| match configurations.value() {
+                    Value::Map(entries) => Some(entries),
+                    _ => None,
+                })
+                .flat_map(|entries| entries.iter().filter_map(|entry| entry.key.as_str())),
+        );
+    }
     let object_workers = workers(work.len());
     let id_workers = if run.has(Check::IdUniqueness) {
         workers(index.sources.len() + index.load_errors.len())
@@ -3613,7 +3647,7 @@ impl Workspace {
         if let Some(refusal) = refusal(options) {
             return refusal;
         }
-        let Some(prepared) = prepare(self, &never, true) else {
+        let Some(prepared) = prepare(self, &never, true, true) else {
             // Only a stop hook makes a run stop, and `never` has none.
             return Validation::empty(None);
         };

@@ -206,6 +206,12 @@ pub struct PlatformInfo {
     /// Its `exclusions` capability: the mode and whether this opentide
     /// compiles it.
     pub exclusions: ExclusionInfo,
+    /// Its maturity: `stable`, or `beta` for a platform never checked on a
+    /// tenant.
+    pub maturity: String,
+    /// What was never checked on a tenant; only a beta platform has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// The tenants its configuration declares.
     pub tenants: Vec<Tenant>,
 }
@@ -327,9 +333,34 @@ pub fn platforms(
                 can_query: platform.query_runner,
                 backtest: BacktestInfo::of(platform.backtest),
                 exclusions: ExclusionInfo::of(platform.exclusions),
+                maturity: platform.maturity.name().to_owned(),
+                reason: platform.maturity.reason().map(str::to_owned),
                 tenants: tenants(config.and_then(|c| get(c, "tenants")), is_set),
             }
         })
+        .collect()
+}
+
+/// Logs one `platform_beta` line for each beta platform among `touched`, the
+/// keys under `configurations` a run works on. A run (`validate`, a deploy
+/// plan) calls it once. Information only: never a warning, so it is under no
+/// `--strict` and no exit code.
+pub fn log_beta_platforms<'a>(touched: impl IntoIterator<Item = &'a str>) {
+    for (platform, reason) in beta_among(opentide_schema::platforms::PLATFORMS, touched) {
+        tracing::info!(platform, reason, "platform_beta");
+    }
+}
+
+/// The beta platforms of `rows` that `touched` names, each once, in the rows'
+/// order, with what was never checked on a tenant.
+fn beta_among<'a>(
+    rows: &[opentide_schema::platforms::Platform],
+    touched: impl IntoIterator<Item = &'a str>,
+) -> Vec<(&'static str, &'static str)> {
+    let touched: std::collections::BTreeSet<&str> = touched.into_iter().collect();
+    rows.iter()
+        .filter(|platform| touched.contains(platform.id))
+        .filter_map(|platform| Some((platform.id, platform.maturity.reason()?)))
         .collect()
 }
 
@@ -538,6 +569,22 @@ pub fn file_vocabularies(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_beta_platforms_a_run_touches_are_logged_each_once() {
+        use opentide_schema::platforms::{Maturity, PLATFORMS};
+        let mut rows = PLATFORMS[..3].to_vec();
+        rows[1].maturity = Maturity::Beta {
+            reason: "never tried",
+        };
+        let id = |i: usize| rows[i].id;
+        assert_eq!(
+            super::beta_among(&rows, [id(0), id(1), id(1), "acme"]),
+            [(id(1), "never tried")]
+        );
+        assert_eq!(super::beta_among(&rows, [id(0), id(2)]), []);
+        assert_eq!(super::beta_among(&rows, []), []);
+    }
+
     use super::*;
     use opentide_schema::node;
     use opentide_schema::platforms::{BacktestSupport, Fidelity};

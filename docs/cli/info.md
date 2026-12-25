@@ -140,7 +140,7 @@ opentide --json info --platform sentinel
   "counts": { "rules": 1, "threats": 1, "objectives": 1 },
   "parse_error_count": 0,
   "platforms": [
-    { "name": "sentinel", "enabled": true, "can_deploy": true, "can_validate": true, "can_query": true, "backtest": { "state": "available", "fidelity": "replayed" }, "exclusions": { "mode": "inline", "state": "available" }, "tenants": [] }
+    { "name": "sentinel", "enabled": true, "can_deploy": true, "can_validate": true, "can_query": true, "backtest": { "state": "available", "fidelity": "replayed" }, "exclusions": { "mode": "inline", "state": "available" }, "maturity": "stable", "tenants": [] }
   ],
   "ok": true,
   "status": "completed",
@@ -163,6 +163,10 @@ A section's document replaces `version` to `platforms` with its own keys. `summa
 | `backtest.fidelity` | `native`, `replayed`, `estimated` or `null` |
 | `exclusions.mode` | `inline`, `native` or `unsupported` |
 | `exclusions.state` | `available`, `pending` or `unsupported` |
+| `maturity` | `stable`, or `beta` for a platform never checked on a tenant |
+| `reason` | What was never checked; only a `beta` platform has it |
+
+`validate` and a deploy also log one `platform_beta` line for each beta platform they work on. It is information, shown with `--debug`: it is not a warning, and changes neither `--strict` nor the exit code.
 
 ### Tenants and credentials
 

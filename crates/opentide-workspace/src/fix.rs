@@ -740,7 +740,7 @@ impl crate::Workspace {
             .map(|path| crate::Change::changed(path.clone()))
             .collect();
         self.invalidate(&changes)?;
-        let validation = self.validate(options);
+        let validation = crate::validate::revalidate(self, options);
         Ok(FixRun {
             validation,
             unwritten_fixes: planned.changes.len() - written.changes.len(),
