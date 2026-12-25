@@ -290,3 +290,80 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     terminal.hidden_notes_step(&mut report.outcome.next_actions, hidden);
     report
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mode::Mode;
+
+    /// `opentide lint` with `args` in an empty workspace at `dir`.
+    fn linted(dir: &Path, args: &Args) -> Report {
+        std::fs::create_dir_all(dir.join(".opentide")).unwrap();
+        std::fs::create_dir_all(dir.join("objects/rules")).unwrap();
+        let env = Env::default();
+        let terminal = Terminal::plain(Mode::Plain);
+        run(
+            args,
+            &Context {
+                repo: dir.to_str(),
+                env: &env,
+                cwd: dir,
+                version: "9.9.9",
+                terminal: &terminal,
+            },
+        )
+    }
+
+    fn args() -> Args {
+        Args {
+            fix: false,
+            strict: false,
+            checks: Vec::new(),
+            changed: false,
+            files: Vec::new(),
+            format: ReportFormat::Text,
+            output: None,
+        }
+    }
+
+    #[test]
+    fn changed_and_a_named_file_are_not_taken_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = linted(
+            dir.path(),
+            &Args {
+                changed: true,
+                files: vec!["objects/rules/r.yaml".to_owned()],
+                ..args()
+            },
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+        assert_eq!(
+            report.outcome.message,
+            "--changed cannot be combined with --file"
+        );
+    }
+
+    #[test]
+    fn a_report_that_cannot_be_written_names_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("out.sarif");
+        std::fs::create_dir(&output).unwrap();
+        let report = linted(
+            dir.path(),
+            &Args {
+                format: ReportFormat::Sarif,
+                output: Some(output.clone()),
+                ..args()
+            },
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            report.outcome.message,
+            format!(
+                "Could not write {}: Is a directory (os error 21)",
+                output.display()
+            )
+        );
+    }
+}

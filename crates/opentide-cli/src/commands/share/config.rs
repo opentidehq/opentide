@@ -223,4 +223,27 @@ mod tests {
             "Could not read sharing.toml: the file is not valid UTF-8"
         );
     }
+
+    #[test]
+    fn a_sharing_folder_is_refused_in_favour_of_the_file() {
+        let repo = tempfile::tempdir().unwrap();
+        let folder = repo.path().join(".opentide/configurations");
+        std::fs::create_dir_all(folder.join("sharing")).unwrap();
+        let workspace = Workspace::open_os(Some(repo.path().to_path_buf())).unwrap();
+        let sharing = load(&workspace, &Env::from_pairs([("HOME", "/nonexistent")]));
+        let errors: Vec<(&str, &str)> = sharing
+            .errors()
+            .iter()
+            .map(|issue| (issue.code, issue.message.as_str()))
+            .collect();
+        let said = format!(
+            "{} is not a sharing configuration. Use a single sharing.toml file.",
+            workspace
+                .root()
+                .join(".opentide/configurations/sharing")
+                .display()
+        );
+        assert_eq!(errors, [("sharing_directory", said.as_str())]);
+        assert!(sharing.blocks.is_empty());
+    }
 }

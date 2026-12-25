@@ -623,4 +623,105 @@ mod tests {
                 .starts_with("deployment_state_ignored: git ignores .opentide/states/deployment/")
         );
     }
+
+    /// What `run` returns and every line it logs, debug lines included.
+    fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Written(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Written {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let written = Written::default();
+        let layer = crate::logging::LogLayer::new(
+            crate::logging::Config {
+                debug: true,
+                quiet: false,
+                json_lines: false,
+                colour: crate::render::text::Colour::None,
+            },
+            Arc::new(Mutex::new(written.clone())),
+            crate::redact::Redactor::new(Vec::new(), Vec::new()),
+            || "12:00:00".to_owned(),
+        );
+        let result = tracing::subscriber::with_default(crate::logging::subscriber(layer), run);
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        (result, text)
+    }
+
+    /// The shard is written, then the rule cannot be: a path that fits and
+    /// whose temporary file's does not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_rule_that_cannot_be_rewritten_fails_and_keeps_its_ids() {
+        let text = rule("  sentinel_one:\n    rule_id::prod: 12345\n    query: q\n");
+        let dir = workspace(&[]);
+        let top = std::fs::canonicalize(dir.path()).unwrap();
+        let end = 4089 - "r.yaml".len();
+        let mut folder = rules(&dir);
+        while folder.as_os_str().len() < end {
+            let left = end - folder.as_os_str().len() - 1;
+            folder.push("d".repeat(if left > 200 { 100 } else { left }));
+        }
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("r.yaml"), &text).unwrap();
+        let (report, log) = logged(|| migrate(&top, &rules(&dir), &|_: &str| None));
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            report.outcome.message,
+            "1 rule file(s) could not be migrated; 0 migrated. Fix them and re-run"
+        );
+        let Json::Array(errors) = data(&report, "errors") else {
+            panic!("{report:?}")
+        };
+        assert_eq!(errors.len(), 1);
+        let field = |key: &str| errors[0].get(key).and_then(Json::as_str).unwrap();
+        assert_eq!(field("code"), "deployment_state_write_failed");
+        assert_eq!(field("uuid"), UUID);
+        let file = field("file");
+        assert!(file.starts_with("objects/rules/d"), "{file}");
+        let message = field("message");
+        assert!(
+            message.starts_with(&format!("could not write the migration for {file}: "))
+                && message.contains("File name too long"),
+            "{message}"
+        );
+        assert!(
+            log.contains(&format!(
+                "Deployment state write failed · detail: {message}"
+            )),
+            "not logged"
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.join("r.yaml")).unwrap(),
+            text
+        );
+        let shard = Shard::load(&OsFs, &top, UUID).unwrap();
+        assert_eq!(shard.get("sentinel_one", "prod"), Some("12345"));
+    }
+
+    #[test]
+    fn a_moved_rule_is_logged_with_the_shard_it_moved_into() {
+        let text = rule("  sentinel_one:\n    rule_id::prod: 12345\n    query: q\n");
+        let dir = workspace(&[("objects/rules/r.yaml", &text)]);
+        let (report, log) = logged(|| migrate(dir.path(), &rules(&dir), &|_: &str| None));
+        let Json::Array(migrated) = data(&report, "migrated") else {
+            panic!("{report:?}")
+        };
+        let shard = migrated[0].get("shard").and_then(Json::as_str).unwrap();
+        assert!(shard.starts_with(".opentide/states/deployment/"), "{shard}");
+        let line = log
+            .lines()
+            .find(|line| line.contains("External ids migrated"))
+            .unwrap_or_else(|| panic!("{log}"));
+        assert!(line.contains("objects/rules/r.yaml"), "{line}");
+        assert!(line.contains(shard), "{line}");
+    }
 }

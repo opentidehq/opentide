@@ -93,6 +93,9 @@ fn spawn_command(
     for (name, value) in isolate::env() {
         command.env(name, value);
     }
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     for (name, value) in extra {
         command.env(name, value);
     }
@@ -326,4 +329,29 @@ fn the_wheel_scrolls_and_quitting_gives_the_terminal_back() {
         let at = printed.rfind(on).expect(on);
         assert!(printed[at..].contains(off), "{off:?} never followed {on:?}");
     }
+}
+
+#[test]
+fn a_configuration_that_does_not_parse_is_refused_before_the_terminal_is_taken() {
+    let (base, repo) = tutorial::tutorial();
+    std::fs::write(repo.join(".opentide/configurations/paths.toml"), "[paths\n").unwrap();
+    let session = spawn(&repo, base.path(), &[]);
+    let printed = Arc::clone(&session.printed);
+    assert_eq!(session.finish(), 1);
+    let printed = printed.lock().unwrap();
+    let mut screen = screen();
+    screen.process(&printed);
+    let shown = screen.screen().contents();
+    assert!(
+        shown.starts_with(
+            "error[config_parse]: Could not parse configuration TOML: unclosed table, expected `]`\n"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("✗ .opentide/configurations/paths.toml:1:7: unclosed table, expected `]`"),
+        "{shown}"
+    );
+    // The alternate screen was never entered.
+    assert!(!String::from_utf8_lossy(&printed).contains("\u{1b}[?1049h"));
 }

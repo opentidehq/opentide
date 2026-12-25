@@ -347,3 +347,228 @@ fn explain_says_where_the_filter_lands_and_what_the_rule_takes() {
     assert!(!lines(&platforms[1]).contains("lands on"));
     assert!(lines(&platforms[1]).contains("takes: no entry: "));
 }
+
+fn put(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A workspace of `platform` with the tenant `lab` and the rules `rules`, each
+/// its name, the last digit of its uuid and its block.
+fn one_tenant(platform: &str, rules: &[(&str, u8, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        &format!(".opentide/configurations/platforms/{platform}.toml"),
+        &format!(
+            "[platform]\nenabled = true\nname = \"{platform}\"\n[[tenants]]\nname = \"lab\"\n"
+        ),
+    );
+    for (name, id, block) in rules {
+        put(
+            dir.path(),
+            &format!("objects/rules/r{id}.yaml"),
+            &format!(
+                "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8047-00000000000{id}\n  \
+                 schema: rule::1.0\nconfigurations:\n  {platform}:\n    status: PRODUCTION\n{block}"
+            ),
+        );
+    }
+    dir
+}
+
+/// The first platform `explain` answers for the rule `R` on `lab`.
+fn explained_row(dir: &Path) -> (Report, Json) {
+    let report = run(dir, |cx| explain("R", "lab", None, cx));
+    let row = items_of(report.outcome.data.get("platforms").unwrap())[0].clone();
+    (report, row)
+}
+
+fn plain(lines: &[Text]) -> Vec<String> {
+    lines.iter().map(Text::as_plain).collect()
+}
+
+#[test]
+fn list_warns_of_a_block_whose_exclusions_do_not_read_and_lists_the_rest() {
+    let dir = one_tenant(
+        "sentinel",
+        &[
+            (
+                "Broken",
+                1,
+                "    query: T\n    exclusions: nothing\n  splunk:\n    status: PRODUCTION\n    \
+                 query: s\n    exclusions:\n      - {name: after, reason: r, owner: o, \
+                 expires: 2027-01-01, match: [{field: host, is: a}]}\n",
+            ),
+            (
+                "Fine",
+                2,
+                "    query: T\n    exclusions:\n      - {name: a, reason: r, owner: o, \
+                 expires: 2027-01-01, match: [{field: Computer, is: a}]}\n",
+            ),
+        ],
+    );
+    let report = run(dir.path(), |cx| list(&Filters::default(), cx));
+    assert_eq!(
+        names(items_of(report.outcome.data.get("exclusions").unwrap())),
+        ["a", "after"]
+    );
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(
+        report.warnings[0].starts_with("Broken on sentinel: its exclusions are not listed: "),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// The file's entry is still listed for the tenants whose rule compiles.
+#[test]
+fn list_warns_of_a_tenant_whose_modifier_cannot_apply() {
+    let dir = workspace();
+    let sentinel = dir
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let written = std::fs::read_to_string(&sentinel).unwrap();
+    std::fs::write(
+        &sentinel,
+        format!("{written}[modifiers.prefix]\nalert.title = \"[P] \"\n"),
+    )
+    .unwrap();
+    let rule = dir.path().join("objects/rules/r.yaml");
+    let written = std::fs::read_to_string(&rule).unwrap();
+    std::fs::write(
+        &rule,
+        written.replacen("    query: T\n", "    query: T\n    alert: {title: 5}\n", 1),
+    )
+    .unwrap();
+    let report = run(dir.path(), |cx| list(&Filters::default(), cx));
+    let found = items_of(report.outcome.data.get("exclusions").unwrap());
+    assert_eq!(held(&found[1]), ["harfanglab/prod true none"]);
+    assert_eq!(
+        report.warnings,
+        [format!(
+            "rule {SCAN} on tenant 'prod': 'alert.title' is not text, so the modifier's prefix \
+             or suffix cannot apply to it"
+        )]
+    );
+}
+
+#[test]
+fn list_stops_on_a_record_that_does_not_read() {
+    let dir = workspace();
+    put(
+        dir.path(),
+        &format!(".opentide/states/exclusions/{SCAN}.json"),
+        "{",
+    );
+    let report = run(dir.path(), |cx| list(&Filters::default(), cx));
+    assert_eq!(report.outcome.command, "exclusions list");
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let failure = report.outcome.failure.unwrap();
+    assert_eq!(failure.code, "exclusion_state_unreadable");
+    assert!(
+        failure.message.starts_with(&format!(
+            ".opentide/states/exclusions/{SCAN}.json does not read: "
+        )),
+        "{}",
+        failure.message
+    );
+}
+
+#[test]
+fn a_name_that_two_rules_have_asks_for_a_uuid() {
+    let block = "    query: T\n";
+    let dir = one_tenant("sentinel", &[("R", 1, block), ("r", 2, block)]);
+    let report = run(dir.path(), |cx| explain("R", "lab", None, cx));
+    let failure = report.outcome.failure.unwrap();
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(failure.code, "rule_ambiguous");
+    assert_eq!(failure.argument.as_deref(), Some("RULE"));
+    assert_eq!(
+        failure.message,
+        "2 rules are named \"R\": give a uuid (00000000-0000-4000-8047-000000000001, \
+         00000000-0000-4000-8047-000000000002)"
+    );
+}
+
+/// The Sigma document is what a HarfangLab rule is filtered in.
+#[test]
+fn explain_shows_the_sigma_document_of_a_harfanglab_rule() {
+    let dir = one_tenant(
+        "harfanglab",
+        &[(
+            "R",
+            1,
+            "    sigma:\n      logsource: {category: process_creation, product: windows}\n      \
+             selections:\n        - {name: selection, field: Image, value: cmd.exe}\n      \
+             condition: selection\n    exclusions:\n      \
+             - {name: a, reason: r, owner: o, match: [{field: Image, is: ok.exe}]}\n",
+        )],
+    );
+    let (report, row) = explained_row(dir.path());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let query = &items(&row, "queries")[0];
+    assert_eq!(text(query, "label"), "sigma");
+    assert_eq!(
+        text(query, "base"),
+        "title: R\nid: 00000000-0000-4000-8047-000000000001\nlogsource:\n    \
+         category: process_creation\n    product: windows\ndetection:\n    selection:\n        \
+         Image: cmd.exe\n    condition: selection\nlevel: informational\n"
+    );
+    assert!(text(query, "compiled").contains("ok.exe"), "{query:?}");
+    assert_eq!(row.get("note"), Some(&Json::Null));
+}
+
+#[test]
+fn explain_names_the_only_fields_a_new_terms_rule_takes() {
+    let dir = one_tenant(
+        "elastic",
+        &[(
+            "R",
+            1,
+            "    type: new_terms\n    query: \"process.name: a\"\n    new_terms:\n      \
+             fields: [user.name, host.name]\n",
+        )],
+    );
+    let (_, row) = explained_row(dir.path());
+    assert_eq!(
+        row.get("takes").unwrap().to_compact(),
+        r#"{"kind":"keys","fields":["user.name","host.name"]}"#
+    );
+    assert!(
+        plain(&platform_lines(&row))
+            .contains(&"  takes: only an entry on `user.name`, `host.name`".to_owned()),
+        "{row:?}"
+    );
+}
+
+/// What holds no query says why, and a query that cannot take the entries says
+/// so on its row and fails the command.
+#[test]
+fn explain_says_why_a_query_is_missing_or_does_not_compile() {
+    let empty = one_tenant("sentinel", &[("R", 1, "    query: \"\"\n")]);
+    let (report, row) = explained_row(empty.path());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(items(&row, "queries"), []);
+    assert_eq!(text(&row, "note"), "rule \"R\" has an empty sentinel query");
+
+    let refused = one_tenant(
+        "sentinel",
+        &[(
+            "R",
+            1,
+            "    query: \"let allowed = 1; T\"\n    exclusions:\n      \
+             - {name: a, reason: r, owner: o, raw: '| where X in (allowed)', \
+             let: {allowed: x}}\n",
+        )],
+    );
+    let (report, row) = explained_row(refused.path());
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    let query = &items(&row, "queries")[0];
+    assert_eq!(query.get("compiled"), Some(&Json::Null));
+    assert!(
+        text(&row, "error").starts_with("exclusion_let: "),
+        "{row:?}"
+    );
+}

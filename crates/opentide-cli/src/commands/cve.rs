@@ -219,4 +219,81 @@ mod tests {
             Err("documentation.toml: [cve] must be a table".to_owned())
         );
     }
+
+    /// What `run` returns and what it logs, debug lines included.
+    fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Written(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Written {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let written = Written::default();
+        let layer = crate::logging::LogLayer::new(
+            crate::logging::Config {
+                debug: true,
+                quiet: false,
+                json_lines: false,
+                colour: crate::render::text::Colour::None,
+            },
+            Arc::new(Mutex::new(written.clone())),
+            crate::redact::Redactor::new(Vec::new(), Vec::new()),
+            || "12:00:00".to_owned(),
+        );
+        let result = tracing::subscriber::with_default(crate::logging::subscriber(layer), run);
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        (result, text)
+    }
+
+    /// A CVE the database has and one it has not, each logged with the page
+    /// a person can open.
+    #[test]
+    fn an_online_lookup_logs_what_it_found_with_its_page() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let server = runtime.block_on(MockServer::start());
+        runtime.block_on(async {
+            Mock::given(path("/api/vulnerability/CVE-2024-3094"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "cveMetadata": { "cveId": "CVE-2024-3094" }
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(path("/api/vulnerability/CVE-2024-0001"))
+                .respond_with(ResponseTemplate::new(404))
+                .mount(&server)
+                .await;
+        });
+        let settings = Settings {
+            base_url: server.uri(),
+            default_db_link: "https://db.example/?id=".to_owned(),
+            ..Settings::default()
+        };
+        let env = Env::from_pairs([("NO_PROXY", "*")]);
+        let online = OnlineCve::new(&settings, &env, None, "9.9.9");
+        for (id, answer, event) in [
+            ("CVE-2024-3094", CveLookup::Found, "Cve found"),
+            ("CVE-2024-0001", CveLookup::NotFound, "Cve not found"),
+        ] {
+            let (got, log) = logged(|| online.lookup("threat-1", id));
+            assert_eq!(got, answer, "{log}");
+            let line = log
+                .lines()
+                .find(|line| line.contains(event))
+                .unwrap_or_else(|| panic!("{log}"));
+            assert!(
+                line.contains(&format!("url: https://db.example/?id={id}")),
+                "{line}"
+            );
+        }
+    }
 }
