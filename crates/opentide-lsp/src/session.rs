@@ -4757,7 +4757,8 @@ mod tests {
             opentide_core::Range::point(0, 0),
         );
         let levels = |session: &Session| {
-            [Some(0), None].map(|at| session.query_findings(at, &[unknown.clone()])[0].severity)
+            [Some(0), None]
+                .map(|at| session.query_findings(at, std::slice::from_ref(&unknown))[0].severity)
         };
         let session = || {
             let mut session = Session::default();
