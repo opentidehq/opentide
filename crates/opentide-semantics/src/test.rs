@@ -187,6 +187,7 @@ pub open spec fn compare(e: Env, own: Map<Text, Text>, p: Test, a: Value, b: Val
 }
 
 /// The operators on texts.
+#[verifier::opaque_outside_module]
 pub open spec fn on_texts(
     e: Env,
     own: Map<Text, Text>,

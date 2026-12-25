@@ -19,7 +19,7 @@ use opentide_semantics::test::{self as formal, converted, folded as formal_folde
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means, key, keys, rank, two_to};
-use opentide_semantics::words::{As, Case, Wildcards};
+use opentide_semantics::words::{As, Case, Wildcards, WordPart};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Fraction, Kind};
 
@@ -30,14 +30,18 @@ use crate::as_text::as_text;
 #[cfg(verus_keep_ghost)]
 use crate::double::ordering;
 use crate::keyed::{again, one};
-use crate::matching::{contains, ends, folded, matches, pieces, starts_at};
+use crate::matching::{contains, ends, matches, pieces, starts_at};
 use crate::moment::time;
 use crate::numeral::{as_number, number};
 use crate::read::{characters, part};
 use crate::stand::{same_key, stand, type_rank};
+use crate::unicode::folded;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
+#[cfg(verus_keep_ghost)]
+use crate::worded::is_tokenizer;
+use crate::worded::{Tokenizer, has_as_word};
 
 /// How two values compare, its options taken.
 #[verus_verify]
@@ -61,6 +65,8 @@ pub enum Operator {
     Contains,
     /// Matches a pattern with these wildcards.
     Glob(Wildcards),
+    /// Has the value, or its words, as words.
+    Word(Tokenizer, WordPart),
     /// Is in the network.
     Cidr,
 }
@@ -80,7 +86,7 @@ pub struct Comparison {
 verus! {
 
 /// Whether it is the operator of a test in an environment.
-pub open spec fn is_op(of: Operator, e: Env, op: means::Op) -> bool {
+pub open spec fn is_op(of: Operator, e: Env, own: Map<Text, Text>, op: means::Op) -> bool {
     match (of, op) {
         (Operator::Eq, means::Op::Eq) => true,
         (Operator::Lt, means::Op::Lt) => true,
@@ -91,14 +97,16 @@ pub open spec fn is_op(of: Operator, e: Env, op: means::Op) -> bool {
         (Operator::Suffix, means::Op::Suffix) => true,
         (Operator::Contains, means::Op::Contains) => true,
         (Operator::Glob(w), means::Op::Glob(open)) => w == taken(e, open),
+        (Operator::Word(cut, part), means::Op::Word(tokenizer, asked)) => part == taken(e, asked)
+            && is_tokenizer(cut, own, taken(e, tokenizer)),
         (Operator::Cidr, means::Op::Cidr) => true,
         _ => false,
     }
 }
 
 /// Whether it is the comparison of a test in an environment.
-pub open spec fn is_of(of: Comparison, e: Env, p: means::Test) -> bool {
-    &&& is_op(of.op, e, p.op)
+pub open spec fn is_of(of: Comparison, e: Env, own: Map<Text, Text>, p: means::Test) -> bool {
+    &&& is_op(of.op, e, own, p.op)
     &&& of.case == taken(e, p.case)
     &&& of.convert == taken_if(e, p.convert)
 }
@@ -183,9 +191,7 @@ pub(crate) fn to_bool(of: &Value) -> Value {
         return Value::Missing;
     };
     let text = characters(text.as_str());
-    let Some(text) = folded(Case::Ascii, text.as_slice()) else {
-        return Value::Missing;
-    };
+    let text = folded(Case::Ascii, text.as_slice());
     if same_text(text.as_slice(), "true") {
         Value::Bool(true)
     } else if same_text(text.as_slice(), "false") {
@@ -291,6 +297,10 @@ pub(crate) fn both(to: Option<As>, a: &Value, b: &Value) -> Option<(Value, Value
 )]
 fn top(n: u128, digits: u32) -> u128 {
     if digits == 0 {
+        proof! {
+            assert(two_to(0) == 1);
+            vstd::arithmetic::div_mod::lemma_div_basics(n as int);
+        }
         return n;
     }
     proof! {
@@ -351,23 +361,21 @@ pub(crate) fn within(address: &Value, of: &Value) -> Truth {
     )
 }
 
-/// A value with a text's letter case folded; `None` where that takes Unicode's
-/// tables.
+/// A value with a text's letter case folded.
 #[verus_spec(r =>
     ensures
-        r is None ==> case is Simple || case is Full,
-        r matches Some(v) ==> value_of(v) == formal_folded(case, value_of(*of)),
+        value_of(r) == formal_folded(case, value_of(*of)),
 )]
-fn fold_value(case: Case, of: &Value) -> Option<Value> {
+fn fold_value(case: Case, of: &Value) -> Value {
     match one(of) {
         Value::Str(s) => {
             let s = characters(s);
-            let s = folded(case, s.as_slice())?;
+            let s = folded(case, s.as_slice());
             let text = part(s.as_slice(), 0, s.len());
             proof! { assert(s@.subrange(0, s@.len() as int) =~= s@); }
-            Some(Value::Str(text))
+            Value::Str(text)
         }
-        of => Some(again(of)),
+        of => again(of),
     }
 }
 
@@ -444,33 +452,33 @@ fn in_order(op: Operator, a: &Value, b: &Value) -> Truth {
     })
 }
 
-/// The operators on texts; `None` where the letter case takes Unicode's
-/// tables.
+/// The operators on texts.
 #[verus_spec(r =>
     requires
-        op is Prefix || op is Suffix || op is Contains || op is Glob,
+        op is Prefix || op is Suffix || op is Contains || op is Glob || op is Word,
     ensures
-        r is None ==> case is Simple || case is Full,
-        r matches Some(t) ==> forall|e: Env, own: Map<Text, Text>, asked: means::Op|
-            #[trigger] is_op(op, e, asked) ==> t == #[trigger] formal::on_texts(
+        forall|e: Env, own: Map<Text, Text>, asked: means::Op|
+            #[trigger] is_op(op, e, own, asked) ==> r == #[trigger] formal::on_texts(
                 e, own, asked, case, s@, v@),
 )]
-fn on_texts(op: Operator, case: Case, s: &str, v: &str) -> Option<Truth> {
+fn on_texts(op: Operator, case: Case, s: &str, v: &str) -> Truth {
+    proof! { reveal(formal::on_texts); }
     let (s, v) = (characters(s), characters(v));
-    let t = folded(case, s.as_slice())?;
+    let t = folded(case, s.as_slice());
     let t = t.as_slice();
     if let Operator::Glob(wildcards) = op {
-        let p = pieces(v.as_slice(), wildcards, case)?;
-        return Some(said(matches(t, &p)));
+        let p = pieces(v.as_slice(), wildcards, case);
+        return said(matches(t, &p));
     }
-    let w = folded(case, v.as_slice())?;
+    let w = folded(case, v.as_slice());
     let w = w.as_slice();
     proof! { assert(t@.skip(0) =~= t@); }
-    Some(said(match op {
+    said(match op {
         Operator::Prefix => starts_at(t, 0, w),
         Operator::Suffix => ends(t, w),
+        Operator::Word(tokenizer, part) => has_as_word(tokenizer, part, t, w),
         _ => contains(t, w),
-    }))
+    })
 }
 
 /// Whether a value is missing or an empty list.
@@ -498,7 +506,7 @@ fn is_nothing(of: &Value) -> bool {
 /// them as text.
 #[verus_spec(r =>
     ensures
-        forall|e: Env, p: means::Test| #[trigger] is_of(by, e, p) ==> r == formal::conversion(
+        forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, own, p) ==> r == formal::conversion(
             p.op, taken_if(e, p.convert)),
 )]
 fn conversion_of(by: Comparison) -> Option<As> {
@@ -530,7 +538,7 @@ proof fn lemma_as_it_is(v: Means)
         by.case is Exact,
     ensures
         forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_of(by, e, p) ==> r == #[trigger] formal::compare(
+            #[trigger] is_of(by, e, own, p) ==> r == #[trigger] formal::compare(
                 e, own, p, value_of(*a), value_of(*b)),
 )]
 #[cfg_attr(
@@ -549,54 +557,104 @@ fn same(by: Comparison, a: &Value, b: &Value) -> Truth {
     said(same_key(a, b))
 }
 
-/// The same as [`compare`], of values that are converted, folded or searched:
-/// both are copied.
-#[verus_spec(r =>
-    ensures
-        r is None ==> by.case is Simple || by.case is Full,
-        r matches Some(t) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_of(by, e, p) ==> t == #[trigger] formal::compare(
-                e, own, p, value_of(*a), value_of(*b)),
-)]
-fn compare_copies(by: Comparison, a: &Value, b: &Value) -> Option<Truth> {
-    let (a, b) = (one(a), one(b));
-    if is_nothing(a) || is_nothing(b) {
-        return Some(Truth::Unknown);
-    }
-    if let Operator::Cidr = by.op {
-        return Some(within(a, b));
-    }
-    let Some((a, b)) = both(conversion_of(by), a, b) else {
-        return Some(Truth::Unknown);
-    };
-    match by.op {
-        Operator::Eq => {
-            let (a, b) = (fold_value(by.case, &a)?, fold_value(by.case, &b)?);
-            Some(said(same_key(&a, &b)))
-        }
-        Operator::Lt | Operator::Le | Operator::Gt | Operator::Ge => {
-            let (a, b) = (fold_value(by.case, &a)?, fold_value(by.case, &b)?);
-            Some(in_order(by.op, &a, &b))
-        }
-        _ => match (&a, &b) {
-            (Value::Str(s), Value::Str(v)) => on_texts(by.op, by.case, s.as_str(), v.as_str()),
-            _ => Some(Truth::False),
+verus! {
+
+/// What the definition says of two values once they are converted.
+pub open(crate) spec fn of_converted(
+    e: Env,
+    own: Map<Text, Text>,
+    p: means::Test,
+    a: Means,
+    b: Means,
+) -> Truth {
+    let case = taken(e, p.case);
+    match p.op {
+        means::Op::Eq => formal::said(key(formal_folded(case, a)) == key(formal_folded(case, b))),
+        means::Op::Lt | means::Op::Le | means::Op::Gt | means::Op::Ge => {
+            let (x, y) = (key(formal_folded(case, a)), key(formal_folded(case, b)));
+            if rank(x) != rank(y) {
+                Truth::Unknown
+            } else {
+                let stands = keys(x, y);
+                formal::said(
+                    match p.op {
+                        means::Op::Lt => stands is Before,
+                        means::Op::Le => !(stands is After),
+                        means::Op::Gt => stands is After,
+                        _ => !(stands is Before),
+                    },
+                )
+            }
+        },
+        _ => match (a, b) {
+            (Means::Str(s), Means::Str(v)) => formal::on_texts(e, own, p.op, case, s, v),
+            _ => Truth::False,
         },
     }
 }
 
-/// One value with one other: `Unknown` when it is undecided, and `None` where
-/// the letter case takes Unicode's tables.
+} // verus!
+
+/// Two values, converted already.
+#[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        !(by.op is Cidr),
     ensures
-        r is None ==> by.case is Simple || by.case is Full,
-        r matches Some(t) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_of(by, e, p) ==> t == #[trigger] formal::compare(
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_of(by, e, own, p) ==> r == of_converted(
                 e, own, p, value_of(*a), value_of(*b)),
 )]
-pub fn compare(by: Comparison, a: &Value, b: &Value) -> Option<Truth> {
+fn compare_converted(by: Comparison, a: &Value, b: &Value) -> Truth {
+    match by.op {
+        Operator::Eq => {
+            let (a, b) = (fold_value(by.case, a), fold_value(by.case, b));
+            said(same_key(&a, &b))
+        }
+        Operator::Lt | Operator::Le | Operator::Gt | Operator::Ge => {
+            let (a, b) = (fold_value(by.case, a), fold_value(by.case, b));
+            in_order(by.op, &a, &b)
+        }
+        _ => match (a, b) {
+            (Value::Str(s), Value::Str(v)) => on_texts(by.op, by.case, s.as_str(), v.as_str()),
+            _ => Truth::False,
+        },
+    }
+}
+
+/// The same as [`compare`], of values that are converted, folded or searched:
+/// both are copied.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    ensures
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_of(by, e, own, p) ==> r == #[trigger] formal::compare(
+                e, own, p, value_of(*a), value_of(*b)),
+)]
+fn compare_copies(by: Comparison, a: &Value, b: &Value) -> Truth {
+    let (a, b) = (one(a), one(b));
+    if is_nothing(a) || is_nothing(b) {
+        return Truth::Unknown;
+    }
+    if let Operator::Cidr = by.op {
+        return within(a, b);
+    }
+    let Some((a, b)) = both(conversion_of(by), a, b) else {
+        return Truth::Unknown;
+    };
+    compare_converted(by, &a, &b)
+}
+
+/// One value with one other: `Unknown` when it is undecided.
+#[verus_spec(r =>
+    ensures
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_of(by, e, own, p) ==> r == #[trigger] formal::compare(
+                e, own, p, value_of(*a), value_of(*b)),
+)]
+pub fn compare(by: Comparison, a: &Value, b: &Value) -> Truth {
     if let (Operator::Eq, None, Case::Exact) = (by.op, by.convert, by.case) {
-        return Some(same(by, a, b));
+        return same(by, a, b);
     }
     compare_copies(by, a, b)
 }

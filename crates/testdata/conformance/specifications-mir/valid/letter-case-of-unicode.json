@@ -1,0 +1,34 @@
+{
+  "about": "the simple and the full letter case of a text, which are not the folding of a test",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["lower_simple", {"call": "lower", "args": [{"const": "ſİΟΔΟΣ ẞ"}], "case": "simple"}],
+          ["lower_full", {"call": "lower", "args": [{"const": "ſİΟΔΟΣ ΣΑΣ. Σ ẞ"}], "case": "full"}],
+          ["upper_simple", {"call": "upper", "args": [{"const": "ßŉᾳﬁé"}], "case": "simple"}],
+          ["upper_full", {"call": "upper", "args": [{"const": "ßŉᾳﬁé"}], "case": "full"}],
+          ["lower_ascii", {"call": "lower", "args": [{"const": "AÉ"}], "case": "ascii"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {"lower_simple": "\u017fi\u03bf\u03b4\u03bf\u03c3 \u00df", "lower_full": "\u017fi\u0307\u03bf\u03b4\u03bf\u03c2 \u03c3\u03b1\u03c2. \u03c3 \u00df", "upper_simple": "\u00df\u0149\u1fbc\ufb01\u00c9", "upper_full": "SS\u02bcN\u0391\u0399FI\u00c9", "lower_ascii": "a\u00c9"}
+        }
+      ]
+    }
+  ]
+}
