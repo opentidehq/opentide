@@ -58,6 +58,7 @@ use crate::scope::suits;
 #[cfg(verus_keep_ghost)]
 use crate::shown::_VERUS_VERIFIED_payload;
 use crate::shown::payload;
+use crate::size::hold_tables;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::lines_of;
@@ -785,6 +786,8 @@ fn ran_on(w: &Here<'_>, rule: &Alert, by: Option<&String>, past: Past) -> Result
         Err(why) => return stopped(past, why),
     };
     let now = turned(w, rule, now)?;
+    hold_tables(w.budget, &now)?;
+    hold_tables(w.budget, &past.waiting)?;
     let sorted = match sort_out(w, rule, &past, &now) {
         Ok(sorted) => sorted,
         Err(why) => {
@@ -1017,6 +1020,7 @@ pub(crate) fn history(
             continue;
         }
         let turn = &turns[i];
+        budget.spend(t.events.len() as u64 / 8)?;
         let events = arrived(t, turn.times.now);
         let w = Here {
             module: m,

@@ -24,6 +24,7 @@ use crate::read::characters;
 use crate::scope::Times;
 #[cfg(verus_keep_ghost)]
 use crate::scope::time_of;
+use crate::size::hold_line;
 use crate::table::{Line, same_ids, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of, tag_of};
@@ -549,7 +550,8 @@ pub(crate) struct Grid {
                 (time_of(times.start), time_of(times.end)),
                 (names.0@, names.1@),
             ),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Budget),
+            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Budget) || why
+                == Ended::Lacks(Lacks::Depth),
         },
 )]
 pub(crate) fn hop_row(
@@ -630,6 +632,7 @@ pub(crate) fn hop_row(
                 return Err(Ended::Lacks(Lacks::Range));
             };
             budget.make(1)?;
+            hold_line(budget, of, 1)?;
             let mut one = same_line(of);
             set(&mut one.row, names.0.to_owned(), Value::Time(start));
             set(&mut one.row, names.1.to_owned(), Value::Time(end));

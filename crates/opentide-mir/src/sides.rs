@@ -44,6 +44,7 @@ use crate::rows::{lemma_more_rows, lemma_no_rows, rows_give};
 use crate::scope::{Here, Scope, Sides};
 #[cfg(verus_keep_ghost)]
 use crate::scope::{sides_of, suits};
+use crate::size::hold_keys;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
@@ -651,6 +652,7 @@ fn matches_of(
     at: Scope<'_>,
 ) -> Result<Vec<usize>, Ended> {
     w.budget.compare(of.right.len())?;
+    hold_keys(w.budget, &of.left_keys[i], of.right.len())?;
     let mut out: Vec<usize> = Vec::new();
     let mut j: usize = 0;
     proof_decl! {

@@ -50,6 +50,7 @@ use crate::scope::{Bound, Here, Scope, named};
 use crate::scope::{bound_of, scope_is, sides_of, suits};
 #[cfg(verus_keep_ghost)]
 use crate::simple::{heads, lemma_scalar};
+use crate::size::{hold, hold_call, hold_test};
 use crate::table::lay;
 #[cfg(verus_keep_ghost)]
 use crate::table::{lines_of, paired};
@@ -157,7 +158,9 @@ proof fn lemma_over(v: Fate<Means>, name: Text, p: Says, s: Sees)
     decreases w.left, *x, 1nat, 1nat,
 )]
 pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
-    term_here(w, x, deeper(w, at)?)
+    let made = term_here(w, x, deeper(w, at)?)?;
+    hold(w.budget, &made)?;
+    Ok(made)
 }
 
 /// The same, where it is counted.
@@ -620,6 +623,7 @@ fn call_of(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
         }
     }
     let values = terms(w, args, at)?;
+    hold_call(w.budget, of, &values, each_element)?;
     match of {
         Function::ListMap { .. } | Function::ListFilter { .. } => {
             on_items(w, of, &values, each_element, at)
@@ -1057,6 +1061,7 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
     }
     let v = term(w, &p.test, at)?;
     let values = terms(w, &p.values, at)?;
+    hold_test(w.budget, &v, &values)?;
     match test(testing(w.env, p)?, &v, &values) {
         Some(t) => Ok(t),
         None => Err(Ended::Lacks(Lacks::Function(Kernel::LetterCase))),

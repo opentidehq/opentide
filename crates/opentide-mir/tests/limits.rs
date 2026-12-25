@@ -18,8 +18,8 @@ const MINUTE: i64 = 60_000_000_000;
 /// Steps that a test spends in no time.
 const FEW: u64 = 1_000_000;
 
-fn module(plans: &Json) -> String {
-    json!({"mir": "1.0", "language": "test", "profile": "test/1", "plans": plans, "alert": null})
+fn module(plans: &Json, alert: &Json) -> String {
+    json!({"mir": "1.0", "language": "test", "profile": "test/1", "plans": plans, "alert": alert})
         .to_string()
 }
 
@@ -51,7 +51,16 @@ fn events(many: usize, fields: impl Fn(usize) -> Row) -> Trace {
 }
 
 fn given(plans: &Json, trace: &Trace, budget: Option<u64>) -> Result<Vec<RaisedAlert>, Lacks> {
-    let text = module(plans);
+    raised(plans, &Json::Null, trace, budget)
+}
+
+fn raised(
+    plans: &Json,
+    alert: &Json,
+    trace: &Trace,
+    budget: Option<u64>,
+) -> Result<Vec<RaisedAlert>, Lacks> {
+    let text = module(plans, alert);
     let module = read(&text).unwrap_or_else(|why| panic!("{why:?} in {text:.400}"));
     let env = Environment {
         references: Vec::new(),
@@ -254,7 +263,116 @@ fn a_larger_budget_gives_what_a_smaller_one_lacks() {
         Err(Lacks::Budget)
     ));
     assert_eq!(
-        given(&plans, &trace, Some(1_000)).map_or(0, |alerts| alerts[0].rows.len()),
+        given(&plans, &trace, Some(10_000)).map_or(0, |alerts| alerts[0].rows.len()),
         100
     );
+}
+
+fn call(name: &str, args: &Json) -> Json {
+    json!({"call": name, "args": args})
+}
+
+/// One more column.
+fn with(input: &Json, name: &str, of: &Json) -> Json {
+    json!({"node": "map", "input": input, "set": [[name, of]]})
+}
+
+/// A state that each event makes anew, of which only the last is read.
+fn state(start: &Json, next: &Json) -> Json {
+    json!({"node": "scan", "input": source(), "partition": [], "order": by_time(),
+        "state": [["n", start]], "steps": [{"when": {"lit": true}, "set": [["n", next]]}],
+        "emit": {"lit": true}})
+}
+
+fn wide(i: usize) -> Row {
+    (0..30)
+        .map(|k| (format!("c{k:02}"), Value::Str(format!("v{i}"))))
+        .chain([("u".to_owned(), Value::Int(1))])
+        .collect()
+}
+
+/// A value costs by its size: one that doubles is soon too large.
+#[test]
+fn values_that_double_lack_budget() {
+    let n = || field("n");
+    let mut text = call("concat", &json!([n(), n()]));
+    text["missing"] = json!("spread");
+    let mut longer = json!({"call": "replace", "args": [n(), {"const": "x"}, {"const": "xx"}]});
+    longer["case"] = json!("exact");
+    let list = call("list_concat", &json!([n(), n()]));
+    for (name, start, next) in [
+        ("concat", json!("x"), text),
+        ("replace", json!("x"), longer),
+        ("list_concat", json!([1]), list),
+    ] {
+        let plans = json!({"main": state(&json!({"const": start}), &next)});
+        let got = given(&plans, &events(60, user), Some(FEW));
+        assert!(matches!(got, Err(Lacks::Budget)), "{name}");
+    }
+}
+
+/// What a number is written with is paid for before it is made.
+#[test]
+fn a_number_written_too_wide_lacks_budget() {
+    for (of, option) in [(json!(5), "width"), (json!(2.5), "decimals")] {
+        let mut wide = call("format_number", &json!([{"const": of}]));
+        wide[option] = json!(4_000_000_000_u64);
+        let plans = json!({"main": with(&source(), "a", &wide)});
+        let got = given(&plans, &events(1, user), None);
+        assert!(matches!(got, Err(Lacks::Budget)), "{option}");
+    }
+}
+
+/// A list in a list in a list: comparing, writing and dropping one goes as deep
+/// as it nests.
+#[test]
+fn a_value_that_nests_too_deep_lacks_depth() {
+    let deeper = call("list", &json!([field("n"), {"const": 1}]));
+    let plans = json!({"main": state(&json!({"const": 1}), &deeper)});
+    assert!(given(&plans, &events(100, user), None).is_ok());
+    assert!(matches!(
+        given(&plans, &events(1_000, user), None),
+        Err(Lacks::Depth)
+    ));
+}
+
+/// Rows cost by their width, before a node makes many of one.
+#[test]
+fn many_wide_rows_lack_budget() {
+    let hop = json!({"node": "hop", "input": source(), "time": field("$time"), "size": "1h",
+        "step": "1s", "partial": "keep", "as": ["from", "to"]});
+    let join = json!({"node": "join", "kind": "inner", "left": source(), "right": source(),
+        "on": [[field("u"), field("u")]], "missing_key": "drop", "clash": "left"});
+    let many: Vec<usize> = (0..2_000).collect();
+    let expand = json!({"node": "expand", "input": with(&source(), "l", &json!({"const": many})),
+        "columns": [["l", "x"]], "missing": "keep", "empty": "drop"});
+    for (name, plan) in [("hop", hop), ("join", join), ("expand", expand)] {
+        let got = given(&json!({"main": plan}), &events(200, wide), Some(FEW));
+        assert!(matches!(got, Err(Lacks::Budget)), "{name}");
+    }
+}
+
+/// The alerts of all runs are held together.
+#[test]
+fn alerts_of_many_runs_lack_budget() {
+    let alert = json!({"schedule": {"every": "1m", "lookback": "100h"}, "unit": "row"});
+    let mut trace = events(500, wide);
+    let end = trace.times[0];
+    trace.times = (0..300).map(|run| end + run * MINUTE).collect();
+    assert!(matches!(
+        raised(&json!({"main": source()}), &alert, &trace, Some(FEW)),
+        Err(Lacks::Budget)
+    ));
+}
+
+/// Comparing a long text with many others costs by its length.
+#[test]
+fn a_join_on_long_texts_lacks_budget() {
+    let long = |i: usize| vec![("k".to_owned(), Value::Str(format!("{i:020000}")))];
+    let join = json!({"node": "join", "kind": "inner", "left": source(), "right": source(),
+        "on": [[field("k"), field("k")]], "missing_key": "drop", "clash": "left"});
+    assert!(matches!(
+        given(&json!({"main": join}), &events(300, long), Some(FEW)),
+        Err(Lacks::Budget)
+    ));
 }

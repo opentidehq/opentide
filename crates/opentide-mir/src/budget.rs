@@ -4,8 +4,7 @@
 //! Nothing is proved about how much is left. A result never depends on it: with
 //! too little there is no result, and [`Lacks::Budget`] says so.
 //!
-//! A step costs the same whatever the size of its values, so this does not
-//! bound the memory yet (#5065).
+//! What values and rows cost by their size is in [`crate::size`].
 
 use vstd::prelude::*;
 
@@ -23,13 +22,14 @@ use crate::given::{Ended, Environment, Lacks};
 use crate::scope::{Here, Scope};
 
 /// The steps an evaluation may take when nobody says how many. A step is a
-/// plan, a term or a test: this many take some seconds.
+/// plan, a term, a test or 64 bytes made: this many take some seconds, and less
+/// than 3 GB where it was measured (#5065).
 #[verus_verify]
 pub const DEFAULT_BUDGET: u64 = 20_000_000;
 
 /// How many plans, terms and tests may stand inside each other. That many fit in
-/// the stack of a thread that Rust starts, which is 2 MiB. How deep a value
-/// nests has no limit yet (#5065).
+/// the stack of a thread that Rust starts, which is 2 MiB. A value
+/// nests no deeper either.
 #[verus_verify]
 pub const MOST_NESTED: usize = 200;
 
