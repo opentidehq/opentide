@@ -6,11 +6,13 @@
 //! every word as the kind its text names): where a name is wanted, any
 //! word is one, and the parser relabels it `IDENT` ([`P::bump_as`]).
 //!
-//! Proved so far (docs/internal/proofs.md): an expression, a type and a literal
-//! are read exactly where `crate::grammar`, the grammar as a specification,
-//! has them. Each function's contract names the rule it reads. The pipeline and
-//! the statements are not proved yet: the expressions trust what they say of a
-//! table inside (`tabular`), and the look-ahead that finds one.
+//! Proved (docs/internal/proofs.md): the parser accepts exactly the queries
+//! `crate::grammar`, the grammar as a specification, does, but for a parse that
+//! hits a limit, given which quoted names are read as an index ([`parse`]). Each
+//! function's contract names the rule it reads. Not proved
+//! yet, and trusted to be functions of the tokens: a pipeline's source and its
+//! operators (`source`, `stage`, `table_literal`), and the look-ahead that
+//! tells a table in parentheses from a value (`table_group`, `query_group`).
 
 pub(crate) mod expr;
 pub(crate) mod reserved;
@@ -23,21 +25,31 @@ use self::reserved::Place;
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
 use crate::lexer::input;
+#[cfg(verus_keep_ghost)]
+use crate::lexer::lexemes_of;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, build};
 #[cfg(verus_keep_ghost)]
-use opentide_parse::{Cursor, group_follows, touching};
+use opentide_parse::{
+    Cursor, Tok, group_follows, kinds_of, lemma_tokens_in, limited, touching, unread,
+};
+use rowan::TextSize;
 use vstd::prelude::*;
 
 /// The deepest nesting of expressions and sub-pipelines the parser takes
 /// (tree-sitter took 35 on a 1 MB stack). Past it: one error and the rest
 /// of the input in one error node.
+#[verus_verify]
 pub(crate) const MAX_DEPTH: u32 = 256;
 
+#[verus_spec(ensures
+    GRAMMAR.eof.0 == K::EOF.code(),
+    unread(GRAMMAR) == g::unread(),
+)]
 pub(crate) const GRAMMAR: Grammar = Grammar {
     eof: K::EOF.raw(),
     error: K::ERROR.raw(),
-    trivia: opentide_parse::token_set![K::WHITESPACE.raw(), K::COMMENT.raw()],
+    trivia: K::set(&[K::WHITESPACE, K::COMMENT]),
     max_depth: MAX_DEPTH,
 };
 
@@ -51,28 +63,63 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
 /// indexed), as the old grammar read it. After a value it reads an index, and
 /// where the parser wants a name there (`mv-expand kind=array ['x']`) the text
 /// is lexed again with a name.
+///
+/// It lexes five times at most, so a query with more such places than the passes
+/// find is refused though Kusto takes it (#5430). The theorem speaks of the last
+/// pass, for some places: it does not say that none is left.
+#[verus_spec(r =>
+    ensures
+        exists|index_at: Seq<TextSize>|
+            verdict(r, g::tokens(source@, #[trigger] lexemes_of(source@, index_at))),
+)]
 pub(crate) fn parse(source: &str) -> Parse {
-    PARSES.with(|n| n.set(n.get() + 1));
+    count_parse();
     let mut index_at = Vec::new();
-    for _ in 0..4 {
-        let input = input(source, &index_at, GRAMMAR);
-        let mut p = P::new(Parser::new(&input));
-        statement::source_file(&mut p);
-        let found = std::mem::take(&mut p.1.index_at);
-        let parse = build(&input, p.0.finish());
-        if found.is_empty() || parse.errors.is_empty() {
+    let mut again = 4u32;
+    #[cfg_attr(verus_keep_ghost, verus_spec(decreases again))]
+    loop {
+        let (parse, found) = parse_at(source, &index_at);
+        if again == 0 || found.is_empty() || parse.errors.is_empty() {
             return parse;
         }
-        index_at.extend(found);
-        // Sorted, so that the lexer finds a place by binary search: a query
-        // with many of them is not re-lexed in quadratic time.
-        index_at.sort_unstable();
-        index_at.dedup();
+        merge(&mut index_at, found);
+        again -= 1;
     }
-    let input = input(source, &index_at, GRAMMAR);
+}
+
+/// Parses `source` with the brackets at `index_at` read the other way: its tree, and the
+/// places it wants read again.
+#[verus_spec(r =>
+    ensures
+        verdict(r.0, g::tokens(source@, lexemes_of(source@, index_at@))),
+)]
+fn parse_at(source: &str, index_at: &[TextSize]) -> (Parse, Vec<TextSize>) {
+    let grammar = GRAMMAR;
+    let input = input(source, index_at, grammar);
+    proof! {
+        reveal(lexed);
+        lemma_tokens_in(source@, lexemes_of(source@, index_at@), g::unread());
+    }
     let mut p = P::new(Parser::new(&input));
     statement::source_file(&mut p);
-    build(&input, p.0.finish())
+    let P(parser, flood) = p;
+    (build(&input, parser.finish()), flood.index_at)
+}
+
+/// Adds `found` to `index_at`, sorted, so that the lexer finds a place by binary search: a
+/// query with many of them is not re-lexed in quadratic time. Claims nothing: the proof holds
+/// for any places.
+#[verus_verify(external_body)]
+fn merge(index_at: &mut Vec<TextSize>, found: Vec<TextSize>) {
+    index_at.extend(found);
+    index_at.sort_unstable();
+    index_at.dedup();
+}
+
+/// Counts a parse of this thread. Claims nothing: a test reads the count.
+#[verus_verify(external_body)]
+fn count_parse() {
+    PARSES.with(|n| n.set(n.get() + 1));
 }
 
 thread_local! {
@@ -112,7 +159,6 @@ pub struct P<'i>(pub Parser<'i>, pub Flood);
 /// What keeps a run of unexpected tokens to one error: the tokens consumed
 /// so far, and how many had been when the last error was recorded.
 #[verus_verify]
-#[derive(Default)]
 pub struct Flood {
     /// The tokens consumed so far.
     pub consumed: u64,
@@ -120,7 +166,7 @@ pub struct Flood {
     pub last_error: Option<u64>,
     /// Where a quoted name stands right after an expression, or an index where
     /// a name is wanted ([`parse`]): the places the lexer reads again.
-    pub index_at: Vec<rowan::TextSize>,
+    pub index_at: Vec<TextSize>,
 }
 
 #[verus_verify]
@@ -159,9 +205,16 @@ fn plain(text: &str) -> bool {
     text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+#[verus_verify]
 impl<'i> P<'i> {
+    #[verus_spec(r => ensures r.0 == parser, r.1.last_error is None)]
     fn new(parser: Parser<'i>) -> Self {
-        Self(parser, Flood::default())
+        let flood = Flood {
+            consumed: 0,
+            last_error: None,
+            index_at: Vec::new(),
+        };
+        Self(parser, flood)
     }
 }
 
@@ -214,11 +267,14 @@ impl P<'_> {
             g::wordy(r.code()) ==> read(r),
             self@.cut() || self@.pos + n < self@.toks.len() && g::wordy(self@.toks[self@.pos + n].kind.0) == g::wordy(r.code())
                 || self@.pos + n >= self@.toks.len() && !g::wordy(r.code()),
+            r != K::EOF ==> self@.pos + n < self@.toks.len(),
+            r == K::EOF ==> self@.cut() || self@.pos + n >= self@.toks.len(),
     )]
     pub(crate) fn nth(&self, n: usize) -> K {
         let kind = K::from_raw(self.0.nth(n));
         proof! {
             lemma_kinds();
+            reveal(lexed);
             let raw = self@.kind(n as int).0;
             if self@.pos + n < self@.toks.len() && K::foreign(raw) {
                 lemma_foreign(raw);
@@ -307,9 +363,10 @@ impl P<'_> {
             ready(*self),
         ensures
             !r ==> self@.live(),
-            r ==> self@.cut() || self@.ended() || self@.kind(0) == self@.eof,
+            r ==> self@.cut() || self@.pos == self@.toks.len(),
     )]
     pub(crate) fn at_eof(&self) -> bool {
+        proof! { reveal(lexed); }
         self.0.at_eof()
     }
 
@@ -404,11 +461,25 @@ impl P<'_> {
 
     /// Records `message` (unless [`P::report`] would not) and wraps the tokens
     /// up to one in `stop` in an error node.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            broke(final(self)@, old(self)@),
+    )]
     pub(crate) fn err_until(&mut self, message: &str, stop: TokenSet) {
         self.note_open_name();
         if self.flooding() {
             let m = self.0.start();
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    self.0.wf(),
+                    self@.follows(old(self)@),
+                    self@.level(old(self)@),
+                    bad(old(self)@),
+                decreases self@.left(),
+            ))]
             while !self.0.at_eof() && !stop.contains(self.0.current()) {
                 self.0.bump();
             }
@@ -517,7 +588,7 @@ impl P<'_> {
             ready(*self),
             n <= 0xffff || self@.pos + n <= self@.toks.len(),
         ensures
-            r ==> self@.live(),
+            r ==> self@.live() && self@.pos + n < self@.toks.len(),
             self@.cut() || r == g::name(self@.toks, self@.pos + n),
     )]
     pub(crate) fn name_at(&self, n: usize) -> bool {
@@ -533,7 +604,7 @@ impl P<'_> {
             ready(*self),
             n <= 0xffff || self@.pos + n <= self@.toks.len(),
         ensures
-            r ==> self@.live(),
+            r ==> self@.live() && self@.pos + n < self@.toks.len(),
             self@.cut() || r == g::any_name(self@.toks, self@.pos + n),
     )]
     pub(crate) fn any_name_at(&self, n: usize) -> bool {
@@ -742,22 +813,43 @@ impl P<'_> {
     /// The index, past `n`, of the token after the group that opens at `n`
     /// (`(`, `[` or `{`): `n + 1` for any other token; the end of the input
     /// for a group that never closes.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            self@.pos + n <= self@.toks.len(),
+        ensures
+            n <= r,
+            self@.pos + r <= self@.toks.len(),
+            self@.cut() || self@.pos + r == g::after_group(self@.toks, self@.pos + n),
+    )]
     pub(crate) fn after_group(&self, n: usize) -> usize {
+        proof! { self.0.lemma_length(); }
         let mut depth = 0usize;
         let mut at = n;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ready(*self),
+                n <= at,
+                depth <= at - n,
+                self@.pos + at <= self@.toks.len(),
+                self@.toks.len() <= usize::MAX,
+                self@.cut() || g::group_end(self@.toks, self@.pos + at, depth as int) == g::after_group(self@.toks, self@.pos + n),
+            decreases self@.toks.len() - self@.pos - at,
+        ))]
         loop {
-            match self.nth(at) {
-                K::EOF => return at,
-                K::L_PAREN | K::L_BRACKET | K::L_BRACE => depth += 1,
-                K::R_PAREN | K::R_BRACKET | K::R_BRACE => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return at + 1;
-                    }
+            let kind = self.nth(at);
+            if matches!(kind, K::EOF) {
+                return at;
+            }
+            if matches!(kind, K::L_PAREN | K::L_BRACKET | K::L_BRACE) {
+                depth += 1;
+            } else if matches!(kind, K::R_PAREN | K::R_BRACKET | K::R_BRACE) {
+                if depth <= 1 {
+                    return at + 1;
                 }
-                _ if depth == 0 => return at + 1,
-                _ => {}
+                depth -= 1;
+            } else if depth == 0 {
+                return at + 1;
             }
             at += 1;
         }
@@ -956,6 +1048,23 @@ pub(crate) open spec fn read(kind: K) -> bool {
     kind.code() < K::ERROR.code() && kind.code() != K::EOF.code()
 }
 
+/// What the errors of [`parse`] say of the tokens `t`.
+pub open spec fn verdict(parse: Parse, t: Seq<Tok>) -> bool {
+    if parse.errors@.len() == 0 {
+        // No error: the grammar accepts, whatever the limits did.
+        g::accepts(t)
+    } else {
+        // An error: the grammar refuses, or an error says which limit was hit.
+        !g::accepts(t) || limited(kinds_of(parse.errors@))
+    }
+}
+
+/// No token has the kind that stands for the end.
+#[verifier::opaque]
+pub(crate) open spec fn lexed(t: Seq<Tok>) -> bool {
+    forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind.0 != K::EOF.code()
+}
+
 /// Whether what the parser does from here says nothing of the grammar: an error
 /// is recorded, or a limit cuts the parse short. An error hides those that
 /// follow it closely (`Flood`), so that only the first one is a verdict.
@@ -967,6 +1076,7 @@ pub(crate) open spec fn bad(c: Cursor) -> bool {
 pub(crate) open spec fn ready(p: P<'_>) -> bool {
     &&& p.0.wf()
     &&& p@.eof.0 == K::EOF.code()
+    &&& lexed(p@.toks)
     &&& p.1.last_error is Some ==> bad(p@)
 }
 

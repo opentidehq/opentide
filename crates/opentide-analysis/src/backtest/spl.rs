@@ -396,8 +396,9 @@ fn reads_another_source(root: &SyntaxNode) -> bool {
 /// modifiers, words). `None` when the query may read another source (a subsearch, `join`, `append`,
 /// `union`, `multisearch`, a macro, ...: the spec sums every source, and one count of the first would
 /// report `no_data` for a rule whose other source has events), when the search has no such term, names
-/// two of the same field (one count cannot sum two conjunctions), or ORs at its top level (`OR` binds tighter than the implicit
+/// two of the same field (one count cannot sum two conjunctions), tests one with `TERM()` or `CASE()`, or ORs at its top level (`OR` binds tighter than the implicit
 /// `AND`, and the query cannot say which terms it joins).
+// unproved(pending #5394)
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
     if reads_another_source(&root) {
@@ -411,6 +412,9 @@ pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
             .find(|child| child.kind() == K::SEARCH_EXPRESSION)?,
         _ => return None,
     };
+    if search.descendants().any(|node| holds_directive(&node)) {
+        return None;
+    }
     let mut pieces: Vec<Piece> = Vec::new();
     let mut negated = false;
     for item in search.children() {
@@ -520,7 +524,22 @@ fn group_piece(group: &SyntaxNode) -> Option<Piece> {
     })
 }
 
+/// Whether `node` tests a source field with `TERM(x)` or `CASE(x)`: Splunk reads the source it names,
+/// which is not read here.
+// unproved(pending #5394)
+fn holds_directive(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), K::FIELD_VALUE | K::IN_CLAUSE)
+        && node
+            .first_child()
+            .is_some_and(|name| SOURCE_FIELDS.contains(&name.text().to_string().as_str()))
+        && node
+            .children()
+            .flat_map(|values| values.children())
+            .any(|value| matches!(value.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE))
+}
+
 /// The source field `node` tests for equality, and the value, when it is a useful one.
+// unproved(pending #5394)
 fn source_term(node: &SyntaxNode) -> Option<(&'static str, String)> {
     if node.kind() != K::FIELD_VALUE {
         return None;
@@ -533,9 +552,8 @@ fn source_term(node: &SyntaxNode) -> Option<(&'static str, String)> {
         .any(|token| token.kind() == K::EQ);
     let value = node
         .children()
-        .find(|child| child.kind() == K::FIELD_VALUE_RHS)?
-        .text()
-        .to_string();
+        .find(|child| child.kind() == K::FIELD_VALUE_RHS)?;
+    let value = value.text().to_string();
     let value = value.trim_matches('"');
     (equals && !value.is_empty() && !value.chars().all(|c| c == '*'))
         .then(|| (*field, value.to_owned()))
@@ -1158,6 +1176,20 @@ mod tests {
             found(&["a"], "sourcetype IN (s, t) index=a | stats count")
         );
         assert_eq!(sources("index IN (*)"), None);
+        // A directive names a source that is not read here, so none may be left out.
+        assert_eq!(sources("index=TERM(a)"), None);
+        assert_eq!(sources("index IN (a, TERM(b))"), None);
+        assert_eq!(
+            sources("index=a user=CASE(s)"),
+            found(&["a"], "index=a | stats count")
+        );
+        for text in [
+            "index=TERM(a) sourcetype=s",
+            "index=a index=TERM(b)",
+            "index=a (index=b OR index=CASE(c))",
+        ] {
+            assert_eq!(sources(text), None, "`{text}`");
+        }
         assert_eq!(sources("index IN (a, *)"), None);
         assert_eq!(sources("host IN (a, b)"), None);
         assert_eq!(

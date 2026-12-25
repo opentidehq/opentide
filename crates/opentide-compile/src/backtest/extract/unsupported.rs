@@ -181,6 +181,7 @@ fn matches_stash(value: &str) -> bool {
 
 /// Whether the search names a risk-event field or reads `sourcetype=stash`
 /// (a glob or an `IN` list that matches it too).
+// unproved(pending #5394)
 fn mentions_risk_events(root: &SyntaxNode) -> bool {
     root.descendants().any(|node| match node.kind() {
         K::IDENTIFIER | K::SEARCH_WORD | K::FIELD_REF => {
@@ -195,23 +196,12 @@ fn mentions_risk_events(root: &SyntaxNode) -> bool {
             }
             node.children()
                 .filter(|child| matches!(child.kind(), K::FIELD_VALUE_RHS | K::VALUE_LIST))
-                .any(|rhs| {
-                    let items: Vec<SyntaxNode> = if rhs.kind() == K::VALUE_LIST {
-                        rhs.children().collect()
-                    } else {
-                        rhs.children()
-                            .flat_map(|item| {
-                                if item.kind() == K::VALUE_LIST {
-                                    item.children().collect()
-                                } else {
-                                    vec![item]
-                                }
-                            })
-                            .collect()
-                    };
-                    items
-                        .iter()
-                        .any(|item| matches_stash(&item.text().to_string()))
+                .flat_map(|values| values.children())
+                .any(|item| {
+                    // `TERM(stash)` and `CASE(stash)` are the value they hold.
+                    let held = first_child(&item, K::TERM_TEXT);
+                    let value = held.as_ref().unwrap_or(&item);
+                    matches_stash(&value.text().to_string())
                 })
         }
         _ => false,

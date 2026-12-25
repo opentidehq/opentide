@@ -41,11 +41,16 @@ fn covers(outer: Range, inner: Range) -> bool {
 /// The first `)` with no matching `(`, else the last `(` left open. Quoted
 /// strings, comments, macros and the raw contents of `TERM(`, `CASE(` and
 /// `PREFIX(` (which Splunk lets stay open) do not count.
+// unproved(pending #5394)
 fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
     let bytes = source.as_bytes();
     // Each open `(` with the subsearch depth it was opened at.
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut depth = 0usize;
+    // Whether a command's name comes next, outside any subsearch, and whether the last one's `where`
+    // takes a search. Read once a stage, so that its blanks are not walked again at each `(`.
+    let mut named = false;
+    let mut clause = false;
     // The string scans' memo, over the whole text.
     let mut memo = NoClose::new(bytes, bytes.len());
     let mut i = 0;
@@ -66,6 +71,9 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
                     return Some(unclosed(at));
                 }
                 i += 1;
+                if depth == 0 {
+                    (named, clause) = (true, false);
+                }
             }
             // A comment or a macro, by the lexer's rule (the shared scan); a backtick that is
             // neither is a stray character and hides nothing (#2840).
@@ -73,7 +81,9 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
             b'"' => i = string_end(bytes, i, &mut memo),
             b'\'' if at_token_start(bytes, i) => i = string_end(bytes, i, &mut memo),
             b'(' => {
-                if directive_before(source, i) {
+                let grouped = open.last().is_some_and(|(_, d)| *d == depth);
+                let commas = grouped || depth == 0 && clause;
+                if directive_before(source, i, commas) {
                     i = end_of_directive(bytes, i, &mut memo);
                 } else {
                     open.push((i, depth));
@@ -89,7 +99,12 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
                 }
                 i += 1;
             }
-            _ => i += 1,
+            byte => {
+                if named && !byte.is_ascii_whitespace() {
+                    (named, clause) = (false, searches_where(source, i));
+                }
+                i += 1;
+            }
         }
     }
     open.pop().map(|(at, _)| unclosed(at))
@@ -129,13 +144,27 @@ fn at_token_start(bytes: &[u8], i: usize) -> bool {
         )
 }
 
-/// `TERM(`, `CASE(` or `PREFIX(` right before the `(` at `paren`.
-fn directive_before(source: &str, paren: usize) -> bool {
+/// Whether the command named at `from` is one whose `where` takes a search.
+// unproved(pending #5394)
+fn searches_where(source: &str, from: usize) -> bool {
+    let word = source.get(from..).unwrap_or_default();
+    ["tstats", "mstats", "inputlookup"].iter().any(|name| {
+        word.get(..name.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(name))
+    })
+}
+
+/// `TERM(`, `CASE(` or `PREFIX(` right before the `(` at `paren`. After a comma it is one only where
+/// `commas` says so, as in the lexer (`Modes::after_comma`).
+// unproved(pending #5394)
+fn directive_before(source: &str, paren: usize, commas: bool) -> bool {
     let head = &source.as_bytes()[..paren];
     ["TERM", "CASE", "PREFIX"].iter().any(|name| {
         head.ends_with(name.as_bytes()) && {
             let before = head.len() - name.len();
-            before == 0 || !is_word_byte(source.as_bytes()[before - 1])
+            before == 0
+                || !is_word_byte(source.as_bytes()[before - 1])
+                    && (commas || source.as_bytes()[before - 1] != b',')
         }
     })
 }
@@ -145,15 +174,16 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 /// The raw contents of a directive, as the grammar's `term_text`: up to the
-/// closing `)` (consumed), or to whitespace or a `|` when it is left open. It
+/// closing `)` (consumed), or to a `|` when it is left open. It
 /// starts at the directive's own `(`, which it steps over like any other byte.
+// unproved(pending #5394)
 fn end_of_directive(bytes: &[u8], mut i: usize, memo: &mut NoClose) -> usize {
     while i < bytes.len() {
         match bytes[i] {
             b')' => return i + 1,
             b'"' => i = string_end(bytes, i, memo),
             b'|' => return i,
-            b if b.is_ascii_whitespace() => return i,
+            b'\\' if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 2,
             _ => i += 1,
         }
     }
@@ -312,14 +342,14 @@ mod tests {
         assert_eq!(at("index=a foo.CASE(x"), Some(16));
     }
 
-    /// A directive left open ends at white space: what comes after is read as
-    /// ordinary text, so a `)` there has no `(`.
+    /// A directive's text goes on past white space, to its `)`, as Splunk reads it (#5313).
     #[test]
-    fn a_directive_left_open_ends_at_white_space() {
+    fn a_directive_goes_on_past_white_space() {
         let at = |query: &str| unbalanced(query).map(|(span, _)| span.start);
-        assert_eq!(at("index=a TERM(x )"), Some(15));
-        assert_eq!(at("index=a TERM(x\t)"), Some(15));
-        assert_eq!(at("index=a TERM(x\n)"), Some(15));
+        assert_eq!(at("index=a TERM(x )"), None);
+        assert_eq!(at("index=a TERM(x y))"), Some(17));
+        assert_eq!(at("index=a TERM(x\t)"), None);
+        assert_eq!(at("index=a TERM(x\n)"), None);
         assert_eq!(at("index=a TERM(x)"), None);
         assert_eq!(at("index=a TERM(x | y)"), Some(18));
     }
