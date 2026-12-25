@@ -403,3 +403,23 @@ fn splitting_moves_the_descriptions_of_entries_only() {
         "description = \"first\"\n\ndescription = \"third\"\n"
     );
 }
+
+/// A rename changes a vocabulary the set holds, and what was made from it
+/// is made again; a bundled vocabulary and an unknown key stay as they were.
+#[test]
+fn a_held_entry_is_renamed_and_what_was_made_from_it_is_forgotten() {
+    let name_of = |set: &Vocabularies| set.get("tlp").unwrap().entries["clear"].name.clone();
+    let made = |set: &Vocabularies| *set.memoized("name", || name_of(set).len());
+    let mut set = Vocabularies::bundled();
+    let bundled = name_of(&set);
+    set.rename("tlp", "clear", "Renamed".to_owned());
+    assert_eq!(name_of(&set), bundled);
+
+    set.insert((*set.get("tlp").unwrap()).clone());
+    assert_eq!(made(&set), bundled.len());
+    set.rename("tlp", "nothing", "Renamed".to_owned());
+    assert_eq!(name_of(&set), bundled);
+    set.rename("tlp", "clear", "Renamed".to_owned());
+    assert_eq!(name_of(&set), "Renamed");
+    assert_eq!(made(&set), "Renamed".len());
+}

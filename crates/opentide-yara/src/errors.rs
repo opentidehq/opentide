@@ -200,6 +200,11 @@ mod tests {
                 "",
             ),
             (
+                "rule a { condition: ({c}99999999999999999999) }",
+                codes::YARA_NUMBER_OUT_OF_RANGE,
+                "",
+            ),
+            (
                 "rule a { condition: any of ({c}b*{c}, c*) }",
                 codes::YARA_PARSE_ERROR,
                 "rule wildcard",

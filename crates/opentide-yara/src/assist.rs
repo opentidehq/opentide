@@ -825,7 +825,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
     if catalog.known_modules.contains(word)
         && crate::cst::imports(source)
             .iter()
-            .any(|string| string.span().start() < start && start < string.span().end())
+            .any(|string| (string.span().start()..string.span().end()).contains(&start))
     {
         return Some(module_hover(word));
     }
@@ -1522,6 +1522,10 @@ mod tests {
                 vec!["pe"],
             ),
             ("// import \"pe\"\nrule a { condition: | }", vec![]),
+            (
+                "import \"pe\" rule a { strings: $s = \"math\" condition: | }",
+                vec!["pe"],
+            ),
             ("import \"\" rule a { condition: | }", vec![]),
             ("import \"pe\"\n|", vec!["pe"]),
         ] {
@@ -1532,7 +1536,8 @@ mod tests {
     /// The hover of an import's module, and not of a word beside one.
     #[test]
     fn the_hover_of_an_import_is_its_strings() {
-        let source = "import \"pe\" rule math { condition: true }";
+        // A rule named as the module takes nothing from the import's string.
+        let source = "import \"pe\" rule pe { condition: true } rule math { condition: true }";
         let at = |needle: &str| source.find(needle).unwrap();
         assert_eq!(hover(source, at("pe")), Some(module_hover("pe")));
         assert_ne!(hover(source, at("math")), Some(module_hover("math")));
@@ -1753,6 +1758,9 @@ mod tests {
             assert_eq!(h.active_parameter, 1, "{text}");
             assert!(h.signatures[0].label.starts_with("entropy("), "{text}");
         }
+        // A closed call holds the cursor no longer.
+        let text = "rule a { condition: uint16(0) == 0x5A4D and ";
+        assert_eq!(signature_help(text, text.len()), None);
         // A call left open in a rule above is not the one the cursor is in,
         // and a name that holds `condition` ends nothing.
         let text = "rule a { condition: uint16(\n}\nrule b { condition: true ";

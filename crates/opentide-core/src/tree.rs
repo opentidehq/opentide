@@ -1121,6 +1121,15 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
     }
 
     #[test]
+    fn a_document_from_a_loaded_node_still_reads_its_block_scalars_as_blocks() {
+        let text = "a:\n  q: |\n    x\n";
+        let root = load(text).unwrap().root_node().unwrap().to_ref();
+        let document = crate::node::Document::from_tree(text, &root);
+        let q = document.root_node().unwrap().get("a").unwrap().get("q");
+        assert_eq!(q.unwrap().form(), Form::Block(Some(2)));
+    }
+
+    #[test]
     fn a_document_from_a_built_tree_keeps_its_nodes_root_and_expansion_bound() {
         let loaded = load("a: &x [1, 2]\nb: *x\n").unwrap();
         let mut builder = Builder::new();
