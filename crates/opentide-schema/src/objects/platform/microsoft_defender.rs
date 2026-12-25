@@ -99,6 +99,7 @@ pub const MAX_LOOKBACK_HOURS: u64 = 30 * 24;
 /// One entity kind or automated action: its key in the block, its Graph
 /// name, and its fields, each the block's key and the Graph property it is
 /// sent as, in the specification's order.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Kind {
     /// The key under `entities` or `actions` (`registry_values`).
@@ -462,6 +463,7 @@ pub fn entity_identifiers(key: &str) -> Option<&'static Identifiers> {
 /// An action target's `isolation_type`, which is not a column.
 pub const ISOLATION_TYPE: &str = "isolation_type";
 /// An action target's `device_groups`, a list of device group names.
+#[verus_verify]
 pub const DEVICE_GROUPS: &str = "device_groups";
 
 const EMAIL_FIELDS: &[(&str, &str)] = &[
@@ -714,6 +716,10 @@ impl Duration {
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExDefenderGrouping(DefenderGrouping);
 
 /// `text` as a duration: `NRT`, or a positive count that fits in a `u64`
 /// and the unit `H` or `D`; `None` for anything else.
@@ -1071,8 +1077,16 @@ literal_enum! {
     DefenderGrouping { AlertPerEvent = "alert_per_event", SingleAlert = "single_alert", }
 }
 
+#[verus_verify]
 impl DefenderGrouping {
     /// The Graph `eventGroupingKind`.
+    #[verus_spec(r =>
+        ensures
+            r@ == (match self {
+                Self::AlertPerEvent => "alertPerEvent"@,
+                Self::SingleAlert => "singleAlert"@,
+            }),
+    )]
     pub const fn graph(self) -> &'static str {
         match self {
             Self::AlertPerEvent => "alertPerEvent",

@@ -13,17 +13,25 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use indexmap::IndexMap;
 use opentide_schema::objects::platform::microsoft_defender::{
-    ACTIONS, DEVICE_GROUPS, DefenderAlert, DefenderGrouping, Duration, ENTITY_KINDS, Kind,
-    MicrosoftDefenderConfig, PLATFORM,
+    ACTIONS, DEVICE_GROUPS, DefenderAlert, DefenderGrouping, DefenderIncident, DefenderSchedule,
+    DefenderScope, Duration, ENTITY_KINDS, Kind, MicrosoftDefenderConfig, PLATFORM,
     required_columns::{DEFENDER_XDR_LOOKBACKS, reads_defender_xdr},
+};
+#[cfg(verus_keep_ghost)]
+use opentide_schema::objects::platform::microsoft_defender::{
+    DefenderActions, DefenderEntities, duration_of,
 };
 use opentide_schema::vocab::technique;
 
 use crate::Context;
 use crate::attack;
-use crate::deploy::{self, Write, strings};
+use crate::deploy::{self, Write};
 use crate::json::{Json, Object};
+#[cfg(verus_keep_ghost)]
+use crate::request::{members_at, only, same_but, text_at, text_set, value_of};
+use crate::request::{put, put_members, put_text};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
@@ -32,6 +40,8 @@ use opentide_core::ids::{
     canonical_of, hyphen_at, lemma_canonical_idempotent, lemma_canonical_iff,
 };
 #[cfg(verus_keep_ghost)]
+use opentide_core::json::lemma_index_of;
+#[cfg(verus_keep_ghost)]
 use opentide_core::yara::hex_value;
 use opentide_schema::platforms::PlatformId;
 use vstd::prelude::*;
@@ -39,6 +49,10 @@ use vstd::prelude::*;
 use vstd::std_specs::char::{is_ascii_uppercase, to_ascii_lowercase};
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::iter::IteratorSpec;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::encode_utf8;
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "Microsoft Defender";
@@ -87,14 +101,32 @@ fn tactic_rank(stage: &str) -> Option<usize> {
 
 /// Graph's severity of an opentide severity: lower-cased, `Critical` as
 /// `high`.
+#[verus_spec(r =>
+    ensures
+        match severity_of(name@) {
+            Some(sent) => r matches Ok(is) && is@ == sent,
+            None => r is Err,
+        },
+)]
 fn severity(name: &str) -> Result<&'static str, CompileError> {
-    Ok(match name {
-        "Informational" => "informational",
-        "Low" => "low",
-        "Medium" => "medium",
-        "High" | "Critical" => "high",
-        other => return Err(CompileError::failed(DISPLAY, &format!("{other:?}"))),
-    })
+    if name == "Informational" {
+        Ok("informational")
+    } else if name == "Low" {
+        Ok("low")
+    } else if name == "Medium" {
+        Ok("medium")
+    } else if name == "High" || name == "Critical" {
+        Ok("high")
+    } else {
+        Err(refused_severity(name))
+    }
+}
+
+/// `compile_failed` for a severity Graph has no value for.
+// unproved(library): `format!` quotes the value
+#[verus_verify(external_body)]
+fn refused_severity(name: &str) -> CompileError {
+    CompileError::failed(DISPLAY, &format!("{name:?}"))
 }
 
 /// A block's warnings: `(code, message)`.
@@ -108,6 +140,17 @@ pub type Compiled = (Json, Warnings);
 /// ATT&CK), and the warnings of the ids left out; `None` when no technique
 /// is left.
 pub fn tactics(cx: &Context<'_>, rule: &Rule, ids: &[String]) -> (Option<Json>, Warnings) {
+    let (tree, warnings) = tactic_tree(cx, rule, ids);
+    (rendered(&tree), warnings)
+}
+
+/// The tactics of the ids, each with its techniques and their
+/// sub-techniques, in the order Graph lists them.
+type TacticTree = Vec<(&'static str, Vec<(String, Vec<String>)>)>;
+
+/// `ids` grouped under their tactics, and the warnings of those left out.
+// unproved(library): `BTreeMap` sorts and groups what the `att&ck` vocabulary answers
+fn tactic_tree(cx: &Context<'_>, rule: &Rule, ids: &[String]) -> (TacticTree, Warnings) {
     let mut warnings = Vec::new();
     // tactic rank -> parent -> sub-techniques
     let mut tree: BTreeMap<usize, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
@@ -150,58 +193,202 @@ pub fn tactics(cx: &Context<'_>, rule: &Rule, ids: &[String]) -> (Option<Json>, 
             }
         }
     }
-    if tree.is_empty() {
-        return (None, warnings);
-    }
-    let tactics = tree
+    let tree = tree
         .into_iter()
         .map(|(rank, techniques)| {
-            let mut tactic = Object::new();
-            tactic.insert("tactic".into(), TACTICS[rank].1.into());
             let techniques = techniques
                 .into_iter()
-                .map(|(parent, subs)| {
-                    let mut technique = Object::new();
-                    technique.insert("technique".into(), parent.into());
-                    if !subs.is_empty() {
-                        technique.insert(
-                            "subTechniques".into(),
-                            Json::Array(subs.into_iter().map(Json::from).collect()),
-                        );
-                    }
-                    Json::Object(technique)
-                })
+                .map(|(parent, subs)| (parent, subs.into_iter().collect()))
                 .collect();
-            tactic.insert("techniques".into(), Json::Array(techniques));
-            Json::Object(tactic)
+            (TACTICS[rank].1, techniques)
         })
         .collect();
-    (Some(Json::Array(tactics)), warnings)
+    (tree, warnings)
 }
 
-/// The Graph objects of a list of mappings or targets of `kind`, each field
-/// sent as its Graph property in the kind's order, a column name verbatim.
-fn mapped(kind: &Kind, items: &[Json]) -> Json {
-    Json::Array(
-        items
-            .iter()
-            .map(|item| {
-                let mut out = Object::new();
-                for (field, graph) in kind.fields {
-                    let Some(value) = item.get(field).filter(|value| !value.is_null()) else {
-                        continue;
-                    };
-                    let value = if *field == DEVICE_GROUPS {
-                        Json::Array(strings(Some(value)).into_iter().map(Json::from).collect())
-                    } else {
-                        value.clone()
-                    };
-                    out.insert((*graph).into(), value);
-                }
-                Json::Object(out)
-            })
-            .collect(),
-    )
+/// The Graph `tactics` of `tree`; `None` when it has none.
+#[verus_spec(r =>
+    ensures
+        r is Some == (tree@.len() > 0),
+        r matches Some(sent) ==> sent matches Json::Array(sent) && sent@.len() == tree@.len()
+            && forall|i: int| 0 <= i < tree@.len() ==> tactic_sent(#[trigger] sent@[i], tree@[i]),
+)]
+fn rendered(tree: &TacticTree) -> Option<Json> {
+    if tree.is_empty() {
+        return None;
+    }
+    let mut tactics: Vec<Json> = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= tree@.len(),
+            tactics@.len() == at,
+            forall|i: int| 0 <= i < at ==> tactic_sent(#[trigger] tactics@[i], tree@[i]),
+        decreases tree@.len() - at,
+    ))]
+    while at < tree.len() {
+        let (name, techniques) = &tree[at];
+        let mut list: Vec<Json> = Vec::new();
+        let mut of = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                of <= techniques@.len(),
+                list@.len() == of,
+                forall|i: int| 0 <= i < of ==> technique_sent(#[trigger] list@[i], techniques@[i]),
+            decreases techniques@.len() - of,
+        ))]
+        while of < techniques.len() {
+            let (parent, subs) = &techniques[of];
+            list.push(technique_of(parent, subs));
+            of += 1;
+        }
+        proof! {
+            reveal_strlit("tactic");
+            reveal_strlit("techniques");
+        }
+        let mut tactic = Object::new();
+        put_text(&mut tactic, "tactic", name);
+        put(&mut tactic, "techniques", Json::Array(list));
+        tactics.push(Json::Object(tactic));
+        at += 1;
+    }
+    Some(Json::Array(tactics))
+}
+
+/// The Graph object of a technique and its sub-techniques.
+#[verus_spec(r => ensures forall|held: (String, Vec<String>)|
+    held.0@ == parent@ && held.1@ == subs@ ==> #[trigger] technique_sent(r, held))]
+fn technique_of(parent: &str, subs: &[String]) -> Json {
+    proof! {
+        reveal_strlit("technique");
+        reveal_strlit("subTechniques");
+    }
+    let mut technique = Object::new();
+    put_text(&mut technique, "technique", parent);
+    if !subs.is_empty() {
+        put(&mut technique, "subTechniques", Json::Array(texts_of(subs)));
+    }
+    Json::Object(technique)
+}
+
+/// `texts` as JSON strings.
+#[verus_spec(r =>
+    ensures
+        strings_are(r@, texts_view(texts@)),
+)]
+fn texts_of(texts: &[String]) -> Vec<Json> {
+    let mut list: Vec<Json> = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= texts@.len(),
+            list@.len() == at,
+            forall|i: int| 0 <= i < at ==> (#[trigger] list@[i] matches Json::Str(sent)
+                && sent@ == texts@[i]@),
+        decreases texts@.len() - at,
+    ))]
+    while at < texts.len() {
+        list.push(Json::Str(texts[at].as_str().to_owned()));
+        at += 1;
+    }
+    list
+}
+
+/// The value of `key`, if `json` is an object that has it.
+#[verus_spec(r =>
+    ensures
+        r is Some == member(*json, key@) is Some,
+        r matches Some(value) ==> member(*json, key@) == Some(*value),
+)]
+fn member_of<'a>(json: &'a Json, key: &str) -> Option<&'a Json> {
+    proof! {
+        if let Json::Object(members) = json {
+            lemma_index_of(members@, key@);
+        }
+    }
+    json.get(key)
+}
+
+/// The names of a list, the strings it holds; nothing for anything else.
+#[verus_spec(r => ensures strings_are(r@, names_in(*value)))]
+fn names_of(value: &Json) -> Vec<Json> {
+    let mut list: Vec<Json> = Vec::new();
+    if let Json::Array(items) = value {
+        let mut at = 0;
+        proof! { assert(strings_are(list@, names_among(items@.take(0)))); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                at <= items@.len(),
+                strings_are(list@, names_among(items@.take(at as int))),
+            decreases items@.len() - at,
+        ))]
+        while at < items.len() {
+            proof! {
+                assert(items@.take(at + 1).drop_last() =~= items@.take(at as int));
+                assert(items@.take(at + 1).last() == items@[at as int]);
+            }
+            if let Json::Str(name) = &items[at] {
+                list.push(Json::Str(name.as_str().to_owned()));
+            }
+            at += 1;
+        }
+        proof! { assert(items@.take(at as int) =~= items@); }
+    }
+    list
+}
+
+/// The Graph object of one mapping or target of a kind: each field of
+/// `fields` the item sets, under its Graph property, a column name verbatim.
+#[verus_spec(r => ensures r matches Json::Object(sent) && object_of_item(sent@, fields@, *item))]
+fn mapped_item(fields: &[(&str, &str)], item: &Json) -> Json {
+    let mut out = Object::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= fields@.len(),
+            object_of_first(out@, fields@, *item, at as int),
+        decreases fields@.len() - at,
+    ))]
+    while at < fields.len() {
+        let (field, graph) = fields[at];
+        match member_of(item, field) {
+            Some(value) if !matches!(value, Json::Null) => {
+                proof! { reveal_strlit("device_groups"); }
+                let sent = if field == DEVICE_GROUPS {
+                    Json::Array(names_of(value))
+                } else {
+                    value.copied()
+                };
+                proof_decl! { let ghost before = out@; }
+                put(&mut out, graph, sent);
+                proof! { lemma_field_put(before, out@, fields@, *item, at as int); }
+            }
+            _ => {}
+        }
+        proof! { lemma_field_step(out@, fields@, *item, at as int); }
+        at += 1;
+    }
+    Json::Object(out)
+}
+
+/// The Graph objects of a list of mappings or targets of a kind.
+#[verus_spec(r => ensures mapped_as(r@, fields@, items@))]
+fn mapped(fields: &[(&str, &str)], items: &[Json]) -> Vec<Json> {
+    let mut list: Vec<Json> = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= items@.len(),
+            list@.len() == at,
+            forall|n: int| 0 <= n < at ==> (#[trigger] list@[n] matches Json::Object(sent)
+                && object_of_item(sent@, fields@, items@[n])),
+        decreases items@.len() - at,
+    ))]
+    while at < items.len() {
+        list.push(mapped_item(fields, &items[at]));
+        at += 1;
+    }
+    list
 }
 
 /// The block's kinds under `key` (`entities` or `actions`) as Graph objects:
@@ -210,29 +397,102 @@ fn mapped(kind: &Kind, items: &[Json]) -> Json {
 ///
 /// With `update` false (a create) only the kinds the block sets, and `None`
 /// when it sets none.
-fn kinds_of(block: &Json, key: &str, table: &[Kind], update: bool) -> Option<Json> {
-    let section = block.get(key);
+#[verus_spec(r =>
+    ensures
+        r is Some == (update || any_set(*written, key@, table@, table@.len() as int)),
+        r matches Some(sent) ==> sent matches Json::Object(sent)
+            && kinds_sent(sent@, *written, key@, table@, update),
+)]
+fn kinds_of(written: &Json, key: &str, table: &[Kind], update: bool) -> Option<Json> {
+    let section = member_of(written, key);
     let mut out = Object::new();
-    for kind in table {
-        let items = match section.and_then(|section| section.get(kind.key)) {
-            Some(Json::Array(items)) if !items.is_empty() => mapped(kind, items),
-            _ if update => Json::Array(Vec::new()),
-            _ => continue,
+    let mut any = false;
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= table@.len(),
+            section is Some == member(*written, key@) is Some,
+            section matches Some(held) ==> member(*written, key@) == Some(*held),
+            any == any_set(*written, key@, table@, at as int),
+            (update || any) == false ==> out@.len() == 0,
+            kinds_first(out@, *written, key@, table@, update, at as int),
+        decreases table@.len() - at,
+    ))]
+    while at < table.len() {
+        let kind = table[at];
+        let held = match section {
+            Some(section) => member_of(section, kind.key),
+            None => None,
         };
-        out.insert(kind.graph.into(), items);
+        let items = match held {
+            Some(Json::Array(items)) if !items.is_empty() => Some(mapped(kind.fields, items)),
+            _ => None,
+        };
+        let set = items.is_some();
+        let items = match items {
+            Some(items) => Some(items),
+            None if update => Some(Vec::new()),
+            None => None,
+        };
+        if let Some(items) = items {
+            proof_decl! { let ghost before = out@; }
+            put(&mut out, kind.graph, Json::Array(items));
+            proof! {
+                lemma_kind_put(before, out@, *written, key@, table@, update, at as int);
+            }
+        }
+        any = any || set;
+        proof! { lemma_kind_step(out@, *written, key@, table@, update, at as int); }
+        at += 1;
     }
-    (update || !out.is_empty()).then_some(Json::Object(out))
+    if update || any {
+        Some(Json::Object(out))
+    } else {
+        None
+    }
 }
 
 /// The lookback Defender applies to a rule that runs every `frequency_hours`
 /// and reads Defender XDR data (`DEFENDER_XDR_LOOKBACKS`, from Microsoft's
 /// custom detection docs), as Graph's ISO 8601 duration; `None` for a
 /// frequency the docs name none for.
+#[verus_spec(r =>
+    ensures
+        match lookback_hours(frequency_hours) {
+            Some(hours) => r matches Some(sent) && sent@ == iso_of(Duration::Hours(hours)),
+            None => r is None,
+        },
+)]
 fn default_lookback(frequency_hours: u64) -> Option<String> {
-    DEFENDER_XDR_LOOKBACKS
-        .iter()
-        .find(|(every, _)| *every == frequency_hours)
-        .map(|(_, lookback)| format!("PT{lookback}H"))
+    let table = DEFENDER_XDR_LOOKBACKS;
+    proof! { assert(table@ =~= seq![(1u64, 4u64), (3u64, 12u64), (12u64, 48u64), (24u64, 720u64)]); }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= table@.len(),
+            table@ == seq![(1u64, 4u64), (3u64, 12u64), (12u64, 48u64), (24u64, 720u64)],
+            forall|i: int| 0 <= i < at ==> (#[trigger] table@[i]).0 != frequency_hours,
+        decreases table@.len() - at,
+    ))]
+    while at < table.len() {
+        let (every, lookback) = table[at];
+        if every == frequency_hours {
+            return Some(iso(Duration::Hours(lookback)));
+        }
+        at += 1;
+    }
+    proof! {
+        assert(table@[0].0 == 1 && table@[1].0 == 3 && table@[2].0 == 12 && table@[3].0 == 24);
+    }
+    None
+}
+
+/// The ISO 8601 text of `duration`.
+// unproved(library): `format!` writes the number
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == iso_of(duration))]
+fn iso(duration: Duration) -> String {
+    duration.iso8601()
 }
 
 /// The Graph `status` of a deployment status: `enabled`, or `disabled` for
@@ -283,90 +543,362 @@ fn block_of(rule: &Rule) -> Result<(MicrosoftDefenderConfig, &Json), CompileErro
 }
 
 /// A `schedule` duration as Graph takes it.
+#[verus_spec(r =>
+    ensures
+        match duration_of(value.spec_bytes()) {
+            Some(duration) => r matches Ok(sent) && sent@ == iso_of(duration),
+            None => r is Err,
+        },
+)]
 fn duration(value: &str, field: &str) -> Result<String, CompileError> {
-    Duration::parse(value)
-        .map(Duration::iso8601)
-        .ok_or_else(|| {
-            CompileError::failed(
-                DISPLAY,
-                &format!("schedule.{field} {value:?} is not a duration"),
-            )
-        })
+    match Duration::parse(value) {
+        Some(duration) => Ok(iso(duration)),
+        None => Err(refused_duration(value, field)),
+    }
 }
 
-/// The `alertTemplate` of `block`, and the warnings its techniques earned.
-fn alert_template(
-    cx: &Context<'_>,
-    rule: &Rule,
-    block: &MicrosoftDefenderConfig,
-    written: &Json,
-    update: bool,
-) -> Result<(Object, Warnings), CompileError> {
-    let alert: Option<&DefenderAlert> = block.alert.as_ref();
-    let mut template = Object::new();
-    template.insert(
-        "title".into(),
-        alert
-            .and_then(|alert| set(alert.title.as_ref()))
-            .unwrap_or(&rule.name)
-            .into(),
-    );
-    template.insert(
-        "description".into(),
-        alert
-            .and_then(|alert| set(alert.description.as_ref()))
-            .unwrap_or(rule.description())
-            .into(),
-    );
-    let named = alert
-        .and_then(|alert| set(alert.severity.as_ref()))
-        .or_else(|| {
-            rule.response()
-                .and_then(|response| response.get("alert_severity"))
-                .and_then(Json::as_str)
-                .filter(|name| !name.is_empty())
-        });
-    template.insert(
-        "severity".into(),
-        severity(named.unwrap_or("Medium"))?.into(),
-    );
-    // Unset is `""` on an update: one that left it out would keep the
-    // recommendation a removed key set, and the tenant would differ from the
-    // block on every run. A create has nothing to clear and omits it.
-    if let Some(recommendation) = alert.and_then(|alert| set(alert.recommendation.as_ref())) {
-        template.insert("recommendedActions".into(), recommendation.into());
-    } else if update {
-        template.insert("recommendedActions".into(), "".into());
-    }
-    let own = alert
-        .and_then(|alert| alert.techniques.clone())
-        .unwrap_or_default();
-    let ids = deploy::platform_techniques(cx, DISPLAY, rule, own)?;
-    let (tactics, warnings) = tactics(cx, rule, &ids);
-    if let Some(tactics) = tactics {
-        template.insert("tactics".into(), tactics);
-    }
-    if let Some(mappings) = kinds_of(written, "entities", &ENTITY_KINDS, update) {
-        template.insert("entityMappings".into(), mappings);
-    }
-    // Unset is `{}` on an update: one that left it out would keep the
-    // details a removed key set.
-    let details: Object = alert
-        .and_then(|alert| alert.custom_details.as_ref())
+/// `compile_failed` for a `schedule` value that is no duration.
+// unproved(library): `format!` quotes the value
+#[verus_verify(external_body)]
+fn refused_duration(value: &str, field: &str) -> CompileError {
+    CompileError::failed(
+        DISPLAY,
+        &format!("schedule.{field} {value:?} is not a duration"),
+    )
+}
+
+/// What the request says that the block does not.
+#[verus_verify]
+struct Facts<'a> {
+    name: &'a str,
+    description: &'a str,
+    /// The rule's `response.alert_severity`, when it sets one.
+    severity: Option<&'a str>,
+    strategy: StatusStrategy,
+    /// The block's query with the exclusions that apply on the tenant.
+    query: String,
+}
+
+/// The custom details as Graph takes them, detail name to result column, in
+/// the block's order; `None` for a block that has none.
+// unproved(library): `IndexMap` iteration
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r is Some == (detail_entries(details).len() > 0),
+        r matches Some(sent) ==> details_sent(sent@, detail_entries(details)),
+)]
+fn detail_members(details: Option<&IndexMap<String, String>>) -> Option<Object> {
+    let members: Object = details
         .into_iter()
         .flatten()
         .map(|(name, column)| (name.clone(), Json::from(column.as_str())))
         .collect();
-    if update || !details.is_empty() {
-        template.insert("customDetails".into(), Json::Object(details));
+    (!members.is_empty()).then_some(members)
+}
+
+/// The schema's table of entity kinds.
+// unproved(no-decision): gives the table
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == entity_table())]
+fn entity_kinds() -> &'static [Kind] {
+    &ENTITY_KINDS
+}
+
+/// The schema's table of automated actions.
+// unproved(no-decision): gives the table
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == action_table())]
+fn action_kinds() -> &'static [Kind] {
+    &ACTIONS
+}
+
+/// Whether the KQL `query` reads a Defender XDR table.
+// unproved(library): `opentide-kql` parses the query
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == reads_xdr(query@))]
+fn reads_xdr_table(query: &str) -> bool {
+    reads_defender_xdr(query)
+}
+
+/// The `alertTemplate` of `alert`, with the `tactics` of its techniques and
+/// the mappings of the block as written.
+///
+/// The alert is taken apart field by field, so a field the model gains does
+/// not compile until this says what becomes of it.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(template) => templates(template@, held(alert), *written, *facts, tactics->Ok_0, update)
+                && tactics is Ok,
+            Err(_) => severity_of(named_severity(held(alert), facts.severity)) is None
+                || tactics is Err,
+        },
+)]
+fn alert_template(
+    alert: Option<&DefenderAlert>,
+    written: &Json,
+    facts: &Facts<'_>,
+    tactics: Result<Option<Json>, CompileError>,
+    update: bool,
+) -> Result<Object, CompileError> {
+    let (title, description, own_severity, recommendation, custom_details, grouping) = match alert {
+        Some(alert) => {
+            let DefenderAlert {
+                title,
+                description,
+                severity,
+                recommendation,
+                // In `tactics`.
+                techniques: _,
+                custom_details,
+                grouping,
+            } = alert;
+            (
+                set(title.as_ref()),
+                set(description.as_ref()),
+                set(severity.as_ref()),
+                set(recommendation.as_ref()),
+                detail_members(custom_details.as_ref()),
+                *grouping,
+            )
+        }
+        None => (None, None, None, None, None, None),
+    };
+    proof! {
+        reveal_strlit("title");
+        reveal_strlit("description");
+        reveal_strlit("severity");
+        reveal_strlit("recommendedActions");
+        reveal_strlit("tactics");
+        reveal_strlit("entityMappings");
+        reveal_strlit("customDetails");
+        reveal_strlit("eventGroupingKind");
+        reveal_strlit("");
+        assert(""@ =~= Seq::<char>::empty());
+    }
+    let mut template = Object::new();
+    put_text(
+        &mut template,
+        "title",
+        match title {
+            Some(title) => title,
+            None => facts.name,
+        },
+    );
+    put_text(
+        &mut template,
+        "description",
+        match description {
+            Some(description) => description,
+            None => facts.description,
+        },
+    );
+    let named = own_severity.unwrap_or(facts.severity.unwrap_or("Medium"));
+    put_text(&mut template, "severity", severity(named)?);
+    // Unset is `""` on an update: one that left it out would keep the
+    // recommendation a removed key set, and the tenant would differ from the
+    // block on every run. A create has nothing to clear and omits it.
+    if let Some(recommendation) = recommendation {
+        put_text(&mut template, "recommendedActions", recommendation);
+    } else if update {
+        put_text(&mut template, "recommendedActions", "");
+    }
+    if let Some(tactics) = tactics? {
+        put(&mut template, "tactics", tactics);
+    }
+    if let Some(mappings) = kinds_of(written, "entities", entity_kinds(), update) {
+        put(&mut template, "entityMappings", mappings);
+    }
+    // Unset is `{}` on an update: one that left it out would keep the
+    // details a removed key set.
+    if let Some(details) = custom_details {
+        put_members(&mut template, "customDetails", details);
+    } else if update {
+        put_members(&mut template, "customDetails", Object::new());
     }
     // Unset is `alert_per_event`, the kind Graph documents as the default:
     // an update that left it out would keep the kind a removed key set.
-    let grouping = alert
-        .and_then(|alert| alert.grouping)
-        .unwrap_or(DefenderGrouping::AlertPerEvent);
-    template.insert("eventGroupingKind".into(), grouping.graph().into());
-    Ok((template, warnings))
+    let grouping = grouping.unwrap_or(DefenderGrouping::AlertPerEvent);
+    put_text(&mut template, "eventGroupingKind", grouping.graph());
+    Ok(template)
+}
+
+/// The lookback Defender applies to a rule that runs every `frequency`.
+#[verus_spec(r =>
+    requires
+        duration_of(frequency.spec_bytes()) is Some,
+    ensures
+        match applied_hours(duration_of(frequency.spec_bytes())->Some_0) {
+            Some(hours) => r matches Some(sent) && sent@ == iso_of(Duration::Hours(hours)),
+            None => r is None,
+        },
+)]
+fn applied_lookback(frequency: &str) -> Option<String> {
+    match Duration::parse(frequency) {
+        Some(every) => match every.hours() {
+            Some(hours) => default_lookback(hours),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// The `schedule` of a rule whose block's query is `query`.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(sent) => scheduled(sent@, *schedule, query@, update) && timed(*schedule),
+            Err(_) => !timed(*schedule),
+        },
+)]
+fn timing(schedule: &DefenderSchedule, query: &str, update: bool) -> Result<Object, CompileError> {
+    let DefenderSchedule {
+        frequency,
+        lookback,
+    } = schedule;
+    proof! {
+        reveal_strlit("frequency");
+        reveal_strlit("lookback");
+    }
+    let mut timing = Object::new();
+    put_text(&mut timing, "frequency", &duration(frequency, "frequency")?);
+    // Unset is the lookback Defender applies to the frequency, but only for
+    // a query that reads Defender XDR data and a frequency the docs name one
+    // for: a rule on Microsoft Sentinel data sets its own, and sending one
+    // would pin what Defender derives. An update that left it out would keep
+    // a removed key's.
+    let sent = match set(lookback.as_ref()) {
+        Some(lookback) => Some(duration(lookback, "lookback")?),
+        None if update && reads_xdr_table(query) => applied_lookback(frequency),
+        None => None,
+    };
+    if let Some(lookback) = sent {
+        put_text(&mut timing, "lookback", &lookback);
+    }
+    Ok(timing)
+}
+
+/// The update or create body of `block`: each field the block sets is under
+/// the property Graph reads (`requests`), or the rule is refused.
+///
+/// The block is taken apart field by field, so a field the model gains does
+/// not compile until this says what becomes of it.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(body) => requests(body@, *block, *written, *facts, tactics->Ok_0, update)
+                && tactics is Ok,
+            Err(_) => !takes(*block, *facts) || tactics is Err,
+        },
+)]
+fn detection_rule(
+    block: &MicrosoftDefenderConfig,
+    written: &Json,
+    facts: &Facts<'_>,
+    tactics: Result<Option<Json>, CompileError>,
+    update: bool,
+) -> Result<Object, CompileError> {
+    let MicrosoftDefenderConfig {
+        // Which rules a run takes, and to which tenants.
+        enabled: _,
+        tenants: _,
+        flags: _,
+        platform_schema: _,
+        // Graph's custom detection rule has no property for them.
+        contributors: _,
+        // In `facts`: the strategy, and the query with its exclusions.
+        status: _,
+        exclusions: _,
+        // Sent from the block as written, by the tables of kinds (`kinds_of`).
+        entities: _,
+        actions: _,
+        name,
+        query,
+        schedule,
+        alert,
+        scope,
+        incident,
+    } = block;
+    proof! {
+        reveal_strlit("displayName");
+        reveal_strlit("description");
+        reveal_strlit("status");
+        reveal_strlit("queryCondition");
+        reveal_strlit("queryText");
+        reveal_strlit("schedule");
+        reveal_strlit("detectionAction");
+        reveal_strlit("alertTemplate");
+        reveal_strlit("automatedActions");
+        reveal_strlit("organizationalScope");
+        reveal_strlit("deviceGroups");
+        reveal_strlit("incidentConfiguration");
+        reveal_strlit("isExcludedFromIncidentCorrelation");
+    }
+    let mut body = Object::new();
+    put_text(
+        &mut body,
+        "displayName",
+        if name.as_str().is_empty() {
+            facts.name
+        } else {
+            name.as_str()
+        },
+    );
+    put_text(&mut body, "description", facts.description);
+    put_text(
+        &mut body,
+        "status",
+        match facts.strategy {
+            StatusStrategy::Disablement => "disabled",
+            _ => "enabled",
+        },
+    );
+    let mut condition = Object::new();
+    put_text(&mut condition, "queryText", &facts.query);
+    put_members(&mut body, "queryCondition", condition);
+    put_members(&mut body, "schedule", timing(schedule, query, update)?);
+
+    let template = alert_template(alert.as_ref(), written, facts, tactics, update)?;
+    let mut detection = Object::new();
+    put_members(&mut detection, "alertTemplate", template);
+    if let Some(actions) = kinds_of(written, "actions", action_kinds(), update) {
+        put(&mut detection, "automatedActions", actions);
+    }
+    // Unset is an empty `deviceGroups` on an update, which Graph reads as
+    // every device.
+    let groups = match scope {
+        Some(scope) => {
+            let DefenderScope { device_groups } = scope;
+            texts_of(device_groups)
+        }
+        None => Vec::new(),
+    };
+    if update || !groups.is_empty() {
+        let mut organizational = Object::new();
+        put(&mut organizational, "deviceGroups", Json::Array(groups));
+        put_members(&mut detection, "organizationalScope", organizational);
+    }
+    // Unset is `false`, Graph's default on create. On update Graph leaves an
+    // omitted setting as it is, so a removed `incident` must say `false`.
+    let exclude = match incident {
+        Some(incident) => {
+            let DefenderIncident {
+                exclude_from_correlation,
+            } = incident;
+            *exclude_from_correlation
+        }
+        None => false,
+    };
+    let mut correlation = Object::new();
+    put(
+        &mut correlation,
+        "isExcludedFromIncidentCorrelation",
+        Json::Bool(exclude),
+    );
+    put_members(&mut detection, "incidentConfiguration", correlation);
+    put_members(&mut body, "detectionAction", detection);
+    Ok(body)
 }
 
 /// The update body `rule` deploys to `tenant` (no `id`), and the warnings it
@@ -388,6 +920,7 @@ pub fn create_shape(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Json,
     body_of(cx, rule, tenant, false).map(|(body, _)| body)
 }
 
+// unproved(library): serde and the model read the block, `detection_rule` builds the request
 fn body_of(
     cx: &Context<'_>,
     rule: &Rule,
@@ -395,17 +928,7 @@ fn body_of(
     update: bool,
 ) -> Result<(Json, Warnings), CompileError> {
     let (block, written) = block_of(rule)?;
-    let mut body = Object::new();
-    body.insert(
-        "displayName".into(),
-        Some(block.name.as_str())
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&rule.name)
-            .into(),
-    );
-    body.insert("description".into(), rule.description().into());
-    body.insert("status".into(), graph_status(cx, &block.status)?.into());
-    let mut condition = Object::new();
+    let strategy = deploy::strategy(cx, DISPLAY, &block.status)?;
     let query = crate::exclusions::compile_block(
         cx,
         rule,
@@ -414,62 +937,29 @@ fn body_of(
         tenant,
     )
     .map_err(|findings| crate::exclusions::refused(DISPLAY, "microsoft_defender", &findings))?;
-    condition.insert("queryText".into(), query.into());
-    body.insert("queryCondition".into(), Json::Object(condition));
-    let mut timing = Object::new();
-    timing.insert(
-        "frequency".into(),
-        duration(&block.schedule.frequency, "frequency")?.into(),
-    );
-    // Unset is the lookback Defender applies to the frequency, but only for
-    // a query that reads Defender XDR data and a frequency the docs name one
-    // for: a rule on Microsoft Sentinel data sets its own, and sending one
-    // would pin what Defender derives. An update that left it out would keep
-    // a removed key's.
-    if let Some(lookback) = set(block.schedule.lookback.as_ref()) {
-        timing.insert("lookback".into(), duration(lookback, "lookback")?.into());
-    } else if update
-        && reads_defender_xdr(&block.query)
-        && let Some(lookback) = Duration::parse(&block.schedule.frequency)
-            .and_then(Duration::hours)
-            .and_then(default_lookback)
-    {
-        timing.insert("lookback".into(), lookback.into());
-    }
-    body.insert("schedule".into(), Json::Object(timing));
-
-    let (template, warnings) = alert_template(cx, rule, &block, written, update)?;
-    let mut detection = Object::new();
-    detection.insert("alertTemplate".into(), Json::Object(template));
-    if let Some(actions) = kinds_of(written, "actions", &ACTIONS, update) {
-        detection.insert("automatedActions".into(), actions);
-    }
-    // Unset is an empty `deviceGroups` on an update, which Graph reads as
-    // every device.
-    let groups: Vec<Json> = block
-        .scope
-        .iter()
-        .flat_map(|scope| &scope.device_groups)
-        .map(|group| Json::from(group.as_str()))
-        .collect();
-    if update || !groups.is_empty() {
-        let mut organizational = Object::new();
-        organizational.insert("deviceGroups".into(), Json::Array(groups));
-        detection.insert("organizationalScope".into(), Json::Object(organizational));
-    }
-    // Unset is `false`, Graph's default on create. On update Graph leaves an
-    // omitted setting as it is, so a removed `incident` must say `false`.
-    let exclude = block
-        .incident
+    let facts = Facts {
+        name: &rule.name,
+        description: rule.description(),
+        severity: rule
+            .response()
+            .and_then(|response| response.get("alert_severity"))
+            .and_then(Json::as_str)
+            .filter(|name| !name.is_empty()),
+        strategy,
+        query,
+    };
+    let own = block
+        .alert
         .as_ref()
-        .is_some_and(|incident| incident.exclude_from_correlation);
-    let mut incident = Object::new();
-    incident.insert(
-        "isExcludedFromIncidentCorrelation".into(),
-        Json::Bool(exclude),
-    );
-    detection.insert("incidentConfiguration".into(), Json::Object(incident));
-    body.insert("detectionAction".into(), Json::Object(detection));
+        .and_then(|alert| alert.techniques.clone())
+        .unwrap_or_default();
+    let mut warnings = Vec::new();
+    let derived = deploy::platform_techniques(cx, DISPLAY, rule, own).map(|ids| {
+        let (derived, left_out) = tactics(cx, rule, &ids);
+        warnings = left_out;
+        derived
+    });
+    let body = detection_rule(&block, written, &facts, derived, update)?;
     Ok((Json::Object(body), warnings))
 }
 
@@ -656,6 +1146,945 @@ pub fn rule_id_tail(bare: &str) -> String {
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExMicrosoftDefenderConfig(MicrosoftDefenderConfig);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExDefenderSchedule(DefenderSchedule);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExDefenderAlert(DefenderAlert);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExDefenderEntities(DefenderEntities);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExDefenderActions(DefenderActions);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExDefenderScope(DefenderScope);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExDefenderIncident(DefenderIncident);
+
+/// The rows of `ENTITY_KINDS`, which the schema holds.
+pub uninterp spec fn entity_table() -> Seq<Kind>;
+
+/// The rows of `ACTIONS`, which the schema holds.
+pub uninterp spec fn action_table() -> Seq<Kind>;
+
+/// What `Duration::iso8601` writes.
+pub uninterp spec fn iso_of(duration: Duration) -> Seq<char>;
+
+/// Whether the query reads a Defender XDR table (`reads_defender_xdr`).
+pub uninterp spec fn reads_xdr(query: Seq<char>) -> bool;
+
+/// The custom details as written: each name and its column, in order.
+pub uninterp spec fn detail_entries(details: Option<&IndexMap<String, String>>) -> Seq<
+    (Seq<char>, Seq<char>),
+>;
+
+/// Graph's severity of an opentide severity.
+pub open spec fn severity_of(name: Seq<char>) -> Option<Seq<char>> {
+    if name == "Informational"@ {
+        Some("informational"@)
+    } else if name == "Low"@ {
+        Some("low"@)
+    } else if name == "Medium"@ {
+        Some("medium"@)
+    } else if name == "High"@ || name == "Critical"@ {
+        Some("high"@)
+    } else {
+        None
+    }
+}
+
+/// Microsoft's lookback, in hours, of a rule that runs every `every` hours.
+pub open spec fn lookback_hours(every: u64) -> Option<u64> {
+    if every == 1 {
+        Some(4u64)
+    } else if every == 3 {
+        Some(12u64)
+    } else if every == 12 {
+        Some(48u64)
+    } else if every == 24 {
+        Some(720u64)
+    } else {
+        None
+    }
+}
+
+/// The hours of a duration (`Duration::hours`).
+pub open spec fn hours_of(duration: Duration) -> Option<u64> {
+    match duration {
+        Duration::NearRealTime => Some(0u64),
+        Duration::Hours(hours) => Some(hours),
+        Duration::Days(days) => if days * 24 <= u64::MAX {
+            Some((days * 24) as u64)
+        } else {
+            None
+        },
+    }
+}
+
+/// Microsoft's lookback, in hours, of a rule that runs every `frequency`.
+pub open spec fn applied_hours(frequency: Duration) -> Option<u64> {
+    match hours_of(frequency) {
+        Some(every) => lookback_hours(every),
+        None => None,
+    }
+}
+
+/// The value of `key`, if `json` is an object that has it.
+pub open spec fn member(json: Json, key: Seq<char>) -> Option<Json> {
+    match json {
+        Json::Object(members) => value_of(members@, key),
+        _ => None,
+    }
+}
+
+/// The strings among `items`, in order.
+pub open spec fn names_among(items: Seq<Json>) -> Seq<Seq<char>>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        Seq::empty()
+    } else {
+        match items.last() {
+            Json::Str(name) => names_among(items.drop_last()).push(name@),
+            _ => names_among(items.drop_last()),
+        }
+    }
+}
+
+/// The names of a list; nothing for anything else.
+pub open spec fn names_in(value: Json) -> Seq<Seq<char>> {
+    match value {
+        Json::Array(items) => names_among(items@),
+        _ => Seq::empty(),
+    }
+}
+
+/// The texts of `texts`.
+pub open spec fn texts_view(texts: Seq<String>) -> Seq<Seq<char>> {
+    Seq::new(texts.len(), |i: int| texts[i]@)
+}
+
+/// `sent` is the JSON strings of `texts`, in order.
+pub open spec fn strings_are(sent: Seq<Json>, texts: Seq<Seq<char>>) -> bool {
+    &&& sent.len() == texts.len()
+    &&& forall|i: int|
+        0 <= i < sent.len() ==> (#[trigger] sent[i] matches Json::Str(text) && text@ == texts[i])
+}
+
+/// The item sets `field`: it has it, and not as `null`.
+pub open spec fn given(item: Json, field: Seq<char>) -> bool {
+    member(item, field) matches Some(value) && !(value is Null)
+}
+
+/// One of the first `n` fields that the item sets is sent as `graph`.
+pub open spec fn field_named(
+    fields: Seq<(&str, &str)>,
+    item: Json,
+    graph: Seq<char>,
+    n: int,
+) -> bool {
+    exists|f: int| 0 <= f < n && #[trigger] fields[f].1@ == graph && given(item, fields[f].0@)
+}
+
+/// No field after `f`, up to `n`, that the item sets is sent as `f`'s property.
+pub open spec fn last_field(fields: Seq<(&str, &str)>, item: Json, f: int, n: int) -> bool {
+    forall|later: int|
+        f < later < n && given(item, fields[later].0@) ==> #[trigger] fields[later].1@
+            != fields[f].1@
+}
+
+/// `sent` is what the item's `field` is sent as: a list of device group names
+/// as its names, anything else as it is.
+pub open spec fn carries(sent: Option<Json>, field: Seq<char>, value: Json) -> bool {
+    if field == "device_groups"@ {
+        sent matches Some(Json::Array(names)) && strings_are(names@, names_in(value))
+    } else {
+        sent == Some(value)
+    }
+}
+
+/// `sent` holds the item's first `n` fields, each under its Graph property,
+/// and nothing else.
+pub open spec fn object_of_first(
+    sent: Seq<(String, Json)>,
+    fields: Seq<(&str, &str)>,
+    item: Json,
+    n: int,
+) -> bool {
+    &&& forall|key: Seq<char>|
+        #[trigger] value_of(sent, key) is Some <==> field_named(fields, item, key, n)
+    &&& forall|f: int|
+        0 <= f < n && given(item, fields[f].0@) && #[trigger] last_field(fields, item, f, n)
+            ==> carries(value_of(sent, fields[f].1@), fields[f].0@, member(item, fields[f].0@)->Some_0)
+}
+
+/// `sent` is the Graph object of `item`.
+pub open spec fn object_of_item(
+    sent: Seq<(String, Json)>,
+    fields: Seq<(&str, &str)>,
+    item: Json,
+) -> bool {
+    object_of_first(sent, fields, item, fields.len() as int)
+}
+
+/// `sent` is the Graph objects of `items`, one each, in order.
+pub open spec fn mapped_as(sent: Seq<Json>, fields: Seq<(&str, &str)>, items: Seq<Json>) -> bool {
+    &&& sent.len() == items.len()
+    &&& forall|n: int|
+        0 <= n < sent.len() ==> (#[trigger] sent[n] matches Json::Object(object) && object_of_item(
+            object@,
+            fields,
+            items[n],
+        ))
+}
+
+/// The list the block writes under `key.kind`, when it is not empty.
+pub open spec fn items_of(written: Json, key: Seq<char>, kind: Seq<char>) -> Option<Seq<Json>> {
+    match member(written, key) {
+        Some(section) => match member(section, kind) {
+            Some(Json::Array(items)) if items@.len() > 0 => Some(items@),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// The block sets one of the first `n` kinds of the table.
+pub open spec fn any_set(written: Json, key: Seq<char>, table: Seq<Kind>, n: int) -> bool {
+    exists|i: int| 0 <= i < n && items_of(written, key, #[trigger] table[i].key@) is Some
+}
+
+/// Row `i` of the table is sent: the block sets its kind, or this is an update.
+pub open spec fn row_sent(
+    written: Json,
+    key: Seq<char>,
+    table: Seq<Kind>,
+    update: bool,
+    i: int,
+) -> bool {
+    update || items_of(written, key, table[i].key@) is Some
+}
+
+/// One of the first `n` rows sent is under `graph`.
+pub open spec fn row_named(
+    written: Json,
+    key: Seq<char>,
+    table: Seq<Kind>,
+    update: bool,
+    graph: Seq<char>,
+    n: int,
+) -> bool {
+    exists|i: int|
+        0 <= i < n && #[trigger] table[i].graph@ == graph && row_sent(written, key, table, update, i)
+}
+
+/// No row after `i`, up to `n`, that is sent has `i`'s Graph name.
+pub open spec fn last_row(
+    written: Json,
+    key: Seq<char>,
+    table: Seq<Kind>,
+    update: bool,
+    i: int,
+    n: int,
+) -> bool {
+    forall|later: int|
+        i < later < n && row_sent(written, key, table, update, later) ==> #[trigger] table[later].graph@
+            != table[i].graph@
+}
+
+/// What is sent under a row's Graph name: the block's list, mapped, or `[]`.
+pub open spec fn row_carries(
+    sent: Option<Json>,
+    fields: Seq<(&str, &str)>,
+    items: Option<Seq<Json>>,
+) -> bool {
+    sent matches Some(Json::Array(list)) && match items {
+        Some(items) => mapped_as(list@, fields, items),
+        None => list@.len() == 0,
+    }
+}
+
+/// `sent` holds the first `n` rows of the table and nothing else.
+pub open spec fn kinds_first(
+    sent: Seq<(String, Json)>,
+    written: Json,
+    key: Seq<char>,
+    table: Seq<Kind>,
+    update: bool,
+    n: int,
+) -> bool {
+    &&& forall|graph: Seq<char>|
+        #[trigger] value_of(sent, graph) is Some <==> row_named(written, key, table, update, graph, n)
+    &&& forall|i: int|
+        0 <= i < n && row_sent(written, key, table, update, i) && #[trigger] last_row(
+            written,
+            key,
+            table,
+            update,
+            i,
+            n,
+        ) ==> row_carries(
+            value_of(sent, table[i].graph@),
+            table[i].fields@,
+            items_of(written, key, table[i].key@),
+        )
+}
+
+/// `sent` is the block's kinds under `key`, by `table`.
+pub open spec fn kinds_sent(
+    sent: Seq<(String, Json)>,
+    written: Json,
+    key: Seq<char>,
+    table: Seq<Kind>,
+    update: bool,
+) -> bool {
+    kinds_first(sent, written, key, table, update, table.len() as int)
+}
+
+/// The member `graph` of `members` is the block's kinds under `key`.
+pub open spec fn section_sent(
+    members: Seq<(String, Json)>,
+    graph: Seq<char>,
+    written: Json,
+    key: Seq<char>,
+    table: Seq<Kind>,
+    update: bool,
+) -> bool {
+    &&& value_of(members, graph) is Some == (update || any_set(written, key, table, table.len() as int))
+    &&& value_of(members, graph) is Some ==> (members_at(members, graph) matches Some(sent)
+        && kinds_sent(sent, written, key, table, update))
+}
+
+/// `sent` is the Graph object of one technique and its sub-techniques.
+pub open spec fn technique_sent(sent: Json, held: (String, Vec<String>)) -> bool {
+    sent matches Json::Object(object) && {
+        &&& text_at(object@, "technique"@) == Some(held.0@)
+        &&& value_of(object@, "subTechniques"@) is Some == (held.1@.len() > 0)
+        &&& held.1@.len() > 0 ==> (value_of(object@, "subTechniques"@) matches Some(Json::Array(subs))
+            && strings_are(subs@, texts_view(held.1@)))
+        &&& only(object@, set!["technique"@, "subTechniques"@])
+    }
+}
+
+/// `sent` is the Graph object of one tactic and its techniques.
+pub open spec fn tactic_sent(sent: Json, held: (&str, Vec<(String, Vec<String>)>)) -> bool {
+    sent matches Json::Object(object) && {
+        &&& text_at(object@, "tactic"@) == Some(held.0@)
+        &&& value_of(object@, "techniques"@) matches Some(Json::Array(list)) && list@.len()
+            == held.1@.len() && forall|i: int|
+            0 <= i < list@.len() ==> technique_sent(#[trigger] list@[i], held.1@[i])
+        &&& only(object@, set!["tactic"@, "techniques"@])
+    }
+}
+
+/// `sent` holds each custom detail, and nothing else.
+pub open spec fn details_sent(sent: Seq<(String, Json)>, held: Seq<(Seq<char>, Seq<char>)>) -> bool {
+    &&& sent.len() == held.len()
+    &&& forall|i: int|
+        0 <= i < sent.len() ==> (#[trigger] sent[i]).0@ == held[i].0 && (sent[i].1 matches Json::Str(
+            column,
+        ) && column@ == held[i].1)
+}
+
+/// The alert behind the reference.
+pub open spec fn held(alert: Option<&DefenderAlert>) -> Option<DefenderAlert> {
+    match alert {
+        Some(alert) => Some(*alert),
+        None => None,
+    }
+}
+
+/// The alert's title, description, severity and recommendation, when set.
+pub open spec fn title_set(alert: Option<DefenderAlert>) -> Option<Seq<char>> {
+    match alert {
+        Some(alert) => text_set(alert.title),
+        None => None,
+    }
+}
+
+pub open spec fn description_set(alert: Option<DefenderAlert>) -> Option<Seq<char>> {
+    match alert {
+        Some(alert) => text_set(alert.description),
+        None => None,
+    }
+}
+
+pub open spec fn recommendation_set(alert: Option<DefenderAlert>) -> Option<Seq<char>> {
+    match alert {
+        Some(alert) => text_set(alert.recommendation),
+        None => None,
+    }
+}
+
+/// The severity the rule is filed with: the alert's, else the rule's, else
+/// `Medium`.
+pub open spec fn named_severity(alert: Option<DefenderAlert>, rule: Option<&str>) -> Seq<char> {
+    let own = match alert {
+        Some(alert) => text_set(alert.severity),
+        None => None,
+    };
+    match own {
+        Some(named) => named,
+        None => match rule {
+            Some(named) => named@,
+            None => "Medium"@,
+        },
+    }
+}
+
+/// The custom details the alert writes.
+pub open spec fn details_of(alert: Option<DefenderAlert>) -> Seq<(Seq<char>, Seq<char>)> {
+    match alert {
+        Some(alert) => detail_entries(
+            match alert.custom_details {
+                Some(details) => Some(&details),
+                None => None,
+            },
+        ),
+        None => Seq::empty(),
+    }
+}
+
+/// The Graph `eventGroupingKind` of the alert.
+pub open spec fn grouping_sent(alert: Option<DefenderAlert>) -> Seq<char> {
+    match alert {
+        Some(alert) => match alert.grouping {
+            Some(DefenderGrouping::SingleAlert) => "singleAlert"@,
+            _ => "alertPerEvent"@,
+        },
+        None => "alertPerEvent"@,
+    }
+}
+
+/// `template` is the alert template of the block.
+spec fn templates(
+    template: Seq<(String, Json)>,
+    alert: Option<DefenderAlert>,
+    written: Json,
+    facts: Facts<'_>,
+    tactics: Option<Json>,
+    update: bool,
+) -> bool {
+    &&& text_at(template, "title"@) == Some(
+        match title_set(alert) {
+            Some(title) => title,
+            None => facts.name@,
+        },
+    )
+    &&& text_at(template, "description"@) == Some(
+        match description_set(alert) {
+            Some(description) => description,
+            None => facts.description@,
+        },
+    )
+    &&& text_at(template, "severity"@) == severity_of(named_severity(alert, facts.severity))
+    &&& severity_of(named_severity(alert, facts.severity)) is Some
+    &&& text_at(template, "recommendedActions"@) == match recommendation_set(alert) {
+        Some(text) => Some(text),
+        None => if update {
+            Some(Seq::<char>::empty())
+        } else {
+            None
+        },
+    }
+    &&& value_of(template, "recommendedActions"@) is Some == (recommendation_set(alert) is Some
+        || update)
+    &&& value_of(template, "tactics"@) == tactics
+    &&& section_sent(template, "entityMappings"@, written, "entities"@, entity_table(), update)
+    &&& value_of(template, "customDetails"@) is Some == (update || details_of(alert).len() > 0)
+    &&& value_of(template, "customDetails"@) is Some ==> (members_at(template, "customDetails"@)
+        matches Some(sent) && details_sent(sent, details_of(alert)))
+    &&& text_at(template, "eventGroupingKind"@) == Some(grouping_sent(alert))
+    &&& only(
+        template,
+        set![
+            "title"@,
+            "description"@,
+            "severity"@,
+            "recommendedActions"@,
+            "tactics"@,
+            "entityMappings"@,
+            "customDetails"@,
+            "eventGroupingKind"@,
+        ],
+    )
+}
+
+/// The block's schedule is one Graph takes.
+pub open spec fn timed(schedule: DefenderSchedule) -> bool {
+    &&& duration_of(encode_utf8(schedule.frequency@)) is Some
+    &&& match text_set(schedule.lookback) {
+        Some(_) => duration_of(encode_utf8(schedule.lookback->Some_0@)) is Some,
+        None => true,
+    }
+}
+
+/// The lookback sent: the block's, else on an update Microsoft's for the
+/// frequency of a query that reads Defender XDR data.
+pub open spec fn lookback_sent(
+    schedule: DefenderSchedule,
+    query: Seq<char>,
+    update: bool,
+) -> Option<Seq<char>> {
+    match text_set(schedule.lookback) {
+        Some(_) => Some(iso_of(duration_of(encode_utf8(schedule.lookback->Some_0@))->Some_0)),
+        None => if update && reads_xdr(query) {
+            match applied_hours(duration_of(encode_utf8(schedule.frequency@))->Some_0) {
+                Some(hours) => Some(iso_of(Duration::Hours(hours))),
+                None => None,
+            }
+        } else {
+            None
+        },
+    }
+}
+
+/// `sent` is the schedule of the block.
+pub open spec fn scheduled(
+    sent: Seq<(String, Json)>,
+    schedule: DefenderSchedule,
+    query: Seq<char>,
+    update: bool,
+) -> bool {
+    &&& text_at(sent, "frequency"@) == Some(
+        iso_of(duration_of(encode_utf8(schedule.frequency@))->Some_0),
+    )
+    &&& text_at(sent, "lookback"@) == lookback_sent(schedule, query, update)
+    &&& value_of(sent, "lookback"@) is Some == lookback_sent(schedule, query, update) is Some
+    &&& only(sent, set!["frequency"@, "lookback"@])
+}
+
+/// The device groups the block names.
+pub open spec fn groups_of(scope: Option<DefenderScope>) -> Seq<Seq<char>> {
+    match scope {
+        Some(scope) => texts_view(scope.device_groups@),
+        None => Seq::empty(),
+    }
+}
+
+/// `detection` is the `detectionAction` of the block.
+spec fn detects(
+    detection: Seq<(String, Json)>,
+    block: MicrosoftDefenderConfig,
+    written: Json,
+    facts: Facts<'_>,
+    tactics: Option<Json>,
+    update: bool,
+) -> bool {
+    let groups = groups_of(block.scope);
+    &&& members_at(detection, "alertTemplate"@) matches Some(template) && templates(
+        template,
+        block.alert,
+        written,
+        facts,
+        tactics,
+        update,
+    )
+    &&& section_sent(detection, "automatedActions"@, written, "actions"@, action_table(), update)
+    &&& value_of(detection, "organizationalScope"@) is Some == (update || groups.len() > 0)
+    &&& value_of(detection, "organizationalScope"@) is Some ==> (members_at(
+        detection,
+        "organizationalScope"@,
+    ) matches Some(scope) && (value_of(scope, "deviceGroups"@) matches Some(Json::Array(list))
+        && strings_are(list@, groups)) && only(scope, set!["deviceGroups"@]))
+    &&& members_at(detection, "incidentConfiguration"@) matches Some(correlation) && value_of(
+        correlation,
+        "isExcludedFromIncidentCorrelation"@,
+    ) == Some(
+        Json::Bool(
+            match block.incident {
+                Some(incident) => incident.exclude_from_correlation,
+                None => false,
+            },
+        ),
+    ) && only(correlation, set!["isExcludedFromIncidentCorrelation"@])
+    &&& only(
+        detection,
+        set![
+            "alertTemplate"@,
+            "automatedActions"@,
+            "organizationalScope"@,
+            "incidentConfiguration"@,
+        ],
+    )
+}
+
+/// Defender takes the block: its severity and its schedule are ones it has.
+spec fn takes(block: MicrosoftDefenderConfig, facts: Facts<'_>) -> bool {
+    &&& severity_of(named_severity(block.alert, facts.severity)) is Some
+    &&& timed(block.schedule)
+}
+
+/// `body` is the request of `block`: each value under its key, and nothing else.
+spec fn requests(
+    body: Seq<(String, Json)>,
+    block: MicrosoftDefenderConfig,
+    written: Json,
+    facts: Facts<'_>,
+    tactics: Option<Json>,
+    update: bool,
+) -> bool {
+    &&& takes(block, facts)
+    &&& text_at(body, "displayName"@) == Some(
+        if block.name@.len() == 0 {
+            facts.name@
+        } else {
+            block.name@
+        },
+    )
+    &&& text_at(body, "description"@) == Some(facts.description@)
+    &&& text_at(body, "status"@) == Some(
+        if facts.strategy is Disablement {
+            "disabled"@
+        } else {
+            "enabled"@
+        },
+    )
+    &&& members_at(body, "queryCondition"@) matches Some(condition) && text_at(
+        condition,
+        "queryText"@,
+    ) == Some(facts.query@) && only(condition, set!["queryText"@])
+    &&& members_at(body, "schedule"@) matches Some(timing) && scheduled(
+        timing,
+        block.schedule,
+        block.query@,
+        update,
+    )
+    &&& members_at(body, "detectionAction"@) matches Some(detection) && detects(
+        detection,
+        block,
+        written,
+        facts,
+        tactics,
+        update,
+    )
+    &&& only(
+        body,
+        set![
+            "displayName"@,
+            "description"@,
+            "status"@,
+            "queryCondition"@,
+            "schedule"@,
+            "detectionAction"@,
+        ],
+    )
+}
+
+/// `sent` is `body` with the rule's `id`.
+pub open spec fn creates(body: Json, id: Seq<char>, sent: Seq<(String, Json)>) -> bool {
+    &&& forall|key: Seq<char>|
+        #![trigger value_of(sent, key)]
+        member(body, key) is Some ==> value_of(sent, key) == member(body, key)
+    &&& member(body, "id"@) is None ==> text_at(sent, "id"@) == Some(id)
+    &&& forall|key: Seq<char>|
+        #[trigger] value_of(sent, key) is Some ==> member(body, key) is Some || key == "id"@
+}
+
+/// Putting the field at `at` keeps the fields before it.
+proof fn lemma_field_put(
+    before: Seq<(String, Json)>,
+    after: Seq<(String, Json)>,
+    fields: Seq<(&str, &str)>,
+    item: Json,
+    at: int,
+)
+    requires
+        0 <= at < fields.len(),
+        object_of_first(before, fields, item, at),
+        given(item, fields[at].0@),
+        same_but(before, after, fields[at].1@),
+        carries(value_of(after, fields[at].1@), fields[at].0@, member(item, fields[at].0@)->Some_0),
+    ensures
+        object_of_first(after, fields, item, at + 1),
+{
+    let graph = fields[at].1@;
+    assert(value_of(after, graph) is Some);
+    assert forall|key: Seq<char>|
+        #[trigger] value_of(after, key) is Some <==> field_named(fields, item, key, at + 1) by {
+        if key == graph {
+            assert(fields[at].1@ == key);
+        } else {
+            assert(value_of(after, key) == value_of(before, key));
+            if field_named(fields, item, key, at + 1) {
+                let f = choose|f: int|
+                    0 <= f < at + 1 && #[trigger] fields[f].1@ == key && given(item, fields[f].0@);
+                assert(f < at);
+                assert(field_named(fields, item, key, at));
+            }
+            if field_named(fields, item, key, at) {
+                let f = choose|f: int|
+                    0 <= f < at && #[trigger] fields[f].1@ == key && given(item, fields[f].0@);
+                assert(0 <= f < at + 1);
+            }
+        }
+    }
+    assert forall|f: int|
+        0 <= f < at + 1 && given(item, fields[f].0@) && #[trigger] last_field(
+            fields,
+            item,
+            f,
+            at + 1,
+        ) implies carries(
+        value_of(after, fields[f].1@),
+        fields[f].0@,
+        member(item, fields[f].0@)->Some_0,
+    ) by {
+        if f < at {
+            assert(fields[at].1@ != fields[f].1@);
+            assert(value_of(after, fields[f].1@) == value_of(before, fields[f].1@));
+            assert(last_field(fields, item, f, at));
+        }
+    }
+}
+
+/// A field the item does not set adds nothing; one it sets was put.
+proof fn lemma_field_step(sent: Seq<(String, Json)>, fields: Seq<(&str, &str)>, item: Json, at: int)
+    requires
+        0 <= at < fields.len(),
+        object_of_first(sent, fields, item, at) || object_of_first(sent, fields, item, at + 1),
+        given(item, fields[at].0@) ==> object_of_first(sent, fields, item, at + 1),
+    ensures
+        object_of_first(sent, fields, item, at + 1),
+{
+    if !given(item, fields[at].0@) && object_of_first(sent, fields, item, at) {
+        assert forall|key: Seq<char>|
+            #[trigger] value_of(sent, key) is Some <==> field_named(fields, item, key, at + 1) by {
+            if field_named(fields, item, key, at + 1) {
+                let f = choose|f: int|
+                    0 <= f < at + 1 && #[trigger] fields[f].1@ == key && given(item, fields[f].0@);
+                assert(f < at);
+                assert(field_named(fields, item, key, at));
+            }
+            if field_named(fields, item, key, at) {
+                let f = choose|f: int|
+                    0 <= f < at && #[trigger] fields[f].1@ == key && given(item, fields[f].0@);
+                assert(0 <= f < at + 1);
+            }
+        }
+        assert forall|f: int|
+            0 <= f < at + 1 && given(item, fields[f].0@) && #[trigger] last_field(
+                fields,
+                item,
+                f,
+                at + 1,
+            ) implies carries(
+            value_of(sent, fields[f].1@),
+            fields[f].0@,
+            member(item, fields[f].0@)->Some_0,
+        ) by {
+            assert(f < at);
+            assert(last_field(fields, item, f, at));
+        }
+    }
+}
+
+/// Putting the row at `at` keeps the rows before it.
+proof fn lemma_kind_put(
+    before: Seq<(String, Json)>,
+    after: Seq<(String, Json)>,
+    written: Json,
+    key: Seq<char>,
+    table: Seq<Kind>,
+    update: bool,
+    at: int,
+)
+    requires
+        0 <= at < table.len(),
+        kinds_first(before, written, key, table, update, at),
+        row_sent(written, key, table, update, at),
+        same_but(before, after, table[at].graph@),
+        row_carries(
+            value_of(after, table[at].graph@),
+            table[at].fields@,
+            items_of(written, key, table[at].key@),
+        ),
+    ensures
+        kinds_first(after, written, key, table, update, at + 1),
+{
+    let name = table[at].graph@;
+    assert(value_of(after, name) is Some);
+    assert forall|graph: Seq<char>|
+        #[trigger] value_of(after, graph) is Some <==> row_named(
+            written,
+            key,
+            table,
+            update,
+            graph,
+            at + 1,
+        ) by {
+        if graph == name {
+            assert(table[at].graph@ == graph);
+        } else {
+            assert(value_of(after, graph) == value_of(before, graph));
+            if row_named(written, key, table, update, graph, at + 1) {
+                let i = choose|i: int|
+                    0 <= i < at + 1 && #[trigger] table[i].graph@ == graph && row_sent(
+                        written,
+                        key,
+                        table,
+                        update,
+                        i,
+                    );
+                assert(i < at);
+                assert(row_named(written, key, table, update, graph, at));
+            }
+            if row_named(written, key, table, update, graph, at) {
+                let i = choose|i: int|
+                    0 <= i < at && #[trigger] table[i].graph@ == graph && row_sent(
+                        written,
+                        key,
+                        table,
+                        update,
+                        i,
+                    );
+                assert(0 <= i < at + 1);
+            }
+        }
+    }
+    assert forall|i: int|
+        0 <= i < at + 1 && row_sent(written, key, table, update, i) && #[trigger] last_row(
+            written,
+            key,
+            table,
+            update,
+            i,
+            at + 1,
+        ) implies row_carries(
+        value_of(after, table[i].graph@),
+        table[i].fields@,
+        items_of(written, key, table[i].key@),
+    ) by {
+        if i < at {
+            assert(table[at].graph@ != table[i].graph@);
+            assert(value_of(after, table[i].graph@) == value_of(before, table[i].graph@));
+            assert(last_row(written, key, table, update, i, at));
+        }
+    }
+}
+
+/// A row that is not sent adds nothing; one that is was put.
+proof fn lemma_kind_step(
+    sent: Seq<(String, Json)>,
+    written: Json,
+    key: Seq<char>,
+    table: Seq<Kind>,
+    update: bool,
+    at: int,
+)
+    requires
+        0 <= at < table.len(),
+        kinds_first(sent, written, key, table, update, at) || kinds_first(
+            sent,
+            written,
+            key,
+            table,
+            update,
+            at + 1,
+        ),
+        row_sent(written, key, table, update, at) ==> kinds_first(
+            sent,
+            written,
+            key,
+            table,
+            update,
+            at + 1,
+        ),
+    ensures
+        kinds_first(sent, written, key, table, update, at + 1),
+        any_set(written, key, table, at + 1) == (any_set(written, key, table, at) || items_of(
+            written,
+            key,
+            table[at].key@,
+        ) is Some),
+{
+    if any_set(written, key, table, at + 1) {
+        let i = choose|i: int|
+            0 <= i < at + 1 && items_of(written, key, #[trigger] table[i].key@) is Some;
+        if i < at {
+            assert(any_set(written, key, table, at));
+        }
+    }
+    if any_set(written, key, table, at) {
+        let i = choose|i: int|
+            0 <= i < at && items_of(written, key, #[trigger] table[i].key@) is Some;
+        assert(0 <= i < at + 1);
+    }
+    if !row_sent(written, key, table, update, at) && kinds_first(
+        sent,
+        written,
+        key,
+        table,
+        update,
+        at,
+    ) {
+        assert forall|graph: Seq<char>|
+            #[trigger] value_of(sent, graph) is Some <==> row_named(
+                written,
+                key,
+                table,
+                update,
+                graph,
+                at + 1,
+            ) by {
+            if row_named(written, key, table, update, graph, at + 1) {
+                let i = choose|i: int|
+                    0 <= i < at + 1 && #[trigger] table[i].graph@ == graph && row_sent(
+                        written,
+                        key,
+                        table,
+                        update,
+                        i,
+                    );
+                assert(i < at);
+                assert(row_named(written, key, table, update, graph, at));
+            }
+            if row_named(written, key, table, update, graph, at) {
+                let i = choose|i: int|
+                    0 <= i < at && #[trigger] table[i].graph@ == graph && row_sent(
+                        written,
+                        key,
+                        table,
+                        update,
+                        i,
+                    );
+                assert(0 <= i < at + 1);
+            }
+        }
+        assert forall|i: int|
+            0 <= i < at + 1 && row_sent(written, key, table, update, i) && #[trigger] last_row(
+                written,
+                key,
+                table,
+                update,
+                i,
+                at + 1,
+            ) implies row_carries(
+            value_of(sent, table[i].graph@),
+            table[i].fields@,
+            items_of(written, key, table[i].key@),
+        ) by {
+            assert(i < at);
+            assert(last_row(written, key, table, update, i, at));
+        }
+    }
+}
+
 /// `t` in ASCII lower case, as `str::to_ascii_lowercase` writes it.
 pub open spec fn lower(t: Seq<char>) -> Seq<char> {
     t.map_values(|c: char| to_ascii_lowercase(c))
@@ -707,15 +2136,35 @@ proof fn lemma_canonical_is_lower(t: Seq<char>)
 
 } // verus!
 
+/// [`put`] of every member of `members`, in order.
+// unproved(library): `IndexMap` iteration
+#[verus_verify(external_body)]
+#[verus_spec(
+    ensures
+        forall|key: Seq<char>| #![trigger value_of(final(body)@, key)]
+            value_of(final(body)@, key) == match value_of(members@, key) {
+                Some(value) => Some(value),
+                None => value_of(old(body)@, key),
+            },
+)]
+fn put_all(body: &mut Object, members: &Object) {
+    for (key, value) in members {
+        put(body, key, value.clone());
+    }
+}
+
 /// The create body: `id` first, then `body`, which is [`create_shape`]'s: a
 /// create has nothing to reset, so it leaves unset keys out (#1891).
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r matches Json::Object(sent) && creates(*body, id@, sent@),
+)]
 pub fn create_body(id: &str, body: &Json) -> Json {
     let mut out = Object::new();
-    out.insert("id".into(), id.into());
+    put_text(&mut out, "id", id);
     if let Json::Object(fields) = body {
-        for (key, value) in fields {
-            out.insert(key.clone(), value.clone());
-        }
+        put_all(&mut out, fields);
     }
     Json::Object(out)
 }
