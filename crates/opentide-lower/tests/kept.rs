@@ -105,6 +105,21 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
     }
 }
 
+/// KQL finds a column without a name itself: nothing is mended, only that stage
+/// is a box, and what `k` is stays in it.
+#[test]
+fn a_kql_column_without_a_name_is_a_box_of_its_stage() {
+    let query = "let k = 7 + 1; T | project [''] = k | where b == 1";
+    let lowered = lower("kql", query);
+    assert_eq!(lowered.gave_up, None);
+    assert!(lowered.mended.is_empty(), "{:?}", lowered.mended);
+    let module = lowered.module.write();
+    for part in ["project [''] = k", "let k = 7 + 1;", r#""node":"filter""#] {
+        assert!(module.contains(part), "no {part} in {module}");
+    }
+    assert_eq!(module.matches(r#""node":"box""#).count(), 1, "{module}");
+}
+
 /// Only the stage that breaks a rule of the module is a box. The filter beside
 /// it stays a filter.
 #[test]
@@ -114,19 +129,6 @@ fn a_stage_that_no_module_says_is_a_box_and_the_rest_is_not() {
             "spl",
             r#"index=a | eval ""=m | search b=1"#,
             r#"eval \"\"=m"#,
-            "a name is expected, a text that is not empty",
-        ),
-        (
-            "kql",
-            "T | project [''] | where b == 1",
-            "project ['']",
-            "a name is expected, a text that is not empty",
-        ),
-        // What `k` is stays in the box, for the query's text is there.
-        (
-            "kql",
-            r#"let k = 7 + 1; T | project [''] = k | where b == 1"#,
-            "project [''] = k",
             "a name is expected, a text that is not empty",
         ),
         (

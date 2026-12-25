@@ -787,34 +787,34 @@ takes = ["string", "any"]
 gives = "bool"
 test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}, {"const": null}], [{"test": {"arg": 1}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}, {"const": null}], [{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
 status = "measured"
-source = "Asked: null for an address of IPv6, and for one network of IPv6; among several networks such a one matches nothing. An address written with a prefix length is not read as one here"
+source = "Asked: null for an address of IPv6, for a network of IPv6 and for what is neither. An address written with a prefix length is not read as one here"
 
 [[row]]
 of = "function"
 names = ["ipv4_is_in_any_range"]
 takes = ["string", "any"]
 gives = "bool"
-test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}, {"const": null}], [{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_in_any_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}, {"const": null}], [{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_in_any_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"choose": [[{"present": {"call": "cast", "args": [{"arg": 0}], "to": "ip"}}, {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": false}}]]}}}'
 status = "measured"
-source = "Asked: null for an address of IPv6, and for one network of IPv6; among several networks such a one matches nothing. An address written with a prefix length is not read as one here"
+source = "Asked: null for what is no address of IPv4; a network that is none, or of IPv6, matches nothing, and an address in none is false, also where there are no networks. An address written with a prefix length is not read as one here"
 
 [[row]]
 of = "function"
 names = ["ipv6_is_in_range"]
 takes = ["string", "any"]
 gives = "bool"
-test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv6_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv6_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}], [{"any": [{"all": [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*[0:]*:(ffff:)?([0-9a-f]{1,4}:[0-9a-f]{1,4}|[0-9.]+\\.[0-9]+)\\s*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"not": {"every": {"call": "list_concat", "args": [{"args": 1}]}, "as": "net", "where": {"test": {"element": "net"}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}}}]}, {"all": [{"not": {"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}}, {"test": {"call": "list_concat", "args": [{"args": 1}]}, "op": "regex", "values": [{"const": ":.*/0*$|^\\s*[0:]*:(/|ffff:|[0-9a-f]{1,4}:[0-9a-f]{1,4}(/|\\s*$)|[0-9.]*\\.)"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}]}]}, {"box": "ipv6_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
 status = "measured"
-source = "An address with a prefix is masked by the shorter of the two, which is a box. Asked: null for what is no address. An address written with a prefix length is not read as one here"
+source = "Asked: null for what is no address. An address of IPv4 is one of IPv6 too, so it may be in a network of the other kind, which is a box. An address written with a prefix length is masked by the shorter of the two, which is one too"
 
 [[row]]
 of = "function"
 names = ["ipv6_is_in_any_range"]
 takes = ["string", "any"]
 gives = "bool"
-test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv6_is_in_any_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv6_is_in_any_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}], [{"any": [{"all": [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*[0:]*:(ffff:)?([0-9a-f]{1,4}:[0-9a-f]{1,4}|[0-9.]+\\.[0-9]+)\\s*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"not": {"every": {"call": "list_concat", "args": [{"args": 1}]}, "as": "net", "where": {"test": {"element": "net"}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}}}]}, {"all": [{"not": {"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}}, {"test": {"call": "list_concat", "args": [{"args": 1}]}, "op": "regex", "values": [{"const": ":.*/0*$|^\\s*[0:]*:(/|ffff:|[0-9a-f]{1,4}:[0-9a-f]{1,4}(/|\\s*$)|[0-9.]*\\.)"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}]}]}, {"box": "ipv6_is_in_any_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"choose": [[{"present": {"call": "cast", "args": [{"arg": 0}], "to": "ip"}}, {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": false}}]]}}}'
 status = "measured"
-source = "An address with a prefix is masked by the shorter of the two, which is a box. Asked: null for what is no address. An address written with a prefix length is not read as one here"
+source = "Asked: null for what is no address; a network that is none matches nothing, and an address in none is false, also where there are no networks. An address of IPv4 is one of IPv6 too, so it may be in a network of the other kind, which is a box. An address written with a prefix length is masked by the shorter of the two, which is one too"
 
 [[row]]
 of = "function"

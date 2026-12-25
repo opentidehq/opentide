@@ -436,13 +436,14 @@ impl Kql<'_> {
         }
     }
 
-    /// An expression nobody lowers: a box over the whole row.
+    /// An expression nobody lowers: a box over the whole row. Its type is not
+    /// known, so `parse_json` of it has to read a text.
     fn lost(&mut self, node: &SyntaxNode, name: &str) -> Expressed {
         let mut of = self.whole_text(node);
         of.push(BoxArgument::Row);
         Expressed::Value(
             Term::boxed(Boxed::new(name, Why::Unsupported, of)),
-            Type::Dyn,
+            Type::Unknown,
         )
     }
 
@@ -521,7 +522,7 @@ impl Kql<'_> {
         of.push(BoxArgument::Row);
         let of = Boxed::new(name, Why::Unsupported, of);
         let of = Term::boxed(of).at(self.s.place(at), self.s.via());
-        Expressed::Value(of, Type::Dyn)
+        Expressed::Value(of, Type::Unknown)
     }
 
     /// A value as another type, as the profile's row of the pair says.
@@ -711,7 +712,7 @@ impl Kql<'_> {
                         Why::Unsupported,
                         vec![BoxArgument::Of(a), BoxArgument::Of(b)],
                     )),
-                    Type::Dyn,
+                    Type::Unknown,
                 );
             }
         };
@@ -1472,11 +1473,21 @@ impl Kql<'_> {
                 }
                 Some(Expressed::Value(Term::call("concat", parts), Type::Str))
             }
-            // The digits are a whole number that the query writes.
-            ("round", [value, digits]) if whole_of(&self.term(digits, env, row).0).is_none() => {
-                let value = self.term(value, env, row).0;
+            ("round", [value, digits]) => {
+                // Read once: a call in a call would double with each level.
+                let (value, ty) = self.term(value, env, row);
                 let digits = self.term(digits, env, row).0;
-                Some(self.not_lowered(name, vec![value, digits], Type::Real))
+                // The digits are a whole number that the query writes.
+                if whole_of(&digits).is_none() {
+                    return Some(self.not_lowered(name, vec![value, digits], Type::Real));
+                }
+                let value = if ty.is_number() {
+                    value
+                } else {
+                    self.converted(value, ty, Type::Real)
+                };
+                let made = self.made("function", name, vec![(value, None), (digits, None)]);
+                Some(Expressed::Value(made, Type::Real))
             }
             ("bin" | "floor", [value, width]) => {
                 let (value, ty) = self.term(value, env, row);
@@ -1486,7 +1497,8 @@ impl Kql<'_> {
                 } else {
                     (value, ty)
                 };
-                // A text or a time is no width: Kusto refuses it, and no term holds it.
+                // A text is no width: Kusto refuses it. It takes a time, which no term
+                // holds as one.
                 let no_width = width
                     .as_constant()
                     .is_some_and(|(of, _)| matches!(of.kind, Is::List(_) | Is::Null));
@@ -1703,7 +1715,7 @@ impl Kql<'_> {
             }
             _ => Expressed::Value(
                 Term::boxed(Boxed::new(name, Why::Unsupported, vec![])),
-                Type::Dyn,
+                Type::Unknown,
             ),
         })
     }

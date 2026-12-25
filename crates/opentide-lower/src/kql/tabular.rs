@@ -180,6 +180,9 @@ impl Kql<'_> {
                 Some(inner) => self.tabular(&inner, env),
                 None => self.no_table("()", of.syntax()),
             },
+            TabularPrimary::PrintOperator(of) if nameless(of.syntax()) => {
+                self.no_table("print", of.syntax())
+            }
             TabularPrimary::PrintOperator(of) => {
                 let one = Table::new(super::scalar::one_row(), Vec::new(), false);
                 if several_columns(of.column_items()) {
@@ -741,8 +744,10 @@ impl Kql<'_> {
             .datatable_columns()
             .filter_map(|c| Some((name_of(&c.name()?), self.type_of(c.r#type().as_ref()))))
             .collect();
-        // Kusto refuses a column that is declared twice.
-        if (columns.iter().enumerate()).any(|(i, (n, _))| columns[..i].iter().any(|(c, _)| c == n))
+        // Kusto refuses a column that is declared twice, and one without a name.
+        if columns.iter().any(|(n, _)| n.is_empty())
+            || (columns.iter().enumerate())
+                .any(|(i, (n, _))| columns[..i].iter().any(|(c, _)| c == n))
         {
             return self.no_table("datatable", of.syntax());
         }
@@ -879,7 +884,7 @@ impl Kql<'_> {
         Item {
             name: name.to_owned(),
             term,
-            ty: Type::Dyn,
+            ty: Type::Unknown,
             plain: false,
         }
     }
@@ -1039,6 +1044,11 @@ impl Kql<'_> {
     )]
     fn stage(&mut self, of: &TabularOperator, table: Table, env: &Scope) -> Table {
         let node = of.syntax();
+        if nameless(node) {
+            let called = node.first_token().map(|t| t.text().to_owned());
+            let called = called.unwrap_or_default();
+            return self.unlowered(&called, node, table, BoxRows::Any);
+        }
         match of {
             TabularOperator::WhereOperator(of) => self.filtered(table, of.predicate(), env),
             TabularOperator::FilterOperator(of) => self.filtered(table, of.predicate(), env),
@@ -1083,9 +1093,8 @@ impl Kql<'_> {
                 table
             }
             TabularOperator::ProjectRenameOperator(of) => {
-                let mut set = Vec::new();
-                let mut drop = Vec::new();
-                let mut columns = table.columns.clone();
+                let mut set: Vec<(String, Term)> = Vec::new();
+                let mut drop: Vec<String> = Vec::new();
                 for item in of.rename_items() {
                     let (Some(ColumnRef::NameRef(new)), Some(ColumnRef::NameRef(old))) =
                         (item.new(), item.old())
@@ -1096,20 +1105,44 @@ impl Kql<'_> {
                         continue;
                     };
                     let (new, old) = (name_of(&new), name_of(&old));
-                    match columns.iter_mut().find(|(n, _)| *n == old) {
-                        Some(column) => column.0.clone_from(&new),
-                        None => columns.push((new.clone(), Type::Unknown)),
-                    }
-                    // Kusto refuses a name that another column has, and one
-                    // that is given twice.
-                    if set.iter().any(|(n, _)| *n == new)
-                        || (new != old && columns.iter().filter(|(n, _)| *n == new).count() > 1)
-                    {
+                    // Kusto refuses a name, or a column, that is given twice.
+                    if set.iter().any(|(n, _)| *n == new) || drop.contains(&old) {
                         return self.unlowered("project-rename", node, table, BoxRows::Each);
                     }
                     set.push((new, Term::field(&old, None)));
                     drop.push(old);
                 }
+                // It refuses the name of a column that stays too, but takes that
+                // of one renamed beside it: `a=b, b=a`. A column that is here
+                // only because the query names it may not be in the table.
+                let guessed = |name: &str| {
+                    table.open && name.contains('_') && super::scalar::custom(name) != Type::Unknown
+                };
+                let taken = set.iter().any(|(new, _)| {
+                    !drop.contains(new) && !guessed(new) && table.find(new).is_some()
+                });
+                if taken {
+                    return self.unlowered("project-rename", node, table, BoxRows::Each);
+                }
+                let new_of = |old: &str| {
+                    let at = drop.iter().position(|n| n == old)?;
+                    set.get(at).map(|(new, _)| new.clone())
+                };
+                let mut columns: Columns = Vec::new();
+                for (name, ty) in &table.columns {
+                    match new_of(name) {
+                        Some(new) => columns.push((new, *ty)),
+                        // One that was guessed, and that this stage makes.
+                        None if set.iter().any(|(new, _)| new == name) => {}
+                        None => columns.push((name.clone(), *ty)),
+                    }
+                }
+                let unknown = drop.iter().filter(|old| table.find(old).is_none());
+                columns.extend(
+                    unknown
+                        .filter_map(|old| new_of(old))
+                        .map(|n| (n, Type::Unknown)),
+                );
                 drop.retain(|old| !set.iter().any(|(new, _)| new == old));
                 let mut table = table.with(|plan| plan.map(set).with("drop", list_of(&drop)));
                 table.columns = columns;
@@ -2492,7 +2525,8 @@ impl Kql<'_> {
         let name = if only { "parse-where" } else { "parse" };
         let raw = kind == Some("regex");
         let written = super::parse::pattern(parts, raw, flags, Type::named)
-            // Two captures of one name are refused by Kusto.
+            // Of two captures of one name Kusto makes two columns, which no row
+            // of a module has.
             .filter(|written| {
                 let names = &written.columns;
                 (names.iter().enumerate()).all(|(i, (n, _))| names[..i].iter().all(|(m, _)| m != n))
@@ -2553,6 +2587,14 @@ impl Kql<'_> {
             plan.map(set).with("drop", list_of(&[hidden.to_owned()]))
         })
     }
+}
+
+/// Whether a stage writes a name of nothing, `['']`. No column of a module has
+/// one, and Kusto refuses nearly all of them.
+fn nameless(node: &SyntaxNode) -> bool {
+    node.descendants_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+        .any(|t| t.kind() == opentide_kql::SyntaxKind::QUOTED_IDENT && name_of(&t).is_empty())
 }
 
 /// A text column, `""` where a row has none.
