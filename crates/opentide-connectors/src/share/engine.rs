@@ -1778,10 +1778,6 @@ mod tests {
         assert!(written.contains("\"published\":true"), "{written}");
     }
 
-    /// #2942: without a validator (the status and preview paths, an SDK or
-    /// MCP caller), a TLP the gate cannot place under `max_tlp` (not one of
-    /// the five names, in another case, absent or not text) is refused, never
-    /// passed on as shareable; a known one above the ceiling is still skipped.
     /// A rule whose private exclusions cannot be taken out of its text is never sent, and the
     /// record says why.
     #[test]
@@ -1807,6 +1803,10 @@ mod tests {
         );
     }
 
+    /// #2942: without a validator (the status and preview paths, an SDK or
+    /// MCP caller), a TLP the gate cannot place under `max_tlp` (not one of
+    /// the five names, in another case, absent or not text) is refused, never
+    /// passed on as shareable; a known one above the ceiling is still skipped.
     #[test]
     fn a_tlp_outside_the_known_list_fails_closed_without_a_validator() {
         let mut block = block("t");

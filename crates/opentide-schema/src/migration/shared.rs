@@ -23,22 +23,33 @@ fn scoped(item: Node<'_>) -> bool {
     pair(item, "tenants").is_some_and(|(_, value)| !matches!(value.value(), Value::Null))
 }
 
-/// The platform, key and items of each `exclusions` list of the rule `root`.
-fn lists(root: Node<'_>) -> Vec<(&str, Node<'_>, Node<'_>, Vec<Node<'_>>)> {
+/// One `exclusions` list: its platform, key, value and items.
+type List<'t> = (&'t str, Node<'t>, Node<'t>, Vec<Node<'t>>);
+
+/// The `exclusions` lists of the rule `root`; an error for a value that is no
+/// list, where nothing says which of it is private.
+fn lists(root: Node<'_>) -> Result<Vec<List<'_>>, String> {
     let Some((_, blocks)) = pair(root, "configurations") else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Value::Map(blocks) = blocks.value() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    blocks
-        .iter()
-        .filter_map(|block| {
-            let (key, list) = pair(block.value, "exclusions")?;
-            let items = list.items()?.into_iter().collect();
-            Some((block.key.as_str()?, key, list, items))
-        })
-        .collect()
+    let mut found = Vec::new();
+    for block in blocks {
+        let Some((key, list)) = pair(block.value, "exclusions") else {
+            continue;
+        };
+        if matches!(list.value(), Value::Null) {
+            continue;
+        }
+        let platform = block.key.as_str().unwrap_or_default();
+        let items = list
+            .items()
+            .ok_or_else(|| format!("configurations.{platform}.exclusions: not a list"))?;
+        found.push((platform, key, list, items.into_iter().collect()));
+    }
+    Ok(found)
 }
 
 /// Whether sharing would change one of `items`.
@@ -223,7 +234,7 @@ pub fn rule(text: &str) -> Result<Option<String>, String> {
     let Some(root) = document.root_node() else {
         return Ok(None);
     };
-    let found = lists(root);
+    let found = lists(root)?;
     if !found.iter().any(|(.., items)| private(items)) {
         return Ok(None);
     }
@@ -273,7 +284,8 @@ pub fn rule(text: &str) -> Result<Option<String>, String> {
     }
     let read = node::load(&updated).map_err(|error| format!("{NOT_REMOVED}: {error}"))?;
     let clean = read.root_node().is_some_and(|root| {
-        to_json(root) == expected && !lists(root).iter().any(|(.., items)| private(items))
+        to_json(root) == expected
+            && lists(root).is_ok_and(|found| !found.iter().any(|(.., items)| private(items)))
     });
     if !clean {
         return Err(NOT_REMOVED.to_owned());

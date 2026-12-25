@@ -255,6 +255,15 @@ fn what_cannot_be_taken_out_is_refused() {
         "configurations:\n  sentinel:\n    exclusions:\n      - name: a\n        tenants: [x]\n";
     let error = rule(alone).unwrap_err();
     assert!(error.contains("`tenants`"), "{error}");
+    // An entry that is not in a list.
+    assert_eq!(
+        rule(&in_rule(
+            "    exclusions:\n      name: a\n      tenants: [x]\n"
+        ))
+        .unwrap_err(),
+        "configurations.sentinel.exclusions: not a list"
+    );
+    assert_eq!(rule(&in_rule("    exclusions:\n")), Ok(None));
     let ticket = in_rule("    exclusions:\n      - ticket: T\n");
     assert_eq!(
         rule(&ticket).unwrap_err(),
