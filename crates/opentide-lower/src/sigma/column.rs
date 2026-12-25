@@ -9,7 +9,7 @@ use vstd::prelude::*;
 use super::unknown;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, Sym, each_read, dashed, field_of, is_dash, itself, part_of, text_in, with_one_dash,
+    Asked, Sym, each_read, dashed, field_of, is_dash, itself, part_of, text_in, with_one_dash, zone_of,
 };
 use crate::form::{Choice, Json, Term, Value as _, text};
 #[cfg(verus_keep_ghost)]
@@ -343,6 +343,7 @@ proof fn lemma_read_twice(v: Value, one_way: spec_fn(Value) -> Value, other: spe
         } else {
             other(one_way(a))
         },
+        forall|a: Value| !(a is Missing) && !(a is List) && !(#[trigger] one_way(a) is Missing) ==> !(other(one_way(a)) is Missing),
     ensures
         one(each_read(each_read(v, one_way), other)) == one(each_read(v, both)),
 {
@@ -362,6 +363,7 @@ proof fn lemma_read_twice(v: Value, one_way: spec_fn(Value) -> Value, other: spe
             assert(!(first[0] is Missing));
             let i = choose|i: int| 0 <= i < items.len() && first[0] == #[trigger] items.map_values(read(one_way))[i];
             assert(!(first[0] is List));
+            assert(one(first[0]) == first[0]);
             let all = first.map_values(read(other));
             assert(all =~= seq![read(other)(first[0])]);
             lemma_present_one(read(other)(first[0]));
@@ -581,6 +583,7 @@ pub(super) fn one_dash(of: Term) -> Term {
             let (v1, u1) = (each_read(v, swap_one(o[0])), each_read(v, swapped_one(1)));
             assert(worth(w, a, at, v1));
             assert(one(v1) == one(u1)) by {
+                reveal_with_fuel(swap_all, 2);
                 lemma_alike_reads(v, swap_one(o[0]), swapped_one(1));
             }
             let (v2, u2) = (each_read(v1, swap_one(o[1])), each_read(v, swapped_one(2)));
@@ -606,10 +609,48 @@ pub(super) fn one_dash(of: Term) -> Term {
     ensures
         forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] worth(w, of, at, v) ==> as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))),
 )]
-pub(super) fn part(of: Term, part: DatePart) -> Term {
-    let time = each_of("cast", vec![of], vec![("to", Kind::Time.json())]);
+pub(super) fn part_in(of: Term, part: DatePart) -> Term {
+    let time = as_time(of);
     let zone = Choice::<&str>::any(&unknown("time_zone"));
-    let r = each_of("date_part", vec![time], vec![("part", part.json()), ("zone", zone.json())]);
+    let args = vec![time];
+    let more = vec![("part", part.json()), ("zone", zone.json())];
+    proof_decl! { let ghost (all, options) = (args@, written(more@)); }
+    let r = each_of("date_part", args, more);
+    proof! {
+        assert(options =~= seq![("part"@, part.formal()), ("zone"@, zone.formal())]);
+        assert forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] worth(w, of, at, v) implies as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))) by {
+            let t = each_read(v, to_time());
+            assert(worth(w, time, at, t));
+            let u = each_read(t, of_time(q, part));
+            assert(worth(w, r, at, u)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, u) by {
+                    lemma_part_gives(q, w, all, part, zone, at, t, x);
+                }
+            }
+            lemma_part_twice(q, part, v);
+        }
+    }
+    r
+}
+
+/// A field as a time, where it holds one.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, each_read(v, to_time())),
+)]
+fn as_time(of: Term) -> Term {
+    let args = vec![of];
+    let more = vec![("to", Kind::Time.json())];
+    proof_decl! { let ghost (all, options) = (args@, written(more@)); }
+    let r = each_of("cast", args, more);
+    proof! {
+        assert(options =~= seq![("to"@, Kind::Time.formal())]);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, each_read(v, to_time())) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, each_read(v, to_time())) by {
+                lemma_time_gives(w, all, at, v, x);
+            }
+        }
+    }
     r
 }
 
@@ -618,6 +659,116 @@ verus! {
 /// How a part of a time is read.
 pub(super) open spec fn part_read(q: Asked, part: DatePart) -> spec_fn(Value) -> Value {
     |a: Value| part_of(q, a, part)
+}
+
+/// One value as a time.
+pub(super) open spec fn to_time() -> spec_fn(Value) -> Value {
+    |a: Value| cast(a, Kind::Time, None, Fraction::Cut)
+}
+
+/// A part of one time.
+pub(super) open spec fn of_time(q: Asked, part: DatePart) -> spec_fn(Value) -> Value {
+    |a: Value|
+        match a {
+            Value::Time(at) => Value::Int(opentide_semantics::function::date_part(at, part, zone_of(q))),
+            _ => Value::Missing,
+        }
+}
+
+/// A cast to a time gives a time or nothing.
+proof fn lemma_cast(a: Value)
+    ensures
+        to_time()(a) is Time || to_time()(a) is Missing,
+{
+}
+
+/// Reading a time, and then its part.
+proof fn lemma_part_twice(q: Asked, part: DatePart, v: Value)
+    ensures
+        one(each_read(each_read(v, to_time()), of_time(q, part))) == one(each_read(v, part_read(q, part))),
+{
+    assert forall|a: Value| !(a is Missing) && !(a is List) implies !(#[trigger] to_time()(a) is List) by {
+        lemma_cast(a);
+    }
+    assert forall|a: Value| !(a is Missing) && !(a is List) && !(#[trigger] to_time()(a) is Missing) implies !(of_time(q, part)(to_time()(a)) is Missing) by {
+        lemma_cast(a);
+    }
+    lemma_read_twice(v, to_time(), of_time(q, part), part_read(q, part));
+}
+
+/// What `cast` gives.
+proof fn lemma_time_gives(w: World, args: Seq<Term>, at: Scope, v: Value, x: means::Term)
+    requires
+        args.len() == 1,
+        worth(w, args[0], at, v),
+        says_term(each_json("cast"@, made::each(args), seq![("to"@, Kind::Time.formal())]), x),
+    ensures
+        gives(w, x, at, each_read(v, to_time())),
+{
+    let j = made::each(args);
+    let f = lemma_each_read_so("cast"@, j, seq![("to"@, Kind::Time.formal())], x);
+    let xs = x->Call_1;
+    assert(j->List_0[0] == args[0].formal());
+    let values = seq![v];
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] of_one(w.env, f, values, inner, to_time()) by {
+        assert forall|a: Value| !(a is Missing) && !(a is List) implies {
+            &&& function(w.env, f, #[trigger] values.update(0, a), inner) == Ok::<Value, Stop>(to_time()(a))
+            &&& !(to_time()(a) is List)
+        } by {
+            lemma_cast(a);
+            reveal(function);
+        }
+    }
+    lemma_reads_each(w, f, xs, at, values, to_time());
+}
+
+/// What `date_part` gives.
+proof fn lemma_part_gives(q: Asked, w: World, args: Seq<Term>, part: DatePart, zone: Choice<&str>, at: Scope, v: Value, x: means::Term)
+    requires
+        w.env == q.env,
+        args.len() == 1,
+        worth(w, args[0], at, v),
+        exists|why: crate::form::Unknown| zone.formal() == #[trigger] made::open_json(why, formal::Json::Str("any"@)) && why.name() == "sigma:"@ + "time_zone"@,
+        says_term(each_json("date_part"@, made::each(args), seq![("part"@, part.formal()), ("zone"@, zone.formal())]), x),
+    ensures
+        gives(w, x, at, each_read(v, of_time(q, part))),
+{
+    let j = made::each(args);
+    let more = seq![("part"@, part.formal()), ("zone"@, zone.formal())];
+    let f = lemma_each_read_so("date_part"@, j, more, x);
+    let xs = x->Call_1;
+    assert(j->List_0[0] == args[0].formal());
+    let values = seq![v];
+    part.lemma_reads();
+    let why = choose|why: crate::form::Unknown| zone.formal() == #[trigger] made::open_json(why, formal::Json::Str("any"@)) && why.name() == "sigma:"@ + "time_zone"@;
+    lemma_any_name(why, f->DatePart_zone);
+    assert("sigma:"@ + "time_zone"@ =~= "sigma:time_zone"@) by {
+        letters!["sigma:" "time_zone" "sigma:time_zone"];
+    }
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] of_one(w.env, f, values, inner, of_time(q, part)) by {
+        assert forall|a: Value| !(a is Missing) && !(a is List) implies {
+            &&& function(w.env, f, #[trigger] values.update(0, a), inner) == Ok::<Value, Stop>(of_time(q, part)(a))
+            &&& !(of_time(q, part)(a) is List)
+        } by {
+            reveal(function);
+        }
+    }
+    lemma_reads_each(w, f, xs, at, values, of_time(q, part));
+}
+
+/// A name that may be any is read so.
+proof fn lemma_any_name(why: crate::form::Unknown, c: means::Choice<Text>)
+    requires
+        form::name_option(made::open_json(why, formal::Json::Str("any"@))) == Some(c),
+    ensures
+        c == means::Choice::Open(means::Open::<Text> { id: why.name(), candidates: None }),
+{
+    letters!["any" "open" "id" "reason" "example"];
+    let of = made::open_json(why, formal::Json::Str("any"@))->Object_0;
+    lemma_absent(of);
+    lemma_there(of, 0);
+    lemma_there(of, 1);
+    lemma_there(of, 2);
 }
 
 /// Two readings that agree on what there is to read.
