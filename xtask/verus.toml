@@ -575,7 +575,6 @@ baseline = [
   "crates/opentide-compile/src/dry_run.rs",
   "crates/opentide-compile/src/duration.rs",
   "crates/opentide-compile/src/elastic.rs",
-  "crates/opentide-compile/src/exabeam.rs",
   "crates/opentide-compile/src/generate/docs/catalog.rs",
   "crates/opentide-compile/src/generate/docs/changed.rs",
   "crates/opentide-compile/src/generate/docs/cve.rs",
