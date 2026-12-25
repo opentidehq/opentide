@@ -54,16 +54,32 @@ impl LiveValidator for Acme {
     fn validate<'a>(
         &'a self,
         cx: TenantContext<'a>,
-        _request: &'a QueryRequest,
+        request: &'a QueryRequest,
     ) -> BoxFuture<'a, Result<LiveCheck, ConnectorError>> {
         TABLES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(("validate", cx.tenant.table("routing").to_vec()));
         Box::pin(async move {
+            // The sample tenant's answers: a query it refuses, one it finds
+            // fault with, and every other one valid.
+            if request.text.contains("refused") {
+                return Err(ConnectorError::Refused {
+                    platform: "acme".into(),
+                    tenant: cx.tenant.label.tenant.clone(),
+                    status: Some(400),
+                    message: "Acme refused the query".into(),
+                    detail: Some("unknown field x".into()),
+                });
+            }
+            let errors = if request.text.contains("faulty") {
+                vec!["unbalanced quote".to_owned()]
+            } else {
+                Vec::new()
+            };
             Ok(LiveCheck {
                 result: None,
-                errors: Vec::new(),
+                errors,
                 warnings: Vec::new(),
             })
         })
@@ -663,4 +679,160 @@ fn a_plugin_tenant_with_no_token_is_never_called_and_the_next_one_goes() {
     assert_eq!(status("lab"), "not_attempted", "{document}");
     assert_eq!(status("spare"), "deployed", "{document}");
     assert!(document.to_string().contains("ACME_TOKEN"), "{document}");
+}
+
+/// A copy of the sample rule with its own UUID, *name* and *query* line.
+fn copy_rule(ws: &Path, n: u8, name: &str, query: &str) -> (String, PathBuf) {
+    let uuid = format!("7f0c2a51-3a9e-4d7e-9d6b-2f1a8c0e5a4{n}");
+    let text = std::fs::read_to_string(rule_file(ws)).unwrap();
+    let line = "query: process where name == \"cmd.exe\"";
+    assert!(text.contains(line), "the sample rule has its query");
+    let file = ws.join(format!("objects/rules/rule-acme-copy-{n}.yaml"));
+    std::fs::write(
+        &file,
+        text.replace(RULE, &uuid)
+            .replace("Acme Suspicious Shell", name)
+            .replace(line, query),
+    )
+    .unwrap();
+    (uuid, file)
+}
+
+/// `validate query --live --platform acme` with `words`.
+fn live(ws: &Path, words: &[&str]) -> (i32, Value) {
+    let mut argv = vec!["validate", "query", "--platform", "acme", "--live"];
+    argv.extend(words);
+    opentide(ws, &argv)
+}
+
+/// Every rule with a query is checked: one the tenant refuses and one it
+/// finds fault with fail the run, which names the first of them.
+#[test]
+fn a_plugin_live_check_reports_what_the_tenant_refused_and_found() {
+    let (_scratch, ws) = workspace();
+    copy_rule(&ws, 1, "Faulty", "query: faulty");
+    copy_rule(&ws, 2, "Refused", "query: refused");
+    // A block without a query has nothing to check.
+    copy_rule(&ws, 3, "Silent", "note: none");
+    let (code, document) = live(&ws, &[]);
+    assert_eq!(code, 1, "{document}");
+    let mut checked: Vec<(&str, &str, bool, Value)> = document["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["name"].as_str().unwrap(),
+                row["tenant"].as_str().unwrap(),
+                row["valid"].as_bool().unwrap(),
+                row["errors"].clone(),
+            )
+        })
+        .collect();
+    checked.sort_by_key(|row| row.0);
+    assert_eq!(
+        checked,
+        [
+            ("Acme Suspicious Shell", "lab", true, json!([])),
+            ("Faulty", "lab", false, json!(["unbalanced quote"])),
+            (
+                "Refused",
+                "lab",
+                false,
+                json!(["Acme refused the query: unknown field x"])
+            ),
+        ]
+    );
+    assert_eq!(document["valid"], false, "{document}");
+    assert_eq!(document["failure"]["code"], "command_failed");
+    // The words between the count and the tenant are #5418's to fix.
+    let message = document["message"].as_str().unwrap();
+    assert!(message.starts_with("2 of 3 "), "{message}");
+    assert!(
+        message.ends_with(" failed on acme: Faulty on tenant lab: unbalanced quote"),
+        "{message}"
+    );
+}
+
+/// A tenant whose credentials are unset cannot be asked: each rule's check
+/// fails with why.
+#[test]
+fn a_plugin_live_check_on_a_tenant_that_cannot_be_opened_fails_each_rule() {
+    let (_scratch, ws) = workspace();
+    let ran = Cli::at(&ws)
+        .home()
+        .env("ACME_URL", "http://127.0.0.1:9")
+        .run(&[
+            "--json",
+            "validate",
+            "query",
+            "--platform",
+            "acme",
+            "--live",
+        ]);
+    assert_eq!(ran.code, 1, "{}", ran.stdout);
+    let document = ran.json();
+    assert_eq!(
+        document["results"][0]["errors"],
+        json!([
+            "acme tenant 'lab' setup: token names the environment variable ACME_TOKEN, \
+             which is unset"
+        ]),
+        "{document}"
+    );
+}
+
+/// `--uuid` and `--file` check the rules they name and no other.
+#[test]
+fn a_plugin_live_check_takes_only_the_rules_selected() {
+    let (_scratch, ws) = workspace();
+    let (uuid, _) = copy_rule(&ws, 1, "By uuid", "query: ok");
+    let (_, file) = copy_rule(&ws, 2, "By file", "query: ok");
+    copy_rule(&ws, 3, "Left out", "query: faulty");
+    let (code, document) = live(&ws, &["--uuid", &uuid, "--file", file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{document}");
+    let mut names: Vec<&str> = document["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["By file", "By uuid"]);
+    assert_eq!(document["message"], "2 queries valid on 1 acme tenant");
+}
+
+/// `query` on a plugin reads the tenant's setup first, then runs through the
+/// plugin's runner; a rule's query is the plugin's to read.
+#[test]
+fn a_plugin_query_needs_its_credentials_and_its_runner_and_takes_no_rule() {
+    let (_scratch, ws) = workspace();
+    let query = ["--json", "query", "--platform", "acme", "x"];
+    let ran = Cli::at(&ws)
+        .home()
+        .env("ACME_URL", "http://127.0.0.1:9")
+        .run(&query);
+    assert_eq!(ran.code, 1, "{}", ran.stdout);
+    assert_eq!(
+        ran.json()["results"][0]["error"],
+        "acme tenant 'lab' setup: token names the environment variable ACME_TOKEN, which is \
+         unset"
+    );
+    // This plugin has no query runner.
+    let (code, document) = opentide(&ws, &query[1..]);
+    assert_eq!(code, 1, "{document}");
+    assert_eq!(
+        document["results"][0]["error"], "acme has no query runner",
+        "{document}"
+    );
+    let (code, document) = opentide(&ws, &["query", "--platform", "acme", "--rule", RULE]);
+    assert_eq!(code, 2, "{document}");
+    assert_eq!(document["failure"]["argument"], "--rule", "{document}");
+    assert!(
+        document["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("acme is a platform plugin"),
+        "{document}"
+    );
 }

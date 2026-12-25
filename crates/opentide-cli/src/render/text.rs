@@ -687,4 +687,25 @@ mod tests {
         assert_eq!(text.as_plain(), format!("a{family}…"));
         assert!(text.cell_len() <= 4);
     }
+
+    #[test]
+    fn styling_nothing_adds_no_span() {
+        let mut text = Text::plain("abc");
+        text.stylize(&RED, 2, 2);
+        text.stylize(&RED, 5, 9);
+        text.stylize(&Style::new(), 0, 3);
+        assert!(text.spans.is_empty(), "{:?}", text.spans);
+    }
+
+    #[test]
+    fn a_style_that_reaches_a_tab_covers_the_blanks_it_becomes() {
+        let mut text = Text::plain("a\tb");
+        text.stylize(&RED, 0, 2);
+        text.expand_tabs();
+        assert_eq!(text.as_plain(), "a       b");
+        assert_eq!(
+            text.render(Colour::Full, false),
+            "\u{1b}[31ma       \u{1b}[0mb"
+        );
+    }
 }

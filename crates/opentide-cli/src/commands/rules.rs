@@ -217,4 +217,53 @@ mod tests {
         assert_eq!(stale.outcome.message, "1 rule unreviewed for 3 days");
         assert_eq!(stale.outcome_kind, Some(OutcomeKind::Warning));
     }
+
+    #[test]
+    fn a_window_no_duration_can_hold_is_refused() {
+        let env = Env::default();
+        let report = run(
+            "200000000000000d",
+            None,
+            &env,
+            Path::new("/"),
+            Timestamp::UNIX_EPOCH,
+            false,
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            report.outcome.message,
+            "window is too long to subtract from now"
+        );
+    }
+
+    /// A rule file that cannot be read is named, in the document and in a
+    /// warning, rather than counted as reviewed.
+    #[test]
+    fn a_rule_file_that_does_not_parse_is_warned_about() {
+        let root = workspace("unreadable");
+        let rules = root.join("objects/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(rules.join("broken.yaml"), "name: [\n").unwrap();
+        let env = Env::default();
+        let report = run("90d", root.to_str(), &env, &root, now(), false);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(report.outcome.exit_code, ExitCode::Success);
+        let document = report.outcome.document(0);
+        let Some(Json::Object(unreadable)) = document.get("unreadable") else {
+            panic!("{}", document.to_compact())
+        };
+        let (path, reason) = unreadable.iter().next().unwrap();
+        assert_eq!(
+            (unreadable.len(), path.as_str()),
+            (1, "objects/rules/broken.yaml")
+        );
+        let reason = reason.as_str().unwrap();
+        assert!(!reason.is_empty());
+        assert_eq!(
+            report.warnings,
+            [format!(
+                "Could not read objects/rules/broken.yaml, so its review was not checked: {reason}"
+            )]
+        );
+    }
 }

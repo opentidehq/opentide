@@ -339,6 +339,31 @@ pub fn subscriber(layer: LogLayer) -> impl Subscriber + Send + Sync {
     tracing_subscriber::registry().with(layer)
 }
 
+/// For a test that captures log events. `tracing` caches in each callsite
+/// whether any subscriber wants it, and `cargo test` runs a binary's tests in
+/// one process: a callsite first hit with no subscriber can be cached as
+/// "never", and the capturing test then misses that event. A global
+/// subscriber that takes everything and discards it prevents that.
+#[cfg(test)]
+pub(crate) fn keep_callsites_enabled() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let layer = LogLayer::new(
+            Config {
+                debug: false,
+                quiet: true,
+                json_lines: true,
+                colour: Colour::None,
+            },
+            std::sync::Arc::new(std::sync::Mutex::new(std::io::sink())),
+            Redactor::new(Vec::new(), Vec::new()),
+            String::new,
+        );
+        // An `Err` means a global subscriber is already installed.
+        tracing::subscriber::set_global_default(subscriber(layer)).ok();
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

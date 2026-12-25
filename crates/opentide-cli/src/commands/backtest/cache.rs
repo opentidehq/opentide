@@ -188,4 +188,19 @@ mod tests {
         }
         assert!(!dir.path().join(DIRECTORY).exists());
     }
+
+    #[test]
+    fn a_cache_whose_folder_cannot_be_made_keeps_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("taken"), "x").unwrap();
+        let cache = DirCache {
+            dir: dir.path().join("taken/cache"),
+        };
+        cache.put(key('d'), &measurement(3));
+        assert!(cache.get(&key('d')).is_none());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("taken")).unwrap(),
+            "x"
+        );
+    }
 }

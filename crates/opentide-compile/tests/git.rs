@@ -3262,7 +3262,12 @@ fn debug_files_are_not_rule_paths() {
         "objects/rules/team/b.debug.yml",
     ]
     .map(str::to_owned);
-    let (top, nested) = git::split_rule_paths(&paths, "objects/rules");
+    let dir = tempfile::tempdir().unwrap();
+    git_cmd(dir.path(), &["init", "-q"]);
+    let rules = dir.path().join("objects/rules");
+    let folder =
+        git::folder_in_checkout(dir.path(), dir.path(), &|_| None, &rules, "objects/rules");
+    let (top, nested) = git::split_rule_paths(&paths, &folder);
     assert_eq!(top, ["objects/rules/a.yaml"]);
     assert_eq!(nested, ["objects/rules/team/b.yml"]);
 }

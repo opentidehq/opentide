@@ -1516,4 +1516,246 @@ mod tests {
             "1, 2, 3, 4, 5 and 2 more"
         );
     }
+
+    #[test]
+    fn a_catalogues_debug_form_names_its_network_and_no_more() {
+        let env = offline_env();
+        let network = Network {
+            env: &env,
+            proxy: Some("http://ana:hunter2@proxy:8080"),
+            interrupted: &never,
+        };
+        assert_eq!(
+            format!("{:?}", Catalogue::new(network)),
+            "Catalogue { network: Network { proxy: Some(\"***\"), .. }, .. }"
+        );
+    }
+
+    #[test]
+    fn each_target_has_its_key() {
+        assert_eq!(
+            ["cursor", "claude-code", "generic", "github-copilot", "vim"].map(Target::parse),
+            [
+                Some(Target::Cursor),
+                Some(Target::ClaudeCode),
+                Some(Target::Generic),
+                Some(Target::GithubCopilot),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn all_installs_every_skill_of_the_catalogue() {
+        let env = offline_env();
+        let network = Network {
+            env: &env,
+            // Every download fails at once: no proxy to ask.
+            proxy: Some("http://[proxy"),
+            interrupted: &never,
+        };
+        let options = Options {
+            targets: vec![Target::Generic],
+            all: true,
+            ..Options::default()
+        };
+        let remote = catalogue::parse_manifest(
+            serde_json::json!({"skills": [{"slug": "remote-only"}]})
+                .as_object()
+                .unwrap(),
+            false,
+        );
+        // The preflight asks for the one that does not ship with opentide.
+        assert_eq!(
+            unavailable(&options, &loaded(network, Ok(remote))),
+            Ok(vec!["remote-only".to_owned()])
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let mut stage = Stage::new();
+        let result = install(
+            &mut stage,
+            &root,
+            &options,
+            &loaded(network, Ok(manifest())),
+        )
+        .unwrap();
+        stage.commit().unwrap();
+        let slugs = result.strings("skills");
+        assert_eq!(
+            slugs,
+            [
+                "detection-engineering",
+                "opentide-detection-objective",
+                "opentide-detection-rule",
+                "opentide-threat-vector"
+            ]
+        );
+        // Each authoring skill is its own packaged file.
+        for slug in slugs {
+            let text = read(&root.join(".agents/skills").join(&slug).join("SKILL.md"));
+            assert!(
+                text.starts_with(&format!("---\nname: {slug}\n")),
+                "{slug}: {text:.60}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slug_that_is_not_one_folder_name_is_never_fetched_or_written() {
+        let env = offline_env();
+        let network = Network {
+            env: &env,
+            proxy: None,
+            interrupted: &never,
+        };
+        let mut warnings = Vec::new();
+        let refused = skill_files(
+            &Stage::new(),
+            "../escape",
+            Path::new("/nowhere"),
+            &loaded(network, Ok(manifest())),
+            &mut warnings,
+        );
+        assert_eq!(
+            refused.unwrap_err(),
+            Error::Failed("Refusing skill slug \"../escape\"".to_owned())
+        );
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+
+    /// A link where the skill, or a folder of it, was is replaced; what it
+    /// points at is left as it was.
+    #[cfg(unix)]
+    #[test]
+    fn links_in_the_installed_skill_are_removed_not_followed() {
+        let env = offline_env();
+        let network = Network {
+            env: &env,
+            proxy: None,
+            interrupted: &never,
+        };
+        let catalogue = loaded(network, Ok(manifest()));
+        let dir = tempfile::tempdir().unwrap();
+        let top = std::fs::canonicalize(dir.path()).unwrap();
+        let root = top.join("repo");
+        let outside = top.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("notes.md"), "theirs").unwrap();
+        let skills = root.join(".agents/skills");
+        // The whole skill folder is a link; in the other, a folder of it is.
+        let whole = skills.join("opentide-detection-rule");
+        let inside = skills.join("detection-engineering");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::os::unix::fs::symlink(&outside, &whole).unwrap();
+        std::os::unix::fs::symlink(&outside, inside.join("references")).unwrap();
+        let mut stage = Stage::new();
+        let options = Options {
+            targets: vec![Target::Generic],
+            ..Options::default()
+        };
+        install(&mut stage, &root, &options, &catalogue).unwrap();
+        stage.commit().unwrap();
+        assert!(!whole.is_symlink());
+        assert!(whole.join("SKILL.md").is_file());
+        assert!(std::fs::symlink_metadata(inside.join("references")).is_err());
+        assert!(inside.join("SKILL.md").is_file());
+        assert_eq!(read(&outside.join("notes.md")), "theirs");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+    }
+
+    /// `.claude/skills` linking to `.agents/skills` already holds the skill.
+    #[cfg(unix)]
+    #[test]
+    fn a_harness_folder_linked_to_the_skills_is_left_linked() {
+        let env = offline_env();
+        let network = Network {
+            env: &env,
+            proxy: None,
+            interrupted: &never,
+        };
+        let catalogue = loaded(network, Ok(manifest()));
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        // An older version of the skill, with a file the new one does not have.
+        let installed = root.join(".agents/skills/opentide-detection-rule");
+        std::fs::create_dir_all(&installed).unwrap();
+        std::fs::write(installed.join("old.md"), "old").unwrap();
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::os::unix::fs::symlink("../.agents/skills", root.join(".claude/skills")).unwrap();
+        let mut stage = Stage::new();
+        let options = Options {
+            targets: vec![Target::ClaudeCode],
+            ..Options::default()
+        };
+        let result = install(&mut stage, &root, &options, &catalogue).unwrap();
+        stage.commit().unwrap();
+        assert!(result.get("warnings").is_none(), "{result:?}");
+        assert!(root.join(".claude/skills").is_symlink());
+        assert!(!installed.join("old.md").exists());
+        assert!(
+            root.join(".claude/skills/opentide-detection-rule/SKILL.md")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn a_plugin_the_settings_cannot_take_is_a_warning_and_the_run_goes_on() {
+        let env = offline_env();
+        let network = Network {
+            env: &env,
+            proxy: None,
+            interrupted: &never,
+        };
+        let catalogue = loaded(network, Ok(manifest()));
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::fs::write(root.join(CLAUDE_SETTINGS), [0xff, 0xfe]).unwrap();
+        let mut stage = Stage::new();
+        let options = Options {
+            plugin: true,
+            ..Options::default()
+        };
+        let result = install(&mut stage, &root, &options, &catalogue).unwrap();
+        stage.commit().unwrap();
+        assert_eq!(
+            result.strings("warnings"),
+            [
+                ".claude/settings.json is not valid JSON (the file is not UTF-8); left unchanged. \
+              Install the plugin in Claude Code with /plugin marketplace add opentidehq/skills."
+            ]
+        );
+        assert_eq!(result.strings("files"), Vec::<String>::new());
+        assert_eq!(
+            std::fs::read(root.join(CLAUDE_SETTINGS)).unwrap(),
+            [0xff, 0xfe]
+        );
+    }
+
+    #[test]
+    fn an_install_logs_what_it_wrote_at_debug_level() {
+        let env = offline_env();
+        let network = Network {
+            env: &env,
+            proxy: None,
+            interrupted: &never,
+        };
+        let catalogue = loaded(network, Ok(manifest()));
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let options = Options {
+            plugin: true,
+            ..Options::default()
+        };
+        let log = crate::commands::skills::tests::logged(true, || {
+            install(&mut Stage::new(), &root, &options, &catalogue).unwrap();
+        });
+        let line = format!(
+            "{{\"detail\":{},\"files\":\"[\\\".claude/settings.json\\\"]\",\"skills\":\"[]\",\"event\":\"agent_skills_created\",\"level\":\"debug\",\"timestamp\":\"t\"}}",
+            serde_json::json!(root.display().to_string())
+        );
+        assert!(log.lines().any(|written| written == line), "{log}");
+    }
 }

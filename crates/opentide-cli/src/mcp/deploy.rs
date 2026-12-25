@@ -508,4 +508,33 @@ mod tests {
         assert_eq!(json.get("tenant"), Some(&Json::Null));
         assert_eq!(json.get("dry_run"), Some(&Json::Bool(true)));
     }
+
+    /// A failed deploy says the cause the document gives; without one, the
+    /// run's own message, and without either, where to look. The command's
+    /// advice goes with it.
+    #[test]
+    fn a_failed_deploy_says_what_it_can_and_keeps_the_advice() {
+        let answer = |document: &str, message: &str| {
+            let document = Json::parse(document).unwrap();
+            deployment_failed("u", "sentinel", Some(&document), message)
+        };
+        let tally = answer(
+            r#"{"error": "1 failed", "failure": {"advice": "set the token"}}"#,
+            "1 failed",
+        );
+        assert_eq!(
+            tally.get("message"),
+            Some(&Json::str("Deployment failed: 1 failed"))
+        );
+        assert_eq!(tally.get("advice"), Some(&Json::str("set the token")));
+        let silent = answer(r#"{"failure": {"advice": null}}"#, "");
+        assert_eq!(
+            silent.get("message"),
+            Some(&Json::str(
+                "Deployment failed: the deployer reported a rule error (see the log for its \
+                 code, for example external_id_in_rule)"
+            ))
+        );
+        assert_eq!(silent.get("advice"), None);
+    }
 }
