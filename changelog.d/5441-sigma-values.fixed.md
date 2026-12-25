@@ -1,0 +1,4 @@
+- **`opentide explain query` reads more Sigma values as written** ([#5441](https://github.com/opentidehq/opentide/issues/5441)). Its meaning of a Sigma rule was wrong in these cases:
+  - `windash` and time modifiers on a field with a list of values
+  - a regular expression or a keyword against a number
+  - `windash` before `wide`, `utf16`, `cidr` or `fieldref`
