@@ -24,6 +24,9 @@ use opentide_schema::platforms::{self, ExclusionSupport, PlatformId};
 
 use crate::validate::exclusions::{let_faults, let_literal};
 pub use reach::{Reach, Row, Unsafe, rule_label};
+pub use unknown::Memo as FieldMemo;
+pub use unknown::offered_fields;
+pub(crate) use unknown::unknown_fields;
 
 pub mod reach;
 
@@ -38,6 +41,7 @@ mod lucene;
 mod s1ql;
 mod sigma;
 mod spl;
+mod unknown;
 mod yaral;
 
 /// What is wrong with a block's exclusions for one tenant.

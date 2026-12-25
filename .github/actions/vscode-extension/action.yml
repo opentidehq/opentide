@@ -1,0 +1,72 @@
+# opentidehq/vscode-extension's main, ready to test on this run's build: `vscode-extension/`
+# holds its checkout, with its dependencies, pins.json written for the run's tag, and the engine
+# and the WASI module in its .cache/, where its build finds them
+# (scripts/engine/check-vscode-extension.mjs). The run's wheel is installed in a venv, off PATH:
+# the suites of a user without opentide need a python that has none. For the later steps:
+#   OPENTIDE_TEST_BIN   the wheel's `opentide`
+#   OPENTIDE_TEST_PATH  its folder, to put on PATH
+# release-pipeline.yml's jobs use it, after a checkout of this repository.
+name: The VS Code extension on this run's build
+description: Check out opentidehq/vscode-extension's main and give it this run's assets and wheel.
+inputs:
+  tag:
+    description: "The run's tag, vX.Y.Z or vX.Y.Z-rc.N."
+    required: true
+  platform:
+    description: "The wheel's platform, as in the artifact wheels-<platform>."
+    required: true
+  browser:
+    description: "Download @vscode/test-web's Chromium ('true')."
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: opentidehq/vscode-extension
+        ref: main
+        path: vscode-extension
+        persist-credentials: false
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "22"
+        package-manager-cache: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.13"
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-assets
+        path: release-assets
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: wheels-${{ inputs.platform }}
+        path: wheel
+    - name: The extension's revision
+      shell: bash
+      working-directory: vscode-extension
+      run: echo "opentidehq/vscode-extension main at $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+    - name: npm ci
+      shell: bash
+      working-directory: vscode-extension
+      env:
+        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: ${{ inputs.browser == 'true' && '0' || '1' }}
+      run: npm ci
+    - name: The extension takes this run's assets
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: node scripts/engine/check-vscode-extension.mjs vscode-extension release-assets "${TAG}"
+    - name: This run's opentide, in a venv
+      shell: bash
+      run: |
+        set -euo pipefail
+        venv="${RUNNER_TEMP}/opentide-venv"
+        python -m venv "${venv}"
+        bin="${venv}/bin" exe=""
+        if [[ "${RUNNER_OS}" == Windows ]]; then bin="${venv}/Scripts" exe=".exe"; fi
+        "${bin}/python" -m pip install --disable-pip-version-check wheel/opentide-*.whl
+        "${bin}/opentide" --version
+        echo "OPENTIDE_TEST_BIN=${bin}/opentide${exe}" >> "$GITHUB_ENV"
+        if [[ "${RUNNER_OS}" == Windows ]]; then bin="$(cygpath -u "${bin}")"; fi
+        echo "OPENTIDE_TEST_PATH=${bin}" >> "$GITHUB_ENV"

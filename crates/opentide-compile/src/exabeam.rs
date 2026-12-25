@@ -358,19 +358,10 @@ fn recurrence(recurrence: &ExabeamRecurrence) -> Json {
     Json::Object(out)
 }
 
-/// The create and update body of `rule` under `strategy` (`compile_body`,
-/// exabeam-1.0, Compiled body). `tenant` gives the `test_mode` of a block that
-/// does not set one, and says which exclusions apply.
-pub fn compile_body(
-    cx: &Context<'_>,
-    rule: &Rule,
-    strategy: StatusStrategy,
-    tenant: Option<&Tenant>,
-) -> Result<Json, CompileError> {
-    body(cx, rule, &config_of(rule)?, strategy, tenant)
-}
-
-/// [`compile_body`] of the rule's block, read.
+/// The create and update body of `rule`, its block read as `block`, under
+/// `strategy` (`compile_body`, exabeam-1.0, Compiled body). `tenant` gives the
+/// `test_mode` of a block that does not set one, and says which exclusions
+/// apply.
 fn body(
     cx: &Context<'_>,
     rule: &Rule,

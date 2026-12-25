@@ -260,6 +260,16 @@ mod tests {
     }
 
     #[test]
+    fn of_two_proofs_of_equal_work_the_first_stands() {
+        let one = report("opentide_core", &[("a", 8)]);
+        let two = report("opentide_core", &[("a", 5), ("markdown", 3)]);
+        for (order, verified) in [([one.clone(), two.clone()], 1), ([two, one], 2)] {
+            let work = read(&order).unwrap();
+            assert_eq!(work["opentide-core"].verified, verified);
+        }
+    }
+
+    #[test]
     fn a_crate_proved_twice_counts_its_costlier_proof() {
         let less = report("opentide_core", &[("a", 5)]);
         let more = report("opentide_core", &[("a", 5), ("markdown", 3)]);

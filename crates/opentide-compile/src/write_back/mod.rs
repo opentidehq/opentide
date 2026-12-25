@@ -1677,6 +1677,12 @@ mod tests {
         assert!(expressible(Kind::SysdigPolicyName, "sysdig", "name"));
         assert!(!expressible(Kind::SysdigPolicyName, "sysdig", "ruleNames"));
     }
+
+    #[test]
+    fn exclusions_compile_into_a_query_and_not_into_a_severity() {
+        assert!(compiles_exclusions("sentinel", "properties.query"));
+        assert!(!compiles_exclusions("sentinel", "properties.severity"));
+    }
     use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions};
     use std::sync::Arc;
 

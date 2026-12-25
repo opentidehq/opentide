@@ -1,59 +1,16 @@
 ---
 title: Python SDK
-description: Embed opentide in Python — open a Tide workspace, validate and lint it, read its catalogue and coverage, plan a deploy, and run any command for its JSON document.
+description: "Use opentide from Python to validate a workspace, read its catalogue and plan a deploy."
 icon: Code
 ---
 
 # Python SDK
 
-The `opentide` PyPI package is the SDK as well as the command line. Its entry point is **`opentide.Workspace`**: a Tide workspace, opened once, with everything you do with it as a method. It wraps the [Rust SDK](./rust.md)'s `opentide` crate one to one, compiled into the package, so Python, Rust and the [TypeScript SDK](./typescript.md) run the same code and return the same documents: the command line's `--json` data, with its keys in its order. A conformance suite holds them to it: every operation, on every test workspace, gives the same document through the three SDKs, byte for byte, on Linux, macOS and Windows. The one exception is notation: JavaScript has one number type, so the Node SDK reads a float such as `120.0` in a document as `120`.
+The `opentide` package on PyPI is both the command line and a Python library. Use the library when your own code needs to check or read a workspace (your detection repository), or plan a deploy.
 
-```python
-from opentide import Workspace, __version__
+## Validate, then plan a deploy
 
-ws = Workspace.open(".")
-validation = ws.validate()
-print(__version__, len(ws.rules()), "rules,", validation.summary["objects"], "objects checked")
-```
-
-## Public entry points
-
-| Symbol | Purpose |
-|--------|---------|
-| `opentide.Workspace` | Open a workspace (`open`, `from_files`); `validate`, `lint`, `info`, `rules`, `objectives`, `threats`, `catalog`, `coverage`, `deploy_plan`, `tenants`, `run_json` |
-| `opentide.run_json` | Run any `opentide` command in the process and return its `--json` document |
-| `opentide.Connection` | One tenant's client (`open`); the `async` tenant operations `query`, `validate_query` and `deploy` |
-| `opentide.TenantConfig` | A tenant: what `Workspace.tenants` returns, or one configured in code |
-| `opentide.OpentideError` | What a call that cannot run raises, with a stable `code` |
-| `opentide.Validation`, `opentide.LintReport`, `opentide.DeployPlan` | What `validate`, `lint` and `deploy_plan` return |
-| `opentide.QueryResult`, `opentide.LiveCheck`, `opentide.DeployOutcome`, `opentide.DeployWarning`, `opentide.DeployEvent` | What `query`, `validate_query` and `deploy` return |
-| `opentide.Canceller` | What `Connection.canceller()` returns: stops the connection's operations from elsewhere |
-| `opentide.Capabilities` | What a platform's connector can do (`deploy`, `live_validation`, `query`): `Connection.capabilities()`, `opentide.sdk.capabilities(platform)` |
-| `opentide.sdk.platforms()` | The platforms with a connector, in the order opentide lists them |
-| `opentide.models` | The Tide models: `DetectionRule`, `ThreatVector`, `DetectionObjective`, the platform blocks |
-| `opentide.plugins` | The plugin API: `PlatformPlugin`, which adds a detection platform |
-| `opentide.analysis` | `check_query`: one query checked offline |
-| `opentide.__version__` | The package's version |
-
-`import opentide` loads none of them until you use one: it takes about a millisecond, and 30 ms at most.
-
-## Documentation map
-
-| Page | Topic |
-|------|-------|
-| [Installation](./installation.md) | Install and typing support |
-| [Workspace](./workspace.md) | Open, validate, lint, the catalogue, coverage, the deploy plan, `run_json`, the async tenant operations, errors |
-| [Migration](./migration.md) | From the removed `Opentide.initialise()`, `run_validation` and documentation writers to `Workspace` |
-| [Query checks](./validation.md) | One query, offline (`opentide.analysis.check_query`) or on a tenant |
-| [Models](./models.md) | The Tide models |
-| [Platforms](./platforms.md) | The built-in platforms and platform plugins (`opentide.plugins`) |
-| [Configuration](./configuration.md) | The configuration accessors |
-| [Rust SDK](./rust.md) | The `opentide` crate: workspace, validate, catalogue, deploy plan, command line |
-| [TypeScript SDK](./typescript.md) | The `@opentide/opentide` npm package |
-
-## Worked example: validate, then plan a deploy
-
-Validate the workspace, stop on an error, and plan what a deploy of the rules in preview would send. Nothing is sent and nothing is written:
+Run this from your workspace. It stops on a validation error, then shows what a deploy of the rules in review would send:
 
 ```python
 from opentide import Workspace
@@ -72,26 +29,66 @@ for platform, rules in plan.document["plan"].items():
 print(plan.summary)
 ```
 
-A real deploy is the command line's: `ws.run_json(["deploy", "--strategy", "RELEASE", "--all"])` runs it in the process and returns its envelope, with [credentials](../usage/configuration.md#credentials) set in the environment. To query, check a query live or deploy one rule on a tenant from an `asyncio` application, await a [`Connection`](./workspace.md#tenant-operations)'s methods.
+Nothing is sent to a tenant (one instance of a platform) and nothing is written.
 
-## Choosing between SDK, CLI, and MCP
+For a real deploy, run the command from Python: `ws.run_json(["deploy", "--strategy", "RELEASE", "--all"])`. Set your [credentials](../usage/configuration.md#credentials) in the environment first.
 
-Use the SDK to embed the engine in Python; use the [CLI](../cli/index.md) for humans and pipelines; use [MCP](../mcp/index.md) for agents. See [Choosing an interface](../usage/choosing-an-interface.md).
+## What you get back
 
-## Type hints
+The results are the same documents the command line prints with `--json`, with the same keys in the same order. See [JSON output](../cli/json-output.md).
 
-The package ships `py.typed` (PEP 561) and the stubs of its compiled module (`opentide/_native/*.pyi`); `ty` checks the package with no exclusions. The options are typed with the choices the command line accepts (`queries="warn"`, `strategies=["PREVIEW"]`); the documents are `dict[str, Any]`, with the keys of [JSON output](../cli/json-output.md).
+The [Rust](./rust.md) and [TypeScript](./typescript.md) SDKs return the same documents. One difference: JavaScript has one number type, so a float such as `120.0` reads as `120` there.
 
-## Source layout
+## What you can call
 
-```
-src/opentide/
-├── __init__.py          # Workspace, Connection, run_json, __version__ (loaded on first use)
-├── sdk.py               # Workspace, Connection and run_json, over opentide._native.sdk
-├── _cli.py              # the `opentide` console script: the Rust command line, in process
-├── _native/             # the compiled Rust core and its stubs
-├── models/              # the Tide models (Rust classes)
-├── plugins.py           # the platform plugin API
-├── analysis.py          # check_query, offline
-└── data/                # bundled data: configuration defaults, vocabularies, diagnostics pages
-```
+| Call | What it does |
+|------|--------------|
+| `Workspace` | Open a workspace, then validate, lint, list, plan a deploy or run a command |
+| `run_json` | Run any `opentide` command and return its `--json` document |
+| `TenantConfig` | One tenant, from your workspace or written in code |
+| `Connection` | One tenant's client: query, check a query, backtest a rule, deploy a rule |
+| `Canceller` | Stop a connection's running operations from elsewhere |
+| `OpentideError` | Raised when a call cannot run. Its `code` is stable |
+
+All of these import from `opentide`, and so does `__version__`.
+
+<details>
+<summary>Result types and other modules</summary>
+
+| Name | What it is |
+|------|------------|
+| `Validation`, `LintReport`, `DeployPlan` | What `validate`, `lint` and `deploy_plan` return |
+| `QueryResult`, `LiveCheck` | What `query` and `validate_query` return |
+| `DeployOutcome`, `DeployWarning`, `DeployEvent` | What a connection's `deploy` returns |
+| `Capabilities` | What a platform can do: `deploy`, `live_validation`, `query` |
+| `opentide.sdk.platforms()` | The built-in platforms |
+| `opentide.sdk.capabilities(platform)` | The `Capabilities` of one platform |
+| `opentide.models` | [Typed objects](./models.md) for rules, objectives and threats |
+| `opentide.plugins` | [Add a platform](./platforms.md) of your own |
+| `opentide.analysis.check_query` | [Check one query](./validation.md) offline |
+| `opentide.backtest.plan` | [Plan a backtest](./backtest.md) offline |
+
+</details>
+
+The package ships type hints (`py.typed`), so your type checker and editor know the options. The documents are typed `dict[str, Any]`.
+
+## Pages in this section
+
+| Page | Read it to |
+|------|------------|
+| [Installation](./installation.md) | Install the library |
+| [Workspace](./workspace.md) | Open, validate, lint, read, plan, run commands, reach tenants |
+| [Query checks](./validation.md) | Check one query |
+| [Backtest a rule](./backtest.md) | Count the alerts a rule would raise |
+| [Models](./models.md) | Read objects as typed classes |
+| [Platforms](./platforms.md) | Deploy bodies per platform, and platform plugins |
+| [Configuration models](./configuration.md) | How configuration files are checked |
+| [Rust SDK](./rust.md) | Use the `opentide` crate |
+| [TypeScript SDK](./typescript.md) | Use the `@opentide/opentide` npm package |
+| [Migrating to Workspace](./migration.md) | Replace the 0.x Python calls |
+
+## Related
+
+- [Choosing an interface](../usage/choosing-an-interface.md)
+- [CLI reference](../cli/index.md)
+- [MCP server](../mcp/index.md)

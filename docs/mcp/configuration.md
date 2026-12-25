@@ -1,9 +1,11 @@
 ---
 title: MCP configuration
-description: Editor MCP config files, environment variables, and multi-host setup with opentide setup mcp.
+description: Connect your editor or agent to the opentide MCP server, and point it at your detection repository.
 ---
 
 # MCP configuration
+
+Your editor or agent needs a small config file that starts the server. `opentide setup mcp` writes it for you.
 
 ## Automated setup
 
@@ -17,20 +19,17 @@ opentide setup mcp --vscode --generic --yes
 | `--vscode` | `.vscode/mcp.json` | `${workspaceFolder}` |
 | `--cursor` | `.cursor/mcp.json` | `${workspaceFolder}` |
 | `--claude-code` | `.mcp.json` | `${CLAUDE_PROJECT_DIR}` |
-| `--claude-desktop` | Claude Desktop's `claude_desktop_config.json` ([below](#claude-desktop)) | the workspace's absolute path |
-| `--generic` | `opentide.mcp.json` | omitted (cwd discovery); an [Agent Plugins](#agent-plugins) `mcp.json` |
+| `--claude-desktop` | Claude Desktop's own file ([below](#claude-desktop)) | The workspace's absolute path |
+| `--generic` | `opentide.mcp.json` | Not set, so the server looks around |
 
-## Minimal config
+## Write the file by hand
 
-VS Code workspace MCP (`.vscode/mcp.json`) uses a top-level `servers` object. Cursor, Claude Code, Claude Desktop and the generic template use `mcpServers`.
+<Tabs items={['VS Code', 'Cursor', 'Claude Code', 'Generic']} groupId="mcp-host">
+<Tab value="VS Code">
 
-Repo-root placeholders are **host-specific**. VS Code and Cursor expand `${workspaceFolder}`. Claude Code expands `${CLAUDE_PROJECT_DIR}`. The generic file is copied into arbitrary hosts, so it does not set `OPENTIDE_REPO_ROOT` — the server walks up from cwd to the nearest detection workspace (`get_repo_root`). Set an absolute path when cwd is not inside the detection workspace.
+VS Code uses a top-level `servers` object:
 
-### VS Code
-
-The opentide VS Code extension (`opentide.opentide-vscode`; `opentidehq.opentide` on Open VSX) provides the opentide MCP server to VS Code agents itself, with no `.vscode/mcp.json`. Write the file for teammates without the extension. When `.vscode/extensions.json` recommends `opentide.opentide-vscode`, `opentide setup mcp --vscode` says so (`extension_mcp`), and `opentide doctor`'s `mcp_config` passes without the file.
-
-```json
+```json title=".vscode/mcp.json"
 {
   "servers": {
     "opentide": {
@@ -44,9 +43,14 @@ The opentide VS Code extension (`opentide.opentide-vscode`; `opentidehq.opentide
 }
 ```
 
-### Cursor
+The opentide VS Code extension (`opentide.opentide-vscode`; `opentidehq.opentide` on Open VSX) provides the server itself, with no file. Write the file for teammates without it.
 
-```json
+When `.vscode/extensions.json` recommends the extension, `setup mcp --vscode` says so (`extension_mcp`), and `opentide doctor`'s `mcp_config` passes without the file.
+
+</Tab>
+<Tab value="Cursor">
+
+```json title=".cursor/mcp.json"
 {
   "mcpServers": {
     "opentide": {
@@ -60,9 +64,10 @@ The opentide VS Code extension (`opentide.opentide-vscode`; `opentidehq.opentide
 }
 ```
 
-### Claude Code
+</Tab>
+<Tab value="Claude Code">
 
-```json
+```json title=".mcp.json"
 {
   "mcpServers": {
     "opentide": {
@@ -76,15 +81,48 @@ The opentide VS Code extension (`opentide.opentide-vscode`; `opentidehq.opentide
 }
 ```
 
-### Claude Desktop
+</Tab>
+<Tab value="Generic">
 
-Claude Desktop's chat does not start an installed plugin's local MCP servers, so the [Agent Plugin](#agent-plugins) does not give it opentide. `opentide setup mcp --claude-desktop` adds the server to Claude Desktop's own configuration, keeping every other server and setting there:
+```json title="opentide.mcp.json"
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "opentide": {
+      "type": "stdio",
+      "command": "opentide",
+      "args": ["mcp", "start"]
+    }
+  }
+}
+```
+
+This file sets no `OPENTIDE_REPO_ROOT`, because hosts expand different placeholders. Add your host's variable, or a real path.
+
+The file matches the [Agent Plugins 1.0.0](https://agent-plugins.org/specification) `mcp.json` schema, so a plugin can ship it as it is. Setup keeps your other servers and `$schema` when it merges into an existing file.
+
+</Tab>
+</Tabs>
+
+The templates are in `src/opentide/data/setup/mcp/` in the opentide repository.
+
+## Claude Desktop
+
+Claude Desktop's chat does not start a plugin's local MCP servers. Add opentide to Claude Desktop's own config instead:
 
 ```bash
 opentide setup mcp --claude-desktop --yes --path ~/detections
 ```
 
-The file is per user, outside the repository: `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows, and `~/.config/Claude/claude_desktop_config.json` (under `XDG_CONFIG_HOME` when it is set) elsewhere. Claude Desktop expands no placeholder and, started from the Dock or the Start menu, does not have the shell's `PATH`, so both paths in the entry are absolute:
+The file is per user, outside your repository:
+
+| OS | File |
+|----|------|
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Other | `~/.config/Claude/claude_desktop_config.json`, or under `XDG_CONFIG_HOME` |
+
+Claude Desktop expands no placeholders, and may not have your shell's `PATH`. Both paths are therefore absolute:
 
 ```json
 {
@@ -100,41 +138,16 @@ The file is per user, outside the repository: `~/Library/Application Support/Cla
 }
 ```
 
-`command` is the `opentide` that ran setup, found as [`setup mcp`](../cli/setup.md#claude-desktop) describes. In an existing `opentide` entry, `command`, `args` and `env.OPENTIDE_REPO_ROOT` are replaced and your other fields stay: run setup again from another workspace to point Claude Desktop at that one. Then quit and reopen Claude Desktop. A file that is not a JSON object is left unchanged, with a warning. Details: [`setup mcp`](../cli/setup.md#claude-desktop).
+- Setup keeps every other server and setting.
+- It replaces only `command`, `args` and `env.OPENTIDE_REPO_ROOT` in an existing `opentide` entry.
+- A file that is not a JSON object is left unchanged, with a warning.
+- Quit and reopen Claude Desktop afterwards.
 
-### Generic
+To point it at another repository, run setup again from there. See [`setup mcp`](../cli/setup.md#claude-desktop) for how `command` is found.
 
-```json
-{
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
-  "mcpServers": {
-    "opentide": {
-      "type": "stdio",
-      "command": "opentide",
-      "args": ["mcp", "start"]
-    }
-  }
-}
-```
+## Point the server at your repository
 
-The generic file validates against the [Agent Plugins 1.0.0](https://agent-plugins.org/specification) `mcp.json` schema, which requires `$schema` and `type` and allows no other top-level key, so a plugin can ship it as it is; hosts that read `mcpServers` accept the two extra keys. When the generic file is imported into a host that does expand placeholders, add that host's variable (or a real path) yourself. Merging into an existing `opentide.mcp.json` keeps its `$schema` and every other server.
-
-Bundled templates: `src/opentide/data/setup/mcp/`.
-
-## Environment variables
-
-Set in the MCP host's server environment block when the catalogue is not discoverable from the process cwd:
-
-| Variable | Required | Purpose |
-|----------|----------|---------|
-| `OPENTIDE_REPO_ROOT` | When cwd is not the detection repo | Detection content repository root |
-| `OPENTIDE_DATA_ROOT` | No | Changes nothing in this release: the vocabularies are compiled in. It must still name a folder: the server refuses to start otherwise (exit `2`, `usage_invalid_value`) |
-| `DEBUG` | No | Verbose logging |
-| `OPENTIDE_FETCH` | No | `stdio` makes the WASI build's server ask its client to make each tenant request; the native server ignores it ([`opentide mcp`](../cli/mcp.md#tenant-requests-over-stdio-opentide_fetch)) |
-
-If `OPENTIDE_REPO_ROOT` is unset, the server walks up from its working directory to the nearest directory holding `.opentide/` or `objects/`, without leaving the enclosing git checkout, and falls back to the git top level. See [Repository root resolution](../cli/global-options.md#repository-root-resolution). A literal unexpanded token such as `${workspaceFolder}` is treated as a path, not interpolated by the server.
-
-### Cursor example
+Set `OPENTIDE_REPO_ROOT` in your host's server settings when the server does not start inside your detection repository:
 
 ```json
 {
@@ -150,49 +163,53 @@ If `OPENTIDE_REPO_ROOT` is unset, the server walks up from its working directory
 }
 ```
 
+Use an absolute path. The server does not expand a placeholder such as `${workspaceFolder}`: only your host can. This also applies when your editor has opentide's own repository open and your content is elsewhere.
+
+Without the variable, the server walks up from its working directory to the nearest folder with `.opentide/` or `objects/`. It stays inside the git checkout and falls back to the checkout's top. See [repository root resolution](../cli/global-options.md#repository-root-resolution).
+
+### Environment variables
+
+| Variable | Required | What it does |
+|----------|----------|--------------|
+| `OPENTIDE_REPO_ROOT` | When not started in the repository | The detection repository |
+| `DEBUG`, `OPENTIDE_DEBUG` | No | Debug logging. `DEBUG` takes a boolean such as `1` or `true` |
+| `OPENTIDE_DATA_ROOT` | No | Changes nothing here. If set, it must name a folder |
+| `OPENTIDE_FETCH` | No | For the WASI build only, see below |
+
+A bad `OPENTIDE_DATA_ROOT` stops the server with exit `2` (`usage_invalid_value`). `OPENTIDE_FETCH=stdio` makes the WASI build [ask its client for tenant requests](../cli/mcp.md#tenant-requests-over-stdio-opentide_fetch). The native server ignores it.
+
 ## Agent Plugins
 
-The [opentidehq/skills](https://github.com/opentidehq/skills) repository is an [Agent Plugins 1.0](https://agent-plugins.org/specification) package: its root `plugin.json` names it, `skills/` holds the detection skills, and its `mcp.json` starts this server, so one install gives an agent both:
+The [opentidehq/skills](https://github.com/opentidehq/skills) repository is an [Agent Plugins 1.0](https://agent-plugins.org/specification) package. One install gives an agent the detection skills and this server.
 
-```json
-{
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
-  "mcpServers": {
-    "opentide": { "type": "stdio", "command": "opentide", "args": ["mcp", "start"] }
-  }
-}
-```
-
-Install it from the host, with `opentide` on the host's `PATH` (`pip install opentide`):
+Install `opentide` first (`pip install opentide`), on the host's `PATH`. Then:
 
 | Host | Install |
 |------|---------|
-| Claude Code | `/plugin marketplace add opentidehq/skills`, then `/plugin install opentide@opentide`; or, for everyone who opens the project, [`opentide setup skills --plugin`](../cli/setup.md#the-agent-plugin) |
+| Claude Code | `/plugin marketplace add opentidehq/skills`, then `/plugin install opentide@opentide` |
 | VS Code (GitHub Copilot) | **Chat: Install Plugin from Source**, then `https://github.com/opentidehq/skills` |
-| Cursor | **Customize** → Plugins, install from the Git repository |
+| Cursor | **Customize**, then Plugins, install from the Git repository |
 | GitHub Copilot CLI | Install from the Git repository URL |
 
-An Agent Plugins client starts the server in the plugin's own directory, which is the skills package, not your detection repository. The server never serves the plugin as a catalogue. It serves, in order:
+For everyone who opens a project in Claude Code, use [`opentide setup skills --plugin`](../cli/setup.md#the-agent-plugin).
 
-1. `OPENTIDE_REPO_ROOT` or `OPENTIDE_TIDE_WORKSPACE`, when it names a detection workspace;
-2. the plugin directory, when it is itself a detection workspace;
-3. the host's project directory: `CLAUDE_PROJECT_DIR`, else `PWD` (the directory the host was started in), when it lies in a detection workspace.
+### Which repository the plugin's server reads
 
-Otherwise the catalogue tools and resources (`search`, `validation_report`, `opentide://rules`, ...) fail with `workspace_not_found`, naming the plugin directory. They fail the same way wherever the server finds no workspace: started in a folder with no `.opentide/` or `objects/` there or above it, or with `OPENTIDE_REPO_ROOT` naming a folder that does not exist, rather than answering an empty catalogue (`validation_report` would say `ok: true` having checked nothing). The test runs on each call, so a workspace created while the server runs is served; `explain` and offline `validate_query` still work. Set `OPENTIDE_REPO_ROOT` in the host's settings for the server, or add the server to the detection repository itself with [`opentide setup mcp`](#automated-setup), whose files name the project directory.
+A plugin's server starts in the plugin's folder, not in your repository. It takes, in order:
 
-## Multi-repo workspaces
+1. `OPENTIDE_REPO_ROOT` or `OPENTIDE_TIDE_WORKSPACE`, when it names a detection workspace.
+2. The plugin folder, when that is one.
+3. The host's project folder (`CLAUDE_PROJECT_DIR`, else `PWD`), when it is in one.
 
-When the editor workspace is the **opentide package repo** but content lives elsewhere, always set `OPENTIDE_REPO_ROOT` to the detection content root (an absolute path, not an editor placeholder the host will not expand).
+### When no repository is found
 
-## Query validation policy
+Catalogue tools and resources then fail with `workspace_not_found`, naming the folder. The same happens for a server started outside any workspace, or pointed at a folder that does not exist.
 
-Agents must treat `validate_query` responses with `supported: false` as **not validated**: CrowdStrike, Sysdig and Bitdefender with `live: true` (they are checked offline only), and HarfangLab when every rule is YARA. `rules_not_checked` counts the YARA rules a HarfangLab run left out. Never infer a pass.
+The server never answers with an empty catalogue instead. It checks on every call, so a workspace created later is served. `explain` and offline `validate_query` still work.
 
-## Deploy safety
-
-`deploy_rule` defaults to `dry_run=true`. Agents should only set `dry_run=false` with explicit human approval.
+To fix it, set `OPENTIDE_REPO_ROOT` in the host, or add the server to your repository with [`opentide setup mcp`](#automated-setup).
 
 ## Related
 
 - [Tools](./tools.md)
-- [Usage: Agentic setup](../usage/workflows/agentic-setup.md)
+- [Agentic setup](../usage/workflows/agentic-setup.md)

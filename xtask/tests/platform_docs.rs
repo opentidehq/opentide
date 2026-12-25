@@ -378,18 +378,6 @@ fn new_s_platform_choices_are_every_platform() {
 }
 
 #[test]
-fn installation_s_platform_identifiers_are_every_platform() {
-    let page = read("docs/usage/installation.md");
-    let table = rows(section(&page, "### Platform identifiers"));
-    let mut wrong = Vec::new();
-    one_row_each("docs/usage/installation.md", &table, &mut wrong);
-    for row in &table {
-        wrong.extend(backtest_wrong("docs/usage/installation.md", row, 2));
-    }
-    check(&wrong);
-}
-
-#[test]
 fn query_md_s_platform_choices_are_the_query_runners() {
     let page = read("docs/cli/query.md");
     let row = page
@@ -434,7 +422,7 @@ fn setup_md_has_a_flag_for_every_platform() {
 
 #[test]
 fn validate_md_s_offline_and_live_tables_are_the_registry_s() {
-    let page = read("docs/cli/validate.md");
+    let page = read("docs/cli/validate-query.md");
     let mut wrong = Vec::new();
     // The offline engine: one row per platform that has one, and no other,
     // naming the platform's languages.
@@ -447,14 +435,14 @@ fn validate_md_s_offline_and_live_tables_are_the_registry_s() {
         .collect();
     if listed != registry {
         wrong.push(format!(
-            "docs/cli/validate.md, offline engine: lists {listed:?}, the registry has {registry:?}"
+            "docs/cli/validate-query.md, offline engine: lists {listed:?}, the registry has {registry:?}"
         ));
     }
     for row in &offline {
         let missing = unnamed(row.cell(1), platform(&row.id).offline_languages);
         if !missing.is_empty() || row.cells.len() != row.columns {
             wrong.push(format!(
-                "docs/cli/validate.md, offline engine: `{}`'s row {:?} does not name {missing:?}",
+                "docs/cli/validate-query.md, offline engine: `{}`'s row {:?} does not name {missing:?}",
                 row.id,
                 row.cell(1)
             ));
@@ -464,7 +452,7 @@ fn validate_md_s_offline_and_live_tables_are_the_registry_s() {
     let text = section(&page, "### Supported platforms");
     let supported = rows(text);
     one_row_each(
-        "docs/cli/validate.md, supported platforms",
+        "docs/cli/validate-query.md, supported platforms",
         &supported,
         &mut wrong,
     );
@@ -472,19 +460,19 @@ fn validate_md_s_offline_and_live_tables_are_the_registry_s() {
         let p = platform(&row.id);
         if row.cell(1).starts_with('✅') != p.live_check {
             wrong.push(format!(
-                "docs/cli/validate.md: `{}`'s --live is {:?}",
+                "docs/cli/validate-query.md: `{}`'s --live is {:?}",
                 row.id,
                 row.cell(1)
             ));
         }
         if row.cell(2).starts_with('✅') == p.offline_languages.is_empty() {
             wrong.push(format!(
-                "docs/cli/validate.md: `{}`'s offline is {:?}",
+                "docs/cli/validate-query.md: `{}`'s offline is {:?}",
                 row.id,
                 row.cell(2)
             ));
         }
-        wrong.extend(backtest_wrong("docs/cli/validate.md", row, 3));
+        wrong.extend(backtest_wrong("docs/cli/validate-query.md", row, 3));
     }
     let words = |n: usize| {
         [
@@ -503,7 +491,7 @@ fn validate_md_s_offline_and_live_tables_are_the_registry_s() {
     );
     if !text.replace('\n', " ").contains(&sentence) {
         wrong.push(format!(
-            "docs/cli/validate.md: the counts are not {sentence:?}"
+            "docs/cli/validate-query.md: the counts are not {sentence:?}"
         ));
     }
     check(&wrong);

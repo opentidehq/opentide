@@ -1,11 +1,13 @@
 ---
 title: opentide rules
-description: Detection rule maintenance — list rules with no review date, or a review older than a window.
+description: Find detection rules that have no review date, or an old one.
 ---
 
 # opentide rules
 
-Maintenance commands for detection rules. `unreviewed` is a read. It does not validate, deploy, or write `metadata.reviewed`.
+`opentide rules unreviewed` lists the rules that need a review. It only reads: it does not validate, deploy or change them.
+
+## List rules to review
 
 ```bash
 opentide rules unreviewed
@@ -13,20 +15,33 @@ opentide rules unreviewed --older-than 90d
 opentide --json rules unreviewed --older-than 12h
 ```
 
-## `rules unreviewed`
+A rule is listed for one of these reasons:
 
-A rule is listed when any of the following is true, evaluated at the current time `T` against the window `W`:
+| `reason` | The rule |
+|----------|----------|
+| `schema` | Is `rule::1.0`, which cannot record a review |
+| `absent` | Is `rule::1.1` with no `metadata.reviewed` |
+| `stale` | Is `rule::1.1` with a review older than the window |
 
-| Condition | `reason` |
-|-----------|----------|
-| `metadata.schema` is `rule::1.0` | `schema` |
-| `metadata.schema` is `rule::1.1` and `metadata.reviewed` is absent | `absent` |
-| `metadata.schema` is `rule::1.1` and `reviewed` is strictly earlier than `T − W` | `stale` |
+The command reads every `.yaml` and `.yml` file under `objects/rules/`, subfolders included.
 
-A review instant equal to `T − W` is not listed. Date-only values are `00:00:00Z` on that date. The default window is `90d`. `--older-than` also accepts `12h`, `30m`, or a bare positive day count.
+## Set the window
 
-The command walks `objects/rules/**/*.{yaml,yml}`. Exit code is 0 when the window parses, including when rules are listed. A non-positive or unrecognised window is a usage error: it exits `2` with `failure.code` `usage_invalid_value`.
+`--older-than` defaults to `90d`. It also takes hours (`12h`), minutes (`30m`) or a bare number of days.
 
-JSON includes `evaluated_at`, `window`, `count`, and `rules` (`path`, `schema`, `reason`, `reviewed`).
+A review exactly one window old is still fresh. A date without a time means midnight UTC.
 
-Set `metadata.reviewed` on a `rule::1.1` document when a person reviews the rule. `opentide validate`, `deploy`, `share`, and `generate templates` do not fill the field. `rule::1.0` cannot carry it; move the rule to `schema: rule::1.1` first. See [Schema revision](../usage/concepts/schema-revision.md).
+A window that is not positive, or not recognised, exits `2` with `usage_invalid_value`. Otherwise the command exits `0`, even when it lists rules.
+
+With `--json`, you get `evaluated_at`, `window`, `count` and `rules`, each with `path`, `schema`, `reason` and `reviewed`.
+
+## Record a review
+
+Set `metadata.reviewed` on the rule when a person reviews it. No command fills it in.
+
+A `rule::1.0` rule cannot hold the field. Change its `metadata.schema` to `rule::1.1` first. See [Schema revision](../usage/concepts/schema-revision.md).
+
+## Related
+
+- [`opentide validate`](./validate.md)
+- [Schema revision](../usage/concepts/schema-revision.md)

@@ -27,8 +27,8 @@ pub use removed::removing_operator;
 
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken, name_text};
 use crate::syntax_util::{
-    legacy_kind, literal_kind, name, simple_call, simple_ident, simple_primary, span, string_value,
-    text, token_span,
+    legacy_kind, literal_kind, name, simple_call, simple_ident, span, string_value, text,
+    token_span,
 };
 use crate::{Catalog, ColumnName};
 use crate::{ast, catalog};
@@ -752,12 +752,12 @@ impl<'a> Pass<'a> {
         }
         if name == "table" {
             // `table("SigninLogs")`
-            if let Some(arg) = args.first().and_then(|a| simple_primary(a.syntax()))
-                && literal_kind(&arg) == Some(K::STRING)
+            if let Some(arg) = args.first().map(Slot::syntax)
+                && literal_kind(arg) == Some(K::STRING)
             {
                 // An obfuscated name (`table(h"SigninLogs")`) or a run of
                 // literals (`table("Signin" 'Logs')`) names the table too.
-                let table = string_value(&arg).unwrap_or_default();
+                let table = string_value(arg).unwrap_or_default();
                 return self
                     .named_source(&table, scope)
                     .unwrap_or_else(Schema::open);
@@ -799,7 +799,7 @@ impl<'a> Pass<'a> {
     /// are not checked.
     fn check_asim_arguments(&mut self, parser: &catalog::AsimParser, args: &[Slot<ast::Argument>]) {
         let literal_kind_of = |node: &SyntaxNode| -> Option<ArgLiteral> {
-            match literal_kind(&simple_primary(node)?)? {
+            match literal_kind(node)? {
                 K::STRING => Some(ArgLiteral::String),
                 K::NUMBER => Some(ArgLiteral::Number),
                 K::BOOLEAN => Some(ArgLiteral::Boolean),
@@ -2082,9 +2082,8 @@ impl<'a> Pass<'a> {
     }
 
     fn type_of(&self, expr: &SyntaxNode, input: &Schema) -> Option<String> {
-        let node = simple_primary(expr)?;
-        let text = self.text(&node);
-        let primary = match ast::Expr::cast(node)? {
+        let text = self.text(expr);
+        let primary = match ast::Expr::cast(expr.clone())? {
             ast::Expr::NameRef(_) => Primary::Name(text),
             ast::Expr::Literal(literal) => match literal.value()?.kind() {
                 K::STRING => Primary::String,
@@ -2326,10 +2325,9 @@ impl<'a> Pass<'a> {
             Some((column.name.clone(), column.type_name.clone()?))
         };
         let literal = |pass: &Self, n: &SyntaxNode| -> Option<&'static str> {
-            let node = simple_primary(n)?;
-            match literal_kind(&node)? {
+            match literal_kind(n)? {
                 K::STRING => Some("string"),
-                K::NUMBER => Some(if pass.text(&node).contains('.') {
+                K::NUMBER => Some(if pass.text(n).contains('.') {
                     "real"
                 } else {
                     "long"
@@ -2383,10 +2381,8 @@ impl Pass<'_> {
         let literals = |n: &SyntaxNode| -> Vec<(String, ByteSpan)> {
             let mut out = Vec::new();
             let mut one = |node: &SyntaxNode| {
-                if let Some(node) = simple_primary(node)
-                    && let Some(value) = string_value(&node)
-                {
-                    out.push((value, span(&node)));
+                if let Some(value) = string_value(node) {
+                    out.push((value, span(node)));
                 }
             };
             match ast::ExpressionList::cast(n.clone()) {

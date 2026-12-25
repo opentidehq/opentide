@@ -1,5 +1,5 @@
 //! The proxy a request goes through, from `--proxy` / `OPENTIDE_PROXY` and
-//! the standard variables (documented in docs/usage/configuration.md).
+//! the standard variables (documented in docs/cli/global-options.md).
 //!
 //! The precedence, for each scheme: `--proxy`, then `OPENTIDE_PROXY`, then
 //! the scheme's variable (`https_proxy` for `https://` URLs, `http_proxy`

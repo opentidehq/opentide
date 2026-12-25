@@ -6431,4 +6431,14 @@ mod tests {
         assert_eq!(check("(abc){1,5000}", Stack::Es8), Verdict::TooComplex);
         assert_eq!(check("(abc){1,5000}", Stack::Es9), Verdict::Ok);
     }
+
+    /// The automaton answers for a regexp nested [`MAX_DEPTH`] levels and for
+    /// none deeper.
+    #[test]
+    fn a_regexp_too_deep_to_check_has_no_answer() {
+        let nested = |levels: usize| format!("{}a", "~".repeat(levels));
+        // An even run of complements is `a` again.
+        assert_eq!(the_one_text(&nested(MAX_DEPTH)).as_deref(), Some("a"));
+        assert_eq!(matches_everything(&nested(MAX_DEPTH + 1)), None);
+    }
 }

@@ -252,4 +252,44 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(module.write().contains("\"unit\""));
     }
+
+    /// What it is given of where a query runs reaches its lowering.
+    #[test]
+    fn the_platform_and_the_run_are_read() {
+        let module = |language: &str, query: &str, platform, runs| {
+            let given = Given {
+                platform,
+                runs,
+                ..Given::default()
+            };
+            lower(language, query, &given).map(|of| of.module.write())
+        };
+        let sigma = "title: t\nlogsource:\n  product: t\ndetection:\n  s:\n    f|re: 'a.b'\n  condition: s\n";
+        for (platform, dialect) in [("harfanglab", "\"rust\""), ("splunk", "\"pcre\"")] {
+            let made = module("sigma", sigma, platform, Runs::Rule);
+            assert!(made.is_ok_and(|m| m.contains(dialect)), "{platform}");
+        }
+        // A correlation rule's query is a filter; only a search has stages.
+        for (runs, boxed) in [(Runs::Rule, true), (Runs::Search, false)] {
+            let made = module("exabeam", "SELECT user LIMIT 1", "exabeam", runs);
+            assert_eq!(
+                made.map(|m| m.contains("advanced search")),
+                Ok(boxed),
+                "{runs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_says_why_there_is_no_module() {
+        let said = |language| {
+            let made = lower(language, " ", &Given::default());
+            made.err().map(|error| error.to_string())
+        };
+        assert_eq!(
+            said("sql").as_deref(),
+            Some("opentide has no module for sql queries")
+        );
+        assert_eq!(said("kql").as_deref(), Some("the text has no query"));
+    }
 }

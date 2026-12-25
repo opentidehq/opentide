@@ -169,7 +169,7 @@ splunk (inline)
 ✓ PowerShell connects over SMB on tenant prod
 ```
 
-A rule on a tenant gets its own entries, then the file's, each sorted by `name`. The deployed rule matches what the query matches and no applied entry does. A name used in both homes for one rule and platform is `exclusion_duplicate`. A dry run shows the same on each row of its plan, and the compiled body in `--json` ([deploy](../../cli/deploy.md#exclusions)).
+A rule on a tenant gets its own entries, then the file's, each sorted by `name`. The deployed rule matches what the query matches and no applied entry does. A name used in both homes for one rule and platform is `exclusion_duplicate`. A dry run shows the same on each row of its plan, and the compiled body in `--json` ([deploy](../../cli/deploy-results.md#exclusions)).
 
 ## Fields of an entry
 
@@ -217,7 +217,7 @@ opentide checks that a `raw` text only filters (`exclusion_not_a_filter`) and th
 
 - `exclusion_expiring` (warning) from `warn_before` (14 days) before the last day.
 - `exclusion_expired` (warning) after it.
-- `exclusion_lifetime` (error) when an `expires` you add or change is further than `max_lifetime` (365 days) after the date of the head commit. The base is the merge base with the default branch. On a push to the default branch, where that merge base is the pushed commit itself, it is the commit the branch held before the push (GitHub's `before`, GitLab's `CI_COMMIT_BEFORE_SHA`, or `OPENTIDE_PUSH_BASE`), which needs a checkout that holds it. An entry is unchanged when everything it says is as in the base, however it is laid out: a wider `match` or a new name is a change. An unchanged entry is not checked again. With no base to compare with (no git checkout, no default branch, or a shallow clone without the merge base), every entry is compared with today's date, as a warning.
+- `exclusion_lifetime` (error) when an `expires` you add or change is further than `max_lifetime` (365 days) after the date of the head commit. An entry you did not touch is not checked again.
 
 Both durations are settings of `exclusions.toml`:
 
@@ -235,7 +235,7 @@ A deploy that saves [deployment state](deployment-state.md) also writes what eac
 
 ## The nightly job
 
-A deployed query does not change by itself, so an expired exclusion stays on a tenant until the rule is deployed again. `opentide setup ci --exclusions` writes a [nightly job](../workflows/ci-cd.md#nightly-exclusions) that runs [`opentide exclusions hygiene`](../../cli/exclusions.md#hygiene): it deploys the stale rules again, keeps one issue about what needs a person, and opens a pull request that deletes the expired entries.
+A deployed query does not change by itself, so an expired exclusion stays on a tenant until the rule is deployed again. `opentide setup ci --exclusions` writes a [nightly job](../workflows/ci-cd-nightly.md#nightly-exclusions) that runs [`opentide exclusions hygiene`](../../cli/exclusions.md#hygiene): it deploys the stale rules again, keeps one issue about what needs a person, and opens a pull request that deletes the expired entries.
 
 Without `--rearm` the command only reports. Before the first deploy there is no record, so every entry is stale, and the command exits `1`:
 
@@ -338,6 +338,8 @@ One entry does not reach the same thing everywhere. Where the filter lands after
 ## In the editor
 
 The [language server](../../cli/lsp.md#exclusions) checks what deploy will send. It compiles each query once per distinct set of exclusions that apply to the block's tenants, reports the same findings as `opentide validate` on the entry that causes them, greys out expired entries, and shows the number of exclusions in a code lens over the query. An open `exclusions.toml` is checked against the rules it reaches.
+
+Before you write an entry, hover over a rule's `exclusions` key: it says which entries the rule takes and where the filter lands. On a rule that takes an entry only on its keys, completion of `field` offers those keys.
 
 ## Migrating the old Sentinel and Defender form
 

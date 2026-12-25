@@ -5022,6 +5022,8 @@ pub mod codes {
             => "An exclusion's shape is wrong: a missing or unknown key, a bad `name`, a condition with no operator or two, an empty list or string, a network with host bits or a `/0`, both or neither of `match` and `raw`, `let` without `raw` or outside KQL, or the form before exclusions 1.0 (`query`, `tenant`).";
         EXCLUSION_FIELD = "exclusion_field"
             => "A condition's `field` is not a field name of the block's language.";
+        EXCLUSION_FIELD_UNKNOWN = "exclusion_field_unknown"
+            => "An applicable exclusion's condition is on a field that opentide's catalogue of the platform does not have.";
         EXCLUSION_DUPLICATE = "exclusion_duplicate"
             => "Two exclusions have the same `name`: twice in a rule block or in `exclusions.toml`, or in both for one rule and platform.";
         EXCLUSION_TARGETS = "exclusion_targets"

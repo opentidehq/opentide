@@ -3,7 +3,7 @@ two ``deploy`` processes at once.
 
 Mixed into :class:`lifecycle.Lifecycle`. Each step works on rules of its own in a scratch workspace
 (``scenario``) and leaves none on the tenant. The behaviour asserted is the documented one:
-docs/usage/concepts/deployment-state.md and docs/cli/deploy.md (``deploy replay-state``,
+docs/usage/concepts/deployment-state.md and docs/cli/deploy-state.md (``deploy replay-state``,
 ``deploy migrate-state``, "Deleted rule files"); where the docs promise nothing, the step asserts
 what a user would call safe: no rule twice on the tenant.
 """
@@ -115,8 +115,8 @@ class StateScenarios:
             )
             count = session.count(scratch.prefix)
             if session.has(ADOPTS_BY_MARKER):
-                # docs/cli/deploy.md, "Rules found by their marker": each rule is found on the
-                # tenant by its marker and adopted under the id it has.
+                # docs/cli/deploy-cleanup.md, "Rules found by their marker": each rule is found on
+                # the tenant by its marker and adopted under the id it has.
                 self.expect(
                     count == 3,
                     "without the state a deploy adopts each rule and creates none",
@@ -298,9 +298,10 @@ class StateScenarios:
     def step_concurrent_same(self) -> None:
         """Two ``deploy --all`` of the same new rules from one workspace at once.
 
-        The second deploy waits for the first (docs/cli/deploy.md, "Two deploys of one workspace",
-        #4023), so the step asks what a user would: no rule twice on the tenant, a clean result
-        (a document and an exit code) from each process, and a workspace the next deploy puts right.
+        The second deploy waits for the first (docs/cli/deploy-results.md, "Two deploys of one
+        workspace", #4023), so the step asks what a user would: no rule twice on the tenant, a
+        clean result (a document and an exit code) from each process, and a workspace the next
+        deploy puts right.
         """
         session = self.session
         with self.scenario("race", rules=4) as scratch:

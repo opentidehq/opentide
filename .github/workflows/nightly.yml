@@ -9,8 +9,9 @@
 # SDK conformance, coverage, the benchmarks, the vendor-parser oracles, the
 # proofs' rustdoc, and every package on every target (release-check.yml,
 # without the antivirus gate) with the Windows CLI smoke and the
-# vscode-extension check on its assets. Mutation testing is mutants.yml's and
-# fuzzing engine-fuzz.yml's, each on a schedule of its own.
+# checks of vscode-extension, skills, library and explorer on them. Mutation
+# testing is mutants.yml's and fuzzing engine-fuzz.yml's, each on a schedule
+# of its own.
 #
 # It calls coverage.yml, bench.yml, oracle.yml, platform-e2e.yml and
 # release-check.yml (which calls release-pipeline.yml: two levels). Each job
@@ -646,7 +647,7 @@ jobs:
 
   # Every package on every target, installed on its OS, and Python 3.11-3.15
   # with the full E2E set: a release pull request's check (release-check.yml),
-  # without the antivirus gate. The two jobs below take its artifacts.
+  # without the antivirus gate. The jobs below take its artifacts.
   packages:
     name: Packages
     permissions:
@@ -723,6 +724,70 @@ jobs:
           uv run pytest tests/test_cli/e2e/test_launcher_signals_e2e.py
           -m cli_smoke -q --no-cov
 
+  # Three repositories that depend on opentide, on this run's build before it is released: their
+  # own checks otherwise start at the published one. Each job names its repository, so the
+  # nightly's issue does too. A failure is a defect here, or a change that repository needs before
+  # the release (the release-management skill, Step 0). Their `main`, as a release meets it.
+  companions:
+    name: Companions (opentidehq/${{ matrix.repository }})
+    needs: packages
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        repository: [skills, library, explorer]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: opentidehq/${{ matrix.repository }}
+          ref: main
+          path: companion
+          persist-credentials: false
+      - name: The repository's revision
+        run: echo "$(git -C companion remote get-url origin) main at $(git -C companion rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.repository != 'explorer'
+        with:
+          name: wheels-linux-x64
+          path: .wheel
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.repository != 'explorer'
+        with:
+          python-version: "3.13"
+      - name: Install this run's wheel
+        if: matrix.repository != 'explorer'
+        run: python -m pip install --disable-pip-version-check .wheel/opentide-*.whl
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.repository == 'explorer'
+        with:
+          name: engine-asset-wasm
+          path: .wasm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.repository == 'explorer'
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      # The pnpm its package.json pins (`packageManager`).
+      - name: pnpm
+        if: matrix.repository == 'explorer'
+        run: corepack enable pnpm
+
+      - name: Its checks, on this run's build
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+        run: |
+          shopt -s nullglob
+          scripts/ci/companion.sh "${REPOSITORY}" companion .wasm/opentide-wasm-web-*.zip
+
   # The nightly's one issue ("Nightly CI failure", label `nightly-failure`): opened or
   # commented on with the failed jobs by family, new ones first, and closed by a nightly on
   # development that passes (scripts/ci/run_report.py). It reads the run's jobs, so it waits
@@ -747,6 +812,7 @@ jobs:
       - verusdoc
       - packages
       - cli-windows-smoke
+      - companions
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

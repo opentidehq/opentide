@@ -159,6 +159,43 @@ fn an_expired_exclusion_is_greyed_and_not_compiled() {
     assert_eq!(found[0]["tags"], json!([1]), "{published:?}");
 }
 
+/// A host's `visibility.toml` declares the columns where the workspace's
+/// configuration declares none: they are not unknown.
+#[test]
+fn a_column_the_host_s_visibility_declares_does_not_warn() {
+    let entries = format!(
+        "    exclusions:\n{}",
+        entry("own", "alpha", "match: [{field: Contoso_Column, is: b}]"),
+    );
+    let text = rule("SecurityEvent", &entries);
+    let visibility = "[[logsources]]\nname = \"SecurityEvent\"\ndescription = \"d\"\n\
+                      system = \"sentinel\"\n[logsources.columns]\n\
+                      Contoso_Column = { type = \"string\" }\n";
+    for (options, warned) in [
+        (Value::Null, 1),
+        (json!({ "workspace": { "visibility": visibility } }), 0),
+    ] {
+        let fixture = Fixture::new("declared", &text);
+        let mut lsp = Lsp::spawn();
+        lsp.request(
+            "initialize",
+            json!({
+                "capabilities": {},
+                "rootUri": file_uri(&fixture.root),
+                "initializationOptions": options,
+            }),
+        );
+        lsp.notify("initialized", json!({}));
+        let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+        let found = exclusion(&published);
+        assert_eq!(found.len(), warned, "{published:?}");
+        assert!(
+            found.iter().all(|d| d["code"] == "exclusion_field_unknown"),
+            "{published:?}"
+        );
+    }
+}
+
 #[test]
 fn a_watched_change_of_exclusions_toml_checks_the_open_rule_again() {
     // The query's `;` ends the statement, so any filter after it is at fault.

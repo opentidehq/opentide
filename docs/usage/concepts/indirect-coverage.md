@@ -1,55 +1,17 @@
 ---
 title: Indirect coverage
-description: How a rule that implements a reused signal also covers the other objectives that include it, why that coverage is partial, and where it shows.
+description: Understand why a rule can partly cover objectives it does not name, and where opentide shows it.
 ---
 
 # Indirect coverage
 
-A rule names one thing in `detection_model`: an objective, or one signal defined under an objective. Since `objective::1.1` an objective may also [reuse a signal](object-model.md) another objective defines, so the same signal can sit in several objectives. A rule that implements the signal then covers more than the one objective it names.
-
-## Terms
-
-- **Effective signals** of an objective: the signals its `objective.signals` entries name, in list order, each once. A definition counts when it is the workspace's definition of its UUID (the first one met; a later duplicate does not). A binding counts when its UUID names such a definition. A binding that names nothing, a binding on `objective::1.0` and an entry that mixes `reuse` with definition fields are left out. A UUID compares without regard to case (ASCII letters) and is never trimmed, as `opentide validate` compares it: a value with blanks around a UUID names no signal, objective or threat.
-- **Direct** coverage: the objective the rule's `detection_model` names, or the objective that owns the signal it names.
-- **S**, the signals the rule implements: the one signal it names, or every effective signal of the objective it names.
-- **Indirect** coverage: every other objective whose effective signals include a signal of S.
-
-## Direct and indirect
-
-| The rule's `detection_model` | Direct | S |
-|------------------------------|--------|---|
-| An objective | that objective | its effective signals |
-| A signal | the objective that defines it, scoped to that signal | that signal alone |
-
-An indirect objective has exactly one **reason**:
-
-| Reason | When |
-|--------|------|
-| `owns` | the objective defines a signal of S |
-| `shares` | it defines none, and only includes (reuses) some |
-
-If it owns one signal of S and only reuses another, the reason is `owns`. The **via-signals** of an indirect objective are every signal of S that it includes, in ascending UUID order. Indirect objectives are listed in ascending UUID order. The rules of a signal, on the pages and in the diagrams, are listed by rule name, ties by UUID.
-
-Indirect coverage is **partial**: it is the shared signals, not the other objective's whole composition. It is never a second `detection_model`, and the walk stops at S: if A reuses a signal that B defines, and B reuses one that C defines, a rule on A covers A directly and B indirectly, and does not cover C.
-
-ATT&CK techniques are not part of it. A rule's inherited techniques (`opentide info coverage`, the ATT&CK layer) still come from its direct objective and that objective's threats only, so a technique is never counted twice.
-
-## Where it shows
-
-- **`opentide info coverage`** and the MCP **`coverage`** tool: a `rule_coverage` list gives, for each rule that covers the technique, its direct objective, its `scope` and its indirect objectives with the reason, `partial: true`, the via-signals and the threats ([CLI](../../cli/info.md#indirect-coverage), [MCP](../../mcp/tools.md#coverage)). Which rules cover a technique does not change. The MCP **`graph`** tool lists the gaps these objectives and their threats are in as `objectives_indirectly_covered` and `threats_indirectly_covered`.
-- **Objective pages** (`opentide generate docs`): an **Indirect coverage** section lists the rules that cover the objective this way, with the reason and the signals, and says the coverage is partial. A **Reused signals** section names the signals the objective includes and the objective that defines each.
-- **Rule pages**: an **Indirect coverage** section lists the other objectives the rule covers, with the reason, the signals it covers each through and each one's threats, which are covered in part only. The rule's own objective and threats stay the direct coverage.
-- **A signal's section**: *Implemented by* lists every rule that implements the signal: the rules that name it, and the rules that name an objective that includes it, the owner's and those that reuse it.
-- **The coverage diagrams** draw a signal an objective reuses beside its own, its edge labelled `reuse`; a rule's diagram draws the signals it implements and, for each indirect objective, the signals it is covered through and its threats, their edges labelled `partial`.
-- **The explorer** counts each covered objective once. Two objectives that reuse each other's signals are one relation each, however many signals are reused. A rule counts the objectives it covers without naming them (those that include a signal it implements, and the objective that owns the signal it names), and each of those objectives counts the rule, once.
-- **MISP sharing**: an objective's `opentide-relation` values are its threats and the objectives that define the signals it reuses, never itself, each once, ascending. A binding does not change the objective's `content_hash`, which stays the SHA-256 of its document; the ledger line also keeps a fingerprint of those owners (`relations_hash`, only when there are any), so an objective is pushed again when a signal it reuses moves to another owner. Every relation value, a rule's `detection_model` and an objective's threats included, is emitted in lower case; a value that is not a UUID still fails the object.
+A rule names one objective, or one signal, in `detection_model`. Since a signal can be [reused](reusing-signals.md) by other objectives, the rule partly covers those too.
 
 ## An example
 
-Credential Access defines the logon signal:
+Credential Access defines a logon signal:
 
-```yaml
-# objectives/credential-access.yaml
+```yaml title="objectives/credential-access.yaml"
 objective:
   signals:
     - name: Suspicious logon
@@ -59,11 +21,81 @@ objective:
 
 Exfiltration reuses it:
 
-```yaml
-# objectives/exfiltration.yaml
+```yaml title="objectives/exfiltration.yaml"
 objective:
   signals:
     - reuse: 00000000-0000-4000-8099-000000000001
 ```
 
-A rule whose `detection_model` is Credential Access covers it directly, and Exfiltration indirectly with the reason `shares`, through the logon signal. A rule on Exfiltration covers Exfiltration directly and Credential Access indirectly with the reason `owns`.
+| The rule's `detection_model` | Covers directly | Covers indirectly |
+|------------------------------|-----------------|-------------------|
+| Credential Access | Credential Access | Exfiltration, reason `shares` |
+| Exfiltration | Exfiltration | Credential Access, reason `owns` |
+
+## Direct and indirect
+
+**Direct** coverage is the objective the rule names, or the objective that defines the signal it names.
+
+**Indirect** coverage is every other objective that includes one of the signals the rule implements:
+
+- A rule that names a signal implements that signal alone.
+- A rule that names an objective implements all of its signals, its own and reused.
+
+Each indirect objective has one reason:
+
+| Reason | The objective |
+|--------|---------------|
+| `owns` | Defines one of the rule's signals |
+| `shares` | Only reuses some of them |
+
+Indirect coverage is **partial**: it covers the shared signals, not the whole objective.
+
+- It goes one step only. If A reuses a signal of B, and B one of C, a rule on A covers B indirectly and not C.
+- It adds no ATT&CK techniques. A rule's inherited techniques come from its direct objective and that objective's threats.
+- It is never a second `detection_model`.
+
+## Where you see it
+
+| Place | What it shows |
+|-------|---------------|
+| [`opentide info coverage`](../../cli/info.md#indirect-coverage), MCP [`coverage`](../../mcp/tools.md#coverage) | `rule_coverage`: each rule's direct objective, `scope` and indirect objectives |
+| MCP [`graph`](../../mcp/tools.md#graph) | `objectives_indirectly_covered` and `threats_indirectly_covered` |
+| Objective pages from `generate docs` | **Indirect coverage** (the rules) and **Reused signals** sections |
+| Rule pages | **Indirect coverage**: other objectives, the signals and their threats |
+| A signal's section | **Implemented by**: every rule that implements it |
+| Coverage diagrams | Reused signals, with edges labelled `reuse` or `partial` |
+
+`rule_coverage` entries for indirect objectives carry the reason, `partial: true`, the shared signals (`via`) and the threats. Which rules cover a technique does not change.
+
+<details>
+<summary>Exact matching rules</summary>
+
+An objective's effective signals are the signals its `objective.signals` list names, each once, in list order.
+
+- A definition counts when it is the first one with its UUID in the workspace.
+- A reuse counts when its UUID names such a definition.
+- A reuse that names nothing, one on `objective::1.0`, or an entry mixing `reuse` with definition fields, is left out.
+- UUIDs compare without regard to case and are never trimmed, as in `opentide validate`.
+
+Indirect objectives and their `via` signals are listed in ascending UUID order. A signal's rules are listed by name, then UUID.
+
+The explorer counts each covered objective once, and each objective counts the rule once.
+
+</details>
+
+<details>
+<summary>How sharing to MISP treats reused signals</summary>
+
+An objective's `opentide-relation` values are its threats and the objectives that define the signals it reuses. They are never itself, and are listed once each, ascending.
+
+A reuse does not change the objective's `content_hash`, the SHA-256 of its document. The ledger also keeps a `relations_hash` of the owners, so the objective is pushed again when a reused signal moves.
+
+Every relation value is sent in lower case. A value that is not a UUID fails the object.
+
+</details>
+
+## Related
+
+- [Object model](object-model.md)
+- [`opentide info`](../../cli/info.md)
+- [MCP tools](../../mcp/tools.md#coverage)

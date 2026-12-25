@@ -556,7 +556,7 @@ fn special_answers() -> Vec<String> {
 
 /// The platforms whose `403` can be about one query (a table, a stream the
 /// role cannot read), so that it fails that query with the vendor's reason and
-/// leaves the tenant's others to be checked (docs/cli/validate.md, "A `403`
+/// leaves the tenant's others to be checked (docs/cli/validate-query.md, "A `403`
 /// from Log Analytics or Graylog"). Every other `403`, and every `401`, is the
 /// credential's.
 const SCOPED_403: &[&str] = &["sentinel", "graylog"];

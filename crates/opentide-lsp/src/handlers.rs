@@ -2008,7 +2008,15 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
         )?
     } else {
         let host = session.host(doc.root);
-        hover(&host, doc.language, &doc.text, offset)?
+        let documented = hover(&host, doc.language, &doc.text, offset);
+        let reach = (doc.language == LanguageId::TideYaml)
+            .then(|| crate::exclusions::reach_hover(&doc.text, offset))
+            .flatten();
+        match (documented, reach) {
+            (documented, None) => documented?,
+            (None, Some(reach)) => reach,
+            (Some(documented), Some(reach)) => format!("{}\n\n{reach}", documented.trim_end()),
+        }
     };
     Some(lsp::Hover {
         contents: lsp::HoverContents::Markup(markup(session.caps.plaintext_hover, value)),
@@ -2113,6 +2121,12 @@ fn handle_completion(
         && opentide_analysis::tide::injection_at_offset(&doc.text, offset).is_none()
     {
         return None;
+    }
+    if doc.language == LanguageId::TideYaml
+        && let Some(choices) = session.exclusion_field_choices(uri, &doc.text, offset)
+    {
+        let range = completion_edit_range(&doc.text, choices.start, offset);
+        return Some(completion_reply(session, field_items(choices, range)));
     }
     // A dotted field label (`process.parent.name`) replaces the whole dotted
     // prefix already typed. Editors split words at `.`, so plain insertText
@@ -2220,6 +2234,30 @@ fn handle_completion(
         })
         .collect();
     Some(completion_reply(session, items))
+}
+
+/// The items of an exclusion's `field` where the rule says which fields it
+/// takes or has, each replacing the value typed so far (`range`).
+fn field_items(choices: crate::exclusions::FieldChoices, range: lsp::Range) -> Vec<ListedItem> {
+    choices
+        .fields
+        .into_iter()
+        .map(|(label, new_text)| ListedItem {
+            item: lsp::CompletionItem {
+                kind: Some(completion_kind(CompletionKind::Field)),
+                detail: Some(choices.detail.to_owned()),
+                insert_text: Some(new_text.clone()),
+                text_edit: Some(lsp::CompletionTextEdit::Edit(lsp::TextEdit {
+                    range,
+                    new_text,
+                })),
+                label,
+                ..Default::default()
+            },
+            data: None,
+            text_edit_text: None,
+        })
+        .collect()
 }
 
 /// The items completion offers at `offset`, before the editor's shaping:

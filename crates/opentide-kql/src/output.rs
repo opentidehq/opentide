@@ -95,9 +95,67 @@ pub fn output(source: &str, profile: Dialect) -> Option<Output> {
     })
 }
 
+/// The columns a filter appended to a query can read, as far as a schema
+/// says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Documented {
+    /// Their names, as Kusto spells them.
+    pub columns: Vec<String>,
+    /// Where the rows come from: a table's name, or `the union`.
+    pub source: String,
+}
+
+/// The columns after the last operator of `source` under `catalog`: the
+/// documented ones of its tables and the ones the query makes. `None` where
+/// they are not known ([`output`]), and for an ASIM parser's rows that no
+/// operator narrowed, since a source parser may add columns of its own.
+pub fn documented_columns(source: &str, catalog: &Catalog) -> Option<Documented> {
+    let parsed = parse_once(source);
+    if !parsed.errors.is_empty() {
+        return None;
+    }
+    let root = SyntaxNode::new_root(parsed.green);
+    let lines = LineIndex::new(source);
+    let (schema, _) = schema::new_tree::output(&root, source, &lines, catalog)?;
+    let open_ended = match schema.known {
+        Known::Open => return None,
+        Known::Typos => true,
+        Known::Closed => false,
+    };
+    let asim = |column: &std::sync::Arc<schema::Column>| {
+        matches!(column.origin, Some(schema::Origin::Asim { .. }))
+    };
+    if open_ended && schema.columns.iter().any(asim) {
+        return None;
+    }
+    Some(Documented {
+        columns: schema.columns.iter().map(|c| c.name.clone()).collect(),
+        source: schema.describe_source(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documented_columns_are_a_known_table_s_and_the_query_s() {
+        let documented = |query: &str| {
+            documented_columns(query, Catalog::cached(Dialect::Sentinel))
+                .map(|found| (found.columns, found.source))
+        };
+        let (columns, source) = documented("SigninLogs | extend Mine = 1").unwrap();
+        assert_eq!(source, "SigninLogs");
+        assert!(columns.iter().any(|c| c == "Mine"), "{columns:?}");
+        assert!(columns.iter().any(|c| c == "UserPrincipalName"));
+        assert_eq!(
+            documented("_Im_Dns | project SrcIpAddr").unwrap().0,
+            ["SrcIpAddr"]
+        );
+        for silent in ["_Im_Dns", "Custom_CL", "SigninLogs |"] {
+            assert_eq!(documented(silent), None, "{silent}");
+        }
+    }
 
     fn names(query: &str) -> Option<(Vec<String>, bool)> {
         output(query, Dialect::Defender)

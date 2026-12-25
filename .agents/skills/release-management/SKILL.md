@@ -115,6 +115,14 @@ Its notes are `.github/release-notes/v1.0.0-rc.N.md` when that file exists (a sh
 
 **A build to test, nothing published.** release-check.yml's `release` job (`release-pipeline.yml`; nightly, release PR, Run workflow on release-check.yml) keeps the wheels (`wheels-<platform>`) and npm tarballs (`npm-packages`) of a development version for 14 days: `gh run download <run-id> -R opentidehq/opentide -n wheels-linux-x64`, then `uv pip install opentide-*.whl`; `npm install ./2-package/opentide-opentide-*.tgz ./1-native/opentide-opentide-<platform>-*.tgz`. With a Rust toolchain: `uv tool install "git+https://github.com/opentidehq/opentide@<ref>"`.
 
+**The repositories that follow a release.** Before Step 1, read what the last nightly said of them, in its issue ("Nightly CI failure") or its run's summary. The run must hold what the release ships; else Run **Nightly** on `development`. Each red job below is answered before the release, never after it:
+
+| Job | A failure is | Do |
+|-----|--------------|----|
+| `vscode-extension (<suite>, <platform>)` | A defect here, or a test of the extension that a deliberate change broke | It blocks Publish. Fix it here, or merge the test's change into the extension |
+| `What vscode-extension owes this build` | A change the extension has to make; its summary lists each | It does not block Publish, so nothing else will stop you: open the pull request on opentidehq/vscode-extension, merge it, and run the job again |
+| `Companions (opentidehq/skills)`, `(opentidehq/library)`, `(opentidehq/explorer)` | A defect here, or a change that repository has to make | Fix the defect here. For a change, open the pull request there. One its CI can take on the published version merges now; one it cannot (skills: use the platform's `next` in `coverage.json`) says so and merges right after the release |
+
 ### Step 1 — Prepare notes PR (must merge to `development` first)
 
 Create a `docs:` (or `chore:`) PR against `development`.
@@ -200,14 +208,8 @@ Search the repo for the old pin (`opentide==0.1.3` or whatever the previous vers
 | File | Notes |
 |------|--------|
 | `README.md` | The newest stable pin stays (the release check reads it); a candidate adds `pip install --pre opentide` as the first install command, the final release puts the stable pin first again |
-| `docs/index.md` | A candidate: `--pre` in the Quick start, and the sentence after the "latest release" claim saying `pip install opentide` still installs 0.28.1, beside the claim, which stays the newest release. The final release: the claim and the pin name 1.0.0, and that sentence, the `--pre` command and the `release-candidates` link go |
-| `docs/usage/index.md` | Card copy too |
 | `docs/usage/installation.md` | pip and uv pins; the **Release candidates** section: updated by each candidate, removed by the final release |
-| `docs/usage/quickstart.md` | |
-| `docs/usage/why-opentide.md` | Latest-patch mention |
 | `docs/usage/troubleshooting.md` | Pins **and** mention the new patch in the relevant bug sections |
-| `docs/usage/workflows/agentic-setup.md` | |
-| `docs/usage/workflows/ci-cd.md` | Hand-written pipeline examples and the callout above them |
 | `docs/cli/index.md` | A candidate: `--pre` and the candidate's pin, linking the installation page's Release candidates, and the sentence "`pip install opentide` installs 0.28.1". The final release: the release pin, and that sentence, the `--pre` command and the link go (they have no pin, so only `test_a_page_of_the_1_0_api_installs_the_candidate` catches them) |
 | `docs/mcp/index.md` | As `docs/cli/index.md`; its sentence is "… without `--pre` it installs 0.28.1" in the Quick start paragraph |
 | `docs/mcp/installation.md` | As `docs/cli/index.md`; its sentence follows the PyPI install block |

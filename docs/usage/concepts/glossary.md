@@ -1,95 +1,113 @@
 ---
 title: Glossary
-description: Definitions for the opentide terms and acronyms used throughout the docs.
+description: Each opentide word, in a line or two.
 ---
 
 # Glossary
 
-The terms and acronyms you will meet across the opentide docs, defined once. Where a concept has a deeper page, it is linked.
-
-## Objects and content
+## Objects
 
 **Object**
-: A typed unit of detection content — a threat, objective, or rule — stored as YAML under `objects/`. Every object carries a `metadata` block. See [Object model](./object-model.md).
+: One YAML file under `objects/`: a threat, an objective or a rule. See [Object model](./object-model.md).
 
-**Threat (TVM — Threat Vector Model)**
-: A description of *what you defend against*: an actor, technique, or attack surface, with impact and viability ratings. Schema identifier `threat::1.0`, or `threat::1.1`, which writes the chaining relation `precedes` where `threat::1.0` writes `preceeds`.
+**Threat**
+: What you defend against. Also called a threat vector model, or TVM.
 
-**Objective (DOM — Detection Objective Model)**
-: A *detection goal* and the **signals** that satisfy it. An objective references the threats it covers. Schema identifier `objective::1.0`, or `objective::1.1`, which also lets a signal entry reuse a signal another objective defines.
+**Objective**
+: What you want to see when a threat happens. Also called a detection objective model, or DOM.
 
-**Rule (MDR — Managed Detection Rule)**
-: A *deployable detection*, carrying per-platform query configurations and a status. A rule references the objective it implements, or one signal under that objective, via `detection_model`. Schema identifier `rule::1.0`.
+**Rule**
+: A detection you can deploy, with one block for each platform. Also called a managed detection rule, or MDR.
+
+**Platform block**
+: The part of a rule under `configurations.<platform>`: its query and settings for that platform.
 
 **Signal**
-: A discrete piece of evidence inside an objective (e.g. "suspicious logon"), with methodology, entities, and data requirements.
+: One piece of evidence inside an objective, such as "secrets read from outside CI".
 
 **Chaining**
-: The reference graph between objects. Rules point at objectives or their signals (`detection_model`); objectives point at threats (`objective.threats`). Coverage flows the opposite way: threats are covered by objectives, which are implemented by rules. See [Object model](./object-model.md#chaining).
+: The links between objects. A rule names its objective, an objective names its threats, and a threat can name the next one.
 
 **Coverage**
-: What detection exists for a given threat or ATT&CK technique, derived by walking the chaining graph. Reported by `opentide info` and `generate docs`.
-
-## Versioning and schema
-
-**Schema revision (`metadata.schema`)**
-: The structural revision an object conforms to, e.g. `rule::1.0`. Selects the validation model and generated JSON Schema. See [Schema revision](./schema-revision.md).
-
-**Instance version (`metadata.version`)**
-: The business/semantic version of a specific object's content. Git is the authoritative change history. Never used to pick a schema file.
-
-**UUID**
-: The stable identifier for an object. Cross-object references use UUIDs, so renaming or moving files never breaks the graph.
+: The rules that answer a threat or an ATT&CK technique. `opentide info` shows it.
 
 **Vocabulary**
-: A canonical, controlled list of allowed values for a field (e.g. severities, ATT&CK techniques, TLP levels), published in the [specifications](/docs/specifications/specs/vocabularies/catalog/) and bundled with opentide.
-
-## Deployment and operations
-
-**Platform**
-: A SIEM or EDR target opentide deploys to (e.g. Sentinel, Splunk, CrowdStrike). Some platforms also support query validation. See [Platforms](./platforms.md).
-
-**Status**
-: A rule block's lifecycle label, e.g. `DEVELOPMENT`. The set is configuration (`deployment.toml`); each status maps to a strategy. The default statuses, `STAGING` and `PRODUCTION` included, are names like any other: only the strategy they map to matters.
-
-**Strategy**
-: What deploy does with a rule in a given status: `INERT`, `PREVIEW`, `RELEASE`, `UNIVERSAL`, `DISABLEMENT` or `DELETION`. Fixed by the deployment spec. A run deploys `--strategy PREVIEW` or `--strategy RELEASE`, and a tenant's `strategies` say which runs reach it. See [Statuses, strategies and tenants](./statuses-and-strategies.md).
-
-**Staging**
-: Deploying rules in a non-production state for verification before they go live.
-
-**Promotion**
-: Advancing rules from a lower status to a higher one (typically `STAGING → PRODUCTION`), individually or in bulk via `opentide deploy`.
-
-**Run strategy (`--strategy`)**
-: The strategy a deploy carries out: `PREVIEW` (the pull or merge request job) or `RELEASE` (the default-branch job, which also disables and deletes retired rules). It replaced deployment plans (`--plan`, `DEPLOYMENT_PLAN`), removed in 0.17.0. See [Statuses, strategies and tenants](./statuses-and-strategies.md).
-
-**Tenant strategies (`strategies`, `manual`)**
-: The run strategies a tenant accepts, in its platform file; both when omitted. `manual = true` keeps a tenant to the rules that list it. They replaced the tenant `deployment` key.
-
-**Visibility**
-: `visibility.toml`: what a workspace can see, as the assets that produce logs, the log sources that hold them, and the external detectors that already cover parts of the environment. Validated by a generated `visibility` schema. See [the datasets a log source fills](../configuration.md#the-datasets-a-log-source-fills).
-
-**Log source**
-: One `[[logsources]]` entry of `visibility.toml`: one dataset, whose `name` is the KQL table, Splunk sourcetype or Elastic index pattern, with its optional columns. Signals name it in `data.logsources`; the query checks know the dataset and its columns.
+: The fixed list of values a field accepts, such as severities or techniques. See the [catalogue](/docs/specifications/specs/vocabularies/catalog/).
 
 **TLP (Traffic Light Protocol)**
-: The sharing-sensitivity classification on `metadata.tlp` (e.g. `clear`, `green`, `amber`, `red`).
+: Who an object may be shared with, on `metadata.tlp`.
 
-## Tooling and automation
+**Schema revision (`metadata.schema`)**
+: The format a file follows, such as `rule::1.0`. See [Schema revision](./schema-revision.md).
+
+**Instance version (`metadata.version`)**
+: The version of an object's content. You raise it.
+
+## Deploying
+
+**Platform**
+: A security product opentide deploys to, such as Splunk or CrowdStrike. See [Platforms](./platforms.md).
+
+**Tenant**
+: One instance of a platform: a workspace, an organisation or a console. You list them in `.opentide/configurations/platforms/`.
+
+**Status**
+: The `status` of a platform block, such as `STAGING`. Your settings map each status to a strategy.
+
+**Strategy**
+: What a deploy does with a rule: `PREVIEW` (staging), `RELEASE` (production), `UNIVERSAL` (both), `INERT` (nothing), `DISABLEMENT` or `DELETION`. See [Statuses, strategies and tenants](./statuses-and-strategies.md).
+
+**Promotion**
+: The change of a rule's status when it merges, from staging to `PRODUCTION`.
+
+**Dry run**
+: A deploy that shows its plan and sends nothing.
+
+**Marker**
+: A line with the rule's UUID that opentide writes into what it deploys, to find the rule again.
+
+**Deployment state**
+: The files that remember which id each platform gave to each rule. See [Deployment state](./deployment-state.md).
+
+**Drift**
+: A difference between a tenant and the repository, usually an edit in the console. See [`opentide drift`](../../cli/drift.md).
+
+**Exclusion**
+: Expected matches that a rule leaves out, with a reason, an owner and an end date. See [Exclusions](./exclusions.md).
+
+**Backtest**
+: A run of a rule over past data, to count the alerts it would have raised. See [Alert budgets](./alert-budgets.md).
+
+**Alert budget**
+: The number of alerts a rule may raise a day.
+
+## Checking
+
+**Offline check**
+: opentide reads the query itself, on your machine.
+
+**Live check**
+: opentide asks the tenant whether the query is right.
+
+**Diagnostic code**
+: The name of a finding, such as `invalid_ref`. `opentide explain <code>` describes it.
+
+**Visibility**
+: `visibility.toml`: the logs you have, and the detectors that already cover parts of your environment. See [the datasets a log source fills](../configuration.md#the-datasets-a-log-source-fills).
+
+**Log source**
+: One dataset in `visibility.toml`: a KQL table, a Splunk sourcetype or an Elastic index pattern.
+
+## Tools
 
 **Generate**
-: `opentide generate` — compile specs + objects into schemas, templates, the IDE router, and indexes. See [`generate`](../../cli/generate.md).
+: `opentide generate` writes the schemas, templates, snippets, exports and documentation pages.
 
-**Document**
-: `opentide generate docs` — render human wiki pages from loaded objects. See [`generate docs`](../../cli/generate.md).
-
-**Registry**
-: The in-memory index of loaded objects that the Python SDK exposed before `Workspace` (`Opentide.Rules`, `Opentide.Objectives`, …), removed with the Python implementation. See [Migration](../../sdk/migration.md).
+**Workspace**
+: A detection repository. In the [SDK](../../sdk/index.md), the object that opens one.
 
 **MCP (Model Context Protocol)**
-: The protocol opentide's agent server speaks, exposing tools and resources to AI editors. See [MCP](../../mcp/index.md).
+: How AI agents call opentide's tools. See [MCP](../../mcp/index.md).
 
-**SDK**
-: The Python API (`from opentide import Workspace`) for embedding the engine in your own code. See [SDK](../../sdk/index.md).
-
+**Language server**
+: The part of opentide that checks files in your editor as you type. See [`opentide lsp`](../../cli/lsp.md).

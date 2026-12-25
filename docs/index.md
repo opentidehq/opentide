@@ -1,50 +1,35 @@
 ---
 title: opentide
-description: Spec-driven development for agentic detection engineering — validate, generate, deploy, and document detection rules across fourteen security platforms.
+description: Write detections as files, check them on your machine, and ship them to every security platform you run.
 ---
 
 # opentide
 
-**Spec-driven development for agentic detection engineering.** opentide gives every detection an ontology and a taxonomy, so it stays threat-aligned, maintainable and fast to ship, with or without agents. Install it from PyPI, point it at your content repository, and use the CLI, MCP server, or Python SDK to validate objects, generate schemas, deploy rules, and publish documentation.
+opentide turns detections into files you can check, review and deploy, like code. You write a rule once in your repository. opentide checks it before anyone merges it, deploys it to your SIEM or EDR, and tells you when someone changes it there.
 
-## Choose your path
-
-| Section | Audience | Start here |
-|---------|----------|------------|
-| [Usage](./usage/index.md) | Detection engineers setting up and operating repos | [Installation](./usage/installation.md) |
-| [CLI](./cli/index.md) | Operators and CI pipelines | [Global options](./cli/global-options.md) |
-| [MCP](./mcp/index.md) | AI agents and editor integrations | [Installation](./mcp/installation.md) |
-| [SDK](./sdk/index.md) | Python developers embedding opentide | [Workspace](./sdk/workspace.md) |
-
-## Quick start
-
-The latest release is **[1.5.2](./usage/releases.md)** (24 December 2026). The first public release was **0.1.0**.
+Install it and check the version:
 
 ```bash
-pip install 'opentide==1.5.2'
-export OPENTIDE_REPO_ROOT=/path/to/detection-repo
-
-opentide setup --yes --platform sentinel --ci github
-opentide generate
-opentide validate --strict
-opentide deploy --platform sentinel --dry-run --strategy PREVIEW --all
+pip install opentide
+opentide --version
 ```
 
-## Platform coverage
+## Start here
 
-opentide deploys to **fourteen platforms**, checks queries on the tenant on **ten** of them and offline, with no tenant, on **fourteen**. CrowdStrike, HarfangLab, Sysdig and Bitdefender deploy but have no live query check — opentide never fakes validation for those platforms; the offline engine checks their queries (CQL, YARA and Falco conditions) without a tenant. SentinelOne's rule bodies are checked offline as S1QL 2.0, and its hunts as PowerQuery.
+<Cards>
+  <Card title="Quickstart" href="./usage/quickstart.md" description="One rule, checked and ready to deploy, in five minutes." />
+  <Card title="Your first detection" href="./usage/tutorial.md" description="A threat, an objective and a rule for one real attack." />
+  <Card title="How opentide works" href="./usage/how-it-works.md" description="From a file in your repository to an alert on your platform." />
+  <Card title="Your platform" href="./usage/concepts/platforms.md" description="Connect it, write rules for it, see what opentide checks." />
+</Cards>
 
-See [Platforms](./usage/concepts/platforms.md) for the capability matrix.
+## Look something up
 
-## Package surfaces
+| I use | Start with |
+|-------|------------|
+| The command line, or a pipeline | [CLI](./cli/index.md) |
+| An AI agent | [MCP server](./mcp/index.md) |
+| Python, TypeScript or Rust | [SDK](./sdk/index.md) |
+| The exact rules behind each file | [Specifications](/docs/specifications/) |
 
-| Surface | Entry | Ships with |
-|---------|-------|------------|
-| CLI | `opentide` | `pip install opentide` |
-| MCP server | `opentide mcp start` | `pip install opentide` |
-| Python SDK | `from opentide import Workspace` | `pip install opentide` |
-| Platform plugins | `opentide.plugins`, entry points under `opentide.platforms` | your plugin's package |
-
-## For doc site maintainers
-
-This repository ships **Fumadocs-ready** content under `docs/`. See [docs/README.md](./README.md) and [docs/fumadocs/](./fumadocs/) for integration scaffolding when building the website repository.
+[Releases](./usage/releases.md) lists what each version changed.

@@ -19038,3 +19038,92 @@ fn a_push_leaves_a_rule_the_default_branch_does_not_have_to_the_cleanup() {
         }
     }
 }
+
+/// A refused update names the rule on its log line: Exabeam's answer to an
+/// update carries no name.
+#[test]
+fn exabeam_names_the_rule_whose_update_is_refused() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let (setup, env) = exabeam_stand(&server, &rt);
+    let stored = "016dbc1d-a727-43df-a143-9546dcc81a5a";
+    rt.block_on(
+        wiremock::Mock::given(method("PUT"))
+            .and(path(format!("/correlation-rules/v2/rules/{stored}")))
+            .respond_with(wiremock::ResponseTemplate::new(400))
+            .expect(1)
+            .mount(&server),
+    );
+    let uuid = "00000000-0000-4000-8099-000000000094";
+    let ws = stated(
+        "exabeam",
+        &setup,
+        &[("a.yaml", uuid, EXABEAM_BLOCK.to_owned(), stored)],
+    );
+    let captured = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let (sent, _) = tracing::subscriber::with_default(subscriber(layer), || {
+        deploy(
+            ws.path(),
+            "exabeam",
+            &env,
+            &opentide_connectors::builtin(),
+            0,
+        )
+    });
+    rt.block_on(server.verify());
+    assert_eq!(rows(&sent)[0].0, "failed");
+    let log = captured.text();
+    let line = log
+        .lines()
+        .find(|line| line.contains("exabeam_request_rejected"))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(line.contains("Recorded rule"), "{line}");
+}
+
+/// A change of `exclusions.toml` reads the file of the change's base: a link
+/// there is a usage error, not a failed run.
+#[test]
+fn a_link_in_the_bases_configuration_is_a_usage_error() {
+    let ws = workspace("exabeam", "lab", "region = \"eu\"\n", &[]);
+    let configurations = ws.path().join(".opentide/configurations");
+    std::os::unix::fs::symlink("platforms/exabeam.toml", configurations.join("linked")).unwrap();
+    git(ws.path(), &["init", "-q", "-b", "main"]);
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "base"]);
+    std::fs::write(
+        configurations.join("exclusions.toml"),
+        "schema = \"exclusions.policy::1.0\"\n",
+    )
+    .unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "change"]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        ..Args::default()
+    };
+    let (sent, err) = deploy_with(
+        ws.path(),
+        &args,
+        &Env::from_pairs::<String, String>([]),
+        &opentide_connectors::builtin(),
+        0,
+    );
+    assert_eq!(sent.result.exit, ExitCode::Usage, "{err}");
+    let message = sent.result.message.as_deref().unwrap_or_default();
+    assert!(message.contains("is a link or a submodule"), "{message}");
+}

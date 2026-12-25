@@ -155,3 +155,15 @@ pub(super) fn errors(query: &str, platform: PlatformId) -> Vec<(String, String)>
         .map(|diagnostic| (diagnostic.code, diagnostic.message))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::field;
+
+    #[test]
+    fn a_field_is_its_column_then_each_property_read_of_it() {
+        assert_eq!(field("Account"), "Account");
+        assert_eq!(field("Props.user.name"), "Props.user.name");
+        assert_eq!(field("Props.user-name"), "Props['user-name']");
+    }
+}

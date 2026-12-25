@@ -155,3 +155,106 @@ pub(super) fn errors(query: &str) -> Vec<(String, String)> {
         .map(|diagnostic| (diagnostic.code, diagnostic.message))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
+
+    use super::{Term, assemble, errors, predicate, raw_fault};
+
+    fn written(field: &str, operator: Operator) -> Result<String, String> {
+        predicate(&Condition {
+            field: field.into(),
+            operator,
+        })
+        .map_err(|refused| refused.why)
+    }
+
+    fn is(value: Literal) -> Operator {
+        Operator::Is(vec![value])
+    }
+
+    #[test]
+    fn a_value_is_written_as_the_field_holds_it() {
+        let text = |value: &str| is(Literal::Str(value.into()));
+        assert_eq!(
+            written("user", text("a.b")),
+            Ok(r#"user:RGXi("^a\.b$")"#.into())
+        );
+        assert_eq!(
+            written("attachment_count", is(Literal::Int(42))),
+            Ok("attachment_count:42".into())
+        );
+        assert_eq!(
+            written("blocked", is(Literal::Bool(true))),
+            Ok("blocked:true".into())
+        );
+        for (field, holds) in [
+            (
+                "attachment_count",
+                "a number: write the value without quotes",
+            ),
+            (
+                "blocked",
+                "a boolean: write `true` or `false` without quotes",
+            ),
+            ("end_time", "a time"),
+        ] {
+            assert_eq!(
+                written(field, text("1")),
+                Err(format!(
+                    "a string compared with `{field}`, which holds {holds}"
+                ))
+            );
+        }
+        for (field, value, shown) in [
+            ("user", Literal::Int(42), "42"),
+            ("attachment_count", Literal::Bool(true), "true"),
+            ("blocked", Literal::Int(1), "1"),
+        ] {
+            assert_eq!(
+                written(field, is(value)),
+                Err(format!(
+                    "`{shown}` without quotes on `{field}`, which would match it as one word of a \
+                     longer value: write `\"{shown}\"`"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn a_context_table_lookup_is_negated_on_its_own_after_the_other_entries() {
+        let terms = [
+            Term::Raw(r#" user IN "T"."C" "#),
+            Term::Matched("(m)".into()),
+            Term::Raw(r#" a:"b" "#),
+        ];
+        let (query, _) = assemble("  x:1 ", &terms).done();
+        assert_eq!(
+            query,
+            r#"(x:1) AND NOT ((m) OR (a:"b")) AND NOT ((user IN "T"."C"))"#
+        );
+    }
+
+    #[test]
+    fn a_raw_entry_that_is_a_search_is_not_a_filter() {
+        assert_eq!(raw_fault(r#"a:"b""#), None);
+        assert_eq!(
+            raw_fault(r#"a:"b" | SELECT a"#),
+            Some((
+                "exclusion_not_a_filter",
+                "is a search, not a filter: a rule takes no `SELECT` and no pipe".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_language_check_reports_the_errors_of_a_query_and_of_no_other() {
+        assert_eq!(errors(r#"a:"b""#), Vec::new());
+        assert_eq!(codes("a:("), ["exabeam_parse_error"]);
+    }
+
+    fn codes(query: &str) -> Vec<String> {
+        errors(query).into_iter().map(|(code, _)| code).collect()
+    }
+}

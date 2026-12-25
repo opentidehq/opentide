@@ -327,8 +327,7 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "docs/cli/new.md",
         "docs/cli/query.md",
         "docs/cli/setup.md",
-        "docs/cli/validate.md",
-        "docs/usage/installation.md",
+        "docs/cli/validate-query.md",
         "docs/usage/concepts/platforms.md",
         # xtask's duties test: the pages its kept exceptions link to (and those above).
         "docs/cli/deploy.md",
