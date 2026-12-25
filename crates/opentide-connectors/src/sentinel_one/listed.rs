@@ -198,8 +198,8 @@ open(super) spec fn entries(at: At, pages: Seq<Exchange>) -> Seq<Entry> {
     listed::listed::<Place>(at, pages)
 }
 
-open(super) spec fn creates(at: At, by: Exchange, id: Seq<char>) -> bool {
-    creates(at, by, id)
+open(super) spec fn creates(at: At, by: Seq<Exchange>, id: Seq<char>) -> bool {
+    by.len() == 1 && creates(at, by[0], id)
 }
 
 open(super) spec fn shows_gone(at: At, from: Seq<Exchange>, id: Seq<char>) -> bool {

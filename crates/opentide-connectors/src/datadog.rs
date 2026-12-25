@@ -77,6 +77,7 @@ use crate::pace::{Clock, SystemClock};
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::{Ended, RetryPolicy, Step};
 
+mod body;
 mod listed;
 mod read;
 
@@ -84,6 +85,7 @@ use crate::deploy::listed::Why;
 use crate::wire::{Call, Carrier, Line};
 use listed::{Place, Unlisted};
 
+pub use body::{update_body, with_defaults};
 pub use read::LISTING_PAGE;
 
 /// The platform's identifier.
@@ -1287,85 +1289,6 @@ fn tag_set(value: Option<&Json>) -> std::collections::BTreeSet<String> {
     }
 }
 
-/// What Datadog stores in `anomalyDetectionOptions` for an option the rule
-/// leaves out (#3409, read back from every anomaly rule created).
-pub const ANOMALY_DEFAULTS: [(&str, i64); 4] = [
-    ("bucketDuration", 300),
-    ("learningDuration", 24),
-    ("detectionTolerance", 5),
-    ("instantaneousBaselineTimeoutMinutes", 30),
-];
-
-/// What Datadog stores in `newValueOptions` for an option the rule leaves
-/// out (#3409, read back from every new value rule).
-pub const NEW_VALUE_DEFAULTS: [(&str, i64); 2] = [
-    ("learningThreshold", 0),
-    ("instantaneousBaselineTimeoutMinutes", 30),
-];
-
-/// The compiled body with the defaults Datadog holds for what it leaves out
-/// written in (RFC §8.2, "absent equals default"): every query's
-/// `hasOptionalGroupByFields: false`, `groupSignalsBy: []`,
-/// `schedulingOptions: null`, `calculatedFields: []`, an impossible
-/// travel rule's `detectIpTransition: false`, an anomaly rule's
-/// [`ANOMALY_DEFAULTS`] and a new value rule's [`NEW_VALUE_DEFAULTS`], each
-/// with `instantaneousBaseline: false`. The comparison reads it, so a value
-/// set on the tenant (a signal grouping, an optional group-by field turned
-/// on in the UI) is a difference; the update sends it, so the difference is
-/// cleared and the next deploy finds the rule unchanged.
-pub fn with_defaults(compiled: &Json) -> Json {
-    let Json::Object(fields) = compiled else {
-        return compiled.clone();
-    };
-    let mut fields = fields.clone();
-    if let Some(Json::Array(queries)) = fields.get_mut("queries") {
-        for query in queries {
-            if let Json::Object(query) = query {
-                query
-                    .entry("hasOptionalGroupByFields".to_owned())
-                    .or_insert(Json::Bool(false));
-            }
-        }
-    }
-    if let Some(Json::Object(options)) = fields.get_mut("options")
-        && let Some(Json::Object(travel)) = options.get_mut("impossibleTravelOptions")
-    {
-        travel
-            .entry("detectIpTransition".to_owned())
-            .or_insert(Json::Bool(false));
-    }
-    if let Some(Json::Object(options)) = fields.get_mut("options") {
-        for (key, defaults) in [
-            ("anomalyDetectionOptions", &ANOMALY_DEFAULTS[..]),
-            ("newValueOptions", &NEW_VALUE_DEFAULTS[..]),
-        ] {
-            if let Some(Json::Object(method)) = options.get_mut(key) {
-                method
-                    .entry("instantaneousBaseline".to_owned())
-                    .or_insert(Json::Bool(false));
-                for (name, value) in defaults {
-                    method
-                        .entry((*name).to_owned())
-                        .or_insert(Json::Int(*value));
-                }
-            }
-        }
-    }
-    // A `PUT` keeps what it leaves out (RFC 0031, probed on a schedule): a
-    // rule without a schedule, or without calculated fields, clears each,
-    // whether or not it has the other (#4778).
-    fields
-        .entry("schedulingOptions".to_owned())
-        .or_insert(Json::Null);
-    fields
-        .entry("calculatedFields".to_owned())
-        .or_insert_with(|| Json::Array(Vec::new()));
-    fields
-        .entry("groupSignalsBy".to_owned())
-        .or_insert_with(|| Json::Array(Vec::new()));
-    Json::Object(fields)
-}
-
 /// The properties opentide owns ([`OWNED`]) whose value on the tenant's rule
 /// differs from the compiled body, in [`OWNED`]'s order: empty when the rule
 /// is unchanged. Tags are a set; queries and cases keep their order; a
@@ -1856,19 +1779,6 @@ fn put_answered(reply: &Reply, rule: &RuleDeploy, rule_id: &str, outcome: &mut R
         }
         _ => outcome.failure = Some(failed(&api_error(&action, &reply.answer))),
     }
-}
-
-/// The `PUT` body: the compiled body
-/// with Datadog's defaults written in ([`with_defaults`]), without `type`,
-/// which the update does not take, and with the `version` the `GET` read.
-pub fn update_body(compiled: &Json, version: Json) -> Object {
-    let mut body = match with_defaults(compiled) {
-        Json::Object(fields) => fields,
-        _ => Object::new(),
-    };
-    crate::deploy::body::unset(&mut body, "type");
-    crate::deploy::body::set(&mut body, "version", version);
-    body
 }
 
 fn missing(rule_id: &str) -> Event {
