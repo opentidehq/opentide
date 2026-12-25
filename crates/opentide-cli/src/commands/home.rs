@@ -357,7 +357,7 @@ pub fn next_steps(facts: &Facts) -> Vec<(&'static str, &'static str)> {
 /// `path` as the reader types it from `cwd`: `.`, `../..` or `detections`
 /// where one holds the other, else `~/…`, else whole.
 pub fn workspace_path(path: &Path, cwd: &Path, home: Option<&Path>) -> String {
-    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let resolve = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let here = resolve(cwd);
     let target = resolve(path);
     if target.starts_with(&here) || here.starts_with(&target) {
@@ -867,5 +867,101 @@ mod tests {
         let env =
             crate::env::Env::from_pairs([("GIT_CEILING_DIRECTORIES", ceiling.to_string_lossy())]);
         assert_eq!(git_state(&inner, &env), None);
+    }
+
+    /// The lines of the screen for `facts`, narrow and uncoloured, each
+    /// trimmed.
+    fn rows(facts: &Facts) -> Vec<String> {
+        let screen = Screen {
+            colour: Colour::None,
+            width: 40,
+            cwd: Path::new("/w"),
+            home: None,
+        };
+        render(facts, &screen)
+            .lines()
+            .map(|line| line.trim().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_screen_says_what_the_workspace_lacks() {
+        let mut facts = facts();
+        facts.git = Some("main, clean".into());
+        facts.schemas = false;
+        facts.platforms = vec![("elastic".into(), 0)];
+        let shown = rows(&facts);
+        for wanted in [
+            "workspace  .  git: main, clean",
+            "health  ! schemas not generated yet",
+            "platforms  elastic (no tenant yet)",
+        ] {
+            assert!(
+                shown.iter().any(|row| row == wanted),
+                "{wanted}: {shown:#?}"
+            );
+        }
+        facts.platforms.clear();
+        let shown = rows(&facts);
+        assert!(
+            shown.iter().any(|row| row == "platforms  none enabled"),
+            "{shown:#?}"
+        );
+    }
+
+    /// Rules for a platform nobody has a tenant of: the dry run shows what a
+    /// deploy would do.
+    #[test]
+    fn a_platform_without_a_tenant_suggests_a_dry_run() {
+        let mut facts = facts();
+        facts.platforms = vec![("elastic".into(), 1), ("splunk".into(), 0)];
+        assert_eq!(
+            next_steps(&facts)[1],
+            (
+                "opentide deploy --strategy PREVIEW --all --dry-run",
+                "see what a deploy would do"
+            )
+        );
+    }
+
+    /// A workspace neither above nor below the working folder is shown from
+    /// home, or in full when it is not under home.
+    #[test]
+    fn a_workspace_elsewhere_is_shown_from_home_or_in_full() {
+        let home = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(home.path()).unwrap();
+        for folder in ["here", "detections/mine"] {
+            std::fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        let other = tempfile::tempdir().unwrap();
+        let target = home.join("detections/mine");
+        let here = home.join("here");
+        assert_eq!(
+            workspace_path(&target, &here, Some(&home)),
+            "~/detections/mine"
+        );
+        for elsewhere in [Some(other.path()), None] {
+            assert_eq!(
+                workspace_path(&target, &here, elsewhere),
+                target.to_string_lossy().replace('\\', "/")
+            );
+        }
+    }
+
+    /// Only a platform file that reads is counted; the others do not stop
+    /// the listing.
+    #[test]
+    fn a_file_that_does_not_read_is_left_out_of_the_platforms() {
+        let folder = tempfile::tempdir().unwrap();
+        let enabled = "[platform]\nenabled = true\n";
+        for (name, bytes) in [
+            ("a-notes.md", enabled.as_bytes()),
+            ("b.toml", &b"\xff"[..]),
+            ("c.toml", b"[platform\n"),
+            ("splunk.toml", enabled.as_bytes()),
+        ] {
+            std::fs::write(folder.path().join(name), bytes).unwrap();
+        }
+        assert_eq!(platforms(folder.path()), [("splunk".to_owned(), 0)]);
     }
 }

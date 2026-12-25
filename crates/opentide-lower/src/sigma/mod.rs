@@ -100,7 +100,7 @@ pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
             Plan::union(plans)
         }
     };
-    session.finish(main)
+    session.finish_boxing(main)
 }
 
 /// Tells the session what the file's text has: each condition and correlation is a stage, and each

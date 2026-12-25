@@ -1217,3 +1217,319 @@ fn report(rule: Option<&Rule>, all: &[Explained], terminal: &Terminal) -> Report
     }
     report
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_compile::backtest::schedule::Clock;
+    use opentide_core::sysdig::{Definition, DefinitionKind, FalcoWorkspace};
+    use opentide_lower::alert::{Alert, Schedule, Unit, When};
+    use opentide_lower::explain::Closed;
+
+    use super::*;
+    use crate::mode::Mode;
+
+    /// `explain query` with these options, its stdin being `stdin`.
+    fn ran(args: &Args, stdin: &dyn Fn() -> std::io::Result<String>) -> Report {
+        let env = Env::from_pairs(Vec::<(String, String)>::new());
+        let terminal = Terminal::plain(Mode::Json);
+        let cwd = tempfile::tempdir().unwrap();
+        run(
+            args,
+            &Context {
+                repo: None,
+                env: &env,
+                cwd: cwd.path(),
+                terminal: &terminal,
+                stdin,
+            },
+        )
+    }
+
+    /// The failure's code, argument and message, and the exit code.
+    fn refused(report: &Report) -> (ExitCode, &str, &str, &str) {
+        let failure = report.outcome.failure.as_ref().unwrap();
+        (
+            report.outcome.exit_code,
+            &failure.code,
+            failure.argument.as_deref().unwrap_or_default(),
+            &failure.message,
+        )
+    }
+
+    /// A query on `sentinel`, or on none.
+    fn query(text: &str) -> Args {
+        Args {
+            query: Some(text.to_owned()),
+            platform: Some("sentinel".to_owned()),
+            ..Args::default()
+        }
+    }
+
+    #[test]
+    fn a_context_is_shown_by_where_it_runs_and_not_by_its_environment() {
+        let env = Env::from_pairs([("TOKEN", "secret")]);
+        let terminal = Terminal::plain(Mode::Json);
+        let cx = Context {
+            repo: Some("x"),
+            env: &env,
+            cwd: Path::new("/w"),
+            terminal: &terminal,
+            stdin: &|| Ok(String::new()),
+        };
+        assert_eq!(
+            format!("{cx:?}"),
+            r#"Context { repo: Some("x"), cwd: "/w", .. }"#
+        );
+    }
+
+    #[test]
+    fn a_query_of_a_dash_is_read_from_stdin() {
+        let report = ran(&query("-"), &|| Ok("SigninLogs | take 5\n".to_owned()));
+        let Some(Json::Array(queries)) = report.outcome.data.get("queries") else {
+            panic!("{:?}", report.outcome);
+        };
+        assert_eq!(
+            queries[0].get("query").and_then(Json::as_str),
+            Some("SigninLogs | take 5")
+        );
+
+        let report = ran(&query("-"), &|| Err(std::io::Error::other("broken")));
+        assert_eq!(
+            refused(&report),
+            (
+                ExitCode::Usage,
+                code::USAGE_INVALID_VALUE,
+                "QUERY",
+                "cannot read the query from stdin: broken"
+            )
+        );
+    }
+
+    #[test]
+    fn a_plugins_platform_has_no_module() {
+        let args = Args {
+            platform: Some("acme".to_owned()),
+            ..query("a")
+        };
+        assert_eq!(
+            refused(&ran(&args, &|| Ok(String::new()))),
+            (
+                ExitCode::Usage,
+                code::USAGE_INVALID_VALUE,
+                "--platform",
+                "acme is a plugin's platform: opentide has no module for its queries"
+            )
+        );
+    }
+
+    #[test]
+    fn a_query_files_name_says_its_language_and_one_the_platform_does_not_take_is_refused() {
+        let cwd = tempfile::tempdir().unwrap();
+        std::fs::write(cwd.path().join("q.spl"), "index=main").unwrap();
+        let args = Args {
+            platform: Some("sentinel".to_owned()),
+            query_file: Some("q.spl".to_owned()),
+            ..Args::default()
+        };
+        let env = Env::from_pairs(Vec::<(String, String)>::new());
+        let report = run(
+            &args,
+            &Context {
+                repo: None,
+                env: &env,
+                cwd: cwd.path(),
+                terminal: &Terminal::plain(Mode::Json),
+                stdin: &|| Ok(String::new()),
+            },
+        );
+        assert_eq!(
+            refused(&report),
+            (
+                ExitCode::Usage,
+                code::USAGE_INVALID_VALUE,
+                "--query-file",
+                "sentinel: kql; not spl"
+            )
+        );
+    }
+
+    /// The page of a query given as text.
+    fn page(language: &str, text: &str) -> String {
+        explain(Asked {
+            language: language.to_owned(),
+            text: text.to_owned(),
+            ..Asked::default()
+        })
+        .page()
+    }
+
+    #[test]
+    fn a_page_says_each_thing_it_does_not_compute_and_each_limit_at_its_place() {
+        for (language, text, line) in [
+            (
+                "kql",
+                "T | where tolong(x) > 5",
+                "  1 column read as another type, where the value has a form that opentide does \
+                 not convert\n",
+            ),
+            (
+                "kql",
+                "T | where tostring(x) == 'a' and toint(y) == 2",
+                "  2 columns read as another type, where the value has a form that opentide does \
+                 not convert\n",
+            ),
+            (
+                "kql",
+                "T | summarize make_set(x) by y",
+                "  set max: 1048576, the default (1:15)\n",
+            ),
+            (
+                "spl",
+                "index=main | map search=\"search x\"",
+                "  map: it is known only when the query runs (1:14)\n",
+            ),
+            (
+                "cql",
+                "callFunction(\"lower\", field=a)",
+                "  callFunction: it is known only when the query runs (1:1)\n",
+            ),
+        ] {
+            let page = page(language, text);
+            assert!(page.contains(line), "{text}: {page}");
+        }
+    }
+
+    #[test]
+    fn a_box_of_an_exclusion_is_placed_by_the_exclusions_name() {
+        let explained = Explained {
+            asked: Asked {
+                platform: Some(PlatformId::Sentinel),
+                language: "kql".to_owned(),
+                label: Some("x".to_owned()),
+                text: "T".to_owned(),
+                ..Asked::default()
+            },
+            module: Some((
+                String::new(),
+                String::new(),
+                Notes {
+                    closed: vec![Closed {
+                        name: "f".to_owned(),
+                        why: "closed".to_owned(),
+                        conversion: false,
+                        at: None,
+                        exclusion: Some("lab".to_owned()),
+                    }],
+                    ..Notes::default()
+                },
+            )),
+            left_out: Vec::new(),
+            left_out_of_exclusions: Vec::new(),
+            reason: None,
+        };
+        assert_eq!(
+            explained.page(),
+            "sentinel · kql · x\n\nNot computed: the result depends on it\n  f: only the vendor \
+             knows what it gives (exclusion lab)\n"
+        );
+    }
+
+    #[test]
+    fn why_a_box_is_one_is_said_in_words() {
+        for (of, says) in [
+            ("closed", "only the vendor knows what it gives"),
+            ("unresolved", "its definition is not in the workspace"),
+            ("unsupported", "the module cannot say it"),
+            ("dynamic", "it is known only when the query runs"),
+            ("new", "new"),
+        ] {
+            assert_eq!(why(of), says);
+        }
+    }
+
+    #[test]
+    fn an_alert_level_that_the_module_does_not_take_is_said_and_the_query_is_explained() {
+        let asked = Asked {
+            language: "kql".to_owned(),
+            text: "T | where a == 1".to_owned(),
+            level: Some(extract::Level::new(
+                Alert::new(Schedule::new(When::Stream, None), Unit::Group(Vec::new())),
+                Clock::Event,
+            )),
+            ..Asked::default()
+        };
+        let explained = explain(asked);
+        assert_eq!(
+            explained.asked.missing,
+            ["when it runs and what it raises: one term at least is expected"]
+        );
+        assert!(explained.module.is_some());
+    }
+
+    #[test]
+    fn the_workspaces_definitions_are_those_of_the_tenant_each_appended_to_its_base() {
+        let entry = |kind, name: &str, append, text: &str, tenant: &str| Definition {
+            kind,
+            name: name.to_owned(),
+            append,
+            condition: match kind {
+                DefinitionKind::Macro => text.to_owned(),
+                DefinitionKind::List => String::new(),
+            },
+            items: match kind {
+                DefinitionKind::Macro => Vec::new(),
+                DefinitionKind::List => vec![text.to_owned()],
+            },
+            tenants: vec![tenant.to_owned()],
+            path: "platforms/sysdig.toml".to_owned(),
+        };
+        let (of_macro, of_list) = (DefinitionKind::Macro, DefinitionKind::List);
+        let workspace = FalcoWorkspace {
+            definitions: vec![
+                entry(of_macro, "shell", false, "old", "lab"),
+                entry(of_macro, "shell", false, "proc.name = sh", "lab"),
+                entry(of_macro, "shell", true, "or proc.name = bash", "lab"),
+                entry(of_macro, "shell", true, "or proc.name = soc", "soc"),
+                entry(of_list, "tools", false, "nc", "lab"),
+                entry(of_list, "tools", true, "socat", "lab"),
+                entry(of_list, "others", true, "x", "lab"),
+                entry(of_macro, "tools", true, "or x", "lab"),
+            ]
+            .into(),
+            tenants: vec!["lab".to_owned(), "soc".to_owned()],
+        };
+        let mut of = Definitions::default();
+        let mut missing = Vec::new();
+        define(&mut of, &workspace, Some("lab"), &mut missing);
+        assert_eq!(
+            of.macros.into_iter().collect::<Vec<_>>(),
+            [(
+                "shell".to_owned(),
+                "proc.name = sh or proc.name = bash".to_owned()
+            )]
+        );
+        assert_eq!(
+            of.lists.into_iter().collect::<Vec<_>>(),
+            [(
+                "tools".to_owned(),
+                vec!["nc".to_owned(), "socat".to_owned()]
+            )]
+        );
+        // A list is no base for a macro of its name, and a macro none for a list.
+        assert_eq!(
+            missing,
+            [
+                "what platforms/sysdig.toml appends to others, which the workspace does not define",
+                "what platforms/sysdig.toml appends to tools, which the workspace does not define",
+            ]
+        );
+
+        // Without a tenant, those of every tenant.
+        let mut of = Definitions::default();
+        define(&mut of, &workspace, None, &mut Vec::new());
+        assert_eq!(
+            of.macros["shell"],
+            "proc.name = sh or proc.name = bash or proc.name = soc"
+        );
+    }
+}

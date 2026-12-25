@@ -109,6 +109,10 @@ pub struct World {
     /// Those of them a production job left: the default branch changed the
     /// rule's kind, and what it had is a person's to remove.
     pub outkinded_by_production: BTreeSet<(&'static str, String)>,
+    /// Copies of closed pull requests whose cleanup met trouble, by host and
+    /// id: the record still names each, and the daily cleanup deletes it
+    /// (docs/cli/deploy-cleanup.md, "deploy retire-staging").
+    pub uncleaned: BTreeSet<(&'static str, String)>,
     /// Rules whose file the default branch had and deleted.
     pub deleted: BTreeSet<Letter>,
     /// Rules whose shard was lost and that no production job has deployed
@@ -160,6 +164,7 @@ impl World {
             second_reports: BTreeSet::new(),
             outkinded: BTreeSet::new(),
             outkinded_by_production: BTreeSet::new(),
+            uncleaned: BTreeSet::new(),
             deleted: BTreeSet::new(),
             shard_lost: BTreeSet::new(),
             unrecorded: BTreeSet::new(),
@@ -429,6 +434,7 @@ impl World {
         self.note_outkinded(&ran);
         self.note_staged(&ran, settled);
         self.note_copies_adrift(&ran);
+        self.note_uncleaned(&ran);
         self.last = Some(Last {
             job: ran.job.clone(),
             met_trouble: ran.met.is_some(),
@@ -838,6 +844,26 @@ impl World {
         self.adrift.extend(&left & &unnamed);
     }
 
+    /// Notes the copies the cleanup *ran* of a closed pull request did not get
+    /// to delete because it met trouble: they wait for a cleanup that meets
+    /// none, or for a job that changes what the record says of them. A cleanup
+    /// that met none and left a copy is excused nothing.
+    fn note_uncleaned(&mut self, ran: &Ran) {
+        let tenants = self.pipeline.tenants.iter();
+        let closed: BTreeSet<_> = tenants
+            .flat_map(|tenant| {
+                let ids = self.held_by_closed_pulls(tenant.names());
+                ids.into_iter().map(|id| (tenant.host, id))
+            })
+            .collect();
+        self.uncleaned.retain(|copy| closed.contains(copy));
+        match (&ran.job, ran.met) {
+            (Job::ClosedCleanup { .. }, Some(_)) => self.uncleaned.extend(closed),
+            (Job::DailyCleanup, None) => self.uncleaned.clear(),
+            _ => {}
+        }
+    }
+
     /// The copies the cleanup *ran* left to a production that has lost its
     /// shard. The default branch deploys the rule there, so the record lets go
     /// of the copy a closed pull request made (docs/cli/deploy-cleanup.md, "deploy
@@ -914,10 +940,19 @@ impl World {
     /// merged ones hold, with the rules those replace (docs/cli/deploy.md, "A
     /// `PREVIEW`-only tenant's own prune").
     pub fn left_to_the_cleanup(&self, tenant: Tenant) -> BTreeSet<String> {
-        let platform = self.pipeline.platform.id;
         let mut ids = self.recorded(tenant, &["displaced", "duplicates"]);
-        for record in self.pipeline.repository.records(RECORDS) {
-            for name in tenant.staging_names() {
+        ids.extend(self.held_by_closed_pulls(tenant.staging_names()));
+        ids
+    }
+
+    /// The ids the inflight records bind under the tenant *names* for pull
+    /// requests that are all open no more, with the rules those replace.
+    fn held_by_closed_pulls(&self, names: impl Iterator<Item = &'static str>) -> BTreeSet<String> {
+        let platform = self.pipeline.platform.id;
+        let records = self.pipeline.repository.records(RECORDS);
+        let mut ids = BTreeSet::new();
+        for name in names {
+            for record in &records {
                 let changes = record["changes"][platform][name].as_array();
                 let numbers = changes.into_iter().flatten();
                 let mut numbers = numbers.filter_map(|change| change["number"].as_u64());

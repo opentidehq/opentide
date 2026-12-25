@@ -680,4 +680,9 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn a_label_without_a_colour_of_its_own_is_bold() {
+        assert_eq!(label_style("Summary"), Style::new().bold());
+    }
 }

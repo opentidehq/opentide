@@ -58,6 +58,9 @@ use crate::made::{
     says_function, says_term,
 };
 
+#[cfg(verus_keep_ghost)]
+pub mod exact;
+
 /// The names of functions, letter by letter.
 #[cfg(verus_keep_ghost)]
 macro_rules! letters {
@@ -617,7 +620,7 @@ pub open spec fn usual(p: means::Test) -> bool {
 }
 
 /// Values that are no lists stand for themselves.
-proof fn lemma_compared(values: Seq<Value>)
+pub proof fn lemma_compared(values: Seq<Value>)
     requires
         forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is List),
     ensures

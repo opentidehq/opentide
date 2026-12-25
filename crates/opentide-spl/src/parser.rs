@@ -231,8 +231,16 @@ pub(super) fn reserved(p: &Parser<'_>) -> bool {
 
 /// `)`, `]`: consumed if it is there, else `missing` is an error and nothing
 /// is consumed (an enclosing rule takes over at the stray token).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        kind != K::EOF,
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::then(old(p)@.toks, Some(old(p)@.pos), kind)),
+)]
 pub(super) fn close(p: &mut Parser<'_>, kind: K, missing: &str) {
-    if !p.eat(kind.raw()) {
+    if !eat(p, kind) {
         p.error(missing);
     }
 }

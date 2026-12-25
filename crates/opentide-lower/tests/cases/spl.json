@@ -4943,6 +4943,48 @@
     "ids": ["a", "b", "c"]
   },
   {
+    "name": "words: a CASE goes on past a blank",
+    "query": "index=main CASE(alpha beta)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta gamma user=bob smith"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "beta alpha"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "Alpha beta"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "x=alpha,beta y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: a CASE without its quotes",
+    "query": "index=main CASE(\"alpha beta\")",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta gamma user=bob smith"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "beta alpha"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "Alpha beta"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "x=alpha,beta y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: a TERM without its quotes",
+    "query": "index=main TERM(\"user=bob\")",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta gamma user=bob smith"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "beta alpha"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "Alpha beta"}},
+      {"fields": {"index": "main", "id": "4", "_raw": "x=alpha,beta y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
     "name": "words: a TERM of a space asks nothing",
     "query": "index=main | search TERM( )",
     "covers": ["command::search"],

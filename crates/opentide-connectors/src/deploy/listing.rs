@@ -1108,6 +1108,9 @@ proof fn theorem_begun_after(log: Seq<Step>, moment: int, load: int)
 /// answer of a load it was made during.
 type Note<T> = Box<dyn Fn(&mut T) + Send>;
 
+/// Whether a listing holds the rule of an id.
+type Holds<T> = fn(&Arc<T>, &String) -> bool;
+
 /// A rule this run created, as a listing holds it.
 struct Own<T> {
     /// Whether the rule is the one under an id.
@@ -1132,6 +1135,10 @@ struct State<T> {
     loading: bool,
     /// What was noted since the load now running began.
     notes: Vec<Note<T>>,
+    /// The ids the tenant answered not found since then ([`Listings::doubt`]),
+    /// each with what tells whether a listing holds it: the load may have read
+    /// the tenant before the answer.
+    doubts: Vec<(String, Holds<T>)>,
     failure: Option<String>,
 }
 
@@ -1179,6 +1186,7 @@ impl<T: Clone> Listings<T> {
                     kept: Kept::new(),
                     loading: false,
                     notes: Vec::new(),
+                    doubts: Vec::new(),
                     failure: None,
                 }),
             })
@@ -1253,6 +1261,7 @@ impl<T: Clone> Listings<T> {
             // Those of an earlier load, which failed or was dropped, are on
             // the tenant by now.
             state.notes.clear();
+            state.doubts.clear();
             state.loading = true;
             begun
         };
@@ -1275,6 +1284,12 @@ impl<T: Clone> Listings<T> {
         }
         let listing = Arc::new(listing);
         state.kept.keep(begun, Arc::clone(&listing));
+        // An answer that came while it was read is doubted of it too.
+        for (id, holds) in std::mem::take(&mut state.doubts) {
+            if holds(&listing, &id) {
+                state.kept.doubt(&id, &mut locked(&self.begun), holds);
+            }
+        }
         Ok((begun, listing))
     }
 
@@ -1437,11 +1452,14 @@ impl<R: ListedRule> Listings<Vec<R>> {
                 move |rules: &mut Vec<R>| rules.push(rule.clone())
             }),
         };
-        locked(&self.slot(tenant).state).kept.create(
-            own,
-            |own| (own.is)(id),
-            |(doubted, _)| rule.is(doubted),
-        );
+        {
+            let slot = self.slot(tenant);
+            let mut state = locked(&slot.state);
+            state.doubts.retain(|(doubted, _)| !rule.is(doubted));
+            state
+                .kept
+                .create(own, |own| (own.is)(id), |(doubted, _)| rule.is(doubted));
+        }
         let id = id.to_owned();
         self.note(tenant, move |rules| {
             rules.retain(|listed| !listed.is(&id));
@@ -1462,20 +1480,21 @@ impl<R: ListedRule> Listings<Vec<R>> {
     }
 
     /// The rule *id*, which *tenant* answered not found and no listing has
-    /// confirmed gone: when the kept listing holds it, the next lookup lists
-    /// the tenant again, and finds the rule or not as the tenant then lists
-    /// it (#4724).
+    /// confirmed gone: when the kept listing holds it, or that of a load now
+    /// running will, the next lookup lists the tenant again, and finds the
+    /// rule or not as the tenant then lists it (#4724, #5368).
     ///
     /// A listing begun after such an answer that still holds the rule serves
     /// the rest of the run, as [`Listings::proving`]'s does: credentials that
     /// reach none of a tenant's rules must not list it again for each.
     pub fn doubt(&self, tenant: &str, id: &str) {
         if let Some(slot) = self.known(tenant) {
-            locked(&slot.state).kept.doubt(
-                id,
-                &mut locked(&self.begun),
-                |rules: &Arc<Vec<R>>, id: &String| lists(rules, |rule| rule.is(id)),
-            );
+            let holds: Holds<Vec<R>> = |rules, id| lists(rules, |rule| rule.is(id));
+            let mut state = locked(&slot.state);
+            state.kept.doubt(id, &mut locked(&self.begun), holds);
+            if state.loading {
+                state.doubts.push((id.to_owned(), holds));
+            }
         }
     }
 }

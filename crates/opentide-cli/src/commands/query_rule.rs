@@ -171,4 +171,21 @@ mod tests {
             invalid.message
         );
     }
+
+    #[test]
+    fn an_error_at_the_root_of_the_rule_is_its_message_alone() {
+        use opentide_schema::error::{ErrorKind, PathSegment, SchemaError};
+        let errors = [
+            SchemaError::new(ErrorKind::Syntax, Vec::new(), "not a rule"),
+            SchemaError::new(
+                ErrorKind::Missing,
+                vec![PathSegment::Key("name".into())],
+                "missing required field",
+            ),
+        ];
+        assert_eq!(
+            validation_message(&errors),
+            "not a rule\nname: missing required field"
+        );
+    }
 }

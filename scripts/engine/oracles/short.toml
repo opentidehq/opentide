@@ -867,6 +867,14 @@ name = "searches"
 tokens = ["a", "=", "\"s\"", "(", ")", "OR", "NOT", "IN", ",", "x*"]
 length = 4
 
+# `TERM(` takes its text to the first `)`, blanks and brackets included; `TERM (` is a word and a group.
+[[spl]]
+name = "directives"
+join = ""
+frames = ["index=i {}"]
+tokens = ["TERM(", "TERM ", "CASE(", "a", " ", "(", ")", "[search b]", "\\)", "x=", "x IN ("]
+length = 4
+
 [[spl]]
 name = "characters"
 join = ""
