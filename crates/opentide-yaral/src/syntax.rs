@@ -94,6 +94,24 @@ kinds! {
 
 use SyntaxKind as K;
 
+/// The text of a dotted name, such as a `FUNCTION_NAME`, without the blanks and the comments
+/// between its parts.
+pub(crate) fn name_text(name: &SyntaxNode) -> String {
+    let mut out = String::with_capacity(usize::from(name.text_range().len()));
+    // The green tree's tokens are borrowed; a cursor's token is an allocation each.
+    for token in name
+        .green()
+        .children()
+        .filter_map(rowan::NodeOrToken::into_token)
+    {
+        let kind = <Lang as rowan::Language>::kind_from_raw(token.kind());
+        if !matches!(kind, K::WHITESPACE | K::COMMENT) {
+            out.push_str(token.text());
+        }
+    }
+    out
+}
+
 impl SyntaxKind {
     /// Whether this is a token kind: the kinds below `ERROR`.
     #[cfg(test)]

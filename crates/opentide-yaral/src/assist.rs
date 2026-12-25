@@ -3,6 +3,7 @@
 //! signature help. Offsets are bytes; the host converts editor positions.
 
 use crate::catalog::{Field, Function, Functions, Segment, TypeKind, Udm, is_keyword};
+use crate::syntax::name_text;
 use opentide_core::{
     CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
 };
@@ -172,7 +173,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
             Some(field_markdown(udm, &path.join("."), field_row))
         }
         (K::IDENT | K::FIELD_NAME | K::ACCESS_DOT, K::FUNCTION_NAME) => {
-            let name: String = parent.text().to_string().split_whitespace().collect();
+            let name = name_text(&parent);
             Functions::cached().get(&name).map(function_markdown)
         }
         (K::VAR_TOKEN, _) => {
@@ -651,6 +652,20 @@ mod tests {
         let source = "rule r {\n  events:\n    $x = strings.";
         let items = completions(source, source.len());
         assert!(labels(&items).contains(&"to_lower"), "{:?}", labels(&items));
+    }
+
+    /// #5055: a comment between a name's parts is no part of it, as a blank is not.
+    #[test]
+    fn hover_reads_a_function_name_past_a_comment() {
+        let plain = hover("strings.concat(\"a\", \"b\")", 10);
+        assert!(plain.is_some());
+        for text in [
+            "strings. /* c */ concat(\"a\", \"b\")",
+            "strings. // c\nconcat(\"a\", \"b\")",
+        ] {
+            let at = text.find("concat").unwrap() + 2;
+            assert_eq!(hover(text, at), plain, "{text}");
+        }
     }
 
     #[test]

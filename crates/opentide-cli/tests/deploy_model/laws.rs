@@ -23,6 +23,12 @@ pub struct Fault {
 
 type AfterAJob = fn(&World, &Ran) -> Verdict;
 
+/// Whether *why*, a row's, is GravityZone's refusal of an update for a name that is taken, in the
+/// words the mock assumes. A create's has to have a code of deploy's, `bitdefender_name_conflict`.
+pub fn is_a_refused_rename(why: &str) -> bool {
+    why.contains("updateCustomRule") && why.contains("A custom rule with this name already exists")
+}
+
 /// Whether *why*, a row's, says that a rule's name is taken on the tenant.
 pub fn name_is_taken(why: &str) -> bool {
     let codes = [
@@ -33,7 +39,7 @@ pub fn name_is_taken(why: &str) -> bool {
         // Graph's words for a display name or alert title another rule holds.
         "with this name, title, or rule ID already exists",
     ];
-    codes.iter().any(|code| why.contains(code))
+    codes.iter().any(|code| why.contains(code)) || is_a_refused_rename(why)
 }
 
 /// The laws that speak of one job, by the name a failure gives them.

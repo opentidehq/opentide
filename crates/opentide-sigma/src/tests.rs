@@ -3522,3 +3522,21 @@ fn a_block_scalar_is_checked_as_the_quoted_value_it_loads_as() {
     let source = correlation("|-\n    event_count", ">-\n    5m");
     assert_eq!(refused(&source, Dialect::Standard), [], "{source}");
 }
+
+/// #5053: a comment under an empty value was read as its text when no key stood before the
+/// value's colon.
+#[test]
+fn a_comment_is_no_text_of_a_value_with_no_key_before_its_colon() {
+    let at = |source: &str| {
+        let found = crate::findings(source, Dialect::Standard);
+        let mut spans = found
+            .iter()
+            .filter(|f| f.code == codes::SIGMA_ATTRIBUTE_TYPE);
+        let span = spans.next().unwrap().span;
+        assert!(spans.next().is_none(), "{found:?}");
+        source.get(span.start..span.end).unwrap().to_owned()
+    };
+    assert_eq!(at(": |\n"), ": |");
+    assert_eq!(at(": |\n\n# note"), ": |");
+    assert_eq!(at(": |\n text\n\n# note"), ": |\n text");
+}

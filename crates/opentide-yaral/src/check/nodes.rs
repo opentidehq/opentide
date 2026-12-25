@@ -9,7 +9,7 @@ use super::support::{GROUPED_FIELDS, closest, leading_wildcard, regex_problem};
 use crate::Profile;
 use crate::ast::{Comparison, FunctionCall, InExpr, QuantifiedField, TableCall};
 use crate::catalog::{Functions, Segment, TypeKind, Udm, is_keyword};
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, name_text};
 use opentide_core::{Severity, codes};
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
@@ -117,16 +117,16 @@ impl Checker<'_> {
         self.error(codes::YARAL_UNKNOWN_UDM_FIELD, message, at(node));
     }
 
-    /// A call's name, without blanks.
-    pub(super) fn function_name(&self, call: &SyntaxNode) -> String {
+    /// A call's name, without blanks and comments.
+    pub(super) fn function_name(call: &SyntaxNode) -> String {
         call.children()
             .find(|n| n.kind() == K::FUNCTION_NAME)
-            .map(|f| self.text(&f).split_whitespace().collect::<String>())
+            .map(|f| name_text(&f))
             .unwrap_or_default()
     }
 
     fn call(&mut self, call: &SyntaxNode) {
-        let name = self.function_name(call);
+        let name = Self::function_name(call);
         let at_name = call
             .children()
             .find(|n| n.kind() == K::FUNCTION_NAME)

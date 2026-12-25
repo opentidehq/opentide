@@ -83,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 65] = [
+pub const FIXED: [Fixed; 66] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -307,6 +307,17 @@ pub const FIXED: [Fixed; 65] = [
         layout: Layout::Separate,
         history: "a person creates a on tenant 0
                   push 1: new a",
+    },
+    Fixed {
+        bug: "Not a bug of a deploy: a rename onto a name a person's rule holds is refused, and \
+              the test did not know the words the mock gives GravityZone for it.",
+        platforms: &[&BITDEFENDER],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  push 1: rename 3 a
+                  a person creates a on tenant 0
+                  push 3: toggle field a",
     },
     Fixed {
         bug: "Whatever deleted a rule deleted the saved search a person made under its name: \
