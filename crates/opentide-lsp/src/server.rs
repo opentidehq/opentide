@@ -582,6 +582,17 @@ mod tests {
 
     /// A host keeps an [`ObjectFindings`] while the disk changes: where a link
     /// leads is read for each file it asks about.
+    /// What the first check of a process reads once is parsed ahead of it.
+    #[test]
+    fn warming_up_generates_the_configuration_schemas() {
+        warm_up();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !crate::models::configuration_schemas_built() {
+            assert!(std::time::Instant::now() < deadline, "never generated");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn object_findings_follow_a_link_that_was_pointed_elsewhere() {
