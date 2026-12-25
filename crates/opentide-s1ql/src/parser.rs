@@ -1280,11 +1280,42 @@ fn prefix(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
 )]
 fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     let done = atom(p, stack);
-    if segment(p) {
+    proof! {
+        if !p@.cut() && !g::segment(p@.toks, p@.pos) {
+            assert(g::links(p@.toks, p@.pos) == Some(p@.pos));
+        }
+    }
+    if links(p) {
         postfix(p, stack, done)
     } else {
         done
     }
+}
+
+/// Whether a method or a path goes on from the operand before: a method from any (`'a,b'.split(',')`),
+/// a path from a `)` or a `]` alone. `x != *.exe` stays a comparison with `*`, which has a check, and
+/// then a name.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == (g::segment(p@.toks, p@.pos) && (g::bracketed(p@.toks, p@.pos)
+            || g::calls(p@.toks, p@.pos))),
+)]
+fn links(p: &Parser<'_>) -> bool {
+    segment(p) && (bracketed(p) || (on(p, 1, K::L_PAREN) && p.touches(0)))
+}
+
+/// Whether the token before is a `)` or a `]`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::bracketed(p@.toks, p@.pos),
+)]
+fn bracketed(p: &Parser<'_>) -> bool {
+    let before = p.previous().0;
+    before == K::R_PAREN.raw().0 || before == K::R_BRACK.raw().0
 }
 
 /// An operand of [`primary`] without what follows it.
@@ -1440,9 +1471,9 @@ fn close_paren(p: &mut Parser<'_>, ctx: Ctx) {
     }
 }
 
-/// `name accessors`: a field path, with its `[*]` accessors and the segments after them. In a hunt
-/// a key can be quoted (`field."key"`), a `$` can stand before the name, and a segment before a
-/// `(` is a method ([`pipeline::primary`] reads it).
+/// `name accessors`: a field path, with its `[*]` accessors and the segments after them; a segment
+/// before a `(` is a method, which [`postfix`] reads. In a hunt a key can be quoted
+/// (`field."key"`), and a `$` can stand before the name.
 #[verus_spec(
     requires
         ready(*old(p)),

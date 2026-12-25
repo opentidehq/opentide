@@ -324,6 +324,22 @@ impl<'i> Parser<'i> {
         self.pos > 0 && self.look() && self.input.touching_after(self.pos - 1, 0)
     }
 
+    /// The kind of the token before the current one; end of input at the first
+    /// token, and once the parser has stalled.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r == self@.kind(-1) || self@.stalls && r == self@.eof,
+            self@.halted ==> r == self@.eof,
+    )]
+    pub fn previous(&self) -> SyntaxKind {
+        if self.pos == 0 || !self.look() {
+            return self.input.eof();
+        }
+        self.input.kind_after(self.pos - 1, 0)
+    }
+
     /// The source text, for a grammar that must look past the tokens (the
     /// byte after a keyword) with [`Parser::nth_range`].
     #[verus_verify(external_body)]

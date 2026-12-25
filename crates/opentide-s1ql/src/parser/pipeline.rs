@@ -1,5 +1,5 @@
 //! The pipeline of a hunt (profile `search`): `| command body` stages, subqueries, the branches of
-//! `join` and `union`, lambdas, and the postfixes a rule body does not have.
+//! `join` and `union`, and lambdas.
 //!
 //! No word of a pipeline is a keyword of the lexer: `filter`, `by`, `from`, `where`, `limit`, `left`
 //! are fields everywhere else, so a stage re-kinds the word it reads, where it reads it. A word that
@@ -17,7 +17,7 @@
 use super::{
     ADD, Ctx, EXPECTED_ARGUMENT, EXPECTED_EXPRESSION, K, LITERALS, MISSING_PAREN, NO_PIPE, OR,
     PIPE_IN_GROUP, STRINGS, Stack, TERM_START, binary, call, close_paren, expr, fail, field,
-    field_set, kind, on_any, paren_expr, postfix, query, starts_operand, word_name,
+    field_set, kind, links, on_any, paren_expr, postfix, query, starts_operand, word_name,
 };
 #[cfg(verus_keep_ghost)]
 use super::{kept, ready, settled};
@@ -769,7 +769,7 @@ pub(super) fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<Completed
         Shape::Call => call(p, stack),
         Shape::Simple => simple(p, stack.ctx),
     };
-    let done = if kind(p, 0) == K::IDENT {
+    let done = if links(p) {
         postfix(p, stack, done)
     } else {
         done
