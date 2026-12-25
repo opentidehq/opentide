@@ -1060,6 +1060,12 @@ mod tests {
              | where status =~ 'in_review'",
             codes::KQL_WHERE_NOT_FIRST
         ));
+        // What reads the rows' order in another statement is not in this pipeline.
+        assert!(has(
+            "let N = SigninLogs | extend n = row_number();\n\
+             SigninLogs | extend A = 1 | where ResultType == 0",
+            codes::KQL_WHERE_NOT_FIRST
+        ));
         for ops in [
             // A row of each group, or of all.
             "summarize arg_max(TimeGenerated, *) by UserPrincipalName | where ResultType == 0",

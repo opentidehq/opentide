@@ -363,13 +363,11 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
                 first.insert(op.syntax().text_range());
             }
             let at = span(op.syntax());
-            let next = ordered.partition_point(|call| (..at.start).contains(&call.start));
+            let next = ordered.partition_point(|call| call.start < at.start);
             ops.push(perf::Op {
                 kind: legacy_kind(kind),
                 span: at,
-                ordered: ordered
-                    .get(next)
-                    .is_some_and(|call| (..at.end).contains(&call.start)),
+                ordered: ordered.get(next).is_some_and(|call| call.start < at.end),
             });
         }
         // Read only for a filter that is late: most queries have none.

@@ -144,10 +144,7 @@ pub(crate) fn analyze(
                                 let at = (d.range.start.line, d.range.start.character);
                                 diagnostics.retain(|e| {
                                     e.code != codes::KUERY_PARSE_ERROR
-                                        || (..at).contains(&(
-                                            e.range.start.line,
-                                            e.range.start.character,
-                                        ))
+                                        || (e.range.start.line, e.range.start.character) < at
                                 });
                             }
                             diagnostics.push(d);

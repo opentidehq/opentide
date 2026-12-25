@@ -244,6 +244,7 @@ fn boolean_at(p: &Parser<'_>, n: usize) -> bool {
 
 /// A field (`field_name`, `tag` or `string`).
 fn field(p: &mut Parser<'_>) -> bool {
+    debug_assert!(kind(p, 0) != K::NUMBER_TOKEN || assigned_word(p, 0));
     match kind(p, 0) {
         K::WORD if plain_word(p, 0) => wrap(p, K::FIELD_NAME, K::WORD),
         // A number is a field only before `:=`; every caller has checked.

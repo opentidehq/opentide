@@ -1105,7 +1105,7 @@ fn rule_items(source: &str, offset: usize) -> Vec<CompletionItem> {
     out.extend(
         rules_of(&crate::ast_of_tree(source))
             .into_iter()
-            .filter(|r| (..rule_start).contains(&r.name_span.0))
+            .filter(|r| r.name_span.0 < rule_start)
             .map(|r| {
                 item(
                     &r.name,
