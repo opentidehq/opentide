@@ -460,3 +460,31 @@ fn bare(of: &Expr) -> Expr {
     }
     of
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Bound, Env, deeper};
+
+    #[test]
+    fn a_tree_is_too_deep_only_past_the_most_levels() {
+        let tree = opentide_kql::inspect::syntax_tree("T | where a == 1").unwrap();
+        let levels = (0..).find(|&most| !deeper(&tree, most)).unwrap();
+        assert!(levels > 3);
+        assert!(deeper(&tree, levels - 1));
+        assert!(!deeper(&tree, levels));
+        assert!(!deeper(&tree, levels + 1));
+    }
+
+    /// A chain that is dropped by recursion would overflow this stack.
+    #[test]
+    fn a_long_chain_of_lets_is_dropped_on_a_small_stack() {
+        let thread = std::thread::Builder::new().stack_size(128 * 1024);
+        let done = thread.spawn(|| {
+            let mut env = Env::root();
+            for _ in 0..100_000 {
+                env = Env::with("a", Bound::Root, &env);
+            }
+        });
+        done.unwrap().join().unwrap();
+    }
+}

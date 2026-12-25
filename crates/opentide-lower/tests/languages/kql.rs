@@ -131,3 +131,91 @@ fn a_parse_with_the_flags_u_or_m_is_a_box() {
         assert_eq!(module.contains("\"box\""), boxed, "{module}");
     }
 }
+
+#[test]
+fn a_query_that_does_not_parse_is_refused_with_what_the_parser_says() {
+    let refused = lower("T | where (").map(|_| ()).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "the query does not parse: KQL syntax error: expected an expression"
+    );
+}
+
+/// What the module does not have of the query, each with its text.
+fn left_out(query: &str) -> Vec<String> {
+    let lowered = lower(query).unwrap();
+    let each = lowered.left_out.iter();
+    each.map(|of| format!("{}: {}", &query[of.at.start..of.at.end], of.because))
+        .collect()
+}
+
+#[test]
+fn only_what_no_alert_reads_is_left_out() {
+    assert_eq!(
+        left_out("T | where a == 1; U"),
+        ["T | where a == 1: a rule's rows are those of its last query"]
+    );
+    assert_eq!(left_out("let c = 5; T | where t > c"), Vec::<String>::new());
+    assert_eq!(
+        left_out("let c = 5; T"),
+        ["let c = 5;: nothing uses this `let`"]
+    );
+    // Nothing here reads the order of the rows.
+    assert_eq!(
+        left_out("T | sort by a | where b == 1"),
+        ["sort by a: the order of the rows changes no alert, and nothing after it reads it"]
+    );
+}
+
+/// The grammar reads a call, or a value in brackets, as a table.
+#[test]
+fn a_let_of_a_value_reads_as_the_value_written_in_place() {
+    let module = |query: &str| {
+        let lowered = lower(query).unwrap();
+        opentide_lower::explain::text(lowered.module.json())
+    };
+    for (bound, inline) in [
+        ("let c = ago(1d); T | where t > c", "T | where t > ago(1d)"),
+        (
+            "let c = (ago(1d)); T | where t > c",
+            "T | where t > ago(1d)",
+        ),
+        ("let c = (-1); T | where t in (c)", "T | where t in (-1)"),
+    ] {
+        assert_eq!(module(bound), module(inline), "{bound}");
+    }
+    // A call that gives a table stays one, with a plan of its own.
+    let table = module("let c = materialize(T | where a == 1); c | where b == 1");
+    assert!(table.contains("rows of the plan let::c"), "{table}");
+}
+
+/// The number of boxes in the module of a query.
+fn boxes(query: &str) -> usize {
+    let lowered = lower(query).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    lowered.module.write().matches(r#""why":"#).count()
+}
+
+#[test]
+fn the_two_thousandth_use_of_a_let_is_a_box() {
+    let uses = |n: usize| {
+        let columns: Vec<String> = (0..n).map(|i| format!("x{i} = c")).collect();
+        format!("let c = 1; T | extend {}", columns.join(", "))
+    };
+    assert_eq!(boxes(&uses(1999)), 0);
+    assert_eq!(boxes(&uses(2000)), 1);
+}
+
+/// A parameter whose default names another stands in it, and takes no level of
+/// the tree: the expansions alone stop the chain.
+#[test]
+fn the_forty_first_expansion_inside_others_is_a_box() {
+    let chain = |n: usize| {
+        let mut parameters = vec!["p1: string = SecurityEvent".to_owned()];
+        parameters.extend((2..=n).map(|i| format!("p{i}: string = p{}", i - 1)));
+        let parameters = parameters.join(", ");
+        format!("declare query_parameters({parameters}); p{n}")
+    };
+    assert_eq!(boxes(&chain(40)), 0);
+    assert_eq!(boxes(&chain(41)), 1);
+}

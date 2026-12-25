@@ -1,0 +1,230 @@
+//! The exclusions that deploy writes beside a rule's query:
+//! `opentide_lower::exclusions::filtered` and `excepted`.
+
+use opentide_core::json::Json;
+use opentide_lower::exclusions::{Entry, excepted, filtered};
+use opentide_lower::explain::text;
+use opentide_lower::falco::{self, Definitions, Exception, Item, Strs};
+use opentide_lower::{eql, kuery, lucene};
+
+/// Indices whose documents are all of ECS, and one that may hold any.
+const ECS: &[&str] = &["logs-*"];
+const OWN: &[&str] = &["own"];
+
+fn entry(name: &str) -> Entry {
+    Entry {
+        name: name.to_owned(),
+        home: "rule".to_owned(),
+    }
+}
+
+fn kql(indices: &[&str], clause: &str) -> Result<String, String> {
+    let context = kuery::Context {
+        indices,
+        ..Default::default()
+    };
+    let lowered = kuery::lower("event.code: 1", context).unwrap();
+    let clause = Json::parse(clause).unwrap();
+    filtered(lowered, &[(entry("x"), clause)], indices).map(|of| text(of.module.json()))
+}
+
+/// The condition that the exclusion's filter negates, on one line.
+fn taken(indices: &[&str], clause: &str) -> String {
+    let page = kql(indices, clause).unwrap_or_else(|why| panic!("{clause}: {why}"));
+    let (_, after) = page.split_once("where, by the exclusion x\n").unwrap();
+    let (condition, _) = after.split_once("\nwhere\n").unwrap();
+    condition.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A condition on an ECS field, as the text has it.
+fn not(condition: &str) -> String {
+    format!("not (({condition}, else false))")
+}
+
+/// A condition on a field whose mapping nobody gave.
+fn either(field: &str, condition: &str) -> String {
+    format!("not (<not known, kuery:mapping:{field}: {condition}>, else false)")
+}
+
+#[test]
+fn a_clause_takes_away_what_elasticsearch_would_match() {
+    let term = |field: &str, asked: &str| format!(r#"{{"term":{{"{field}":{{{asked}}}}}}}"#);
+    let like = |field: &str, asked: &str| format!(r#"{{"wildcard":{{"{field}":{{{asked}}}}}}}"#);
+    let caseless = |value: &str| format!(r#""value":"{value}","case_insensitive":true"#);
+    for (clause, expected) in [
+        (
+            term("process.name", &caseless("Cmd.exe")),
+            not(r#"process.name = "Cmd.exe" (any case of a to z)"#),
+        ),
+        // No `case_insensitive`: the keyword is compared with its case.
+        (
+            term("process.name", r#""value":2"#),
+            not(r#"process.name = "2""#),
+        ),
+        (
+            term("source.port", r#""value":22"#),
+            not("source.port = 22"),
+        ),
+        (
+            term("source.port", r#""value":"99999999999999999999""#),
+            not("false"),
+        ),
+        (
+            term("source.ip", r#""value":"10.0.0.0/8""#),
+            not(r#"source.ip is in the network "10.0.0.0/8""#),
+        ),
+        (
+            term("@timestamp", r#""value":"2026-01-01""#),
+            "not (({some: $time, as: t, where: {element: t} >= 2026-01-01T00:00:00Z and \
+             {element: t} < 2026-01-02T00:00:00Z}, else false), else false)"
+                .to_owned(),
+        ),
+        (
+            term("message", &caseless("cmd")),
+            not(r#"message has the word "cmd" (any case)"#),
+        ),
+        (
+            term("message", &caseless("a b")),
+            not(r#"(<term(message, "a b"), not computed>, else false)"#),
+        ),
+        (
+            like("process.name", &caseless(r"*a\\**")),
+            not(r#"process.name is like "*a\\**" (any case of a to z, wildcards: *?)"#),
+        ),
+        (
+            like("process.name", r#""value":"a*""#),
+            not(r#"process.name is like "a*" (wildcards: *?)"#),
+        ),
+        (
+            like("message", &caseless("*cmd*")),
+            not(r#"message contains "cmd" (any case)"#),
+        ),
+        (
+            like("source.ip", &caseless("10*")),
+            not(r#"(<wildcard(source.ip, "10*"), not computed>, else false)"#),
+        ),
+        (
+            like("my.field", &caseless("cmd*")),
+            either(
+                "my.field",
+                r#"my.field is like "cmd*" (any case of a to z, wildcards: *?) or my.field has the word "cmd" (any case, part: prefix)"#,
+            ),
+        ),
+        (
+            term("my.field", &caseless("cmd")),
+            either(
+                "my.field",
+                r#"my.field = "cmd" (any case of a to z) or my.field has the word "cmd" (any case)"#,
+            ),
+        ),
+        (
+            format!(
+                r#"{{"bool":{{"filter":[{}]}}}}"#,
+                term("process.name", r#""value":"a""#)
+            ),
+            not(r#"process.name = "a""#),
+        ),
+        (
+            format!(
+                r#"{{"bool":{{"filter":[{},{}]}}}}"#,
+                term("process.name", r#""value":"a""#),
+                term("user.name", r#""value":"b""#)
+            ),
+            not(r#"process.name = "a" and user.name = "b""#),
+        ),
+        (
+            format!(
+                r#"{{"bool":{{"should":[{},{}],"minimum_should_match":1}}}}"#,
+                term("process.name", r#""value":"a""#),
+                term("user.name", r#""value":"b""#)
+            ),
+            not(r#"process.name = "a" or user.name = "b""#),
+        ),
+    ] {
+        assert_eq!(taken(ECS, &clause), expected, "{clause}");
+    }
+    // Where an index may hold anything, the mapping of an ECS name is not known.
+    assert_eq!(
+        taken(OWN, &term("source.port", r#""value":22"#)),
+        either(
+            "source.port",
+            r#"source.port is any of ["22", 22] or source.port has the word "22" (any case)"#
+        )
+    );
+}
+
+#[test]
+fn a_clause_that_deploy_does_not_write_is_an_error() {
+    let one = r#"{"term":{"user.name":{"value":"a"}}}"#;
+    for clause in [
+        format!(r#"{{"bool":{{"should":[{one}],"minimum_should_match":2}}}}"#),
+        format!(r#"{{"bool":{{"must":[{one}]}}}}"#),
+        r#"{"range":{"source.port":{"value":1}}}"#.to_owned(),
+        r#"{"wildcard":{"user.name":{"value":"a?"}}}"#.to_owned(),
+    ] {
+        assert_eq!(
+            kql(ECS, &clause),
+            Err("an exclusion's filter is not one that deploy writes".to_owned()),
+            "{clause}"
+        );
+    }
+}
+
+#[test]
+fn every_event_of_a_sequence_is_filtered() {
+    let query = "sequence by host.id with maxspan=1m [process where process.name == \"a\"] \
+                 ![network where true] [file where true]";
+    let context = eql::Context {
+        indices: ECS,
+        ..Default::default()
+    };
+    let lowered = eql::lower(query, context).unwrap();
+    let sources = lowered.module.write().matches(r#""node":"source""#).count();
+    let clause = Json::parse(r#"{"term":{"user.name":{"value":"a"}}}"#).unwrap();
+    let filtered = filtered(lowered, &[(entry("x"), clause)], ECS).unwrap();
+    let page = text(filtered.module.json());
+    assert_eq!(sources, 3, "{page}");
+    assert_eq!(page.matches("by the exclusion x").count(), 3, "{page}");
+}
+
+/// The open value of a mapping is the query's own: the two are answered at once.
+#[test]
+fn a_lucene_exclusion_shares_the_mapping_that_the_query_does_not_know() {
+    let context = lucene::Context {
+        indices: OWN,
+        dialect: opentide_lucene::Dialect::Elastic,
+        ..Default::default()
+    };
+    let lowered = lucene::lower("my.field:x", context).unwrap();
+    let clause = Json::parse(r#"{"term":{"my.field":{"value":"a"}}}"#).unwrap();
+    let module = filtered(lowered, &[(entry("x"), clause)], OWN).unwrap();
+    let module = module.module.write();
+    assert_eq!(
+        module.matches(r#""id":"lucene:mapping:my.field""#).count(),
+        2,
+        "{module}"
+    );
+}
+
+/// The exception's own places are into no text of the query's.
+#[test]
+fn a_falco_exception_has_no_place_in_the_query() {
+    let definitions = Definitions::default();
+    let lowered = falco::lower("evt.type = open", &definitions).unwrap();
+    let places = lowered.module.write().matches(r#""at":"#).count();
+    let exception = Exception {
+        name: "known".to_owned(),
+        fields: Some(Strs::Many(vec!["proc.name".into(), "fd.name".into()])),
+        comps: None,
+        values: vec![
+            Item::List(vec![Item::Scalar("a".into()), Item::Scalar("b".into())]),
+            Item::List(vec![Item::Scalar("c".into()), Item::Scalar("d".into())]),
+        ],
+    };
+    let made = excepted(lowered, &[(entry("x"), exception)], &definitions).unwrap();
+    let module = made.module.write();
+    assert_eq!(module.matches(r#""at":"#).count(), places, "{module}");
+    let page = text(made.module.json());
+    assert!(page.contains("by the exclusion x"), "{page}");
+    assert!(page.contains("fd.name"), "{page}");
+}
