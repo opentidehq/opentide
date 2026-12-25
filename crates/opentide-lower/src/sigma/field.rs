@@ -683,6 +683,17 @@ impl Tests<'_, '_> {
         }
     }
 
+    /// The letter case of a regular expression, which compares character with
+    /// character: where texts are folded fully, it is folded simply.
+    fn pattern_case(&self, ignored: bool) -> Json {
+        if ignored {
+            let of = [Case::Ascii, Case::Simple, Case::Simple];
+            open(self.profile(), "letter_case", of.map(|c| c.json()).into())
+        } else {
+            Case::Exact.json()
+        }
+    }
+
     /// A test, with what an absent field and one of several values do.
     fn test(&self, of: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
         let why = self.profile().unknown("missing");
@@ -782,7 +793,7 @@ impl Tests<'_, '_> {
         let op = Op::Regex(Choice::of(Case::Exact), dialect, flags, Span::Part);
         let made = self
             .test(of, op, values, negated)
-            .with("case", self.case(any_case));
+            .with("case", self.pattern_case(any_case));
         if anchored {
             made
         } else {

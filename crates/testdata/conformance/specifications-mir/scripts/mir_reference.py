@@ -8,8 +8,8 @@ Traces and environments are those of specs/mir.md#json-form. A trace is one run 
 schedule at ``now``, or every run of a streaming rule up to then. When the environment answers no
 open value, ``run`` prints the result of every choice of their candidates.
 
-This is written to be read beside the spec, not to be fast. Where Python's ``re`` stands in for
-another regular expression dialect, only what the dialects share is right.
+This is written to be read beside the spec, not to be fast. Regular expressions are in
+``mir_regex.py``.
 """
 
 from __future__ import annotations
@@ -36,6 +36,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
+
+import mir_regex
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "schemas" / "mir.1.0.schema.json"
@@ -352,8 +354,14 @@ def cut(text: str, words: Any) -> list[tuple[int, int]]:
     """Where the words of a text stand, by a tokenizer or a pattern of one word."""
     if callable(words):
         return stretches(text, words)
-    spans = [m.span() for m in re.finditer(words, text)]
-    return [(a, b) for a, b in spans if words != TOKENIZERS["uax29"] or any(map(letter_or_digit, text[a:b]))]
+    if words == TOKENIZERS["uax29"]:
+        spans = [m.span() for m in re.finditer(words, text)]
+        return [(a, b) for a, b in spans if any(map(letter_or_digit, text[a:b]))]
+    try:
+        tree, groups, _ = mir_regex.read("pcre", words, seen=False)
+    except mir_regex.NotRead as why:
+        raise BadModule(f"the tokenizer {words!r} is not read: {why}") from why
+    return [m[0] for m in mir_regex.matches("pcre", tree, groups, text, alike) if m[0][0] < m[0][1]]
 
 
 # --- Structure ----------------------------------------------------------------------------------
@@ -768,22 +776,23 @@ class Run:
             trimmed = {"both": text.strip, "start": text.lstrip, "end": text.rstrip}[self.option(term.get("side"), "both")]
             return trimmed(term.get("chars", BLANKS))
         if name == "replace":
-            what, new, count = as_text(args[1]), as_text(args[2]), 1 if self.option(term.get("first"), False) else 0
+            what, new, first = as_text(args[1]), as_text(args[2]), self.option(term.get("first"), False)
             if "dialect" in term:
-                return self.pattern(what, term).sub(lambda m: filled(new, m), text, count=count)
-            return self.pattern(re.escape(what), {**term, "flags": ""}).sub(lambda _: new, text, count=count)
+                found, names = self.matches(what, term, text, True, not first)
+                return replaced(text, found, lambda m: filled(new, m, names, text))
+            return replaced(text, occurrences(text, what, FOLD[self.option(term.get("case"), "exact")], first), lambda _: new)
         if name == "capture":
-            pattern, group = self.pattern(term["pattern"], term), term.get("group", 0)
-            found = list(pattern.finditer(text))
+            group, every = term.get("group", 0), self.option(term.get("all"), False)
+            found, names = self.matches(term["pattern"], term, text, True, every and group != "named")
             if group == "named":
-                return {k: v for k, v in found[0].groupdict().items() if v is not None} if found else MISSING
-            values = [m[group] for m in found if m[group] is not None]
+                return {k: v for k, n in names.items() if (v := mir_regex.value(found[0], n, text)) is not None} if found else MISSING
+            which = names.get(group, -1) if isinstance(group, str) else group
+            values = [v for m in found if which >= 0 and (v := mir_regex.value(m, which, text)) is not None]
             empty = self.option(term.get("no_match")) == "empty"
-            if self.option(term.get("all"), False):
+            if every:
                 values = values[: self.limit(term["max"])] if "max" in term else values
                 return values or ([] if empty else MISSING)
-            first = found[0][group] if found else None
-            return first if first is not None else "" if empty else MISSING
+            return values[0] if values else "" if empty else MISSING
         if name == "split":
             return text.split(as_text(args[1]))
         if name == "join":
@@ -967,12 +976,15 @@ class Run:
             raise BadModule(f"cast of a number to a {to} needs unit")
         return MISSING
 
-    def pattern(self, text: str, options: dict) -> re.Pattern:
-        """A regular expression, read by Python's engine."""
-        flags = 0 if self.option(options.get("case"), "exact") == "exact" else re.IGNORECASE
-        for letter, flag in (("s", re.DOTALL), ("m", re.MULTILINE), ("x", re.VERBOSE)):
-            flags |= flag if letter in options.get("flags", "") else 0
-        return re.compile(re.sub(r"\(\?<(?![=!])", "(?P<", text), flags)
+    def matches(self, pattern: str, options: dict, text: str, seen: bool, every: bool, whole: bool = False) -> tuple[list, dict]:
+        """The matches of a regular expression, and the numbers of its groups with a name."""
+        dialect, case = self.option(options["dialect"]), self.option(options.get("case"), "exact")
+        try:
+            tree, groups, names = mir_regex.read(dialect, pattern, options.get("flags", ""), case, seen, every)
+        except mir_regex.NotRead as why:
+            raise BadModule(f"the pattern {pattern!r} is not read: {why}") from why
+        found = mir_regex.matches(dialect, tree, groups, text, alike, whole)
+        return list(found if every else itertools.islice(found, 1)), names
 
     # Predicates
 
@@ -1076,8 +1088,7 @@ class Run:
             return False
         text, value = a, b
         if op == "regex":
-            pattern = self.pattern(value, p)
-            return bool(pattern.fullmatch(text) if self.option(p["span"]) == "whole" else pattern.search(text))
+            return bool(self.matches(value, p, text, False, False, self.option(p["span"]) == "whole")[0])
         if op == "glob":
             return glob(fold(text), value, fold, self.option(p.get("wildcards"), "*?"))
         text, value = fold(text), fold(value)
@@ -1878,10 +1889,60 @@ def exact(value: int, unit: int) -> float | int:
     return value // unit if value % unit == 0 else value / unit
 
 
-def filled(new: str, found: re.Match) -> str:
+def filled(new: str, found: tuple, names: dict[str, int], text: str) -> str:
     """The new text of a replacement: ``$1`` and ``${name}`` are groups, ``$$`` a dollar sign."""
-    group = lambda m: "$" if m[0] == "$$" else found[int(name) if (name := m[1] or m[2]).isdigit() else name] or ""  # noqa: E731
+
+    def group(m: re.Match) -> str:
+        if m[0] == "$$":
+            return "$"
+        name = m[1] or m[2]
+        return mir_regex.value(found, int(name) if name.isdigit() else names.get(name, len(found)), text) or ""
+
     return re.sub(r"\$\$|\$([0-9])|\$\{(\w+)\}", group, new)
+
+
+def occurrences(text: str, what: str, fold: Any, first: bool) -> list:
+    """Where a text stands in another, from left to right."""
+    out, at = [], 0
+    while what and at < len(text):
+        end = next((k for k in range(at + 1, len(text) + 1) if fold(text[at:k]) == fold(what)), None)
+        if end is None:
+            at += 1
+            continue
+        out.append(((at, end),))
+        at = end
+        if first:
+            break
+    return out
+
+
+def replaced(text: str, found: list, new: Any) -> str:
+    """A text with something else where each match stands."""
+    out, at = "", 0
+    for m in found:
+        (start, end), *_ = m
+        out, at = out + text[at:start] + new(m), end
+    return out + text[at:]
+
+
+@functools.cache
+def folds_to() -> dict[str, tuple[str, ...]]:
+    """The characters whose simple case folding is one, by it."""
+    out: dict[str, tuple[str, ...]] = {}
+    for c in map(chr, itertools.chain(range(0xD800), range(0xE000, 0x20000))):
+        if (to := simple_fold(c)) != c:
+            out[to] = (*out.get(to, (to,)), c)
+    return out
+
+
+def alike(c: str, case: str) -> tuple[str, ...]:
+    """The characters that a letter case takes for this one."""
+    if case == "exact":
+        return (c,)
+    if case == "ascii":
+        return (c, c.swapcase()) if c.isascii() else (c,)
+    folded = simple_fold(c)
+    return folds_to().get(folded, (folded,))
 
 
 def truth(value: Any) -> bool | None:

@@ -1,0 +1,102 @@
+{
+  "about": "what a group holds: nothing, the last pass, one with a name",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "unset",
+            {"call": "capture", "args": [{"const": "b"}], "pattern": "(a)|b", "dialect": "re2", "case": "exact", "group": 1}
+          ],
+          [
+            "unset_empty",
+            {
+              "call": "capture",
+              "args": [{"const": "b"}],
+              "pattern": "(a)|b",
+              "dialect": "re2",
+              "case": "exact",
+              "group": 1,
+              "no_match": "empty"
+            }
+          ],
+          [
+            "unset_all",
+            {
+              "call": "capture",
+              "args": [{"const": "aba"}],
+              "pattern": "(a)|b",
+              "dialect": "pcre",
+              "case": "exact",
+              "group": 1,
+              "all": true
+            }
+          ],
+          [
+            "last",
+            {
+              "call": "capture",
+              "args": [{"const": "a=b=c"}],
+              "pattern": "(?:([a-z])=?)+",
+              "dialect": "java",
+              "case": "exact",
+              "group": 1
+            }
+          ],
+          [
+            "named",
+            {
+              "call": "capture",
+              "args": [{"const": "bob@"}],
+              "pattern": "(?<user>[a-z]+)@(?<host>[a-z]+)?",
+              "dialect": "rust",
+              "case": "exact",
+              "group": "named"
+            }
+          ],
+          [
+            "by_name",
+            {
+              "call": "capture",
+              "args": [{"const": "xy"}],
+              "pattern": "(x)(?<n>y)",
+              "dialect": "oniguruma",
+              "case": "exact",
+              "group": "n"
+            }
+          ],
+          [
+            "put",
+            {
+              "call": "replace",
+              "args": [{"const": "abc"}, {"const": "(a)|(?<w>b)"}, {"const": "<$1${w}$9$$>"}],
+              "dialect": "pcre",
+              "case": "exact"
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {"by_name": "y", "last": "c", "named": {"user": "bob"}, "put": "<a$><b$>c", "unset_all": ["a", "a"], "unset_empty": ""}
+        }
+      ]
+    }
+  ]
+}

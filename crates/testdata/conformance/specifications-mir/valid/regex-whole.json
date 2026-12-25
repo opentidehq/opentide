@@ -1,0 +1,33 @@
+{
+  "about": "a whole match is any outcome that ends at the end of the text",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "f"},
+          "op": "regex",
+          "values": [{"const": "a|ab"}],
+          "dialect": "pcre",
+          "span": "whole",
+          "case": "exact",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "a"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "ab"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "abc"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["b"]}]}]
+}
