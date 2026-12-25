@@ -182,7 +182,7 @@ fn glued_rest(p: &mut Parser<'_>, quoted_end: Option<TextSize>) {
     }
     if p.current() == K::GLOB_TOKEN.raw() {
         leaf(p, K::GLOB, K::GLOB_TOKEN);
-    } else if p.current() == K::IDENT.raw() && !kw(p, "as") {
+    } else if super::stats::at_name(p) && !kw(p, "as") {
         name_leaf(p);
     }
 }
