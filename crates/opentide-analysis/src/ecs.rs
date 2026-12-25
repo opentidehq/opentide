@@ -207,6 +207,31 @@ mod tests {
         assert!(found.iter().any(|l| l == "failure"), "{found:?}");
     }
 
+    /// Only the engine's event categories are documented as categories, and a
+    /// value position drops the fields it offered, not the rest.
+    #[test]
+    fn a_value_position_keeps_what_is_no_field_and_documents_categories() {
+        let mut items = vec![
+            CompletionItem::new("process", CompletionKind::Type),
+            CompletionItem::new("process", CompletionKind::Keyword),
+            CompletionItem::new("host.name", CompletionKind::Property),
+        ];
+        let text = "any where event.type == ";
+        complete(LanguageId::Eql, text, text.len(), &mut items);
+        let engines: Vec<_> = items
+            .iter()
+            .filter(|i| i.kind != CompletionKind::Enum)
+            .map(|i| (i.label.as_str(), i.kind, i.documentation.is_some()))
+            .collect();
+        assert_eq!(
+            engines,
+            [
+                ("process", CompletionKind::Type, true),
+                ("process", CompletionKind::Keyword, false),
+            ]
+        );
+    }
+
     #[test]
     fn hover_names_type_and_values() {
         let text = "event.category:process";

@@ -25,7 +25,7 @@ use opentide_parse::{
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
     backslashes_before, lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within, no_work,
-    paid, white_space_at,
+    paid,
 };
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -48,8 +48,8 @@ enum Tick {
 /// The length of the comment or macro at the start of `s`, which begins
 /// with a backtick. A comment is three or more backticks, a body with no
 /// run of three, and a closing run; a macro is a name (`[A-Za-z0-9_]+`),
-/// optional arguments in parentheses that may hold anything but a backtick,
-/// and a closing backtick. The scan as it was before it was proved (#2735), kept as the
+/// optional arguments in parentheses that may hold anything but a backtick no
+/// backslash escapes, and a closing backtick. The scan as it was before it was proved (#2735), kept as the
 /// tests' reference for [`scan_tick_at`].
 #[cfg(test)]
 fn scan_tick(s: &str) -> Option<(Tick, usize)> {
@@ -59,8 +59,7 @@ fn scan_tick(s: &str) -> Option<(Tick, usize)> {
         let mut j = 3;
         while j + 3 <= bytes.len() {
             if &bytes[j..j + 3] == b"```" {
-                let end = j + bytes[j..].iter().take_while(|&&b| b == b'`').count();
-                return Some((Tick::Comment, end));
+                return Some((Tick::Comment, j + 3));
             }
             j += 1;
         }
@@ -69,22 +68,21 @@ fn scan_tick(s: &str) -> Option<(Tick, usize)> {
     if run != 1 {
         return None;
     }
-    let name = bytes[1..]
-        .iter()
-        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+    let mut escaped = false;
+    let close = 1 + bytes[1..].iter().position(|b| {
+        let closes = *b == b'`' && !escaped;
+        escaped = *b == b'\\' && !escaped;
+        closes
+    })?;
+    let call = s.get(1..close)?.trim_matches([' ', '\t']);
+    let name = call
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
         .count();
-    if name == 0 {
-        return None;
-    }
-    let after = 1 + name;
-    match bytes.get(after) {
-        Some(b'`') => Some((Tick::Macro, after + 1)),
-        Some(b'(') => {
-            let close = bytes[after..].iter().position(|b| *b == b'`')? + after;
-            (close > after + 1 && bytes[close - 1] == b')').then_some((Tick::Macro, close + 1))
-        }
-        _ => None,
-    }
+    let args = call.get(name..)?;
+    (name > 0
+        && (args.is_empty() || (args.len() > 1 && args.starts_with('(') && args.ends_with(')'))))
+    .then_some((Tick::Macro, close + 1))
 }
 
 /// The dotted segments of a name (`a.b.c`): a callback, because logos'
@@ -108,7 +106,7 @@ fn ident_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
 }
 
 /// The length of the string at the start of `source[pos..]`, quoted with `"` or `'` (a backslash
-/// escapes any character but a line break), or `None` when it is not closed. In a search a `'`
+/// escapes any character), or `None` when it is not closed. In a search a `'`
 /// string that a word continues (`'ab'cd`) is that word, as the longest match was in the old
 /// lexer. The scan is [`string_at`], proved (#2639): a scan that finds no closing quote records
 /// where it stopped (per quote kind), so a source of unclosed quotes stays linear.
@@ -135,13 +133,13 @@ fn word_continues(s: &str, end: usize) -> bool {
 }
 
 /// SPL's `"` string for the toolkit's quote scanner (#2916): a backslash
-/// takes any byte but a line feed (bit 0x0A: `0x400`), and no byte stops it.
+/// takes any byte, a line feed included (#5018), and no byte stops it.
 #[verus_verify]
 pub(crate) const DOUBLE: QuoteRule = QuoteRule {
     delim: 0x22,
     escape: Escape::Backslash,
     stops: ByteSet(0),
-    unescaped: ByteSet(0x400),
+    unescaped: ByteSet(0),
 };
 
 /// SPL's `'` string: as [`DOUBLE`], under `'`.
@@ -150,7 +148,7 @@ pub(crate) const SINGLE: QuoteRule = QuoteRule {
     delim: 0x27,
     escape: Escape::Backslash,
     stops: ByteSet(0),
-    unescaped: ByteSet(0x400),
+    unescaped: ByteSet(0),
 };
 
 /// The memos of a source's two kinds of quote: the toolkit's [`Skip`] under
@@ -242,7 +240,7 @@ fn string_at(
 #[cfg(test)]
 /// The string scan as it was before it was proved (#2639), kept as the tests' reference: the
 /// length of the string at the start of `s`, quoted with `"` or `'`
-/// (a backslash escapes any character but a line break), or `None` when it
+/// (a backslash escapes any character), or `None` when it
 /// is not closed. In a search a `'` string that a word continues
 /// (`'ab'cd`) is that word, as the longest match was in the old lexer.
 ///
@@ -276,9 +274,8 @@ fn string_reference(
                 return None;
             }
             Some(b'\\') => match bytes.get(i + 1) {
-                Some(&c) if c != b'\n' => i += 2,
-                // A backslash that ends the text, or one before a line break,
-                // ends this string where it stands.
+                Some(_) => i += 2,
+                // A backslash that ends the text ends this string where it stands.
                 _ => {
                     miss[kind] = (pos, pos + i);
                     return None;
@@ -290,7 +287,7 @@ fn string_reference(
     };
     if quote == b'\'' && in_search {
         let next = s.get(end..)?.chars().next();
-        if next.is_some_and(|c| !c.is_whitespace() && !"\"()[]|=<>!,`".contains(c)) {
+        if next.is_some_and(|c| !is_blank(c) && !"\"()[]|=<>!,`".contains(c)) {
             return None;
         }
     }
@@ -361,25 +358,27 @@ fn template_len(s: &str) -> Option<usize> {
 fn space_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
     let n = lex
         .remainder()
-        .find(|c: char| !c.is_whitespace())
+        .find(|c: char| !is_blank(c))
         .unwrap_or(lex.remainder().len());
     lex.bump(n);
 }
 
 /// The rest of a search word: characters up to white space or an operator,
-/// bracket, quote or backtick (a callback, as [`space_tail`]). A quote that a
-/// backslash escapes belongs to the word: the backslashes are read as pairs
-/// from the word's start (`a=*\"x\"*` is one word, `a=x\\"y` a word and a
-/// string, #4030), as the proved `stops_word` has it.
+/// bracket, quote or backtick (a callback, as [`space_tail`]). A quote or a
+/// backtick that a backslash escapes belongs to the word: the backslashes are
+/// read as pairs from the word's start (`a=*\"x\"*` is one word, `a=x\\"y` a
+/// word and a string, #4030; #5020 for the backtick), as the proved
+/// `stops_word` has it. Three backticks open a comment whatever is before them.
 fn word_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
     let rest = lex.remainder();
     // Whether the character before the next one is a backslash no pair took.
     let mut escaped = lex.slice().ends_with('\\');
     let mut n = rest.len();
     for (at, c) in rest.char_indices() {
-        if c == '"' && escaped {
+        let text = c == '"' || (c == '`' && !rest.as_bytes()[at..].starts_with(b"```"));
+        if text && escaped {
             escaped = false;
-        } else if c.is_whitespace() || "\"()[]|=<>!,`".contains(c) {
+        } else if is_blank(c) || "\"()[]|=<>!,`".contains(c) {
             n = at;
             break;
         } else {
@@ -394,9 +393,9 @@ fn word_tail<'s, T: Logos<'s, Source = str>>(lex: &mut Lexer<'s, T>) {
 /// that break no term; [`classify`] tells what it is.
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 enum Search {
-    #[regex(r"\s", space_tail)]
+    #[regex(r"[ \t\n\x0B\x0C\r]", space_tail)]
     Whitespace,
-    #[regex(r#"[^\s"()\[\]|=<>!,`]"#, word_tail)]
+    #[regex(r#"[^ \t\n\x0B\x0C\r"()\[\]|=<>!,`]"#, word_tail)]
     Word,
     #[regex(r"[A-Za-z_]+\(\)", priority = 5)]
     CallWord,
@@ -443,7 +442,7 @@ enum Search {
 /// and ends none of them past its token and four more bytes.
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 enum Expr {
-    #[regex(r"\s", space_tail)]
+    #[regex(r"[ \t\n\x0B\x0C\r]", space_tail)]
     Whitespace,
     #[regex(r"[A-Za-z_][A-Za-z0-9_:]*", ident_tail)]
     Ident,
@@ -496,7 +495,7 @@ enum Expr {
 #[cfg(test)]
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 enum ExprAsBefore {
-    #[regex(r"\s", space_tail)]
+    #[regex(r"[ \t\n\x0B\x0C\r]", space_tail)]
     Whitespace,
     #[regex(r"[A-Za-z_][A-Za-z0-9_:]*", ident_tail)]
     Ident,
@@ -624,7 +623,7 @@ fn term_text_len_up_to(s: &str, cap: usize) -> usize {
                     match bytes.get(j) {
                         None => return i,
                         Some(b'"') => break,
-                        Some(b'\\') if bytes.get(j + 1).is_some_and(|&b| b != b'\n') => j += 2,
+                        Some(b'\\') if j + 1 < bytes.len() => j += 2,
                         Some(b'\\') => return i,
                         Some(_) => j += 1,
                     }
@@ -639,7 +638,7 @@ fn term_text_len_up_to(s: &str, cap: usize) -> usize {
                 )]
                 let rest = &s[i..];
                 match rest.chars().next() {
-                    Some(c) if !c.is_whitespace() => i += c.len_utf8(),
+                    Some(c) if !is_blank(c) => i += c.len_utf8(),
                     _ => break,
                 }
             }
@@ -654,45 +653,19 @@ fn term_text_len_up_to(s: &str, cap: usize) -> usize {
 // memo says: a scan that finds no compound met at most one quoted part, its
 // last, and a start before that part walks the same units to it
 // (`lemma_compound_same`), so the memo skips only starts that find none.
-// White space is read from the bytes of its UTF-8 encoding
-// (`opentide_spec::white_space_at`), which a test holds to `char::is_whitespace` for every
+// White space is read from the bytes
+// (`blank_at`), which a test holds to ASCII's six white space characters for every
 // `char`: nothing at this edge is trusted.
 
-/// `white_space_at`, read.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus specifies no `RangeInclusive::contains`"
-)]
-#[verus_spec(r => ensures r == white_space_at(b@, i as int))]
+/// `blank_at`, read.
+#[verus_spec(r => ensures r == blank_at(b@, i as int))]
 fn is_white_space_at(b: &[u8], i: usize) -> bool {
-    let len = b.len();
-    if i >= len {
-        return false;
-    }
-    let c = b[i];
-    if (0x09 <= c && c <= 0x0D) || c == 0x20 {
-        return true;
-    }
-    if c == 0xC2 {
-        return i + 1 < len && (b[i + 1] == 0x85 || b[i + 1] == 0xA0);
-    }
-    if len - i <= 2 {
-        return false;
-    }
-    let (second, third) = (b[i + 1], b[i + 2]);
-    match c {
-        0xE1 => second == 0x9A && third == 0x80,
-        0xE2 => {
-            (second == 0x80
-                && ((0x80 <= third && third <= 0x8A)
-                    || third == 0xA8
-                    || third == 0xA9
-                    || third == 0xAF))
-                || (second == 0x81 && third == 0x9F)
-        }
-        0xE3 => second == 0x80 && third == 0x80,
-        _ => false,
-    }
+    i < b.len() && ((0x09 <= b[i] && b[i] <= 0x0D) || b[i] == 0x20)
+}
+
+/// Whether `c` is white space to Splunk: ASCII's, and none of Unicode's others (`blank_at`).
+fn is_blank(c: char) -> bool {
+    matches!(c, '\t'..='\r' | ' ')
 }
 
 /// How far a scan that stops at the byte `i` (which is not a `"`) has read: up to four bytes.
@@ -787,7 +760,7 @@ fn compound_scan(s: &str, start: usize) -> (bool, usize, usize, usize) {
                     break;
                 }
                 if b[j] == b'\\' {
-                    if j + 1 < len && b[j + 1] != b'\n' {
+                    if j + 1 < len {
                         j += 2;
                     } else {
                         break;
@@ -897,7 +870,7 @@ fn compound_len(s: &str) -> (Option<usize>, usize, usize) {
                     match bytes.get(j) {
                         None => break,
                         Some(b'"') => break,
-                        Some(b'\\') if bytes.get(j + 1).is_some_and(|&b| b != b'\n') => j += 2,
+                        Some(b'\\') if j + 1 < bytes.len() => j += 2,
                         Some(b'\\') => break,
                         Some(_) => j += 1,
                     }
@@ -913,7 +886,7 @@ fn compound_len(s: &str) -> (Option<usize>, usize, usize) {
             },
             b'|' | b'[' | b']' | b'`' => break,
             _ => match rest.chars().next() {
-                Some(c) if !c.is_whitespace() => (c.len_utf8(), false),
+                Some(c) if !is_blank(c) => (c.len_utf8(), false),
                 _ => break,
             },
         };
@@ -1791,7 +1764,7 @@ impl RunMemo {
 /// What the tick scans know: where no run of three backticks starts at or after
 /// (`triple`, `usize::MAX`: nothing known), and a scan of a macro that failed
 /// and read `gap_lo..gap_hi`, none of whose bytes after the first is a
-/// backtick (`gap_lo > gap_hi`: nothing known, `gap_hi` is then `0`).
+/// backtick that no backslash escapes (`gap_lo > gap_hi`: nothing known, `gap_hi` is then `0`).
 #[verus_verify]
 #[derive(Clone, Copy)]
 struct TickMemo {
@@ -1933,11 +1906,11 @@ impl NameMemo {
     }
 }
 
-/// Whether byte `i` of `b`, a `"`, is escaped: the run of backslashes before it
+/// Whether byte `i` of `b`, a `"` or a backtick, is escaped: the run of backslashes before it
 /// is odd. Counted back from `i`, once: runs of backslashes do not overlap, so
-/// a text's quotes read no byte twice.
+/// a text's quotes and backticks read no byte twice.
 #[verus_spec(r => requires i <= b@.len(), ensures r == escaped_quote(b@, i as int))]
-fn escaped_at(b: &[u8], i: usize) -> bool {
+pub(crate) fn escaped_at(b: &[u8], i: usize) -> bool {
     let mut k = i;
     let mut odd = false;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1968,6 +1941,9 @@ fn word_stops(b: &[u8], i: usize) -> bool {
     if c == b'"' {
         return !escaped_at(b, i);
     }
+    if c == b'`' {
+        return (b.len() - i > 2 && b[i + 1] == b'`' && b[i + 2] == b'`') || !escaped_at(b, i);
+    }
     if (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') {
         // Most of a word: no stop, no white space.
         return false;
@@ -1985,7 +1961,6 @@ fn word_stops(b: &[u8], i: usize) -> bool {
         || c == b'>'
         || c == b'!'
         || c == b','
-        || c == b'`'
         || c == b' '
         || (0x09 <= c && c <= 0x0D)
 }
@@ -2574,10 +2549,51 @@ fn run_memo_at(s: &str, q: usize, class: u8, memo: &mut RunMemo) -> usize {
     end
 }
 
+/// `pad_end`, read: past the spaces and tabs at `i`, none of them a backtick.
+#[verus_spec(end =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        i <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), i as int),
+    ensures
+        i <= end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+        end == pad_end(s.spec_bytes(), i as int),
+        forall|k: int| i <= k < end ==> #[trigger] s.spec_bytes()[k] != 0x60u8,
+        final(reads)@ <= old(reads)@ + (end - i) + 1,
+)]
+fn pad_of(s: &str, i: usize) -> usize {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut end = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == s.spec_bytes().len(),
+            b@ == s.spec_bytes(),
+            i <= end <= n,
+            is_char_boundary(s.spec_bytes(), end as int),
+            pad_end(b@, end as int) == pad_end(b@, i as int),
+            forall|k: int| i <= k < end ==> #[trigger] b@[k] != 0x60u8,
+            reads@ == old(reads)@ + (end - i),
+        decreases n - end,
+    ))]
+    while end < n && (b[end] == b' ' || b[end] == b'\t') {
+        proof! {
+            lemma_after_ascii(s, end as int);
+            *reads = Ghost(reads@ + 1);
+        }
+        end += 1;
+    }
+    proof! { *reads = Ghost(reads@ + 1); }
+    end
+}
+
 /// The comment or macro at the backtick at `pos` (`scan_tick`): whether it is
 /// a comment, and its end. A comment is three or more backticks, a body with
 /// no run of three, and a closing run; a macro is a name, optional arguments
-/// in parentheses that may hold anything but a backtick, and a backtick.
+/// in parentheses that may hold anything but a backtick that no backslash
+/// escapes, and a backtick. An escaped backtick opens no macro.
 ///
 /// The bytes it reads (`reads`) are at most three for each byte of the comment or
 /// macro (the search for a closing run reads three at each position) and eleven
@@ -2587,7 +2603,8 @@ fn run_memo_at(s: &str, q: usize, class: u8, memo: &mut RunMemo) -> usize {
 /// backtick, so the scan of the next start (a backtick, at or past it) reads
 /// bytes this one did not (`gap_lo..gap_hi`). A start is past the memo's
 /// (`old(memo).gap_lo < pos`) and, where the memo knows no run of three, within
-/// three bytes of it (`old(memo).triple <= pos + 3`).
+/// three bytes of it (`old(memo).triple <= pos + 3`). The backslashes before
+/// `pos` are not in `reads`: runs of them do not overlap (`escaped_at`).
 #[expect(
     clippy::too_many_lines,
     reason = "one scan, comment and macro, with the proof of its memos' reads"
@@ -2671,28 +2688,13 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
         ))]
         while n - j >= 3 {
             if b[j] == b'`' && b[j + 1] == b'`' && b[j + 2] == b'`' {
-                let mut end = j;
-                #[cfg_attr(verus_keep_ghost, verus_spec(
-                    invariant
-                        *memo == *old(memo),
-                        tick_memo_ok(s.spec_bytes(), *old(memo)),
-                        old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
-                        old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
-                        n == s.spec_bytes().len(),
-                        b@ == s.spec_bytes(),
-                        j <= end <= n,
-                        ticks_end(b@, end as int) == ticks_end(b@, j as int),
-                        end > j ==> b@[end - 1] == 0x60u8,
-                    decreases n - end,
-                ))]
-                while end < n && b[end] == b'`' {
-                    end += 1;
-                }
-                proof! { *reads = Ghost(reads@ + 3 + (end - j) + 1); }
+                proof! { *reads = Ghost(reads@ + 3); }
                 proof! {
-                    lemma_after_ascii(s, end - 1);
+                    lemma_after_ascii(s, j as int);
+                    lemma_after_ascii(s, j + 1);
+                    lemma_after_ascii(s, j + 2);
                 }
-                return Some((true, end));
+                return Some((true, j + 3));
             }
             j += 1;
             proof! { *reads = Ghost(reads@ + 3); }
@@ -2708,7 +2710,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
         memo.triple = pos + 3;
         return None;
     }
-    if run - pos != 1 {
+    if run - pos != 1 || escaped_at(b, pos) {
         return None;
     }
     proof! {
@@ -2717,30 +2719,43 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
     proof! {
         // The memo's gap is before this backtick.
         if memo.gap_lo <= memo.gap_hi {
-            assert(b@[pos as int] == 0x60u8);
+            assert(open_tick(b@, pos as int));
         }
-        lemma_no_tick_in_run(b@, pos as int + 1);
     }
     proof_with! { Tracked(reads) }
-    let after = run_of(s, pos + 1, 0);
-    if after == pos + 1 || after >= n {
+    let from = pad_of(s, pos + 1);
+    proof! {
+        lemma_no_tick_in_run(b@, from as int);
+    }
+    proof_with! { Tracked(reads) }
+    let after = run_of(s, from, 0);
+    if after == from || after >= n {
         // A failed macro: nothing after the first backtick up to `after` is one.
         memo.gap_lo = pos;
         memo.gap_hi = after;
         return None;
     }
-    if b[after] == b'`' {
-        proof! {
-            lemma_after_ascii(s, after as int);
-        }
-        return Some((false, after + 1));
-    }
     if b[after] != b'(' {
+        proof_with! { Tracked(reads) }
+        let bare = pad_of(s, after);
+        if bare < n && b[bare] == b'`' {
+            proof! {
+                lemma_after_ascii(s, bare as int);
+            }
+            return Some((false, bare + 1));
+        }
         memo.gap_lo = pos;
-        memo.gap_hi = after;
+        memo.gap_hi = bare;
         return None;
     }
+    proof! {
+        lemma_run_last(b@, from as int);
+    }
     let mut close = after;
+    // Whether an odd run of backslashes ends just before `close`.
+    let mut escaped = false;
+    // Where the arguments end, without the padding before `close`.
+    let mut last = after;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             *memo == *old(memo),
@@ -2750,16 +2765,23 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             after <= close <= n,
+            after <= last <= close,
+            last == pad_start(b@, after as int, close as int),
             next_tick(b@, close as int) == next_tick(b@, after as int),
-            forall|k: int| after <= k < close ==> b@[k] != 0x60u8,
-            reads@ <= old(reads)@ + 1 + (run - pos) + (after - pos) + (close - after),
+            escaped == escaped_quote(b@, close as int),
+            forall|k: int| pos < k < close ==> !#[trigger] open_tick(b@, k),
+            reads@ <= old(reads)@ + 3 + (run - pos) + (after - pos) + (close - after),
         decreases n - close,
     ))]
-    while close < n && b[close] != b'`' {
+    while close < n && (b[close] != b'`' || escaped) {
+        escaped = b[close] == b'\\' && !escaped;
+        if b[close] != b' ' && b[close] != b'\t' {
+            last = close + 1;
+        }
         close += 1;
         proof! { *reads = Ghost(reads@ + 1); }
     }
-    if close >= n || close <= after + 1 || b[close - 1] != b')' {
+    if close >= n || last <= after + 1 || b[last - 1] != b')' {
         memo.gap_lo = pos;
         memo.gap_hi = close;
         return None;
@@ -2891,7 +2913,7 @@ fn term_text_end(s: &str, pos: usize, cap: usize, part: &mut PartMemo) -> usize 
                     break;
                 }
                 if b[j] == b'\\' {
-                    if j + 1 < n && b[j + 1] != b'\n' {
+                    if j + 1 < n {
                         j += 2;
                     } else {
                         count_term_tail_reads(j + 1 - i);
@@ -4164,8 +4186,8 @@ pub open spec fn opt(r: Option<usize>) -> Option<int> {
 
 /// Where the scan of a string from `i`, after its opening `quote`, ends: `Ok`
 /// after the closing `quote`, a backslash taking the byte after it unless
-/// that is a line feed or the end; `Err` with the offset the scan stopped at:
-/// the end, or a backslash before a line feed or the end.
+/// it is the end; `Err` with the offset the scan stopped at: the end, or a
+/// backslash that ends the text.
 pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> Result<int, int>
     decreases b.len() - i,
 {
@@ -4174,7 +4196,7 @@ pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> Result<int, int>
     } else if i < 0 {
         Err(i)
     } else if b[i] == 0x5Cu8 {
-        if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
+        if i + 1 < b.len() {
             quoted_ref(b, quote, i + 2)
         } else {
             Err(i)
@@ -4189,8 +4211,7 @@ pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> Result<int, int>
 /// Whether a word continues after a `'` string that ends at `e`: the next
 /// character is not a space or one of `"()[]|=<>!,` and a backtick. That is
 /// `stops_word` not holding at `e`: white space is read from the character's
-/// UTF-8 bytes (`opentide_spec::white_space_at`, which a test holds to
-/// `char::is_whitespace` for every `char`), and the other characters are ASCII.
+/// bytes (`blank_at`: ASCII's six), and the other characters are ASCII.
 pub open spec fn continues(b: Seq<u8>, e: int) -> bool {
     !stops_word(b, e)
 }
@@ -4219,7 +4240,7 @@ pub(crate) open spec fn rule_of(q: u8) -> QuoteRule {
 }
 
 /// SPL's rules are ones the kernel scans by: no byte stops a string, and a
-/// backslash cannot take a line feed.
+/// backslash takes any byte.
 pub(crate) proof fn lemma_rule(q: u8)
     requires
         q == 0x22u8 || q == 0x27u8,
@@ -4228,15 +4249,15 @@ pub(crate) proof fn lemma_rule(q: u8)
         rule_of(q).delim == q,
         rule_of(q).escape is Backslash,
         forall|c: u8| !#[trigger] rule_of(q).stops@.contains(c),
-        forall|c: u8| #[trigger] rule_of(q).unescaped@.contains(c) == (c == 0x0Au8),
+        forall|c: u8| !#[trigger] rule_of(q).unescaped@.contains(c),
 {
     assert forall|c: u8| !#[trigger] rule_of(q).stops@.contains(c) by {
         let i = c as u128;
         assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
     }
-    assert forall|c: u8| #[trigger] rule_of(q).unescaped@.contains(c) == (c == 0x0Au8) by {
+    assert forall|c: u8| !#[trigger] rule_of(q).unescaped@.contains(c) by {
         let i = c as u128;
-        assert(i < 128 ==> (((0x400u128 >> i) & 1u128 == 1u128) <==> i == 10)) by (bit_vector);
+        assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
     }
 }
 
@@ -4253,7 +4274,7 @@ proof fn lemma_spl_kernel(b: Seq<u8>, q: u8, i: int)
     if i < b.len() {
         assert(!rule_of(q).stops@.contains(b[i]));
         if b[i] == 0x5Cu8 {
-            if i + 1 < b.len() && b[i + 1] != 0x0Au8 {
+            if i + 1 < b.len() {
                 lemma_spl_kernel(b, q, i + 2);
             }
         } else if b[i] != q {
@@ -4264,7 +4285,7 @@ proof fn lemma_spl_kernel(b: Seq<u8>, q: u8, i: int)
 
 /// Where the quoted part read from `j` (after its opening `"`) closes: the
 /// offset of its closing quote; a backslash takes the byte after it unless
-/// that is a line feed or the end, and none closes it then.
+/// it is the end, and none closes it then.
 pub open spec fn part_close(b: Seq<u8>, j: int) -> Option<int>
     decreases b.len() - j,
 {
@@ -4273,7 +4294,7 @@ pub open spec fn part_close(b: Seq<u8>, j: int) -> Option<int>
     } else if b[j] == 0x22u8 {
         Some(j)
     } else if b[j] == 0x5Cu8 {
-        if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+        if j + 1 < b.len() {
             part_close(b, j + 2)
         } else {
             None
@@ -4303,7 +4324,7 @@ pub open spec fn unit_at(b: Seq<u8>, i: int) -> Option<(int, bool)> {
         }
     } else if b[i] == 0x7Cu8 || b[i] == 0x5Bu8 || b[i] == 0x5Du8 || b[i] == 0x60u8 {
         None
-    } else if white_space_at(b, i) {
+    } else if blank_at(b, i) {
         None
     } else {
         Some((lead_width(b[i]), false))
@@ -4443,8 +4464,7 @@ spec fn compound_pos(m: NoCompound, pos: int) -> bool {
 // scan starts at or past its memo's `last` is proved, not trusted. Trusted:
 // logos's search and expression tokens end on a char boundary, a search
 // call word in `()` (`search_at`, `expr_at`). White space is read from its
-// UTF-8 bytes (`opentide_spec::white_space_at`), which a test holds to
-// `char::is_whitespace` for every `char`.
+// bytes (`blank_at`), which a test holds to ASCII's six white space characters.
 // The stage tracker, opaque: the scanners read it through the adapters below.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -4555,6 +4575,11 @@ pub open spec fn trip_cost(old_triple: usize, new_triple: usize, n: int) -> int 
     }
 }
 
+/// Whether a backtick that no backslash escapes stands at `p`.
+pub open spec fn open_tick(b: Seq<u8>, p: int) -> bool {
+    0 <= p < b.len() && b[p] == 0x60u8 && !escaped_quote(b, p)
+}
+
 /// Whether three backticks start at `p`.
 pub open spec fn triple_at(b: Seq<u8>, p: int) -> bool {
     0 <= p && p + 2 < b.len() && b[p] == 0x60u8 && b[p + 1] == 0x60u8 && b[p + 2] == 0x60u8
@@ -4566,7 +4591,7 @@ spec fn tick_memo_ok(b: Seq<u8>, m: TickMemo) -> bool {
     &&& m.gap_lo > m.gap_hi ==> m.gap_hi == 0
     &&& m.gap_lo <= m.gap_hi ==> {
         &&& m.gap_hi <= b.len()
-        &&& forall|k: int| m.gap_lo < k < m.gap_hi ==> #[trigger] b[k] != 0x60u8
+        &&& forall|k: int| m.gap_lo < k < m.gap_hi ==> !#[trigger] open_tick(b, k)
     }
 }
 
@@ -4580,6 +4605,19 @@ proof fn lemma_no_tick_in_run(b: Seq<u8>, i: int)
 {
     if i < b.len() && class_takes(0, b[i]) {
         lemma_no_tick_in_run(b, i + 1);
+    }
+}
+
+/// The last byte of a run of name bytes is a name byte, so no backslash.
+proof fn lemma_run_last(b: Seq<u8>, i: int)
+    requires
+        0 <= i < run_end(b, 0, i),
+    ensures
+        class_takes(0, b[run_end(b, 0, i) - 1]),
+    decreases b.len() - i,
+{
+    if i + 1 < run_end(b, 0, i + 1) {
+        lemma_run_last(b, i + 1);
     }
 }
 
@@ -4620,22 +4658,44 @@ proof fn lemma_no_triple(b: Seq<u8>, j: int)
     }
 }
 
-/// Where the run of backticks from `i` ends.
-pub open spec fn ticks_end(b: Seq<u8>, i: int) -> int
+/// Whether white space starts at `i` of `b`: a space, a tab, a line feed, a vertical tab, a form
+/// feed or a carriage return. Splunk 10.6 takes no other character for white space (#5018).
+pub open spec fn blank_at(b: Seq<u8>, i: int) -> bool {
+    0 <= i < b.len() && (0x09u8 <= b[i] <= 0x0Du8 || b[i] == 0x20u8)
+}
+
+/// Whether `c` may stand between a macro's backtick and its name or its end: a space or a tab.
+pub open spec fn pad(c: u8) -> bool {
+    c == 0x20u8 || c == 0x09u8
+}
+
+/// The first byte at or after `i` that is no padding.
+pub open spec fn pad_end(b: Seq<u8>, i: int) -> int
     decreases b.len() - i,
 {
-    if 0 <= i < b.len() && b[i] == 0x60u8 {
-        ticks_end(b, i + 1)
+    if 0 <= i < b.len() && pad(b[i]) {
+        pad_end(b, i + 1)
     } else {
         i
     }
 }
 
-/// The first backtick at or after `i`, or the end.
+/// `hi`, without the padding before it, no lower than `lo`.
+pub open spec fn pad_start(b: Seq<u8>, lo: int, hi: int) -> int
+    decreases hi - lo,
+{
+    if 0 <= lo < hi <= b.len() && pad(b[hi - 1]) {
+        pad_start(b, lo, hi - 1)
+    } else {
+        hi
+    }
+}
+
+/// The first backtick at or after `i` that no backslash escapes, or the end.
 pub open spec fn next_tick(b: Seq<u8>, i: int) -> int
     decreases b.len() - i,
 {
-    if 0 <= i < b.len() && b[i] != 0x60u8 {
+    if 0 <= i < b.len() && !open_tick(b, i) {
         next_tick(b, i + 1)
     } else {
         i
@@ -4643,27 +4703,34 @@ pub open spec fn next_tick(b: Seq<u8>, i: int) -> int
 }
 
 /// The comment (`true`) or macro (`false`) that starts at `p`, and its end. A comment opens with
-/// three backticks and ends with the first three after them and the backticks that follow. A
-/// macro is one backtick, a name and a backtick; or one, a name, `(`, anything but a backtick up
-/// to a `)`, and a backtick.
+/// three backticks and ends with the first three after them. A macro is a backtick, a name, maybe
+/// `(`, anything but a backtick and `)`, and a backtick; spaces and tabs may stand before the name
+/// and before the closing backtick. A backtick that a backslash escapes neither opens a macro nor
+/// closes its arguments (#5020).
 pub open spec fn tick_ref(b: Seq<u8>, p: int) -> Option<(bool, int)> {
     if triple_at(b, p) {
         match first_triple(b, p + 3) {
-            Some(j) => Some((true, ticks_end(b, j))),
+            Some(j) => Some((true, j + 3)),
             None => None,
         }
-    } else if p < 0 || p >= b.len() || b[p] != 0x60u8 {
+    } else if p < 0 || !open_tick(b, p) {
         None
     } else {
-        let name = run_end(b, 0, p + 1);
+        let from = pad_end(b, p + 1);
+        let name = run_end(b, 0, from);
         let close = next_tick(b, name);
-        if name == p + 1 || name >= b.len() {
+        let last = pad_start(b, name, close);
+        let bare = pad_end(b, name);
+        if name == from || name >= b.len() {
             None
-        } else if b[name] == 0x60u8 {
-            Some((false, name + 1))
-        } else if b[name] == 0x28u8 && close < b.len() && close > name + 1 && b[close - 1]
-            == 0x29u8 {
-            Some((false, close + 1))
+        } else if b[name] == 0x28u8 {
+            if close < b.len() && last > name + 1 && b[last - 1] == 0x29u8 {
+                Some((false, close + 1))
+            } else {
+                None
+            }
+        } else if bare < b.len() && b[bare] == 0x60u8 {
+            Some((false, bare + 1))
         } else {
             None
         }
@@ -4743,7 +4810,7 @@ pub open spec fn term_ref(b: Seq<u8>, i: int, start: int, cap: int) -> int
             Some(j) => term_ref(b, j + 1, start, cap),
             None => i,
         }
-    } else if white_space_at(b, i) {
+    } else if blank_at(b, i) {
         i
     } else {
         term_ref(b, i + lead_width(b[i]), start, cap)
@@ -4860,7 +4927,7 @@ pub open spec fn word_stop_byte(c: u8) -> bool {
         == 0x3Du8 || c == 0x3Cu8 || c == 0x3Eu8 || c == 0x21u8 || c == 0x2Cu8 || c == 0x60u8
 }
 
-/// Whether the `"` at `i` of `b` is escaped: Splunk reads the backslashes of
+/// Whether the `"` or the backtick at `i` of `b` is escaped: Splunk reads the backslashes of
 /// a word as pairs from its start, so it is when an odd run of backslashes
 /// ends just before it (`opentide_spec::backslashes_before`). `a=*\"x\"*`
 /// is one word, `a=x\\"y` a word and a string (#4030).
@@ -4870,11 +4937,12 @@ pub open spec fn escaped_quote(b: Seq<u8>, i: int) -> bool {
 
 /// Whether a search word stops at `i` of `b`: the end, white space, or a stop
 /// byte (logos's `Search::Word`: its first character is none of them, and
-/// `word_tail` reads up to the first). A `"` that a backslash escapes is no
-/// stop byte: it belongs to the word.
+/// `word_tail` reads up to the first). A `"` or a backtick that a backslash
+/// escapes is no stop byte: it belongs to the word (#4030, #5020). Three
+/// backticks are a comment's, which Splunk takes out before it reads escapes.
 pub open spec fn stops_word(b: Seq<u8>, i: int) -> bool {
-    i < 0 || i >= b.len() || (word_stop_byte(b[i]) && !(b[i] == 0x22u8 && escaped_quote(b, i)))
-        || white_space_at(b, i)
+    i < 0 || i >= b.len() || (word_stop_byte(b[i]) && !((b[i] == 0x22u8 || (b[i] == 0x60u8
+        && !triple_at(b, i))) && escaped_quote(b, i))) || blank_at(b, i)
 }
 
 /// Where the search word that starts at `i` ends: the first byte it stops at.
@@ -5276,7 +5344,7 @@ proof fn lemma_reads_total(m: Scans, nm: Names, b: Seq<u8>, n: int)
 }
 
 /// Where the quoted part read from `j` (after its opening `"`) stops: its closing quote, or where it
-/// fails (a backslash before a line feed or the end, or the end of the text). `part_close` is
+/// fails (a backslash that ends the text, or the end of the text). `part_close` is
 /// `Some` of it exactly when it is a closing quote (`lemma_part_stop`).
 pub open spec fn part_stop(b: Seq<u8>, j: int) -> int
     decreases b.len() - j,
@@ -5286,7 +5354,7 @@ pub open spec fn part_stop(b: Seq<u8>, j: int) -> int
     } else if b[j] == 0x22u8 {
         j
     } else if b[j] == 0x5Cu8 {
-        if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+        if j + 1 < b.len() {
             part_stop(b, j + 2)
         } else {
             j
@@ -5311,7 +5379,7 @@ proof fn lemma_part_stop(b: Seq<u8>, j: int)
 {
     if j < b.len() && b[j] != 0x22u8 {
         if b[j] == 0x5Cu8 {
-            if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+            if j + 1 < b.len() {
                 lemma_part_stop(b, j + 2);
             }
         } else {
@@ -5339,10 +5407,8 @@ proof fn lemma_part_kernel(b: Seq<u8>, j: int)
         assert(!DOUBLE.stops@.contains(b[j]));
         if b[j] == 0x5Cu8 {
             if j + 1 < b.len() {
-                assert(DOUBLE.unescaped@.contains(b[j + 1]) == (b[j + 1] == 0x0Au8));
-                if b[j + 1] != 0x0Au8 {
-                    lemma_part_kernel(b, j + 2);
-                }
+                assert(!DOUBLE.unescaped@.contains(b[j + 1]));
+                lemma_part_kernel(b, j + 2);
             }
         } else if b[j] != 0x22u8 {
             lemma_part_kernel(b, j + 1);
@@ -5363,7 +5429,7 @@ pub open spec fn step_start(b: Seq<u8>, j: int, s: int) -> bool
     } else if b[j] == 0x22u8 {
         false
     } else if b[j] == 0x5Cu8 {
-        j + 1 < b.len() && b[j + 1] != 0x0Au8 && step_start(b, j + 2, s)
+        j + 1 < b.len() && step_start(b, j + 2, s)
     } else {
         step_start(b, j + 1, s)
     }
@@ -5683,12 +5749,11 @@ proof fn lemma_stop_at(b: Seq<u8>, e: int)
         0 <= e <= b.len(),
         part_stop(b, e) == e,
     ensures
-        e == b.len() || b[e] == 0x22u8 || (b[e] == 0x5Cu8 && !(e + 1 < b.len() && b[e + 1]
-            != 0x0Au8)),
+        e == b.len() || b[e] == 0x22u8 || (b[e] == 0x5Cu8 && e + 1 >= b.len()),
 {
     if e < b.len() && b[e] != 0x22u8 {
         if b[e] == 0x5Cu8 {
-            if e + 1 < b.len() && b[e + 1] != 0x0Au8 {
+            if e + 1 < b.len() {
                 lemma_part_stop(b, e + 2);
             }
         } else {
@@ -5916,7 +5981,7 @@ proof fn lemma_stop_fixed(b: Seq<u8>, j: int)
 {
     if j < b.len() && b[j] != 0x22u8 {
         if b[j] == 0x5Cu8 {
-            if j + 1 < b.len() && b[j + 1] != 0x0Au8 {
+            if j + 1 < b.len() {
                 lemma_stop_fixed(b, j + 2);
             }
         } else {
@@ -6369,9 +6434,8 @@ mod tests {
     }
 
     /// A comment ends where the lexer ends it, for the text scanners too: the lint and
-    /// the scans of `scan` hide a comment's bytes by `skip_comment`, and a closing run of
-    /// four or more backticks is one lexeme, so a macro glued to it is not its opener
-    /// (#2828: `skip_comment` ended after the first three and read `` `m` `` as a macro).
+    /// the scans of `scan` hide a comment's bytes by `skip_comment`. Both end it at the first
+    /// three backticks, as Splunk does: a fourth opens a macro (#5018).
     #[test]
     fn skip_comment_ends_a_comment_where_the_lexer_does() {
         let bodies = ["", "a", " x ", "a`", "a``", "`a"];
@@ -6404,9 +6468,13 @@ mod tests {
             }
         }
         assert!(checked > 500, "{checked} comments compared");
-        // The tree agrees: the macro glued to a four-backtick close is no macro.
+        // The tree agrees: a macro may touch the comment before it, and so may a comment.
         let tokens = kinds("```note````m` x");
-        assert_eq!(tokens[0], (K::COMMENT, "```note````"), "{tokens:?}");
+        assert_eq!(tokens[0], (K::COMMENT, "```note```"), "{tokens:?}");
+        assert_eq!(tokens[1], (K::MACRO_TOKEN, "`m`"), "{tokens:?}");
+        let tokens = kinds("```a``````b``` x");
+        assert_eq!(tokens[0], (K::COMMENT, "```a```"), "{tokens:?}");
+        assert_eq!(tokens[1], (K::COMMENT, "```b```"), "{tokens:?}");
     }
 
     /// What the lexer reads at the backtick at `at` of `text[..end]`, as `skip_hidden` answers:
@@ -6487,7 +6555,8 @@ mod tests {
     /// The same at random over a wider alphabet (quotes, a backslash, a line break): wherever the
     /// lexer reads a closed `"` string, the scan ends it at the same byte. (An unclosed one is
     /// read to the end of the text by the scanners and not at all by the lexer: #2827's `perf`
-    /// reads it as the lexer does, and the plan's scans, which only skip, keep the old end.)
+    /// reads it as the lexer does, and the plan's scans, which only skip, keep the old end.) A
+    /// quote or a backtick that a backslash escapes is text, and hides nothing (#5020).
     #[test]
     fn skip_hidden_ends_a_closed_string_where_the_lexer_does() {
         // A backslash too (#2916): one before a line break takes nothing, and
@@ -6495,6 +6564,7 @@ mod tests {
         let alphabet: Vec<char> = "`\"'a( )-\n_\\".chars().collect();
         let mut seed: u32 = 99;
         let mut compared = 0;
+        let mut escaped = 0;
         for _ in 0..60_000 {
             let mut text = String::new();
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
@@ -6503,8 +6573,13 @@ mod tests {
                 text.push(alphabet[((seed >> 16) as usize) % alphabet.len()]);
             }
             for (at, _) in text.match_indices(['`', '"']) {
-                let rest = text.get(at..).unwrap();
-                if rest.starts_with('"') {
+                let (before, rest) = text.split_at(at);
+                let slashes = before.len() - before.trim_end_matches('\\').len();
+                if slashes % 2 == 1 && !matches!(scan_tick(rest), Some((Tick::Comment, _))) {
+                    let hidden = crate::scan::skip_hidden(&text, at, text.len());
+                    assert_eq!(hidden, None, "{text:?} at {at}, escaped");
+                    escaped += 1;
+                } else if rest.starts_with('"') {
                     let mut miss = [(0, 0); 2];
                     if let Some(len) = string_reference(rest, false, &mut miss, 0) {
                         assert_eq!(
@@ -6531,6 +6606,10 @@ mod tests {
             }
         }
         assert!(compared > 2_000, "{compared} closed strings compared");
+        assert!(
+            escaped > 1_000,
+            "{escaped} escaped quotes and backticks compared"
+        );
     }
 
     #[test]
@@ -6791,8 +6870,12 @@ mod tests {
                 let mut kept_call = RunMemo::new();
                 let mut kept_tick = TickMemo::new();
                 for (at, _) in source.char_indices() {
-                    let rest = source.split_at(at).1;
-                    let tick = scan_tick(rest).map(|(t, l)| (t == Tick::Comment, l));
+                    let (before, rest) = source.split_at(at);
+                    // A backtick that a backslash escapes opens no macro (#5020).
+                    let slashes = before.len() - before.trim_end_matches('\\').len();
+                    let tick = scan_tick(rest)
+                        .map(|(t, l)| (t == Tick::Comment, l))
+                        .filter(|(comment, _)| *comment || slashes % 2 == 0);
                     assert_eq!(
                         scan_tick_at(&source, at, &mut TickMemo::new()).map(|(c, e)| (c, e - at)),
                         tick,
@@ -6998,16 +7081,18 @@ mod tests {
         }
     }
 
-    /// The bytes `white_space_at` reads are `char::is_whitespace`'s (Unicode's `White_Space`)
-    /// for every `char`, alone and with a character after it.
+    /// The bytes `blank_at` reads are ASCII's six white space characters, for every `char`, alone
+    /// and with a character after it. Splunk 10.6 takes none outside ASCII (#5018).
     #[test]
-    fn white_space_at_is_char_is_whitespace() {
+    fn blank_at_is_ascii_white_space() {
         let mut buf = [0_u8; 8];
         for c in '\0'..=char::MAX {
             let n = c.encode_utf8(&mut buf).len();
             buf[n] = b'a';
-            assert_eq!(is_white_space_at(&buf[..n], 0), c.is_whitespace(), "{c:?}");
-            assert_eq!(is_white_space_at(&buf[..=n], 0), c.is_whitespace(), "{c:?}");
+            let blank = " \t\n\u{b}\u{c}\r".contains(c);
+            assert_eq!(is_blank(c), blank, "{c:?}");
+            assert_eq!(is_white_space_at(&buf[..n], 0), blank, "{c:?}");
+            assert_eq!(is_white_space_at(&buf[..=n], 0), blank, "{c:?}");
         }
     }
 
@@ -7374,10 +7459,11 @@ mod tests {
     /// and range, FNV-1a over 449 000 texts. It was computed with the lexer of the commit
     /// before that change (`fe7f290fc`, #2734); a change that reads backticks in another
     /// order, after `template_at` or `compound_at` say, changes it. A deliberate change of
-    /// what the lexer returns is the only reason to compute it again.
+    /// what the lexer returns is the only reason to compute it again: #5018 did, when a comment
+    /// came to end at three backticks and a macro to take blanks at its ends, as in Splunk.
     #[test]
     fn backticks_lex_as_they_did_when_logos_read_them() {
-        const EXPECTED: u64 = 0x67be_c909_99ff_4197;
+        const EXPECTED: u64 = 0x6760_9df1_1d09_aec8;
         const PREFIXES: [&str; 12] = [
             "",
             "| eval x=",
@@ -7511,7 +7597,7 @@ mod tests {
         for (source, expected) in [
             ("TERM(\"ab", 3),
             ("TERM(\"ab\\", 4),
-            ("TERM(\"ab\\\n", 4),
+            ("TERM(\"ab\\\n", 5),
             ("TERM(\"ab\")", 0),
         ] {
             TERM_TAIL_READS.with(|n| n.set(0));
@@ -7798,10 +7884,13 @@ mod tests {
     /// the lexer returns is the only reason to compute it again. It was computed again for
     /// #4030, which keeps a `"` a backslash escapes in its search word: every lexeme that
     /// changed is of a text with a backslash before a quote, which a diff of the lexemes of
-    /// every text of the sweep, old lexer against new, showed (46,213 of 2,171,617 changed).
+    /// every text of the sweep, old lexer against new, showed (46,213 of 2,171,617 changed). Computed
+    /// again for #5018: comments, macros and a backslash before a line feed are read as in Splunk,
+    /// and for #5020, which keeps a backtick a backslash escapes in its word or its macro's
+    /// arguments: the lexemes of the texts without such a backtick are what they were.
     #[test]
     fn raw_text_lexes_as_it_did_before_the_call_word_check_moved() {
-        const EXPECTED: u64 = 0x216f_ff09_7960_c949;
+        const EXPECTED: u64 = 0x7895_9c7a_9eb3_53f5;
         const PREFIXES: [&str; 8] = [
             "TERM(",
             "CASE(",

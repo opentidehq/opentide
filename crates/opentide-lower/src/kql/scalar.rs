@@ -150,6 +150,43 @@ impl Given {
     }
 }
 
+/// Whether a term is the whole row, `*`.
+fn on_row(term: &Term) -> bool {
+    under(term.draft(), "row").is_some()
+}
+
+/// A search of every column for one of `values`: a text is searched, and a number
+/// is found by the text that reads as it, never by a part of its digits (measured:
+/// `* contains "462"` does not find the number 4625). A number inside a dynamic
+/// value is taken as any other, though Kusto searches the text of that one.
+fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
+    let missing = if negated { Truth::True } else { Truth::False };
+    let test = |row: Term, op: Op, values: Vec<Term>| {
+        let test = Predicate::test(row, op, values, missing).elements(Elements::Any);
+        if negated { test.negated() } else { test }
+    };
+    let texts: Option<Vec<&str>> = values.iter().map(text_of).collect();
+    let Some(texts) = texts else {
+        // A text that the query computes: nobody knows yet if it reads as a number.
+        return test(row, op, values).converted(As::Str);
+    };
+    let numbers: Vec<Term> = texts
+        .into_iter()
+        .filter_map(literal::searched)
+        .map(Term::constant)
+        .collect();
+    if numbers.is_empty() {
+        return test(row, op, values);
+    }
+    let by_number = test(row.again(), Op::Eq(None), numbers);
+    let by_text = test(row, op, values);
+    if negated {
+        Predicate::all(vec![by_text, by_number])
+    } else {
+        Predicate::some_of(vec![by_text, by_number])
+    }
+}
+
 /// Whether a text is one that JSON writes as it is and no number or word of
 /// JSON holds: then the text of any dynamic value answers a search for it.
 fn is_plain(text: &str) -> bool {
@@ -744,6 +781,7 @@ impl Kql<'_> {
         let (right, rt) = self.term(&rhs, env, row);
         let plain = written.trim_start_matches('!').trim_start_matches("not");
         let op = match written.as_str() {
+            "==" if on_row(&left) => None,
             "==" | "!=" | "<>" => {
                 let test = self.compared(left, lt, Op::Eq(None), right, rt, &written);
                 return Expressed::Test(if written == "==" {
@@ -859,7 +897,7 @@ impl Kql<'_> {
         let missing = if negated { Truth::True } else { Truth::False };
         let ends = |test: Predicate| if negated { test.negated() } else { test };
         let always = if negated { Truth::False } else { Truth::True };
-        let whole_row = under(tested.0.draft(), "row").is_some();
+        let whole_row = on_row(&tested.0);
         // A dynamic value is a list of them, or else its text.
         let listed = matches!(plain, "has_any" | "has_all") || written.ends_with("in~");
         let values: Vec<Term> = values
@@ -881,6 +919,7 @@ impl Kql<'_> {
         };
         let words = |part| (Choice::of("letters_digits"), part);
         let (op, searched) = match plain {
+            "==" => (Op::Eq(None), false),
             "=~" | "~" => (Op::Eq(Some(fold(false))), false),
             "contains" | "contains_cs" | "containscs" => {
                 (Op::Contains(fold(plain != "contains")), true)
@@ -906,19 +945,24 @@ impl Kql<'_> {
         let word = matches!(op, Op::Word(..));
         let empty = |of: &Term| texts_of(of).map(|all| all.contains(&""));
         // A dynamic null has no text to search, and is not a text without letters.
-        let present = (tested.1 == Type::Dyn
-            && searched
-            && !whole_row
-            && values.iter().any(|v| empty(v) != Some(false)))
-        .then(|| Predicate::present(tested.0.again()));
+        let present =
+            (tested.1 == Type::Dyn && searched && values.iter().any(|v| empty(v) != Some(false)))
+                .then(|| Predicate::present(tested.0.again()));
         let found = |test: Predicate| match present {
             Some(present) if negated => Predicate::some_of(vec![Predicate::not(present), test]),
             Some(present) => Predicate::all(vec![present, test]),
             None => test,
         };
+        if whole_row {
+            // Every row has the empty text in it.
+            if searched && values.iter().any(|v| empty(v) == Some(true)) {
+                return Some(Predicate::literal(always).written(written));
+            }
+            return Some(in_row(tested.0, op, values, negated).written(written));
+        }
         let mut values = values;
         let mut or_empty = None;
-        if word && !whole_row {
+        if word {
             match matching {
                 Quantor::All => values.retain(|v| {
                     texts_of(v).is_none_or(|all| all.iter().any(|text| !text.is_empty()))
@@ -943,9 +987,7 @@ impl Kql<'_> {
             }
         }
         let (term, ty) = tested;
-        let term = if whole_row {
-            term
-        } else if ty.is_loose() && searched {
+        let term = if ty.is_loose() && searched {
             // A search of a dynamic value does not see a fraction in it.
             let plain = values
                 .iter()
@@ -963,7 +1005,6 @@ impl Kql<'_> {
             .matching(matching)
             .written(written);
         Some(found(match or_empty {
-            _ if whole_row => ends(test.converted(As::Str).elements(Elements::Any)),
             Some(empty) if negated => Predicate::all(vec![ends(test), ends(empty)]),
             Some(empty) => Predicate::some_of(vec![test, empty]),
             None => ends(test),
@@ -973,7 +1014,7 @@ impl Kql<'_> {
     /// `matches regex`: RE2's grammar, anywhere in the text. A leading `(?i)` is
     /// the letter case.
     fn pattern(&mut self, tested: (Term, Type), mut values: Vec<Term>, written: &str) -> Predicate {
-        let term = self.converted(tested.0, tested.1, Type::Str);
+        let whole_row = on_row(&tested.0);
         let mut case = Case::Exact;
         if let [value] = values.as_mut_slice()
             && let Some(text) = text_of(value)
@@ -982,13 +1023,12 @@ impl Kql<'_> {
             case = Case::Simple;
             *value = Term::text(rest);
         }
-        Predicate::test(
-            term,
-            Op::Regex(Choice::of(case), Regexes::Re2, "", Whole::Part),
-            values,
-            Truth::False,
-        )
-        .written(written)
+        let op = Op::Regex(Choice::of(case), Regexes::Re2, "", Whole::Part);
+        if whole_row {
+            return in_row(tested.0, op, values, false).written(written);
+        }
+        let term = self.converted(tested.0, tested.1, Type::Str);
+        Predicate::test(term, op, values, Truth::False).written(written)
     }
 
     fn membership(&mut self, of: &InExpr, env: &Scope, row: &mut Row<'_>) -> Expressed {

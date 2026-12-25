@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use opentide_workspace::discover::{self, FolderProblem};
 use opentide_workspace::fs::{DirEntry, EntryKind};
-use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+use opentide_workspace::{ConfigError, FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
 fn object(name: &str) -> String {
     format!("name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8000-00000000000{name}\n")
@@ -178,6 +178,181 @@ fn a_state_folder_that_cannot_be_listed_is_refused() {
         assert!(DeploymentRecord::load(&fs, ws, UUID).is_ok());
         assert!(shard_bindings_whole(&fs, ws).1.is_empty());
         assert!(inflight::record_bindings(&fs, ws).1.is_empty());
+    }
+}
+
+/// A tree with one path that cannot be examined: looking at it answers
+/// `error`. A `link` is one its folder lists and that leads nowhere;
+/// anything else cannot be listed either.
+struct Broken {
+    inner: MemoryFs,
+    path: PathBuf,
+    error: io::ErrorKind,
+    link: bool,
+}
+
+impl Broken {
+    fn new(path: &str, error: io::ErrorKind, link: bool) -> Self {
+        let inner = MemoryFs::new();
+        if let Some(parent) = Path::new(path).parent() {
+            inner.create_dir(parent);
+        }
+        Self {
+            inner,
+            path: PathBuf::from(path),
+            error,
+            link,
+        }
+    }
+
+    /// A link to nothing at `path`.
+    fn link(path: &str) -> Self {
+        Self::new(path, io::ErrorKind::NotFound, true)
+    }
+}
+
+impl FileSystem for Broken {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.inner.read(path)
+    }
+    fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        if path == self.path {
+            return Err(self.error.into());
+        }
+        self.inner.kind(path)
+    }
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
+        if path == self.path && !self.link {
+            return Err(self.error.into());
+        }
+        let mut entries = self.inner.read_dir(path)?;
+        if self.link
+            && self.path.parent() == Some(path)
+            && let Some(name) = self.path.file_name()
+        {
+            entries.push(DirEntry {
+                name: name.to_string_lossy().into_owned(),
+                file_name: name.to_os_string(),
+                kind: EntryKind::Other,
+                symlink: true,
+            });
+        }
+        Ok(entries)
+    }
+    fn resolve(&self, path: &Path) -> PathBuf {
+        self.inner.resolve(path)
+    }
+}
+
+/// The path the load of `fs` stops on, if it does.
+fn stops_on(fs: impl FileSystem + 'static) -> Option<PathBuf> {
+    match Workspace::open(Arc::new(fs), options("/ws")) {
+        Ok(_) => None,
+        Err(ConfigError::Unreadable { path, .. }) => Some(PathBuf::from(path)),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// The workspace's own configuration folder must be examined; the parent's is
+/// left alone unless it is a link to nothing (an error of kind `Other`).
+#[test]
+fn a_configuration_folder_that_cannot_be_examined_stops_the_load() {
+    let own = "/ws/.opentide/configurations";
+    let parent = "/.opentide/configurations";
+    for (folder, error, stops) in [
+        (own, io::ErrorKind::PermissionDenied, true),
+        (own, io::ErrorKind::Other, true),
+        (parent, io::ErrorKind::PermissionDenied, false),
+        (parent, io::ErrorKind::Other, true),
+    ] {
+        assert_eq!(
+            stops_on(Broken::new(folder, error, false)),
+            stops.then(|| PathBuf::from(folder)),
+            "{folder}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_where_a_configuration_file_goes_stops_the_load() {
+    for (folder, stops) in [
+        ("/ws/.opentide/configurations/deployment.toml", true),
+        ("/ws/.opentide/configurations/platforms/splunk.toml", true),
+        ("/ws/.opentide/configurations/.hidden.toml", false),
+        ("/ws/.opentide/configurations/sharing.toml", false),
+        ("/ws/.opentide/configurations/backtest.toml", false),
+        ("/ws/.opentide/configurations/notes", false),
+        ("/ws/.opentide/configurations/platforms/notes", false),
+        ("/ws/.opentide/configurations/other/x.toml", false),
+        ("/.opentide/configurations/deployment.toml", false),
+        ("/.opentide/configurations/platforms/splunk.toml", false),
+    ] {
+        let fs = MemoryFs::new();
+        fs.create_dir(folder);
+        assert_eq!(
+            stops_on(fs),
+            stops.then(|| PathBuf::from(folder)),
+            "{folder}"
+        );
+    }
+}
+
+/// Only what would be merged is examined; `.#name` is an editor's lock.
+#[test]
+fn a_configuration_file_that_is_a_link_to_nothing_stops_the_load() {
+    for (name, stops) in [
+        ("deployment.toml", true),
+        ("platforms", true),
+        ("platforms/splunk.toml", true),
+        ("sharing.toml", false),
+        ("backtest.toml", false),
+        ("notes.txt", false),
+        ("platforms/notes.txt", false),
+        (".#deployment.toml", false),
+    ] {
+        let path = format!("/ws/.opentide/configurations/{name}");
+        assert_eq!(
+            stops_on(Broken::link(&path)),
+            stops.then(|| PathBuf::from(path.as_str())),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_object_folder_removed_since_it_was_listed_holds_nothing() {
+    let team = "/ws/objects/rules/team";
+    let fs = Broken::new(team, io::ErrorKind::NotFound, false);
+    fs.inner.create_dir(team);
+    let found = discover::scan(&fs, Path::new("/ws/objects/rules")).unwrap();
+    assert_eq!(found.unreadable, []);
+}
+
+#[test]
+fn a_link_to_nothing_is_an_object_file_unless_it_is_an_editors_lock() {
+    for (name, listed) in [("a.yaml", true), (".#a.yaml", false)] {
+        let path = format!("/ws/objects/rules/{name}");
+        let found = discover::scan(&Broken::link(&path), Path::new("/ws/objects/rules")).unwrap();
+        let expected: Vec<PathBuf> = listed.then(|| PathBuf::from(path)).into_iter().collect();
+        assert_eq!(found.files, expected, "{name}");
+        assert_eq!(found.links, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_state_shard_that_is_a_link_to_nothing_is_a_finding_unless_it_is_an_editors_lock() {
+    let uuid = "00000000-0000-4000-8000-000000000001";
+    for (name, found) in [(format!("{uuid}.json"), 1), (format!(".#{uuid}.json"), 0)] {
+        let path = format!("/ws/.opentide/states/deployment/{name}");
+        let workspace = Workspace::open(Arc::new(Broken::link(&path)), options("/ws")).unwrap();
+        let validation = workspace.validate(&opentide_workspace::validate::Options::default());
+        let findings = validation
+            .report
+            .issues
+            .iter()
+            .filter(|finding| finding.code.starts_with("deployment_state_"))
+            .count();
+        assert_eq!(findings, found, "{name}");
     }
 }
 

@@ -687,6 +687,19 @@ fn a_rules_name_and_harfanglab_block_feed_the_yara_rule_name_check() {
     }
     check::<RuleV1_0>("rule::1.0");
     check::<RuleV1_1>("rule::1.1");
+
+    // The check measures the deployed name, which ends with the rule's own
+    // UUID digits where the name is not plain ASCII (#4757).
+    fn measured<R: crate::FromNode + std::fmt::Debug>(schema: &str) {
+        let errors = read::<R>(&harfanglab_rule(schema, &"\u{1f600}".repeat(121))).unwrap_err();
+        assert_eq!(errors.len(), 1, "{schema}: {errors:#?}");
+        assert!(
+            errors[0].message.contains("is 129 characters long"),
+            "{schema}: {errors:#?}"
+        );
+    }
+    measured::<RuleV1_0>("rule::1.0");
+    measured::<RuleV1_1>("rule::1.1");
 }
 
 /// `RULE` (`rule::1.1`), or its `rule::1.0` form, named `name`, with a HarfangLab Sigma block.

@@ -1925,3 +1925,15 @@ fn window_message_lists_every_window_choice() {
         "{message}"
     );
 }
+
+#[test]
+fn a_rule_has_a_datadog_block_enabled_or_not() {
+    for (yaml, has) in [
+        ("configurations:\n  datadog: {enabled: false}\n", true),
+        ("configurations:\n  sentinel: {}\n", false),
+        ("name: A\n", false),
+    ] {
+        let document = crate::node::load(yaml).unwrap();
+        assert_eq!(has_block(document.root_node().unwrap()), has, "{yaml}");
+    }
+}

@@ -28,10 +28,13 @@ pub(super) fn reserved(p: &Parser<'_>) -> bool {
     p.current() == K::IDENT.raw() && matches!(p.current_text(), "AND" | "OR" | "NOT")
 }
 
-/// A name that is no number: a name, or a field word (`a-b`, `{}.Id`).
+/// A name that is no number: a name, a field word (`a-b`, `{}.Id`), or any
+/// other word. Splunk takes every word of a command's arguments for a field
+/// name, whatever its characters (`größe`, `a\b`, `-time`, #5043).
 pub(super) fn at_name(p: &Parser<'_>) -> bool {
     let kind = p.current();
-    (kind == K::IDENT.raw() || kind == K::FIELD_WORD.raw()) && !reserved(p)
+    (kind == K::IDENT.raw() || kind == K::FIELD_WORD.raw() || kind == K::SEARCH_WORD_TOKEN.raw())
+        && !reserved(p)
 }
 
 /// `true`, `false`, `TRUE` or `FALSE` with no `(`: where a call can start,
@@ -87,23 +90,48 @@ pub(super) fn commas(p: &mut Parser<'_>) {
 
 /// The current field name as an identifier node.
 ///
-/// A single quote glued to the end of the name, which closes nothing, is part
-/// of it: Splunk reads `fields - count'` and removes the field `count'`
-/// (ESCU's `detect_windows_dns_sigred_via_zeek`, #4030). A quote that opens
-/// a string (`'count'`) is a string token, never a stray one.
+/// A single quote inside the name or glued to its end, which closes nothing,
+/// is part of it: Splunk reads `fields - count'` and removes the field
+/// `count'` (ESCU's `detect_windows_dns_sigred_via_zeek`, #4030), and
+/// `by user's` groups by `user's` (#5043). A quote that opens a string
+/// (`'count'`) is a string token, never a stray one.
 pub(super) fn name_leaf(p: &mut Parser<'_>) {
-    let kind = p.current();
-    let end = p.current_range().map(|range| range.end());
+    let mut end = p.current_range().map(|range| range.end());
+    // The lexer cuts a command's word at a quote: past one, the word goes on.
+    let mut quoted = p.current_text() == "'";
     let m = p.start();
-    p.bump_as(kind);
-    if end.is_some()
-        && p.current() == K::SEARCH_WORD_TOKEN.raw()
-        && p.current_text() == "'"
+    p.bump_as(name_kind(p.current()));
+    while end.is_some()
         && p.current_range().map(|range| range.start()) == end
+        && (p.current_text() == "'" || (quoted && at_word_token(p)))
     {
+        quoted = true;
+        end = p.current_range().map(|range| range.end());
         p.bump();
     }
     m.complete(p, K::IDENTIFIER.raw());
+}
+
+/// Whether the current token is a word: a name, a number or any other.
+fn at_word_token(p: &Parser<'_>) -> bool {
+    [
+        K::IDENT,
+        K::FIELD_WORD,
+        K::NUMBER_TOKEN,
+        K::SEARCH_WORD_TOKEN,
+    ]
+    .iter()
+    .any(|kind| kind.raw() == p.current())
+}
+
+/// The kind a name's token has in the tree: a word of any characters is a
+/// field word there.
+fn name_kind(kind: rowan::SyntaxKind) -> rowan::SyntaxKind {
+    if kind == K::SEARCH_WORD_TOKEN.raw() {
+        K::FIELD_WORD.raw()
+    } else {
+        kind
+    }
 }
 
 /// `PREFIX(dst=)`.
@@ -184,38 +212,10 @@ fn aggregate_argument(p: &mut Parser<'_>) -> bool {
         leaf(p, K::STR, K::STRING_TOKEN);
     } else if kind == K::NUMBER_TOKEN.raw() {
         leaf(p, K::NUMBER, K::NUMBER_TOKEN);
-    } else if kind == K::SEARCH_WORD_TOKEN.raw()
-        && (signed_name(p.current_text()) || dotted_name(p.current_text()))
-    {
-        // `min(-time)`, `values(.process_hash)`: a field whose name starts
-        // with `-` or `.` (ESCU's o365 and system information searches,
-        // #4030).
-        let m = p.start();
-        p.bump_as(K::FIELD_WORD.raw());
-        m.complete(p, K::IDENTIFIER.raw());
     } else {
         return false;
     }
     true
-}
-
-/// `-name`: a `-` and a name, which an eval made a field of.
-fn signed_name(word: &str) -> bool {
-    word.strip_prefix('-').is_some_and(|name| {
-        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
-}
-
-/// `.name`, a name after a point (`.process_hash`, `.a.b`): what Splunk's
-/// `stats` takes as a field, where `eval` reads a number that is no number.
-fn dotted_name(word: &str) -> bool {
-    word.strip_prefix('.').is_some_and(|name| {
-        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'))
-    })
 }
 
 /// `count`, `dc(src) as c`, `values(*) as *`, `min(eval(if(...))) as e`.
@@ -252,7 +252,7 @@ fn aggregate_item(p: &mut Parser<'_>) -> bool {
         if at_field(p) {
             let end = p.current_range().map(|range| range.end());
             let name = p.start();
-            p.bump_as(kind);
+            p.bump_as(name_kind(kind));
             let name = name.complete(p, K::IDENTIFIER.raw());
             // `as aceFlags(inheritance)`: Splunk takes a parenthesis glued to
             // the alias into its name (ESCU's AdminSDHolder searches, #4030).
@@ -585,40 +585,23 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
 #[cfg(test)]
 mod tests {
     use super::super::tests::render;
-    use super::{dotted_name, signed_name};
 
-    #[test]
-    fn a_dotted_name_starts_with_a_letter_and_holds_only_name_characters() {
-        assert!(dotted_name(".process_hash"));
-        assert!(dotted_name("._a.b1"));
-        // A letter first, then a character no name holds.
-        assert!(!dotted_name(".a-b"));
-        // Name characters only, but a digit first.
-        assert!(!dotted_name(".1a"));
-        assert!(!dotted_name("a.b"));
-    }
-
-    /// A quote glued to a name is its last character; one after a space, or
-    /// another search word, is not the name's.
+    /// A quote glued to a name belongs to it, with what is glued to the quote;
+    /// a word after a space is another name.
     #[test]
     fn a_name_takes_a_quote_glued_to_it_and_no_other_word() {
         let out = render("| fields a'");
         assert!(out.contains("IDENTIFIER@9..11"), "{out}");
         assert!(out.ends_with("--\n"), "{out}");
-        for source in ["| fields a '", r"| fields a \x"] {
+        let out = render("| fields a'b'c");
+        assert!(out.contains("IDENTIFIER@9..14"), "{out}");
+        assert!(out.ends_with("--\n"), "{out}");
+        for source in ["| fields a '", r"| fields a \x", "| fields a é"] {
             let out = render(source);
             assert!(out.contains("IDENTIFIER@9..10"), "{source}: {out}");
-            assert!(out.contains("unexpected token"), "{source}: {out}");
+            assert!(out.contains("IDENTIFIER@11.."), "{source}: {out}");
+            assert!(out.ends_with("--\n"), "{source}: {out}");
         }
-    }
-
-    #[test]
-    fn a_signed_name_is_a_minus_and_a_name() {
-        assert!(signed_name("-a"));
-        assert!(signed_name("-_x"));
-        assert!(!signed_name("-1x"));
-        assert!(!signed_name("-a.b"));
-        assert!(!signed_name("a"));
     }
 
     #[test]

@@ -353,6 +353,49 @@ fn a_tilde_operator_is_no_function_name() {
     );
 }
 
+/// The suggestion of each finding of `code`.
+fn suggestions(source: &str, code: &str) -> Vec<Option<String>> {
+    analyze(source)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.code == code)
+        .map(|d| d.suggestion)
+        .collect()
+}
+
+#[test]
+fn a_literal_wildcard_suggests_what_keeps_the_operator() {
+    for (condition, suggestion) in [
+        ("== \"*.exe\"", "like"),
+        ("!= \"*.exe\"", "not … like"),
+        ("in (\"*.exe\")", ":"),
+    ] {
+        let source = format!("process where process.name {condition}");
+        assert_eq!(
+            suggestions(&source, codes::EQL_LITERAL_WILDCARD),
+            [Some(suggestion.to_string())],
+            "{condition}"
+        );
+    }
+}
+
+#[test]
+fn a_misspelled_function_keeps_its_tilde() {
+    for (call, suggestion) in [
+        ("lenght(a) > 1", "length"),
+        ("startswit~(a, \"b\")", "startsWith~"),
+    ] {
+        assert_eq!(
+            suggestions(
+                &format!("process where {call}"),
+                codes::EQL_UNKNOWN_FUNCTION
+            ),
+            [Some(suggestion.to_string())],
+            "{call}"
+        );
+    }
+}
+
 #[test]
 fn sequence_shape_checks() {
     assert!(
@@ -491,6 +534,8 @@ fn signature_help_reads_no_string_and_no_comment() {
             "{quote}"
         );
     }
+    // A closed call holds the cursor no longer.
+    assert_eq!(active("process where length(a) > 1 and b == "), None);
     // A string still open holds the cursor: its text is no argument.
     assert_eq!(
         active("process where between(a, \"b, c("),

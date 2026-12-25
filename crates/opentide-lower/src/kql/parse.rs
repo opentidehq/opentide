@@ -13,8 +13,8 @@ use std::fmt::Write as _;
 
 use opentide_kql::ast::ParsePart;
 
+use super::name_of;
 use super::types::Type;
-use super::{literal, name_of};
 use crate::form::{Choice, Op, Predicate, Term, int};
 use crate::words::{Case, Dialect, Span, Truth};
 
@@ -52,7 +52,7 @@ pub(super) fn pattern(
                 if n == 0 {
                     text.push_str(".*?");
                 }
-                let piece = literal::string(token.text());
+                let piece = opentide_kql::string_token_value(token.text());
                 if raw {
                     // A group of its own would move the numbers of the others.
                     if piece.replace("(?:", "").replace("\\(", "").contains('(') {

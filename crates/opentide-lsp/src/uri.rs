@@ -151,6 +151,18 @@ mod tests {
         }
     }
 
+    /// Only a path `url` would leave as it is takes the short way.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_plain_path_is_absolute_with_nothing_to_escape_or_normalise() {
+        assert!(is_plain_absolute("/home/u/rule_1-a.yaml"));
+        for path in [
+            "", "a/b", "/", "/a/", "/a//b", "/a/./b", "/a/..", "/.h", "/a b", "/dét",
+        ] {
+            assert!(!is_plain_absolute(path), "{path:?}");
+        }
+    }
+
     #[test]
     fn file_uris_become_paths_and_back() {
         assert_eq!(
