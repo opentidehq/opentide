@@ -399,6 +399,8 @@ fn hover_and_completion_from_the_catalogue() {
         items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
         ["fail", "success"]
     );
+    let items = completions("subject:", 8);
+    assert_eq!(items.first().map(|i| i.label.as_str()), Some("ai_agent"));
     let items = completions("src", 3);
     assert!(items.iter().any(|i| i.label == "src_ip"));
     assert!(items.iter().any(|i| i.label == "RGXi"));

@@ -1436,6 +1436,22 @@ mod tests {
         );
     }
 
+    /// Only a status a promotion may move gets the target, and only while
+    /// promotion is on.
+    #[test]
+    fn a_promotion_moves_only_a_movable_status_while_it_is_on() {
+        let settings = |enabled| Settings {
+            enabled,
+            target: Some("PRODUCTION".to_owned()),
+            target_value: Json::Null,
+            valid: vec!["PRODUCTION".to_owned()],
+            non_promotable: vec!["REMOVED".to_owned()],
+        };
+        assert_eq!(settings(true).promoted("STAGING"), Some("PRODUCTION"));
+        assert_eq!(settings(true).promoted("REMOVED"), None);
+        assert_eq!(settings(false).promoted("STAGING"), None);
+    }
+
     fn promote(text: &str, statuses: &[&str], target: &str) -> Result<Option<String>, Error> {
         let document = node::load(text).unwrap();
         let statuses: Vec<String> = statuses.iter().map(|s| (*s).to_owned()).collect();

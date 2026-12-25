@@ -382,6 +382,25 @@ fn lucene_constructs_are_flagged() {
     }
 }
 
+/// A Lucene range is brackets with `TO` between two words: neither alone is one.
+#[test]
+fn a_lucene_range_needs_brackets_and_to() {
+    for (src, range) in [
+        ("message:[1 TO 5]", true),
+        ("message:{1 to 5}", true),
+        ("message:back TO front", false),
+        ("message:[a b c]", false),
+        ("message:{abc}", false),
+        ("items:{ name:a }", false),
+    ] {
+        let flagged = analyze(src)
+            .diagnostics
+            .iter()
+            .any(|d| d.code == codes::KUERY_LUCENE_SYNTAX && d.message.contains("TO b"));
+        assert_eq!(flagged, range, "{src}");
+    }
+}
+
 /// #2927: a quoted value reads as Kibana's `QuotedCharacter` reads it: a
 /// backslash before a character it does not escape is kept (`"a\:b"` is
 /// `a\:b`), where unquoted it is dropped (`a\:b` is `a:b`). The ECS value

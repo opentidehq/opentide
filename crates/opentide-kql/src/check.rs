@@ -2827,6 +2827,27 @@ mod tests {
         );
     }
 
+    /// A `partition` binds its key, not every name of the query.
+    #[test]
+    fn a_partition_binds_its_key_alone() {
+        assert_eq!(
+            unknown_tables(
+                "SigninLogs\n| partition by AppId (where AppId == toscalar(AppId))\n| union NopeTable"
+            ),
+            ["NopeTable"]
+        );
+    }
+
+    /// The tables pass allocates its layers and reads partition keys only
+    /// when the query has a node that needs them.
+    #[test]
+    fn holds_finds_a_kind_the_query_has() {
+        let root = SyntaxNode::new_root(parse_once("T | take 1").green);
+        let nodes: Vec<SyntaxNode> = root.descendants().collect();
+        assert!(holds(&nodes, K::TABLE_REF));
+        assert!(!holds(&nodes, K::PARTITION_OPERATOR));
+    }
+
     /// Hover at many offsets of one text runs the column pass once (#1424),
     /// and a different text or profile runs it again.
     #[test]

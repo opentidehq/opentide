@@ -86,6 +86,14 @@ const fn has_field_syntax(platform: PlatformId) -> bool {
     }
 }
 
+/// Whether `source` names a platform whose block holds such a field: one that names none of them
+/// skips the key pass.
+fn may_hold_field_syntax(source: &str) -> bool {
+    PlatformId::ALL
+        .iter()
+        .any(|&platform| has_field_syntax(platform) && source.contains(platform.as_str()))
+}
+
 /// One field's value in the document: the source span it occupies, and the semantic-token spans
 /// inside it.
 #[derive(Debug, Clone)]
@@ -99,12 +107,7 @@ pub(crate) struct FieldTokens {
 /// The tokens of every field of `source`, which loads as `root`, that [`platform_field_syntax`]
 /// names, in source order. A value whose place is not known has none.
 pub(crate) fn field_spans(source: &str, root: Node<'_>) -> Vec<FieldTokens> {
-    // Only some platforms' blocks hold such a field: a document that names none of them skips the
-    // key pass.
-    if !PlatformId::ALL
-        .iter()
-        .any(|&platform| has_field_syntax(platform) && source.contains(platform.as_str()))
-    {
+    if !may_hold_field_syntax(source) {
         return Vec::new();
     }
     keys_of(source, Some(root))
@@ -256,6 +259,13 @@ mod tests {
             .flat_map(|f| f.spans)
             .map(|(span, capture)| (source.get(span.start..span.end).unwrap_or(""), capture))
             .collect()
+    }
+
+    #[test]
+    fn only_a_document_naming_graylog_or_datadog_is_read_for_field_syntax() {
+        assert!(may_hold_field_syntax("configurations:\n  graylog:\n"));
+        assert!(may_hold_field_syntax(DATADOG));
+        assert!(!may_hold_field_syntax("configurations:\n  sentinel:\n"));
     }
 
     #[test]

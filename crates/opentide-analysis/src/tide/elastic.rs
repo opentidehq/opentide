@@ -640,6 +640,18 @@ mod tests {
         format!("name: r\nconfigurations:\n  elastic:\n    type: query\n    query: x\n{extra}")
     }
 
+    /// A key the line reader cannot place, inside a flow mapping, is still
+    /// found where it is written.
+    #[test]
+    fn the_range_of_a_key_in_a_flow_mapping_is_the_keys_own() {
+        let source = "configurations:\n  elastic: {type: query}\n";
+        let at = source.find("type").unwrap();
+        assert_eq!(
+            path_range(source, &["configurations", "elastic", "type"]),
+            span_to_range(source, ByteSpan::new(at, at + 4))
+        );
+    }
+
     #[test]
     fn flow_scalars_fold_and_decode_like_yaml() {
         let inner = |query: &str| -> Vec<String> {

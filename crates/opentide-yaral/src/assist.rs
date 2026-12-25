@@ -654,6 +654,17 @@ mod tests {
     }
 
     #[test]
+    fn each_variable_of_the_query_completes_once() {
+        let source = "$e.principal.hostname = $host\n$host = $e.target.hostname\n";
+        let variables: Vec<String> = completions(source, source.len())
+            .into_iter()
+            .filter(|i| i.kind == CompletionKind::Variable)
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(variables, ["$e", "$host"]);
+    }
+
+    #[test]
     fn hover_shows_udm_types_and_function_docs() {
         let source = "rule r {\n  meta:\n    a = \"b\"\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n    $h = strings.to_lower($e.principal.hostname)\n  condition:\n    $e\n}\n";
         let at = source.find("event_type").unwrap() + 2;

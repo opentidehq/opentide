@@ -1466,6 +1466,30 @@ pub fn foreign_space(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A character that only looks like a space is named by its code point;
+    /// the four that are white space to Elasticsearch are not.
+    #[test]
+    fn foreign_space_names_the_first_character_that_is_no_white_space() {
+        let message = |name: &str, code: &str| {
+            Some(format!(
+                "{name} (U+{code}), which is no white space to Elasticsearch: \
+                 replace it with a plain space"
+            ))
+        };
+        for (text, name, code) in [
+            ("a\u{A0}b", "a no-break space", "00A0"),
+            ("a\u{0B}b", "a vertical tab", "000B"),
+            ("a\u{0C}b", "a form feed", "000C"),
+            ("a\u{2003}b", "an unusual space", "2003"),
+            (" \u{200B}\u{A0}", "an unusual space", "200B"),
+            ("\u{2060}", "an unusual space", "2060"),
+            ("\u{FEFF}", "an unusual space", "FEFF"),
+        ] {
+            assert_eq!(super::foreign_space(text), message(name, code), "{text:?}");
+        }
+        assert_eq!(super::foreign_space("from a\t| limit 1\r\n"), None);
+    }
+
     /// #3313: a lone `\r` ends the `metadata:` line, so its block is found.
     #[test]
     fn names_tide_schema_reads_lone_cr_lines() {
