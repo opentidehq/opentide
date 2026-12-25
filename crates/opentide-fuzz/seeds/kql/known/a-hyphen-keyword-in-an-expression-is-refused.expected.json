@@ -7,7 +7,14 @@
       "profile": "file"
     },
     "text": "SigninLogs\n| extend a = (make-series)",
-    "diagnostics": [],
+    "diagnostics": [
+      {
+        "code": "kql_parse_error",
+        "severity": "error",
+        "range": "1:14-1:25",
+        "message": "KQL syntax error: `make-series` is a keyword; to use it as a name, bracket it as ['make-series']"
+      }
+    ],
     "tokens": [
       "0:0-0:10 type",
       "1:0-1:1 operator.pipe",
@@ -15,9 +22,6 @@
       "1:9-1:10 variable",
       "1:11-1:12 operator",
       "1:13-1:14 punctuation.bracket",
-      "1:14-1:18 variable",
-      "1:18-1:19 operator",
-      "1:19-1:25 variable",
       "1:25-1:26 punctuation.bracket"
     ],
     "at": [],

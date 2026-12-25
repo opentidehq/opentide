@@ -276,3 +276,89 @@ impl Ran {
         result
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Ran, ending};
+    use crate::json::{Json, Object};
+
+    /// A run that failed with nothing to name (no failed rule, tenant or
+    /// platform) still fails, and says it finished with errors.
+    #[test]
+    fn a_failed_run_with_nothing_to_name_says_it_finished_with_errors() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let fs = opentide_workspace::OsFs;
+        let workspace = opentide_workspace::Workspace::open(
+            std::sync::Arc::new(fs),
+            opentide_workspace::Options {
+                roots: opentide_workspace::RootOptions {
+                    repo: Some(dir.path().into()),
+                    cwd: dir.path().into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .expect("the workspace opens");
+        let owned = opentide_compile::Owned::new(
+            &opentide_schema::vocab::Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .expect("the configuration reads");
+        let compile = owned.context(workspace.index());
+        let env = crate::env::Env::from_pairs(Vec::<(String, String)>::new());
+        let registry = opentide_connectors::Registry::new();
+        let sink: crate::logging::Sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cx = super::super::Context {
+            repo: None,
+            env: &env,
+            cwd: dir.path(),
+            proxy: None,
+            interrupted: &|| false,
+            now: jiff::Timestamp::UNIX_EPOCH,
+            registry: &registry,
+            lines: super::super::Lines {
+                sink,
+                console: crate::render::outcome::Console {
+                    colour: crate::render::text::Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: false,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            debug: false,
+        };
+        let args = super::super::Args::default();
+        let warned = std::sync::Mutex::new(std::collections::HashSet::new());
+        let tip = super::super::derived::Tip::default();
+        let definitions = crate::commands::deploy_definitions::Run::default();
+        let macros = crate::commands::deploy_macros::Run::default();
+        let folds = super::super::fold::Folds::default();
+        let mut sender = super::super::sending::sender(
+            &args,
+            &cx,
+            &workspace,
+            &compile,
+            &[],
+            (&warned, &tip),
+            (&definitions, &macros, &folds),
+        );
+        let ran = || Ran {
+            deployed: Vec::new(),
+            plan: Json::Object(Object::new()),
+            strategies: Json::Array(Vec::new()),
+            changes: Json::Array(Vec::new()),
+            results: Json::Array(Vec::new()),
+            summary: Object::new(),
+        };
+        sender.failed = true;
+        let result = ending(ran(), &[], &sender, false, &[], 0.0);
+        assert_eq!(
+            result.message.as_deref(),
+            Some("Deployment finished with errors")
+        );
+        assert_eq!(result.exit, crate::commands::result::ExitCode::Failure);
+    }
+}

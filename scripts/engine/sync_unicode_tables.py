@@ -158,6 +158,9 @@ def render(files: dict[str, str]) -> str:
         mapped = {int(row[0], 16): row[column] for row in special}
         return {a: b for a, b in mapped.items() if b != f"{simple_of.get(a, a):04X}"}
 
+    # A surrogate is no character.
+    each = {k: merged(v) for k, v in kinds.items() if k != "Cs"}
+    category = sorted((a, b, k) for k, of in each.items() for a, b in of)
     letters = merged([s for k, v in kinds.items() if k[0] == "L" for s in v])
     fold_full = {int(row[0], 16): row[2] for row in folding if row[1] == "F"}
     not_simple = "case of `SpecialCasing.txt` that is not the simple one."
@@ -180,7 +183,19 @@ def render(files: dict[str, str]) -> str:
             "PICTOGRAPHIC",
             with_property(files["emoji-data.txt"], "Extended_Pictographic"),
         ),
+        *spans("`Alphabetic`.", "ALPHABETIC", with_property(core, "Alphabetic")),
+        *static(
+            "`General_Category` by its short name, where it is not `Cn`.",
+            "CATEGORY",
+            "(char, char, (char, char))",
+            [f"({char(a)}, {char(b)}, ('{k[0]}', '{k[1]}'))" for a, b, k in category],
+        ),
         *singles("`CaseFolding.txt`, status C and S.", "FOLD", simple),
+        *spans(
+            "The same, by what each is folded to.",
+            "UNFOLD",
+            sorted((b, a) for a, b in simple.items()),
+        ),
         *several("`CaseFolding.txt`, status F.", "FOLD_FULL", fold_full),
         *singles("`Simple_Lowercase_Mapping`.", "LOWER", lower),
         *several(f"The lower {not_simple}", "LOWER_FULL", own(1, lower)),

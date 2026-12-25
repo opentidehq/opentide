@@ -39,7 +39,7 @@ use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
 use opentide_connectors::connector::{
     BoxFuture, DeployError, DeployOutcome, DeployRequest, Deployer, Operation, Platform,
-    TenantContext, deploying,
+    TenantContext, TenantState, deploying,
 };
 use opentide_connectors::{ConnectorError, Registry};
 
@@ -19126,4 +19126,1173 @@ fn a_link_in_the_bases_configuration_is_a_usage_error() {
     assert_eq!(sent.result.exit, ExitCode::Usage, "{err}");
     let message = sent.result.message.as_deref().unwrap_or_default();
     assert!(message.contains("is a link or a submodule"), "{message}");
+}
+
+/// What [`Acting`] answers one request with, the tenant's name first.
+type Answer = dyn Fn(&str, &DeployRequest) -> Result<DeployOutcome, DeployError> + Send + Sync;
+
+/// A deployer that answers each request as `answer` says, and keeps the
+/// requests and the tenants it opened.
+struct Acting {
+    id: &'static str,
+    answer: Box<Answer>,
+    seen: Mutex<Vec<(String, DeployRequest)>>,
+    opened: Mutex<Vec<String>>,
+}
+
+impl Deployer for Acting {
+    fn open<'a>(&'a self, cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
+        self.opened
+            .lock()
+            .unwrap()
+            .push(cx.tenant.label.tenant.clone());
+        Box::pin(async { Ok(()) })
+    }
+
+    /// A Graylog tenant's deploy goes by the version read before its rules.
+    fn begin<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+    ) -> BoxFuture<'a, Result<TenantState, DeployError>> {
+        let version = opentide_compile::graylog::Version(6, 1, 4);
+        Box::pin(async move { self.open(cx).await.map(|()| TenantState::of(version)) })
+    }
+
+    fn deploy<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a DeployRequest,
+    ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
+        let tenant = cx.tenant.label.tenant.clone();
+        self.seen
+            .lock()
+            .unwrap()
+            .push((tenant.clone(), request.clone()));
+        let answer = (self.answer)(&tenant, request);
+        Box::pin(async move { answer })
+    }
+}
+
+struct ForwardActing(&'static Acting);
+
+impl Platform for ForwardActing {
+    fn id(&self) -> &'static str {
+        self.0.id
+    }
+
+    fn deployer(&self) -> Option<&dyn Deployer> {
+        Some(self.0)
+    }
+
+    /// As Sysdig's connector says: its requests carry what deployment state
+    /// knows of the rule.
+    fn adopts_by_marker(&self) -> bool {
+        self.0.id == "sysdig"
+    }
+}
+
+/// An [`Acting`] deployer of `platform` in a registry of its own.
+fn acting(
+    platform: &'static str,
+    answer: impl Fn(&str, &DeployRequest) -> Result<DeployOutcome, DeployError> + Send + Sync + 'static,
+) -> (Registry, &'static Acting) {
+    let acting: &'static Acting = Box::leak(Box::new(Acting {
+        id: platform,
+        answer: Box::new(answer),
+        seen: Mutex::default(),
+        opened: Mutex::default(),
+    }));
+    let mut registry = Registry::new();
+    registry.register(Box::new(ForwardActing(acting))).unwrap();
+    (registry, acting)
+}
+
+/// The tenant took the request: the rule has the id `id`.
+fn took(id: Option<&str>, request: &DeployRequest) -> Result<DeployOutcome, DeployError> {
+    Ok(DeployOutcome::new(id.map(str::to_owned), request.operation))
+}
+
+/// What `run` returns, and the JSON lines it logs.
+fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+
+    let captured = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: true,
+            quiet: false,
+            json_lines: true,
+            colour: Colour::None,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let ran = tracing::subscriber::with_default(subscriber(layer), run);
+    (ran, captured.text())
+}
+
+/// Each result row as (tenant, rule name, status, its error or reason).
+fn placed(sent: &Sent) -> Vec<(String, String, String, String)> {
+    let Json::Array(rows) = value(sent, "results") else {
+        panic!("no results")
+    };
+    rows.iter()
+        .map(|row| {
+            let text = |key| {
+                row.get(key)
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let mut why = text("error");
+            if why.is_empty() {
+                why = text("reason");
+            }
+            (text("tenant"), text("name"), text("status"), why)
+        })
+        .collect()
+}
+
+/// The status and error or reason of each row, in order.
+fn outcomes(sent: &Sent) -> Vec<(String, String)> {
+    placed(sent)
+        .into_iter()
+        .map(|(_, _, status, why)| (status, why))
+        .collect()
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+/// Ctrl-C while several tenants of a platform are sent at once: the tenants
+/// in flight end, and no tenant after them is started, so a rule its plan
+/// would have refused there is not reported as refused.
+#[test]
+fn an_interrupt_among_parallel_tenants_starts_no_later_tenant() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const BROKEN: &str = "00000000-0000-4000-8099-000000000052";
+    let ws = s1_workspace(&[
+        ("a.yaml", "00000000-0000-4000-8099-000000000051", "STAGING"),
+        ("b.yaml", BROKEN, "STAGING"),
+    ]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel_one.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    let tenant = text[text.find("[[tenants]]").unwrap()..].to_owned();
+    for name in ["t2", "t3", "t4", "t5", "t6"] {
+        text.push('\n');
+        text.push_str(&tenant.replace("name = \"lab\"", &format!("name = \"{name}\"")));
+    }
+    std::fs::write(&config, text).unwrap();
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    // A shard that names another rule: screening refuses its rule.
+    std::fs::write(
+        states.join(format!("{BROKEN}.json")),
+        "{\"schema\": \"deployment.state::1.0\", \"object_uuid\": \"x\", \"platforms\": {}}",
+    )
+    .unwrap();
+
+    let pressed: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+    let (registry, deployer) = acting("sentinel_one", |_, _| {
+        pressed.store(true, Ordering::SeqCst);
+        Err(DeployError::from(ConnectorError::Cancelled))
+    });
+    let env = Env::from_pairs([("S1_API_TOKEN", SECRET)]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("sentinel_one".into()),
+        ..Args::default()
+    };
+    let (sent, stderr) = deploy_watched(
+        ws.path(),
+        &args,
+        &env,
+        (&registry, 0),
+        &Buffer::default(),
+        &|| pressed.load(Ordering::SeqCst),
+    );
+
+    let later: Vec<(String, String)> = placed(&sent)
+        .into_iter()
+        .filter(|(tenant, ..)| tenant == "t5" || tenant == "t6")
+        .map(|(tenant, _, status, _)| (tenant, status))
+        .collect();
+    assert_eq!(
+        later,
+        pairs(&[
+            ("t5", "not_attempted"),
+            ("t5", "not_attempted"),
+            ("t6", "not_attempted"),
+            ("t6", "not_attempted"),
+        ]),
+        "{stderr}"
+    );
+    assert!(
+        deployer
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(tenant, _)| tenant != "t5" && tenant != "t6")
+    );
+    assert_eq!(sent.result.exit, ExitCode::Failure, "{stderr}");
+}
+
+/// Ctrl-C before a tenant is opened: the run stops there, without signing
+/// in to it or sending it anything.
+#[test]
+fn an_interrupt_before_a_tenant_opens_signs_in_to_none() {
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    let (registry, deployer) = acting("sentinel", |_, request| took(None, request));
+    let env = Env::from_pairs(Vec::<(String, String)>::new());
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        platform: Some("sentinel".into()),
+        ..Args::default()
+    };
+    let buffer = Buffer::default();
+    // Pressed once the plan is printed, before the first tenant.
+    let (sent, stderr) = deploy_watched(ws.path(), &args, &env, (&registry, 0), &buffer, &|| {
+        buffer.text().contains("Deploy plan")
+    });
+    assert_eq!(*deployer.opened.lock().unwrap(), Vec::<String>::new());
+    assert!(deployer.seen.lock().unwrap().is_empty());
+    let statuses: Vec<String> = rows(&sent).into_iter().map(|(status, _)| status).collect();
+    assert_eq!(statuses, ["not_attempted"; 3], "{stderr}");
+    assert_eq!(
+        sent.result.message.as_deref(),
+        Some("Deployment to sentinel failed: interrupted"),
+        "{stderr}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Failure, "{stderr}");
+}
+
+const PRUNED: [&str; 3] = [
+    "00000000-0000-4000-8099-000000000071",
+    "00000000-0000-4000-8099-000000000072",
+    "00000000-0000-4000-8099-000000000073",
+];
+
+/// A SentinelOne tenant holding three rules whose files are gone, a fourth
+/// left alone, and a `--prune` run whose deletes `answer` answers in turn.
+fn pruned_three(
+    answer: impl Fn(usize) -> Option<ConnectorError> + Send + Sync + 'static,
+) -> (tempfile::TempDir, Sent, String, &'static Acting) {
+    let kept = s1_block("DESIGN");
+    let block = s1_block("STAGING");
+    let ws = stated(
+        "sentinel_one",
+        S1_SETUP,
+        &[
+            (
+                "kept.yaml",
+                "00000000-0000-4000-8099-000000000074",
+                kept,
+                "74",
+            ),
+            ("a.yaml", PRUNED[0], block.clone(), "71"),
+            ("b.yaml", PRUNED[1], block.clone(), "72"),
+            ("c.yaml", PRUNED[2], block, "73"),
+        ],
+    );
+    for file in ["a.yaml", "b.yaml", "c.yaml"] {
+        std::fs::remove_file(ws.path().join("objects/rules").join(file)).unwrap();
+    }
+    let sent_so_far = std::sync::atomic::AtomicUsize::new(0);
+    let (registry, deployer) = acting("sentinel_one", move |_, request| {
+        let at = sent_so_far.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match answer(at) {
+            Some(error) => Err(DeployError::from(error)),
+            None => took(None, request),
+        }
+    });
+    let env = Env::from_pairs([("S1_API_TOKEN", SECRET)]);
+    let args = Args {
+        strategies: vec!["RELEASE".into()],
+        all: true,
+        platform: Some("sentinel_one".into()),
+        prune: true,
+        ..Args::default()
+    };
+    let (sent, log) = logged(|| deploy_with(ws.path(), &args, &env, &registry, 0).0);
+    (ws, sent, log, deployer)
+}
+
+fn shard_is_there(ws: &Path, uuid: &str) -> bool {
+    ws.join(format!(".opentide/states/deployment/{uuid}.json"))
+        .exists()
+}
+
+/// A tenant lost after it took a retirement: the delete it failed on is
+/// `failed`, the retirements after it are not sent, and their state stays.
+#[test]
+fn a_tenant_lost_during_retirements_takes_no_later_delete() {
+    let (ws, sent, log, deployer) = pruned_three(|at| (at == 1).then(|| unreachable_at("lab")));
+    assert_eq!(deployer.seen.lock().unwrap().len(), 2, "{log}");
+    let statuses: Vec<String> = outcomes(&sent).into_iter().map(|(s, _)| s).collect();
+    assert_eq!(statuses, ["deployed", "failed", "not_attempted"], "{log}");
+    assert_eq!(
+        outcomes(&sent)[2].1,
+        "not attempted: tenant lab failed",
+        "{log}"
+    );
+    assert!(!shard_is_there(ws.path(), PRUNED[0]));
+    assert!(shard_is_there(ws.path(), PRUNED[1]));
+    assert!(shard_is_there(ws.path(), PRUNED[2]));
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+}
+
+/// A tenant that cannot be reached at its first retirement failed before
+/// any rule: every retirement is `not attempted`, and the log says why.
+#[test]
+fn a_tenant_unreachable_at_its_first_retirement_is_logged_with_why() {
+    let (ws, sent, log, deployer) = pruned_three(|_| Some(unreachable_at("lab")));
+    assert_eq!(deployer.seen.lock().unwrap().len(), 1, "{log}");
+    let statuses: Vec<String> = outcomes(&sent).into_iter().map(|(s, _)| s).collect();
+    assert_eq!(statuses, ["not_attempted"; 3], "{log}");
+    assert!(PRUNED.iter().all(|uuid| shard_is_there(ws.path(), uuid)));
+    let failed: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"tenant_deployment_failed\""))
+        .collect();
+    assert_eq!(failed.len(), 1, "{log}");
+    assert!(failed[0].contains("connection refused"), "{log}");
+}
+
+/// What the tenant answers as a created rule's id is what deployment state
+/// records; a rule whose id cannot be recorded is `failed`, saying why.
+#[test]
+fn a_create_whose_id_cannot_be_recorded_fails_the_rule() {
+    let cs_setup = "ssl = true\napi = \"EU-1\"\nclient_id = \"opentide-client\"\nclient_secret = \
+                    \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n";
+    let cs_block = "  crowdstrike:\n    schema: platform::crowdstrike::1.0\n    status: STAGING\n    \
+                    schedule:\n      frequency: 1h\n      lookback: 2h\n    query: 'aid=*'\n    \
+                    details:\n      trigger: verbose\n      outcome: detection\n";
+    let exabeam_setup = "region = \"eu\"\nclient_id = \"$EXABEAM_CLIENT_ID\"\nclient_secret = \
+                         \"$EXABEAM_CLIENT_SECRET\"\napi_url = \"https://exabeam.invalid/\"\n";
+    let s1 = s1_block("STAGING");
+    for (platform, setup, block, id, expected) in [
+        (
+            "sentinel_one",
+            S1_SETUP,
+            s1.as_str(),
+            None,
+            "SentinelOne created the rule without an id to record",
+        ),
+        (
+            "sentinel_one",
+            S1_SETUP,
+            s1.as_str(),
+            Some("abc"),
+            "SentinelOne created the rule with an id that is not a number: abc",
+        ),
+        (
+            "crowdstrike",
+            cs_setup,
+            cs_block,
+            None,
+            "CrowdStrike created the rule without an id to record",
+        ),
+        (
+            "exabeam",
+            exabeam_setup,
+            EXABEAM_BLOCK,
+            None,
+            "exabeam created the rule without an id to record",
+        ),
+    ] {
+        let uuid = "00000000-0000-4000-8099-000000000081";
+        let ws = workspace(
+            platform,
+            "lab",
+            setup,
+            &[("a.yaml", rule("One", uuid, "One.", block))],
+        );
+        let (registry, _) = acting(platform, move |_, request| took(id, request));
+        let env = Env::from_pairs([
+            ("S1_API_TOKEN", SECRET),
+            ("CROWDSTRIKE_CLIENT_SECRET", SECRET),
+            ("EXABEAM_CLIENT_ID", SECRET),
+            ("EXABEAM_CLIENT_SECRET", SECRET),
+        ]);
+        let (sent, stderr) = deploy(ws.path(), platform, &env, &registry, 0);
+        assert_eq!(
+            outcomes(&sent),
+            pairs(&[("failed", expected)]),
+            "{platform} {id:?}: {stderr}"
+        );
+        assert_eq!(sent.result.exit, ExitCode::Failure);
+        assert!(!shard_is_there(ws.path(), uuid));
+    }
+}
+
+/// The tenant took the request but the state folder refuses the write: a
+/// create's id, or a delete's binding to drop. The rule is `failed` with the
+/// state's error, never `deployed`.
+#[test]
+fn a_state_write_refused_after_the_request_fails_the_rule() {
+    let uuid = "00000000-0000-4000-8099-000000000082";
+    for status in ["STAGING", "REMOVED"] {
+        let ws = if status == "REMOVED" {
+            stated(
+                "sentinel_one",
+                S1_SETUP,
+                &[("a.yaml", uuid, s1_block(status), "82")],
+            )
+        } else {
+            s1_workspace(&[("a.yaml", uuid, status)])
+        };
+        let states = ws.path().join(".opentide/states");
+        let (registry, deployer) = acting("sentinel_one", move |_, request| {
+            // A file where the folder of the shards goes.
+            let _ = std::fs::remove_dir_all(&states);
+            std::fs::write(&states, "taken").unwrap();
+            took(Some("82"), request)
+        });
+        let env = Env::from_pairs([("S1_API_TOKEN", SECRET)]);
+        let ((sent, stderr), log) =
+            logged(|| deploy(ws.path(), "sentinel_one", &env, &registry, 0));
+        assert_eq!(deployer.seen.lock().unwrap().len(), 1, "{status}: {stderr}");
+        let rows = outcomes(&sent);
+        assert_eq!(rows.len(), 1, "{:?}", sent.result);
+        assert_eq!(rows[0].0, "failed", "{status}: {stderr}");
+        assert!(rows[0].1.contains(&format!("{uuid}.json")), "{stderr}");
+        // The refusal is logged under its code, naming the rule.
+        assert!(
+            log.lines().any(
+                |line| line.contains("\"event\":\"deployment_state_write_failed\"")
+                    && line.contains(uuid)
+                    && line.contains("but the deployment state could not be")
+            ),
+            "{log}"
+        );
+        assert_eq!(sent.result.exit, ExitCode::Failure);
+    }
+}
+
+/// An Elastic failure with a code of `FAILURE_EVENTS` is logged under that
+/// code and leads the row's error with it; any other reads as its message.
+#[test]
+fn elastic_rule_failures_are_logged_and_shown_by_their_codes() {
+    let uuid = |n: u32| format!("00000000-0000-4000-8099-00000000009{n}");
+    let block = elastic_block("STAGING", "");
+    let files: Vec<(&str, String)> = ["a.yaml", "b.yaml", "c.yaml", "d.yaml"]
+        .into_iter()
+        .zip(1..)
+        .map(|(file, n)| (file, rule(&format!("R{n}"), &uuid(n), "R.", &block)))
+        .collect();
+    let ws = workspace(
+        "elastic",
+        "lab",
+        "url = \"https://kibana.invalid\"\nelasticsearch_url = \"https://es.invalid\"\n\
+         api_key = \"$ELASTIC_API_KEY\"\n",
+        &files,
+    );
+    let (registry, _) = acting("elastic", |_, request| {
+        let code = match request.rule_id.chars().last() {
+            Some('1') => "acme_refused",
+            Some('2') => "elasticsearch_checks_failed",
+            Some('3') => "create_elastic_rule_failed",
+            _ => "recreate_elastic_rule_failed",
+        };
+        Err(DeployError::rule(
+            opentide_connectors::connector::DeployFailure::new(code, "the tenant said no"),
+        ))
+    });
+    let env = Env::from_pairs([("ELASTIC_API_KEY", SECRET)]);
+    let (sent, log) = logged(|| deploy(ws.path(), "elastic", &env, &registry, 0).0);
+    let mut shown: Vec<(String, String)> = placed(&sent)
+        .into_iter()
+        .map(|(_, name, _, why)| (name, why))
+        .collect();
+    shown.sort();
+    assert_eq!(
+        shown,
+        pairs(&[
+            ("R1", "the tenant said no"),
+            ("R2", "elasticsearch_checks_failed: the tenant said no"),
+            ("R3", "create_elastic_rule_failed: the tenant said no"),
+            ("R4", "recreate_elastic_rule_failed: the tenant said no"),
+        ]),
+        "{log}"
+    );
+    // Each event, the rule it names and what it carries.
+    let of = |event: &str| -> Vec<&str> {
+        log.lines()
+            .filter(|line| line.contains(&format!("\"{event}\"")))
+            .collect()
+    };
+    let checks = of("elasticsearch_checks_failed");
+    assert_eq!(checks.len(), 1, "{log}");
+    assert!(
+        checks[0].contains(&uuid(2)) && checks[0].contains("\"R2\""),
+        "{log}"
+    );
+    for (event, n) in [
+        ("create_elastic_rule_failed", 3),
+        ("recreate_elastic_rule_failed", 4),
+    ] {
+        let lines = of(event);
+        assert_eq!(lines.len(), 1, "{event}: {log}");
+        assert!(
+            lines[0].contains(&uuid(n)) && lines[0].contains("the tenant said no"),
+            "{log}"
+        );
+    }
+    let lost = of("elastic_rule_deleted_not_recreated");
+    assert_eq!(lost.len(), 1, "{log}");
+    assert!(lost[0].contains(&uuid(4)), "{log}");
+}
+
+/// A platform the registry has no deployer for fails as a platform: its
+/// rules are not attempted, the failure is logged, and the next platform is
+/// still deployed.
+#[test]
+fn a_platform_with_no_deployment_engine_fails_and_the_next_one_deploys() {
+    let both = format!("{}{}", elastic_block("STAGING", ""), SENTINEL_STAGING);
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &[(
+            "a.yaml",
+            rule("Both", "00000000-0000-4000-8099-000000000095", "B.", &both),
+        )],
+    );
+    std::fs::write(
+        ws.path()
+            .join(".opentide/configurations/platforms/elastic.toml"),
+        "[platform]\nenabled = true\nname = \"Stand-in\"\n\n[[tenants]]\nname = \"lab\"\n\
+         strategies = [\"PREVIEW\", \"RELEASE\"]\n[tenants.setup]\n\
+         url = \"https://kibana.invalid\"\nelasticsearch_url = \"https://es.invalid\"\n\
+         api_key = \"$ELASTIC_API_KEY\"\n",
+    )
+    .unwrap();
+    let (registry, deployer) = acting("sentinel", |_, request| took(None, request));
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET), ("ELASTIC_API_KEY", SECRET)]);
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        all: true,
+        ..Args::default()
+    };
+    let ((sent, shown_live), log) = logged(|| deploy_live(ws.path(), &args, &env, &registry));
+    assert_eq!(deployer.seen.lock().unwrap().len(), 1, "{log}");
+    // The platform's checklist row says it failed, and what it left.
+    assert!(
+        shown_live.lines().any(|line| line.contains("✗  elastic")
+            && line.contains("0 deployed, 0 failed, 1 not attempted")),
+        "{shown_live}"
+    );
+    let mut shown: Vec<(String, String, String)> = placed(&sent)
+        .into_iter()
+        .map(|(tenant, _, status, why)| (tenant, status, why))
+        .collect();
+    shown.sort();
+    assert_eq!(
+        shown,
+        [
+            ("lab", "not_attempted", "not attempted: elastic failed"),
+            ("soc", "deployed", ""),
+        ]
+        .map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned())),
+        "{log}"
+    );
+    assert_eq!(
+        sent.result.message.as_deref(),
+        Some("Deployment to elastic failed: Cannot find a deployment engine for elastic"),
+        "{log}"
+    );
+    assert_eq!(
+        value(&sent, "deployed"),
+        &Json::Array(vec![Json::str("sentinel")])
+    );
+    let failed: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"platform_deployment_failed\""))
+        .collect();
+    assert_eq!(failed.len(), 1, "{log}");
+    assert!(
+        failed[0].contains("Cannot find a deployment engine for elastic"),
+        "{log}"
+    );
+}
+
+/// An interrupt that lands on a rule in flight: the rule carries the stop,
+/// so the platform's line is a debug line and not a second error.
+#[test]
+fn a_stop_a_rule_already_reports_is_logged_at_debug() {
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    let (registry, _) = acting("sentinel", |_, _| {
+        Err(DeployError::from(ConnectorError::Cancelled))
+    });
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let (sent, log) = logged(|| deploy(ws.path(), "sentinel", &env, &registry, 0).0);
+    assert_eq!(outcomes(&sent)[0].0, "failed", "{log}");
+    let stopped: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"platform_deployment_failed\""))
+        .collect();
+    assert_eq!(stopped.len(), 1, "{log}");
+    assert!(stopped[0].contains("\"debug\""), "{log}");
+    assert!(stopped[0].contains("interrupted"), "{log}");
+}
+
+/// A deploy that cannot lock the workspace's deployment state says so and
+/// goes on.
+#[test]
+fn a_deploy_that_cannot_lock_the_state_warns_and_goes_on() {
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &three_rules(SENTINEL_STAGING),
+    );
+    // A folder where the lock file goes.
+    std::fs::create_dir_all(ws.path().join(".opentide/cache/deploy.lock")).unwrap();
+    let (registry, deployer) = acting("sentinel", |_, request| took(None, request));
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let (sent, log) = logged(|| deploy(ws.path(), "sentinel", &env, &registry, 0).0);
+    assert_eq!(deployer.seen.lock().unwrap().len(), 3, "{log}");
+    assert_eq!(sent.result.exit, ExitCode::Success, "{log}");
+    let unlocked: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("\"deployment_state_unlocked\""))
+        .collect();
+    assert_eq!(unlocked.len(), 1, "{log}");
+    assert!(
+        unlocked[0].contains("deploy.lock")
+            && unlocked[0].contains("two deploys at once would not wait for each other"),
+        "{log}"
+    );
+}
+
+/// A dry deployment of Sentinel rules of `statuses` by a run of `strategy`,
+/// none of which it deploys.
+fn left_out_by(strategy: &str, statuses: &[&str], deployment: Option<&str>) -> Sent {
+    let files: Vec<(String, String)> = statuses
+        .iter()
+        .zip(1..)
+        .map(|(status, n)| {
+            let block = SENTINEL_STAGING.replace("STAGING", status);
+            let uuid = format!("00000000-0000-4000-8099-0000000000a{n}");
+            (
+                format!("{n}.yaml"),
+                rule(&format!("R{n}"), &uuid, "R.", &block),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, String)> = files
+        .iter()
+        .map(|(file, text)| (file.as_str(), text.clone()))
+        .collect();
+    let ws = workspace("sentinel", "soc", SENTINEL_SETUP, &files);
+    if let Some(text) = deployment {
+        std::fs::write(
+            ws.path().join(".opentide/configurations/deployment.toml"),
+            text,
+        )
+        .unwrap();
+    }
+    let args = Args {
+        strategies: vec![strategy.into()],
+        all: true,
+        platform: Some("sentinel".into()),
+        ..Args::default()
+    };
+    let env = Env::from_pairs(Vec::<(String, String)>::new());
+    deploy_with(ws.path(), &args, &env, &Registry::new(), 0).0
+}
+
+/// What the run left out, by status, the largest count first, and the
+/// statuses the run would have taken.
+#[test]
+fn rules_left_out_are_counted_by_status_with_the_statuses_that_deploy() {
+    let sent = left_out_by("PREVIEW", &["PRODUCTION", "DESIGN", "DESIGN"], None);
+    assert_eq!(
+        sent.report().outcome_line.as_deref(),
+        Some(
+            "No rule has a status PREVIEW deploys · 3 rules left out: 2 in DESIGN, 1 in \
+             PRODUCTION"
+        )
+    );
+    assert_eq!(
+        value(&sent, "advice"),
+        &Json::str(
+            "set a platform block's status to DEVELOPMENT, IMPROVING, STAGING or ACCEPTANCE for \
+             PREVIEW to deploy it"
+        )
+    );
+}
+
+/// One status deploys with the run: the advice names it alone. No status
+/// does: the advice says so.
+#[test]
+fn the_advice_for_rules_left_out_follows_the_configured_statuses() {
+    let one_release = "[[statuses]]\nname = \"DESIGN\"\ndescription = \"d\"\nstrategy = \
+                       \"INERT\"\n\n[[statuses]]\nname = \"PRODUCTION\"\ndescription = \
+                       \"p\"\nstrategy = \"RELEASE\"\n";
+    let sent = left_out_by("RELEASE", &["DESIGN"], Some(one_release));
+    assert_eq!(
+        value(&sent, "advice"),
+        &Json::str("set a platform block's status to PRODUCTION for RELEASE to deploy it")
+    );
+    let only_preview = "[[statuses]]\nname = \"DESIGN\"\ndescription = \"d\"\nstrategy = \
+                        \"INERT\"\n\n[[statuses]]\nname = \"STAGING\"\ndescription = \"s\"\n\
+                        strategy = \"PREVIEW\"\n";
+    let sent = left_out_by("RELEASE", &["DESIGN"], Some(only_preview));
+    assert_eq!(
+        value(&sent, "advice"),
+        &Json::str("no configured status deploys with RELEASE"),
+        "{:?}",
+        sent.result
+    );
+}
+
+/// A promotion no tenant received is undone, and the log says which file.
+/// One that cannot be undone is logged as an error, with why.
+#[test]
+fn an_undone_promotion_and_one_that_cannot_be_undone_are_logged() {
+    for blocked in [false, true] {
+        let ws = sent_and_unsent();
+        let unsent = ws.path().join("objects/rules/b.yaml");
+        let touched = unsent.clone();
+        let (_, log) = logged(|| {
+            hooked_push(
+                ws.path(),
+                Box::new(move || {
+                    if blocked {
+                        // A folder where the file was: it cannot be read back.
+                        std::fs::remove_file(&touched).unwrap();
+                        std::fs::create_dir(&touched).unwrap();
+                    }
+                }),
+                Vec::new(),
+            )
+        });
+        let (event, detail) = if blocked {
+            ("rule_promotion_undo_failed", "Is a directory")
+        } else {
+            (
+                "rule_promotion_undone",
+                "no tenant received the rule, so its status stays as it was",
+            )
+        };
+        let lines: Vec<&str> = log
+            .lines()
+            .filter(|line| line.contains(&format!("\"{event}\"")))
+            .collect();
+        assert_eq!(lines.len(), 1, "{log}");
+        assert!(
+            lines[0].contains("b.yaml") && lines[0].contains(detail),
+            "{log}"
+        );
+    }
+}
+
+/// A platform with no tenants and a rule planning refused: the run fails as
+/// a refusal, not as a missing configuration.
+#[test]
+fn a_platform_without_tenants_beside_a_refused_rule_fails_as_a_refusal() {
+    let block = SENTINEL_STAGING;
+    let mut refused = rule(
+        "Refused",
+        "00000000-0000-4000-8099-0000000000b2",
+        "R.",
+        block,
+    );
+    refused.push_str("    rule_id: legacy-1\n");
+    let ws = workspace(
+        "sentinel",
+        "soc",
+        SENTINEL_SETUP,
+        &[
+            (
+                "a.yaml",
+                rule("Sent", "00000000-0000-4000-8099-0000000000b1", "S.", block),
+            ),
+            ("b.yaml", refused),
+        ],
+    );
+    std::fs::write(
+        ws.path()
+            .join(".opentide/configurations/platforms/sentinel.toml"),
+        "[platform]\nenabled = true\nname = \"Stand-in\"\n",
+    )
+    .unwrap();
+    let env = Env::from_pairs(Vec::<(String, String)>::new());
+    let (sent, _) = deploy(ws.path(), "sentinel", &env, &Registry::new(), 0);
+    assert_eq!(
+        sent.result.message.as_deref(),
+        Some(
+            "Planning refused rules; sentinel has no tenants configured in \
+             .opentide/configurations/platforms/sentinel.toml"
+        )
+    );
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+}
+
+/// A rule file that is not a map stops planning: the error names the file.
+/// A rule with no name does too, and the warning about rule files in
+/// subfolders, which are not read, is still given.
+#[test]
+fn a_rule_file_planning_cannot_read_stops_the_run_naming_it() {
+    let env = Env::from_pairs(Vec::<(String, String)>::new());
+    let ws = workspace("sentinel", "soc", SENTINEL_SETUP, &[]);
+    // A rule file that points nowhere: it cannot be read, so there is no
+    // place in it to show.
+    std::os::unix::fs::symlink("nowhere", ws.path().join("objects/rules/gone.yaml")).unwrap();
+    let (sent, _) = deploy(ws.path(), "sentinel", &env, &Registry::new(), 0);
+    let message = sent.result.message.clone().unwrap_or_default();
+    assert!(message.contains("gone.yaml: "), "{message}");
+    assert!(
+        sent.result.get("diagnostics").is_none(),
+        "{:?}",
+        sent.result
+    );
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+
+    let nameless = rule(
+        "N",
+        "00000000-0000-4000-8099-0000000000c1",
+        "N.",
+        SENTINEL_STAGING,
+    )
+    .replacen("name: N\n", "", 1);
+    let ws = workspace("sentinel", "soc", SENTINEL_SETUP, &[("n.yaml", nameless)]);
+    let below = ws.path().join("objects/rules/below");
+    std::fs::create_dir_all(&below).unwrap();
+    std::fs::write(below.join("deep.yaml"), "name: Deep\n").unwrap();
+    let (sent, _) = deploy(ws.path(), "sentinel", &env, &Registry::new(), 0);
+    let message = sent.result.message.clone().unwrap_or_default();
+    assert!(message.ends_with("n.yaml: rule has no name"), "{message}");
+    assert!(
+        sent.result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("below/deep.yaml")),
+        "{:?}",
+        sent.result.warnings
+    );
+}
+
+/// Rules sent at once, the first of which loses the tenant: one the tenant
+/// answered for, whose id the state cannot keep, is `failed` saying so, not
+/// merely `not attempted`.
+#[test]
+fn datadog_a_rule_sent_beside_a_lost_tenant_still_reports_an_unwritten_id() {
+    let second = "00000000-0000-4000-8099-0000000000e2";
+    let files = [
+        ("a.yaml", "First", "00000000-0000-4000-8099-0000000000e1"),
+        ("b.yaml", "Second", second),
+    ]
+    .map(|(file, name, uuid)| (file, rule(name, uuid, "D.", DATADOG_BLOCK)));
+    let ws = workspace(
+        "datadog",
+        "lab",
+        "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+         api_url = \"https://datadog.invalid/\"\n[tenants.setup.notifications]\n\
+         soc = \"@slack-soc\"\n",
+        &files,
+    );
+    let states = ws.path().join(".opentide/states");
+    let (registry, deployer) = acting("datadog", move |_, request| {
+        let lost = ConnectorError::Unreachable {
+            platform: "datadog".into(),
+            tenant: "lab".into(),
+            address: "https://datadog.invalid".into(),
+            reason: "connection refused".into(),
+        };
+        let body = String::from_utf8_lossy(&request.body);
+        if body.contains("First") {
+            return Err(DeployError::from(lost));
+        }
+        // A file where the folder of the shards goes.
+        std::fs::write(&states, "taken").unwrap();
+        Err(
+            DeployError::rule(opentide_connectors::connector::DeployFailure::new(
+                "acme_partial",
+                "half done",
+            ))
+            .with_partial(DeployOutcome::new(
+                Some("abc-def-ghi".into()),
+                request.operation,
+            )),
+        )
+    });
+    let env = Env::from_pairs([("DD_API_KEY", SECRET), ("DD_APP_KEY", SECRET)]);
+    let (sent, stderr) = deploy(ws.path(), "datadog", &env, &registry, 0);
+    assert_eq!(deployer.seen.lock().unwrap().len(), 2, "{stderr}");
+    let row = placed(&sent)
+        .into_iter()
+        .find(|(_, name, ..)| name == "Second")
+        .unwrap();
+    assert_eq!(row.2, "failed", "{stderr}");
+    assert!(row.3.contains(&format!("{second}.json")), "{stderr}");
+}
+
+/// The block of a Sysdig rule at `status`.
+fn sysdig_block_at(status: &str) -> String {
+    format!(
+        "  sysdig:\n    schema: platform::sysdig::1.0\n    status: {status}\n    condition: \
+         spawned_process and container\n    tags: [container]\n    policies: [102]\n"
+    )
+}
+
+/// The policies deployment state knows a rule is in count as recorded even
+/// when its inflight record stops reading during the run: the shard's still
+/// do.
+#[test]
+fn sysdig_a_record_that_stops_reading_leaves_the_shards_policies_known() {
+    const ONE: &str = "00000000-0000-4000-8099-000000000561";
+    const TWO: &str = "00000000-0000-4000-8099-000000000562";
+    let block = sysdig_block_at("PRODUCTION");
+    let ws = workspace(
+        "sysdig",
+        "lab",
+        "url = \"https://sysdig.invalid\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+        &[
+            ("a.yaml", rule("First", ONE, "F.", &block)),
+            ("b.yaml", rule("Second", TWO, "S.", &block)),
+        ],
+    );
+    let shards = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&shards).unwrap();
+    std::fs::write(
+        shards.join(format!("{TWO}.json")),
+        format!(
+            "{{\"object_uuid\": \"{TWO}\", \"platforms\": {{\"sysdig\": {{\"lab\": {{\"id\": \
+             \"42\", \"name\": \"Second\", \"policies\": [102]}}}}}}, \"schema\": \
+             \"deployment.state::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let records = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&records).unwrap();
+    let record = records.join(format!("{TWO}.json"));
+    let (registry, deployer) = acting("sysdig", move |_, request| {
+        std::fs::write(&record, "not json").unwrap();
+        took(Some("41"), request)
+    });
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN", SECRET)]);
+    let (sent, stderr) = deploy(ws.path(), "sysdig", &env, &registry, 0);
+    let seen = deployer.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "{stderr} {:?}", sent.result);
+    let known: Vec<&str> = seen[1]
+        .1
+        .policies_known
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
+    assert_eq!(known, ["42"], "{stderr}");
+}
+
+/// A production run takes a tuning an open change's record holds on a
+/// `PREVIEW` tenant of the same backend, and none of a tenant of another.
+#[test]
+fn sysdig_a_production_run_takes_tunings_of_its_own_backend_alone() {
+    const UUID: &str = "00000000-0000-4000-8099-000000000563";
+    for (holder, taken) in [("stage", vec![("44", "New")]), ("elsewhere", Vec::new())] {
+        let tenant = |name: &str, strategies: &str, url: &str| {
+            format!(
+                "\n[[tenants]]\nname = \"{name}\"\nstrategies = [{strategies}]\n[tenants.setup]\n\
+                 url = \"https://{url}.invalid\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n"
+            )
+        };
+        let ws = workspace(
+            "sysdig",
+            "lab",
+            "url = \"https://sysdig.invalid\"\napi_token = \"$SYSDIG_SECURE_API_TOKEN\"\n",
+            &[(
+                "a.yaml",
+                rule("Tuned", UUID, "T.", &sysdig_block_at("PRODUCTION")),
+            )],
+        );
+        std::fs::write(
+            ws.path()
+                .join(".opentide/configurations/platforms/sysdig.toml"),
+            format!(
+                "[platform]\nenabled = true\nname = \"Stand-in\"\n{}{}{}",
+                tenant("lab", "\"RELEASE\"", "sysdig"),
+                tenant("stage", "\"PREVIEW\"", "sysdig"),
+                tenant("elsewhere", "\"PREVIEW\"", "other")
+            ),
+        )
+        .unwrap();
+        write_record(
+            ws.path(),
+            UUID,
+            "sysdig",
+            holder,
+            r#"{"id": "44", "name": "New", "policies": [], "tuning": true}"#,
+        );
+        let (registry, deployer) = acting("sysdig", |_, request| took(Some("41"), request));
+        let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN", SECRET)]);
+        let (sent, stderr) = deploy(ws.path(), "sysdig", &env, &registry, 0);
+        let seen = deployer.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "{holder}: {stderr} {:?}", sent.result);
+        let tunings: Vec<(&str, &str)> = seen[0]
+            .1
+            .tunings_listed
+            .iter()
+            .map(|(id, name)| (id.as_str(), name.as_str()))
+            .collect();
+        assert_eq!(tunings, taken, "{holder}: {stderr}");
+    }
+}
+
+/// A push that changes `exclusions.toml` reads the file as it was before:
+/// when git cannot give it, the run fails saying so and sends nothing.
+#[test]
+fn a_push_whose_exclusions_base_cannot_be_read_fails_before_sending() {
+    let ws = workspace(
+        "splunk",
+        "lab",
+        "url = \"splunk.invalid\"\ntoken = \"token\"\n",
+        &three_rules(SPLUNK_BLOCK),
+    );
+    let exclusions = ws.path().join(".opentide/configurations/exclusions.toml");
+    std::fs::write(&exclusions, "# before\n").unwrap();
+    pushed(ws.path(), "objects/rules/a.yaml");
+    std::fs::write(&exclusions, "# after\n").unwrap();
+    let git = |args: &[&str]| {
+        let output = isolate::command(&mut std::process::Command::new("git"))
+            .args(args)
+            .current_dir(ws.path())
+            .envs([
+                ("GIT_AUTHOR_NAME", "t"),
+                ("GIT_AUTHOR_EMAIL", "t@opentide.invalid"),
+                ("GIT_COMMITTER_NAME", "t"),
+                ("GIT_COMMITTER_EMAIL", "t@opentide.invalid"),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&[
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-a",
+        "-m",
+        "change",
+    ]);
+    // The base's copy of the file is lost from the checkout.
+    let blob = git(&[
+        "rev-parse",
+        "HEAD~1:.opentide/configurations/exclusions.toml",
+    ]);
+    std::fs::remove_file(
+        ws.path()
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]),
+    )
+    .unwrap();
+    let (registry, deployer) = acting("splunk", |_, request| took(None, request));
+    let args = Args {
+        strategies: vec!["PREVIEW".into(), "RELEASE".into()],
+        platform: Some("splunk".into()),
+        ..Args::default()
+    };
+    let env = Env::from_pairs(
+        github_push(ws.path())
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value)),
+    );
+    let (sent, _) = deploy_with(ws.path(), &args, &env, &registry, 0);
+    assert!(deployer.seen.lock().unwrap().is_empty());
+    assert_eq!(sent.result.status, Status::Failed, "{:?}", sent.result);
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+    let message = sent.result.message.clone().unwrap_or_default();
+    assert!(
+        message.contains("exclusions.toml") || message.contains(&blob),
+        "{message}"
+    );
+}
+
+/// Graylog's row leads with a failure's code only when the failure has one
+/// of its own: a refusal the connector made reads as its message.
+#[test]
+fn graylog_shows_a_refusal_without_a_code_of_its_own_as_its_message() {
+    let uuid = "00000000-0000-4000-8099-000000000098";
+    let ws = workspace(
+        "graylog",
+        "lab",
+        "url = \"https://graylog.invalid\"\ntoken = \"$GRAYLOG_TOKEN\"\n",
+        &[(
+            "a.yaml",
+            rule("One", uuid, "One.", &graylog_block("STAGING", "source:a")),
+        )],
+    );
+    let (registry, _) = acting("graylog", |_, _| {
+        Err(DeployError::from(ConnectorError::Refused {
+            platform: "graylog".into(),
+            tenant: "lab".into(),
+            message: "the query names no field".into(),
+            detail: None,
+            status: Some(400),
+        }))
+    });
+    let env = Env::from_pairs([("GRAYLOG_TOKEN", SECRET)]);
+    let (sent, stderr) = deploy(ws.path(), "graylog", &env, &registry, 0);
+    let rows = outcomes(&sent);
+    assert_eq!(rows.len(), 1, "{stderr} {:?}", sent.result);
+    assert_eq!(rows[0].0, "failed", "{stderr}");
+    assert_eq!(rows[0].1, "the query names no field", "{stderr}");
+}
+
+/// [`deploy_with`], its checklist printed as a live display leaves it.
+fn deploy_live(ws: &Path, args: &Args, env: &Env, registry: &Registry) -> (Sent, String) {
+    let buffer = Buffer::default();
+    let lines = Lines {
+        sink: Arc::new(Mutex::new(buffer.clone())),
+        console: Console {
+            colour: Colour::None,
+            width: Some(100),
+        },
+        silent: false,
+        quiet: false,
+        progress: false,
+        terminal: true,
+        live: Some(100),
+    };
+    let sent = run(
+        args,
+        &Context {
+            repo: Some(ws.to_str().unwrap()),
+            env,
+            cwd: ws,
+            proxy: None,
+            interrupted: &|| false,
+            now: jiff::Timestamp::from_second(0).unwrap(),
+            registry,
+            lines,
+            debug: false,
+        },
+    );
+    (sent, buffer.text())
 }

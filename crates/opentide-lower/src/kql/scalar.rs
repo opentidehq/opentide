@@ -109,7 +109,7 @@ pub(super) fn whole_of(term: &Term) -> Option<i64> {
 
 /// Whether a string operator is written negated.
 fn negates(written: &str) -> bool {
-    written.starts_with('!') || written.starts_with("notcontains")
+    written.starts_with('!') || written.starts_with("not")
 }
 
 /// Whether a constant is a list whose elements are all texts, and those.
@@ -921,9 +921,11 @@ impl Kql<'_> {
         let (op, searched) = match plain {
             "==" => (Op::Eq(None), false),
             "=~" | "~" => (Op::Eq(Some(fold(false))), false),
-            "contains" | "contains_cs" | "containscs" => {
-                (Op::Contains(fold(plain != "contains")), true)
-            }
+            // `like` is an old name of `contains`: `*` and `%` stand for themselves.
+            "contains" | "contains_cs" | "containscs" | "like" | "likecs" => (
+                Op::Contains(fold(!matches!(plain, "contains" | "like"))),
+                true,
+            ),
             "startswith" | "startswith_cs" => (Op::Prefix(fold(plain != "startswith")), false),
             "endswith" | "endswith_cs" => (Op::Suffix(fold(plain != "endswith")), false),
             "has" | ":" | "has_cs" | "has_any" | "has_all" => {

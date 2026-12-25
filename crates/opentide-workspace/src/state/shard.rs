@@ -3007,4 +3007,23 @@ mod tests {
         assert!(recorded(&fs, Path::new("/ws"), "sentinel_one", "other").is_empty());
         assert!(recorded_uuids(&fs, Path::new("/nowhere")).is_empty());
     }
+
+    #[test]
+    fn a_name_shorter_than_its_suffix_has_no_stem() {
+        assert_eq!(json_stem_len(&['a', '.', 'j', 's']), None);
+        assert_eq!(json_stem_len(&['.', 'j', 's', 'o', 'n']), Some(0));
+    }
+
+    #[test]
+    fn a_shard_read_as_another_rules_is_refused() {
+        let other = "1b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+        let path = Path::new("/ws").join(format!("{UUID}.json"));
+        assert_eq!(shard_stem(&path, Some(UUID)).unwrap(), UUID);
+        let error = shard_stem(&path, Some(other)).unwrap_err();
+        assert_eq!(error.code, "deployment_state_uuid_mismatch");
+        assert_eq!(
+            error.message,
+            format!("{} is not the shard of rule {other}", path.display())
+        );
+    }
 }

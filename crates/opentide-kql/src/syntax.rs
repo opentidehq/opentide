@@ -8,6 +8,7 @@
 
 use foldhash::HashMap;
 use std::sync::OnceLock;
+use vstd::prelude::*;
 
 opentide_parse::kinds! {
     /// A token or node kind of the KQL tree, spelled as rust-analyzer spells
@@ -36,7 +37,7 @@ opentide_parse::kinds! {
         /// `==`, `!=`, `<>`, `<`, `>`, `<=`, `>=`, `=~`, `!~` and the word
         /// operators that take one value (`has`, `!contains`, `startswith_cs`).
         CMP_OP,
-        /// `in~`, `!in`, `!in~`, `has_any`, `has_all`, `has_any_ipv4`, ...: the
+        /// `in~`, `!in`, `!in~`, `has_any`, `has_all`: the
         /// operators followed by a list.
         SET_OP,
         /// `between`, `!between`.
@@ -297,20 +298,24 @@ opentide_parse::kinds! {
 
 use SyntaxKind as K;
 
+#[verus_verify]
 impl SyntaxKind {
-    /// Whether this is a token kind: the kinds below `ERROR`.
-    pub const fn is_token(self) -> bool {
-        (self as u16) < K::ERROR as u16
-    }
-
     /// Whether a word of this kind is a name where the grammar wants one:
     /// every keyword and word operator (the lexer cannot tell, as the
     /// grammar of a pipe is not the grammar of an expression).
+    #[verus_spec(r => ensures r == crate::grammar::wordy(self.code()))]
     pub const fn is_word(self) -> bool {
         matches!(
             self,
             K::IDENT | K::BOOLEAN | K::NULL_KW | K::CMP_OP | K::SET_OP | K::BETWEEN_OP
         ) || (self as u16 >= K::LET_KW as u16 && self as u16 <= K::REGEX_KW as u16)
+    }
+}
+
+impl SyntaxKind {
+    /// Whether this is a token kind: the kinds below `ERROR`.
+    pub const fn is_token(self) -> bool {
+        (self as u16) < K::ERROR as u16
     }
 
     /// How an error message spells the token the parser expected: its text,
@@ -391,10 +396,9 @@ pub(crate) const OPERATOR_WORDS: &[(&str, SyntaxKind)] = &[
     ("!endswith", K::CMP_OP), ("endswith_cs", K::CMP_OP), ("!endswith_cs", K::CMP_OP),
     ("hasprefix", K::CMP_OP), ("!hasprefix", K::CMP_OP), ("hasprefix_cs", K::CMP_OP),
     ("!hasprefix_cs", K::CMP_OP), ("hassuffix", K::CMP_OP), ("!hassuffix", K::CMP_OP),
-    ("hassuffix_cs", K::CMP_OP), ("!hassuffix_cs", K::CMP_OP), ("has_ipv4", K::CMP_OP),
-    ("has_ipv4_prefix", K::CMP_OP), ("!in", K::SET_OP), ("in~", K::SET_OP), ("!in~", K::SET_OP),
-    ("has_any", K::SET_OP), ("has_all", K::SET_OP), ("has_any_ipv4", K::SET_OP),
-    ("has_any_ipv4_prefix", K::SET_OP), ("between", K::BETWEEN_OP), ("!between", K::BETWEEN_OP),
+    ("hassuffix_cs", K::CMP_OP), ("!hassuffix_cs", K::CMP_OP), ("like", K::CMP_OP),
+    ("notlike", K::CMP_OP), ("likecs", K::CMP_OP), ("notlikecs", K::CMP_OP), ("!in", K::SET_OP), ("in~", K::SET_OP), ("!in~", K::SET_OP),
+    ("has_any", K::SET_OP), ("has_all", K::SET_OP), ("between", K::BETWEEN_OP), ("!between", K::BETWEEN_OP),
 ];
 
 /// The kind of a word (or of a `!word`): its keyword or operator kind, else

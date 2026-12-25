@@ -3139,4 +3139,184 @@ mod inflight_tests {
         assert_eq!(used.code, "deployment_state_write_failed");
         assert!(used.message.contains("rule 4241 for"), "{}", used.message);
     }
+
+    /// A delete the shard cannot take says which tenant's state is now stale.
+    #[test]
+    fn a_delete_the_shard_cannot_take_names_the_tenant() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard
+            .set("sentinel_one", "lab", &ExternalId::Text("99".to_owned()))
+            .unwrap();
+        shard.save(&OsFs).unwrap();
+        let failed =
+            super::record_deleted(&Unwritable, ws, UUID, "sentinel_one", " lab ").unwrap_err();
+        assert_eq!(failed.code, "deployment_state_write_failed");
+        assert!(
+            failed.message.starts_with(&format!(
+                "sentinel_one deleted the rule for {UUID} on tenant \"lab\", but the deployment \
+                 state could not be updated ("
+            )),
+            "{failed}"
+        );
+        assert!(
+            failed
+                .message
+                .ends_with(&format!("{UUID}.json: read-only)")),
+            "{failed}"
+        );
+    }
+
+    /// The writes a pull request's run makes to the record beside its sends:
+    /// each one the file system refuses is `deployment_state_write_failed`,
+    /// says what is left to do, and leaves the record as it was.
+    #[test]
+    fn a_refused_record_write_says_what_was_not_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let record = record_dir(ws).join(format!("{UUID}.json"));
+        inflight_derived(&OsFs, ws, UUID, "splunk", " lab ", "Rule", &change(41)).unwrap();
+        let before = std::fs::read_to_string(&record).unwrap();
+        let failed = inflight_superseded(&Unwritable, ws, UUID, "splunk", " lab ").unwrap_err();
+        assert_eq!(failed.code, "deployment_state_write_failed");
+        for said in [
+            &format!("splunk rule {UUID} is now at an address production deploys on tenant \"lab\"")
+                as &str,
+            "could not move its former address to duplicates",
+            "read-only",
+        ] {
+            assert!(failed.message.contains(said), "{said}: {failed}");
+        }
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+    }
+
+    /// A workspace whose record binds the tenant's Sysdig rule 50, in
+    /// policies 1 and 2, for one change.
+    fn bound_in_the_record() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let binding = sysdig("50", vec![1, 2]);
+        let ended = OffTenant::default();
+        inflight_sysdig(
+            &OsFs,
+            dir.path(),
+            UUID,
+            "lab",
+            &binding,
+            &ended,
+            &change(41),
+        )
+        .unwrap();
+        dir
+    }
+
+    /// The shard now binds *id* for the tenant.
+    fn shard_binds(ws: &Path, id: &str) {
+        let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+        shard.set_sysdig("lab", &sysdig(id, vec![])).unwrap();
+        shard.save(&OsFs).unwrap();
+    }
+
+    /// *failed* is a refused write that says each of *parts* and the system's
+    /// error.
+    fn said(failed: super::super::shard::StateError, parts: &[&str]) {
+        assert_eq!(failed.code, "deployment_state_write_failed");
+        for part in parts.iter().chain([&"read-only"]) {
+            assert!(failed.message.contains(part), "{part}: {failed}");
+        }
+    }
+
+    fn record_text(ws: &Path) -> String {
+        std::fs::read_to_string(record_dir(ws).join(format!("{UUID}.json"))).unwrap()
+    }
+
+    /// The run settled a policy away, and the record still lists it.
+    #[test]
+    fn settled_policies_the_record_cannot_drop_are_said() {
+        let dir = bound_in_the_record();
+        let ws = dir.path();
+        let before = record_text(ws);
+        let failed = super::settle_joined(
+            &Unwritable,
+            ws,
+            UUID,
+            &["lab"],
+            &sysdig("50", vec![1]),
+            &OffTenant::default(),
+        )
+        .unwrap_err();
+        said(failed, &["still lists policies that this run settled"]);
+        assert_eq!(record_text(ws), before);
+    }
+
+    /// The run took the shard's rule back, and could not take its change off.
+    #[test]
+    fn a_change_the_record_cannot_release_is_said() {
+        let dir = bound_in_the_record();
+        let ws = dir.path();
+        let before = record_text(ws);
+        let failed = super::inflight_released(
+            &Unwritable,
+            ws,
+            UUID,
+            ("sysdig", " lab "),
+            None,
+            &change(41),
+        )
+        .unwrap_err();
+        said(
+            failed,
+            &[
+                "sysdig took back the rule the shard binds",
+                "on tenant \"lab\", but the inflight id record could not be updated",
+            ],
+        );
+        assert_eq!(record_text(ws), before);
+    }
+
+    /// The shard moved on to another rule, and the older binding still lists
+    /// this change.
+    #[test]
+    fn an_older_binding_the_record_cannot_drop_is_said() {
+        let dir = bound_in_the_record();
+        let ws = dir.path();
+        shard_binds(ws, "51");
+        let before = record_text(ws);
+        let failed = super::inflight_sysdig_used(
+            &Unwritable,
+            ws,
+            UUID,
+            "lab",
+            &sysdig("51", vec![]),
+            &OffTenant::default(),
+            &change(41),
+        )
+        .unwrap_err();
+        said(
+            failed,
+            &[
+                "may still list this change against an older sysdig rule on tenant \"lab\"",
+                "The next run of this change writes it again.",
+            ],
+        );
+        assert_eq!(record_text(ws), before);
+    }
+
+    /// The run put the shard's rule in a policy the shard does not name.
+    #[test]
+    fn a_joined_policy_the_record_cannot_take_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        shard_binds(ws, "51");
+        let failed = super::inflight_joined(&Unwritable, ws, UUID, " lab ", &sysdig("51", vec![7]))
+            .unwrap_err();
+        said(
+            failed,
+            &[
+                &format!("sysdig holds rule 51 for {UUID} on tenant \"lab\" in policies [7]"),
+                "The next run of this change writes it again.",
+            ],
+        );
+        assert!(!record_dir(ws).join(format!("{UUID}.json")).exists());
+    }
 }

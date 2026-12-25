@@ -67,7 +67,7 @@ A **term** is a maximal alphanumeric sequence of **≥ 3** characters, indexed. 
 | `has_any` | any element is a term in LHS | no | `"North America" has_any ("south", "north")` |
 | `has_all` | all elements are terms in LHS | no | `"North and South America" has_all ("south", "north")` |
 
-Legacy spellings: Kusto still parses `containscs` (`contains_cs`), `notcontains` (`!contains`) and `notcontainscs` (`!contains_cs`). The engine warns `kql_deprecated_operator` and suggests the current name. `!containscs` is not one of them: Kusto rejects it.
+Legacy spellings: Kusto still parses `containscs` and `likecs` (`contains_cs`), `notcontains` and `notlike` (`!contains`), `notcontainscs` and `notlikecs` (`!contains_cs`), and `like` (`contains`). `like` takes no wildcards: `"abc" like "a*"` is false (measured on Kusto's emulator). The engine warns `kql_deprecated_operator` and suggests the current name. `!containscs` is not one of them: Kusto rejects it.
 
 Per-operator pages: [has](https://learn.microsoft.com/kusto/query/has-operator), [has_any](https://learn.microsoft.com/kusto/query/has-any-operator), [has_all](https://learn.microsoft.com/kusto/query/has-all-operator), [contains](https://learn.microsoft.com/kusto/query/contains-operator), [startswith](https://learn.microsoft.com/kusto/query/startswith-operator), [endswith](https://learn.microsoft.com/kusto/query/endswith-operator), [hasprefix](https://learn.microsoft.com/kusto/query/hasprefix-operator), [hassuffix](https://learn.microsoft.com/kusto/query/hassuffix-operator).
 
@@ -104,18 +104,18 @@ NRT: encode regex as string literals (`"\\A"` for `\A`); NRT detections cannot u
 
 Related functions (not operators): `extract()`, `extract_all()`, `replace_regex()`, `trim()`.
 
-## IPv4 text-match operators
+## IPv4 text-match functions
 
 Index-accelerated search for IPv4 addresses **inside text**. Citation: [String operators — IPv4](https://learn.microsoft.com/kusto/query/datatypes-string-operators#operators-on-ipv4-addresses)
 
-| Operator | Description | Example (`true`) |
+| Function | Description | Example (`true`) |
 | --- | --- | --- |
 | `has_ipv4` | LHS contains IPv4 RHS | `has_ipv4("Source address is 10.1.2.3:1234", "10.1.2.3")` |
 | `has_ipv4_prefix` | LHS contains IPv4 matching prefix | `has_ipv4_prefix("…10.1.2.3:1234", "10.1.2.")` |
 | `has_any_ipv4` | LHS contains any of the IPv4s | `has_any_ipv4("…", dynamic(["10.1.2.3","127.0.0.1"]))` |
 | `has_any_ipv4_prefix` | LHS contains any prefix | `has_any_ipv4_prefix("…", dynamic(["10.1.2.","127.0.0."]))` |
 
-These also exist as **functions** with the same names ([IPv4 text match functions](https://learn.microsoft.com/kusto/query/scalar-functions#ipv4-text-match-functions)). For CIDR membership of a dedicated IP column, prefer `ipv4_is_in_range()` / `ipv4_is_in_any_range()`.
+They are **functions only** ([IPv4 text match functions](https://learn.microsoft.com/kusto/query/scalar-functions#ipv4-text-match-functions)): Microsoft's page of string operators lists them, and Kusto refuses `a has_ipv4 "10.1.2.3"`. For CIDR membership of a dedicated IP column, prefer `ipv4_is_in_range()` / `ipv4_is_in_any_range()`.
 
 ## Range: `between` / `!between`
 
