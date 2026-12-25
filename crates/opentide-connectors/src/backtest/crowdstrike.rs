@@ -118,6 +118,7 @@ use crate::crowdstrike::{DEFAULT_REPOSITORY, PLATFORM, base_api, sign_in_as};
 use crate::error::ConnectorError;
 use crate::pace::Pacer;
 use crate::retry::Attempt;
+use crate::run_time::{self, Total};
 use crate::segment::seg;
 use crate::token::TokenCache;
 
@@ -545,6 +546,7 @@ impl CrowdstrikeBacktest {
 
     /// Polls the job at `url` until it is done, cancelled, cut or out of time:
     /// what it came to, and whether the job is still the tenant's to stop.
+    // unproved(pending #5281)
     async fn poll(
         &self,
         cx: TenantContext<'_>,
@@ -603,6 +605,7 @@ impl CrowdstrikeBacktest {
                     Done {
                         events: seen,
                         extent: Extent::of(true, false),
+                        run_time: Total::of(None),
                     },
                     true,
                 ));
@@ -615,6 +618,7 @@ impl CrowdstrikeBacktest {
                             !crate::completeness::crowdstrike(false, said).is_complete(),
                             capped,
                         ),
+                        run_time: Total::of(run_time::crowdstrike(status.meta.as_ref())),
                     },
                     false,
                 ));
@@ -652,6 +656,7 @@ impl CrowdstrikeBacktest {
 
     /// The events of the job of each chunk of `span`, joined: the text of a
     /// chunk is `build(budget)`, which asks for `budget` events and one more.
+    // unproved(pending #5281)
     async fn events(
         &self,
         cx: TenantContext<'_>,
@@ -664,10 +669,12 @@ impl CrowdstrikeBacktest {
         let mut events = Vec::new();
         let parts = chunks(span, chunk);
         let mut read = Parts::new(parts.len());
+        let mut run_time = Total::new();
         for part in parts {
             let budget = MAX_LEN - events.len();
             let text = build(budget).ok_or_else(|| unplaceable(tenant))?;
             let mut done = self.job(cx, &text, part).await?;
+            run_time.add(done.run_time.get());
             // Half-open `[start, end)`: an event on the boundary belongs to
             // one chunk only. One whose time cannot be read is kept, for the
             // reader to refuse.
@@ -686,9 +693,11 @@ impl CrowdstrikeBacktest {
         Ok(Done {
             events,
             extent: read.extent(),
+            run_time,
         })
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -719,9 +728,11 @@ impl CrowdstrikeBacktest {
             observations,
             truncated: done.extent.truncated(),
             partial: done.extent.partial(),
+            run_time: done.run_time.get(),
         })
     }
 
+    // unproved(pending #5281)
     async fn read_bins(
         &self,
         cx: TenantContext<'_>,
@@ -756,6 +767,7 @@ impl CrowdstrikeBacktest {
             bins,
             truncated: done.extent.truncated(),
             partial: done.extent.partial(),
+            run_time: done.run_time.get(),
         })
     }
 }
@@ -811,6 +823,8 @@ struct Done {
     /// events. `truncated`: a limit cut the job (its time, the request's, a
     /// `504`).
     extent: Extent,
+    /// How long the job ran, or the jobs together.
+    run_time: Total,
 }
 
 impl Done {
@@ -818,6 +832,7 @@ impl Done {
         Self {
             events,
             extent: Extent::cut(),
+            run_time: Total::of(None),
         }
     }
 }

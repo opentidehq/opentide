@@ -163,6 +163,8 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 
 `skipped` lists what the run could not judge, such as an override whose condition it cannot read yet, with the reason. In text, `--verbose` prints it.
 
+`lint` asks no tenant, so it lists `query_slow_measured` there too: once per `platform`, with the number of `blocks`. [`validate query --live`](./validate-query.md#slow-queries-and-timeouts) and [`backtest`](./backtest.md#output) report it.
+
 A filename mismatch adds `expected`, the path the file should have. Under `--fix`, a finding it can fix has `fixed`, and a renamed file has `from`. `fixed` is `false` if a file already exists at `expected`, or if the edit could not be made.
 
 <details>

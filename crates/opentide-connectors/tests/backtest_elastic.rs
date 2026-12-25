@@ -3719,3 +3719,74 @@ async fn stand_answers(stand: &Stand, status: u16, body: Value) {
         .mount(&stand.server)
         .await;
 }
+
+// ---- the run time ----
+
+/// `took` is the run time of a replay, in each language and request.
+#[tokio::test]
+async fn the_run_time_of_a_replay_is_what_the_answer_took() {
+    let stand = Stand::new().await;
+    stand.post("/_query", "esql_rows").await;
+    stand
+        .post("/logs-*,winlogbeat-*/_eql/search", "eql_events")
+        .await;
+    stand.post(LOGS_SEARCH, "lucene_rows").await;
+    for (language, text, took) in [
+        (LanguageId::Esql, "FROM logs-*", 41),
+        (LanguageId::Eql, "process where true", 42),
+        (LanguageId::Lucene, "a:b", 43),
+    ] {
+        let got = rows(&stand, &rows_request(language, text, &[]))
+            .await
+            .unwrap();
+        assert_eq!(got.run_time, Some(Duration::from_millis(took)), "{text}");
+    }
+    let span = window("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    for (name, at, language, columns, took) in [
+        (
+            "esql_bins",
+            "/_query",
+            LanguageId::Esql,
+            &["host.name"][..],
+            44,
+        ),
+        ("lucene_bins", LOGS_SEARCH, LanguageId::Lucene, &[], 45),
+        (
+            "lucene_bins_grouped",
+            LOGS_SEARCH,
+            LanguageId::Lucene,
+            &["host.name"],
+            46,
+        ),
+    ] {
+        let stand = Stand::new().await;
+        stand.post(at, name).await;
+        let got = bins(
+            &stand,
+            &bins_request(language, columns, span, Duration::from_secs(300)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.run_time, Some(Duration::from_millis(took)), "{name}");
+    }
+}
+
+/// A preview's `logs` time each run of the rule: the slowest of them counts,
+/// over every call the preview takes, never their sum.
+#[tokio::test]
+async fn the_slowest_run_of_a_preview_is_the_longest_duration_in_its_logs() {
+    let stand = Stand::new().await;
+    let (_, mut slow) = fixture("preview_ok");
+    slow["logs"] = json!([{"duration": 812}, {"duration": 2400}, {"duration": 30}]);
+    Mock::given(method("POST"))
+        .and(path(PREVIEW))
+        .respond_with(ResponseTemplate::new(200).set_body_json(slow))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    preview_with(&stand, "preview_ok", "alerts_three").await;
+    let first = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(first.slowest_run, Some(Duration::from_millis(2400)));
+    let next = stand.native(&native_request(rule(), 0)).await.unwrap();
+    assert_eq!(next.slowest_run, Some(Duration::from_millis(812)));
+}

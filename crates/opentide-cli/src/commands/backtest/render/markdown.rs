@@ -21,8 +21,10 @@ use super::prose;
 use super::sparkline::sparkline;
 use super::{
     Report, breached, effect_text, flat, limit_text, listed, mean_text, measured, reproduce,
+    slow_text,
 };
 use crate::commands::drift::markdown::code;
+use crate::commands::slow_query::SlowQuery;
 
 /// The first line of every report: a pipeline that keeps one comment finds it
 /// by this marker.
@@ -32,7 +34,8 @@ pub const MARKER: &str = "<!-- opentide-backtest -->";
 const HEADROOM: f64 = 1.2;
 
 /// The report; `results` are the report's own, redacted.
-pub fn render(report: &Report, results: &[BacktestResult]) -> String {
+// unproved(pending #5281)
+pub fn render(report: &Report, results: &[BacktestResult], lints: &[SlowQuery]) -> String {
     let listed: Vec<&BacktestResult> = results.iter().filter(|result| listed(result)).collect();
     let at = |level: Level| -> Vec<&BacktestResult> {
         listed
@@ -79,6 +82,20 @@ pub fn render(report: &Report, results: &[BacktestResult]) -> String {
             out.push('\n');
             out.push_str(&section(report, result));
         }
+    }
+    if !lints.is_empty() {
+        out.push_str("\n## Slow queries\n\n");
+    }
+    for lint in lints {
+        let _ = writeln!(
+            out,
+            "- {} on {}, level `{}`: {}. Rule file: {}",
+            code(&lint.name),
+            code(&lint.tenant),
+            lint.finding.severity(),
+            slow_text(lint),
+            code(lint.finding.path())
+        );
     }
     out
 }

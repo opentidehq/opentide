@@ -102,9 +102,11 @@ Durations are written as in `backtest.toml` (`5m`, `2h`, `1d`) and times in RFC 
 
 `--samples` adds `samples` to a result, such as `[{"key": ["host-1", "alice"], "alerts": 212}]`. A result with no grouping values has no `samples` key.
 
+**Slow queries** are listed in every format when a run of the rule took longer than [`max_runtime`](./lint-toml.md) (`[queries]` in `lint.toml`), as [`query_slow_measured`](./lint-rules.md#query_slow_measured). They change neither a result nor the exit code. In JSON they are `lints`, left out when empty. Each has the keys of a [`lint` finding](./lint.md#json-findings), and `tenant`, `run_time_ms` and `max_runtime_ms`. Only Sentinel, Elastic, Splunk, CrowdStrike and Datadog say how long a run took.
+
 **Markdown** starts with `<!-- opentide-backtest -->`, so a pipeline can update one comment. A re-run on the same data writes the same bytes. Each result shows the limits exceeded, the base, a sparkline of the days, the budget and its source, and the command to reproduce it.
 
-**SARIF** is version 2.1.0. Levels are `error`, `warning` and `note` (for `info`). The rule id is `backtest/<status>`, or `backtest/daily_mean`, `backtest/daily_peak` or `backtest/max_increase` for an `over` result.
+**SARIF** is version 2.1.0. Levels are `error`, `warning` and `note` (for `info`). The rule id is `backtest/<status>`, or `backtest/daily_mean`, `backtest/daily_peak` or `backtest/max_increase` for an `over` result. A slow query has the rule id `query_slow_measured`.
 
 </details>
 

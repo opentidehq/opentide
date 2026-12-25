@@ -3165,9 +3165,19 @@ pub struct PreviewLog {
     errors: Vec<Json>,
     #[serde(default, deserialize_with = "lenient")]
     warnings: Vec<Json>,
+    #[serde(default)]
+    duration: Member,
 }
 
 impl Preview {
+    /// The longest `duration` Kibana gives a run of the preview.
+    // unproved(pending #5282)
+    pub fn slowest_run(&self) -> Option<std::time::Duration> {
+        self.logs()
+            .filter_map(|log| crate::run_time::millis(log.duration.get()?))
+            .max()
+    }
+
     /// Whether Kibana aborted the preview before it finished.
     pub fn is_aborted(&self) -> bool {
         self.is_aborted.get().is_some_and(Json::is_true)
@@ -4063,6 +4073,20 @@ pub fn advisories(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_slowest_run_of_a_preview_is_the_longest_duration_logged() {
+        let slowest = |logs: &str| {
+            let preview: Preview = serde_json::from_str(&format!("{{\"logs\": {logs}}}")).unwrap();
+            preview.slowest_run()
+        };
+        assert_eq!(
+            slowest(r#"[{"duration": 40}, {"duration": 900}, {"duration": "x"}, {}]"#),
+            Some(std::time::Duration::from_millis(900))
+        );
+        assert_eq!(slowest("[{}]"), None);
+        assert_eq!(slowest("[]"), None);
+    }
 
     /// The masking as it was written before it was proved (#2661): text
     /// functions, `str::find` and `from_utf8_lossy`.

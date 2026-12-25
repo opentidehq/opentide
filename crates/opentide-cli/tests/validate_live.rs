@@ -400,9 +400,9 @@ const SEMANTIC: &str = r#"{"error":{"code":"BadArgumentError","message":"The req
 /// request sent is the cassette's.
 fn sentinel_answering(sends: &[(usize, u16, &str)]) -> Live {
     let full = cassette("sentinel/validate");
-    let mut interactions = full.interactions[..2].to_vec();
+    let mut interactions = full.interactions[..1].to_vec();
     for &(rule, status, body) in sends {
-        let mut send = full.interactions[2 + rule].clone();
+        let mut send = full.interactions[1 + rule].clone();
         if status != 200 {
             send.response.status = status;
             send.response.body = opentide_cassette::cassette::Body::Text(body.to_owned());
@@ -1956,7 +1956,11 @@ fn a_stalled_tenant_stops_the_tenants_not_yet_started() {
 /// Runs `validate query --platform datadog --live --file …` in `ws` with the
 /// Datadog keys set.
 fn datadog_files(ws: &Path, files: &[&str]) -> Live {
-    let env = Env::from_pairs([("DD_API_KEY", "api"), ("DD_APP_KEY", "app")]);
+    let env = Env::from_pairs([
+        ("DD_API_KEY", "api"),
+        ("DD_APP_KEY", "app"),
+        ("OTHER_TOKEN", SECRET),
+    ]);
     let never = || false;
     run(
         &Args {
@@ -2325,4 +2329,281 @@ fn a_datadog_tenant_refusing_the_search_fails_the_tenant() {
         &value(&missing, "message"),
         &Json::str("No such query file: gone.datadog")
     );
+}
+
+// ---- slow queries (`query_slow_measured`) ----
+
+/// Writes the workspace's `lint.toml`.
+fn lint_toml(ws: &Path, text: &str) {
+    std::fs::write(ws.join(".opentide/configurations/lint.toml"), text).unwrap();
+}
+
+/// The recorded check of two Sentinel rules, whose first ran for two minutes
+/// and its second for a quarter of a second, with `lint` as the `lint.toml`.
+fn sentinel_timed(lint: Option<&str>) -> Live {
+    keep_callsites_enabled();
+    let ws = sentinel_rules();
+    if let Some(lint) = lint {
+        lint_toml(ws.path(), lint);
+    }
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(opentide_connectors::sentinel::Sentinel::new()))
+        .unwrap();
+    let (live, mismatches) = live(
+        ws.path(),
+        "sentinel",
+        "sentinel/validate",
+        "AZURE_CLIENT_SECRET",
+        &registry,
+    );
+    assert_eq!(mismatches, Vec::new());
+    live
+}
+
+/// The lint's page: a run of two minutes is found with a `max_runtime` of 30
+/// seconds. The finding changes neither the status nor the exit code.
+#[test]
+fn a_query_that_ran_longer_than_max_runtime_is_a_slow_query() {
+    let live = sentinel_timed(Some("[queries]\nmax_runtime = \"30s\"\n"));
+    assert_eq!(&value(&live, "status"), &Json::str("passed"));
+    assert_eq!(live.result.exit, ExitCode::Success);
+    assert_eq!(live.result.warnings.len(), 0);
+    let lints = list(&live, "lints");
+    assert_eq!(lints.len(), 1, "{lints:?}");
+    let found = &lints[0];
+    let message = "The query ran for 2m 0.5s, over the `max_runtime` of 30s";
+    for (key, expected) in [
+        ("code", Json::str("query_slow_measured")),
+        (
+            "field_path",
+            Json::Array(vec![Json::str("configurations"), Json::str("sentinel")]),
+        ),
+        ("severity", Json::str("advisory")),
+        ("path", Json::str("objects/rules/a-process.yaml")),
+        ("yaml_line", Json::from(14_usize)),
+        ("uuid", Json::str("00000000-0000-4000-8046-000000000104")),
+        ("message", Json::str(message)),
+        ("tenant", Json::str("lab")),
+        ("run_time_ms", Json::from(120_500_usize)),
+        ("max_runtime_ms", Json::from(30_000_usize)),
+    ] {
+        assert_eq!(found.get(key), Some(&expected), "{key} of {found:?}");
+    }
+    // The annotation names the rule, never the tenant: a pull request shows it.
+    assert_eq!(live.findings.len(), 1);
+    let annotation = &live.findings[0];
+    assert_eq!(annotation.code, "query_slow_measured");
+    assert_eq!(
+        annotation.message,
+        format!("Sentinel process rule: {message}")
+    );
+    assert_eq!(annotation.line, Some(15));
+    assert_eq!(
+        annotation.path.as_deref(),
+        Some("objects/rules/a-process.yaml")
+    );
+    assert!(
+        annotation
+            .file_path
+            .as_ref()
+            .unwrap()
+            .ends_with("objects/rules/a-process.yaml")
+    );
+}
+
+/// The page's accepted example, the lint off, and no budget at all.
+#[test]
+fn a_query_within_max_runtime_or_with_none_set_is_no_finding() {
+    for lint in [
+        Some("[queries]\nmax_runtime = \"5m\"\n"),
+        Some("[queries]\nmax_runtime = \"30s\"\n\n[codes]\nquery_slow_measured = \"off\"\n"),
+        Some("[queries]\nenabled = false\nmax_runtime = \"30s\"\n"),
+        None,
+    ] {
+        let live = sentinel_timed(lint);
+        assert_eq!(live.result.exit, ExitCode::Success);
+        assert!(!has(&live, "lints"), "{lint:?}: {:?}", live.result);
+        assert!(live.findings.is_empty(), "{lint:?}");
+    }
+}
+
+/// A `warning` for the rule's folder, and what is said while it runs.
+#[test]
+fn a_slow_query_takes_its_level_from_lint_toml_and_is_logged() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    keep_callsites_enabled();
+    let captured = Captured::default();
+    let sink: Sink = std::sync::Arc::new(std::sync::Mutex::new(captured.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
+        },
+        sink,
+        opentide_cli::redact::Redactor::new(Vec::new(), Vec::new()),
+        String::new,
+    );
+    let live = tracing::subscriber::with_default(subscriber(layer), || {
+        sentinel_timed(Some(
+            "[queries]\nmax_runtime = \"30s\"\n\n[codes]\nquery_slow_measured = \"error\"\n",
+        ))
+    });
+    assert_eq!(live.result.exit, ExitCode::Success);
+    assert_eq!(
+        list(&live, "lints")[0].get("severity"),
+        Some(&Json::str("error"))
+    );
+    let logged = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let event = logged
+        .lines()
+        .find(|line| line.contains("query_slow_measured"))
+        .unwrap_or_else(|| panic!("{logged}"));
+    assert!(event.contains("Sentinel process rule on lab"), "{event}");
+    assert!(event.contains("ran for 2m 0.5s"), "{event}");
+}
+
+/// Datadog says how long a search ran, so a query file and a rule's hunt are
+/// timed; the hunt is the rule's, and neither is its block's query.
+#[test]
+fn a_slow_datadog_query_file_and_hunt_are_found() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uuid = "00000000-0000-4000-8099-0000000000d8";
+    let ws = datadog_workspace(&server);
+    std::fs::write(ws.path().join("slow.datadog"), "source:nginx\n").unwrap();
+    std::fs::write(
+        ws.path().join("objects/rules/a.yaml"),
+        format!(
+            "name: Failed logins {SECRET}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d.\n\
+             response:\n  alert_severity: High\n  procedure:\n    searches:\n      - purpose: \
+             p\n        system: datadog\n        query: source:okta\nconfigurations:\n  datadog:\n    \
+             schema: platform::datadog::1.0\n    status: STAGING\n    queries:\n      - query: \
+             source:okta @evt.outcome:FAILURE\n    cases:\n      - condition: a > 5\n"
+        ),
+    )
+    .unwrap();
+    lint_toml(ws.path(), "[queries]\nmax_runtime = \"1s\"\n");
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/security_monitoring/rules/validation"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/v2/logs/events/search"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": [], "meta": {"elapsed": 1500}})),
+            )
+            .mount(&server)
+            .await;
+    });
+    for (files, file, line, rule, name) in [
+        (
+            &["slow.datadog"][..],
+            "slow.datadog",
+            0_usize,
+            Json::Null,
+            "slow.datadog",
+        ),
+        (
+            &[],
+            "objects/rules/a.yaml",
+            15,
+            Json::str(uuid),
+            // A secret in the rule's name never reaches the annotation.
+            "Failed logins ***: The query ran for 1.5s",
+        ),
+    ] {
+        let live = datadog_files(ws.path(), files);
+        assert_eq!(live.result.exit, ExitCode::Success, "{:?}", live.result);
+        let lints = list(&live, "lints");
+        assert_eq!(lints.len(), 1, "{lints:?}");
+        assert_eq!(lints[0].get("path"), Some(&Json::str(file)));
+        assert_eq!(lints[0].get("yaml_line"), Some(&Json::from(line)));
+        assert_eq!(lints[0].get("uuid"), Some(&rule));
+        // Neither is the query of a rule's block.
+        assert_eq!(
+            lints[0].get("field_path"),
+            Some(&Json::Array(Vec::new())),
+            "{file}"
+        );
+        assert_eq!(lints[0].get("run_time_ms"), Some(&Json::from(1500_usize)));
+        assert_eq!(live.findings.len(), 1);
+        assert!(live.findings[0].message.starts_with(name));
+        assert!(live.findings[0].file_path.as_ref().unwrap().is_file());
+    }
+}
+
+/// Elastic previews the rule: the longest run in the preview's logs counts.
+#[test]
+fn a_slow_run_of_an_elastic_preview_is_found() {
+    use wiremock::matchers::{method, path_regex};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    let uri = server.uri();
+    let ws = workspace(
+        "elastic",
+        &format!(
+            "url = \"{uri}\"\nelasticsearch_url = \"{uri}\"\napi_key = \"$ELASTIC_API_KEY\"\n\
+             ssl = false\n"
+        ),
+        &[(
+            "a.yaml",
+            rule(
+                "Elastic rule",
+                "00000000-0000-4000-8046-000000000401",
+                "  elastic:\n    status: STAGING\n    type: query\n    language: kuery\n    \
+                 query: 'process.name: cmd.exe'\n    index: [logs-*]\n",
+            ),
+        )],
+    );
+    lint_toml(ws.path(), "[queries]\nmax_runtime = \"30s\"\n");
+    rt.block_on(async {
+        wiremock::Mock::given(method("POST"))
+            .and(path_regex("rules/preview$"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "previewId": "p", "isAborted": false, "logs": [
+                        {"errors": [], "warnings": [], "duration": 40},
+                        {"errors": [], "warnings": [], "duration": 45_000},
+                        {"errors": [], "warnings": []},
+                    ],
+                })),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
+    });
+    let env = Env::from_pairs([("ELASTIC_API_KEY", SECRET), ("NO_PROXY", "*")]);
+    let never = || false;
+    let live = run(
+        &Args {
+            platform: Some("elastic".to_owned()),
+            live: true,
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            interrupted: &never,
+            now: now(),
+            registry: &opentide_connectors::builtin(),
+            debug: false,
+        },
+    );
+    assert_eq!(live.result.exit, ExitCode::Success, "{:?}", live.result);
+    let lints = list(&live, "lints");
+    assert_eq!(lints.len(), 1);
+    assert_eq!(lints[0].get("run_time_ms"), Some(&Json::from(45_000_usize)));
 }

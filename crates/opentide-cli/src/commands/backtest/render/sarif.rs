@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 
 use opentide_compile::backtest::{BacktestResult, Level, Status};
 
-use super::{Report, flat, limit_text, listed, mean_text, measured};
+use super::{Report, flat, limit_text, listed, mean_text, measured, slow_text};
+use crate::commands::slow_query::{self, SlowQuery};
 use crate::json::{Json, document_text};
 use crate::render::report::{SARIF_SCHEMA, SARIF_VERSION, artifact_location};
 
@@ -39,6 +40,7 @@ pub fn rule_id(result: &BacktestResult) -> String {
 }
 
 /// What a rule id means, for the driver's rule list.
+// unproved(pending #5281)
 fn rule_text(id: &str) -> &'static str {
     match id.strip_prefix("backtest/").unwrap_or(id) {
         "daily_mean" => "The rule raises more alerts a day on average than its budget allows.",
@@ -55,6 +57,7 @@ fn rule_text(id: &str) -> &'static str {
         "unreachable" => "The tenant could not be queried.",
         "unsupported" => "opentide cannot backtest this platform or rule type.",
         "skipped" => "Nothing to measure.",
+        slow_query::CODE => "The platform says the query ran longer than `max_runtime`.",
         "within" => "The rule is within its alert budget.",
         _ => "A backtest result.",
     }
@@ -105,13 +108,71 @@ fn message(report: &Report, result: &BacktestResult) -> String {
     text
 }
 
+/// The result of a slow query, whose rule is the driver's `index`-th.
+// unproved(pending #5281)
+fn slow(lint: &SlowQuery, index: usize) -> Json {
+    let entry = &lint.finding.entry;
+    let severity = lint.finding.severity();
+    let uuid = entry.uuid.as_deref().unwrap_or_default();
+    let fingerprint = opentide_core::text::sha256_hex(
+        format!("{uuid}\u{1f}{}\u{1f}{}", lint.tenant, entry.code).as_bytes(),
+    );
+    let mut result = vec![
+        ("ruleId", Json::str(&entry.code)),
+        ("ruleIndex", Json::from(index)),
+        (
+            "level",
+            Json::str(match severity {
+                "error" | "warning" => severity,
+                _ => "note",
+            }),
+        ),
+        (
+            "message",
+            Json::object([(
+                "text",
+                Json::str(format!(
+                    "{} on {}: {}",
+                    flat(&lint.name),
+                    flat(&lint.tenant),
+                    slow_text(lint)
+                )),
+            )]),
+        ),
+        (
+            "locations",
+            Json::Array(vec![Json::object([(
+                "physicalLocation",
+                Json::object([
+                    ("artifactLocation", artifact_location(&entry.path)),
+                    (
+                        "region",
+                        Json::object([("startLine", Json::from(entry.line.unwrap_or(1)))]),
+                    ),
+                ]),
+            )])]),
+        ),
+        (
+            "partialFingerprints",
+            Json::object([("opentide/backtest/v1", Json::str(fingerprint))]),
+        ),
+    ];
+    if severity == "advisory" {
+        // SARIF has no such level: the property tells it from a note.
+        let level = Json::object([("opentide.level", Json::str(severity))]);
+        result.push(("properties", level));
+    }
+    Json::object(result)
+}
+
 /// The log, as text.
-pub fn render(report: &Report, results: &[BacktestResult]) -> String {
-    document_text(&document(report, results), true)
+pub fn render(report: &Report, results: &[BacktestResult], lints: &[SlowQuery]) -> String {
+    document_text(&document(report, results, lints), true)
 }
 
 /// The SARIF log.
-pub fn document(report: &Report, results: &[BacktestResult]) -> Json {
+// unproved(pending #5281)
+pub fn document(report: &Report, results: &[BacktestResult], lints: &[SlowQuery]) -> Json {
     let listed: Vec<(&BacktestResult, &'static str)> = results
         .iter()
         .filter(|result| listed(result))
@@ -119,6 +180,7 @@ pub fn document(report: &Report, results: &[BacktestResult]) -> Json {
         .collect();
     let ids: BTreeMap<String, usize> = {
         let mut ids: Vec<String> = listed.iter().map(|(result, _)| rule_id(result)).collect();
+        ids.extend(lints.first().map(|_| slow_query::CODE.to_owned()));
         ids.sort();
         ids.dedup();
         ids.into_iter()
@@ -139,7 +201,7 @@ pub fn document(report: &Report, results: &[BacktestResult]) -> Json {
             ])
         })
         .collect();
-    let items: Vec<Json> = listed
+    let mut items: Vec<Json> = listed
         .iter()
         .map(|(result, level)| {
             let id = rule_id(result);
@@ -177,6 +239,7 @@ pub fn document(report: &Report, results: &[BacktestResult]) -> Json {
             ])
         })
         .collect();
+    items.extend(lints.iter().map(|lint| slow(lint, ids[slow_query::CODE])));
     Json::object([
         ("$schema", Json::str(SARIF_SCHEMA)),
         ("version", Json::str(SARIF_VERSION)),

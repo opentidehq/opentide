@@ -355,6 +355,7 @@ fn many(count: usize) -> Vec<serde_json::Value> {
 
 fn truncated() -> Rows {
     Rows {
+        run_time: None,
         observations: Vec::new(),
         truncated: true,
         partial: false,
@@ -424,6 +425,7 @@ async fn one_row_per_process_guid_with_its_time_group_and_identity() {
     assert_eq!(
         rows,
         Rows {
+            run_time: None,
             observations: vec![
                 Observation::new(at("2026-12-01T10:00:00Z"))
                     .with_group(["T-1"])

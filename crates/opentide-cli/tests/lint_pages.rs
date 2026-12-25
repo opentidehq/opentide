@@ -12,6 +12,10 @@
 //! - `tenant: live`, a tenant of the platform that sets nothing else;
 //! - `rule: Name`, above each query of an example of several rules.
 //!
+//! A lint that needs a tenant is measured there, so `lint` cannot report it. Its
+//! example is a `lint.toml`, which has to load and to have `lint` say that it
+//! skips the code; `tests/validate_live.rs` runs both examples on a tenant.
+//!
 //! An object with a `metadata` of its own is whole: nothing is added to it.
 //!
 //! The pages are read from the folder, so a change to one is tested without a
@@ -293,12 +297,45 @@ fn platforms(page: &LintPage, example: &Example) -> Vec<&'static Platform> {
     on
 }
 
+/// Whether `opentide lint` loads the `lint.toml` of `example` and says that it
+/// skips `code`, which only a tenant can measure.
+fn skipped(code: &str, example: &Example) -> bool {
+    let scratch = tempfile::tempdir().unwrap();
+    let at = scratch.path();
+    write(at, ".opentide/configurations/lint.toml", &example.text);
+    write(
+        at,
+        "objects/rules/example.yaml",
+        &object("sentinel:\n  enabled: true\n  status: PRODUCTION\n  query: SigninLogs\n"),
+    );
+    let report = Cli::at(at).run(&["--json", "lint"]).json();
+    report["skipped"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|entry| entry["code"] == code)
+}
+
 /// What is wrong with the examples of `page`.
 fn wrong(page: &LintPage) -> Vec<String> {
     let mut wrong = Vec::new();
     let mut linted = false;
     if page.finds.is_empty() || page.accepts.is_empty() {
         wrong.push(format!("{}: an example of each kind is needed", page.code));
+    }
+    let on_a_tenant = CATALOGUE
+        .lint(&page.code)
+        .is_some_and(|lint| lint.needs.iter().any(|need| need == "tenant"));
+    if on_a_tenant {
+        for example in page.finds.iter().chain(&page.accepts) {
+            if example.language != "toml" || !skipped(&page.code, example) {
+                wrong.push(format!(
+                    "{}: no lint.toml that `lint` skips the code for\n{}",
+                    page.code, example.text
+                ));
+            }
+        }
+        return wrong;
     }
     for (example, reported) in page
         .finds

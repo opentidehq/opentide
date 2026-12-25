@@ -46,7 +46,7 @@ enabled = true
 | `enabled` | Every check | `false` skips the check, unless `--check` names it |
 | `severity` | Every check | `error`, `warning`, `advisory` or `info` for all its findings |
 | `codes` | `[codes]`, `[<check>.codes]` | A [level per code](#level-per-code) or group |
-| `max_runtime` | `[queries]` | A duration such as `"60s"`. No check reads it yet |
+| `max_runtime` | `[queries]` | A duration such as `"60s"`. [`query_slow_measured`](./lint-rules.md#query_slow_measured) reports a query that ran longer on a tenant |
 | `overrides` | `[[overrides]]` | [Levels for some objects only](#levels-for-some-objects) |
 | `style`, `pattern` | `[filenames]` | The [filename convention](#filename-convention) |
 | `style`, `pattern` | `[filenames.<kind>]` | A [convention for one kind](#a-convention-per-object-kind) |

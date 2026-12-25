@@ -168,6 +168,7 @@ The evasion lints build on the [Adversarial Detection Engineering framework](htt
 | [`nested_object_file`](#nested_object_file) | hygiene | warning | All | An object file is in a subfolder. |
 | [`placeholder`](#placeholder) | hygiene | warning | All | A value opentide new filled in is still there. |
 | [`query_copied`](#query_copied) | hygiene | warning | All | Two rules on one platform run the same query. |
+| [`query_slow_measured`](#query_slow_measured) | performance | advisory | Microsoft Sentinel, Splunk Enterprise Security, CrowdStrike Falcon, Elastic Security, Datadog Cloud SIEM | The platform measured a run longer than the budget. |
 | [`recommended_field_missing`](#recommended_field_missing) | hygiene | info | All | A field the templates ask for is missing. |
 | [`reviewed_before_modified`](#reviewed_before_modified) | hygiene | warning | All | The review is older than the last change. |
 | [`risk_band`](#risk_band) | triage | warning | Elastic Security | Elastic: the risk score is outside its severity's band. |
@@ -8133,6 +8134,78 @@ query_copied = "off"
 ### Measured on public rules
 
 - Azure/Azure-Sentinel and splunk/security_content: 32 findings in 4977 rules. Of 32 read, 32 were real. Groups of rules, 76 in all. 30 are renamed products, new versions or near-real-time twins. Two are copy mistakes.
+
+## query_slow_measured
+
+The platform measured a run longer than the budget.
+
+Severity: advisory. Group: performance. Platforms: Microsoft Sentinel, Splunk Enterprise Security, CrowdStrike Falcon, Elastic Security, Datadog Cloud SIEM.
+
+**The query takes too long.** A query's shape only hints at its cost. The platform knows the real run time.
+
+### Reported
+
+A run that took two minutes is reported, with the measured time and the tenant.
+
+```toml
+# lint.toml
+[queries]
+max_runtime = "30s"
+```
+
+### Not reported
+
+Two minutes is within the budget.
+
+```toml
+# lint.toml
+[queries]
+max_runtime = "5m"
+```
+
+### How to fix
+
+Filter earlier and read fewer sources or a shorter range. Start with the performance findings beside this one.
+
+### How it is found
+
+`opentide validate query --live` and `opentide backtest` report it in the run that measured it, for the slowest run on each tenant. The platform says how long one run of the rule's query took, and the finding says when that is longer than `[queries] max_runtime` in `lint.toml`. Without a `max_runtime` nothing is reported. It never changes the exit code.
+
+opentide compares only the time the platform reports, never the time an answer took to arrive. Not reported: a `backtest` query that covers many runs of the rule at once, and a measurement from the cache. `opentide lint` asks no tenant, so it lists the code under `skipped`.
+
+| Platform | `validate query --live` | `backtest` |
+|---|---|---|
+| Datadog | A `.datadog` search or a rule's hunt | Yes |
+| Elastic | The rule preview | Yes |
+| Microsoft Sentinel | Yes | Yes |
+| CrowdStrike Falcon | No tenant check | Yes |
+| Splunk | No, the check only parses the query | Yes |
+
+The other platforms document no run time, so they never report it.
+
+
+### When to ignore it
+
+The rule runs once a day and its cost is accepted. Raise `max_runtime`, or turn the lint off for that rule with an `[[overrides]]` entry.
+
+### Change its level
+
+In `.opentide/configurations/lint.toml`:
+
+```toml
+[codes]
+query_slow_measured = "off"
+```
+
+### Sources
+
+- [https://learn.microsoft.com/en-us/azure/azure-monitor/logs/api/prefer-options](https://learn.microsoft.com/en-us/azure/azure-monitor/logs/api/prefer-options)
+- [https://learn.microsoft.com/en-us/graph/api/resources/security-huntingqueryresults](https://learn.microsoft.com/en-us/graph/api/resources/security-huntingqueryresults)
+- [https://www.elastic.co/docs/api/doc/kibana/operation/operation-rulepreview](https://www.elastic.co/docs/api/doc/kibana/operation/operation-rulepreview)
+- [https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-eql-search](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-eql-search)
+- [https://docs.datadoghq.com/api/latest/logs/search-logs-post/](https://docs.datadoghq.com/api/latest/logs/search-logs-post/)
+- [https://library.humio.com/logscale-api/api-search-query-poll.html](https://library.humio.com/logscale-api/api-search-query-poll.html)
+- [https://help.splunk.com/en/splunk-enterprise/leverage-rest-apis/rest-api-reference/10.0/search-endpoints/search-endpoint-descriptions](https://help.splunk.com/en/splunk-enterprise/leverage-rest-apis/rest-api-reference/10.0/search-endpoints/search-endpoint-descriptions)
 
 ## recommended_field_missing
 

@@ -450,6 +450,7 @@ impl DefenderBacktest {
         self
     }
 
+    // unproved(pending #5281)
     async fn read_rows(
         &self,
         cx: TenantContext<'_>,
@@ -470,9 +471,12 @@ impl DefenderBacktest {
                 .map_err(|_| unreadable(&tenant))?,
             truncated: joined.extent.truncated(),
             partial: joined.extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 
+    // unproved(pending #5281)
     async fn read_bins(
         &self,
         cx: TenantContext<'_>,
@@ -493,6 +497,8 @@ impl DefenderBacktest {
                 .map_err(|_| unreadable(&tenant))?,
             truncated: joined.extent.truncated(),
             partial: joined.extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 

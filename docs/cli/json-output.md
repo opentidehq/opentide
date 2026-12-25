@@ -279,7 +279,7 @@ In JSON, every `validate`, `validate query` and `lint` finding has `path`, `line
 
 ## The backtest document
 
-`opentide backtest` prints `window`, `results` and `summary` (the count per status). The MCP tool `backtest_rule` returns the same. Each result is one rule on one tenant.
+`opentide backtest` prints `window`, `results` and `summary` (the count per status), and `lints` when a query [ran too long](./backtest.md#output). The MCP tool `backtest_rule` returns the same. Each result is one rule on one tenant.
 
 | Key | Meaning |
 |-----|---------|

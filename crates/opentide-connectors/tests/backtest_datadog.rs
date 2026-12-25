@@ -1875,3 +1875,66 @@ fn a_pace_prints_its_name_only() {
     let pace = Pace::new(2, Duration::from_secs(60), 2, Arc::new(Recorded::default()));
     assert_eq!(format!("{pace:?}"), "Pace { .. }");
 }
+
+// ---- the run time ----
+
+/// `meta.elapsed` is the run time: of the pages of a chunk and of the chunks
+/// together, and unknown when a page did not say or a chunk was cut.
+#[tokio::test]
+async fn the_run_time_is_what_the_answers_say_elapsed() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(AGGREGATE))
+        .and(body_partial_json(
+            json!({ "page": { "cursor": "cursor-2" } }),
+        ))
+        .respond_with(answer("bins_page_2"))
+        .with_priority(1)
+        .mount(&stand.server)
+        .await;
+    stand.post("bins_page_1").await;
+    let pages = stand
+        .bins(&grouped("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(pages.run_time, Some(Duration::from_millis(24)));
+
+    let stand = Stand::new().await;
+    stand.post("rows_minutes").await;
+    let mut days = rows_request(
+        "2026-12-01T10:00:00Z",
+        "2026-12-03T10:00:00Z",
+        &["@usr.name", "host"],
+    );
+    days.chunk_hint = Some(Duration::from_hours(24));
+    let rows = stand.rows(&days).await.unwrap();
+    assert_eq!(rows.run_time, Some(Duration::from_millis(36)));
+
+    let stand = Stand::new().await;
+    stand.post("bins_no_status").await;
+    let unsaid = stand
+        .bins(&bins_request(
+            "2026-12-01T10:00:00Z",
+            "2026-12-01T10:15:00Z",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unsaid.run_time, None);
+}
+
+#[tokio::test]
+async fn a_chunk_that_was_cut_leaves_the_run_time_unknown() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(AGGREGATE))
+        .respond_with(answer("rows_minutes"))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.post("error_gateway_timeout").await;
+    let mut days = rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z", &[]);
+    days.chunk_hint = Some(Duration::from_hours(24));
+    let rows = stand.rows(&days).await.unwrap();
+    assert!(rows.truncated);
+    assert_eq!(rows.run_time, None);
+}

@@ -274,6 +274,7 @@ fn one_hour() -> RowsRequest {
 
 fn only_truncated() -> Rows {
     Rows {
+        run_time: None,
         observations: Vec::new(),
         truncated: true,
         partial: false,
