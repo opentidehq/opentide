@@ -1,0 +1,21 @@
+{
+  "about": "a schedule that says neither how often nor when",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "lookback": "10m"
+      },
+      "unit": "run"
+    }
+  },
+  "says": "schedule"
+}

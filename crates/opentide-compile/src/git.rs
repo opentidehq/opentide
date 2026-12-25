@@ -1831,14 +1831,12 @@ fn worktree_files(
     } else {
         workspace.join(folder)
     };
-    let entries = match std::fs::read_dir(&dir) {
+    let entries = match opentide_workspace::fs::list(&dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("{} could not be read ({error})", dir.display())),
     };
     for entry in entries {
-        let entry =
-            entry.map_err(|error| format!("{} could not be read ({error})", dir.display()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let relative = if folder.is_empty() {
             name
@@ -1848,12 +1846,9 @@ fn worktree_files(
         if skipped(&relative) {
             continue;
         }
-        let kind = entry
-            .file_type()
-            .map_err(|error| format!("{relative} could not be read ({error})"))?;
-        if kind.is_dir() {
+        if entry.is_dir() {
             worktree_files(workspace, &relative, skipped, files)?;
-        } else if kind.is_file() {
+        } else if entry.is_file() {
             let bytes = std::fs::read(entry.path())
                 .map_err(|error| format!("{relative} could not be read ({error})"))?;
             files.insert(relative, String::from_utf8_lossy(&bytes).into_owned());
@@ -2784,16 +2779,13 @@ fn folders_below(folder: &Path, recursive: bool, into: &mut Vec<PathBuf>) {
     if !recursive {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(folder) else {
+    let Ok(entries) = opentide_workspace::fs::list(folder) else {
         return;
     };
     let mut below: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            entry.file_type().is_ok_and(|kind| kind.is_dir())
-                && !entry.file_name().to_string_lossy().starts_with('.')
-        })
-        .map(|entry| entry.path())
+        .into_iter()
+        .filter(|entry| entry.is_dir() && !entry.file_name().to_string_lossy().starts_with('.'))
+        .map(opentide_workspace::fs::Listed::into_path)
         .collect();
     below.sort();
     for path in below {
@@ -3813,20 +3805,19 @@ fn changed_in_folders_against(
         let unreadable = |path: &Path, error: &std::io::Error| {
             failed(format!("Could not read {}: {error}", path.display()))
         };
-        let entries = match std::fs::read_dir(&real) {
+        let entries = match opentide_workspace::fs::list(&real) {
             Ok(entries) => Some(entries),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(unreadable(&real, &error)),
         };
         for entry in entries.into_iter().flatten() {
-            let entry = entry.map_err(|error| unreadable(&real, &error))?;
             // Files are compared by UTF-8 name: one whose name is not UTF-8
             // is left out, with a `git_path_not_utf8` warning.
-            let Ok(name) = entry.file_name().into_string() else {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 tracing::warn!("git_path_not_utf8");
                 continue;
             };
-            if !keep(&name) || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            if !keep(&name) || !entry.is_file() {
                 continue;
             }
             match std::fs::read(entry.path()) {
@@ -3834,7 +3825,7 @@ fn changed_in_folders_against(
                     on_disk.insert(name, bytes);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(unreadable(&entry.path(), &error)),
+                Err(error) => return Err(unreadable(entry.path(), &error)),
             }
         }
         let mut names: Vec<&String> = committed.keys().chain(on_disk.keys()).collect();

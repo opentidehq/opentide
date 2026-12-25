@@ -23,6 +23,7 @@ opentide-dataset. Used by opentide-analysis.
 | `src/check.rs` | The one walk of the tree; it feeds the checks and the highlight |
 | `src/attributes.rs`, `logsource.rs`, `search.rs`, `condition.rs` | The checks: a document's keys, its log source, its search identifiers, its condition |
 | `src/re2.rs`, `wildcard.rs` | Reading an `re` pattern as RE2 does; the one reading of `*` and `?` |
+| `src/rule.rs` | A file's meaning alone, for `opentide-lower`: rules, correlations and filters with typed values; an entry that a check refuses keeps the reason |
 | `src/highlight.rs`, `assist.rs` | Colours; hover and completion |
 | `src/catalog.rs`, `catalog_model.rs`, `build.rs` | The catalogues: each dialect's log sources and fields |
 | `src/errors.rs`, `lib.rs` | The syntax error as a diagnostic; the API, no logic |

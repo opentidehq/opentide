@@ -1,0 +1,102 @@
+{
+  "about": "a run of a rule with a cron is a run like any other, and nothing in the rule says the zone its times are in",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "times": [
+          {
+            "in": "cron",
+            "text": "*/45 * * * *",
+            "zone": {
+              "open": "any",
+              "id": "test:search head zone",
+              "reason": "The cron is read in the zone of the search head, which the rule does not say.",
+              "example": "UTC"
+            }
+          }
+        ],
+        "lookback": "10m"
+      },
+      "unit": "run"
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:49:59Z",
+        "fields": {
+          "u": 1
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:50:00Z",
+        "fields": {
+          "u": 1
+        }
+      },
+      {
+        "id": "c",
+        "source": "events",
+        "time": "2026-01-01T11:59:59Z",
+        "fields": {
+          "u": 1
+        }
+      },
+      {
+        "id": "d",
+        "source": "events",
+        "time": "2026-01-01T12:00:00Z",
+        "fields": {
+          "u": 2
+        }
+      },
+      {
+        "id": "late",
+        "source": "events",
+        "time": "2026-01-01T11:55:00Z",
+        "arrived": "2026-01-01T12:03:00Z",
+        "fields": {
+          "u": 2
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "b"
+          ]
+        },
+        {
+          "events": [
+            "c"
+          ]
+        }
+      ],
+      "alerts": [
+        {
+          "events": [
+            "b",
+            "c"
+          ]
+        }
+      ]
+    }
+  ]
+}

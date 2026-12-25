@@ -502,10 +502,10 @@ same time boxes, shards and packing, and a base and issues of its own (`nightly_
   A proof that *could not run* (Verus did not start or did not finish, a crate with no proof)
   catches nothing: `xtask-verus` exits 1 only when cargo counts errors in the crate's own code, the
   shard is red with status 70 and its window is tested again the next night.
-- **What a night costs.** A mutant's seconds are its crate's proof (`tests/bench/verus.toml`'s
-  budget) plus the crate's tests (the seeds above), so a spec-gap shard holds fewer mutants than a
-  tests' one; the plan measures them as the other night does (`spec-gaps-state` carries the costs
-  and the files the box did not reach).
+- **What a night costs.** A mutant's seconds are its crate's proof (`[seconds]` in
+  `tests/bench/verus.toml`) plus the crate's tests (the seeds above), so a spec-gap shard holds
+  fewer mutants than a tests' one; the plan measures them as the other night does
+  (`spec-gaps-state` carries the costs and the files the box did not reach).
 - **The issue.** One per pull request, labelled `mutants` like the others, titled
   **"Spec gap: N mutants of proved code in #N's code verify and pass the tests"**, with a hidden
   marker of its own (`spec-gap-keys`: a spec gap and a tests' survivor of the same line are two

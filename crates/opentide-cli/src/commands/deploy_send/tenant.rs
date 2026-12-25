@@ -156,6 +156,22 @@ impl<R: Ruled> Run<'_, '_, '_, '_, '_, R> {
         })
     }
 
+    /// [`keep_bound`](Self::keep_bound) for the rule that the shard of *uuid*
+    /// binds on another tenant of the backend, by its id, where the record or
+    /// the shard binds another copy here: a copy that is gone is looked up by its
+    /// marker, and the lookup may find production's rule. Sysdig, which finds a
+    /// rule by its name, asks for itself.
+    fn keep_elsewhere(&self, uuid: &str) -> Option<(String, DeployWarning)> {
+        if !self.adopts || self.platform == opentide_workspace::state::sysdig::PLATFORM {
+            return None;
+        }
+        self.sender
+            .with_planning(|planning| {
+                planning.kept_elsewhere(&OsFs, uuid, self.platform, self.tenant)
+            })
+            .map(|(id, kept)| (id, DeployWarning::new(kept.code, kept.message)))
+    }
+
     /// [`keep_bound`](Self::keep_bound) while no shard binds the rule *uuid*
     /// and production may have deployed it
     /// ([`unwritten_production`](opentide_compile::state_plan::Settings::unwritten_production)):
@@ -307,7 +323,10 @@ impl<R: Ruled> TenantHost for Run<'_, '_, '_, '_, '_, R> {
                     None => request.with_unwritten_bound(self.unwritten_bound(uuid)),
                 }
             }
-            None => out.request,
+            None => match self.keep_elsewhere(uuid).filter(|_| out.stored.is_some()) {
+                Some((id, warning)) => out.request.keeping_bound(warning).with_shard_bound(id),
+                None => out.request,
+            },
         };
         // deployment 1.20: on a tenant that accepts RELEASE, a run that
         // cannot persist state takes a gone binding for no binding, and does
@@ -622,7 +641,7 @@ impl Sender<'_, '_> {
     /// or merge request run on a tenant that does not accept `RELEASE`
     /// (*release*), those the shards bind on production's tenant; in a run
     /// that persists state on one that does, those the inflight id records
-    /// bind, or list under `duplicates`, on a pull request's.
+    /// bind, replace, or list under `duplicates`, on a pull request's.
     fn shared_tunings(&self, tenant: &str, release: bool) -> Vec<(String, String, String)> {
         use opentide_compile::backend::{Holds, staging_peers};
         use opentide_workspace::state::{inflight, shard, shard::tenant_key, shard_bindings_whole};
@@ -641,15 +660,9 @@ impl Sender<'_, '_> {
                     continue;
                 }
                 match held.owner {
-                    RecordOwner::Rule(uuid) if held.tuning => {
-                        let name = inflight::DeploymentRecord::load(&OsFs, root, &uuid)
-                            .ok()
-                            .and_then(|record| record.sysdig_binding(&held.tenant));
-                        if let Some(binding) = name {
-                            shared.push((uuid, held.id, binding.recorded.name));
-                        }
+                    RecordOwner::Rule(uuid) => {
+                        shared.extend(recorded_tunings(root, &uuid, &held.tenant));
                     }
-                    RecordOwner::Rule(_) => {}
                     RecordOwner::Retiring => {
                         if let (Some(uuid), Some(name)) = (held.listed_by, held.listed_tuning) {
                             shared.push((uuid, held.id, name));
@@ -683,31 +696,49 @@ impl Sender<'_, '_> {
 }
 
 /// The Sysdig tunings the inflight id records under *root* bind on *tenant*,
-/// each with its rule, id and name: an open pull request's copies. A tuning
-/// carries no marker, so a run that persists state takes the copy its own
-/// rule's record binds, as it adopts a rule's by its marker (deployment-state,
-/// "An id taken back", #4630).
+/// or replace there, each with its rule, id and name: an open pull request's
+/// copies. A tuning carries no marker, so a run that persists state takes the
+/// copy its own rule's record names, as it adopts a rule's by its marker
+/// (deployment-state, "An id taken back", #4630).
 fn copied_tunings(root: &std::path::Path, tenant: &str) -> Vec<(String, String, String)> {
     use opentide_workspace::state::{inflight, shard::tenant_key};
     let platform = opentide_schema::platforms::PlatformId::Sysdig.as_str();
     let mut copied = Vec::new();
     for held in inflight::record_bindings(&OsFs, root).0 {
-        if held.platform != platform
-            || !held.tuning
-            || tenant_key(&held.tenant) != tenant_key(tenant)
-        {
+        if held.platform != platform || tenant_key(&held.tenant) != tenant_key(tenant) {
             continue;
         }
         if let RecordOwner::Rule(uuid) = held.owner {
-            let binding = inflight::DeploymentRecord::load(&OsFs, root, &uuid)
-                .ok()
-                .and_then(|record| record.sysdig_binding(&held.tenant));
-            if let Some(binding) = binding {
-                copied.push((uuid, held.id, binding.recorded.name));
-            }
+            copied.extend(recorded_tunings(root, &uuid, &held.tenant));
         }
     }
     copied
+}
+
+/// The Sysdig tunings the binding of the rule *uuid*'s inflight id record names
+/// on *tenant*, each with the rule, its id and its name: the one it binds, and
+/// the one that one still replaces, which is on the tenant under the name
+/// production deploys (#4836).
+fn recorded_tunings(
+    root: &std::path::Path,
+    uuid: &str,
+    tenant: &str,
+) -> Vec<(String, String, String)> {
+    use opentide_workspace::state::inflight::DeploymentRecord;
+    let binding = DeploymentRecord::load(&OsFs, root, uuid)
+        .ok()
+        .and_then(|record| record.sysdig_binding(tenant));
+    let Some(binding) = binding else {
+        return Vec::new();
+    };
+    let recorded = binding.recorded;
+    let own = recorded.tuning.then_some((binding.id, recorded.name));
+    let replaced = (recorded.replaces)
+        .filter(|old| old.tuning)
+        .map(|old| (old.id, old.name));
+    (own.into_iter().chain(replaced))
+        .map(|(id, name)| (uuid.to_owned(), id, name))
+        .collect()
 }
 
 /// The ids the shards under *root* bind on *platform*'s *tenant*, each with
@@ -964,7 +995,43 @@ pub(super) fn echoed(
 mod tests {
     use opentide_connectors::connector::{DeployEvent, DeployOutcome, DeployRequest, Operation};
 
-    use super::{Bound, bound_on, echoed};
+    use super::{Bound, bound_on, copied_tunings, echoed};
+
+    /// #4836: a run that persists state may take the tuning its rule's record
+    /// binds and the one that binding still replaces, each by its own name, and
+    /// no rule that is not a tuning, nor one of another tenant.
+    #[test]
+    fn the_tunings_of_a_record_are_the_bound_and_the_replaced_one() {
+        const UUID: &str = "00000000-0000-4000-8099-000000000001";
+        let ws = tempfile::tempdir().unwrap();
+        let records = ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&records).unwrap();
+        let cases = [
+            (r#""tuning": true"#, vec!["44"]),
+            (r#""replaces": "43", "replaces_name": "Old""#, vec![]),
+            (
+                r#""replaces": "43", "replaces_name": "Old", "replaces_tuning": true"#,
+                vec!["43"],
+            ),
+            (
+                r#""tuning": true, "replaces": "43", "replaces_name": "Old", "replaces_tuning": true"#,
+                vec!["44", "43"],
+            ),
+        ];
+        for (extra, ids) in cases {
+            let text = format!(
+                r#"{{"object_uuid": "{UUID}", "platforms": {{"sysdig": {{"lab": {{"id": "44", "name": "New", "policies": [], {extra}}}}}}}, "changes": {{"sysdig": {{"lab": [{{"number": 7, "platform": "github", "recorded_at": "2026-12-21T10:15:00+00:00", "url": "https://github.com/o/r/pull/7", "version": 1}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
+            );
+            std::fs::write(records.join(format!("{UUID}.json")), text).unwrap();
+            let named = |id: &str| {
+                let name = if id == "44" { "New" } else { "Old" };
+                (UUID.to_owned(), id.to_owned(), name.to_owned())
+            };
+            let wanted: Vec<_> = ids.into_iter().map(named).collect();
+            assert_eq!(copied_tunings(ws.path(), "lab"), wanted, "{extra}");
+            assert_eq!(copied_tunings(ws.path(), "other"), []);
+        }
+    }
 
     /// A Sysdig rule takes back an id only its own record lists under
     /// `duplicates`, or, in a run that persists state, under `displaced`: one

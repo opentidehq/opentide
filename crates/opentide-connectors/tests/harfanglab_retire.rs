@@ -310,6 +310,22 @@ fn a_uuid_value_not_found_with_a_marked_file_is_a_failure() {
     assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
 }
 
+/// A marked file that deployment state names by its own id is not what the UUID stands for: the
+/// Sigma rule it stands for is gone (#4851). Any other marked file still keeps the entry.
+#[test]
+fn a_uuid_value_not_found_beside_a_file_the_state_names_is_gone() {
+    let request = sigma_binding().named_files(vec!["17".to_owned()]);
+    let stand = unfound(SOURCES, 200, page_of(&[("17", "yara-src", UUID)]));
+    assert_eq!(stand.retire(&request).unwrap(), Retired::Gone);
+    assert_eq!(stand.seen(), [GET_SIGMA, GET_UUID_FILE, LIST]);
+    let both = [("17", "yara-src", UUID), ("19", "yara-src", UUID)];
+    let stand = unfound(SOURCES, 200, page_of(&both));
+    let error = stand.retire(&request).unwrap_err();
+    let message = &error.failure.message;
+    assert!(message.contains(": 19."), "{message}");
+    assert!(!message.contains("17"), "{message}");
+}
+
 /// When the default branch deploys the rule to the tenant as a YARA file, a marked file of the
 /// YARA source is production's: it is left and the entry forgotten, nothing deleted
 /// (harfanglab-1.0 1.27). An unread listing still keeps the entry.

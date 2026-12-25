@@ -596,6 +596,10 @@ fn expectation(
                     // What the run did, whatever the plan reads now that the
                     // state holds the write.
                     rule.action.clone_from(&action);
+                    // A stop bound the run left on the rule is not a difference.
+                    if let Some(stop) = &result.kept_stop {
+                        rule.body = opentide_connectors::crowdstrike::with_stop(&rule.body, stop);
+                    }
                     rule
                 })
                 .ok_or_else(|| "the rule's expected body is not in the plan".to_owned()),

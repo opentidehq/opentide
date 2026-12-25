@@ -1,0 +1,8 @@
+let D = datatable(i:long, s:string, n:long, m:int, r:real, b:bool, t:datetime, g:timespan, d:dynamic)[
+1,"admin",5,1,1.5,true,datetime(2024-01-01T10:20:30.1234567Z),1h,dynamic({"k":"v","n":1,"l":[1,2]}),
+2,"",long(null),int(null),real(null),bool(null),datetime(null),timespan(null),dynamic(null),
+3,"ADMIN-x y",-7,2,-2.5,false,datetime(2023-12-31T23:59:59Z),time(1.02:03:04),dynamic(["a","b","a"]),
+4,"é ß 12.5",0,0,0.0,true,datetime(2024-02-29),time(-0.00:30:00),dynamic("text"),
+5,"10.0.0.1",9,-3,7.0,false,datetime(2024-01-07T12:00:00Z),time(0s),dynamic(5),
+6,"a=1 b=2",9,4,0.1,true,datetime(2024-01-01T10:59:00Z),1h,dynamic({"k":"V","x":null})
+];

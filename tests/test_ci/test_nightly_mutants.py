@@ -1437,7 +1437,9 @@ def spec_workspace(
     (workspace / "crates" / "c" / "src").mkdir(parents=True)
     (workspace / "crates" / "c" / "src" / "lib.rs").write_text(source, encoding="utf-8")
     (workspace / "tests" / "bench").mkdir(parents=True)
-    (workspace / "tests" / "bench" / "verus.toml").write_text("[budget]\nc = 20.5\n", "utf-8")
+    (workspace / "tests" / "bench" / "verus.toml").write_text(
+        "[seconds]\nc = 20.5\n\n[budget]\nc = 900.0\n", "utf-8"
+    )
     return workspace
 
 
@@ -1464,8 +1466,10 @@ def test_exclude_args_select_prints_re_arguments_and_nothing_when_nothing_is_pro
 def test_a_spec_gap_mutant_costs_its_crates_proof_and_its_tests(tmp_path: Path) -> None:
     workspace = spec_workspace(tmp_path)
     assert nm.spec_seeds(workspace) == {"c": round(20.5 + nm.DEFAULT_SECONDS, 1)}
-    # A crate the budgets do not know is planned at the default proof time.
-    (workspace / "tests" / "bench" / "verus.toml").write_text("[budget]\n", encoding="utf-8")
+    # A crate with no known time is planned at the default one: its budget is the solver's work.
+    (workspace / "tests" / "bench" / "verus.toml").write_text(
+        "[budget]\nc = 900.0\n", encoding="utf-8"
+    )
     assert nm.spec_seeds(workspace) == {
         "c": round(nm.SPEC_DEFAULT_PROOF_SECONDS + nm.DEFAULT_SECONDS, 1)
     }

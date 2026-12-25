@@ -95,6 +95,12 @@ pub struct World {
     /// Copies no deployment state names because a job was cut off or the
     /// state was lost, by host and id: the rule's next deploy finds them.
     pub adrift: BTreeSet<(&'static str, String)>,
+    /// The second reports of one Carbon Black Cloud IOC (`<id>#<number>`), by
+    /// host and id: a rename that was cut off leaves the old report beside the
+    /// new one until the rule's next deploy, which takes the IOC out of every
+    /// other report (docs/cli/deploy.md, "Carbon Black Cloud reports"), or its
+    /// pull request closes.
+    pub second_reports: BTreeSet<(&'static str, String)>,
     /// Copies a change of kind left ([`of_the_other_kind`]), by host and id: a
     /// job deployed their rule as the other kind, beside them.
     pub outkinded: BTreeSet<(&'static str, String)>,
@@ -106,14 +112,14 @@ pub struct World {
     /// Rules whose shard was lost and that no production job has deployed
     /// since: no state says which copy is production's.
     shard_lost: BTreeSet<Letter>,
-    /// Copies that may be in a policy no deployment state records, by host and
-    /// id: they were there when a job was cut off or the state was lost.
+    /// Policies a rule is in that no deployment state records, by host, rule
+    /// id and policy id, because a job was cut off or the state was lost.
     /// opentide leaves such a policy as it is, and says so
     /// (`sysdig_policy_unrecorded`; sysdig-1.1, "Reconcile").
-    pub maybe_joined: BTreeSet<(&'static str, String)>,
+    unrecorded: BTreeSet<Joined>,
     /// Policies a rule is in, by host, rule id and policy id, that the state
     /// recorded for it until a job let go of them.
-    forgotten: BTreeSet<(&'static str, String, i64)>,
+    forgotten: BTreeSet<Joined>,
     /// Rules whose copy no job has brought in step with the default branch
     /// since something else changed one of them: a merge whose production
     /// job failed, a pull request's run on a shared tenant, a person.
@@ -134,6 +140,9 @@ pub struct World {
     cleaned: u8,
 }
 
+/// A policy a rule is in: the host, the rule's id and the policy's.
+pub type Joined = (&'static str, String, i64);
+
 impl World {
     /// A repository with no rule, and empty tenants.
     pub fn new(platform: &'static Platform, layout: Layout) -> Self {
@@ -146,11 +155,12 @@ impl World {
             pipeline,
             main: Files::new(),
             adrift: BTreeSet::new(),
+            second_reports: BTreeSet::new(),
             outkinded: BTreeSet::new(),
             outkinded_by_production: BTreeSet::new(),
             deleted: BTreeSet::new(),
             shard_lost: BTreeSet::new(),
-            maybe_joined: BTreeSet::new(),
+            unrecorded: BTreeSet::new(),
             forgotten: BTreeSet::new(),
             owed: BTreeSet::new(),
             unfinished: BTreeSet::new(),
@@ -209,7 +219,7 @@ impl World {
                     staged.listed.clear();
                 }
                 self.adrift = self.unnamed();
-                self.maybe_joined.extend(self.copies());
+                self.unrecorded = &self.held_policies() - &self.recorded_policies();
                 self.unsettle();
                 Ok(None)
             }
@@ -386,6 +396,12 @@ impl World {
         let (now, held) = (self.recorded_policies(), self.held_policies());
         self.forgotten
             .retain(|joined| held.contains(joined) && !now.contains(joined));
+        self.unrecorded
+            .retain(|joined| held.contains(joined) && !now.contains(joined));
+        if !matches!(ran.met, None | Some(Trouble::Refused)) {
+            let unrecorded = &(&held - &now) - &self.forgotten;
+            self.unrecorded.extend(unrecorded);
+        }
         // A job that says it succeeded is taken at its word, though a tenant
         // refused a request: no person runs it again.
         let settled = ran.succeeded && matches!(ran.met, None | Some(Trouble::Refused));
@@ -444,6 +460,19 @@ impl World {
                 let of_it = after.filter(|copy| owner(copy) == Some(*letter));
                 let (other, same): (Vec<_>, Vec<_>) = of_it.partition(|copy| is_other(copy, rule));
                 if same.is_empty() {
+                    // A production job that retires the rule leaves a copy of
+                    // the other kind to a person only when it says which.
+                    let told = |copy: &&&Remote| {
+                        ran.text.lines().any(|line| {
+                            line.contains("harfanglab_rule_leftover")
+                                && line.contains(&format!("tenant {} ", tenant.host))
+                                && line.contains(&copy.id)
+                        })
+                    };
+                    let name = |copy: &&Remote| (tenant.host, copy.id.clone());
+                    if number.is_none() && rule.status == Status::Removed {
+                        left.extend(other.iter().filter(told).map(name));
+                    }
                     continue;
                 }
                 // Beside a pull request's copy, production's own is no leftover.
@@ -508,7 +537,8 @@ impl World {
     /// *letter*'s copy on *tenant*. It deploys a rule in `DEVELOPMENT`. A new
     /// name moves a copy another open pull request deployed too. Where only
     /// previews go, that copy stays as it was (docs/cli/deploy.md, "Splunk's
-    /// renamed rules"). Where releases go too, the record lists this pull
+    /// renamed rules"). Where releases go too, and where a HarfangLab rule
+    /// changes its kind on any tenant, the record lists this pull
     /// request alone on the new name, and a cleanup deletes the old one: the
     /// other "binds its own again on its next run" (the same page, "Pull-request
     /// runs: the inflight id record").
@@ -533,7 +563,8 @@ impl World {
             (Address::Mixed(address), Some(held)) => Some(address(held) != address(&rule)),
             (Address::Mixed(_), None) => None,
         };
-        if settled && moves == Some(true) && tenant.takes_releases() {
+        let relisted = tenant.takes_releases() || matches!(address, Address::Mixed(_));
+        if settled && moves == Some(true) && relisted {
             staged.listed.clear();
         }
         let mut others = staged.listed.iter().filter(|(other, _)| **other != number);
@@ -738,23 +769,24 @@ impl World {
         let unnamed = self.unnamed();
         if !matches!(ran.met, None | Some(Trouble::Refused)) {
             self.adrift.extend(unnamed);
-            self.adrift.extend(self.second_reports());
-            self.maybe_joined.extend(self.copies());
+            self.second_reports.extend(self.second_copies());
             return;
         }
-        let seconds = self.second_reports();
+        let seconds = self.second_copies();
         if !ran.succeeded {
-            self.adrift.extend(seconds.iter().cloned());
+            self.second_reports.extend(seconds.iter().cloned());
         }
+        let tenants = self.pipeline.tenants;
         let deployed = |(host, id): &(&'static str, String)| {
             ran.rows.iter().any(|row| {
-                let tenant = self.pipeline.tenants.iter().find(|it| it.host == *host);
+                let tenant = tenants.iter().find(|it| it.host == *host);
                 row.status == "deployed"
                     && id.starts_with(row.letter.uuid().as_str())
                     && tenant.is_some_and(|it| it.names().any(|name| name == row.tenant))
             })
         };
-        let left_second = |copy: &(&'static str, String)| seconds.contains(copy) && !deployed(copy);
+        self.second_reports
+            .retain(|copy| seconds.contains(copy) && !deployed(copy));
         let production = matches!(ran.job, Job::Production { .. });
         let tenants = self.pipeline.tenants.iter();
         let staging: BTreeSet<&str> = tenants
@@ -763,7 +795,7 @@ impl World {
             .collect();
         self.adrift.retain(|copy| {
             let may_name_it = production || staging.contains(copy.0);
-            unnamed.contains(copy) || !may_name_it || left_second(copy)
+            unnamed.contains(copy) || !may_name_it
         });
         let left = self.left_to_production(ran);
         self.adrift.extend(&left & &unnamed);
@@ -927,9 +959,37 @@ impl World {
         }
     }
 
+    /// Whether no state records that the rule *id* on *host* is in *policy*
+    /// because a job was cut off or the state was lost.
+    pub fn is_unrecorded(&self, host: &'static str, id: &str, policy: i64) -> bool {
+        self.unrecorded.contains(&(host, id.to_owned(), policy))
+    }
+
+    /// Whether *copy* on *host* is in policies, and only in ones no state
+    /// records for such a reason ([`Self::is_unrecorded`]): a job that turns
+    /// the rule off leaves it in them, and says so.
+    pub fn runs_where_no_state_says(&self, host: &'static str, copy: &Remote) -> bool {
+        let held = policies(&copy.body);
+        let mut held = held.into_iter().peekable();
+        held.peek().is_some() && held.all(|policy| self.is_unrecorded(host, &copy.id, policy))
+    }
+
+    /// The policies *ran* put a rule of opentide's in that no deployment
+    /// state records, by host, rule id and policy id.
+    pub fn joined_unsaid(&self, ran: &Ran) -> BTreeSet<Joined> {
+        let ours = self.copies();
+        let mut joined = &self.held_policies() - &self.recorded_policies();
+        joined.retain(|(host, id, policy)| {
+            let mut before = ran.before[host].iter();
+            let held = before.any(|rule| rule.id == *id && policies(&rule.body).contains(policy));
+            !held && ours.contains(&(host, id.clone()))
+        });
+        joined
+    }
+
     /// The policies the deployment state records, by host, rule id and policy
     /// id.
-    fn recorded_policies(&self) -> BTreeSet<(&'static str, String, i64)> {
+    fn recorded_policies(&self) -> BTreeSet<Joined> {
         let mut recorded = BTreeSet::new();
         for tenant in self.pipeline.tenants {
             for folder in [SHARDS, RECORDS] {
@@ -944,7 +1004,7 @@ impl World {
     }
 
     /// The policies rules are in, by host, rule id and policy id.
-    fn held_policies(&self) -> BTreeSet<(&'static str, String, i64)> {
+    fn held_policies(&self) -> BTreeSet<Joined> {
         let holdings = self.pipeline.holdings().into_iter();
         let rules = holdings.flat_map(|(host, rules)| rules.into_iter().map(move |it| (host, it)));
         let joined = rules.flat_map(|(host, rule)| {
@@ -1021,11 +1081,8 @@ impl World {
         unnamed
     }
 
-    /// The second reports of one Carbon Black Cloud IOC, `<id>#<number>`: a
-    /// rename that was cut off leaves the old report beside the new one until
-    /// the rule's next deploy, which takes the IOC out of every other report
-    /// (docs/cli/deploy.md, "Carbon Black Cloud reports").
-    fn second_reports(&self) -> BTreeSet<(&'static str, String)> {
+    /// The copies that are second reports ([`Self::second_reports`]).
+    fn second_copies(&self) -> BTreeSet<(&'static str, String)> {
         let mut copies = self.copies();
         copies.retain(|(_, id)| id.contains('#'));
         copies

@@ -424,7 +424,7 @@ pub fn stale_pages(pages: &Pages<'_, '_>, scopes: &[Scope]) -> Vec<PathBuf> {
             continue;
         }
         let folder = pages.settings.folder(scope);
-        let Ok(entries) = std::fs::read_dir(&folder) else {
+        let Ok(entries) = opentide_workspace::fs::list(&folder) else {
             continue;
         };
         let live: HashSet<String> = pages
@@ -438,9 +438,9 @@ pub fn stale_pages(pages: &Pages<'_, '_>, scopes: &[Scope]) -> Vec<PathBuf> {
             .filter_map(|name| file_id(&folder.join(name)))
             .collect();
         let mut found: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-            .map(|entry| entry.path())
+            .into_iter()
+            .filter(opentide_workspace::fs::Listed::is_file)
+            .map(opentide_workspace::fs::Listed::into_path)
             .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
             .collect();
         found.sort();

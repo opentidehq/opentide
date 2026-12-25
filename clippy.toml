@@ -20,6 +20,8 @@ allow-dbg-in-tests = true
 disallowed-methods = [
   { path = "std::fs::write", reason = "a crash leaves half a file: `opentide_workspace::fs::write_atomically`" },
   { path = "std::fs::File::create", reason = "it empties the file first: `opentide_workspace::fs::write_atomically`" },
+  { path = "std::fs::read_dir", reason = "it panics under VS Code's WASI host (#4885): `opentide_workspace::fs::list`" },
+  { path = "std::path::Path::read_dir", reason = "it panics under VS Code's WASI host (#4885): `opentide_workspace::fs::list`" },
   { path = "std::env::var", reason = "a library reads the environment its caller gave the run" },
   { path = "std::env::var_os", reason = "a library reads the environment its caller gave the run" },
   { path = "std::env::vars", reason = "a library reads the environment its caller gave the run" },

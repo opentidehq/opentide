@@ -183,8 +183,8 @@ pub open spec fn set_names<T>(of: Seq<(Text, T)>) -> ISet<Text> {
 #[verifier::spinoff_prover]
 pub proof fn map_rows(
     sets: Sets,
-    keep: Option<Seq<Text>>,
-    drop: Seq<Text>,
+    keep: Option<crate::module::Naming>,
+    drop: crate::module::Naming,
     a: Table,
     b: Table,
     columns: Columns,

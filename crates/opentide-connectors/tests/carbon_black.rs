@@ -773,10 +773,10 @@ fn carbon_black_a_report_left_unwatched_is_named_by_its_id() {
             error.text(),
             format!(
                 "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but \
-                 could not add it to the watchlist opentide, nor delete it (Carbon Black Cloud \
-                 answered HTTP 500 Internal Server Error to DELETE {REPORT_1}: \
-                 {{\"message\": \"try later\"}}): delete the report report-1 in the console \
-                 before retriggering deployment: Carbon Black Cloud answered HTTP 400 Bad \
+                 did not confirm that the watchlist opentide lists it, and it could not be \
+                 deleted (Carbon Black Cloud answered HTTP 500 Internal Server Error to DELETE \
+                 {REPORT_1}: {{\"message\": \"try later\"}}). If the watchlist lists report \
+                 report-1, the next deploy uses it; if not, delete it in the console before retriggering deployment: Carbon Black Cloud answered HTTP 400 Bad \
                  Request to PUT {WATCHLIST_PUT}"
             )
         ),
@@ -807,10 +807,11 @@ fn carbon_black_a_token_refused_after_the_create_names_the_report_left() {
     assert_eq!(
         error.text(),
         format!(
-            "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but could \
-             not add it to the watchlist opentide, nor delete it (Carbon Black Cloud answered \
-             HTTP 401 Unauthorized to DELETE {REPORT_1} (check the API ID and key)): delete the \
-             report report-1 in the console before retriggering deployment: Carbon Black Cloud \
+            "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but did \
+             not confirm that the watchlist opentide lists it, and it could not be deleted \
+             (Carbon Black Cloud answered HTTP 401 Unauthorized to DELETE {REPORT_1} (check the \
+             API ID and key)). If the watchlist lists report report-1, the next deploy uses it; \
+             if not, delete it in the console before retriggering deployment: Carbon Black Cloud \
              answered HTTP 401 Unauthorized to PUT {WATCHLIST_PUT} (check the API ID and key)"
         )
     );
@@ -1702,6 +1703,78 @@ fn carbon_black_the_org_key_is_one_segment_of_the_path_it_is_asked_for_by() {
         "/threathunter/watchlistmgr/v3/orgs/a%2Fb%3Fc%23d/watchlists"
     );
     assert_eq!(received[0].url.query(), None);
+}
+
+/// #4853: a create whose answer does not say what became of the report names
+/// the report that may be left on no watchlist, which no later run finds: a
+/// lost answer, a server's failure, a success that does not read. A refusal
+/// says that nothing was made, and stays as it was.
+#[test]
+fn carbon_black_a_create_with_no_clear_answer_names_the_report_it_may_have_left() {
+    use opentide_connectors::connector::{DeployError, DeployScope, TenantContext};
+    use wiremock::matchers::method;
+    let slow = Duration::from_secs(3);
+    let answer = wiremock::ResponseTemplate::new;
+    let cases = [
+        ("slow", answer(200).set_delay(slow), true),
+        ("failed", answer(500), true),
+        ("gateway", answer(504), true),
+        ("unread", answer(200).set_body_string("<html>"), true),
+        ("refused", answer(400), false),
+        ("limited", answer(429), false),
+    ];
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for (case, created, may_remain) in cases {
+        let server = rt.block_on(wiremock::MockServer::start());
+        let watchlists = r#"{"results": [{"id": "wl-1", "name": "opentide", "report_ids": []}]}"#;
+        rt.block_on(async {
+            wiremock::Mock::given(method("GET"))
+                .respond_with(answer(200).set_body_string(watchlists))
+                .mount(&server)
+                .await;
+            wiremock::Mock::given(method("POST"))
+                .respond_with(created)
+                .mount(&server)
+                .await;
+        });
+        let env = opentide_connectors::Environment::from_pairs([("CBC_TOKEN", "cbc-test-token")]);
+        let setup: opentide_core::json::Object =
+            toml::from_str(&SETUP.replace("https://cbc.invalid", &server.uri())).unwrap();
+        let tenant = opentide_connectors::Tenant::from_setup(
+            carbon_black::PLATFORM,
+            "prod",
+            &setup,
+            &env,
+            opentide_connectors::credentials::Mode::Required,
+            &carbon_black::http_settings(Duration::from_secs(1)),
+        )
+        .unwrap();
+        let http =
+            opentide_connectors::HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let cx = TenantContext {
+            tenant: &tenant,
+            http: &http,
+            cancel: &cancel,
+        };
+        let failed = block_on(async {
+            CarbonBlack::default()
+                .deploy_report(cx, &first_step())
+                .await
+        })
+        .unwrap()
+        .unwrap_err();
+        let says = failed.text().starts_with(
+            "the create of the report \"Carbon Black Lucene Rule\" was not confirmed, so Carbon \
+             Black Cloud may hold the report on no watchlist",
+        );
+        assert_eq!(says, may_remain, "{case}: {}", failed.text());
+        assert_eq!(DeployError::from(failed).scope, DeployScope::Rule, "{case}");
+        // Nothing is sent after it: the create is never sent twice.
+        let received = rt.block_on(server.received_requests()).unwrap();
+        let methods: Vec<String> = received.iter().map(|r| r.method.to_string()).collect();
+        assert_eq!(methods, ["GET", "POST"], "{case}");
+    }
 }
 
 /// The first rule's report with a member of another type can't be told from

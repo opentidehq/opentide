@@ -355,7 +355,8 @@ impl Root {
     /// What the index calls the file or folder at `path`, in a folder
     /// `paths.toml` put outside `objects/`: the path itself, or the one under
     /// the folder as the index spells it when `path` reaches it another way (a
-    /// symbolic link). `None` for any other path.
+    /// symbolic link). So too where `path` is in the folder that `objects/`
+    /// is a link to. `None` for any other path.
     pub(crate) fn moved_name(&self, path: &str) -> Option<String> {
         let disk = self.disk.borrow();
         let path_of = Path::new(path);
@@ -366,7 +367,8 @@ impl Root {
         {
             return Some(path.to_owned());
         }
-        if disk.moved.is_empty() {
+        let own = self.path.join("objects");
+        if disk.moved.is_empty() && path_of.starts_with(&own) {
             return None;
         }
         let checks = self.checks.try_borrow().ok()?;
@@ -375,7 +377,7 @@ impl Root {
             (Some(parent), Some(name)) => checks.resolve(parent).join(name),
             _ => checks.resolve(path_of),
         };
-        disk.moved.iter().find_map(|folder| {
+        disk.moved.iter().chain([&own]).find_map(|folder| {
             let resolved_folder = checks.resolve(folder);
             let under = object_path_in(&resolved_folder, &resolved)?;
             Some(folder.join(under).to_string_lossy().into_owned())

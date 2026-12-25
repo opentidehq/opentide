@@ -485,6 +485,7 @@ impl Sender<'_, '_> {
             RuleOutcome::RuleFailed { error, .. }
                 if error.failure.code == opentide_connectors::deploy::adopt::MISSING =>
             {
+                self.log_beside(at, &mut result, error.partial.as_deref());
                 // A disable whose recorded rule is gone forgets its binding.
                 self.render_effect(&mut result, (platform, at.tenant), effect, &no_id);
                 let missing = StateError {
@@ -557,12 +558,30 @@ impl Sender<'_, '_> {
         true
     }
 
+    /// What a disable or a delete that found no rule says of the tenant beside
+    /// that ([`MISSING`](opentide_connectors::deploy::adopt::MISSING), which the
+    /// row says): a HarfangLab rule of the other kind, still running (#4894).
+    fn log_beside(
+        &mut self,
+        at: &At<'_>,
+        result: &mut RuleResult,
+        partial: Option<&DeployOutcome>,
+    ) {
+        if let Some(mut found) = partial.cloned() {
+            found
+                .warnings
+                .retain(|warning| warning.code != opentide_connectors::deploy::adopt::MISSING);
+            self.log_done(at, result, &found);
+        }
+    }
+
     /// What a deploy did, failed or not: its warnings, then its events.
     pub(super) fn log_done(&mut self, at: &At<'_>, result: &mut RuleResult, done: &DeployOutcome) {
         let rendering = rendering_of(at.platform);
         let (uuid, tenant) = (at.rule.uuid.as_str(), at.tenant);
         // Not the deleted rule: its read-back leaves them (#4594).
         result.kept_copies = super::retire::kept_copies(done);
+        result.kept_stop = opentide_connectors::crowdstrike::kept_stop(done).map(str::to_owned);
         for warning in &done.warnings {
             let DeployWarning { code, message, .. } = warning;
             if let Some((_, reason)) = rendering.skips.iter().find(|(skip, _)| skip == code) {

@@ -18068,6 +18068,8 @@ fn a_yara_file_deleted_by_its_marker_is_verified_at_its_id() {
         received,
         [
             format!("DELETE {YARA_FILES}42/"),
+            // Whether a Sigma rule of the same UUID runs on (#4894).
+            format!("GET /api/data/threat_intelligence/SigmaRule/{VERIFIED}/"),
             format!("GET {YARA_FILES}42/")
         ]
     );

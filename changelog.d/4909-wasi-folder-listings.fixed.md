@@ -1,0 +1,1 @@
+- **The command line lists folders under VS Code's WASM WASI Core host without stopping** ([#4909](https://github.com/opentidehq/opentide/issues/4909)). That host can fail to close the workspace's root folder, and a command that had just listed it ended there. 1.5.1 fixed the same fault in the language server ([#4885](https://github.com/opentidehq/opentide/issues/4885)).

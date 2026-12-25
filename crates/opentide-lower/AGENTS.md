@@ -1,0 +1,71 @@
+# opentide-lower — agent guide
+
+Lowering (#4517, epic #4526): a detection query, as its language's parser reads it, becomes a module
+of the detection MIR. What a module means is
+[`specs/mir.md`](https://github.com/opentidehq/specifications/blob/main/specs/mir.md); how one is
+read and checked is [`opentide-mir`](../opentide-mir/AGENTS.md).
+
+## Place
+
+domain, tier 0: above every query engine, below `opentide-analysis` and `opentide-compile`. I/O-free:
+schemas and definitions are given to it, never fetched.
+
+## Where things are
+
+| Module | Holds |
+| --- | --- |
+| `form` | a builder for every node, term, test and aggregate; a constructor asks for each key the specification requires |
+| `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
+| `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
+| `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
+| `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
+
+A language is a module of its own on these (`kql` is the first, #4518; `spl`, #4519), with its data
+in `data/catalogs/<language>/mir/`.
+
+`sigma` (#4521) lowers a file, not one query: its rules, the correlations over them and the filters
+for them, with the rules of other files from its `Context`. It reads the plain
+`opentide_sigma::rule`, never the tree, and expands a search where a condition names it. Sigma has no
+engine, so what its specification leaves to a product is an open value, and pySigma answers where the
+specification is silent.
+
+## How to lower a language
+
+1. Write the profile before the code: the ten answers, then a row for every entry of the language's
+   catalogue. A row says what it rests on: `documented` (a page), `measured` (the vendor's engine was
+   asked, and what it answered) or `open`. A function that is one expression has no Rust.
+2. Before anything is made, tell the session from the tree alone what the query has:
+   `Session::connective` for every `and`, `or` and `not`, `Session::stage` for every stage. Never
+   write this from the lowering's own result: it is what the result is held to.
+3. Give each part its place: `Term::at(session.place(span), session.via())`. What stands for a name
+   is made between `Session::enter` and `Session::leave`.
+4. A stage or a call that is not lowered is a box: `Why::Unsupported` where this crate does not do it,
+   `Unresolved` where nobody gave its definition, `Closed` where no one can compute it. A value the
+   vendor does not state is an open one, from `Profile::unknown`. Never guess either.
+5. What changes no alert (a `render`, a sort nothing reads) is left out with `Session::leave_out`,
+   which says why.
+6. `Session::finish` seals it. `Lowered::gave_up` is a bug here, never the query's: a test over a
+   corpus of real queries holds it to none.
+
+## How a language is tested
+
+`tests/languages/` has a file for each, and `tests/common/` what all are held to:
+
+- `census`: the profile answers the ten questions, and every entry of the catalogue has a row or is
+  excused with a reason; every row is a well-formed part of a module.
+- `cases`: `tests/cases/<language>.json` has queries, a log for each and the rows it gives, which the
+  specification's reference evaluator finds too. An open value that a case does not answer has to
+  give the same rows for each candidate. Write a case where a wrong lowering would give other rows:
+  a missing field, the other letter case, a second value, a tie, an edge. `says` is what the rows
+  rest on: `measured`, `documented` or `hand`.
+- `corpus`: every query of the corpora lowers, also cut short. The snapshot counts the boxes and open
+  values by name.
+
+`INSTA_UPDATE=always cargo test -p opentide-lower --test languages <language>` records the snapshots;
+read the modules in them.
+
+## Rules
+
+- Total: no query makes a lowering panic, and every query that parses has a module.
+- `seal` is proved with no `assume` and no `external_body`. It claims nothing of how a draft was made.
+- An option the vendor sets is written with who set it (`From::Default`, `From::Engine`).

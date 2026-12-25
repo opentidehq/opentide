@@ -68,7 +68,7 @@ pub fn shape(source: &str) -> Option<Shape> {
                         .and_then(|s| s.name())
                         .or_else(|| ast::Parameter::cast(node.clone()).and_then(|p| p.name()));
                     if let Some(name) = name {
-                        bound.insert(name.text().to_owned());
+                        bound.insert(crate::syntax::name_text(&name).to_owned());
                     }
                 }
                 K::TABLE_REF => {

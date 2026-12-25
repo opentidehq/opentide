@@ -330,10 +330,10 @@ fn json_schemas(workspace: &Workspace) -> Vec<(String, PathBuf, Json)> {
     );
     let fs = &OsFs;
     let mut found: Vec<(String, PathBuf, Json)> = Vec::new();
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
+    let mut names: Vec<String> = opentide_workspace::fs::list(&dir)
         .map(|entries| {
             entries
-                .filter_map(Result::ok)
+                .into_iter()
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .filter(|name| name.ends_with(".schema.json") && name != "opentide.schema.json")
                 .collect()
@@ -446,10 +446,10 @@ fn revision_templates(workspace: &Workspace) -> Object {
         &paths_value(config, "opentide", "templates")
             .unwrap_or_else(|| ".opentide/templates/".into()),
     );
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
+    let mut names: Vec<String> = opentide_workspace::fs::list(&dir)
         .map(|entries| {
             entries
-                .filter_map(Result::ok)
+                .into_iter()
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .collect()
         })

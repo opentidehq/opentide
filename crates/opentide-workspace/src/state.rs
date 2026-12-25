@@ -26,12 +26,13 @@ pub mod replay;
 pub mod retire;
 pub mod retire_named;
 pub mod shard;
+mod slot;
 pub mod sysdig;
 mod write;
 
 pub use write::{
-    falco_record_write, inflight_created, inflight_deleted, inflight_derived, inflight_joined,
-    inflight_released, inflight_superseded, inflight_sysdig, inflight_sysdig_used,
+    falco_record_write, inflight_created, inflight_deleted, inflight_derived, inflight_forgotten,
+    inflight_joined, inflight_released, inflight_superseded, inflight_sysdig, inflight_sysdig_used,
     inflight_unbound, inflight_used, macros_record_write, record_created, record_deleted,
     record_sysdig, settle_joined,
 };

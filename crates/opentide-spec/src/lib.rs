@@ -18,6 +18,9 @@
 //! `chars_within` the chars a byte offset covers; the lemmas tie a text's
 //! UTF-8 bytes (`vstd::utf8::encode_utf8`) to its chars.
 
+// `Arc`'s allocator parameter, which `std_specs` must name; a proof run's compiler only.
+#![cfg_attr(verus_keep_ghost, feature(allocator_ext))]
+
 pub mod std_specs;
 mod work;
 pub use work::*;
@@ -922,6 +925,15 @@ pub open spec fn starts_escape(b: Seq<u8>, i: int) -> bool {
 /// An ASCII letter or digit (`u8::is_ascii_alphanumeric`).
 pub open spec fn ascii_alnum(c: u8) -> bool {
     (0x30u8 <= c <= 0x39u8) || (0x41u8 <= c <= 0x5au8) || (0x61u8 <= c <= 0x7au8)
+}
+
+/// `c` in ASCII lower case (`u8::to_ascii_lowercase`).
+pub open spec fn ascii_lower(c: u8) -> u8 {
+    if 0x41u8 <= c <= 0x5au8 {
+        (c + 32) as u8
+    } else {
+        c
+    }
 }
 
 /// Whether a white-space character starts at `i` of `b`: Unicode's

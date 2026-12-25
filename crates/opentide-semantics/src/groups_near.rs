@@ -193,7 +193,35 @@ pub proof fn group_rows(
             assert(Scope { row: a[i].row, ..here } == here);
             assert(Scope { row: b[i].row, ..here } == at.part(0).on(i as nat, b[i].row));
         }
-        broadcast use {each_row_same, all_shuffled, all_take, in_a_group};
+        let every = found.groups + alone;
+        let every = if every.len() == 0 && names.len() == 0 && on_empty == Some(OnEmpty::Row) {
+            seq![Group { values: Seq::empty(), rows: Seq::empty() }]
+        } else {
+            every
+        };
+        let mixed = shuffled(e, at.site.at(Crumb::Part(1)), every);
+        let (kept, may_lack) = match max_groups {
+            Some(most) if most < every.len() => (
+                mixed.take(most as int),
+                past == Some(PastGroups::Partial),
+            ),
+            _ => (every, false),
+        };
+        assert(all(kept, hold_below(n))) by {
+            broadcast use {all_shuffled, all_take};
+
+            assert(all(every, hold_below(n)));
+            assert(mixed.len() == every.len());
+        }
+        assert forall|k: int| 0 <= k < kept.len() implies {
+            let g = #[trigger] kept[k];
+            let site = at.part(2).part(k as nat).site;
+            &&& all(g.rows, below(n))
+            &&& all(some_of(e, site, g.rows), below(n))
+        } by {
+            in_a_group(kept, k, n);
+        }
+        broadcast use each_row_same;
 
     }
 }

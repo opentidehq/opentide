@@ -36,21 +36,115 @@ macro_rules! letters {
 }
 
 same! {
+    /// One of its calendars.
+    lemma_calendar(r, q, j) of [calendar(j)] => [calendar(canonical(j))],
+    when [true],
+    keys ["start" "zone"],
+    words [Grammar],
+    {
+        reveal(calendar);
+        reveal(free_9);
+        lemma_free(j, "in"@);
+        lemma_free(j, "text"@);
+        lemma_only_any(j);
+        reveal(clock_time);
+        if get(j, "start"@) is Some {
+            lemma_kind(get(j, "start"@)->0);
+        }
+    }
+}
+
+verus! {
+
+/// Readers of no plan, predicate or term.
+spec fn no_readers() -> Readers {
+    Readers { plan: |j: Json| None, predicate: |j: Json| None, term: |j: Json| None }
+}
+
+/// Its calendars.
+proof fn lemma_calendars(v: Json)
+    requires
+        is_plain(v),
+        calendars(v) is Some,
+    ensures
+        calendars(canonical(v)) == calendars(v),
+{
+    let read = |c: Json| calendar(c);
+    let deep = depth(canonical(v));
+    let none = no_readers();
+    assert forall|c: Json| fits_in(c, deep) && (#[trigger] read(c)) is Some implies read(
+        canonical(c),
+    ) == read(c) by {
+        lemma_calendar(none, none, c);
+    }
+    lemma_all(v, read, read, deep);
+}
+
+/// The days of the month on which hours start.
+proof fn lemma_dates(v: Json)
+    requires
+        is_plain(v),
+        dates(v) is Some,
+    ensures
+        dates(canonical(v)) == dates(v),
+{
+    let read = |d: Json| month_day(d);
+    let deep = depth(canonical(v));
+    assert forall|d: Json| fits_in(d, deep) && (#[trigger] read(d)) is Some implies read(
+        canonical(d),
+    ) == read(d) by {
+        reveal(month_day);
+        lemma_simple();
+        lemma_kind(d);
+    }
+    lemma_all(v, read, read, deep);
+}
+
+} // verus!
+
+same! {
+    /// The times it runs at.
+    lemma_timing(r, q, j) of [timing(j)] => [timing(canonical(j))],
+    when [!has_key(j, "name"@)],
+    keys ["every"],
+    words [],
+    {
+        reveal(timing);
+        lemma_times(j);
+        if get(j, "times"@) is Some {
+            lemma_calendars(get(j, "times"@)->0);
+        }
+    }
+}
+
+same! {
     /// When it runs.
     #[verifier::rlimit(60)]
     lemma_schedule(r, q, j) of [schedule(j)] => [schedule(canonical(j))],
     when [true],
-    keys ["stream" "lookback" "delay" "every" "reruns" "snap"],
+    keys ["delay" "ends" "lookback" "reruns" "snap" "stream"],
     words [Edges],
     {
         reveal(schedule);
-        letters!["lookback" "stream"];
+        reveal(free_9);
+        lemma_free(j, "begins"@);
+        letters!["begins" "delay" "edges" "ends" "every" "lookback" "name" "reruns" "snap" "stream" "times"];
         lemma_only_any(j);
         lemma_edges(j);
         word::lemma_edges_closed();
         word::lemma_edges_right_open();
         if get(j, "stream"@) is Some {
             lemma_kind(get(j, "stream"@)->0);
+        } else {
+            reveal(utc_time);
+            if get(j, "begins"@) is Some {
+                lemma_kind(get(j, "begins"@)->0);
+            }
+            if get(j, "ends"@) is Some {
+                lemma_kind(get(j, "ends"@)->0);
+            }
+            lemma_lacks(j, seq!["every"@, "times"@, "begins"@, "ends"@, "lookback"@, "reruns"@, "delay"@, "snap"@, "edges"@], "name"@);
+            lemma_timing(r, q, j);
         }
     }
 }
@@ -63,6 +157,12 @@ same! {
     words [],
     {
         reveal(hours);
+        reveal(free_9);
+        lemma_free(j, "dates"@);
+        reveal(starting_days);
+        if get(j, "dates"@) is Some {
+            lemma_dates(get(j, "dates"@)->0);
+        }
         lemma_only_any(j);
     }
 }

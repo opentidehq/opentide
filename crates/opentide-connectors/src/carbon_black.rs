@@ -1360,10 +1360,19 @@ impl ReportRun<'_> {
             &self.reports_path,
             Some(&body),
         )
-        .await?
+        .await
         {
-            Ok(value) => value.unwrap_or(Value::Null),
-            Err(error) => return Err(CarbonBlack::refused(cx, &error)),
+            Ok(Ok(value)) => value.unwrap_or(Value::Null),
+            Ok(Err(error)) if error.status().is_some_and(may_have_created) => {
+                return Err(self.unconfirmed(&CarbonBlack::refused(cx, &error)));
+            }
+            Ok(Err(error)) => return Err(CarbonBlack::refused(cx, &error)),
+            Err(
+                error @ (ConnectorError::Unreachable { .. }
+                | ConnectorError::Timeout { .. }
+                | ConnectorError::Answer { .. }),
+            ) => return Err(self.unconfirmed(&error)),
+            Err(error) => return Err(error),
         };
         // A report without an id cannot be added to the watchlist, and an
         // empty one would be (#1932): the report exists, unwatched.
@@ -1395,11 +1404,33 @@ impl ReportRun<'_> {
         Ok(ReportChange::Created)
     }
 
+    /// The create of the report got no answer that says what became of it
+    /// (*error*), so the report may exist on no watchlist. The API lists
+    /// reports by their watchlist only and accepts no id for a new one, so no
+    /// later run finds it: the failure is what names it (#4853). It is the
+    /// rule's, not the tenant's, whose next request says whether it is down.
+    fn unconfirmed(&self, error: &ConnectorError) -> ConnectorError {
+        let plan = self.plan;
+        ConnectorError::refused(
+            PLATFORM,
+            &self.cx.tenant.label.tenant,
+            error.status(),
+            format!(
+                "the create of the report {:?} was not confirmed, so Carbon Black Cloud may hold \
+                 the report on no watchlist, where it detects nothing and opentide cannot find \
+                 it. The next deploy creates the report again; if the console then shows a second \
+                 report of that title, on no watchlist, delete it",
+                plan.name
+            ),
+            Some(error.text()),
+        )
+    }
+
     /// The report *id* was created but the watchlist did not take it
     /// (*error*): the report is deleted again, so that the tenant is left as
     /// the deploy found it and the next deploy creates it once. The error
-    /// returned names the report; when the delete fails too, it names the
-    /// report's id, which nothing else holds: Carbon Black Cloud's deployment
+    /// returned names the report; when the delete fails too (the watchlist may
+    /// list it all the same, when its answer was lost), it names the report's id, which nothing else holds: Carbon Black Cloud's deployment
     /// state keeps no id.
     async fn unwatched(&self, id: &str, error: ConnectorError) -> ConnectorError {
         let (cx, plan) = (self.cx, self.plan);
@@ -1415,8 +1446,9 @@ impl ReportRun<'_> {
                 plan.name, plan.watchlist
             ),
             Err(why) => format!(
-                "Carbon Black created the report {:?} (id {id}) but could not add it to the \
-                 watchlist {}, nor delete it ({why}): delete the report {id} in the console \
+                "Carbon Black created the report {:?} (id {id}) but did not confirm that the \
+                 watchlist {} lists it, and it could not be deleted ({why}). If the watchlist \
+                 lists report {id}, the next deploy uses it; if not, delete it in the console \
                  before retriggering deployment",
                 plan.name, plan.watchlist
             ),
@@ -1454,6 +1486,14 @@ impl ReportRun<'_> {
             }
         }
     }
+}
+
+/// Whether an answer of *status* to the create of a report, with no report in
+/// it, leaves open that the report was made: a success that does not read, a
+/// server's or a gateway's failure, a request timeout. Any other status is a
+/// refusal.
+fn may_have_created(status: u16) -> bool {
+    matches!(status, 200..=299 | 408 | 500..=599)
 }
 
 /// *error*, the watchlist's refusal of the report a deploy just created on
@@ -1687,7 +1727,7 @@ impl Deployer for CarbonBlack {
     /// A closed change's staging copy (platform-carbon-black-cloud 1.9,
     /// retiring a closed pull request): every watchlist of the org is
     /// listed, each distinct report id a watchlist without a `classifier`
-    /// lists is read once, and the one report whose `iocs_v2` holds the
+    /// lists is read once, and each report whose `iocs_v2` holds the
     /// binding's IOC id (the rule's uuid) alone is deleted. None, every
     /// listed report read, is gone; one holding other IOCs too is left;
     /// a report's own not-found (a JSON `404` naming its id) holds nothing.
@@ -1695,9 +1735,8 @@ impl Deployer for CarbonBlack {
     /// # Errors
     ///
     /// A listing or report that does not read as its shape, a failed read,
-    /// every listed report answering `404`, two or more reports holding the
-    /// IOC, or a `DELETE` Carbon Black Cloud refuses (the rule's failure:
-    /// the caller keeps the binding); a refused token or a connection that
+    /// every listed report answering `404`, or a `DELETE` Carbon Black Cloud
+    /// refuses, once every report was asked for (the rule's failure: the caller keeps the binding); a refused token or a connection that
     /// fails (the tenant's).
     fn retire_staged<'a>(
         &'a self,

@@ -691,6 +691,40 @@ pub(crate) fn opens<'a>(all: &mut Vec<Opened<'a>>, of: Part<'a>) {
     }
 }
 
+/// Those of the zones of some calendars.
+#[verus_spec(
+    ensures
+        opened(final(all)@) == opened(old(all)@) + formed::each_zone(calendars_of(*of)).flatten(),
+)]
+fn zones<'a>(all: &mut Vec<Opened<'a>>, of: &'a Vec<Calendar>) {
+    let mut i: usize = 0;
+    proof! { lemma_none(formed::each_zone(calendars_of(*of))); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            formed::each_zone(calendars_of(*of)).len() == of@.len(),
+            opened(all@) == opened(old(all)@) + first(formed::each_zone(calendars_of(*of)), i as int),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! { lemma_flat(formed::each_zone(calendars_of(*of)), i as int); lemma_views(); }
+        one(all, &of[i].zone);
+        i += 1;
+    }
+}
+
+adds! {
+    /// Those of the times a rule runs at.
+    timing(all, of: Timing) => formed::timing_opens(timing_of(*of)), {
+        proof! { lemma_views(); }
+        match of {
+            Timing::Every(every) => one(all, every),
+            Timing::Times(times) => zones(all, times),
+            Timing::Stream => {}
+        }
+    }
+}
+
 /// Those of the times a window is read again.
 #[verus_spec(
     ensures
@@ -717,7 +751,7 @@ adds! {
     /// Those of a schedule.
     schedule(all, of: Schedule) => formed::schedule_opens(schedule_of(*of)), {
         proof! { lemma_views(); }
-        maybe(all, &of.every);
+        timing(all, &of.timing);
         maybe(all, &of.lookback);
         one(all, &of.delay);
         one(all, &of.snap);

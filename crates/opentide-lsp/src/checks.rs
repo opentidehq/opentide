@@ -6,6 +6,8 @@
 //! disk with the editor's buffers in place of their files ([`OverlayFs`]),
 //! and turns each finding into a range the editor reads (UTF-16).
 
+mod kept;
+
 use opentide_core::{Diagnostic as EngineDiagnostic, Position, Range, Severity};
 use opentide_workspace::fs::{DirEntry, EntryKind};
 use opentide_workspace::lint;
@@ -21,6 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use self::kept::{Others, Owed, Plan};
 use crate::session::{path_key, workspace_path};
 
 /// The disk as the server reads it between two messages that may say it
@@ -241,20 +244,6 @@ pub(crate) struct WatchScope {
     pub object_folders: Vec<PathBuf>,
 }
 
-/// What the changes the workspace took mean for the kept findings of the files
-/// they did not touch, the least first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Others {
-    /// They are what a run would make.
-    Stand,
-    /// The ones that may hold an object's name are checked again
-    /// ([`Renamed::may_word`]).
-    MayWordAName,
-    /// Something the checks of other objects read changed: every object is
-    /// checked again.
-    Stale,
-}
-
 /// The findings of every object, and what they were made in.
 struct Kept {
     generation: u64,
@@ -310,15 +299,9 @@ pub(crate) struct RootChecks {
     /// it is for: the next run goes on from it. Dropped when anything the
     /// workspace reads changes ([`update`](Self::update)).
     memo: (u64, ObjectMemo),
-    /// The object files whose parse changed since [`all`](Self::all) was
-    /// last made current.
-    dirty: std::collections::BTreeSet<PathBuf>,
-    /// What the changes since mean for the kept findings of the files that did
-    /// not change.
-    others: Others,
-    /// A deployment state shard changed since [`all`](Self::all) was last
-    /// made current: the shards are scanned again.
-    states_changed: bool,
+    /// What the changes since [`all`](Self::all) was last made current mean
+    /// for it.
+    owed: Owed,
     /// How many times every object was checked, and how many times only the
     /// files that changed were (the tests' counters, `opentide/__stats`).
     pub(crate) validations: (u64, u64),
@@ -369,9 +352,7 @@ impl Default for RootChecks {
             all: None,
             memo: (0, ObjectMemo::default()),
             validate_stops: 0,
-            dirty: std::collections::BTreeSet::new(),
-            others: Others::Stand,
-            states_changed: false,
+            owed: Owed::nothing(),
             validations: (0, 0),
             revision: 0,
             base_stamp: 0,
@@ -485,9 +466,12 @@ impl RootChecks {
 
         // Nothing the workspace parses reads a shard: `validate` scans them
         // on a full run only, so the kept findings scan them again.
-        self.states_changed |= changes
+        if changes
             .iter()
-            .any(|change| is_state_shard(&change.path.to_string_lossy().replace('\\', "/")));
+            .any(|change| is_state_shard(&change.path.to_string_lossy().replace('\\', "/")))
+        {
+            self.owed.state_change();
+        }
         self.reported
             .extend(changes.iter().map(|change| change.path.clone()));
         self.pending.extend(changes);
@@ -722,13 +706,12 @@ impl RootChecks {
                         Some(_) => Others::MayWordAName,
                         None => Others::Stand,
                     };
-                    self.others = self.others.max(now);
-                    self.dirty.extend(invalidation.changed);
-                    if let Crossed::Files(files) = invalidation.crossed {
-                        self.dirty.extend(files);
+                    let mut files = invalidation.changed;
+                    if let Crossed::Files(crossed) = invalidation.crossed {
+                        files.extend(crossed);
                     }
-                    self.dirty
-                        .extend(invalidation.renamed.into_iter().flat_map(|to| to.restemmed));
+                    files.extend(invalidation.renamed.into_iter().flat_map(|to| to.restemmed));
+                    self.owed.change(now, files);
                 }),
                 None => {
                     self.all = None;
@@ -759,9 +742,7 @@ impl RootChecks {
                 }
             }
             if self.all.is_none() {
-                self.dirty.clear();
-                self.others = Others::Stand;
-                self.states_changed = false;
+                self.owed = Owed::nothing();
             }
         }
     }
@@ -1113,9 +1094,7 @@ impl RootChecks {
         }
         if self.all.as_ref().is_none_or(|kept| kept.epoch != epoch) {
             self.all = None;
-            self.dirty.clear();
-            self.others = Others::Stale;
-            self.states_changed = false;
+            self.owed = Owed::nothing();
         }
         if self.memo.0 != epoch {
             self.memo = (epoch, ObjectMemo::default());
@@ -1167,35 +1146,50 @@ impl RootChecks {
         let Some(workspace) = self.workspace.as_ref() else {
             return Ok(None);
         };
-        if self.others == Others::MayWordAName
+        if self.owed.asks_for_words()
             && let Some(kept) = &self.all
         {
             let worded = files_that_may_word_a_name(workspace, &kept.found);
-            self.dirty.extend(worded);
+            self.owed.word(worded);
         }
         // Past this many, one run over every object is the cheaper one.
-        if self.dirty.len() > NARROWED.max(workspace.index().sources.len() / 4) {
-            self.others = Others::Stale;
-        }
-        let kept = self.all.take().filter(|_| self.others != Others::Stale);
-        let states_changed = std::mem::take(&mut self.states_changed) && kept.is_some();
-        let found = match kept {
-            Some(Kept { found, .. }) if self.dirty.is_empty() && !states_changed => found,
-            Some(Kept { found, .. }) if self.dirty.is_empty() => {
-                let mut found = found;
-                self.rescan_states(Arc::make_mut(&mut found));
+        let most = NARROWED.max(workspace.index().sources.len() / 4);
+        let kept = self.all.take();
+        let plan = self.owed.plan(kept.is_some(), most);
+        let found = match (kept, plan) {
+            (
+                Some(Kept { mut found, .. }),
+                Plan::Kept {
+                    files: false,
+                    states,
+                },
+            ) => {
+                if states {
+                    self.rescan_states(Arc::make_mut(&mut found));
+                }
                 found
             }
-            Some(Kept { mut found, .. }) => {
+            (
+                Some(Kept { mut found, .. }),
+                Plan::Kept {
+                    files: true,
+                    states,
+                },
+            ) => {
                 let map = Arc::make_mut(&mut found);
                 // The findings are kept by the file's resolved path (a
                 // symbolic link's target), the files that changed are named as
                 // the index names them.
-                let keys: Vec<PathBuf> = self.dirty.iter().map(|file| self.resolve(file)).collect();
+                let keys: Vec<PathBuf> = self
+                    .owed
+                    .files()
+                    .iter()
+                    .map(|file| self.resolve(file))
+                    .collect();
                 for key in &keys {
                     map.remove(key);
                 }
-                let files = workspace.held(&self.dirty.iter().cloned().collect());
+                let files = workspace.held(&self.owed.files().iter().cloned().collect());
                 let _span = crate::timing::Span::new("validate: the files that changed");
                 self.revision += 1;
                 for key in &keys {
@@ -1210,12 +1204,12 @@ impl RootChecks {
                         .filter(|(key, _)| keys.contains(key)),
                 );
                 self.validations.1 += 1;
-                if states_changed {
+                if states {
                     self.rescan_states(map);
                 }
                 found
             }
-            None => {
+            (None, _) | (_, Plan::Every) => {
                 let _span = crate::timing::Span::new("validate: every object");
                 let run = workspace
                     .validate_resumable(&ValidateOptions {
@@ -1241,8 +1235,7 @@ impl RootChecks {
                 Arc::new(found)
             }
         };
-        self.dirty.clear();
-        self.others = Others::Stand;
+        self.owed = Owed::nothing();
         self.all = Some(Kept {
             generation,
             epoch,
@@ -2755,6 +2748,263 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A choice below `n`, from a xorshift state: the series of edits a seed names is always the
+    /// same one.
+    fn pick(state: &mut u64, n: usize) -> usize {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        usize::try_from(*state % n as u64).unwrap()
+    }
+
+    /// One of `from`.
+    fn one_of<'a>(state: &mut u64, from: &[&'a str]) -> &'a str {
+        from[pick(state, from.len())]
+    }
+
+    /// A rule's text: every field another object's checks read, at random from a few values, so
+    /// that rules often share one.
+    fn random_rule(state: &mut u64) -> String {
+        const NAMES: [&str; 6] = ["Alpha", "alpha", "Beta", "7", "\"7\"", "Logon signal"];
+        const UUIDS: [&str; 5] = [
+            "00000000-0000-4000-8003-000000000001",
+            "00000000-0000-4000-8003-000000000002",
+            "00000000-0000-4000-8003-000000000003",
+            "00000000-0000-4000-8003-00000000000A",
+            "00000000-0000-4000-8003-00000000000a",
+        ];
+        let mut text = String::new();
+        if pick(state, 12) == 0 {
+            text += &format!("uuid: {}\n", one_of(state, &UUIDS));
+        }
+        if pick(state, 12) != 0 {
+            text += &format!("name: {}\n", one_of(state, &NAMES));
+        }
+        text += "metadata:\n";
+        if pick(state, 10) != 0 {
+            text += &format!("  uuid: {}\n", one_of(state, &UUIDS));
+        }
+        text += &format!(
+            "  schema: rule::1.0\n  version: 1\n  created: \"2026-01-01\"\n  modified: \
+             \"2026-01-02\"\n  tlp: {}\ndescription: |\n  A rule.\nstatus: STAGING\nseverity: \
+             {}\ntechniques:\n  - T1059\n",
+            one_of(state, &["clear", "red"]),
+            one_of(state, &["High", "High", "Nope"]),
+        );
+        text += &format!(
+            "detection_model: {}\nresponse:\n  alert_severity: High\nconfigurations:\n",
+            one_of(
+                state,
+                &[
+                    "00000000-0000-4000-8002-000000000001",
+                    "00000000-0000-4000-8002-000000000002",
+                    "00000000-0000-4000-8099-000000000001",
+                    "00000000-0000-4000-8099-000000000002",
+                    "Gamma",
+                    "Logon signal",
+                ]
+            )
+        );
+        let blocks = [
+            "  google_secops:\n    enabled: true\n    name: NAME\n    status: X\n    events: \
+             $e.metadata.event_type = \"X\"\n    condition: $e\n",
+            "  exabeam:\n    enabled: true\n    name: NAME\n",
+            "  exabeam:\n    enabled: true\n",
+            "  graylog:\n    enabled: true\n    title: NAME\n",
+            "  bitdefender:\n    enabled: true\n    name: NAME\n",
+            "  carbon_black_cloud:\n    enabled: true\n    query: x\n    report:\n      name: \
+             NAME\n",
+            "  harfanglab:\n    enabled: true\n    sigma:\n      detection:\n        \
+             condition: a\n",
+            "  datadog:\n    enabled: true\n    queries:\n      - query: \"*\"\n",
+            "  datadog:\n    enabled: true\n    queries:\n      - query: \"*\"\n        from: \
+             signals\n        rules: [RULE]\n",
+        ];
+        let first = pick(state, blocks.len());
+        let second = pick(state, blocks.len());
+        let key = |block: &str| block.split(':').next().map(str::to_owned);
+        text += blocks[first];
+        if key(blocks[first]) != key(blocks[second]) {
+            text += blocks[second];
+        }
+        text.replace("NAME", one_of(state, &["one_name", "ONE_NAME", "other"]))
+            .replace("RULE", one_of(state, &UUIDS))
+    }
+
+    /// An objective's text: definitions, bindings and threats at random from a few values.
+    fn random_objective(state: &mut u64) -> String {
+        const SIGNALS: [&str; 4] = [
+            "00000000-0000-4000-8099-000000000001",
+            "00000000-0000-4000-8099-000000000002",
+            "00000000-0000-4000-8099-00000000000A",
+            "00000000-0000-4000-8099-00000000000a",
+        ];
+        let mut text = format!(
+            "name: {}\nmetadata:\n  uuid: {}\n  schema: objective::1.{}\n  version: 1\n  \
+             created: \"2026-01-01\"\n  modified: \"2026-01-02\"\n",
+            one_of(state, &["Gamma", "Delta", "\"\"", "Alpha"]),
+            one_of(
+                state,
+                &[
+                    "00000000-0000-4000-8002-000000000001",
+                    "00000000-0000-4000-8002-000000000002",
+                ]
+            ),
+            pick(state, 4).min(1),
+        );
+        if pick(state, 6) != 0 {
+            text += &format!("  tlp: {}\n", one_of(state, &["clear", "red", "amber"]));
+        }
+        text += &format!(
+            "objective:\n  priority: High\n  type: Threat\n  description: d\n  composition:\n    \
+             strategy: synergetic\n    description: d\n  threats:\n    - {}\n  signals:\n",
+            one_of(
+                state,
+                &[
+                    "00000000-0000-4000-8001-000000000001",
+                    "00000000-0000-4000-8001-0000000000ff",
+                    "Simulated Actor",
+                ]
+            )
+        );
+        for _ in 0..=pick(state, 3) {
+            if pick(state, 2) == 0 {
+                text += &format!("    - reuse: {}\n", one_of(state, &SIGNALS));
+            } else {
+                text += &format!(
+                    "    - name: {}\n      uuid: {}\n      description: d\n      severity: \
+                     Medium\n      methodology: analytics\n      entities:\n        - host\n      \
+                     data:\n        availability: Complete\n        requirements: logs\n",
+                    one_of(state, &["Logon signal", "Other signal"]),
+                    one_of(state, &SIGNALS),
+                );
+                if pick(state, 3) == 0 {
+                    text += &format!("      parent: {}\n", one_of(state, &SIGNALS));
+                }
+            }
+        }
+        text
+    }
+
+    /// One edit of the workspace at `root`, at random: a file of an object written, changed in one
+    /// line, broken or deleted. The path that changed, and what was done.
+    fn random_edit(state: &mut u64, root: &Path) -> (PathBuf, String) {
+        let objects = root.join("objects");
+        let (path, fresh): (PathBuf, fn(&mut u64) -> String) = match pick(state, 8) {
+            at @ 0..5 => (objects.join(format!("rules/r{at}.yaml")), random_rule),
+            at @ (5 | 6) => (
+                objects.join(format!("objectives/o{at}.yaml")),
+                random_objective,
+            ),
+            _ => (objects.join("threats/t.yaml"), |state| {
+                let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/objects");
+                let text = std::fs::read_to_string(source.join("threat-1.0.yaml")).unwrap();
+                renamed(&text, one_of(state, &["Simulated Actor", "Gamma"]))
+            }),
+        };
+        let now = std::fs::read_to_string(&path).ok();
+        let what = match (pick(state, 10), now) {
+            (0, Some(_)) => {
+                std::fs::remove_file(&path).unwrap();
+                "deleted".to_owned()
+            }
+            (1, Some(text)) => {
+                std::fs::write(&path, format!("{text}\n\tbroken: [\n")).unwrap();
+                "broken".to_owned()
+            }
+            (2, Some(text)) => {
+                std::fs::write(&path, format!("{text}# typed\n")).unwrap();
+                "a comment".to_owned()
+            }
+            // One line taken from another random text of the same kind.
+            (3..=7, Some(text)) => {
+                let other = fresh(state);
+                let lines: Vec<&str> = text.lines().collect();
+                let at = pick(state, lines.len());
+                let key = lines[at].split(':').next().unwrap_or_default();
+                let line = other
+                    .lines()
+                    .find(|line| line.split(':').next() == Some(key))
+                    .unwrap_or(lines[at]);
+                let mut edited = lines.clone();
+                edited[at] = line;
+                std::fs::write(&path, edited.join("\n") + "\n").unwrap();
+                format!("{:?} is now {line:?}", lines[at])
+            }
+            _ => {
+                let text = fresh(state);
+                std::fs::write(&path, &text).unwrap();
+                format!("written:\n{text}")
+            }
+        };
+        (path, what)
+    }
+
+    /// After any series of edits, one or several between two checks, the kept findings are what a
+    /// fresh run finds. The edits are random, on objects that share names, UUIDs, signals and
+    /// platform names. `OPENTIDE_KEPT_SERIES` plays more series than the default.
+    #[test]
+    fn kept_findings_equal_a_fresh_run_after_random_edits() {
+        let series = std::env::var("OPENTIDE_KEPT_SERIES")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(12_u64);
+        let fresh =
+            |root: &Path| RootChecks::default().all_findings(root, Buffers::default(), 0, 0);
+        let mut narrowed = 0;
+        for seed in 1..=series {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let root = std::env::temp_dir().join(format!(
+                "opentide-kept-random-{}-{seed}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            for folder in ["rules", "objectives", "threats"] {
+                std::fs::create_dir_all(root.join("objects").join(folder)).unwrap();
+            }
+            for _ in 0..12 {
+                random_edit(&mut state, &root);
+            }
+            let mut kept = RootChecks::default();
+            assert_eq!(
+                kept.all_findings(&root, Buffers::default(), 0, 0),
+                fresh(&root),
+                "seed {seed}: the first run"
+            );
+            for generation in 1..=25 {
+                let edits: Vec<_> = (0..=pick(&mut state, 3))
+                    .map(|_| random_edit(&mut state, &root))
+                    .collect();
+                // One batch, or one for each edit with only the last one checked.
+                if pick(&mut state, 2) == 0 {
+                    kept.changed(edits.iter().map(|(path, _)| path.clone()));
+                } else {
+                    for (path, _) in &edits {
+                        kept.changed([path.clone()]);
+                        kept.workspace(&root, Buffers::default());
+                    }
+                }
+                let found = kept.all_findings(&root, Buffers::default(), generation, 0);
+                let expected = fresh(&root);
+                let files: std::collections::BTreeSet<_> =
+                    found.keys().chain(expected.keys()).collect();
+                for file in files {
+                    let of = |all: &Findings| all.get(file).cloned().unwrap_or_default();
+                    assert_eq!(
+                        of(&found),
+                        of(&expected),
+                        "seed {seed}, check {generation}: {}, after {edits:#?}",
+                        file.display()
+                    );
+                }
+            }
+            narrowed += kept.validations.1;
+            let _ = std::fs::remove_dir_all(&root);
+        }
+        // Not vacuous: many of the checks were of the files that changed alone.
+        assert!(narrowed > series * 5, "{narrowed} narrowed checks");
     }
 
     /// An object file that is a symbolic link: its findings are kept by the

@@ -68,8 +68,8 @@ impl Fake {
         let here = dir.display();
         // `metadata` prints the workspace (and fails after printing it when `metadata-fails`
         // exists); `verus` logs its arguments and environment, writes a timing report under its
-        // `--target-dir` (every crate takes `seconds` seconds), prints
-        // `verus-says` and exits with `verus-status`.
+        // `--target-dir` (every crate takes `seconds` seconds), prints `reports.json` on its
+        // standard output and `verus-says` on the other, and exits with `verus-status`.
         write_executable(
             &dir.join("bin/cargo"),
             &format!(
@@ -86,6 +86,7 @@ impl Fake {
                    for a in \"$@\"; do [ \"$prev\" = --target-dir ] && target=$a; prev=$a; done\n\
                    mkdir -p \"$target/cargo-timings\"\n\
                    cp '{here}/report.html' \"$target/cargo-timings/cargo-timing.html\"\n\
+                   cat '{here}/reports.json' 2>/dev/null\n\
                    cat '{here}/verus-says' >&2 2>/dev/null\n\
                    exit \"$(cat '{here}/verus-status' 2>/dev/null || echo 0)\";;\n\
                  esac\n"
@@ -112,6 +113,27 @@ impl Fake {
             ),
         )
         .unwrap();
+    }
+
+    /// What Verus prints of each `(crate, units)` it proves with `--output-json`.
+    fn counts(&self, work: &[(&str, u64)]) {
+        let reports: Vec<String> = work
+            .iter()
+            .map(|(name, units)| {
+                let function = format!("{}::lemma_costly", name.replace('-', "_"));
+                let report = serde_json::json!({
+                    "verification-results": {"success": true, "verified": 7, "errors": 0},
+                    "times-ms": {"smt": {
+                        "rlimit-run": units,
+                        "smt-run-module-times": [
+                            {"function-breakdown": [{"function": function, "rlimit": units}]},
+                        ],
+                    }},
+                });
+                serde_json::to_string_pretty(&report).unwrap() + "\n"
+            })
+            .collect();
+        self.set("reports.json", &reports.concat());
     }
 
     fn set(&self, name: &str, text: &str) {
@@ -147,7 +169,7 @@ fn text(output: &Output) -> String {
     )
 }
 
-const BUDGETS: &str = "[policy]\nfactor = 2.0\nslack_s = 1.0\n\n[budget]\nopentide-spec = 10.0\n";
+const BUDGETS: &str = "[policy]\nfactor = 2.0\nslack = 1.0\n\n[budget]\nopentide-spec = 10.0\n";
 
 #[test]
 fn check_says_the_pin_agrees_and_exits_0() {
@@ -182,6 +204,7 @@ fn a_lock_that_disagrees_with_the_pin_exits_1_before_any_proof() {
 fn a_run_proves_the_selected_crates_on_the_pinned_rust_and_exits_0() {
     let fake = Fake::new("prove");
     fake.report(&[("opentide-spec", 2.5), ("opentide-core", 7.0)]);
+    fake.counts(&[("opentide-spec", 1_200_000), ("opentide-core", 90_000_000)]);
     let output = fake.run(&["-p", "opentide-spec", "-p", "opentide-core"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let printed = text(&output);
@@ -191,14 +214,28 @@ fn a_run_proves_the_selected_crates_on_the_pinned_rust_and_exits_0() {
         "{printed}"
     );
     assert!(
-        printed.contains("each crate's proving time, slowest first"),
+        printed.contains("each crate's proving time and the solver's work for it"),
         "{printed}"
+    );
+    assert!(
+        printed.contains(
+            "  opentide-core      7.0 s      90.0 M      7 proved\n  \
+             opentide-spec      2.5 s       1.2 M      7 proved\n"
+        ),
+        "{printed}"
+    );
+    assert!(
+        !printed.contains("rlimit-run"),
+        "the crates' reports are read, not shown: {printed}"
     );
     let log = fake.log("verus.log");
     let pin = xtask_verus::Pin::read(&fake.dir.join("root")).unwrap();
     assert!(log.contains("verus focus --locked -p "), "{log}");
     assert!(log.contains("--target-dir "), "{log}");
-    assert!(log.contains(" --timings"), "{log}");
+    assert!(
+        log.contains(" --timings -- --output-json --time-expanded"),
+        "{log}"
+    );
     assert!(
         log.contains(&format!("RUSTUP_TOOLCHAIN={} CARGO=unset", pin.verus.rust)),
         "{log}"
@@ -268,39 +305,58 @@ fn a_crate_past_its_budget_fails_the_run_and_one_within_it_does_not() {
     let budget = fake.dir.join("budgets.toml");
     std::fs::write(&budget, BUDGETS).unwrap();
     let budget = budget.to_str().unwrap();
-    fake.report(&[("opentide-spec", 3.0)]);
+    // However long it takes: the machine may be busy.
+    fake.report(&[("opentide-spec", 3_000.0)]);
+    fake.counts(&[("opentide-spec", 21_000_000)]);
     let output = fake.run(&["-p", "opentide-spec", "--budget", budget]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
-    assert!(text(&output).contains("budget 10.0 s"), "{}", text(&output));
+    assert!(text(&output).contains("budget 10.0 M"), "{}", text(&output));
     assert!(
         !text(&output).contains("past its budget"),
         "{}",
         text(&output)
     );
     // limit = 10 * 2 + 1 = 21
-    fake.report(&[("opentide-spec", 30.0)]);
+    fake.counts(&[("opentide-spec", 21_100_000)]);
     let output = fake.run(&["-p", "opentide-spec", "--budget", budget]);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
-    assert!(text(&output).contains("OVER"), "{}", text(&output));
     assert!(
-        text(&output).contains("a crate's proving time is past its budget's limit"),
+        text(&output).contains(
+            "OVER: budget 10.0 M, limit 21.0 M\n        21.1 M  opentide_spec::lemma_costly"
+        ),
+        "{}",
+        text(&output)
+    );
+    assert!(
+        text(&output).contains("the solver's work for a crate is past its budget's limit"),
         "{}",
         text(&output)
     );
 }
 
 #[test]
-fn record_writes_the_times_into_the_budget_file() {
+fn a_budgeted_crate_verus_counted_no_work_for_is_a_run_that_could_not_happen() {
+    let fake = Fake::new("no-count");
+    let budget = fake.dir.join("budgets.toml");
+    std::fs::write(&budget, BUDGETS).unwrap();
+    fake.report(&[("opentide-spec", 3.0)]);
+    let output = fake.run(&["-p", "opentide-spec", "--budget", budget.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+}
+
+#[test]
+fn record_writes_the_work_into_the_budget_file() {
     let fake = Fake::new("record");
     let budget = fake.dir.join("budgets.toml");
     std::fs::write(&budget, BUDGETS).unwrap();
-    fake.report(&[("opentide-spec", 12.34)]);
+    fake.report(&[("opentide-spec", 99.0)]);
+    fake.counts(&[("opentide-spec", 12_340_000)]);
     let output = fake.run(&["-p", "opentide-spec", "--record", budget.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let written = std::fs::read_to_string(&budget).unwrap();
     assert!(written.contains("opentide-spec = 12.3\n"), "{written}");
     assert!(
-        text(&output).contains("verify: recorded 1 crates' times in "),
+        text(&output).contains("verify: recorded the solver's work for 1 crates in "),
         "{}",
         text(&output)
     );

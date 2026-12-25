@@ -422,8 +422,8 @@ fn kind_of_lexeme(l: &Lexeme) -> rowan::SyntaxKind {
 }
 
 /// Whether `lexemes[i..]` is `['name']` where a quoted name is read: a `[`
-/// that follows no value and that the parser did not read as an index, a
-/// plain string and a `]`, touching. Trusted to return; the tiling holds
+/// that follows no value, or that the parser asked to read the other way
+/// (`index_at`), a plain string and a `]`, touching. Trusted to return; the tiling holds
 /// whatever it answers.
 #[verus_verify(external_body)]
 fn opens_name(
@@ -437,8 +437,8 @@ fn opens_name(
         return false;
     };
     K::from_raw(lexeme.kind) == K::L_BRACKET
-        && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)))
-        && index_at.binary_search(&lexeme.range.start()).is_err()
+        && previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)))
+            == index_at.binary_search(&lexeme.range.start()).is_ok()
         && quoted_name(source, lexemes.get(i..).unwrap_or_default()).is_some()
 }
 
@@ -606,6 +606,7 @@ fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool) {
         0 < at <= s.spec_bytes().len(),
         memo_ok(*old(memo), s.spec_bytes()),
     ensures
+        (r.0 as int, r.1) == verbatim_ref(s.spec_bytes(), quote, at as int),
         at <= r.0 <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r.0 as int),
         memo_ok(*final(memo), s.spec_bytes()),
@@ -630,6 +631,7 @@ fn verbatim_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool)
             vstd::utf8::valid_utf8(bytes@),
             at <= i <= len,
             0 <= read <= i - at,
+            verbatim_ref(bytes@, quote, i as int) == verbatim_ref(bytes@, quote, at as int),
             is_char_boundary(bytes@, len as int),
             *memo == *old(memo),
             memo_ok(*old(memo), s.spec_bytes()),
@@ -690,6 +692,7 @@ fn verbatim_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool)
         0 < at <= s.spec_bytes().len(),
         memo_ok(*old(memo), s.spec_bytes()),
     ensures
+        (r.0 as int, r.1) == fenced_ref(s.spec_bytes(), fence, at as int, 0),
         at <= r.0 <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r.0 as int),
         memo_ok(*final(memo), s.spec_bytes()),
@@ -716,6 +719,7 @@ fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (usize, bool) {
             at <= i <= len,
             run <= 2,
             0 <= read <= i - at,
+            fenced_ref(bytes@, fence, i as int, run as int) == fenced_ref(bytes@, fence, at as int, 0),
             is_char_boundary(bytes@, len as int),
             *memo == *old(memo),
             memo_ok(*old(memo), s.spec_bytes()),
@@ -768,6 +772,7 @@ fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (usize, bool) {
         0 < at <= s.spec_bytes().len(),
         memo_ok(*old(memo), s.spec_bytes()),
     ensures
+        r == white_space_ref(s.spec_bytes(), at as int),
         at <= r <= s.spec_bytes().len(),
         r == at || is_char_boundary(s.spec_bytes(), r as int),
         r < s.spec_bytes().len() ==> !kql_white_space_at(s.spec_bytes(), r as int),
@@ -790,6 +795,7 @@ fn white_space_end(s: &str, at: usize, memo: &mut Memo) -> usize {
             at <= i <= b@.len(),
             i == at || is_char_boundary(b@, i as int),
             0 <= read <= 3 * (i - at),
+            white_space_ref(b@, i as int) == white_space_ref(b@, at as int),
             *memo == *old(memo),
             memo_ok(*old(memo), s.spec_bytes()),
             w0 == old(memo).work(),
@@ -1412,6 +1418,57 @@ pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> (int, bool)
     }
 }
 
+/// Where the scan of `@"..."` or `@'...'` from `i`, after its opening quote,
+/// ends, and whether the quote closed it: a quote written twice stands for
+/// itself, the first that is not ends it, and a string that never closes
+/// takes the rest.
+pub open spec fn verbatim_ref(b: Seq<u8>, quote: u8, i: int) -> (int, bool)
+    decreases b.len() - i,
+{
+    if i >= b.len() {
+        (b.len() as int, false)
+    } else if i >= 0 && b[i] == quote {
+        if i + 1 < b.len() && b[i + 1] == quote {
+            verbatim_ref(b, quote, i + 2)
+        } else {
+            (i + 1, true)
+        }
+    } else {
+        verbatim_ref(b, quote, i + 1)
+    }
+}
+
+/// Where the scan of a fenced string from `i` ends, `run` fence characters
+/// standing right before `i`, and whether a fence closed it: after the first
+/// three in a row, or the end.
+pub open spec fn fenced_ref(b: Seq<u8>, fence: u8, i: int, run: int) -> (int, bool)
+    decreases b.len() - i,
+{
+    if i >= b.len() {
+        (b.len() as int, false)
+    } else if i >= 0 && b[i] == fence {
+        if run == 2 {
+            (i + 1, true)
+        } else {
+            fenced_ref(b, fence, i + 1, run + 1)
+        }
+    } else {
+        fenced_ref(b, fence, i + 1, 0)
+    }
+}
+
+/// Where the run of white space from `i` ends: at the first character that is
+/// none (`kql_white_space_at`), every one before it skipped whole.
+pub open spec fn white_space_ref(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if kql_white_space_at(b, i) {
+        white_space_ref(b, i + lead_width(b[i]))
+    } else {
+        i
+    }
+}
+
 /// The kernel's scan under KQL's rule for `quote` is `quoted_ref`: it closes
 /// after the same quote, and a string it leaves unclosed takes the rest.
 proof fn lemma_kql_kernel(b: Seq<u8>, quote: u8, rule: QuoteRule, i: int)
@@ -1645,8 +1702,8 @@ pub(crate) mod tests {
                 continue;
             }
             if kind == K::L_BRACKET
-                && !previous.is_some_and(|p| ENDS_A_VALUE.contains(&p))
-                && index_at.binary_search(&lexeme.range.start()).is_err()
+                && previous.is_some_and(|p| ENDS_A_VALUE.contains(&p))
+                    == index_at.binary_search(&lexeme.range.start()).is_ok()
                 && let Some(range) = quoted_name(source, &lexemes[i - 1..])
             {
                 // `['Display Name']`: three tokens that touch, a name.

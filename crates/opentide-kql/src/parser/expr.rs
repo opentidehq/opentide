@@ -3,7 +3,7 @@
 //! A chain of `or` (or `and`, `+`, `*`) is one node with all its operands.
 
 use super::reserved::{self, Place};
-use super::{P, tabular};
+use super::{P, statement, tabular};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::CompletedMarker;
 
@@ -53,6 +53,7 @@ pub(super) fn at_expr_start(p: &P<'_>) -> bool {
             | K::MINUS
             | K::PLUS
     ) || p.name_at(0)
+        || p.at_open_name()
 }
 
 /// One level of a flat chain: `operand (op operand)*` as one `kind` node.
@@ -262,7 +263,16 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
             p.expect(K::R_PAREN);
             p.done(m, K::PAREN_EXPR)
         }
+        // `['strlen'](a)`: a function called by its bracketed name (#4879).
+        K::QUOTED_IDENT if p.nth(1) == K::L_PAREN => function_call(p),
         K::QUOTED_IDENT => name_ref(p),
+        // `mv-expand kind=array ['x']`: read again as a name.
+        K::L_BRACKET if p.at_open_name() => {
+            p.reread_name();
+            let m = p.start();
+            p.eat_open_name();
+            p.done(m, K::NAME_REF)
+        }
         // `* has "x"`: every column, as Kusto's term search takes it, on the
         // left of a string operator (`has`, `contains`, `startswith`, `=~`,
         // `matches regex`, ...), `==` or the search term's `:`, and of nothing
@@ -276,8 +286,6 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
             p.bump();
             p.done(m, K::STAR_EXPR)
         }
-        // `typeof(dynamic)`: a type's name.
-        K::DYNAMIC_KW if p.1.in_typeof => name_ref(p),
         // In an expression, `dynamic` and `toscalar` only open
         // `dynamic(...)` and `toscalar(...)`: never a column, as in the old
         // grammar (found by the switch's full differential, seed 3).
@@ -296,8 +304,9 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
                     let message = reserved::called_message(p.nth_text(0));
                     p.error(&message);
                 }
-                function_call(p)
-            } else if !p.1.in_typeof && reserved::in_expressions(p.nth_text(0)) {
+                let typeof_ = p.current() == K::TYPEOF_KW;
+                call(p, typeof_)
+            } else if reserved::in_expressions(p.nth_text(0)) {
                 // `T | project long`: Kusto reads no name there, and reports
                 // the expression missing; the word is left to what follows.
                 p.keyword_error();
@@ -316,11 +325,15 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
         match (p.current(), p.nth(1)) {
             (K::DOT, K::L_BRACKET) | (K::L_BRACKET, _) => {
                 let m = p.precede(lhs);
-                p.eat(K::DOT);
+                // `a.['f'](1)` is `a.f(1)`; `a['f'](1)` is an error.
+                let member = p.eat(K::DOT) && p.at_open_name();
                 p.bump();
                 expr(p);
                 p.expect(K::R_BRACKET);
                 lhs = p.done(m, K::INDEX_EXPR);
+                if member {
+                    lhs = member_call(p, lhs);
+                }
             }
             (K::DOT, _) => {
                 let m = p.precede(lhs);
@@ -331,19 +344,25 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
                     Place::Read
                 });
                 lhs = p.done(m, K::MEMBER_EXPR);
-                // `a.b(1)`: Kusto reads a call on a member.
-                if p.current() == K::L_PAREN {
-                    let call = p.precede(lhs);
-                    let args = p.start();
-                    p.bump();
-                    call_arguments(p);
-                    p.done(args, K::ARGUMENT_LIST);
-                    lhs = p.done(call, K::MEMBER_CALL_EXPR);
-                }
+                lhs = member_call(p, lhs);
             }
             _ => return Some(lhs),
         }
     }
+}
+
+/// `a.b(1)`: Kusto reads a call on a member. `member` as it is where no `(`
+/// follows it.
+fn member_call(p: &mut P<'_>, member: CompletedMarker) -> CompletedMarker {
+    if p.current() != K::L_PAREN {
+        return member;
+    }
+    let call = p.precede(member);
+    let args = p.start();
+    p.bump();
+    call_arguments(p);
+    p.done(args, K::ARGUMENT_LIST);
+    p.done(call, K::MEMBER_CALL_EXPR)
 }
 
 /// A range bound of a graph edge, `*1..3`: a signed primary, no operator.
@@ -364,24 +383,26 @@ pub(super) fn name_ref_token(p: &mut P<'_>) {
 
 pub(super) fn name_ref(p: &mut P<'_>) -> CompletedMarker {
     let m = p.start();
-    if p.current() == K::QUOTED_IDENT {
-        p.bump();
-    } else {
-        p.bump_as(K::IDENT);
-    }
+    p.bump_any_name();
     p.done(m, K::NAME_REF)
 }
 
 /// `name(arg, name = arg, *)`
 pub(super) fn function_call(p: &mut P<'_>) -> CompletedMarker {
+    call(p, false)
+}
+
+/// [`function_call`], its arguments the names of types: `typeof(long)`,
+/// `typeof(a: string)`.
+pub(super) fn call(p: &mut P<'_>, typeof_: bool) -> CompletedMarker {
     let m = p.start();
-    // `typeof(long)`, `typeof(a: string)`: the arguments name types.
-    let typeof_ = p.current() == K::TYPEOF_KW;
-    p.bump_as(K::IDENT);
+    p.bump_any_name();
     p.bump();
-    let outer = std::mem::replace(&mut p.1.in_typeof, typeof_);
-    call_arguments(p);
-    p.1.in_typeof = outer;
+    if typeof_ {
+        typeof_arguments(p);
+    } else {
+        call_arguments(p);
+    }
     p.done(m, K::FUNCTION_CALL)
 }
 
@@ -398,15 +419,50 @@ fn call_arguments(p: &mut P<'_>) {
     p.expect(K::R_PAREN);
 }
 
+/// What `typeof` takes: one type (`long`), or the columns of a table, `*`
+/// among them (`*, a: string`); or nothing.
+fn typeof_arguments(p: &mut P<'_>) {
+    let one =
+        |p: &mut P<'_>| p.current() == K::DYNAMIC_KW || reserved::is_type(p.nth_text(0), false);
+    if p.current() == K::R_PAREN {
+        // `typeof()`
+    } else if one(p) || (p.any_name_at(0) && p.nth(1) == K::R_PAREN) {
+        name_ref(p);
+    } else if p.any_name_at(0) || p.current() == K::STAR {
+        loop {
+            if p.current() == K::STAR {
+                let m = p.start();
+                p.bump();
+                p.done(m, K::STAR_ARG);
+            } else if one(p) {
+                p.expected("a column");
+                break;
+            } else {
+                let m = p.start();
+                p.expect_name_at(Place::Declared);
+                p.expect(K::COLON);
+                statement::type_(p);
+                p.done(m, K::TABLE_COLUMN);
+            }
+            if !p.eat(K::COMMA) {
+                break;
+            }
+        }
+    } else {
+        p.expected("a type");
+    }
+    p.expect(K::R_PAREN);
+}
+
 fn argument(p: &mut P<'_>) {
     if p.current() == K::STAR && matches!(p.nth(1), K::COMMA | K::R_PAREN) {
         let m = p.start();
         p.bump();
         p.done(m, K::STAR_ARG);
-    } else if p.name_at(0) && p.nth(1) == K::EQ {
+    } else if p.nth(1) == K::EQ && p.any_name_at(0) {
         let m = p.start();
         p.refuse_reserved(Place::Declared);
-        p.bump_as(K::IDENT);
+        p.bump_any_name();
         p.bump();
         expr(p);
         p.done(m, K::NAMED_ARGUMENT);
@@ -480,7 +536,9 @@ pub(super) fn dynamic_literal(p: &mut P<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump();
     p.bump();
-    if p.current() != K::R_PAREN && p.enter() {
+    if p.current() == K::R_PAREN {
+        p.expected("a value");
+    } else if p.enter() {
         json_value(p);
         p.exit();
     }

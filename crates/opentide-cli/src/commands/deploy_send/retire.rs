@@ -4,7 +4,7 @@
 use opentide_compile::plan;
 use opentide_compile::state_plan::Settings;
 use opentide_compile::strategy::StatusStrategy;
-use opentide_connectors::connector::{DeployRequest, Deployer, Operation};
+use opentide_connectors::connector::{DeployOutcome, DeployRequest, Deployer, Operation};
 use opentide_connectors::deploy::outcome::{Plan, RuleOutcome, Unwritten, settle};
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::state::inflight::DeploymentRecord;
@@ -339,6 +339,29 @@ impl Sender<'_, '_> {
         }
     }
 
+    /// Says what a retirement's *done* removed beside the rule, on its row,
+    /// and what it left on the tenant, as a status-driven delete does.
+    fn warn_left(&mut self, result: &mut RuleResult, done: &DeployOutcome) {
+        for warning in &done.warnings {
+            let code = warning.code.as_str();
+            if code == opentide_connectors::splunk::RENAMED_DELETED {
+                result.removed.push(warning.message.clone());
+            } else if [
+                opentide_connectors::splunk::RENAMED_KEPT,
+                opentide_connectors::splunk::NOT_THE_RULES,
+                opentide_compile::state_plan::SHARD_KEPT,
+                opentide_connectors::harfanglab::RULE_LEFTOVER,
+            ]
+            .contains(&code)
+            {
+                // A copy the rename cleanup left (#4587), one that is not the
+                // rule's (#4709), or one a change of kind left (#4894).
+                self.warned |= warning.raised;
+                tracing::warn!(name = warning.message.as_str(), "{}", code);
+            }
+        }
+    }
+
     /// One retirement's delete on an open tenant: a recorded id is forgotten
     /// once the tenant deleted the rule, or once it says it has none (`404`,
     /// skipped as already gone).
@@ -373,24 +396,7 @@ impl Sender<'_, '_> {
             RuleOutcome::Done { done, applied, .. } => {
                 // Not the retired rule: its read-back leaves them (#4594).
                 result.kept_copies = kept_copies(&done);
-                for warning in &done.warnings {
-                    let code = warning.code.as_str();
-                    if code == opentide_connectors::splunk::RENAMED_DELETED {
-                        result.removed.push(warning.message.clone());
-                    } else if [
-                        opentide_connectors::splunk::RENAMED_KEPT,
-                        opentide_connectors::splunk::NOT_THE_RULES,
-                        opentide_compile::state_plan::SHARD_KEPT,
-                    ]
-                    .contains(&code)
-                    {
-                        // A copy the rename cleanup left (#4587), or one that
-                        // is not the rule's (#4709), logged as
-                        // a status-driven delete's is.
-                        self.warned |= warning.raised;
-                        tracing::warn!(name = warning.message.as_str(), "{}", code);
-                    }
-                }
+                self.warn_left(result, &done);
                 // Nothing was deleted, as on a status-driven delete (#3910): a
                 // rule found gone is forgotten below, and one kept is not.
                 if let Some(Unwritten::Kept | Unwritten::Waits) =
@@ -418,6 +424,9 @@ impl Sender<'_, '_> {
                 if request.adopt
                     && error.failure.code == opentide_connectors::deploy::adopt::MISSING =>
             {
+                if let Some(partial) = error.partial.as_deref() {
+                    self.warn_left(result, partial);
+                }
                 result.skip(&error.failure.message);
             }
             RuleOutcome::RuleFailed { error, .. }

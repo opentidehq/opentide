@@ -2,14 +2,21 @@
 source: crates/opentide-mir/tests/fixtures.rs
 expression: "refused.join(\"\\n\")"
 ---
+calendar-without-lookback: a key is missing `lookback`: {"times":[{"in":"cron","
 constant-address: this constant is not of its type: "10.0.0.0/8","type":"ip"
 constant-time: this constant is not of its type: "2026-02-30T00:00:00Z","
+cron-with-a-start: only an `rrule` has a `start`: {"in":"cron","start":"20
 cycle: a plan refers to itself, by way of others or not: {"alert":null,"language"
+days-and-dates: hours have `days` or `dates`, and not both: {"dates":[1],"days":[1],
 edge: a longest time without `edge`: {"node":"sequence","orde
+every-in-a-join: a `list_key` of `every` is for a `group`: {"kind":"inner","left":{
+every-in-an-open-value: a `list_key` of `every` is for a `group`: {"kind":"inner","left":{
+every-with-a-calendar: a schedule has one of `every`, `times` and `stream`: {"every":"5m","lookback"
 fill-on-empty: a `fill` without keys has no `on_empty`: {"axis":"t","from":{"con
 from: a limit is set by rule, default or engine: "vendor","value":5},"nod
 join-one-name-twice: two columns of a `join` get one name: {"kind":"inner","left":{
 letter-case: a key is missing `case`: {"missing":false,"op":"c
+map-both-sides: what stays and what goes are not for one `map`: {"drop_like":["event.*"]
 missing-key: a key without `missing_key`: {"aggs":[],"input":{"nam
 missing-outcome: a key is missing `missing`: {"op":"eq","test":{"fiel
 no-such-plan: no plan has this name: {"node":"ref","plan":"ba
@@ -20,8 +27,10 @@ open-op: the name of a comparison is expected: {"id":"o","open":["eq","
 open-without-reason: a key is missing `reason`: {"id":"x","open":[1,2]},
 parameter-of-nothing: a plan reads a name that nothing gives it `who`: {"input":{"name":"events
 pending-any-order: `pending` needs `in_order` and no `reuse`: {"in_order":false,"node"
+schedule-without-times: a schedule has one of `every`, `times` and `stream`: {"lookback":"10m"},"unit
 side-outside-a-join: a plan reads a name that nothing gives it `left`: {"input":{"kind":"inner"
 step-of-no-rows: a step's `times` is at least 1: {"edge":"stays","node":"
+stream-with-a-calendar: this key has no place here: [{"in":"cron","text":"0 
 tokenizer: no tokenizer has this name: {"input":{"name":"events
 two-terms: this key has no place here: 1,"field":"a"}]]}},"prof
 unknown-key: this key has no place here: 5,"name":"events","node"
