@@ -781,6 +781,22 @@ mod tests {
     }
 
     #[test]
+    fn a_lint_toml_that_does_not_parse_has_its_own_code() {
+        for (file, code) in [
+            ("lint.toml", "lint_invalid_value"),
+            ("paths.toml", super::super::codes::CONFIG_PARSE),
+        ] {
+            let broken = folder(&[(file, "x = = 1\n")], &[]);
+            let error = resolve(&Instance {
+                workspace: Some(&broken),
+                ..Instance::default()
+            })
+            .unwrap_err();
+            assert_eq!(error.code(), Some(code), "{file}");
+        }
+    }
+
+    #[test]
     fn the_bundled_folder_names_each_folder_once() {
         // #1614: every bundled platform file sits in one folder.
         assert_eq!(Folder::bundled().folders, ["platforms"]);

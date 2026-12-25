@@ -21,7 +21,7 @@ use regex::Regex;
 
 use super::conditions::merge_by_name;
 use super::level::Level;
-use super::lints::{CATALOGUE, GROUPS, LEVELS};
+use super::lints::{CATALOGUE, Entry, GROUPS, LEVELS};
 use super::{Severity, codes, repr};
 use crate::platforms::PlatformId;
 use crate::tree::{Node, NodeRef, Value};
@@ -562,24 +562,31 @@ fn read_layer(raw: Node<'_>, names: &Names, whole: bool, out: &mut Reading) -> L
     if let Some(list) = raw.get("overrides") {
         layer.overrides = overrides(list, names, out);
     }
-    several_old_codes(&layer.codes, "[codes]", &["codes"], out);
+    let reported = || CATALOGUE.lints.values().filter(|lint| lint.is_reported());
+    several_old_codes(reported(), &layer.codes, "[codes]", &["codes"], out);
     for entry in &layer.overrides {
         let place = format!("[[overrides]] {}", repr::quote(&entry.name));
-        several_old_codes(&entry.codes, &place, &["overrides"], out);
+        several_old_codes(reported(), &entry.codes, &place, &["overrides"], out);
     }
     layer
 }
 
-/// Says which entry to write where a table sets several codes that one lint
-/// took over in one language or platform: the most severe of them counts.
+/// Says which entry to write where a table sets several codes that one of
+/// `lints` took over in one language or platform: the most severe of them counts.
 // unproved(pending #5360)
-fn several_old_codes(levels: &Levels, place: &str, path: &[&str], out: &mut Reading) {
+fn several_old_codes<'a>(
+    lints: impl Iterator<Item = &'a Entry>,
+    levels: &Levels,
+    place: &str,
+    path: &[&str],
+    out: &mut Reading,
+) {
     let set = |code: &str| {
         levels
             .iter()
             .find_map(|(name, level)| (name == code).then_some(*level))
     };
-    for lint in CATALOGUE.lints.values().filter(|lint| lint.is_reported()) {
+    for lint in lints {
         if set(&lint.code).is_some() {
             continue;
         }
@@ -1424,5 +1431,42 @@ mod tests {
         for (code, _) in RETIRED_CODES {
             assert_eq!(check_of_code(code), None, "{code} is retired, not known");
         }
+    }
+
+    #[test]
+    fn a_lint_that_took_over_several_set_codes_names_the_entry_to_write() {
+        let lint = CATALOGUE.lint("schedule_gap").unwrap();
+        let said = |levels: &[(&str, Level)]| {
+            let levels: Levels = levels
+                .iter()
+                .map(|(code, level)| ((*code).to_owned(), *level))
+                .collect();
+            let mut out = Reading::default();
+            several_old_codes(
+                std::iter::once(lint),
+                &levels,
+                "[codes]",
+                &["codes"],
+                &mut out,
+            );
+            out.issues
+        };
+        let old = [
+            ("eql_maxspan_lookback", Level::Info),
+            ("eql_maxspan_window", Level::Warning),
+        ];
+        let issues = said(&old);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, codes::LINT_CODE_WITHOUT_EFFECT);
+        assert_eq!(issues[0].severity, Severity::Warning);
+        assert_eq!(issues[0].field_path, ["codes"]);
+        assert_eq!(
+            issues[0].message,
+            "lint.toml [codes]: schedule_gap replaced eql_maxspan_lookback and eql_maxspan_window \
+             for eql, and the most severe level counts. Write schedule_gap = \"warning\""
+        );
+        // One old code alone is its setting, and the lint's own entry wins.
+        assert!(said(&old[..1]).is_empty());
+        assert!(said(&[old[0], old[1], ("schedule_gap", Level::Off)]).is_empty());
     }
 }
