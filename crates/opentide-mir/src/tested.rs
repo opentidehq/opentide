@@ -13,13 +13,15 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::truth::{all, any, not};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means, one as formal_one};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Case;
 use opentide_semantics::words::{Elements, Quantor};
 
+use crate::budget::{Budget, DEFAULT_BUDGET};
+use crate::compared::{Comparison, compare_ready, ready};
 #[cfg(verus_keep_ghost)]
-use crate::compared::is_of;
-use crate::compared::{Comparison, compare};
+use crate::compared::{is_of, is_ready};
+use crate::given::Ended;
+#[cfg(verus_keep_ghost)]
+use crate::given::is_unanswered;
 use crate::keyed::{again, all_again, one};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
@@ -28,9 +30,9 @@ use crate::value::{value_of, values_of};
 /// How a test compares, its options taken.
 #[verus_verify]
 #[derive(Clone, Copy)]
-pub struct Testing {
+pub struct Testing<'a> {
     /// How one value compares with one other.
-    pub by: Comparison,
+    pub by: Comparison<'a>,
     /// How many of the values must match.
     pub matches: Quantor,
     /// What a tested list does.
@@ -46,8 +48,8 @@ pub struct Testing {
 verus! {
 
 /// Whether these are the options of a test in an environment.
-pub open spec fn is_test(of: Testing, e: Env, p: means::Test) -> bool {
-    &&& is_of(of.by, e, p)
+pub open spec fn is_test(of: Testing<'_>, e: Env, own: Map<Text, Text>, p: means::Test) -> bool {
+    &&& is_of(of.by, e, own, p)
     &&& of.matches == taken(e, p.matches)
     &&& of.elements == taken(e, p.elements)
     &&& of.negated == taken(e, p.negated)
@@ -172,16 +174,24 @@ proof fn lemma_one_more(
 
 } // verus!
 
-/// One value with several others; `None` where the letter case takes Unicode's
-/// tables.
+/// One value with several others.
 #[verus_spec(r =>
     ensures
-        r is None ==> by.case is Simple || by.case is Full,
-        r matches Some(r) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_of(by, e, p) ==> r == together(how, #[trigger] each(
-                e, own, p, value_of(*tested), values_of(*against))),
+        match r {
+            Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
+                #[trigger] is_of(by, e, own, p) ==> r == together(how, #[trigger] each(
+                    e, own, p, value_of(*tested), values_of(*against))),
+            Err(why) => is_unanswered(why),
+        },
 )]
-fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) -> Option<Truth> {
+fn matching(
+    by: Comparison<'_>,
+    how: Quantor,
+    tested: &Value,
+    against: &Vec<Value>,
+    budget: &Budget,
+) -> Result<Truth, Ended> {
+    let folded = ready(by, tested);
     let mut out = none(how);
     let mut i: usize = 0;
     proof_decl! {
@@ -198,19 +208,20 @@ fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= against@.len(),
+            folded matches Some(f) ==> is_ready(by, value_of(*tested), f@),
             t == value_of(*tested),
             all == values_of(*against),
-            forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, p)
+            forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, own, p)
                 ==> out == together(how, #[trigger] each(e, own, p, t, all.take(i as int))),
         decreases against@.len() - i,
     ))]
     while i < against.len() {
-        let here = compare(by, tested, &against[i])?;
+        let here = compare_ready(by, &folded, tested, &against[i], budget)?;
         proof_decl! { let ghost was = out; }
         out = two(how, out, here);
         proof! {
             assert forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(
-                by, e, p) implies out == together(how, #[trigger] each(
+                by, e, own, p) implies out == together(how, #[trigger] each(
                     e, own, p, t, all.take(i + 1))) by {
                 assert(here == formal::compare(e, own, p, t, all[i as int]));
                 assert(was == together(how, each(e, own, p, t, all.take(i as int))));
@@ -220,7 +231,7 @@ fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) 
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    Some(out)
+    Ok(out)
 }
 
 verus! {
@@ -402,18 +413,21 @@ pub open spec fn by_element(
 /// together.
 #[verus_spec(r =>
     ensures
-        r is None ==> by.case is Simple || by.case is Full,
-        r matches Some(r) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_of(by, e, p) ==> r == together(over, #[trigger] by_element(
-                e, own, p, how, values_of(*items), values_of(*against))),
+        match r {
+            Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
+                #[trigger] is_of(by, e, own, p) ==> r == together(over, #[trigger] by_element(
+                    e, own, p, how, values_of(*items), values_of(*against))),
+            Err(why) => is_unanswered(why),
+        },
 )]
 fn elements(
-    by: Comparison,
+    by: Comparison<'_>,
     how: Quantor,
     over: Quantor,
     items: &Vec<Value>,
     against: &Vec<Value>,
-) -> Option<Truth> {
+    budget: &Budget,
+) -> Result<Truth, Ended> {
     let mut out = none(over);
     let mut i: usize = 0;
     proof_decl! {
@@ -432,17 +446,17 @@ fn elements(
             i <= items@.len(),
             tested == values_of(*items),
             with == values_of(*against),
-            forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, p)
+            forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, own, p)
                 ==> out == together(over, #[trigger] by_element(
                     e, own, p, how, tested.take(i as int), with)),
         decreases items@.len() - i,
     ))]
     while i < items.len() {
-        let here = matching(by, how, &items[i], against)?;
+        let here = matching(by, how, &items[i], against, budget)?;
         out = two(over, out, here);
         proof! {
             assert forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(
-                by, e, p) implies out == together(over, #[trigger] by_element(
+                by, e, own, p) implies out == together(over, #[trigger] by_element(
                     e, own, p, how, tested.take(i + 1), with)) by {
                 reveal(by_element);
                 let some = by_element(e, own, p, how, tested.take(i as int), with);
@@ -454,7 +468,7 @@ fn elements(
         i += 1;
     }
     proof! { assert(tested.take(i as int) =~= tested); }
-    Some(out)
+    Ok(out)
 }
 
 verus! {
@@ -534,45 +548,59 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: means::Test, tested: Means,
 
 } // verus!
 
-/// What the comparisons of a test give; `None` where the letter case takes
-/// Unicode's tables.
+/// What the comparisons of a test give.
 #[verus_spec(r =>
     ensures
-        r is None ==> of.by.case is Simple || of.by.case is Full,
-        r matches Some(r) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_test(of, e, p) ==> r == #[trigger] compared(
-                e, own, p, value_of(*tested), values_of(*against)),
+        match r {
+            Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
+                #[trigger] is_test(of, e, own, p) ==> r == #[trigger] compared(
+                    e, own, p, value_of(*tested), values_of(*against)),
+            Err(why) => is_unanswered(why),
+        },
 )]
-fn outcome(of: Testing, tested: &Value, against: &Vec<Value>) -> Option<Truth> {
+fn outcome(
+    of: Testing<'_>,
+    tested: &Value,
+    against: &Vec<Value>,
+    budget: &Budget,
+) -> Result<Truth, Ended> {
     proof! { reveal(compared); }
     match (tested, of.elements) {
         (Value::List(items), Elements::Any | Elements::All) => {
             proof! { assert(values_of(*items).len() == items@.len()); }
             if items.is_empty() {
-                return Some(Truth::Unknown);
+                return Ok(Truth::Unknown);
             }
             let over = if matches!(of.elements, Elements::Any) {
                 Quantor::Any
             } else {
                 Quantor::All
             };
-            elements(of.by, of.matches, over, items, against)
+            elements(of.by, of.matches, over, items, against, budget)
         }
-        (Value::List(_), Elements::Single) => matching(of.by, of.matches, &Value::Missing, against),
-        _ => matching(of.by, of.matches, tested, against),
+        (Value::List(_), Elements::Single) => {
+            matching(of.by, of.matches, &Value::Missing, against, budget)
+        }
+        _ => matching(of.by, of.matches, tested, against, budget),
     }
 }
 
-/// A test's value; `None` where its letter case takes Unicode's tables, which
-/// this crate does not have.
+/// A test's value.
 #[verus_spec(r =>
     ensures
-        r is None ==> of.by.case is Simple || of.by.case is Full,
-        r matches Some(r) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_test(of, e, p) ==> r == #[trigger] formal::test(
-                e, own, p, value_of(*tested), values_of(*values)),
+        match r {
+            Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
+                #[trigger] is_test(of, e, own, p) ==> r == #[trigger] formal::test(
+                    e, own, p, value_of(*tested), values_of(*values)),
+            Err(why) => is_unanswered(why),
+        },
 )]
-pub fn test(of: Testing, tested: &Value, values: &Vec<Value>) -> Option<Truth> {
+pub(crate) fn test_within(
+    of: Testing<'_>,
+    tested: &Value,
+    values: &Vec<Value>,
+    budget: &Budget,
+) -> Result<Truth, Ended> {
     proof! {
         assert forall|e: Env, own: Map<Text, Text>, p: means::Test| true implies
             #[trigger] formal::test(e, own, p, value_of(*tested), values_of(*values)) == {
@@ -595,13 +623,28 @@ pub fn test(of: Testing, tested: &Value, values: &Vec<Value>) -> Option<Truth> {
     let tested = one(tested);
     let against = spread(values, of.elements);
     if matches!(tested, Value::Missing) && has_missing(&against) {
-        return Some(of.both_missing);
+        return Ok(of.both_missing);
     }
-    let out = outcome(of, tested, &against)?;
-    Some(match (out, of.negated) {
+    let out = outcome(of, tested, &against, budget)?;
+    Ok(match (out, of.negated) {
         (Truth::Unknown, _) => of.missing,
         (Truth::True, true) => Truth::False,
         (Truth::False, true) => Truth::True,
         (out, false) => out,
     })
+}
+
+/// The same, with the steps of one evaluation. It fails for a regular
+/// expression that is not read, or that takes more steps.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
+                #[trigger] is_test(of, e, own, p) ==> r == #[trigger] formal::test(
+                    e, own, p, value_of(*tested), values_of(*values)),
+            Err(why) => is_unanswered(why),
+        },
+)]
+pub fn test(of: Testing<'_>, tested: &Value, values: &Vec<Value>) -> Result<Truth, Ended> {
+    test_within(of, tested, values, &Budget::new(DEFAULT_BUDGET))
 }

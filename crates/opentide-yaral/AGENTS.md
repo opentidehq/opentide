@@ -18,6 +18,9 @@ walk: the diagnostics and each token's capture handed to the highlight), `src/hi
 token's capture), `src/assist.rs` (hover, completion, signature help; also public as `editor`, its
 old path), `src/catalog.rs` and `src/catalog_model.rs`. Domain modules:
 
+- `src/grammar.rs`: the grammar as a specification, read by a proof run alone. `src/parser/` is
+  proved to accept exactly it (`docs/internal/proofs.md`): a change of what the parser takes changes
+  both, and the spec yara-l-1.0.
 - `src/check/checker.rs`: `Checker`, the checks on the typed tree (sections, scope, windows,
   outcomes, condition, options, the catalogues).
 - `src/check/nodes.rs`: the walk's step per node kind.

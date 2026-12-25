@@ -3599,12 +3599,12 @@ fn upstream_ref(git_dir: &Path, branch: &str) -> Option<Upstream> {
 fn candidate_refs(repo: &Repo, git_dir: &Path) -> (Vec<String>, Option<String>) {
     let head_branch = current_branch(repo);
     let remote_default = remote_default_branch(repo);
-    let tracked = head_branch
+    let followed = head_branch
         .as_deref()
         .and_then(|branch| upstream(git_dir, branch));
     let mut candidates: Vec<String> = Vec::new();
     let mut last_resort = None;
-    if let (Some((upstream, own)), Some(branch)) = (&tracked, &head_branch) {
+    if let (Some((upstream, own)), Some(branch)) = (&followed, &head_branch) {
         let is_default = match &remote_default {
             Some(default) => branch == default,
             None => DEFAULT_BRANCH_NAMES.contains(&branch.as_str()),
@@ -4137,11 +4137,11 @@ fn changed_in_folders_against(
         for name in names {
             let relative = path_of(name);
             let before = committed.get(name);
-            let tracked = work.tracked(&relative).is_some();
+            let in_index = work.tracked(&relative).is_some();
             let differs = match on_disk.get(name) {
                 // Deleted from the work tree: a change only if the baseline had it.
                 None => before.is_some(),
-                Some(_) if !tracked && work.ignored(&relative, &repo.odb) => {
+                Some(_) if !in_index && work.ignored(&relative, &repo.odb) => {
                     // Ignored and untracked: `git ls-files --exclude-standard`
                     // skips it; `git diff` still reports a baseline file the
                     // index no longer holds.
@@ -4149,7 +4149,7 @@ fn changed_in_folders_against(
                 }
                 // Untracked, or no longer in the index: the baseline's file
                 // reads as deleted, and the one on disk as new.
-                Some(_) if !tracked => true,
+                Some(_) if !in_index => true,
                 Some(bytes) => before.is_none_or(|id| {
                     work.stored_id(&relative, bytes, &repo.odb)
                         .is_none_or(|stored| stored != *id)

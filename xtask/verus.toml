@@ -61,7 +61,8 @@ verified = [
   "opentide-eql",
   # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
   # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
-  # `check`: string values and the escape quick fix agree with the check (#2670).
+  # `check`: string values and the escape quick fix agree with the check (#2670);
+  # `parser`: accepts exactly the queries `grammar` does (#5188).
   "opentide-esql",
   # `check`: the tables' scopes, each node's parent and the functions over
   # it, read from an abstract preorder (#2671).
@@ -144,6 +145,10 @@ verified = [
   "opentide-lower",
   # What those proofs take as given of doubles: its functions are trusted.
   "opentide-real",
+  # What they take as given of characters: Unicode's tables, which are data.
+  "opentide-unicode",
+  # And of time zones: the database's files (#5234).
+  "opentide-zones",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
@@ -201,6 +206,7 @@ verified = [
   "opentide-yara",
   # `lexer`: the quote scan's memo answers as the scan without it does,
   # within three reads per byte, and the post-pass keeps the tiling (#2639);
+  # `cst`: the parser refuses exactly what libsinsp's grammar does (#4821);
   # `expr`: libsinsp's unescaping, and escaping it reads back;
   # `event_types`: the evt.num comparisons decided for every event, and
   # code sets are sets of the universe, `len` their count; `loader`: list
@@ -256,18 +262,34 @@ verified = [
 # it fails (out of scope), `pending = N` the issue that plans its proofs.
 # `cargo xtask verify-scope` fails for a crate in neither list (#4115).
 unverified = [
-  { crate = "opentide-ci-anchor", rule = 1, reason = "no code: a manifest whose dependencies turn on the features CI's test shards build with" },
+  { crate = "opentide-ci-anchor", rule = 1, shipped = false, reason = "no code: a manifest whose dependencies turn on the features CI's test shards build with" },
   { crate = "opentide", rule = 1, reason = "the SDK facade: re-exports and thin wrappers over crates that carry the proofs, no logic of its own to specify" },
-  { crate = "opentide-fuzz", rule = 2, reason = "the fuzz targets' generators and oracles: a flaw is a missed finding in testing, never a wrong answer for a user" },
-  { crate = "opentide-fuzz-engine", rule = 4, reason = "LibAFL's core and SanitizerCoverage hooks: the logic is an outside fuzzing library and process control" },
+  { crate = "opentide-fuzz", rule = 2, shipped = false, reason = "the fuzz targets' generators and oracles: a flaw is a missed finding in testing, never a wrong answer for a user" },
+  { crate = "opentide-fuzz-engine", rule = 4, shipped = false, reason = "LibAFL's core and SanitizerCoverage hooks: the logic is an outside fuzzing library and process control" },
   { crate = "opentide-ocsf", rule = 5, reason = "the OCSF catalogue and its path lookups: a mirror of the vendor-neutral schema's releases, held by the generator and its tests" },
   { crate = "opentide-schema-derive", rule = 4, reason = "a proc macro on syn and quote: its logic is token trees of an outside library, run at build time" },
   { crate = "opentide-wasm", rule = 4, reason = "wasm-bindgen glue over the highlighter and the language server: the logic is the binding" },
   { crate = "opentide-native", rule = 4, reason = "the PyO3 binding (bindings/python): conversions at the Python boundary through an outside library" },
   { crate = "opentide-node", rule = 4, reason = "the napi-rs binding (bindings/node): conversions at the Node boundary through an outside library" },
-  { crate = "xtask", rule = 2, reason = "repository tooling, never shipped: a flaw fails a check loudly in CI, it corrupts nothing quietly" },
-  { crate = "xtask-verus", rule = 2, reason = "the proof driver, never shipped: a flaw fails the proof job loudly, and the pin check holds its inputs" },
+  { crate = "xtask", rule = 2, shipped = false, reason = "repository tooling, never shipped: a flaw fails a check loudly in CI, it corrupts nothing quietly" },
+  { crate = "xtask-verus", rule = 2, shipped = false, reason = "the proof driver, never shipped: a flaw fails the proof job loudly, and the pin check holds its inputs" },
 ]
+
+# Every function of a shipped crate that decides something is proved, or says
+# above it why not (#5275): `// unproved(<cause>): <reason>`, or
+# `// unproved(pending #N)`. A crate is shipped unless its `unverified` entry
+# has `shipped = false`.
+[functions]
+# Whether that fails `cargo xtask verify-scope`. `false`: it prints what it
+# finds and passes, until opentide 1.6.0 has shipped.
+enforce = false
+
+# How many functions of a crate say `unproved(<cause>)`; a crate not listed
+# has none. A number rises only by hand, in the pull request that adds the
+# reason; `cargo xtask verify-scope --update-baseline` lowers one.
+[functions.no]
+opentide-esql = 3
+opentide-kql = 4
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):
@@ -720,9 +742,6 @@ baseline = [
   "crates/opentide-esql/src/ecs.rs",
   "crates/opentide-esql/src/highlight.rs",
   "crates/opentide-esql/src/lib.rs",
-  "crates/opentide-esql/src/parser/commands.rs",
-  "crates/opentide-esql/src/parser/expressions.rs",
-  "crates/opentide-esql/src/parser/processing.rs",
   "crates/opentide-esql/src/tree.rs",
   "crates/opentide-esql/src/version.rs",
   "crates/opentide-exabeam/src/assist.rs",
@@ -769,17 +788,11 @@ baseline = [
   "crates/opentide-kql/src/inspect.rs",
   "crates/opentide-kql/src/lib.rs",
   "crates/opentide-kql/src/output.rs",
-  "crates/opentide-kql/src/parser/expr.rs",
-  "crates/opentide-kql/src/parser/mod.rs",
-  "crates/opentide-kql/src/parser/reserved.rs",
-  "crates/opentide-kql/src/parser/statement.rs",
-  "crates/opentide-kql/src/parser/tabular.rs",
   "crates/opentide-kql/src/perf.rs",
   "crates/opentide-kql/src/rows_model.rs",
   "crates/opentide-kql/src/schema.rs",
   "crates/opentide-kql/src/schema/new_tree.rs",
   "crates/opentide-kql/src/shape.rs",
-  "crates/opentide-kql/src/syntax.rs",
   "crates/opentide-kql/src/syntax_util.rs",
   "crates/opentide-kuery/src/assist.rs",
   "crates/opentide-kuery/src/highlight.rs",
@@ -899,9 +912,7 @@ baseline = [
   "crates/opentide-spl/src/index.rs",
   "crates/opentide-spl/src/lib.rs",
   "crates/opentide-spl/src/parens.rs",
-  "crates/opentide-spl/src/parser/expr.rs",
   "crates/opentide-spl/src/parser/rest.rs",
-  "crates/opentide-spl/src/parser/search.rs",
   "crates/opentide-spl/src/parser/stats.rs",
   "crates/opentide-spl/src/parser/table.rs",
   "crates/opentide-spl/src/perf.rs",
@@ -965,6 +976,4 @@ baseline = [
   "crates/opentide-yaral/src/highlight.rs",
   "crates/opentide-yaral/src/inspect.rs",
   "crates/opentide-yaral/src/lib.rs",
-  "crates/opentide-yaral/src/parser/expr.rs",
-  "crates/opentide-yaral/src/parser/section.rs",
 ]

@@ -579,7 +579,7 @@ impl Lower<'_> {
         let [value, to] = parts.as_slice() else {
             return self.opaque(node);
         };
-        let row = Catalog::cached().cast_type(&self.of(to).to_ascii_lowercase());
+        let row = Catalog::cached().cast_type(&self.of(to).trim_matches('`').to_ascii_lowercase());
         let Some(function) = row.map(|row| row.function.clone()) else {
             return self.opaque(node);
         };

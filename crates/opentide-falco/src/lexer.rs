@@ -103,12 +103,13 @@ impl Default for Memo {
     }
 }
 
-/// The `"` string's rule.
+/// The `"` string's rule. A NUL stops it (`ByteSet(1)`): libsinsp's
+/// `lex_quoted_str` reads to the first one, and the string is unclosed.
 #[verus_verify]
 pub const DOUBLE: QuoteRule = QuoteRule {
     delim: 0x22,
     escape: Escape::Prev,
-    stops: ByteSet(0),
+    stops: ByteSet(1),
     unescaped: ByteSet(0),
 };
 
@@ -117,7 +118,7 @@ pub const DOUBLE: QuoteRule = QuoteRule {
 pub const SINGLE: QuoteRule = QuoteRule {
     delim: 0x27,
     escape: Escape::Prev,
-    stops: ByteSet(0),
+    stops: ByteSet(1),
     unescaped: ByteSet(0),
 };
 
@@ -1228,12 +1229,12 @@ pub open spec fn closes(b: Seq<u8>, d: u8, i: int) -> bool {
     b[i] == d && (i == 0 || b[i - 1] != 0x5Cu8)
 }
 
-/// The first delimiter at or after `j` that closes a string: the reference
-/// scan, with no memo.
+/// The first delimiter at or after `j` that closes a string, before any NUL:
+/// the reference scan, with no memo.
 pub open spec fn first_close(b: Seq<u8>, d: u8, j: int) -> Option<int>
     decreases b.len() - j,
 {
-    if j < 0 || j >= b.len() {
+    if j < 0 || j >= b.len() || b[j] == 0 {
         None
     } else if closes(b, d, j) {
         Some(j)
@@ -1244,44 +1245,46 @@ pub open spec fn first_close(b: Seq<u8>, d: u8, j: int) -> Option<int>
 
 /// Falco's quoted string under `d` (`"` or `'`), libsinsp's reading: a
 /// delimiter closes it unless a backslash comes right before it
-/// (`Escape::Prev`); a backslash takes nothing, and no byte stops it.
+/// (`Escape::Prev`); a backslash takes nothing, and a NUL stops it.
 pub open spec fn rule_of(d: u8) -> QuoteRule {
-    QuoteRule { delim: d, escape: Escape::Prev, stops: ByteSet(0), unescaped: ByteSet(0) }
+    QuoteRule { delim: d, escape: Escape::Prev, stops: ByteSet(1), unescaped: ByteSet(0) }
 }
 
-/// Falco's rules are ones the kernel scans by: no byte stops them.
+/// Falco's rules are ones the kernel scans by: a NUL alone stops them.
 proof fn lemma_rule(d: u8)
     requires
         d == 0x22u8 || d == 0x27u8,
     ensures
         rule_of(d).wf(),
-        forall|c: u8| !#[trigger] rule_of(d).stops@.contains(c),
+        forall|c: u8| #[trigger] rule_of(d).stops@.contains(c) == (c == 0u8),
         DOUBLE == rule_of(0x22u8),
         SINGLE == rule_of(0x27u8),
 {
-    assert forall|c: u8| !#[trigger] rule_of(d).stops@.contains(c) by {
+    assert forall|c: u8| #[trigger] rule_of(d).stops@.contains(c) == (c == 0u8) by {
         let i = c as u128;
-        assert((0u128 >> i) & 1u128 != 1u128) by (bit_vector);
+        assert(((1u128 >> i) & 1u128 == 1u128) == (i == 0u128)) by (bit_vector)
+            requires
+                i < 256,
+        ;
     }
 }
 
 /// The kernel's scan under Falco's rule is the reference scan: it closes
-/// after the first delimiter `first_close` finds, and fails at the end when
-/// there is none.
+/// after the first delimiter `first_close` finds, and fails when there is none.
 proof fn lemma_kernel_is_first_close(b: Seq<u8>, d: u8, j: int)
     requires
         d == 0x22u8 || d == 0x27u8,
         0 <= j,
     ensures
-        quoted_ref(b, rule_of(d), j) == match first_close(b, d, j) {
-            Some(i) => Ok::<int, int>(i + 1),
-            None => Err(b.len() as int),
+        match first_close(b, d, j) {
+            Some(i) => quoted_ref(b, rule_of(d), j) == Ok::<int, int>(i + 1),
+            None => quoted_ref(b, rule_of(d), j) is Err,
         },
         first_close(b, d, j) matches Some(i) ==> j <= i < b.len(),
     decreases b.len() - j,
 {
     lemma_rule(d);
-    if j < b.len() && !closes(b, d, j) {
+    if j < b.len() && b[j] != 0 && !closes(b, d, j) {
         lemma_kernel_is_first_close(b, d, j + 1);
     }
 }

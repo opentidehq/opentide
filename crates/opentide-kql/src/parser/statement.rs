@@ -3,8 +3,15 @@
 
 use super::reserved::{self, Place};
 use super::{P, expr, tabular};
+#[cfg(verus_keep_ghost)]
+use super::{bad, reads, ready, within};
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::TokenSet;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::group_follows;
+use vstd::prelude::*;
 
 /// `SourceFile = (LetStatement | QueryParametersStatement | Query ';'?)* ControlCommand?`:
 /// Kusto takes several queries, each ended by a `;` when a statement follows
@@ -116,9 +123,11 @@ pub(super) fn let_value(p: &mut P<'_>) {
 }
 
 /// Whether a function definition starts here: `(...) {`, or `view(...) {`.
+/// `view()` is one whatever follows it, as Kusto reads it.
 fn at_function_definition(p: &P<'_>) -> bool {
     let open = usize::from(p.current() == K::IDENT && p.nth_text(0) == "view");
-    p.nth(open) == K::L_PAREN && p.nth(p.after_group(open)) == K::L_BRACE
+    p.nth(open) == K::L_PAREN
+        && ((open == 1 && p.nth(2) == K::R_PAREN) || p.nth(p.after_group(open)) == K::L_BRACE)
 }
 
 /// Whether the value starts, past its opening parentheses, with `dynamic` or
@@ -140,7 +149,8 @@ fn is_tabular(p: &P<'_>) -> bool {
         )
     };
     match p.nth(0) {
-        K::L_PAREN => p.paren_is_tabular(0),
+        // `(a) / 2` is a value, though `(a)` alone is a table.
+        K::L_PAREN => p.paren_is_tabular(0) && !p.value_goes_on(p.after_group(0)),
         K::PRINT_KW
         | K::UNION_KW
         | K::DATATABLE_KW
@@ -154,7 +164,8 @@ fn is_tabular(p: &P<'_>) -> bool {
         K::BOOLEAN | K::NULL_KW => false,
         _ if p.any_name_at(0) => {
             let end = if p.nth(1) == K::L_PAREN {
-                p.after_group(1)
+                // `database("d").T` is a table, `f(1).b` a member of a value.
+                tabular::after_qualified_table(p).unwrap_or_else(|| p.after_group(1))
             } else {
                 1
             };
@@ -190,42 +201,38 @@ fn function_definition(p: &mut P<'_>) {
     p.done(m, K::FUNCTION_DEFINITION);
 }
 
-/// `name: type = default`
+/// `name: type = default`, the default a literal.
 pub(super) fn parameter(p: &mut P<'_>) {
     let m = p.start();
     p.expect_name_at(Place::Declared);
     p.expect(K::COLON);
     type_(p);
     if p.eat(K::EQ) {
-        expr::expr(p);
+        expr::literal(p, "the default of a parameter");
     }
     p.done(m, K::PARAMETER);
 }
 
 /// A scalar type, or `(*)` or `(col: type, ...)` for a table.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::type_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 0nat,
+)]
 pub(super) fn type_(p: &mut P<'_>) {
     let m = p.start();
-    if p.current() == K::L_PAREN {
+    if matches!(p.current(), K::L_PAREN) {
         let table = p.start();
         p.bump();
         if !p.eat(K::STAR) {
-            loop {
-                let column = p.start();
-                p.expect_name_at(Place::Declared);
-                p.expect(K::COLON);
-                if p.enter() {
-                    type_(p);
-                    p.exit();
-                }
-                p.done(column, K::TABLE_COLUMN);
-                if !p.eat(K::COMMA) {
-                    break;
-                }
-            }
+            columns(p);
         }
         p.expect(K::R_PAREN);
         p.done(table, K::TABLE_TYPE);
-    } else if p.current() == K::DYNAMIC_KW {
+    } else if matches!(p.current(), K::DYNAMIC_KW) {
         p.bump();
     } else {
         scalar_type_name(p, false);
@@ -233,12 +240,67 @@ pub(super) fn type_(p: &mut P<'_>) {
     p.done(m, K::TYPE);
 }
 
+/// `col: type, ...`: at least one column.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::columns(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 2nat,
+)]
+fn columns(p: &mut P<'_>) {
+    proof_decl! { let ghost whole = g::columns(old(p)@.toks, old(p)@.pos); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            ready(*p),
+            within(p@, old(p)@, whole, g::columns(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            reads(p@, old(p)@, whole),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof_decl! { let ghost turn = p@; }
+        let column = p.start();
+        p.expect_name_at(Place::Declared);
+        p.expect(K::COLON);
+
+        if p.enter() {
+            type_(p);
+            p.exit();
+        }
+        p.done(column, K::TABLE_COLUMN);
+        proof! { assert(reads(p@, turn, g::column(turn.toks, turn.pos))); }
+        if !p.eat(K::COMMA) {
+            break;
+        }
+    }
+}
+
+/// The message for a `name` that is no type.
+#[verus_verify(external_body)]
+fn no_type(name: &str) -> String {
+    format!("`{name}` is not a type")
+}
+
 /// A scalar type's name, or "expected a name": `datatable(a: foo)` is an
 /// error, as Kusto knows no type `foo`; `find` takes a few more
 /// ([`reserved::is_type`]). The name is read either way.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, if g::name(old(p)@.toks, old(p)@.pos) && g::scalar_type(g::text(old(p)@.toks, old(p)@.pos), find) {
+            Some(old(p)@.pos + 1)
+        } else {
+            None
+        }),
+)]
 pub(super) fn scalar_type_name(p: &mut P<'_>, find: bool) {
     if p.name_at(0) && !reserved::is_type(p.nth_text(0), find) {
-        let message = format!("`{}` is not a type", p.nth_text(0));
+        let message = no_type(p.nth_text(0));
         p.error(&message);
     }
     p.expect_name();
@@ -263,3 +325,9 @@ fn control_command(p: &mut P<'_>) {
     }
     p.done(m, K::CONTROL_COMMAND);
 }
+
+verus! {
+
+broadcast use group_follows;
+
+} // verus!

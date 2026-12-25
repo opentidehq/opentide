@@ -15,7 +15,7 @@ use opentide_mir::{
 };
 use serde_json::{Map, Value as Json, json};
 
-use super::{Case, trace};
+use super::{Case, as_run, trace};
 
 /// How many cases ran on both evaluators, and what the others lack.
 #[derive(Debug, Default)]
@@ -71,7 +71,7 @@ fn run_part(cases: &[(&Case, Json)]) -> (Vec<String>, Tally) {
     let mut tally = Tally::default();
     for (case, module) in cases {
         let mut said = Vec::new();
-        let lacked = one(case, module, &mut said);
+        let lacked = one(case, &as_run(case, module), &mut said);
         wrong.extend(
             said.into_iter()
                 .map(|what| format!("{}: the proved evaluator: {what}", case.name)),
@@ -439,6 +439,8 @@ fn lacks(of: &Lacks) -> String {
         Lacks::Budget => "budget".to_owned(),
         Lacks::Range => "range".to_owned(),
         Lacks::Module => "module".to_owned(),
+        Lacks::Zone(_) => "zone".to_owned(),
+        Lacks::Pattern(_) => "pattern".to_owned(),
     }
 }
 

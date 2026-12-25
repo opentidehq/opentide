@@ -1,11 +1,6 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-652 cases: 476 ran on both evaluators, 176 on the reference only
-    10  function DateFormat
-     4  function Decoding
-     4  function Hash
-     8  function LetterCase
+655 cases: 635 ran on both evaluators, 20 on the reference only
+     8  depth
     12  function RealFunction
-    73  function Regex
-    65  function Words

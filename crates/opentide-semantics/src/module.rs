@@ -6,7 +6,6 @@
 //! So a module and its canonical form are one value here, and that the
 //! canonical form keeps the meaning is a fact about how a module is read into
 //! this type.
-
 use vstd::prelude::*;
 
 use crate::truth::Truth;
@@ -1077,21 +1076,21 @@ pub ghost enum Function {
         /// What a failure gives.
         on_fail: Choice<OnUrlFail>,
         /// How the bytes are read.
-        charset: Option<Text>,
+        charset: Option<Charset>,
     },
     /// A text read as base64.
     Base64Decode {
         /// What a failure gives.
         on_fail: Choice<OnFail>,
         /// How the bytes are read.
-        charset: Option<Text>,
+        charset: Option<Charset>,
     },
     /// A text read as hexadecimal.
     HexDecode {
         /// What a failure gives.
         on_fail: Choice<OnFail>,
         /// How the bytes are read.
-        charset: Option<Text>,
+        charset: Option<Charset>,
     },
     /// A digest of the text's UTF-8 bytes.
     Hash {

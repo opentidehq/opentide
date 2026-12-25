@@ -24,7 +24,7 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Text, Value as Means, column, listed, over};
 
 use crate::budget::deeper;
-use crate::called::{Ready, call, ready, takes};
+use crate::called::{Ready, call_within, ready, takes};
 #[cfg(verus_keep_ghost)]
 use crate::called::{is_ready, left_of};
 use crate::columns::{column_of_row, columns, leaves};
@@ -32,7 +32,7 @@ use crate::columns::{column_of_row, columns, leaves};
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
-use crate::given::{Ended, Kernel, Lacks, Row};
+use crate::given::{Ended, Lacks, Row};
 #[cfg(verus_keep_ghost)]
 use crate::given::{ends, given_of, is_fate, lacking};
 use crate::keyed::{again, one};
@@ -57,7 +57,7 @@ use crate::table::{lines_of, paired};
 use crate::taken::{every, some, testing};
 #[cfg(verus_keep_ghost)]
 use crate::taken::{lemma_list_filter, lemma_list_map, of_item};
-use crate::tested::test;
+use crate::tested::test_within;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
@@ -638,9 +638,9 @@ fn call_of(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
             ..
         } => {
             let start = term(w, origin, at);
-            call(w.env, of, &values, each_element, Some(&start))
+            call_within(w.env, of, &values, each_element, Some(&start), w.budget)
         }
-        _ => call(w.env, of, &values, each_element, None),
+        _ => call_within(w.env, of, &values, each_element, None, w.budget),
     }
 }
 
@@ -1082,12 +1082,9 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
     }
     let v = term(w, &p.test, at)?;
     let values = terms(w, &p.values, at)?;
-    let of = testing(w.env, p)?;
+    let of = testing(w.env, &w.module.tokenizers, p)?;
     hold_test(w.budget, of.by, &v, &values)?;
-    match test(of, &v, &values) {
-        Some(t) => Ok(t),
-        None => Err(Ended::Lacks(Lacks::Function(Kernel::LetterCase))),
-    }
+    test_within(of, &v, &values, w.budget)
 }
 
 /// What an open one says.

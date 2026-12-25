@@ -176,7 +176,7 @@ impl Lowering<'_> {
     fn each_word(&self, reads: Reads, at: ByteSpan) -> Term {
         let mut of = Term::call("capture", vec![self.whole(reads, at)])
             .with("pattern", scan::WORD)
-            .with("dialect", "oniguruma")
+            .with("dialect", "pcre")
             .with("case", "exact")
             .with("all", true);
         if reads == Reads::All {

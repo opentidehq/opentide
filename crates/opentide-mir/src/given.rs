@@ -1,6 +1,5 @@
 //! What an environment file gives (specs/mir.md, "JSON form"), and why a part
 //! of a module has no value.
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -12,9 +11,11 @@ use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, read_pattern};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value as Means};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Word;
+use opentide_semantics::words::{Case, Dialect, Word};
 
 use crate::compared::same_text;
 use crate::keyed::{again, same_keys};
@@ -81,22 +82,6 @@ pub struct Environment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[verus_verify]
 pub enum Kernel {
-    /// Unicode's letter cases.
-    LetterCase,
-    /// Unicode's white space.
-    Space,
-    /// Unicode's words, or those of a tokenizer's pattern.
-    Words,
-    /// Regular expressions.
-    Regex,
-    /// Time zones other than UTC.
-    Zone,
-    /// Dates in a format.
-    DateFormat,
-    /// Digests.
-    Hash,
-    /// Base64, hexadecimal and URL decoding.
-    Decoding,
     /// Roots, logarithms and trigonometry.
     RealFunction,
 }
@@ -120,11 +105,18 @@ pub enum Lacks {
     /// How the open order with this `id` places a row, no candidate being
     /// known for it.
     Order(String),
+    /// A time zone of this name: the database has none.
+    Zone(String),
     /// A function.
     Function(Kernel),
+    /// How to read this regular expression: it is none that is read, or engines
+    /// don't agree on what it matches.
+    Pattern(String),
     /// Room for something that nests this deep: a text read as JSON, or a
     /// module's plans, terms and tests, each inside the next,
-    /// or lists and maps ([`MOST_NESTED`](crate::MOST_NESTED)).
+    /// or lists and maps ([`MOST_NESTED`](crate::MOST_NESTED)). A `sequence`
+    /// nests as deep as the rows that one occurrence takes: each step's `times`
+    /// together.
     Depth,
     /// Steps: it takes more than the budget allows.
     Budget,
@@ -243,7 +235,6 @@ pub open spec fn given_of(of: Environment) -> PartialEnv {
 }
 
 } // verus!
-
 verus! {
 
 /// What an environment lacks, or has in a form that is no answer.
@@ -256,6 +247,8 @@ pub open spec fn lacking(of: Environment, what: Lacks) -> bool {
         Lacks::Reference(name) => !given_of(of).references.contains_key(name@),
         Lacks::Pick => of.pick is None,
         Lacks::Estimate => !of.exact,
+        Lacks::Zone(zone) => !crate::zone::is_known(zone@),
+        Lacks::Pattern(p) => is_unread(p@),
         Lacks::Order(_)
         | Lacks::Function(_)
         | Lacks::Depth
@@ -263,6 +256,19 @@ pub open spec fn lacking(of: Environment, what: Lacks) -> bool {
         | Lacks::Range
         | Lacks::Module => true,
     }
+}
+
+/// Whether a text is a pattern that some dialect does not read.
+pub open spec fn is_unread(p: Text) -> bool {
+    exists|d: Dialect, flags: Text, case: Case, asks: Asks| #[trigger]
+        read_pattern(d, p, flags, case, asks) is None
+}
+
+/// Whether there is no answer only for want of steps or room, or for a pattern
+/// that is not read.
+pub open spec fn is_unanswered(why: Ended) -> bool {
+    why matches Ended::Lacks(what) && (what is Budget || what is Depth || (
+    what matches Lacks::Pattern(p) && is_unread(p@)))
 }
 
 /// Whether this is why there is no value, as the definition has it.
@@ -330,7 +336,6 @@ pub(crate) proof fn lemma_place<T>(of: Seq<(Text, T)>, name: Text, at: Option<in
 }
 
 } // verus!
-
 /// Where a name first stands.
 #[verus_spec(r =>
     ensures
@@ -574,7 +579,9 @@ impl Ended {
                 Lacks::Reference(name) => Lacks::Reference(name.clone()),
                 Lacks::Pick => Lacks::Pick,
                 Lacks::Estimate => Lacks::Estimate,
+                Lacks::Pattern(p) => Lacks::Pattern(p.clone()),
                 Lacks::Order(id) => Lacks::Order(id.clone()),
+                Lacks::Zone(zone) => Lacks::Zone(zone.clone()),
                 Lacks::Function(kernel) => Lacks::Function(*kernel),
                 Lacks::Depth => Lacks::Depth,
                 Lacks::Budget => Lacks::Budget,

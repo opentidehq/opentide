@@ -1,5 +1,4 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-140 cases: 121 ran on both evaluators, 19 on the reference only
-    19  function Regex
+140 cases: 140 ran on both evaluators, 0 on the reference only

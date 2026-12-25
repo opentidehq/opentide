@@ -720,8 +720,9 @@ run-by-run plan.
 
 **Folded** cuts `[first read, to)` into chunks of the platform's `max_span`, on UTC midnights where the length
 is a day or more, so that the chunks tile the span exactly. It counts per `every`-sized bin when the model
-needs no columns, dedups nothing, the period divides a day and a run's read span is whole bins (the span then
-starts on the grid of run times); otherwise it reads rows. Three runs (one in each third of the window,
+needs no columns, dedups nothing, the period divides a day and a run's read span starts and ends on a bin (the span
+then starts on the grid of run times); otherwise it reads rows. An Elastic run reads its end instant too, so it
+always reads rows. Three runs (one in each third of the window,
 seeded) are also sent one by one: the self-check.
 
 **Cost bound.** `max_queries_per_rule` counts queries, so a rule with `n` sub-queries replays `cap / n` runs.

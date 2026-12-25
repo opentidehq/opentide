@@ -2,8 +2,8 @@
 //! formal definition's types, so an option a module does not have cannot be
 //! written.
 //!
-//! Verus: out of scope (rule 3): a finite table; a test reads every word back with
-//! `opentide_mir`'s own reader
+//! What is proved: the definition reads what a word is written as as that word
+//! (`Reads`, in [`crate::made`]).
 
 pub use opentide_semantics::truth::Truth;
 pub use opentide_semantics::words::{
@@ -13,14 +13,38 @@ pub use opentide_semantics::words::{
     TriggerOp, Unit, Wildcards, WordPart,
 };
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::alike::lemma_word;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+use vstd::prelude::*;
+
 use crate::form::{Json, Value, boolean, int, text};
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads;
 
 macro_rules! words {
     ($($of:ident: $($word:ident $text:literal),+;)+) => {
-        $(impl Value for $of {
+        $(#[verus_verify]
+        impl Value for $of {
+            verus! {
+            open spec fn formal(self) -> formal::Json {
+                formal::Json::Str(match self { $($of::$word => $text@),+ })
+            }
+            }
+            #[verus_spec]
             fn json(self) -> Json {
                 match self { $($of::$word => text($text)),+ }
             }
+        }
+        verus! {
+        #[cfg(verus_keep_ghost)]
+        impl Reads for $of {
+            proof fn lemma_reads(self) {
+                $(reveal_strlit($text);)+
+                lemma_word(self, self.formal());
+            }
+        }
         })+
 
         #[cfg(test)]
@@ -79,7 +103,21 @@ words! {
     WordPart: Whole "whole", Prefix "prefix", Suffix "suffix", Phrase "phrase", AllWords "all_words";
 }
 
+#[verus_verify]
 impl Value for Truth {
+    #[rustfmt::skip]
+    verus! {
+
+open spec fn formal(self) -> formal::Json {
+    match self {
+        Self::True => formal::Json::Bool(true),
+        Self::False => formal::Json::Bool(false),
+        Self::Unknown => formal::Json::Str("unknown"@),
+    }
+}
+
+} // verus!
+    #[verus_spec]
     fn json(self) -> Json {
         match self {
             Self::True => boolean(true),
@@ -89,7 +127,30 @@ impl Value for Truth {
     }
 }
 
+verus! {
+
+#[cfg(verus_keep_ghost)]
+impl Reads for Truth {
+    proof fn lemma_reads(self) {
+        lemma_word(self, self.formal());
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl Value for OfOne {
+    #[rustfmt::skip]
+    verus! {
+
+open spec fn formal(self) -> formal::Json {
+    match self {
+        Self::Missing => formal::Json::Str("missing"@),
+        Self::Zero => formal::Json::Int(0),
+    }
+}
+
+} // verus!
+    #[verus_spec]
     fn json(self) -> Json {
         match self {
             Self::Missing => text("missing"),
@@ -97,3 +158,15 @@ impl Value for OfOne {
         }
     }
 }
+
+verus! {
+
+#[cfg(verus_keep_ghost)]
+impl Reads for OfOne {
+    proof fn lemma_reads(self) {
+        reveal_strlit("missing");
+        lemma_word(self, self.formal());
+    }
+}
+
+} // verus!

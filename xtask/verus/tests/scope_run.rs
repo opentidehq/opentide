@@ -63,6 +63,10 @@ fn verify_scope_passes_a_file_that_answers_the_question_and_fails_one_that_does_
     std::env::set_current_dir(&root).unwrap();
     let args = ScopeArgs {
         update_baseline: false,
+        base: None,
+        issues: false,
+        by_crate: false,
+        unanswered: None,
     };
 
     std::fs::write(
@@ -74,8 +78,30 @@ fn verify_scope_passes_a_file_that_answers_the_question_and_fails_one_that_does_
 
     std::fs::write(
         root.join("crates/opentide-spec/src/lib.rs"),
-        "//! A crate.\n",
+        "//! A crate.\nfn f(x: u8) -> bool { x > 1 }\n",
     )
     .unwrap();
     assert!(!run(&args).unwrap());
+
+    // The file answers, its function does not: printed, and a failure only once enforced.
+    std::fs::write(
+        root.join("crates/opentide-spec/src/lib.rs"),
+        "//! Verus: pending #1\n// unproved(soon): when there is time\nfn f(x: u8) -> bool { x > 1 }\n",
+    )
+    .unwrap();
+    assert!(run(&args).unwrap());
+    // Nor does a base that git does not know fail what is only printed.
+    let against = ScopeArgs {
+        base: Some("nowhere".to_owned()),
+        ..args.clone()
+    };
+    assert!(run(&against).unwrap());
+    let pin = std::fs::read_to_string(root.join("xtask/verus.toml")).unwrap();
+    std::fs::write(
+        root.join("xtask/verus.toml"),
+        pin.replace("[modules]", "[functions]\nenforce = true\n\n[modules]"),
+    )
+    .unwrap();
+    assert!(!run(&args).unwrap());
+    assert!(run(&against).is_err());
 }

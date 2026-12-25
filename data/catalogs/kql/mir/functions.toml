@@ -342,16 +342,16 @@ of = "function"
 names = ["tolower"]
 takes = ["string"]
 gives = "string"
-term = '{"call": "lower", "args": [{"arg": 0}], "case": "simple"}'
+term = '{"call": "join", "args": [{"call": "lower", "args": [{"call": "split", "args": [{"arg": 0}, {"const": "İ"}]}], "case": "simple", "lists": "each"}, {"const": "İ"}]}'
 status = "measured"
-source = "Asked: letter by letter; `İ` stays"
+source = "Asked: letter by letter; `İ` stays, where Unicode has `i`"
 
 [[row]]
 of = "function"
 names = ["toupper"]
 takes = ["string"]
 gives = "string"
-term = '{"call": "upper", "args": [{"call": "replace", "args": [{"arg": 0}, {"const": "ß"}, {"const": "ẞ"}], "dialect": "re2", "case": "exact"}], "case": "simple"}'
+term = '{"call": "upper", "args": [{"call": "replace", "args": [{"arg": 0}, {"const": "ß"}, {"const": "ẞ"}], "case": "exact"}], "case": "simple"}'
 status = "measured"
 source = "Asked: letter by letter, and `ß` is `ẞ`"
 

@@ -6,7 +6,7 @@
 //! here:
 //!
 //! - every reserved word is read as its keyword in any case (`aNd`), and
-//!   `every`, `first`, `cross`, `join` and `graph_*`, which are keywords only
+//!   `every`, `first`, `cross`, `join`, `left`, `right` and `graph_*`, which are keywords only
 //!   where the grammar takes them, as names ([`K::IDENT`]);
 //! - a `/` after an operand is the division operator, unless what it starts
 //!   can only be the regular expression of a new statement (`/web/ = $e.x`);

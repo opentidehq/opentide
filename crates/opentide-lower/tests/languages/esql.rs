@@ -70,7 +70,7 @@ fn a_blank_index_name_is_a_box() {
         let lowered = lower(query, Context::default()).unwrap();
         assert_eq!(lowered.gave_up, None, "{query}");
         let module = lowered.module.write();
-        assert!(module.contains(r#""box":"source""#), "{query}: {module}");
+        assert!(module.contains(r#""box":"esql""#), "{query}: {module}");
         assert!(!module.contains(r#""node":"source""#), "{query}: {module}");
     }
 }
@@ -109,4 +109,30 @@ fn the_text_of_a_flattened_fraction_is_a_box() {
     let query = "FROM t | EVAL z = FIELD_EXTRACT(f, \"k\")";
     let module = lower(query, Context::default()).unwrap().module.write();
     assert!(module.contains(r#""box":"FIELD_EXTRACT""#), "{module}");
+}
+
+/// #5221: a star in backquotes is a character of the name, and one outside them a wildcard
+/// whatever else the pattern quotes. A quoted type is that type.
+#[test]
+fn quotes_change_neither_a_wildcard_nor_a_type() {
+    let lowered = |query: &str| {
+        lower(query, Context { limit: None })
+            .map_or_else(|e| panic!("{query}: {e}"), |l| l.module.write())
+    };
+    let row = "ROW `my-*b` = 1, `my-xb` = 2, `my-field.a` = 3";
+    for (pattern, plain) in [
+        ("`my-*`b", "`my-*b`"),
+        ("`my-`*b", "`my-*b`, `my-xb`"),
+        ("`my-field`.*", "`my-field.a`"),
+    ] {
+        for command in ["KEEP", "DROP"] {
+            let columns = |list: &str| {
+                let of = lowered(&format!("{row} | {command} {list}"));
+                ["my-*b", "my-xb", "my-field.a"].map(|name| of.matches(name).count())
+            };
+            assert_eq!(columns(pattern), columns(plain), "{command} {pattern}");
+        }
+    }
+    let boxed = |query: &str| lowered(query).to_lowercase().matches("unresolved").count();
+    assert_eq!(boxed("ROW a = 1::`keyword`"), boxed("ROW a = 1::keyword"));
 }

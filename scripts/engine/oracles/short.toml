@@ -4,7 +4,7 @@
 # accepts and ours refuses, where that parser is not the vendor's last word.
 #
 # A new form of a language needs a token here, or a construct when its words mean something only
-# there. The count grows as tokens^length: keep a language's total under a million, which the
+# there. The count grows as tokens^length: keep a language's total under two million, which the
 # nightly compares in a few minutes.
 
 [[kql]]
@@ -24,6 +24,35 @@ tokens = [
   "\"s\"", "-",
 ]
 length = 4
+
+# The three levels of comparisons, and where a `*` stands among them (#5346).
+[[kql]]
+name = "comparisons"
+frames = ["T | where a {}", "T | where * {}"]
+tokens = [
+  "== b", "<> b", "< b", ">= b", "=~ b", "has b", "matches regex 's'", ": b", "in (1)", "!in (1)",
+  "between (1 .. 2)", "== *", "< *", "has *", ": *", "+ *", "- - *", "+ 1", "and b",
+]
+length = 4
+
+[[kql]]
+name = "operator words"
+frames = [
+  "T | where a {} b", "T | where a {} (b)", "T | where a {} (b, b)", "T | where * {} b",
+  "T | where {}(a, b)", "T | where {} == b",
+]
+tokens = [
+  "has", "!has", "has_cs", "!has_cs", "contains", "!contains", "contains_cs", "!contains_cs",
+  "containscs", "!containscs", "notcontains", "!notcontains", "notcontainscs", "!notcontainscs",
+  "startswith", "!startswith", "startswith_cs", "!startswith_cs", "endswith", "!endswith",
+  "endswith_cs", "!endswith_cs", "hasprefix", "!hasprefix", "hasprefix_cs", "!hasprefix_cs",
+  "hassuffix", "!hassuffix", "hassuffix_cs", "!hassuffix_cs", "like", "!like", "likecs",
+  "!likecs", "notlike", "!notlike", "notlikecs", "!notlikecs", "has_any", "!has_any", "has_all",
+  "!has_all", "has_ipv4", "!has_ipv4", "has_ipv4_prefix", "!has_ipv4_prefix", "has_any_ipv4",
+  "!has_any_ipv4", "has_any_ipv4_prefix", "!has_any_ipv4_prefix", "in", "!in", "in~", "!in~",
+  "between", "!between", "matches", "!matches",
+]
+length = 1
 
 [[kql]]
 name = "sorting"
@@ -213,6 +242,355 @@ tokens = [
 ]
 length = 1
 
+# One alphabet for each operator and statement (#5222), of three tokens as most mistakes need no
+# more. What two of a token would only repeat (`kind = weak`) is one token.
+[[kql]]
+name = "let and functions"
+frames = ["let f = {}; T", "let f = (a:int) { {} }; T", "let f = ({}) { 1 }; T", "let f = view {}; T"]
+tokens = ["f", "=", "(", ")", "{", "}", "a", ":", "int", ";", "1", ","]
+length = 3
+
+[[kql]]
+name = "let values"
+frames = ["let x = {}; x", "{}"]
+tokens = ["(", ")", "T", "|", "take", "1", "+", "f", "and", ":"]
+length = 4
+
+[[kql]]
+name = "statements"
+tokens = ["let x = 1", "T", ";", "| take 1", "declare query_parameters(a:int)", "(", ")"]
+length = 4
+
+[[kql]]
+name = "defaults"
+frames = ["declare query_parameters(a:int = {}); T", "let f = (x:int = {}) { 1 }; T"]
+tokens = ["1", "-1", "-", "'s'", "f", "(", ")", "dynamic", ",", "[", "]", "+", "."]
+length = 3
+
+[[kql]]
+name = "table types"
+frames = ["let f = (x: {}) { 1 }; T", "datatable(x: {})[1]"]
+tokens = ["(", ")", "*", "a", ":", "int", "dynamic", ","]
+length = 4
+
+[[kql]]
+name = "datatable"
+frames = ["datatable {}", "datatable (a:int) {}", "print f(datatable (a:int) {})"]
+tokens = ["(", ")", "a", ":", "int", ",", "[", "]", "1", "- 1", "-1"]
+length = 4
+
+[[kql]]
+name = "externaldata"
+frames = ["externaldata (a:int) {}", "externaldata (a:int) ['u'] {}", "T | externaldata {}"]
+tokens = ["(", ")", "a", "=", ",", "[", "]", "'u'", "with", "1"]
+length = 4
+
+[[kql]]
+name = "dynamic"
+frames = ["print dynamic({})"]
+tokens = ["[", "]", "{", "}", "'a'", ":", ",", "1", "-", "null", "a"]
+length = 4
+
+[[kql]]
+name = "typed values in dynamic"
+frames = ["print dynamic({})", "print dynamic([{}])", "print dynamic({'a': {}})"]
+tokens = [
+  "datetime(null)", "long(1)", "int(1)", "real(1)", "decimal(1)", "1d", "dynamic(1)", "-", "1",
+  "'a'", ",",
+]
+length = 3
+
+[[kql]]
+name = "tables as arguments"
+frames = ["f({})", "f(x = {})"]
+tokens = ["(", ")", "T", "| take 1", "print 1", "1", ",", "g(1)"]
+length = 5
+
+[[kql]]
+name = "tables elsewhere"
+frames = ["let x = {}; x", "T | join {} on a"]
+tokens = [
+  "arg('')", "database('d')", "cluster('c')", ".T", ".['T']", ".database('d')", ".g(1)", "T",
+  "(", ")", "| take 1",
+]
+length = 4
+
+[[kql]]
+name = "strings side by side"
+frames = ["print {}", "print dynamic([{}])"]
+tokens = ["'a'", "@'b'", "h'c'", "+", "(", ")", ",", "a"]
+length = 4
+
+[[kql]]
+name = "render"
+frames = [
+  "T | render timechart {}", "T | render timechart with ({})",
+  "T | render timechart with (ycolumns = a, {})",
+]
+tokens = ["with", "(", ")", "title", "=", "'a'", ",", "series", "a", "1", "+"]
+length = 3
+
+[[kql]]
+name = "parse"
+frames = [
+  "T | parse {}", "T | parse a with {}", "T | parse kind = regex {}", "T | parse-where a with {}",
+]
+tokens = ["*", "'s'", "a", ":", "int", "with", "flags =", "regex", ","]
+length = 3
+
+[[kql]]
+name = "parse-kv"
+frames = [
+  "T | parse-kv {}", "T | parse-kv a as (a:int) {}", "T | parse-kv a as (a:int) with ({})",
+  "T | parse-kv a as ({})",
+]
+tokens = ["a", "as", "(", ")", ":", "int", "with", "quote =", "'s'", ",", "regex = 's'"]
+length = 3
+
+[[kql]]
+name = "mv-expand"
+frames = [
+  "T | mv-expand {}", "T | mv-expand a {}", "T | mvexpand kind = bag {}",
+  "T | mv-expand a to typeof({})",
+]
+tokens = [
+  "a", "=", "bagexpansion = bag", "to", "typeof", "(", ")", "int", "limit", "1", ",",
+  "with_itemindex",
+]
+length = 3
+
+[[kql]]
+name = "mv-apply"
+frames = [
+  "T | mv-apply {}", "T | mv-apply a {} on (take 1)", "T | mv-apply a {}", "T | mv-apply a on {}",
+]
+tokens = ["a", "=", "to typeof(int)", "limit", "1", "on", "(", ")", "take 1", "|", ","]
+length = 3
+
+[[kql]]
+name = "make-series"
+frames = [
+  "T | make-series {}", "T | make-series count() on a {}",
+  "T | make-series count() on a from 1 to 2 step 1 {}", "T | make-series count() {} on a step 1",
+  "T | make-series kind = nonempty count() {}",
+]
+tokens = [
+  "a", "=", "default", "on", "from", "to", "step", "in", "range(1,2,3)", "f(1)", "by", ",", "1",
+  "count()",
+]
+length = 3
+
+[[kql]]
+name = "top-nested"
+frames = [
+  "T | top-nested {}", "T | top-nested 1 of a {}", "T | top-nested 1 of a by count() {}",
+  "T | top-nested of a with others = 1 {}",
+]
+tokens = ["1", "of", "a", "with", "others", "=", "by", "count()", "asc", "nulls last", ","]
+length = 3
+
+[[kql]]
+name = "top and counts"
+frames = [
+  "T | top {}", "T | top-hitters {}", "T | sample-distinct {}", "T | sample {}", "T | limit {}",
+  "T | take {}",
+]
+tokens = [
+  "1", "by", "a", "of", "+", "desc", "nulls first", ",", "(", ")", "hint.strategy = shuffle",
+  "hint.x = 1",
+]
+length = 3
+
+[[kql]]
+name = "column lists"
+frames = [
+  "T | summarize {}", "T | summarize count() {}", "T | distinct {}", "T | extend {}",
+  "T | project {}", "T | project-away {}", "T | project-keep {}", "T | project-reorder {}",
+  "T | project-rename {}",
+]
+tokens = [
+  "by", "a", "=", "count()", ",", "hint.strategy = shuffle", "(", ")", "*", "asc", "granny-asc",
+  "['b']", ".",
+]
+length = 3
+
+[[kql]]
+name = "join"
+frames = [
+  "T | join {} on a", "T | lookup {} on a", "T | join (U) on {}", "T | join (U) {}",
+  "T | join hint.strategy = shuffle {} on a",
+]
+tokens = [
+  "kind = inner", "U", "on", "a", "(", ")", ",", "+", "|", "take 1", "$left.a == $right.a", ".",
+]
+length = 3
+
+[[kql]]
+name = "union"
+frames = ["union {}", "T | union {}", "union isfuzzy = true {}"]
+tokens = [
+  "kind = outer", "withsource =", "U", "*", "U*", "(", ")", ",", "+", "|", "take 1", "hint.x = 1",
+]
+length = 3
+
+[[kql]]
+name = "fork and partition"
+frames = [
+  "T | fork {}", "T | partition {}", "T | partition by a {}", "T | fork (take 1) {}",
+  "T | partition hint.strategy = native by a {}",
+]
+tokens = ["(", ")", "take 1", "|", "a", "=", "by", "in", "f(1)", "dynamic([1])", "{", "}", "T"]
+length = 3
+
+[[kql]]
+name = "facet"
+frames = ["T | facet {}", "T | facet by a {}"]
+tokens = ["by", "a", ",", "with", "(", ")", "take 1", "|", "count"]
+length = 4
+
+[[kql]]
+name = "scan"
+frames = [
+  "T | scan {}", "T | scan with ({})", "T | scan with (step s: true {})",
+  "T | scan with (step s {} true;)", "T | scan with (step s: true; {})",
+]
+tokens = [
+  "with", "(", ")", "step", "s", ":", "true", ";", "=>", "a", "=", "1", ",", "optional",
+  "output = last",
+]
+length = 3
+
+[[kql]]
+name = "scan clauses"
+frames = ["T | scan {}", "T | scan {} with (step s: true;)"]
+tokens = [
+  "declare", "(", ")", "a:int", "= 1", ",", "with_match_id = m", "order by a", "partition by a",
+  "with (step s: true;)",
+]
+length = 3
+
+[[kql]]
+name = "search"
+frames = ["search {}", "T | search {}", "search in (T) {}", "search kind = default {}"]
+tokens = ["in", "(", ")", "T", "T*", ",", "*", "'x'", "kind = case_sensitive", "and", "or", "a", ":"]
+length = 3
+
+[[kql]]
+name = "find"
+frames = ["find {}", "find where a == 1 {}", "find in (T) {}", "T | find {}"]
+tokens = [
+  "in", "(", ")", "T", "withsource = a", "isfuzzy = true", "where", "a", "== 1", "'x'",
+  "project a", ",", "project-smart", ":int",
+]
+length = 3
+
+[[kql]]
+name = "evaluate and invoke"
+frames = ["T | evaluate {}", "T | invoke {}", "T | evaluate f(a) {}"]
+tokens = ["f", "(", ")", "a", ",", "=", "1", "*", ":", "hint.distribution = per_node", "."]
+length = 4
+
+[[kql]]
+name = "small operators"
+frames = [
+  "T | getschema {}", "T | reduce {}", "T | reduce by a {}", "T | as {}", "T | serialize {}",
+  "T | consume {}", "T | count {}", "T | reduce by a with {}",
+]
+tokens = [
+  "a", "1", "kind = source", "by", "with", "threshold = 1", "characters =", ",", "'x'",
+  "hint.materialized = true", "as", "decodeblocks = true",
+]
+length = 3
+
+[[kql]]
+name = "graph patterns"
+frames = [
+  "G | graph-match {} project a", "G | graph-match cycles = none {} where 1 == 1",
+  "G | graph-shortest-paths output = all {} project a",
+]
+tokens = [
+  "(a)", "()", "-[e]->", "<-[e]-", "-->", "--", "<--", "-[e*1..3]->", "-[*1..2]-", ",", "-[]-",
+  "-", ">",
+]
+length = 3
+
+[[kql]]
+name = "graph edges"
+join = ""
+frames = ["G | graph-match (a){}(b) project a"]
+tokens = ["-", "[", "]", ">", "<", "a", "*", "..", "(", ")"]
+length = 4
+
+[[kql]]
+name = "graph clauses"
+frames = ["G | graph-match (a)-->(b) {}", "G | graph-shortest-paths (a)-[e*1..2]->(b) {}"]
+tokens = ["where", "a", "== 1", "project a", "=", ",", "b.c", "(x)", "cycles = all", "| take 1"]
+length = 3
+
+[[kql]]
+name = "make-graph"
+frames = ["T | make-graph {}", "T | make-graph a --> b {}", "T | make-graph a --> b with U on id {}"]
+tokens = [
+  "a", "-->", "--", "b", "with", "U", "on", "id", ",", "with_node_id = n", "partitioned-by p",
+  "(take 1)", "+", "(U)", "print",
+]
+length = 3
+
+[[kql]]
+name = "graph tables"
+frames = ["G | graph-to-table {}", "G | graph-mark-components {}"]
+tokens = [
+  "nodes", "edges", "as N", "with_node_id = n", "with_source_id = s", ",", "kind = weak",
+  "with_component_id = c", "a",
+]
+length = 3
+
+[[kql]]
+name = "sources"
+frames = ["{}", "range x {}", "range x from 1 {}", "let y = {}; y"]
+tokens = [
+  "T", "(", ")", "|", "take 1", "range", "x", "from", "1", "to", "step", "print",
+  "database('d').T",
+]
+length = 3
+
+# An operator's name with a hyphen is one word wherever it stands, unless more
+# of a name follows it.
+[[kql]]
+name = "names with a hyphen"
+frames = [
+  "T | where {} == 1", "T | extend a = f({})", "T | project {}", "T | sort by {}", "T | {}",
+  "T | mv-apply a on ({})",
+]
+tokens = [
+  "top-nested", "mv-expand", "project-away", "graph-to-table", "granny-asc", "top-nestedb",
+  "mv-expand_", "b-make-series", "bmake-series", "a.parse-kv", "a", "-", "(", ")", ",", "=",
+]
+length = 3
+
+[[kql]]
+name = "in and between"
+frames = [
+  "T | where a in {}", "T | where a between {}", "T | where a {}", "T | where a !in~ {}",
+]
+tokens = [
+  "(", ")", "a", "T | project a", ",", "1", "..", "in", "between", "!between", "has_any",
+  "dynamic([1])",
+]
+length = 3
+
+[[kql]]
+name = "toscalar"
+frames = ["print toscalar{}", "print x = toscalar({})"]
+tokens = ["(", ")", "T", "|", "take 1", "print", "1", ",", "a", "toscalar", "+"]
+length = 4
+
+[[kql]]
+name = "star terms"
+frames = ["T | where {}", "search {}"]
+tokens = ["*", "has", "==", "'x'", "matches regex", "in", "('x')", "and", "a", ":", "!=", "=~", "1"]
+length = 3
+
 [[kuery]]
 name = "words"
 tokens = [
@@ -277,6 +655,62 @@ tokens = [
 ]
 length = 4
 
+[[esql]]
+name = "names"
+frames = ["from i | enrich {}", "from i | change_point {}", "from i | rename {}"]
+tokens = ["a", "on", "with", "as", "by", "null", "=", ",", ":", ".", "`q`", "b*", "?p"]
+length = 4
+
+# Without spaces: a mode and its policy, and the pieces of one pattern, touch.
+[[esql]]
+name = "names in pieces"
+join = ""
+frames = ["from i | enrich {}", "from i | keep {}", "from i | highlight on {}"]
+tokens = ["a", " on ", " with ", "`q`", "*", ".", ":", ",", "?p", " "]
+length = 4
+
+[[esql]]
+name = "sources"
+frames = ["from {}", "from i | lookup join {}"]
+tokens = [
+  "a", "metadata", "with", "as", "on", "join", "using", ",", ":", "::data", "\"s\"", "(from b)", "| limit 1",
+]
+length = 4
+
+[[esql]]
+name = "constants"
+frames = ["from i | where a in ({})", "from i | where f(a, {{}})", "from i | where a : {}"]
+tokens = ["a", "1", "1.5", "-", "\"s\"", "true", "null", "?p", "[", "]", ",", ":", "{", "}"]
+length = 4
+
+[[esql]]
+name = "tuples"
+frames = ["from i | where ({}) in (from j)", "from i | where (a, b) {} (from j)"]
+tokens = ["a", "not", "or", "in", "is null", "==", ",", "(", ")", "-", "1", "\"s\""]
+length = 4
+
+[[esql]]
+name = "search commands"
+frames = ["from i | highlight {}", "from i | dense_vector {}", "from i | mmr {}", "from i | completion {}"]
+tokens = [
+  "a", "\"s\"", "1", "1.5", "?p", "=", ",", ".", "on", "with", "{\"k\": 1}", "limit", "null",
+]
+length = 4
+
+[[esql]]
+name = "options"
+frames = ["from i | dissect a \"s\" {}", "from i | fuse {}", "from i | mv_expand {}", "set {}; from i"]
+tokens = [
+  "a", "null", "on", "`q`", "=", "1", "\"s\"", ",", ".", "score by", "key by", "with", "{\"k\": 1}",
+]
+length = 4
+
+[[esql]]
+name = "promql"
+frames = ["promql {}"]
+tokens = ["a", "(", ")", "\"s\"", "=", "|", "| limit 1", "[5m]"]
+length = 4
+
 [[eql]]
 name = "operators"
 frames = ["any where {}"]
@@ -334,6 +768,14 @@ length = 4
 name = "conditions"
 frames = ["index=i | where {}"]
 tokens = ["a", "1", "\"s\"", "NOT", "AND", "=", "+", "(", ")", "isnull(a)", "IN"]
+length = 4
+
+# With and without a blank before the parenthesis: `NOT(` is the call of a function.
+[[spl]]
+name = "negations"
+join = ""
+frames = ["index=i | where {}"]
+tokens = ["a=1", "NOT(", "NOT ", "not(", "not ", "!", "(", ")", "=2"]
 length = 4
 
 [[spl]]

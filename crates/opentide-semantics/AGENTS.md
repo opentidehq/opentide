@@ -19,6 +19,8 @@ with it.
 | `alert` | the entry: `meaning`, `rows`, `runs`, `eval_term`, `eval_pred`, and the alert level |
 | `meaning`, `nodes`, `sequence`, `aggregate`, `keys` | what a plan, predicate and term give |
 | `function`, `test`, `number`, `text`, `value`, `truth` | the functions, tests and values |
+| `unicode`, `breaks` | what characters are to Unicode, named and not defined, since its tables are data; letter case by them; and the word boundaries of UAX #29, rule by rule |
+| `digest`, `coded`, `zone`, `dated` | digests (RFC 1321, FIPS 180-4); coded texts and charsets; the clocks of a zone, from its TZif file (RFC 9636); dates in a format |
 | `env` | traces, environments, runs, scopes, and what stops a row or a run |
 | `module`, `words` | a module, with every default filled in |
 | `part`, `given`, `formed` | the parts of a module: `position`, `well_formed` (every name a term reads is given), `admits`, `extends` |
@@ -46,8 +48,8 @@ with it.
   one it opens. Don't leave them open and `hide(..)` them instead: each `hide` of a proof makes it
   dearer, and the lists of 30 this crate had cost a proof 10 to 30 s. A proof about a plan node
   starts from its equation in `equation`, not from `table`.
-- A function whose definition nobody has written yet (a regular expression dialect, a time zone, a
-  hash, a double's arithmetic) is `uninterp`, and its doc comment says what it stands for.
+- A function whose definition nobody has written yet (a root, a logarithm, an
+  angle) is `uninterp`, and its doc comment says what it stands for.
 
 ## Test
 

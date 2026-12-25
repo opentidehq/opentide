@@ -4,7 +4,8 @@
 //! The crate is proved in full. Every function is checked by Verus against
 //! `opentide-semantics`, the formal definition; nothing here is assumed or
 //! left out; and what a proof must take as given of the standard library is
-//! in `opentide-spec` and `opentide-real`.
+//! in `opentide-spec`, `opentide-real`, `opentide-unicode` and
+//! `opentide-zones`.
 //!
 //! So far it reads, checks and writes a module: [`read`] gives the one a text
 //! writes when it is well formed, or what is wrong and where; [`Checked::write`]
@@ -75,11 +76,13 @@ mod asked;
 mod big;
 mod boxed;
 mod budget;
+mod built;
 mod by_key;
 mod by_order;
 mod called;
 mod canonical;
 mod cap;
+mod captures;
 mod cast;
 mod chained;
 mod check;
@@ -89,18 +92,24 @@ mod columns;
 mod compared;
 mod constant;
 mod consumed;
+mod converted;
+mod dated;
 mod dates;
+mod decoded;
 mod demand;
 mod deviation;
+mod digest;
 mod double;
 mod entered;
 mod evaluate;
 mod every;
 mod explained;
+mod facts;
 mod family;
 mod fill;
 mod fits;
 mod form;
+mod found;
 mod framed;
 mod free;
 mod fresh;
@@ -111,6 +120,7 @@ mod going;
 mod grid;
 mod group;
 mod grouping;
+mod groups;
 mod guard;
 mod heights;
 mod history;
@@ -122,9 +132,12 @@ mod json;
 mod keep;
 mod key_order;
 mod keyed;
+mod leads;
 mod leftover;
 mod lineage;
 mod lists;
+mod lucene;
+mod matches;
 mod matching;
 mod members;
 mod merging;
@@ -145,11 +158,15 @@ mod part;
 mod parted;
 mod past;
 mod path;
+mod pattern;
+mod perl;
 mod picks;
+mod place;
 mod plans;
 mod position;
 mod printed;
 mod provenance;
+mod quick;
 mod raising;
 mod ranked;
 mod ratio;
@@ -190,7 +207,9 @@ mod terms;
 mod tested;
 mod texts;
 mod told;
+mod tree;
 mod turns;
+mod unicode;
 mod units;
 mod value;
 mod view;
@@ -200,10 +219,12 @@ mod well;
 mod whole;
 mod window;
 mod windowed;
+mod worded;
 mod wording;
 mod words;
 mod work;
 mod write;
+mod zone;
 
 pub use address::{Network, network};
 pub use arithmetic::{Operation, arithmetic, divide};
@@ -211,12 +232,18 @@ pub use as_text::as_text;
 pub use asked::Asked;
 pub use cast::cast;
 pub use check::{Fault, Where, check};
+#[cfg(verus_keep_ghost)]
+pub use checked::is_form;
 pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
+pub use dated::{format_time, is_format, is_read_format, parse_time};
 pub use dates::{date_diff, date_part, fixed_zone};
+pub use decoded::{base64_decoded, hex_decoded, url_decoded};
+pub use digest::hash;
 
 pub use budget::{DEFAULT_BUDGET, MOST_NESTED};
 pub use called::call;
+pub use captures::{Sought, Spans, find_matches};
 pub use evaluate::{AlertRow, RaisedAlert, evaluate};
 pub use given::{Answer, Answers, Ended, Environment, Kernel, Lacks, Picks, Row};
 pub use going::Read;
@@ -246,8 +273,10 @@ pub use sums::list_sum;
 pub use tested::{Testing, test};
 pub use value::Value;
 pub use walk::{Found, all_parts};
+pub use worded::{Cut, Tokenizer, all_words};
 pub use wording::{
     change_case, join_texts, position_in_text, replace_text, reverse, split_text, substring,
     text_length, trim, truncate,
 };
 pub use words::Worded;
+pub use zone::{Clocks, clock_of};

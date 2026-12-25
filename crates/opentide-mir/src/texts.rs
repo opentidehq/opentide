@@ -5,12 +5,18 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{ascii_lower, find, fold, joined, split as formal_split, starts};
+use opentide_semantics::text::{find, fold, joined, split as formal_split, starts};
+use opentide_semantics::unicode::Property;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use opentide_semantics::words::{Case, TextUnit};
 
-use crate::matching::{folded, starts_at};
+use crate::matching::starts_at;
+use crate::unicode::{folded, has, push_folded};
+#[cfg(verus_keep_ghost)]
+use crate::unicode::{lemma_fold_add, lemma_fold_push};
 
 /// How many units a character takes.
 #[verus_spec(r =>
@@ -167,11 +173,37 @@ fn more(out: &mut Vec<char>, s: &[char], from: usize, to: usize) {
     }
 }
 
+/// What trimming takes away.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub(crate) enum Trimmed<'a> {
+    /// These characters.
+    Chars(&'a [char]),
+    /// Unicode's white space.
+    Space,
+}
+
+/// Whether it takes a character away.
+#[verus_spec(r =>
+    ensures
+        r == cut_of(of)(c),
+)]
+fn is_cut(of: Trimmed<'_>, c: char) -> bool {
+    proof! { reveal(unicode_space); }
+    match of {
+        Trimmed::Chars(chars) => is_one(c, chars),
+        Trimmed::Space => has(Property::Space, c),
+    }
+}
+
 verus! {
 
-/// What the trimming of some characters takes away.
-pub open(crate) spec fn some_of(chars: Text) -> spec_fn(char) -> bool {
-    |c: char| chars.contains(c)
+/// Whether trimming takes a character away.
+pub open(crate) spec fn cut_of(of: Trimmed) -> spec_fn(char) -> bool {
+    match of {
+        Trimmed::Chars(chars) => |c: char| chars@.contains(c),
+        Trimmed::Space => |c: char| unicode_space(c),
+    }
 }
 
 } // verus!
@@ -179,22 +211,22 @@ pub open(crate) spec fn some_of(chars: Text) -> spec_fn(char) -> bool {
 /// Without some characters at the start.
 #[verus_spec(r =>
     ensures
-        r@ == formal::trimmed_start(s@, some_of(chars@)),
+        r@ == formal::trimmed_start(s@, cut_of(of)),
 )]
-pub(crate) fn trimmed_start(s: &[char], chars: &[char]) -> Vec<char> {
+pub(crate) fn trimmed_start(s: &[char], of: Trimmed<'_>) -> Vec<char> {
     let mut from: usize = 0;
     proof! { assert(s@.skip(0) =~= s@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= s@.len(),
-            formal::trimmed_start(s@, some_of(chars@))
-                == formal::trimmed_start(s@.skip(from as int), some_of(chars@)),
+            formal::trimmed_start(s@, cut_of(of))
+                == formal::trimmed_start(s@.skip(from as int), cut_of(of)),
         ensures
-            from == s@.len() || !chars@.contains(s@[from as int]),
+            from == s@.len() || !cut_of(of)(s@[from as int]),
         decreases s@.len() - from,
     ))]
     while from < s.len() {
-        if !is_one(s[from], chars) {
+        if !is_cut(of, s[from]) {
             break;
         }
         proof! { assert(s@.skip(from as int).skip(1) =~= s@.skip(from + 1)); }
@@ -207,22 +239,22 @@ pub(crate) fn trimmed_start(s: &[char], chars: &[char]) -> Vec<char> {
 /// And at the end.
 #[verus_spec(r =>
     ensures
-        r@ == formal::trimmed_end(s@, some_of(chars@)),
+        r@ == formal::trimmed_end(s@, cut_of(of)),
 )]
-pub(crate) fn trimmed_end(s: &[char], chars: &[char]) -> Vec<char> {
+pub(crate) fn trimmed_end(s: &[char], of: Trimmed<'_>) -> Vec<char> {
     let mut to = s.len();
     proof! { assert(s@.take(to as int) =~= s@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             to <= s@.len(),
-            formal::trimmed_end(s@, some_of(chars@))
-                == formal::trimmed_end(s@.take(to as int), some_of(chars@)),
+            formal::trimmed_end(s@, cut_of(of))
+                == formal::trimmed_end(s@.take(to as int), cut_of(of)),
         ensures
-            to == 0 || !chars@.contains(s@[to - 1]),
+            to == 0 || !cut_of(of)(s@[to - 1]),
         decreases to,
     ))]
     while to > 0 {
-        if !is_one(s[to - 1], chars) {
+        if !is_cut(of, s[to - 1]) {
             break;
         }
         proof! { assert(s@.take(to as int).drop_last() =~= s@.take(to - 1)); }
@@ -309,7 +341,7 @@ pub(crate) fn first_of(s: &[char], v: &[char], from: usize) -> Option<usize> {
 verus! {
 
 /// Where a text occurs in the rest of another.
-proof fn lemma_find_rest(s: Text, v: Text, from: int, at: nat)
+pub(crate) proof fn lemma_find_rest(s: Text, v: Text, from: int, at: nat)
     requires
         0 <= from <= s.len(),
         from <= at,
@@ -376,71 +408,193 @@ pub(crate) fn split(s: &[char], by: &[char]) -> Vec<Vec<char>> {
 
 verus! {
 
-/// A text folded by a case that keeps its length.
-proof fn lemma_folds(case: Case, s: Text, from: int, to: int)
+/// Where the characters of a text begin once it is folded: how long each of its
+/// starts is then.
+pub open(crate) spec fn are_places(case: Case, s: Text, places: Seq<usize>) -> bool {
+    &&& places.len() == s.len() + 1
+    &&& forall|i: int| 0 <= i <= s.len() ==> #[trigger] places[i] == fold(case, s.take(i)).len()
+}
+
+/// A part of a text, folded, is a part of the folded text.
+proof fn lemma_part(case: Case, s: Text, places: Seq<usize>, from: int, to: int)
     requires
-        case is Exact || case is Ascii,
+        are_places(case, s, places),
         0 <= from <= to <= s.len(),
     ensures
-        fold(case, s).len() == s.len(),
-        fold(case, s.subrange(from, to)) == fold(case, s).subrange(from, to),
+        places[from] <= places[to] <= fold(case, s).len(),
+        fold(case, s.subrange(from, to)) == fold(case, s).subrange(
+            places[from] as int,
+            places[to] as int,
+        ),
 {
-    assert(fold(case, s.subrange(from, to)) =~= fold(case, s).subrange(from, to));
+    let (a, b, c) = (s.take(from), s.subrange(from, to), s.skip(to));
+    lemma_fold_add(case, a, b);
+    lemma_fold_add(case, a + b, c);
+    assert(a + b =~= s.take(to));
+    assert(a + b + c =~= s);
+    assert(fold(case, b) =~= fold(case, s).subrange(places[from] as int, places[to] as int));
 }
 
-/// The one start of a text that is a value but for the letters from A to Z has
-/// its length.
-proof fn lemma_alike(s: Text, v: Text, case: Case, n: nat)
+/// No start of a text is a value, from a length on.
+proof fn lemma_none(s: Text, v: Text, case: Case, n: nat)
     requires
-        case is Exact || case is Ascii,
-        n <= v.len(),
-    ensures
-        formal::alike(s, v, case, n) == if starts(fold(case, s), fold(case, v)) {
-            Some(v.len())
-        } else {
-            None
-        },
-    decreases v.len() - n,
-{
-    lemma_folds(case, v, 0, 0);
-    lemma_folds(case, s, 0, 0);
-    if n <= s.len() {
-        lemma_folds(case, s, 0, n as int);
-        assert(s.subrange(0, n as int) =~= s.take(n as int));
-        assert(fold(case, s).subrange(0, n as int) =~= fold(case, s).take(n as int));
-        lemma_folds(case, s.take(n as int), 0, 0);
-        if n < v.len() {
-            lemma_alike(s, v, case, n + 1);
-        } else if fold(case, s.take(n as int)) != fold(case, v) {
-            lemma_longer(s, v, case, n + 1);
-        }
-    }
-}
-
-/// No longer start is.
-proof fn lemma_longer(s: Text, v: Text, case: Case, n: nat)
-    requires
-        case is Exact || case is Ascii,
-        n > v.len(),
+        forall|m: int| n <= m <= s.len() ==> fold(case, #[trigger] s.take(m)) != fold(case, v),
     ensures
         formal::alike(s, v, case, n) is None,
     decreases s.len() + 1 - n,
 {
     if n <= s.len() {
-        lemma_folds(case, v, 0, 0);
-        lemma_folds(case, s.take(n as int), 0, 0);
-        lemma_longer(s, v, case, n + 1);
+        assert(fold(case, s.take(n as int)) != fold(case, v));
+        lemma_none(s, v, case, n + 1);
     }
 }
 
 } // verus!
 
-/// The text with a value for each occurrence of another, or for the first;
-/// `None` where the letter case takes Unicode's tables.
+/// A text folded, and where each of its characters begins then.
 #[verus_spec(r =>
     ensures
-        r is None ==> case is Simple || case is Full,
-        r matches Some(r) ==> r@ == formal::swapped(s@, what@, new@, case, first),
+        r.0@ == fold(case, s@),
+        are_places(case, s@, r.1@),
+)]
+fn placed(case: Case, s: &[char]) -> (Vec<char>, Vec<usize>) {
+    let mut all: Vec<char> = Vec::with_capacity(s.len());
+    let mut places: Vec<usize> = Vec::with_capacity(s.len());
+    let mut i: usize = 0;
+    proof! {
+        lemma_fold_push(case, s@, 'a');
+        assert(s@.take(0) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            all@ == fold(case, s@.take(i as int)),
+            places@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] places@[k] == fold(case, s@.take(k)).len(),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        places.push(all.len());
+        push_folded(&mut all, case, s[i]);
+        proof! {
+            lemma_fold_push(case, s@.take(i as int), s@[i as int]);
+            assert(s@.take(i as int).push(s@[i as int]) =~= s@.take(i + 1));
+        }
+        i += 1;
+    }
+    places.push(all.len());
+    proof! { assert(s@.take(i as int) =~= s@); }
+    (all, places)
+}
+
+/// How long the shortest part of a text from a place on is that is a value but
+/// for letter case.
+#[verus_spec(r =>
+    requires
+        from <= s@.len(),
+        plain@ == fold(case, s@),
+        are_places(case, s@, places@),
+        wanted@ == fold(case, v@),
+    ensures
+        match r {
+            Some(n) => formal::alike(s@.skip(from as int), v@, case, 1) == Some(n as nat)
+                && 1 <= n <= s@.len() - from,
+            None => formal::alike(s@.skip(from as int), v@, case, 1) is None,
+        },
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the contract reads them")
+)]
+fn alike_at(
+    s: &[char],
+    v: &[char],
+    case: Case,
+    plain: &[char],
+    places: &[usize],
+    wanted: &[char],
+    from: usize,
+) -> Option<usize> {
+    let size = s.len() - from;
+    proof_decl! { let ghost rest = s@.skip(from as int); }
+    proof! {
+        assert forall|m: int| 0 <= m <= rest.len() implies {
+            &&& places@[from as int] <= places@[from + m] <= plain@.len()
+            &&& fold(case, #[trigger] rest.take(m)) == plain@.subrange(
+                places@[from as int] as int, places@[from + m] as int)
+        } by {
+            assert(rest.take(m) =~= s@.subrange(from as int, from + m));
+            lemma_part(case, s@, places@, from as int, from + m);
+        }
+        assert(rest.take(0) =~= Seq::empty());
+    }
+    let start = places[from];
+    if !starts_at(plain, start, wanted) {
+        proof! {
+            assert forall|m: int| 1 <= m <= rest.len() implies fold(case, #[trigger] rest.take(m))
+                != fold(case, v@) by {
+                if fold(case, rest.take(m)) == wanted@ {
+                    let after = plain@.skip(start as int);
+                    assert(after.take(wanted@.len() as int) =~= wanted@);
+                }
+            }
+            lemma_none(rest, v@, case, 1);
+        }
+        return None;
+    }
+    proof! {
+        assert(plain@.skip(start as int).take(wanted@.len() as int) =~= plain@.subrange(
+            start as int, start + wanted@.len()));
+    }
+    let mut n: usize = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= n <= size + 1,
+            size == s@.len() - from,
+            size < usize::MAX,
+            rest == s@.skip(from as int),
+            places@.len() == s@.len() + 1,
+            start == places@[from as int],
+            start + wanted@.len() <= plain@.len(),
+            wanted@ == fold(case, v@),
+            wanted@ == plain@.subrange(start as int, start + wanted@.len()),
+            plain@ == fold(case, s@),
+            are_places(case, s@, places@),
+            formal::alike(rest, v@, case, 1) == formal::alike(rest, v@, case, n as nat),
+        decreases size + 1 - n,
+    ))]
+    while n <= size {
+        proof! {
+            assert(rest.take(n as int) =~= s@.subrange(from as int, from + n));
+            lemma_part(case, s@, places@, from as int, from + n);
+            assert(fold(case, rest.take(n as int)).len() == places@[from + n] - start);
+        }
+        let part = places[from + n] - start;
+        if part == wanted.len() {
+            return Some(n);
+        }
+        if part > wanted.len() {
+            // It only grows.
+            proof! {
+                assert forall|m: int| n <= m <= rest.len() implies fold(
+                    case, #[trigger] rest.take(m)) != fold(case, v@) by {
+                    assert(rest.take(m) =~= s@.subrange(from as int, from + m));
+                    lemma_part(case, s@, places@, from as int, from + m);
+                    lemma_part(case, s@, places@, from + n, from + m);
+                }
+                lemma_none(rest, v@, case, n as nat);
+            }
+            return None;
+        }
+        n += 1;
+    }
+    None
+}
+
+/// The text with a value for each occurrence of another, or for the first.
+#[verus_spec(r =>
+    ensures
+        r@ == formal::swapped(s@, what@, new@, case, first),
 )]
 pub(crate) fn swapped(
     s: &[char],
@@ -448,18 +602,17 @@ pub(crate) fn swapped(
     new: &[char],
     case: Case,
     first: bool,
-) -> Option<Vec<char>> {
-    let (plain, wanted) = (folded(case, s)?, folded(case, what)?);
+) -> Vec<char> {
     let mut out: Vec<char> = Vec::new();
     if what.is_empty() {
         more(&mut out, s, 0, s.len());
         proof! { assert(out@ =~= s@); }
-        return Some(out);
+        return out;
     }
+    let (plain, places) = placed(case, s);
+    let wanted = folded(case, what);
     let mut from: usize = 0;
     proof! {
-        lemma_folds(case, s@, 0, 0);
-        lemma_folds(case, what@, 0, 0);
         assert(s@.skip(0) =~= s@);
         assert(new@.subrange(0, new@.len() as int) =~= new@);
         let all = formal::swapped(s@, what@, new@, case, first);
@@ -467,13 +620,11 @@ pub(crate) fn swapped(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            case is Exact || case is Ascii,
             from <= s@.len(),
             what@.len() > 0,
             plain@ == fold(case, s@),
-            plain@.len() == s@.len(),
+            are_places(case, s@, places@),
             wanted@ == fold(case, what@),
-            wanted@.len() == what@.len(),
             new@.subrange(0, new@.len() as int) == new@,
             out@ + formal::swapped(s@.skip(from as int), what@, new@, case, first)
                 == formal::swapped(s@, what@, new@, case, first),
@@ -481,24 +632,26 @@ pub(crate) fn swapped(
     ))]
     while from < s.len() {
         proof_decl! { let ghost (was, rest) = (out@, s@.skip(from as int)); }
-        proof! {
-            lemma_folds(case, s@, from as int, s@.len() as int);
-            assert(s@.subrange(from as int, s@.len() as int) =~= rest);
-            assert(plain@.subrange(from as int, s@.len() as int) =~= plain@.skip(from as int));
-            lemma_folds(case, rest, 0, 0);
-            lemma_alike(rest, what@, case, 1);
-        }
-        if starts_at(plain.as_slice(), from, wanted.as_slice()) {
+        let found = alike_at(
+            s,
+            what,
+            case,
+            plain.as_slice(),
+            places.as_slice(),
+            wanted.as_slice(),
+            from,
+        );
+        if let Some(n) = found {
             more(&mut out, new, 0, new.len());
-            from += what.len();
-            proof! { assert(rest.skip(what@.len() as int) =~= s@.skip(from as int)); }
+            from += n;
+            proof! { assert(rest.skip(n as int) =~= s@.skip(from as int)); }
             if first {
                 more(&mut out, s, from, s.len());
                 proof! {
                     assert(s@.subrange(from as int, s@.len() as int) =~= s@.skip(from as int));
                     assert(out@ =~= was + (new@ + s@.skip(from as int)));
                 }
-                return Some(out);
+                return out;
             }
             proof! {
                 let left = formal::swapped(s@.skip(from as int), what@, new@, case, first);
@@ -515,5 +668,5 @@ pub(crate) fn swapped(
         }
     }
     proof! { assert(out@ + s@.skip(from as int) =~= out@); }
-    Some(out)
+    out
 }

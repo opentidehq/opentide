@@ -1,12 +1,20 @@
 //! Texts: letter case, patterns of a glob, words, digits and calendar dates.
 //!
-//! What this file names and does not define (`simple_fold`,
-//! `regex_matches` and so on) is Unicode's, a vendor's or a zone table's.
-//! `evaluate` refuses a query that needs one until its kernel is proved
-//! (specs/mir.md, "In full", rule 5).
+//! What this file names and does not define (`read_real`) is the trusted reader's of
+//! `opentide-real`.
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::breaks::uax29;
+#[cfg(verus_keep_ghost)]
+use crate::lucene::read_lucene;
+#[cfg(verus_keep_ghost)]
+use crate::pattern::{Found, all_matches};
+#[cfg(verus_keep_ghost)]
+use crate::perl::{Flags, Pattern, read_perl};
+#[cfg(verus_keep_ghost)]
+use crate::unicode::{full_fold, simple_fold, unicode_digit, unicode_letter, unicode_space};
 use crate::value::{Text, Value};
 use crate::words::{Case, Dialect, Wildcards, WordPart};
 
@@ -29,19 +37,6 @@ pub open spec fn ascii_upper(c: char) -> char {
         c
     }
 }
-
-/// Unicode's simple case folding of a character.
-pub uninterp spec fn simple_fold(c: char) -> char;
-
-/// Unicode's full case folding of a character.
-pub uninterp spec fn full_fold(c: char) -> Text;
-
-/// Unicode's lower case of a text; `full` when one character may become
-/// several.
-pub uninterp spec fn unicode_lower(s: Text, full: bool) -> Text;
-
-/// Unicode's upper case of a text.
-pub uninterp spec fn unicode_upper(s: Text, full: bool) -> Text;
 
 /// "Letter case: as written; A–Z only; Unicode simple or full case folding."
 pub open spec fn fold(case: Case, s: Text) -> Text {
@@ -192,28 +187,102 @@ pub ghost struct Match {
     pub names: Seq<(Text, nat)>,
 }
 
-/// The successive matches of a pattern in a text, `None` when it is no
-/// pattern of the dialect. `whole` asks for one of the whole text.
-pub uninterp spec fn regex_matches(
+/// Which matches of a pattern are asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Asks {
+    /// Whether there is one, "anywhere".
+    Part,
+    /// Whether there is one of "the whole text".
+    Whole,
+    /// Every one, and not what a group holds.
+    Every,
+    /// The first, with its groups.
+    First,
+    /// Every one, with its groups.
+    Groups,
+}
+
+/// Whether a dialect has each of a pattern's flags.
+pub open spec fn are_flags(dialect: Dialect, flags: Text) -> bool {
+    forall|i: int|
+        0 <= i < flags.len() ==> {
+            let c = #[trigger] flags[i];
+            c == 's' || (!(dialect is Lucene) && (c == 'm' || (c == 'x' && !(dialect is Re2))))
+        }
+}
+
+/// A pattern as its dialect reads it, `None` when it "is not read".
+#[verifier::opaque_outside_module]
+pub open spec fn read_pattern(
     dialect: Dialect,
     pattern: Text,
     flags: Text,
     case: Case,
-    whole: bool,
+    asks: Asks,
+) -> Option<Pattern> {
+    if case is Full || !are_flags(dialect, flags) {
+        // "Under `full` no pattern is read."
+        None
+    } else if dialect is Lucene {
+        match read_lucene(pattern, case) {
+            Some(tree) => Some(Pattern { tree, groups: 0, names: Seq::empty() }),
+            None => None,
+        }
+    } else if dialect is Oniguruma && (asks is Every || asks is Groups) {
+        // "More than the first match in `oniguruma`."
+        None
+    } else {
+        let f = Flags {
+            case,
+            dot: flags.contains('s'),
+            lines: flags.contains('m'),
+            spaced: flags.contains('x'),
+            swapped: false,
+        };
+        read_perl(dialect, pattern, f, asks is First || asks is Groups)
+    }
+}
+
+/// A match, with the text of each group.
+pub open spec fn match_of(s: Text, found: Found, names: Seq<(Text, nat)>) -> Match {
+    Match {
+        start: found.start,
+        end: found.end.at,
+        groups: Seq::new(
+            found.end.groups.len() + 1,
+            |i: int|
+                if i == 0 {
+                    Some(s.subrange(found.start as int, found.end.at as int))
+                } else {
+                    match found.end.groups[i - 1] {
+                        Some((from, to)) => Some(s.subrange(from as int, to as int)),
+                        None => None,
+                    }
+                },
+        ),
+        names,
+    }
+}
+
+/// The matches of a pattern in a text, `None` when it "is not read".
+#[verifier::opaque_outside_module]
+pub open spec fn regex_matches(
+    dialect: Dialect,
+    pattern: Text,
+    flags: Text,
+    case: Case,
+    asks: Asks,
     s: Text,
-) -> Option<Seq<Match>>;
-
-/// Whether Unicode calls a character a letter.
-pub uninterp spec fn unicode_letter(c: char) -> bool;
-
-/// Or a digit.
-pub uninterp spec fn unicode_digit(c: char) -> bool;
-
-/// Or white space.
-pub uninterp spec fn unicode_space(c: char) -> bool;
-
-/// The words between "Unicode's word boundaries" that hold a letter or digit.
-pub uninterp spec fn uax29(s: Text) -> Seq<(nat, nat)>;
+) -> Option<Seq<Match>> {
+    match read_pattern(dialect, pattern, flags, case, asks) {
+        Some(of) => Some(
+            all_matches(dialect, of.tree, s, of.groups, asks is Whole).map_values(
+                |found: Found| match_of(s, found, of.names),
+            ),
+        ),
+        None => None,
+    }
+}
 
 /// Whether a character is one of `A-Z a-z 0-9`.
 pub open spec fn ascii_word(c: char) -> bool {
@@ -253,8 +322,18 @@ pub open spec fn stretch_end(s: Text, of: spec_fn(char) -> bool, at: nat) -> nat
 /// pattern of one word": where the words of a text stand.
 pub open spec fn words(own: Map<Text, Text>, tokenizer: Text, s: Text) -> Seq<(nat, nat)> {
     if own.contains_key(tokenizer) {
-        match regex_matches(Dialect::Pcre, own[tokenizer], Seq::empty(), Case::Exact, false, s) {
-            Some(found) => found.map_values(|m: Match| (m.start, m.end)),
+        match regex_matches(
+            Dialect::Pcre,
+            own[tokenizer],
+            Seq::empty(),
+            Case::Exact,
+            Asks::Every,
+            s,
+        ) {
+            // "Its successive matches that are not empty are the words."
+            Some(found) => found.map_values(|m: Match| (m.start, m.end)).filter(
+                |w: (nat, nat)| w.0 < w.1,
+            ),
             None => Seq::empty(),
         }
     } else if tokenizer == "letters_digits"@ {
@@ -496,9 +575,6 @@ pub open spec fn date(days: int) -> (int, int, int) {
     )
 }
 
-/// How far a zone's clocks are ahead of UTC at a time, in seconds.
-pub uninterp spec fn zone_offset(zone: Text, at: int) -> int;
-
 /// The number two digits write.
 pub open spec fn two_digits(tens: char, ones: char) -> Option<int> {
     if '0' <= tens <= '9' && '0' <= ones <= '9' {
@@ -532,15 +608,7 @@ pub open spec fn fixed_offset(zone: Text) -> Option<int> {
 
 /// What a zone's clocks and calendar show at a time.
 pub open spec fn civil(zone: Text, at: int) -> Civil {
-    let ahead = if zone == "UTC"@ {
-        0
-    } else {
-        match fixed_offset(zone) {
-            Some(ahead) => ahead,
-            None => zone_offset(zone, at),
-        }
-    };
-    let wall = at / second() + ahead;
+    let wall = at / second() + crate::zone::ahead(zone, at / second());
     let (year, month, day) = date(wall / 86400);
     Civil { year, month, day, second: wall % 86400, nano: at % second() }
 }

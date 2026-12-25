@@ -4,7 +4,6 @@
 //! `opentide_semantics::form` defines, and is proved to give just that. They
 //! call each other once for each level a value nests, and `deep` counts the
 //! levels that are left.
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -19,14 +18,15 @@ use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use opentide_semantics::words::{
-    Algorithm, As, BoxRows, Case, Clash, Clock, DateCount, DatePart, DateUnit, Depends, Dialect,
-    Dir, DropKeep, Edge, Edges, Elements, Fraction, Half, JoinKind, KeepTies, ListKey, Maps,
-    Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure, OnUrlFail, Over,
-    PastApply, PastGroups, PastKeep, PastLength, PickKind, Place, Plus, Quantor, Quotient, Repeats,
-    Span, StepTies, TextSide, TextUnit, Whole, Wildcards, WordPart,
+    Algorithm, As, BoxRows, Case, Charset, Clash, Clock, DateCount, DatePart, DateUnit, Depends,
+    Dialect, Dir, DropKeep, Edge, Edges, Elements, Fraction, Half, JoinKind, KeepTies, ListKey,
+    Maps, Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure, OnUrlFail,
+    Over, PastApply, PastGroups, PastKeep, PastLength, PickKind, Place, Plus, Quantor, Quotient,
+    Repeats, Span, StepTies, TextSide, TextUnit, Whole, Wildcards, WordPart,
 };
 
 use crate::constant::{constant, plain};
+use crate::dated::{is_format, is_read_format};
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, jsons, members};
@@ -335,7 +335,6 @@ pub open spec fn maybe_predicate(of: Option<Predicate>) -> Option<
 }
 
 } // verus!
-
 /// The two ends of a frame of rows.
 #[verus_spec(r =>
     requires
@@ -1479,12 +1478,40 @@ part! {
     }
 }
 
+/// The format of a date, in letters that `format_time` writes, or that
+/// `parse_time` reads as well.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => (if read { form::a_read_format(json(*j)) } else { form::a_format(json(*j)) }) == Some(
+                r@,
+            ),
+            Err(_) => (if read { form::a_read_format(json(*j)) } else { form::a_format(json(*j)) }) is None,
+        },
+)]
+fn date_format(j: &Json, read: bool) -> Result<String, Problem> {
+    let format = name(j)?;
+    let known = if read {
+        is_read_format(format.as_str())
+    } else {
+        is_format(format.as_str())
+    };
+    if known {
+        Ok(format)
+    } else {
+        Err(wrong(
+            j,
+            "a date's format is expected, whose letters after a `%` this function has",
+        ))
+    }
+}
+
 part! {
     /// `format_time` and its options.
     format_time_form(j, deep, 20) -> Function, form::format_time_form(readers(deep as nat), json(*j)), it => function_of(it), {
         proof! { reveal(form::format_time_form); }
         keys_of!(called, j, "format", "zone");
-        let format = must!(j, "format", v => name(v)?);
+        let format = must!(j, "format", v => date_format(v, false)?);
         let zone = or!(j, "zone", v => name_option(v)?, utc());
         Ok(Function::FormatTime { format, zone })
     }
@@ -1495,7 +1522,7 @@ part! {
     parse_time_form(j, deep, 20) -> Function, form::parse_time_form(readers(deep as nat), json(*j)), it => function_of(it), {
         proof! { reveal(form::parse_time_form); }
         keys_of!(called, j, "format", "zone", "on_fail");
-        let format = must!(j, "format", v => name(v)?);
+        let format = must!(j, "format", v => date_format(v, true)?);
         let zone = or!(j, "zone", v => name_option(v)?, utc());
         let on_fail = or!(j, "on_fail", v => option::<OnFail>(v)?, Choice::Set(OnFail::Missing));
         Ok(Function::ParseTime { format, zone, on_fail })
@@ -1534,6 +1561,34 @@ part! {
     }
 }
 
+/// A character set.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => form::a_charset(json(*j)) == Some(r),
+            Err(_) => form::a_charset(json(*j)) is None,
+        },
+)]
+fn charset(j: &Json) -> Result<Charset, Problem> {
+    proof! { reveal(form::a_charset); }
+    if let Kind::Str(s) = &j.kind {
+        let s = s.as_str();
+        if s == "UTF-8" {
+            return Ok(Charset::Utf8);
+        } else if s == "UTF-16LE" {
+            return Ok(Charset::Utf16Le);
+        } else if s == "UTF-16BE" {
+            return Ok(Charset::Utf16Be);
+        } else if s == "ISO-8859-1" {
+            return Ok(Charset::Latin1);
+        }
+    }
+    Err(wrong(
+        j,
+        "a charset is UTF-8, UTF-16LE, UTF-16BE or ISO-8859-1",
+    ))
+}
+
 part! {
     /// `url_decode` and its options.
     url_decode_form(j, deep, 20) -> Function, form::url_decode_form(readers(deep as nat), json(*j)), it => function_of(it), {
@@ -1541,7 +1596,7 @@ part! {
         keys_of!(called, j, "plus", "on_fail", "charset");
         let plus = must!(j, "plus", v => option::<Plus>(v)?);
         let on_fail = or!(j, "on_fail", v => option::<OnUrlFail>(v)?, Choice::Set(OnUrlFail::Missing));
-        let charset = may!(j, "charset", v => name(v)?);
+        let charset = may!(j, "charset", v => charset(v)?);
         Ok(Function::UrlDecode { plus, on_fail, charset })
     }
 }
@@ -1551,7 +1606,7 @@ part! {
     base64_decode_form(j, deep, 20) -> Function, form::base64_decode_form(readers(deep as nat), json(*j)), it => function_of(it), {
         keys_of!(called, j, "on_fail", "charset");
         let on_fail = or!(j, "on_fail", v => option::<OnFail>(v)?, Choice::Set(OnFail::Missing));
-        let charset = may!(j, "charset", v => name(v)?);
+        let charset = may!(j, "charset", v => charset(v)?);
         Ok(Function::Base64Decode { on_fail, charset })
     }
 }
@@ -1562,7 +1617,7 @@ part! {
         proof! { reveal(form::hex_decode_form); }
         keys_of!(called, j, "on_fail", "charset");
         let on_fail = or!(j, "on_fail", v => option::<OnFail>(v)?, Choice::Set(OnFail::Missing));
-        let charset = may!(j, "charset", v => name(v)?);
+        let charset = may!(j, "charset", v => charset(v)?);
         Ok(Function::HexDecode { on_fail, charset })
     }
 }

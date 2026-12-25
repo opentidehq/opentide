@@ -66,9 +66,19 @@ pub open(crate) spec fn ratio_of(of: Ratio) -> (int, int) {
         signed_of(r) == n,
 )]
 pub(crate) fn signed(n: i64) -> Signed {
-    let wide = i128::from(n);
+    wide(i128::from(n))
+}
+
+/// A whole number of 128 bits with its sign.
+#[verus_spec(r =>
+    requires
+        n > i128::MIN,
+    ensures
+        signed_of(r) == n,
+)]
+pub(crate) fn wide(n: i128) -> Signed {
     #[expect(clippy::cast_sign_loss, reason = "it is not below 0")]
-    let size = (if wide < 0 { -wide } else { wide }) as u128;
+    let size = (if n < 0 { -n } else { n }) as u128;
     Signed {
         minus: n < 0,
         size: Big::of(size),

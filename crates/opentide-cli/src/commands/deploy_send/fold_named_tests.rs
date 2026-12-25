@@ -359,3 +359,118 @@ fn a_link_or_a_name_that_is_not_utf8_is_no_tenants_record() {
     );
     assert!(failed.is_empty(), "{failed:?}");
 }
+
+/// Every event *run* logs, as the JSON objects a run's log holds.
+fn logged(run: impl FnOnce()) -> Vec<serde_json::Value> {
+    use std::sync::Arc;
+
+    use crate::logging::{Config, LogLayer, Sink, subscriber};
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let sink: Sink = buffer.clone();
+    let config = Config {
+        debug: true,
+        quiet: false,
+        json_lines: true,
+        colour: crate::render::text::Colour::None,
+    };
+    let redactor = crate::redact::Redactor::new(Vec::new(), Vec::new());
+    let layer = LogLayer::new(config, sink, redactor, || "12:00:00".to_owned());
+    tracing::subscriber::with_default(subscriber(layer), run);
+    let text = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The one event of *events* named *name*.
+fn event<'a>(events: &'a [serde_json::Value], name: &str) -> &'a serde_json::Value {
+    let of: Vec<_> = events.iter().filter(|e| e["event"] == name).collect();
+    match of.as_slice() {
+        [event] => event,
+        _ => panic!("not one {name}: {events:?}"),
+    }
+}
+
+/// What the fold of *root* logs.
+fn folding(root: &Path) -> Vec<serde_json::Value> {
+    logged(|| {
+        let failed = fold_named_records(&OsFs, root, &merged, &|_, _| true, Events::DONE);
+        assert!(failed.is_empty(), "{failed:?}");
+    })
+}
+
+/// Each entry the fold takes off a record is logged with what became of it,
+/// and a displaced id is warned of by name.
+#[test]
+fn what_the_fold_did_with_each_falco_entry_is_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    falco(dir.path(), "100", MERGED, Some("90"));
+    let events = folding(dir.path());
+    let displaced = event(&events, "inflight_displaced");
+    assert_eq!(displaced["displaced"], "90", "{displaced}");
+    assert_eq!(displaced["level"], "warning", "{displaced}");
+    assert_eq!(displaced["name"], "m", "{displaced}");
+    assert_eq!(event(&events, "inflight_folded")["outcome"], "displaced");
+    // The state file holds the id the record binds already.
+    let dir = tempfile::tempdir().unwrap();
+    falco(dir.path(), "100", MERGED, Some("100"));
+    let events = folding(dir.path());
+    assert_eq!(event(&events, "inflight_folded")["outcome"], "confirmed");
+    assert!(events.iter().all(|e| e["event"] != "inflight_displaced"));
+    // Its one change closed without merging.
+    let dir = tempfile::tempdir().unwrap();
+    falco(dir.path(), "100", 7, None);
+    let closed = |_: &Change| Merged::Closed;
+    let events = logged(|| {
+        let failed = fold_named_records(&OsFs, dir.path(), &closed, &|_, _| true, Events::DONE);
+        assert!(failed.is_empty(), "{failed:?}");
+    });
+    assert_eq!(event(&events, "inflight_folded")["outcome"], "abandoned");
+}
+
+/// A macro the fold moves is logged by the app and name it has.
+#[test]
+fn a_folded_macro_is_logged_by_its_app_and_name() {
+    let dir = tempfile::tempdir().unwrap();
+    macros(dir.path());
+    let events = folding(dir.path());
+    let folded = event(&events, "inflight_folded");
+    assert_eq!(folded["platform"], "splunk", "{folded}");
+    assert_eq!(folded["tenant"], "lab", "{folded}");
+    assert_eq!(folded["app"], "search", "{folded}");
+    assert_eq!(folded["name"], "corp", "{folded}");
+    assert_eq!(folded["arity"], 0, "{folded}");
+    assert_eq!(folded["outcome"], "moved", "{folded}");
+}
+
+/// A macros record that does not read is reported by its path, and a Falco
+/// records folder that cannot be listed by its own: the rest folds.
+#[test]
+fn a_macros_record_or_a_records_folder_that_does_not_read_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = macros(dir.path());
+    let broken = dir.path().join(".opentide/inflight/splunk-macros/x.json");
+    std::fs::write(&broken, "{}").unwrap();
+    let falco_folder = dir.path().join(".opentide/inflight/sysdig-falco");
+    std::fs::write(&falco_folder, "not a folder").unwrap();
+    let failed = fold_named_records(&OsFs, dir.path(), &merged, &|_, _| true, Events::DONE);
+    let said: Vec<(&str, &str)> = failed
+        .iter()
+        .map(|(path, error)| (path.as_str(), error.code))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (".opentide/inflight/sysdig-falco", "deployment_state_shape"),
+            (
+                ".opentide/inflight/splunk-macros/x.json",
+                "deployment_state_shape"
+            ),
+        ]
+    );
+    let why = &failed[0].1.message;
+    assert!(why.contains("sysdig-falco cannot be listed ("), "{why}");
+    assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{}");
+    assert!(!record.exists(), "the other tenant's record folds");
+    assert_eq!(macro_state(dir.path()).entries.len(), 1);
+}

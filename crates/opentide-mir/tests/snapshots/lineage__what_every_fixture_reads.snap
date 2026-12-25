@@ -161,6 +161,9 @@ apply
 both-missing
   reads events: every column
   decides events: a b
+boundaries-on-clocks
+  reads events: no column
+  decides events: no column
 box
   reads events: every column
   decides events: p
@@ -191,6 +194,9 @@ cidr
 cidr-of-one-address
   reads events: every column
   decides events: ip
+coded-texts
+  reads events: no column
+  decides events: no column
 compare-auto
   reads events: every column
   decides events: n
@@ -198,6 +204,9 @@ concat-missing-open
   reads events: x
   decides events: x
 constant-map
+  reads events: no column
+  decides events: no column
+dates-in-a-format
   reads events: no column
   decides events: no column
 duration-as-text
@@ -278,6 +287,9 @@ group-on-empty-row
 group-two-keys-every
   reads events: t u
   decides events: t u
+hash
+  reads events: no column
+  decides events: no column
 hop
   reads events: $time
   decides events: $time
@@ -317,6 +329,9 @@ keep-newest-per-key
 keep-ties
   reads events: every column
   decides events: n
+letter-case-of-unicode
+  reads events: no column
+  decides events: no column
 list-among-the-values
   reads events: every column
   decides events: old u
@@ -416,6 +431,30 @@ reference-columns
 reference-valid-in-an-interval
   reads events: $time ip owner
   decides events: $time ip
+regex-alternatives-in-order
+  reads events: no column
+  decides events: no column
+regex-class-negated-case
+  reads events: every column
+  decides events: f
+regex-groups
+  reads events: no column
+  decides events: no column
+regex-inline-case
+  reads events: every column
+  decides events: f
+regex-java-lines
+  reads events: every column
+  decides events: f
+regex-lucene
+  reads events: every column
+  decides events: f
+regex-replace-empty-matches
+  reads events: f
+  decides events: f
+regex-whole
+  reads events: every column
+  decides events: f
 scalar
   reads events: every column
   decides events: n
@@ -527,6 +566,9 @@ text-operators-as-auto
 text-operators-on-a-number
   reads events: x y
   decides events: x y
+trim-white-space
+  reads events: no column
+  decides events: no column
 types-differ
   reads events: every column
   decides events: n
@@ -581,6 +623,15 @@ word-pattern
 word-prefix
   reads events: every column
   decides events: u
+word-tokenizer-empty-match
+  reads events: every column
+  decides events: f
+word-uax29
+  reads events: no column
+  decides events: no column
+word-unicode
+  reads events: no column
+  decides events: no column
 word-whole
   reads events: every column
   decides events: u
@@ -590,3 +641,6 @@ write-changes-nothing
 zone-as-an-offset
   reads events: $time
   decides events: $time
+zone-changes
+  reads events: no column
+  decides events: no column

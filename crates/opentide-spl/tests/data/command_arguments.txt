@@ -879,3 +879,323 @@
 - | tstats values() as y where index=i by count
 + | tstats values(a.b) avg(x)
 + | tstats values(c), c('a')
+- index=i [search path=C:\d\ b=1]
+- index=i path = C:\d\ b=1
+- index=i path IN (C:\d\ b=1)
+- index=i path!=C:\d\ b=1
++ index=i path::C:\d\ b=1
++ index=i path="C:\\d\\"  "b"=1
++ index=i path="C:\\d\\"  (b=1)
++ index=i path="C:\\d\\"  NOT b=1
++ index=i path="C:\\d\\"  OR b=1
++ index=i path="C:\\d\\"  b
++ index=i path="C:\\d\\"  b IN (1)
++ index=i path="C:\\d\\"  b!=1
++ index=i path="C:\\d\\"  b=1
++ index=i path="C:\\d\\" "b"=1
++ index=i path="C:\\d\\" (b=1)
++ index=i path="C:\\d\\" NOT b=1
++ index=i path="C:\\d\\" OR b=1
++ index=i path="C:\\d\\" b
++ index=i path="C:\\d\\" b IN (1)
++ index=i path="C:\\d\\" b!=1
++ index=i path="C:\\d\\" b=1
++ index=i path="C:\d"\ b=1
++ index=i path=C:\d\  "b"=1
++ index=i path=C:\d\  (b=1)
++ index=i path=C:\d\  NOT b=1
++ index=i path=C:\d\  OR b=1
++ index=i path=C:\d\  b
++ index=i path=C:\d\  b IN (1)
++ index=i path=C:\d\  b!=1
++ index=i path=C:\d\  b=1
++ index=i path=C:\d\ "b"=1
+- index=i path=C:\d\ $b$=1
++ index=i path=C:\d\ (b=1)
+- index=i path=C:\d\ 5=1
++ index=i path=C:\d\ NOT b=1
++ index=i path=C:\d\ OR b=1
+- index=i path=C:\d\ OR=1
+- index=i path=C:\d\ TERM(b)=1
++ index=i path=C:\d\ b
+- index=i path=C:\d\ b = 1
+- index=i path=C:\d\ b =1
+- index=i path=C:\d\ b IN (1)
+- index=i path=C:\d\ b!=1
+- index=i path=C:\d\ b* =1
+- index=i path=C:\d\ b.c=1
++ index=i path=C:\d\ b::1
+- index=i path=C:\d\ b<=1
+- index=i path=C:\d\ b=1
+- index=i path=C:\d\ b{}.c=1
+- index=i path=C:\d\ earliest=-1d
++ index=i path=C:\d\ in (1)
+- index=i path=C:\d\ in=1
++ index=i path=C:\d\\  "b"=1
++ index=i path=C:\d\\  (b=1)
++ index=i path=C:\d\\  NOT b=1
++ index=i path=C:\d\\  OR b=1
++ index=i path=C:\d\\  b
++ index=i path=C:\d\\  b IN (1)
++ index=i path=C:\d\\  b!=1
++ index=i path=C:\d\\  b=1
++ index=i path=C:\d\\ "b"=1
++ index=i path=C:\d\\ (b=1)
++ index=i path=C:\d\\ NOT b=1
++ index=i path=C:\d\\ OR b=1
++ index=i path=C:\d\\ b
++ index=i path=C:\d\\ b IN (1)
++ index=i path=C:\d\\ b!=1
++ index=i path=C:\d\\ b=1
++ index=i path=\  "b"=1
++ index=i path=\  (b=1)
++ index=i path=\  NOT b=1
++ index=i path=\  OR b=1
++ index=i path=\  b
++ index=i path=\  b IN (1)
++ index=i path=\  b!=1
++ index=i path=\  b=1
++ index=i path=\ "b"=1
++ index=i path=\ (b=1)
++ index=i path=\ NOT b=1
++ index=i path=\ OR b=1
++ index=i path=\ b
+- index=i path=\ b IN (1)
+- index=i path=\ b!=1
+- index=i path=\ b=1
++ index=i path=a  "b"=1
++ index=i path=a  (b=1)
++ index=i path=a  NOT b=1
++ index=i path=a  OR b=1
++ index=i path=a  b
++ index=i path=a  b IN (1)
++ index=i path=a  b!=1
++ index=i path=a  b=1
++ index=i path=a "b"=1
++ index=i path=a (b=1)
++ index=i path=a NOT b=1
++ index=i path=a OR b=1
++ index=i path=a b
++ index=i path=a b IN (1)
++ index=i path=a b!=1
++ index=i path=a b=1
+- index=i path=a\ b=1
+- index=i path>C:\d\ b=1
+- | makeresults | rex ""
++ | makeresults | rex "(?'n'b)"
+- | makeresults | rex "(?:b)"
+- | makeresults | rex "(?<!a)b"
+- | makeresults | rex "(?<=a)b"
++ | makeresults | rex "(?<n>\\d+)"
++ | makeresults | rex "(?<n>b)"
+- | makeresults | rex "(?=b)"
++ | makeresults | rex "(?P<n>b)"
+- | makeresults | rex "(?i)b"
+- | makeresults | rex "(b)"
+- | makeresults | rex "\\d+"
+- | makeresults | rex "a"
++ | makeresults | rex "user=(?<user>\\S+)"
+- | makeresults | rex field=a ""
++ | makeresults | rex field=a "(?'n'b)"
+- | makeresults | rex field=a "(?:b)"
+- | makeresults | rex field=a "(?<!a)b"
+- | makeresults | rex field=a "(?<=a)b"
++ | makeresults | rex field=a "(?<n>\\d+)"
++ | makeresults | rex field=a "(?<n>b)"
+- | makeresults | rex field=a "(?=b)"
++ | makeresults | rex field=a "(?P<n>b)"
+- | makeresults | rex field=a "(?i)b"
+- | makeresults | rex field=a "(b)"
+- | makeresults | rex field=a "\\d+"
+- | makeresults | rex field=a "a"
++ | makeresults | rex field=a "user=(?<user>\\S+)"
+- | makeresults | rex max_match=0 ""
++ | makeresults | rex max_match=0 "(?'n'b)"
+- | makeresults | rex max_match=0 "(?:b)"
+- | makeresults | rex max_match=0 "(?<!a)b"
+- | makeresults | rex max_match=0 "(?<=a)b"
++ | makeresults | rex max_match=0 "(?<n>\\d+)"
++ | makeresults | rex max_match=0 "(?<n>b)"
+- | makeresults | rex max_match=0 "(?=b)"
++ | makeresults | rex max_match=0 "(?P<n>b)"
+- | makeresults | rex max_match=0 "(?i)b"
+- | makeresults | rex max_match=0 "(b)"
+- | makeresults | rex max_match=0 "\\d+"
+- | makeresults | rex max_match=0 "a"
++ | makeresults | rex max_match=0 "user=(?<user>\\S+)"
+- | makeresults | rex mode=SED ""
++ | makeresults | rex mode=SED "(?'n'b)"
+- | makeresults | rex mode=SED "(?:b)"
+- | makeresults | rex mode=SED "(?<!a)b"
+- | makeresults | rex mode=SED "(?<=a)b"
++ | makeresults | rex mode=SED "(?<n>\\d+)"
++ | makeresults | rex mode=SED "(?<n>b)"
+- | makeresults | rex mode=SED "(?=b)"
++ | makeresults | rex mode=SED "(?P<n>b)"
+- | makeresults | rex mode=SED "(?i)b"
+- | makeresults | rex mode=SED "(b)"
+- | makeresults | rex mode=SED "\\d+"
+- | makeresults | rex mode=SED "a"
++ | makeresults | rex mode=SED "user=(?<user>\\S+)"
+- | makeresults | rex mode=foo ""
++ | makeresults | rex mode=foo "(?'n'b)"
+- | makeresults | rex mode=foo "(?:b)"
+- | makeresults | rex mode=foo "(?<!a)b"
+- | makeresults | rex mode=foo "(?<=a)b"
++ | makeresults | rex mode=foo "(?<n>\\d+)"
++ | makeresults | rex mode=foo "(?<n>b)"
+- | makeresults | rex mode=foo "(?=b)"
++ | makeresults | rex mode=foo "(?P<n>b)"
+- | makeresults | rex mode=foo "(?i)b"
+- | makeresults | rex mode=foo "(b)"
+- | makeresults | rex mode=foo "\\d+"
+- | makeresults | rex mode=foo "a"
++ | makeresults | rex mode=foo "user=(?<user>\\S+)"
+- | makeresults | rex mode=sed " 2//;"
+- | makeresults | rex mode=sed " ; "
+- | makeresults | rex mode=sed "//y2g"
+- | makeresults | rex mode=sed "/\""
+- | makeresults | rex mode=sed "/\"/2"
+- | makeresults | rex mode=sed "/b22"
+- | makeresults | rex mode=sed "/|/s\""
+- | makeresults | rex mode=sed "0\\"
+- | makeresults | rex mode=sed "0as|/|y"
+- | makeresults | rex mode=sed "2/   "
+- | makeresults | rex mode=sed "20;"
+- | makeresults | rex mode=sed "2\"
+- | makeresults | rex mode=sed "2g0yg"
+- | makeresults | rex mode=sed ";/ |y"
+- | makeresults | rex mode=sed ";/2"
+- | makeresults | rex mode=sed ";;\\"
+- | makeresults | rex mode=sed ";\a/\\//"
+- | makeresults | rex mode=sed ";s"
+- | makeresults | rex mode=sed "\""
+- | makeresults | rex mode=sed "\\ "
+- | makeresults | rex mode=sed "\sgb\""
+- | makeresults | rex mode=sed "a/a\bsy"
+- | makeresults | rex mode=sed "ag;0"
+- | makeresults | rex mode=sed "bb /"
+- | makeresults | rex mode=sed "bb"
+- | makeresults | rex mode=sed "s  a  b "
++ | makeresults | rex mode=sed "s a b g"
++ | makeresults | rex mode=sed "s/ \"/|/2"
++ | makeresults | rex mode=sed "s/ \\ \"/y/"
+- | makeresults | rex mode=sed "s//;2a"
+- | makeresults | rex mode=sed "s//\\s/2/"
+- | makeresults | rex mode=sed "s//bs"
+- | makeresults | rex mode=sed "s//g"
+- | makeresults | rex mode=sed "s//gbb02"
+- | makeresults | rex mode=sed "s//y gs\"
+- | makeresults | rex mode=sed "s/;/g/b"
+- | makeresults | rex mode=sed "s/;\"20\\"
++ | makeresults | rex mode=sed "s/;g//"
+- | makeresults | rex mode=sed "s/\"\"g"
+- | makeresults | rex mode=sed "s/\"y\\y"
+- | makeresults | rex mode=sed "s/\\2"
+- | makeresults | rex mode=sed "s/\\y / \"
+- | makeresults | rex mode=sed "s/\\|/"
++ | makeresults | rex mode=sed "s/\b/ /"
+- | makeresults | rex mode=sed "s/\|\\\2"
++ | makeresults | rex mode=sed "s/a/ /"
++ | makeresults | rex mode=sed "s/a//"
++ | makeresults | rex mode=sed "s/a/b/  "
++ | makeresults | rex mode=sed "s/a/b/  s/a/b/"
++ | makeresults | rex mode=sed "s/a/b/ "
++ | makeresults | rex mode=sed "s/a/b/ y/a/b/"
+- | makeresults | rex mode=sed "s/a/b/ ygb\s"
+- | makeresults | rex mode=sed "s/a/b// ; \as"
+- | makeresults | rex mode=sed "s/a/b// a"
+- | makeresults | rex mode=sed "s/a/b//\\ag;s"
+- | makeresults | rex mode=sed "s/a/b//a\\"
+- | makeresults | rex mode=sed "s/a/b//b b/0/"
+- | makeresults | rex mode=sed "s/a/b//y/;gs"
+- | makeresults | rex mode=sed "s/a/b/0/2/ 2"
+- | makeresults | rex mode=sed "s/a/b/0;"
+- | makeresults | rex mode=sed "s/a/b/0b/\/;"
+- | makeresults | rex mode=sed "s/a/b/0|0|b"
++ | makeresults | rex mode=sed "s/a/b/10"
++ | makeresults | rex mode=sed "s/a/b/2"
+- | makeresults | rex mode=sed "s/a/b/;/| 2g"
+- | makeresults | rex mode=sed "s/a/b/;s/s0/"
+- | makeresults | rex mode=sed "s/a/b/\""
+- | makeresults | rex mode=sed "s/a/b/a/b"
++ | makeresults | rex mode=sed "s/a/b/g "
++ | makeresults | rex mode=sed "s/a/b/g"
+- | makeresults | rex mode=sed "s/a/b/g\/"
+- | makeresults | rex mode=sed "s/a/b/ga/ 0y"
+- | makeresults | rex mode=sed "s/a/b/p"
+- | makeresults | rex mode=sed "s/a/b/sa|b\" \""
+- | makeresults | rex mode=sed "s/a/b/y"
+- | makeresults | rex mode=sed "s/a/b/y0\\\"
+- | makeresults | rex mode=sed "s/b||"
+- | makeresults | rex mode=sed "s/gb2;"
+- | makeresults | rex mode=sed "s/gg/"
+- | makeresults | rex mode=sed "s/y"
+- | makeresults | rex mode=sed "s/y/"
+- | makeresults | rex mode=sed "s/yy\\\\\\\"/"
+- | makeresults | rex mode=sed "s/|\\;/\\"
++ | makeresults | rex mode=sed "s/|gy/0y/"
+- | makeresults | rex mode=sed "s22"
+- | makeresults | rex mode=sed "s| s/;/;"
+- | makeresults | rex mode=sed "s|/////2"
+- | makeresults | rex mode=sed "s|//;2\\\/"
+- | makeresults | rex mode=sed "s|/2"
+- | makeresults | rex mode=sed "s|/gs"
+- | makeresults | rex mode=sed "s|/s\\a \/"
+- | makeresults | rex mode=sed "s|0///\/"
+- | makeresults | rex mode=sed "s|0|b "
+- | makeresults | rex mode=sed "s|\"/y\\ "
+- | makeresults | rex mode=sed "s|\"aya "
+- | makeresults | rex mode=sed "s|\"y \\0;g"
++ | makeresults | rex mode=sed "s|\"|b|"
+- | makeresults | rex mode=sed "s|\b ;\""
+- | makeresults | rex mode=sed "s|\g/\\"
+- | makeresults | rex mode=sed "s|a\\\\;2s"
+- | makeresults | rex mode=sed "s|b \;\"/"
+- | makeresults | rex mode=sed "s|b;//b//"
+- | makeresults | rex mode=sed "s|bb;/yg/"
+- | makeresults | rex mode=sed "s|g\";b\"y\"
+- | makeresults | rex mode=sed "s|gy0y\\\\"
+- | makeresults | rex mode=sed "s|s/ ; \"/"
++ | makeresults | rex mode=sed "s|s||"
+- | makeresults | rex mode=sed "s|ys "
+- | makeresults | rex mode=sed "s||\\\"
+- | makeresults | rex mode=sed "y/ y/y//"
+- | makeresults | rex mode=sed "y//"
++ | makeresults | rex mode=sed "y/// "
+- | makeresults | rex mode=sed "y/// ;/"
++ | makeresults | rex mode=sed "y///"
+- | makeresults | rex mode=sed "y//2/bg\"
+- | makeresults | rex mode=sed "y//\"s0/"
+- | makeresults | rex mode=sed "y//s/0"
+- | makeresults | rex mode=sed "y/0/"
+- | makeresults | rex mode=sed "y/0/0ygy0"
++ | makeresults | rex mode=sed "y/0a/0\"/"
++ | makeresults | rex mode=sed "y/2/;/"
+- | makeresults | rex mode=sed "y/; 2/a;/"
+- | makeresults | rex mode=sed "y/;\\g\"/"
+- | makeresults | rex mode=sed "y/;b0"
+- | makeresults | rex mode=sed "y/;g |/"
+- | makeresults | rex mode=sed "y/\"sy2\\""
+- | makeresults | rex mode=sed "y/\"|"
+- | makeresults | rex mode=sed "y/\"|s"
+- | makeresults | rex mode=sed "y/\\;"
+- | makeresults | rex mode=sed "y/\y"
++ | makeresults | rex mode=sed "y/a/b/ "
++ | makeresults | rex mode=sed "y/a/b/ s/a/b/"
+- | makeresults | rex mode=sed "y/a/sy//;"
+- | makeresults | rex mode=sed "y/a\"\"
+- | makeresults | rex mode=sed "y/b| s\\\""
++ | makeresults | rex mode=sed "y/g/\//"
+- | makeresults | rex mode=sed "y/s// "
++ | makeresults | rex mode=sed "y/s/|/"
+- | makeresults | rex mode=sed "y/s\""
+- | makeresults | rex mode=sed "y/ss"
+- | makeresults | rex mode=sed "y/y/a\\"
+- | makeresults | rex mode=sed "y/y\"|/ \"
+- | makeresults | rex mode=sed "ya"
+- | makeresults | rex mode=sed "|2\" \\b"
+- | makeresults | rex mode=sed "|;b"
+- | makeresults | rex mode=sed "|a"
+- | search path=C:\d\ b=1
+- | tstats count where path=C:\d\ b=1

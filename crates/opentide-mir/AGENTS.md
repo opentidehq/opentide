@@ -6,9 +6,9 @@ written, run and reviewed: [`.agents/skills/verus/SKILL.md`](../../.agents/skill
 
 ## Place
 
-foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-spec` and
-`opentide-real` (what it takes as given), and `vstd`. No other dependency: a crate that is not proved
-would be a hole in this one.
+foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-spec`,
+`opentide-real`, `opentide-unicode` and `opentide-zones` (what it takes as given), and `vstd`. No other
+dependency: a crate that is not proved would be a hole in this one.
 
 ## Where things are
 
@@ -44,18 +44,24 @@ would be a hole in this one.
 | `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
 | `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
 | `cast` | a value as another type |
-| `dates`, `printed` | dates in UTC, and numbers in a base, a width and so many decimals |
+| `zone`, `dates`, `dated` | the clocks of a zone, read from its TZif file: `Clocks`, `clock_of`; dates on them, `date_diff` and `date_part`; dates in a format, `format_time` and `parse_time` |
+| `printed` | numbers in a base, a width and so many decimals |
+| `digest`, `decoded` | `hash`; base 64, hexadecimal and URL coding, and bytes as text in a charset |
 | `members` | a value's elements and names: `get`, `entries`, lists put together or side by side, the first, the least |
 | `sums`, `lists` | sums and means, exact in any order; order, repeats, extremes and slices of lists |
 | `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
 | `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
+| `unicode` | what a character is in Unicode's tables, and the letter case of texts |
+| `worded` | texts cut into words by each tokenizer the specification names or a module defines, and the parts a `word` test asks for: `Cut`, `Tokenizer`, `all_words` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
-| `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test`. `None` where the letter case needs Unicode's tables, which have no proved kernel yet |
+| `tree`, `built`, `facts`, `perl`, `groups`, `lucene`, `pattern` | regular expressions as they are read: a pattern's parts in one list, each behind those it is made of; the dialects that descend from Perl's, and Lucene's; whole, `needed` |
+| `place`, `leads`, `matches`, `captures` | where they match: `^`, `$`, `\b` and the others; the first wanted outcome of a pattern from a place, `search`; the matches one behind the other; `replace` and `capture`, `find_matches` |
+| `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test` |
 | `check` | all of it together: `check`, `Fault` (M3) |
 | `evaluate` | what a module means over a trace, in an environment: `evaluate`, `RaisedAlert` (M9) |
 | `given`, `option`, `picks` | the environment as it is given: `Environment`, and `Lacks`, what a module asks of it that it does not say; options taken; the order the engine picks |
 | `scope`, `family`, `rows` | what a term can read; and the statement every part below is proved by: what is computed here agrees with the definition in every world and scope that these are |
-| `terms`, `columns`, `taken`, `called` | terms and predicates; what a term reads of a row; the options of a test; calls |
+| `terms`, `columns`, `taken`, `called`, `converted` | terms and predicates; what a term reads of a row; the options of a test; calls, those of digests, decodings and dates in a format in `converted` |
 | `boxed` | what the environment answers for a box |
 | `table`, `source`, `grouping`, `by_key`, `by_order`, `ordered`, `standing`, `chosen` | tables, and their rows by key, in order, or picked |
 | `items`, `aggregated`, `aggregates`, `deviation` | aggregates: what they read, in which order, and what they give |
@@ -86,8 +92,12 @@ would be a hole in this one.
 - A proof over the whole module goes by a lemma that `hide`s what it does not need, and a loop by a
   small function of its own: `check`'s functions run into the solver's limit otherwise.
 
-- A function that needs Unicode's tables, a time zone, a hash or a regular expression, and has no
-  proved kernel, ends the evaluation with `Lacks::Function` and its name. It never guesses.
+- A function that needs a root, a logarithm or an angle has no proved kernel, and ends the evaluation
+  with `Lacks::Function` and its name. It never guesses. A zone that the database does not have is
+  `Lacks::Zone`, and a regular expression that is not read `Lacks::Pattern`: the specification refuses
+  one that is written wrong, and one that engines of the dialect read differently.
+- A search for a regular expression takes a step of the budget for every eight states it tries, and
+  remembers none: some patterns try more than the budget has, and then the evaluation says so.
 
 ## Test
 

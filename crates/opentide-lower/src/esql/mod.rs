@@ -649,42 +649,68 @@ impl Lower<'_> {
         plan.map(batch)
     }
 
-    /// Whether a name fits a pattern of names.
-    fn fits(name: &str, pattern: &str) -> bool {
-        let mut pieces = pattern.split('*');
-        let Some(first) = pieces.next() else {
+    /// Whether a name fits a pattern: the texts between its stars.
+    fn fits(name: &str, pattern: &[String]) -> bool {
+        let Some((first, pieces)) = pattern.split_first() else {
             return false;
         };
-        let Some(mut rest) = name.strip_prefix(first) else {
+        let Some(mut rest) = name.strip_prefix(first.as_str()) else {
             return false;
         };
-        let mut pieces: Vec<&str> = pieces.collect();
-        let Some(last) = pieces.pop() else {
+        let Some((last, pieces)) = pieces.split_last() else {
             return rest.is_empty();
         };
         for piece in pieces {
-            match rest.split_once(piece) {
+            match rest.split_once(piece.as_str()) {
                 Some((_, after)) => rest = after,
                 None => return false,
             }
         }
-        rest.ends_with(last)
+        rest.ends_with(last.as_str())
     }
 
-    /// The names and the patterns a command lists; `None` where one has a
-    /// parameter.
-    fn patterns(&self, command: &SyntaxNode) -> Option<(Vec<String>, Vec<String>)> {
+    /// The names and the patterns a command lists, a pattern as the texts between its stars;
+    /// `None` where one has a parameter.
+    fn patterns(&self, command: &SyntaxNode) -> Option<(Vec<String>, Vec<Vec<String>>)> {
         let (mut names, mut patterns) = (Vec::new(), Vec::new());
         for node in inside(command) {
             let of = name(&node, self.text)?;
-            let quoted = node.descendants().any(|n| n.kind() == K::QUOTED_IDENTIFIER);
-            if of.contains('*') && !quoted {
-                patterns.push(of);
+            let pieces = self.between_stars(&node);
+            if pieces.len() > 1 {
+                patterns.push(pieces);
             } else {
                 names.push(of);
             }
         }
         Some((names, patterns))
+    }
+
+    /// The texts between the stars of a name pattern: a `*` in backquotes is a character.
+    fn between_stars(&self, pattern: &SyntaxNode) -> Vec<String> {
+        let mut pieces = Vec::new();
+        let mut piece = String::new();
+        let tokens = pattern
+            .descendants_with_tokens()
+            .filter_map(|of| of.into_token());
+        for token in tokens {
+            let text = token.text();
+            match token.kind() {
+                K::WHITESPACE | K::COMMENT => {}
+                K::QUOTED_IDENT => {
+                    let inner = text.get(1..text.len().saturating_sub(1));
+                    piece.push_str(&inner.unwrap_or_default().replace("``", "`"));
+                }
+                _ => {
+                    let mut parts = text.split('*');
+                    piece.push_str(parts.next().unwrap_or_default());
+                    for part in parts {
+                        pieces.push(std::mem::replace(&mut piece, part.to_owned()));
+                    }
+                }
+            }
+        }
+        pieces.push(piece);
+        pieces
     }
 
     fn keep_columns(&mut self, plan: Plan, command: &SyntaxNode) -> Plan {
@@ -701,7 +727,7 @@ impl Lower<'_> {
         }
         names.sort_unstable();
         names.dedup();
-        let every = patterns.iter().any(|p| p == "*");
+        let every = patterns.iter().any(|p| p.iter().all(String::is_empty));
         let columns: Vec<(String, Column)> = names
             .into_iter()
             .map(|name| {
@@ -1133,8 +1159,8 @@ fn has_options(command: &SyntaxNode) -> bool {
 }
 
 /// The patterns of names as a module writes them.
-fn like(patterns: &[String]) -> Vec<String> {
-    let mut like: Vec<String> = patterns.iter().map(|p| stored(p)).collect();
+fn like(patterns: &[Vec<String>]) -> Vec<String> {
+    let mut like: Vec<String> = patterns.iter().map(|p| stored(&p.join("*"))).collect();
     like.sort_unstable();
     like.dedup();
     like

@@ -182,6 +182,10 @@ sessions held 32 of the 47 open issues, and none had an assignee.
 - **Release** what you stop working on: change the state to "Released", say what is done and what is
   left, and remove the assignee. A blocked issue stays assigned only while its owner means to
   resume it.
+- **Close a scheduled run's issue when its round is handled.** A "Nightly CI failure" or a "Mutation
+  testing report" closes once every failure or survivor it names has its merged fix or its answer.
+  Never keep one open to see whether the next night is green: a new failure opens a new issue. What
+  is left over gets an issue of its own.
 - **A claim that looks dead** (its session is archived or silent, and its PR closed or missing) goes
   to the orchestrator, or to the user when there is none. They check the session and the PR, then
   release or reassign it. A worker never takes it over on its own.

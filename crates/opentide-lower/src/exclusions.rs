@@ -108,6 +108,7 @@ pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
             left_out: of_query,
             gave_up: lowered.gave_up,
             mended: lowered.mended,
+            as_drafted: false,
         },
         left_out: of_entries,
     })
@@ -450,6 +451,7 @@ mod tests {
             ],
             gave_up: None,
             mended: Vec::new(),
+            as_drafted: true,
         };
         let named = named(lowered, &added).unwrap();
         assert_eq!(named.left_out, [("e".to_owned(), "the entry's")]);

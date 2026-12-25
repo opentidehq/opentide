@@ -187,6 +187,7 @@ pub open spec fn compare(e: Env, own: Map<Text, Text>, p: Test, a: Value, b: Val
 }
 
 /// The operators on texts.
+#[verifier::opaque_outside_module]
 pub open spec fn on_texts(
     e: Env,
     own: Map<Text, Text>,
@@ -206,7 +207,11 @@ pub open spec fn on_texts(
             v,
             flags,
             case,
-            taken(e, span) is Whole,
+            if taken(e, span) is Whole {
+                Asks::Whole
+            } else {
+                Asks::Part
+            },
             s,
         ) {
             Some(found) => said(found.len() > 0),

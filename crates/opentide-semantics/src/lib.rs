@@ -11,7 +11,6 @@
 //! Where the two differ, the specification wins and the definition has a bug.
 //!
 //! Verus: out of scope (rule 1): the list of the modules, each of them specifications
-
 // A normal build erases the functions, and with them the use of what they name.
 #![cfg_attr(
     not(verus_keep_ghost),
@@ -27,11 +26,15 @@ pub mod alerts_alike;
 pub mod alerts_near;
 pub mod alike;
 pub mod backed;
+pub mod breaks;
 pub mod brought;
 pub mod canonical;
+pub mod coded;
+pub mod dated;
 pub mod defaults;
 pub mod demand;
 pub mod depends;
+pub mod digest;
 pub mod each;
 pub mod env;
 pub mod equation;
@@ -51,6 +54,7 @@ pub mod kept;
 pub mod kept_columns;
 pub mod keys;
 pub mod lineage;
+pub mod lucene;
 pub mod meaning;
 pub mod merged_near;
 pub mod missing;
@@ -62,6 +66,8 @@ pub mod number;
 pub mod ordered;
 pub mod owned;
 pub mod part;
+pub mod pattern;
+pub mod perl;
 pub mod provenance;
 pub mod reading;
 pub mod records;
@@ -89,7 +95,9 @@ pub mod text;
 pub mod traced;
 pub mod truth;
 pub mod unfilled;
+pub mod unicode;
 pub mod value;
 pub mod windows_near;
 pub mod words;
 pub mod written;
+pub mod zone;

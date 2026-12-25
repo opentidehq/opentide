@@ -146,6 +146,9 @@ fn node_diagnostics(
         }
     }
     let kind = node.kind();
+    if matches!(kind, K::QUALIFIED_NAME | K::COMMAND_OPTION) {
+        diagnostics.extend(reserved_name(node, source));
+    }
     if kind == K::UNKNOWN_COMMAND {
         diagnostics.push(unknown_command(node, source, suggestions));
     } else if let Some(name) = command_name(node, source) {
@@ -169,10 +172,6 @@ fn node_diagnostics(
         }
     } else if kind == K::INLINE_CAST {
         if let Some(d) = cast_diagnostic(target, node, source, catalog, suggestions) {
-            diagnostics.push(d);
-        }
-    } else if kind == K::QUALIFIED_NAME {
-        if let Some(d) = reserved_name(node, source) {
             diagnostics.push(d);
         }
     } else if kind == K::STRING {
@@ -316,6 +315,19 @@ fn reserved_name(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
         matches!(part.kind(), K::IDENTIFIER | K::JOIN_QUALIFIER)
             && EXPRESSION_KEYWORDS.contains(&text_of(part, source).to_ascii_lowercase().as_str())
     })?;
+    // `MV_EXPAND` reserves no word; the parser holds what `FUSE` and `MMR` reserve, and
+    // `CHANGE_POINT` before its `BY`.
+    let own_words = node.parent().is_some_and(|command| match command.kind() {
+        K::MV_EXPAND_COMMAND | K::FUSE_COMMAND | K::MMR_COMMAND => true,
+        K::CHANGE_POINT_COMMAND => !command
+            .children_with_tokens()
+            .take_while(|part| part.as_node() != Some(node))
+            .any(|part| part.kind() == K::BY_KW),
+        _ => false,
+    });
+    if own_words {
+        return None;
+    }
     let word = text_of(&part, source);
     Some(
         Diagnostic::error(
@@ -1599,8 +1611,8 @@ fn cast_diagnostic(
     suggestions: &mut Suggestions,
 ) -> Option<Diagnostic> {
     let type_node = node.children().find(|c| c.kind() == K::TYPE_NAME)?;
-    let name = text_of(&type_node, source);
-    if name.starts_with('?') || name.starts_with('`') {
+    let name = text_of(&type_node, source).trim_matches('`');
+    if name.starts_with('?') {
         return None;
     }
     let span = span_of(&type_node);

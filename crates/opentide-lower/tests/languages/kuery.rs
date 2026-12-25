@@ -88,3 +88,59 @@ fn a_deep_query_lowers() {
         assert_eq!(lowered.gave_up, None, "{deep}");
     }
 }
+
+/// The module of a query of these indices, as text.
+fn module(query: &str, indices: &[&str]) -> String {
+    let context = Context {
+        indices,
+        ..Context::default()
+    };
+    lower(query, context)
+        .unwrap_or_else(|e| panic!("{query}: {e:?}"))
+        .module
+        .write()
+}
+
+/// Every index is read, and one that is not Elastic's own has no known mapping.
+#[test]
+fn a_query_reads_all_its_indices() {
+    let both = module("process.name:a", &["logs-a-*", "logs-b-*"]);
+    assert!(
+        both.contains("logs-a-*") && both.contains("logs-b-*"),
+        "{both}"
+    );
+    assert!(!both.contains("kuery:mapping"), "{both}");
+    for indices in [&["mine"][..], &["logs-*", "mine"], &[]] {
+        let open = module("process.name:a", indices);
+        assert!(open.contains("kuery:mapping:process.name"), "{open}");
+    }
+}
+
+/// What a path with a wildcard is asked of keeps its connectives.
+#[test]
+fn a_path_with_a_wildcard_is_a_box_of_its_clauses() {
+    let of = module("a*:{ b:1 and not c:2 }", &[]);
+    for has in ["\"nested\"", "\"settle\"", "\"all\"", "\"not\""] {
+        assert!(of.contains(has), "{has}: {of}");
+    }
+}
+
+/// `KQL("…")` is read by Elasticsearch, in the indices of the query around it.
+#[test]
+fn a_query_within_esql_is_elasticsearchs() {
+    let within = |indices: &str, query: &str| {
+        let query = format!("FROM {indices} | WHERE KQL(\"{query}\")");
+        let context = opentide_lower::esql::Context::default();
+        let of = opentide_lower::esql::lower(&query, context)
+            .unwrap_or_else(|e| panic!("{query}: {e:?}"));
+        of.module.write()
+    };
+    let typed = within("logs-*", "process.name:a");
+    assert!(!typed.contains("kuery:mapping"), "{typed}");
+    let open = within("t", "process.name:a");
+    assert!(open.contains("kuery:mapping:process.name"), "{open}");
+    // Kibana asks its index for `null`; Elasticsearch reads it as a text.
+    let null = within("t", "s:null");
+    assert!(!null.contains("\"box\""), "{null}");
+    assert!(module("s:null", &[]).contains("\"box\""));
+}

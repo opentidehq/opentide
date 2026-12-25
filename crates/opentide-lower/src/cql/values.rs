@@ -308,6 +308,13 @@ impl Lowerer<'_> {
             Some(charset) => charset.literal(self.query)?,
             None => "UTF-8".to_owned(),
         };
+        // Those a module has: another is left to a box.
+        if !matches!(
+            charset.as_str(),
+            "UTF-8" | "UTF-16LE" | "UTF-16BE" | "ISO-8859-1"
+        ) {
+            return None;
+        }
         let term = Term::call(function, vec![value]).with("charset", charset.as_str());
         Some((term, Ty::Str))
     }

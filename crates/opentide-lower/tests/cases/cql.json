@@ -15820,6 +15820,93 @@
   ]
  },
  {
+  "name": "groupBy with head keeps the first events of each group",
+  "query": "groupBy(u, function=head(limit=1)) | select([u, n])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "head() in groupBy() keeps the oldest events of each group",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "n": "1"
+   },
+   {
+    "u": "b",
+    "n": "2"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a field that every event of a match shares holds its aggregations too",
+  "query": "correlate(A: {a=1}, B: {b=1 | j <=> A.j}, globalConstraints=[h], aggregation=[v: {c=1 | k <=> A.k | count()}]) | select([A.h, v._count])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "hand",
+  "source": "the global constraint is a link of every query, an aggregation among them",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "h": "x",
+     "j": "1",
+     "k": "2"
+    }
+   },
+   {
+    "fields": {
+     "b": "1",
+     "h": "x",
+     "j": "1"
+    }
+   },
+   {
+    "fields": {
+     "c": "1",
+     "h": "x",
+     "k": "2"
+    }
+   },
+   {
+    "fields": {
+     "c": "1",
+     "h": "y",
+     "k": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "A.h": "x",
+    "v._count": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
   "name": "rename to its own name leaves a field as it is",
   "query": "rename(field=x, as=x) | x=abc",
   "covers": [

@@ -493,3 +493,60 @@ pub(super) fn plan_changes(
     }
     changes
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Unpromote;
+
+    /// A guard dropped before the run settled its promotions still undoes
+    /// them, and logs what it had to leave.
+    #[test]
+    fn a_dropped_guard_logs_the_promotion_it_could_not_undo() {
+        use crate::logging::{Config, LogLayer, Sink, subscriber};
+        use crate::redact::Redactor;
+
+        #[derive(Clone, Default)]
+        struct Out(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Out {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().expect("a folder");
+        let gone = dir.path().join("gone.yaml");
+        let out = Out::default();
+        let sink: Sink = std::sync::Arc::new(std::sync::Mutex::new(out.clone()));
+        let layer = LogLayer::new(
+            Config {
+                debug: false,
+                quiet: false,
+                json_lines: true,
+                colour: crate::render::text::Colour::None,
+            },
+            sink,
+            Redactor::new(Vec::new(), Vec::new()),
+            || "12:00:00".to_owned(),
+        );
+        tracing::subscriber::with_default(subscriber(layer), || {
+            let mut guard = Unpromote::default();
+            guard.files = vec![super::super::super::deploy_promote::Promoted {
+                path: gone,
+                original: b"status: STAGING\n".to_vec(),
+                promoted: b"status: PRODUCTION\n".to_vec(),
+                uuid: None,
+            }];
+            drop(guard);
+        });
+        let log = String::from_utf8(out.0.lock().expect("the log").clone()).expect("text");
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("\"rule_promotion_not_undone\""), "{log}");
+        assert!(
+            log.contains("gone.yaml was deleted during the deploy"),
+            "{log}"
+        );
+    }
+}

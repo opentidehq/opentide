@@ -3335,6 +3335,32 @@ fn the_lifetime_base_is_the_merge_base_with_the_default_branch() {
     );
 }
 
+/// `validate`'s compile check reads the merge base of a repository, which an
+/// exclusion's longest lifetime is judged against.
+#[test]
+fn the_compile_check_reads_the_lifetime_base_of_a_repository() {
+    use opentide_workspace::validate::{Committed, CompileCheck};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.yaml", "one\n");
+    git_cmd(&root, &["add", "-A"]);
+    git_cmd(&root, &["commit", "-q", "-m", "a"]);
+    write(&root, "a.yaml", "two\n");
+    let read = opentide_compile::validate::Compilers.read_base().unwrap();
+    // The default branch is the one the run's CI names, which this repository
+    // does not hold: read as the run reads it.
+    let run = |name: &str| std::env::var(name).ok();
+    let committed = |base: Option<Box<dyn opentide_workspace::validate::BaseRevision>>| {
+        base.map(|base| base.file(&root.join("a.yaml")))
+    };
+    let found = committed(read(&root));
+    assert_eq!(found, committed(git::base_revision(&root, &run)));
+    if run("CI").is_none() {
+        assert_eq!(found, Some(Committed::Text("one\n".to_owned())));
+    }
+}
+
 const UUID: &str = "0a0a0a0a-1111-4222-8333-444444444444";
 
 /// On the default branch the merge base of a push is the pushed commit
@@ -3387,4 +3413,1061 @@ fn the_lifetime_base_of_a_push_to_the_default_branch_is_the_commit_before_it() {
     commit(&root, "four");
     before(&first);
     assert_eq!(held(&github), pushed);
+}
+
+// ---- unusual repositories ------------------------------------------------------
+
+/// `GIT_DIR` may name a gitfile (`gitdir: <path>`), as a submodule or a linked
+/// worktree has one: the repository it names is read. A gitfile that says
+/// something else names none.
+#[test]
+fn git_dir_naming_a_gitfile_is_followed() {
+    let (_dir, root) = three_steps();
+    let other = tempfile::tempdir().unwrap();
+    let work = dunce::canonicalize(other.path()).unwrap();
+    let link = work.join("gitfile");
+    let git_dir = root.join(".git");
+    std::fs::write(&link, format!("gitdir: {}\n", git_dir.display())).unwrap();
+    let pairs = [
+        ("GIT_DIR", link.display().to_string()),
+        ("GIT_WORK_TREE", work.display().to_string()),
+    ];
+    assert_eq!(
+        git::discover_with(&work, &env_of(&pairs)),
+        Some((work.clone(), git_dir))
+    );
+    std::fs::write(&link, "nonsense\n").unwrap();
+    assert_eq!(git::discover_with(&work, &env_of(&pairs)), None);
+}
+
+/// `GIT_CEILING_DIRECTORIES`: an entry's links are resolved, except after an
+/// empty entry, where git takes it as written.
+#[cfg(unix)]
+#[test]
+fn a_ceiling_after_an_empty_entry_is_taken_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let repo = root.join("repo");
+    let below = repo.join("below");
+    std::fs::create_dir_all(&below).unwrap();
+    git_cmd(&repo, &["init", "-q", "-b", "main"]);
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&repo, &alias).unwrap();
+    let found = |ceilings: String| {
+        let pairs = [("GIT_CEILING_DIRECTORIES", ceilings)];
+        git::worktree(&below, &env_of(&pairs))
+    };
+    assert_eq!(found(alias.display().to_string()), None);
+    assert_eq!(found(format!(":{}", alias.display())), Some(repo.clone()));
+}
+
+/// The message of a run that cannot open the repository at `root`.
+fn cannot_open(root: &Path) -> String {
+    format!("Could not open the git repository at {}: ", root.display())
+}
+
+/// The run's `GIT_DIR` naming the `.git` of `root`, which is then not
+/// searched for.
+fn git_dir_of(root: &Path) -> impl Fn(&str) -> Option<String> {
+    let git_dir = root.join(".git").display().to_string();
+    move |name: &str| (name == "GIT_DIR").then(|| git_dir.clone())
+}
+
+/// An empty `commondir` names no shared repository: git stops there, and so
+/// does every lookup that opens the repository `GIT_DIR` names.
+#[test]
+fn an_empty_commondir_is_a_repository_that_does_not_open() {
+    let h = history();
+    let env = git_dir_of(&h.root);
+    assert!(git::hooks_layout(&h.root, &env).is_some());
+    std::fs::write(h.root.join(".git/commondir"), "").unwrap();
+    let error = git::changed_paths(&h.root, &h.root, &env, DiffSource::LastCommit).unwrap_err();
+    assert!(
+        matches!(&error, GitError::Failed(message) if message.starts_with(&cannot_open(&h.root)) && message.contains("empty path")),
+        "{error:?}"
+    );
+    assert_eq!(
+        git::head_is_default_tip(&h.root, &env),
+        Err(error.message())
+    );
+    assert_eq!(git::hooks_layout(&h.root, &env), None);
+}
+
+/// A `commondir` that names a folder with no objects does not open either.
+#[test]
+fn a_commondir_without_objects_is_a_repository_that_does_not_open() {
+    let h = history();
+    std::fs::write(h.root.join(".git/commondir"), "../elsewhere\n").unwrap();
+    let env = git_dir_of(&h.root);
+    let error = git::changed_paths(&h.root, &h.root, &env, DiffSource::LastCommit).unwrap_err();
+    assert!(
+        matches!(&error, GitError::Failed(message) if message.starts_with(&cannot_open(&h.root)) && message.contains("wasn't a directory")),
+        "{error:?}"
+    );
+}
+
+/// An object id names a commit through any number of annotated tags; a blob's
+/// id names none.
+#[test]
+fn an_annotated_tag_named_by_its_id_is_its_commit() {
+    let (_dir, root) = three_steps();
+    git_cmd(&root, &["tag", "-a", "v1", "-m", "one", "HEAD~1"]);
+    git_cmd(&root, &["tag", "-a", "v2", "-m", "two", "v1"]);
+    let second = ("0".to_owned(), "1".to_owned());
+    for tag in ["v1", "v2"] {
+        let id = git_cmd(&root, &["rev-parse", tag]);
+        assert_eq!(sides(&root, &id).unwrap(), second, "{tag}");
+    }
+    let blob = git_cmd(&root, &["rev-parse", "HEAD:w/a.json"]);
+    assert_eq!(
+        sides(&root, &blob).unwrap_err().message(),
+        format!("Could not find git commit {blob}: {blob} is not a commit")
+    );
+}
+
+/// With a detached HEAD, `@{n}` reads HEAD's reflog, not the branch's.
+#[test]
+fn a_detached_heads_reflog_is_its_own() {
+    let (_dir, root) = three_steps();
+    git_cmd(&root, &["checkout", "-q", "--detach", "HEAD~1"]);
+    // HEAD held the last commit before; `main` held the one before that.
+    assert_eq!(
+        sides(&root, "@{1}").unwrap(),
+        ("1".to_owned(), "2".to_owned())
+    );
+    assert_eq!(
+        sides(&root, "main@{1}").unwrap(),
+        ("0".to_owned(), "1".to_owned())
+    );
+}
+
+/// A reflog that is damaged, missing or empty is named in the refusal.
+#[test]
+fn a_reflog_that_cannot_be_used_says_which_and_why() {
+    let (_dir, root) = three_steps();
+    let branch = root.join(".git/logs/refs/heads/main");
+    let refused = |rev: &str| sides(&root, rev).unwrap_err().message();
+    std::fs::write(&branch, "not a reflog line\n").unwrap();
+    let damaged = refused("main@{1}");
+    let prefix =
+        "Could not find git commit main@{1}: could not read the reflog of refs/heads/main: ";
+    assert!(
+        damaged.starts_with(prefix) && damaged.len() > prefix.len(),
+        "{damaged}"
+    );
+    std::fs::write(&branch, "").unwrap();
+    assert_eq!(
+        refused("main@{2000-01-01}"),
+        "Could not find git commit main@{2000-01-01}: the reflog of refs/heads/main is empty"
+    );
+    std::fs::remove_file(&branch).unwrap();
+    assert_eq!(
+        refused("main@{1}"),
+        "Could not find git commit main@{1}: refs/heads/main has no reflog"
+    );
+}
+
+/// Entries git expired: the value before the oldest one left is still `@{n}`,
+/// one past them, and what a date before every entry names.
+#[test]
+fn an_expired_reflog_still_names_the_value_before_its_oldest_entry() {
+    let (_dir, root) = three_steps();
+    write(&root, "w/a.json", "3");
+    commit(&root, "third");
+    let log = root.join(".git/logs/refs/heads/main");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let kept: Vec<&str> = text.lines().skip(2).collect();
+    assert_eq!(kept.len(), 2);
+    std::fs::write(&log, format!("{}\n", kept.join("\n"))).unwrap();
+    let second = ("0".to_owned(), "1".to_owned());
+    assert_eq!(sides(&root, "main@{2}").unwrap(), second);
+    assert_eq!(sides(&root, "main@{2000-01-01}").unwrap(), second);
+}
+
+/// A short id two objects share names neither.
+#[test]
+fn an_ambiguous_short_id_names_no_commit() {
+    let (_dir, root) = three_steps();
+    // Both blob ids start with `6d80`.
+    for text in ["ambiguous 83\n", "ambiguous 258\n"] {
+        write(&root, "blob", text);
+        let id = git_cmd(&root, &["hash-object", "-w", "blob"]);
+        assert!(id.starts_with("6d80"), "{id}");
+    }
+    assert_eq!(
+        sides(&root, "6d80").unwrap_err().message(),
+        "Could not find git commit 6d80"
+    );
+}
+
+/// A folder of the object store that cannot be read refuses a short id
+/// rather than say what the rest holds.
+#[cfg(unix)]
+#[test]
+fn a_short_id_in_a_damaged_object_store_names_no_commit() {
+    let (_dir, root) = three_steps();
+    // A folder that holds no object yet (ids differ from run to run).
+    let name = (0..=255)
+        .map(|byte| format!("{byte:02x}"))
+        .find(|name| !root.join(".git/objects").join(name).exists())
+        .unwrap();
+    std::os::unix::fs::symlink(&name, root.join(".git/objects").join(&name)).unwrap();
+    let short = format!("{name}00");
+    assert_eq!(
+        sides(&root, &short).unwrap_err().message(),
+        format!("Could not find git commit {short}")
+    );
+}
+
+/// `@{-1}` may be a commit (a detached checkout), or a branch that is gone.
+#[test]
+fn the_previous_checkout_may_be_a_commit_or_a_deleted_branch() {
+    let (_dir, root) = three_steps();
+    git_cmd(&root, &["checkout", "-q", "--detach", "HEAD~1"]);
+    git_cmd(&root, &["checkout", "-q", "main"]);
+    assert_eq!(
+        sides(&root, "@{-1}").unwrap(),
+        ("0".to_owned(), "1".to_owned())
+    );
+    git_cmd(&root, &["checkout", "-q", "-b", "gone"]);
+    git_cmd(&root, &["checkout", "-q", "main"]);
+    git_cmd(&root, &["branch", "-q", "-D", "gone"]);
+    assert_eq!(
+        sides(&root, "@{-1}").unwrap_err().message(),
+        "Could not find git commit @{-1}: the branch checked out before, gone, no longer exists"
+    );
+}
+
+/// The loose object file of `id`, deleted.
+fn remove_object(root: &Path, id: &str) {
+    std::fs::remove_file(root.join(".git/objects").join(&id[..2]).join(&id[2..])).unwrap();
+}
+
+/// `<rev>^{object}` is the commit when the store holds it, and nothing when a
+/// parent step leads to an object it does not.
+#[test]
+fn an_object_peel_needs_the_object() {
+    let (_dir, root) = three_steps();
+    assert_eq!(
+        sides(&root, "HEAD~1^{object}").unwrap(),
+        ("0".to_owned(), "1".to_owned())
+    );
+    let parent = git_cmd(&root, &["rev-parse", "HEAD~1"]);
+    remove_object(&root, &parent);
+    assert_eq!(
+        sides(&root, "HEAD~1^{object}").unwrap_err().message(),
+        "Could not find git commit HEAD~1^{object}"
+    );
+}
+
+/// A full clone that lost the parent says which commit is missing, and does
+/// not blame a shallow checkout.
+#[test]
+fn a_missing_parent_in_a_full_clone_is_named() {
+    let h = history();
+    remove_object(&h.root, &h.b);
+    let expected = GitError::Failed(format!("Could not find git commit {}", h.b));
+    assert_eq!(changed(&h.root, &[]).unwrap_err(), expected);
+    assert_eq!(
+        git::commit_changes(&h.root, &no_env, "HEAD", "objects").unwrap_err(),
+        expected
+    );
+}
+
+/// A depth-1 clone of the repository at `source`, in `into`.
+fn shallow_clone_of(source: &Path, into: &Path) -> PathBuf {
+    let shallow = dunce::canonicalize(into).unwrap().join("shallow");
+    let path = source.to_string_lossy().replace('\\', "/");
+    let url = format!("file:///{}", path.trim_start_matches('/'));
+    git_cmd(
+        into,
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            &url,
+            &shallow.to_string_lossy(),
+        ],
+    );
+    shallow
+}
+
+/// `OPENTIDE_PUSH_BASE` a shallow clone does not hold: a usage error that says
+/// to fetch the history.
+#[test]
+fn a_push_base_a_shallow_clone_does_not_hold_says_to_fetch_history() {
+    let h = history();
+    let dir = tempfile::tempdir().unwrap();
+    let shallow = shallow_clone_of(&h.root, dir.path());
+    let error = changed(
+        &shallow,
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_SHA", &h.m),
+            ("OPENTIDE_PUSH_BASE", &h.a),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(error.exit_code(), 2);
+    assert!(
+        matches!(&error, GitError::PushBase(message) if message.starts_with(&format!(
+            "OPENTIDE_PUSH_BASE={} is not a commit of this checkout: the checkout is shallow, so it does not hold it.",
+            h.a
+        ))),
+        "{error:?}"
+    );
+}
+
+/// A pull request between branches with no commit in common has no base.
+#[test]
+fn a_pull_request_of_unrelated_histories_has_no_base() {
+    let (_dir, root) = three_steps();
+    git_cmd(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git_cmd(&root, &["checkout", "-q", "--orphan", "alone"]);
+    commit(&root, "alone");
+    git_cmd(&root, &["update-ref", "refs/remotes/origin/alone", "HEAD"]);
+    let error = changed(
+        &root,
+        &[
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+            ("GITHUB_BASE_REF", "main"),
+            ("GITHUB_HEAD_REF", "alone"),
+        ],
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error, GitError::Failed(message) if message.starts_with("You may not have a sufficient Checkout Depth")),
+        "{error:?}"
+    );
+}
+
+/// An Azure Pipelines pull request without its branch variables says which
+/// are missing.
+#[test]
+fn an_azure_pull_request_needs_its_branch_variables() {
+    let h = history();
+    let error = changed(
+        &h.root,
+        &[("TF_BUILD", "True"), ("BUILD_REASON", "PullRequest")],
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        GitError::Failed(
+            "Expected to find SYSTEM_PULLREQUEST_SOURCEBRANCH and \
+             SYSTEM_PULLREQUEST_TARGETBRANCHNAME | Ensure this is running in a Pull Request \
+             pipeline"
+                .to_owned()
+        )
+    );
+}
+
+/// A push that creates its branch, or one of the first commit, reads the run's
+/// commit, which must be named.
+#[test]
+fn a_push_of_a_whole_tree_or_a_root_commit_needs_the_runs_commit() {
+    let (_dir, root) = three_steps();
+    let needs = GitError::Failed("GITHUB_SHA is required to compute the changed rules".into());
+    let event = root.join("event.json");
+    std::fs::write(&event, format!("{{\"before\": \"{}\"}}", "0".repeat(40))).unwrap();
+    let event = event.display().to_string();
+    let created = [("GITHUB_ACTIONS", "true"), ("GITHUB_EVENT_PATH", &event)];
+    assert_eq!(changed(&root, &created).unwrap_err(), needs);
+    let first = tempfile::tempdir().unwrap();
+    let first = dunce::canonicalize(first.path()).unwrap();
+    git_cmd(&first, &["init", "-q", "-b", "main"]);
+    write(&first, "a.yaml", "a\n");
+    commit(&first, "first");
+    assert_eq!(
+        changed(&first, &[("GITHUB_ACTIONS", "true")]).unwrap_err(),
+        needs
+    );
+}
+
+/// A commit whose tree is gone is an error, not an empty diff.
+#[test]
+fn a_tree_that_cannot_be_read_fails_the_diff() {
+    let (_dir, root) = three_steps();
+    let tree = git_cmd(&root, &["rev-parse", "HEAD^{tree}"]);
+    remove_object(&root, &tree);
+    let error = changed(&root, &[]).unwrap_err();
+    assert!(
+        matches!(&error, GitError::Failed(message) if message.starts_with(&format!("Could not find git object {tree}: "))),
+        "{error:?}"
+    );
+}
+
+/// A run folder whose path cannot be resolved (a link to itself), with the
+/// repository named by the environment: the pathspec is read from the top.
+#[cfg(unix)]
+#[test]
+fn a_pathspec_from_an_unresolvable_folder_is_read_from_the_top() {
+    let (_dir, root) = three_steps();
+    let around = tempfile::tempdir().unwrap();
+    let looped = around.path().join("loop");
+    std::os::unix::fs::symlink("loop", &looped).unwrap();
+    let pairs = [
+        ("GIT_DIR", root.join(".git").display().to_string()),
+        ("GIT_WORK_TREE", root.display().to_string()),
+    ];
+    let paths: Vec<String> = git::commit_changes(&looped, &env_of(&pairs), "HEAD", "w")
+        .unwrap()
+        .into_iter()
+        .map(|change| change.path)
+        .collect();
+    assert_eq!(paths, ["w/a.json"]);
+}
+
+/// Before the first commit nothing changed: no rule and no note.
+#[test]
+fn a_checkout_without_a_commit_has_no_changed_rules_and_no_base_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "objects/rules/a.yaml", "a\n");
+    let (rules, note) = rules_changed(&root, &|_| true);
+    assert_eq!((rules, note), (Vec::new(), None));
+    assert_eq!(base_files(&root, "objects").unwrap(), None);
+}
+
+/// A commit dated at the epoch has no date a lifetime counts from: no base.
+#[test]
+fn a_head_commit_dated_at_the_epoch_has_no_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.yaml", "one\n");
+    commit_at(&root, "epoch", 0);
+    assert!(git::base_revision(&root, &|_| None).is_none());
+    write(&root, "a.yaml", "two\n");
+    commit_at(&root, "a second later", 1);
+    assert!(git::base_revision(&root, &|_| None).is_some());
+}
+
+/// Azure Pipelines names no commit before a push, so the base of one to the
+/// default branch is the merge base (HEAD); `OPENTIDE_PUSH_BASE` names it.
+#[test]
+fn the_lifetime_base_of_an_azure_push_is_head_unless_the_push_base_names_one() {
+    use opentide_workspace::validate::Committed;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.yaml", "one\n");
+    let first = commit(&root, "one");
+    write(&root, "a.yaml", "two\n");
+    commit(&root, "two");
+    write(&root, "a.yaml", "three\n");
+    commit(&root, "three");
+    let held = |push_base: Option<&str>| {
+        let env = |name: &str| match name {
+            "TF_BUILD" => Some("True".to_owned()),
+            "OPENTIDE_PUSH_BASE" => push_base.map(str::to_owned),
+            _ => None,
+        };
+        git::base_revision(&root, &env)
+            .expect("a base")
+            .file(&root.join("a.yaml"))
+    };
+    assert_eq!(held(None), Committed::Text("three\n".to_owned()));
+    assert_eq!(held(Some(&first)), Committed::Text("one\n".to_owned()));
+}
+
+/// A rule file of the base that names `UUID`.
+fn named_rule(name: &str) -> String {
+    format!("name: {name}\nmetadata:\n  uuid: {UUID}\n")
+}
+
+/// A base whose objects cannot be read answers that it does not know, and
+/// reads again once they can.
+#[test]
+fn a_base_that_cannot_be_read_is_unknown_and_read_again() {
+    use opentide_workspace::validate::Committed;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    let text = named_rule("kept");
+    write(&root, "rules/a.yaml", &text);
+    write(&root, "rules/b.yaml", "name: b\n");
+    commit(&root, "one");
+    let base = git::base_revision(&root, &|_| None).expect("main");
+    let tree = git_cmd(&root, &["rev-parse", "HEAD:rules"]);
+    let object = root.join(".git/objects").join(&tree[..2]).join(&tree[2..]);
+    let aside = root.join("aside");
+    std::fs::rename(&object, &aside).unwrap();
+    let a = root.join("rules/a.yaml");
+    assert_eq!(base.file(&a), Committed::Unknown);
+    assert_eq!(base.holding(UUID), Vec::<String>::new());
+    std::fs::rename(&aside, &object).unwrap();
+    assert_eq!(base.file(&a), Committed::Text(text.clone()));
+    assert_eq!(base.holding(UUID), std::slice::from_ref(&text));
+    // Another repository read on this thread: the first one is opened again,
+    // and its object store is gone.
+    let (_other, second) = three_steps();
+    assert!(git::base_revision(&second, &|_| None).is_some());
+    std::fs::rename(root.join(".git/objects"), root.join(".git/moved")).unwrap();
+    assert_eq!(base.file(&root.join("rules/b.yaml")), Committed::Unknown);
+}
+
+/// The files of a base that name a rule are the workspace's own, and one that
+/// cannot be read does not hide the others.
+#[test]
+fn the_base_files_holding_a_uuid_are_the_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&top, &["init", "-q", "-b", "main"]);
+    let mine = named_rule("mine");
+    write(&top, "ws/rules/a.yaml", &mine);
+    write(&top, "ws/rules/broken.yaml", &named_rule("broken"));
+    write(&top, "other/rules/a.yaml", &named_rule("other"));
+    commit(&top, "one");
+    let broken = git_cmd(&top, &["rev-parse", "HEAD:ws/rules/broken.yaml"]);
+    remove_object(&top, &broken);
+    let base = git::base_revision(&top.join("ws"), &|_| None).expect("main");
+    assert_eq!(base.holding(UUID), [mine]);
+}
+
+/// The history of a folder of a workspace below the repository's top.
+#[test]
+fn the_history_of_a_workspace_below_the_top_reads_its_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&top, &["init", "-q", "-b", "main"]);
+    write(&top, "ws/rules/a.yaml", "a\n");
+    write(&top, "rules/top.yaml", "t\n");
+    commit(&top, "one");
+    let found = git::folder_history(&top.join("ws"), &|_| None, "rules", 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.keys().collect::<Vec<_>>(), ["a.yaml"]);
+}
+
+/// `HEAD` must be compared with the whole working tree when asked for the
+/// workspace itself, at any depth.
+#[test]
+fn the_whole_workspace_is_compared_with_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.txt", "a\n");
+    write(&root, "sub/b.txt", "b\n");
+    commit(&root, "one");
+    let matches = || git::tree_matches_head(&root, &|_| None, &[""], &[]);
+    assert_eq!(matches(), Ok(()));
+    write(&root, "sub/b.txt", "edited\n");
+    assert_eq!(matches(), Err("uncommitted changes: sub/b.txt".to_owned()));
+}
+
+/// A folder to compare that is a file now, or holds a link, is not compared
+/// as matching.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_is_a_file_or_holds_a_link_does_not_match_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "states/rule.json", "1\n");
+    write(&root, "other.txt", "1\n");
+    commit(&root, "one");
+    let link = root.join("states/link.json");
+    std::os::unix::fs::symlink("../other.txt", &link).unwrap();
+    assert_eq!(
+        states_match_head(&root),
+        Err("states/link.json is a link".to_owned())
+    );
+    std::fs::remove_dir_all(root.join("states")).unwrap();
+    write(&root, "states", "a file now\n");
+    let error = states_match_head(&root).unwrap_err();
+    assert!(
+        error.starts_with(&format!(
+            "{} could not be read (",
+            root.join("states").display()
+        )),
+        "{error}"
+    );
+}
+
+/// A link committed under the folder is refused at the tip, and at `HEAD`.
+#[cfg(unix)]
+#[test]
+fn a_committed_link_under_the_folder_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "other.txt", "1\n");
+    std::fs::create_dir_all(root.join("states")).unwrap();
+    std::os::unix::fs::symlink("../other.txt", root.join("states/link.json")).unwrap();
+    commit(&root, "one");
+    git_cmd(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(
+        git::target_tip_files(&root, &request_to_main, "states").unwrap_err(),
+        "states/link.json is a link or a submodule at refs/remotes/origin/main"
+    );
+    assert_eq!(
+        states_match_head(&root),
+        Err("states/link.json is a link or a submodule at HEAD".to_owned())
+    );
+}
+
+/// A GitHub pull request to `main`.
+fn request_to_main(name: &str) -> Option<String> {
+    match name {
+        "GITHUB_ACTIONS" => Some("true".to_owned()),
+        "GITHUB_BASE_REF" => Some("main".to_owned()),
+        _ => None,
+    }
+}
+
+/// The empty folder is the whole workspace: every file of it at the tip, and
+/// none of a sibling's.
+#[test]
+fn the_tips_files_of_the_empty_folder_are_the_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&top, &["init", "-q", "-b", "main"]);
+    write(&top, "ws/a.txt", "a\n");
+    write(&top, "ws/sub/b.txt", "b\n");
+    write(&top, "other/c.txt", "c\n");
+    commit(&top, "one");
+    git_cmd(&top, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(
+        git::target_tip_files(&top.join("ws"), &request_to_main, "").unwrap(),
+        [
+            ("a.txt".to_owned(), "a\n".to_owned()),
+            ("sub/b.txt".to_owned(), "b\n".to_owned()),
+        ]
+    );
+}
+
+/// `GIT_DIR` and `GIT_WORK_TREE` naming a repository the workspace is not
+/// inside: its files are not read.
+#[test]
+fn a_workspace_outside_its_repository_is_refused() {
+    let (_dir, root) = three_steps();
+    git_cmd(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let other = tempfile::tempdir().unwrap();
+    let outside = dunce::canonicalize(other.path()).unwrap();
+    let env = |name: &str| match name {
+        "GIT_DIR" => Some(root.join(".git").display().to_string()),
+        "GIT_WORK_TREE" => Some(root.display().to_string()),
+        _ => request_to_main(name),
+    };
+    assert_eq!(
+        git::target_tip_files(&outside, &env, "w").unwrap_err(),
+        format!(
+            "the workspace {} is not inside its repository {}",
+            outside.display(),
+            root.display()
+        )
+    );
+}
+
+/// A folder with no folder above it on disk is passed over, and the others are
+/// still read.
+#[test]
+fn a_folder_that_is_nowhere_does_not_stop_the_left_out_files() {
+    let (_dir, root) = three_steps();
+    std::fs::remove_file(root.join("w/a.json")).unwrap();
+    let folders = [root.join("w"), PathBuf::from("no-such-folder/below")];
+    let files = git::left_out_files(&root, &|_| None, &folders, &|_| true).unwrap();
+    let paths: Vec<&Path> = files.iter().map(|file| file.path.as_path()).collect();
+    assert_eq!(paths, [root.join("w/a.json")]);
+}
+
+/// `--since refs/...` is the reference of that name, never a branch that
+/// spells it, and one that names no commit is refused.
+#[test]
+fn since_a_full_reference_name_is_read_as_written() {
+    let (_dir, root) = three_steps();
+    let tree = git_cmd(&root, &["rev-parse", "HEAD^{tree}"]);
+    git_cmd(&root, &["update-ref", "refs/tags/tree", &tree]);
+    git_cmd(
+        &root,
+        &["update-ref", "refs/heads/refs/tags/tree", "HEAD~1"],
+    );
+    let since = git::changed_through_head(&root, &root, &|_| None, Some("refs/tags/tree"));
+    assert_eq!(
+        since.unwrap_err(),
+        GitError::Failed(format!("Object {tree} is not a commit"))
+    );
+}
+
+/// A `packed-refs` that does not read lists no branch: not the loose ones
+/// alone.
+#[test]
+fn a_damaged_packed_refs_lists_no_branch() {
+    let (_dir, root) = three_steps();
+    assert_eq!(git::local_branches(&root, &no_env), ["main"]);
+    std::fs::write(root.join(".git/packed-refs"), "garbage\n").unwrap();
+    assert!(git::local_branches(&root, &no_env).is_empty());
+}
+
+/// Without `HOME` and `USERPROFILE`, the home folder is `HOMEDRIVE` then
+/// `HOMEPATH`, as Windows names it.
+#[test]
+fn the_home_folder_is_read_from_homedrive_and_homepath() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    write(
+        &root,
+        "home/.gitconfig",
+        "[user]\n\tname = from-the-drive\n",
+    );
+    let env = |name: &str| match name {
+        "HOMEDRIVE" => Some(root.display().to_string()),
+        "HOMEPATH" => Some("/home".to_owned()),
+        "GIT_CONFIG_NOSYSTEM" => Some("1".to_owned()),
+        "GIT_CEILING_DIRECTORIES" => Some(root.parent().unwrap().display().to_string()),
+        _ => None,
+    };
+    assert_eq!(
+        git::config_value(&root, "user.name", &env).as_deref(),
+        Some("from-the-drive")
+    );
+}
+
+/// `core.hooksPath = ~` is the home folder.
+#[test]
+fn a_hooks_path_of_the_home_folder_alone_is_expanded() {
+    let (_dir, root) = three_steps();
+    let home = root.join("home");
+    let env = |name: &str| match name {
+        "HOME" => Some(home.display().to_string()),
+        "GIT_CONFIG_NOSYSTEM" => Some("1".to_owned()),
+        "GIT_CONFIG_COUNT" => Some("1".to_owned()),
+        "GIT_CONFIG_KEY_0" => Some("core.hooksPath".to_owned()),
+        "GIT_CONFIG_VALUE_0" => Some("~".to_owned()),
+        _ => None,
+    };
+    assert_eq!(git::hooks_layout(&root, &env).unwrap().hooks_dir, home);
+}
+
+/// An `origin/HEAD` that points at a commit, not at a branch, names no default
+/// branch.
+#[test]
+fn an_origin_head_that_is_a_commit_names_no_default_branch() {
+    let (_dir, root) = three_steps();
+    git_cmd(&root, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
+    let checkout = git::checkout(&root, &no_env).unwrap();
+    assert_eq!(checkout.default_branch, None);
+    assert_eq!(checkout.current_branch.as_deref(), Some("main"));
+}
+
+/// A refspec without `*` maps the branch it names, and only that one; one with
+/// no destination tracks nothing and is passed over.
+#[test]
+fn an_upstream_is_mapped_by_a_refspec_that_names_it() {
+    let (_dir, root) = three_steps();
+    git_cmd(&root, &["config", "branch.main.remote", "origin"]);
+    git_cmd(&root, &["config", "branch.main.merge", "refs/heads/main"]);
+    for spec in [
+        "refs/heads/other:refs/remotes/origin/other",
+        "refs/heads/main:",
+        "refs/heads/main:refs/remotes/origin/principale",
+    ] {
+        git_cmd(&root, &["config", "--add", "remote.origin.fetch", spec]);
+    }
+    git_cmd(
+        &root,
+        &["update-ref", "refs/remotes/origin/principale", "HEAD~1"],
+    );
+    assert_eq!(
+        sides(&root, "@{u}").unwrap(),
+        ("0".to_owned(), "1".to_owned())
+    );
+}
+
+// ---- what differs from the default branch --------------------------------------
+
+/// The paths `changed_in_folders` reports of `folders`, with no environment.
+fn differing(root: &Path, env: git::OsEnv<'_>, folders: &[PathBuf]) -> Vec<String> {
+    let keep = |name: &str| !name.starts_with('.');
+    git::changed_in_folders(root, env, folders, &keep)
+        .unwrap()
+        .into_iter()
+        .map(|file| file.relative)
+        .collect()
+}
+
+/// A branch with no commit in common with any candidate is compared with its
+/// own HEAD, not with the unrelated branch.
+#[test]
+fn an_unrelated_default_branch_is_not_the_baseline() {
+    let (_dir, root) = three_steps();
+    git_cmd(&root, &["checkout", "-q", "--orphan", "alone"]);
+    git_cmd(&root, &["rm", "-q", "-r", "-f", "."]);
+    write(&root, "rules/a.yaml", "a\n");
+    commit(&root, "alone");
+    write(&root, "rules/new.yaml", "n\n");
+    assert_eq!(
+        differing(&root, &no_env, &[root.join("rules")]),
+        ["rules/new.yaml"]
+    );
+}
+
+/// A merge base the walk cannot finish (a commit that does not read) is an
+/// error that names the branch; a shallow clone is told to fetch more.
+#[test]
+fn a_merge_base_that_cannot_be_walked_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "rules/a.yaml", "1\n");
+    let first = commit(&root, "one");
+    write(&root, "rules/a.yaml", "2\n");
+    commit(&root, "two");
+    git_cmd(&root, &["checkout", "-q", "-b", "feature", "HEAD~1"]);
+    write(&root, "rules/b.yaml", "b\n");
+    commit(&root, "feature");
+    corrupt_object(&root, &first);
+    let keep = |_: &str| true;
+    let failure = || {
+        git::changed_in_folders(&root, &no_env, &[root.join("rules")], &keep)
+            .unwrap_err()
+            .message()
+    };
+    let prefix = "Could not find the merge base of HEAD and main: ";
+    let full = failure();
+    assert!(
+        full.starts_with(prefix) && full.len() > prefix.len() && !full.contains("shallow"),
+        "{full}"
+    );
+    std::fs::write(root.join(".git/shallow"), format!("{}\n", "1".repeat(40))).unwrap();
+    let shallow = failure();
+    assert!(
+        shallow.starts_with(&format!("{prefix}the checkout is shallow")),
+        "{shallow}"
+    );
+}
+
+/// A folder outside the checkout holds nothing of it; the repository's top is a
+/// folder like another.
+#[test]
+fn the_folders_compared_are_those_inside_the_checkout() {
+    let (_dir, root) = three_steps();
+    write(&root, "new.yaml", "n\n");
+    let other = tempfile::tempdir().unwrap();
+    write(other.path(), "x.yaml", "x\n");
+    assert_eq!(
+        differing(&root, &no_env, &[other.path().to_path_buf(), root.clone()]),
+        ["new.yaml"]
+    );
+}
+
+/// Without an index nothing is tracked, so every committed file reads as
+/// changed, as `git diff` shows it.
+#[test]
+fn without_an_index_every_committed_file_reads_as_changed() {
+    let (_dir, root) = three_steps();
+    let folder = [root.join("w")];
+    assert!(differing(&root, &no_env, &folder).is_empty());
+    std::fs::rename(root.join(".git/index"), root.join(".git/index.aside")).unwrap();
+    assert_eq!(differing(&root, &no_env, &folder), ["w/a.json"]);
+}
+
+/// A linked worktree shares the repository's `info/exclude`.
+#[test]
+fn a_linked_worktree_reads_the_shared_exclude_file() {
+    let (_dir, root) = three_steps();
+    let other = tempfile::tempdir().unwrap();
+    let linked = dunce::canonicalize(other.path()).unwrap().join("linked");
+    git_cmd(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            &linked.to_string_lossy(),
+        ],
+    );
+    write(&root, ".git/info/exclude", "ignored.yaml\n");
+    write(&linked, "w/ignored.yaml", "i\n");
+    write(&linked, "w/seen.yaml", "s\n");
+    assert_eq!(
+        differing(&linked, &no_env, &[linked.join("w")]),
+        ["w/seen.yaml"]
+    );
+}
+
+/// A folder that is a file cannot be listed: the run fails rather than read
+/// its committed files as deleted.
+#[test]
+fn a_folder_that_cannot_be_listed_fails_the_comparison() {
+    let (_dir, root) = three_steps();
+    let file = root.join("w/a.json");
+    let keep = |_: &str| true;
+    let error = git::changed_in_folders(&root, &no_env, std::slice::from_ref(&file), &keep)
+        .unwrap_err()
+        .message();
+    assert!(
+        error.starts_with(&format!("Could not read {}: ", file.display())),
+        "{error}"
+    );
+}
+
+/// Each file that differs: its path and the baseline's bytes.
+type Compared = Vec<(String, Option<Vec<u8>>)>;
+
+/// What happens to a folder or a file while it is compared: `change` runs when
+/// the file name is asked about for the `nth` time (the committed entry is
+/// asked first, the entry on disk second).
+fn compared_while(root: &Path, nth: usize, change: &dyn Fn()) -> Result<Compared, GitError> {
+    let asked = std::cell::Cell::new(0);
+    let keep = |_: &str| {
+        asked.set(asked.get() + 1);
+        if asked.get() == nth {
+            change();
+        }
+        true
+    };
+    git::changed_in_folders(root, &no_env, &[root.join("w")], &keep).map(|files| {
+        files
+            .into_iter()
+            .map(|file| (file.relative, file.baseline))
+            .collect()
+    })
+}
+
+/// A folder or a file gone while it is read is deleted; one that turned into
+/// something that does not read fails the run.
+#[test]
+fn a_folder_or_file_that_changes_while_it_is_compared() {
+    let deleted = [("w/a.json".to_owned(), Some(b"2".to_vec()))];
+    let (_dir, root) = three_steps();
+    let folder = || std::fs::remove_dir_all(root.join("w")).unwrap();
+    assert_eq!(compared_while(&root, 1, &folder).unwrap(), deleted);
+    let (_dir, root) = three_steps();
+    let file = root.join("w/a.json");
+    let gone = || std::fs::remove_file(&file).unwrap();
+    assert_eq!(compared_while(&root, 2, &gone).unwrap(), deleted);
+    let (_dir, root) = three_steps();
+    let file = root.join("w/a.json");
+    let replaced = || {
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+    };
+    let error = compared_while(&root, 2, &replaced).unwrap_err().message();
+    assert!(
+        error.starts_with(&format!("Could not read {}: ", file.display())),
+        "{error}"
+    );
+}
+
+/// The events a run logs, each as `name=value` pairs.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct Events(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+#[cfg(target_os = "linux")]
+impl tracing::Subscriber for Events {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Text(String);
+        impl tracing::field::Visit for Text {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{}={value:?} ", field.name()));
+            }
+        }
+        let mut text = Text(String::new());
+        event.record(&mut text);
+        self.0.lock().unwrap().push(text.0);
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// A file whose name is not UTF-8 is left out of a folder of a commit, with a
+/// warning.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_committed_name_that_is_not_utf8_is_left_out_with_a_warning() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "rules/ok.yaml", "a\n");
+    let odd = std::ffi::OsStr::from_bytes(b"r\xff.yaml");
+    std::fs::write(root.join("rules").join(odd), "b\n").unwrap();
+    commit(&root, "one");
+    let events = Events::default();
+    let found = tracing::subscriber::with_default(events.clone(), || {
+        git::folder_history(&root, &|_| None, "rules", 0)
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(found.keys().collect::<Vec<_>>(), ["ok.yaml"]);
+    let events = events.0.lock().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| event.contains("git_path_not_utf8")),
+        "{events:?}"
+    );
+}
+
+/// A `GIT_CONFIG_KEY_<n>` without its value, or one that is not UTF-8, is
+/// skipped: the settings after it still count.
+#[cfg(unix)]
+#[test]
+fn a_config_override_that_is_half_there_is_skipped() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let (_dir, root) = three_steps();
+    let excludes = root.join("excludes");
+    std::fs::write(&excludes, ".opentide/states/\n").unwrap();
+    let env = |name: &str| -> Option<std::ffi::OsString> {
+        match name {
+            "GIT_CONFIG_NOSYSTEM" => Some("1".into()),
+            "GIT_CONFIG_COUNT" => Some("3".into()),
+            "GIT_CONFIG_KEY_0" => Some("core.missingValue".into()),
+            "GIT_CONFIG_KEY_1" => Some("core.other".into()),
+            "GIT_CONFIG_VALUE_1" => Some(std::ffi::OsString::from_vec(vec![0xff])),
+            "GIT_CONFIG_KEY_2" => Some("core.excludesFile".into()),
+            "GIT_CONFIG_VALUE_2" => Some(excludes.clone().into_os_string()),
+            _ => None,
+        }
+    };
+    let rule = git::state_ignore(&root, &env).expect("the last override counts");
+    assert_eq!(rule.pattern, ".opentide/states/");
+}
+
+/// A clean filter an override defines is run: the file is compared as git
+/// would store it.
+#[cfg(unix)]
+#[test]
+fn a_clean_filter_from_the_environment_is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, ".gitattributes", "*.yaml filter=up\n");
+    write(&root, "rules/a.yaml", "ABC\n");
+    commit(&root, "one");
+    let pairs = [
+        ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
+        ("GIT_CONFIG_COUNT", "1".to_owned()),
+        ("GIT_CONFIG_KEY_0", "filter.up.clean".to_owned()),
+        ("GIT_CONFIG_VALUE_0", "tr a-z A-Z".to_owned()),
+    ];
+    let env = env_of(&pairs);
+    let folder = [root.join("rules")];
+    write(&root, "rules/a.yaml", "abc\n");
+    assert!(differing(&root, &env, &folder).is_empty());
+    assert_eq!(differing(&root, &no_env, &folder), ["rules/a.yaml"]);
+    write(&root, "rules/a.yaml", "abd\n");
+    assert_eq!(differing(&root, &env, &folder), ["rules/a.yaml"]);
 }

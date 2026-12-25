@@ -1,0 +1,24 @@
+---
+source: crates/opentide-yaral/src/parser/tests.rs
+expression: "show(\"$a = $b nocase + 1\")"
+---
+SOURCE_FILE@0..18
+  SEARCH_QUERY@0..18
+    SEARCH_EVENTS@0..14
+      COMPARISON@0..14
+        VARIABLE@0..2
+          VAR_TOKEN@0..2 "$a"
+        WHITESPACE@2..3 " "
+        EQ@3..4 "="
+        WHITESPACE@4..5 " "
+        VARIABLE@5..7
+          VAR_TOKEN@5..7 "$b"
+        WHITESPACE@7..8 " "
+        NOCASE_KW@8..14 "nocase"
+    WHITESPACE@14..15 " "
+    ERROR@15..18
+      PLUS@15..16 "+"
+      WHITESPACE@16..17 " "
+      INTEGER@17..18 "1"
+errors:
+14..15: expected a section such as `events:`

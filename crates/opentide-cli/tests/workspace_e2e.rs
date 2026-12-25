@@ -1183,6 +1183,44 @@ fn a_new_rule_validates_and_generates_on_every_platform() {
     }
 }
 
+/// The same with every platform in one workspace. Most of the time goes into the schemas, which `new`
+/// writes here once; `generate` runs the phases that read the rules, not the schemas again. The test
+/// above, the whole pipeline in a workspace a platform, is too slow for a pull request (#5329).
+#[test]
+fn a_new_rule_of_each_platform_validates_and_generates_in_one_workspace() {
+    let platforms = opentide_schema::platforms::PLATFORMS;
+    let (_guard, root) = scratch();
+    let workspace = root.join("w");
+    let path = workspace.to_str().unwrap();
+    let mut setup = vec!["setup", "--yes", "--name", "W", "--path", path];
+    for platform in platforms {
+        setup.extend(["--platform", platform.id]);
+    }
+    opentide(&root, &setup, &[]).ok();
+    for platform in platforms {
+        let id = platform.id;
+        let created = in_workspace(&workspace, &["new", "rule", "--name", id, "--platform", id]);
+        assert_eq!(created.code, Some(0), "{id}: {created:?}");
+    }
+    let rules = std::fs::read_dir(workspace.join("objects/rules"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "yaml")
+        });
+    assert_eq!(rules.count(), platforms.len());
+    let text = std::fs::read_to_string(workspace.join("objects/rules/crowdstrike.yaml")).unwrap();
+    assert!(text.contains("trigger: verbose"), "{text}");
+    assert!(text.contains("outcome: detection"), "{text}");
+    let validated = in_workspace(&workspace, &["validate"]);
+    assert_eq!(validated.code, Some(0), "validate: {validated:?}");
+    for phase in ["docs", "exports"] {
+        let generated = in_workspace(&workspace, &["generate", phase]);
+        assert_eq!(generated.code, Some(0), "generate {phase}: {generated:?}");
+    }
+}
+
 /// `deploy replay-state` reads the commit's deployment-state delta with gix,
 /// so a runner without the `git` program replays it (#1955): `PATH` names an
 /// empty folder.

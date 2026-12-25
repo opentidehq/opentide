@@ -1,0 +1,87 @@
+{
+  "about": "what a coded text gives in each charset, and what fails",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["two_fill", {"call": "base64_decode", "args": [{"const": "Zg=="}]}],
+          ["one_fill", {"call": "base64_decode", "args": [{"const": "Zm8="}]}],
+          ["whole", {"call": "base64_decode", "args": [{"const": "Zm9vYmFy"}]}],
+          ["nothing", {"call": "base64_decode", "args": [{"const": ""}]}],
+          ["last_bits", {"call": "base64_decode", "args": [{"const": "Zh=="}]}],
+          ["no_fill", {"call": "base64_decode", "args": [{"const": "Zg"}]}],
+          ["space", {"call": "base64_decode", "args": [{"const": "Zm9v YmFy"}]}],
+          ["line", {"call": "base64_decode", "args": [{"const": "Zm9v\n"}]}],
+          ["url_alphabet", {"call": "base64_decode", "args": [{"const": "_-__"}]}],
+          ["fill_inside", {"call": "base64_decode", "args": [{"const": "Zg==Zg=="}]}],
+          ["fill_first", {"call": "base64_decode", "args": [{"const": "=Zg="}]}],
+          ["powershell", {"call": "base64_decode", "args": [{"const": "dwBoAG8AYQBtAGkA"}], "charset": "UTF-16LE"}],
+          ["big", {"call": "hex_decode", "args": [{"const": "00680069"}], "charset": "UTF-16BE"}],
+          ["pair", {"call": "hex_decode", "args": [{"const": "3dd800de"}], "charset": "UTF-16LE"}],
+          ["half_pair", {"call": "hex_decode", "args": [{"const": "3dd8"}], "charset": "UTF-16LE"}],
+          ["low_first", {"call": "hex_decode", "args": [{"const": "00de3dd8"}], "charset": "UTF-16LE"}],
+          ["odd", {"call": "hex_decode", "args": [{"const": "680069"}], "charset": "UTF-16LE"}],
+          ["mark", {"call": "hex_decode", "args": [{"const": "fffe6800"}], "charset": "UTF-16LE"}],
+          ["latin", {"call": "hex_decode", "args": [{"const": "e9ff80"}], "charset": "ISO-8859-1"}],
+          ["hex", {"call": "hex_decode", "args": [{"const": "C3a9"}]}],
+          ["hex_space", {"call": "hex_decode", "args": [{"const": "68 69"}]}],
+          ["hex_odd", {"call": "hex_decode", "args": [{"const": "686"}]}],
+          ["hex_other", {"call": "hex_decode", "args": [{"const": "6g"}]}],
+          ["long_form", {"call": "hex_decode", "args": [{"const": "c0af"}]}],
+          ["surrogate", {"call": "hex_decode", "args": [{"const": "eda080"}]}],
+          ["past_the_last", {"call": "hex_decode", "args": [{"const": "f4908080"}]}],
+          ["the_last", {"call": "hex_decode", "args": [{"const": "f48fbfbf"}]}],
+          ["cut_short", {"call": "hex_decode", "args": [{"const": "e282"}]}],
+          ["alone", {"call": "hex_decode", "args": [{"const": "80"}]}],
+          ["url", {"call": "url_decode", "args": [{"const": "a%2Fb%c3%A9+é"}], "plus": "keep"}],
+          ["url_plus", {"call": "url_decode", "args": [{"const": "a+b%2B"}], "plus": "space"}],
+          ["url_broken", {"call": "url_decode", "args": [{"const": "100%"}], "plus": "keep"}],
+          ["url_one_digit", {"call": "url_decode", "args": [{"const": "%4"}], "plus": "keep"}],
+          ["url_not_hex", {"call": "url_decode", "args": [{"const": "%zz"}], "plus": "keep"}],
+          ["url_kept", {"call": "url_decode", "args": [{"const": "a+100%"}], "plus": "space", "on_fail": "keep"}],
+          ["url_bad_text", {"call": "url_decode", "args": [{"const": "%ff"}], "plus": "keep", "on_fail": "keep"}],
+          ["url_latin", {"call": "url_decode", "args": [{"const": "%E9"}], "plus": "keep", "charset": "ISO-8859-1"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {
+            "two_fill": "f",
+            "one_fill": "fo",
+            "whole": "foobar",
+            "nothing": "",
+            "last_bits": "f",
+            "powershell": "whoami",
+            "big": "hi",
+            "pair": "😀",
+            "mark": "﻿h",
+            "latin": "éÿ",
+            "hex": "é",
+            "the_last": "􏿿",
+            "url": "a/bé+é",
+            "url_plus": "a b+",
+            "url_kept": "a+100%",
+            "url_bad_text": "%ff",
+            "url_latin": "é"
+          }
+        }
+      ]
+    }
+  ]
+}

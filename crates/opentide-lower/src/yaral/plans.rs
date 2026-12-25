@@ -640,7 +640,14 @@ impl Lowering<'_, '_> {
         let of_events =
             |i: &&fields::Input| matches!(i.source, Source::Events | Source::Detections);
         let mut read = self.inputs.iter().filter(of_events);
-        let (name, what) = if pivot.is_some_and(|p| self.optional.contains(&p))
+        let outer = |s: &ast::Statement| matches!(s, ast::Statement::OuterJoin(_));
+        // Outside the events a join is an error of the check: it is no inner join either.
+        let mut statements = (parts.statements.iter())
+            .chain(&parts.outcome)
+            .chain(&parts.condition);
+        let (name, what) = if statements.any(outer) {
+            ("yaral.outer_join", "a `left join` or `right join`")
+        } else if pivot.is_some_and(|p| self.optional.contains(&p))
             || (self.all_optional() && !self.joins_either(events, window))
         {
             ("yaral.condition", "an event absent in one branch")
