@@ -1,0 +1,954 @@
+# ES|QL's functions (#4520). A row's `takes` and `gives` are the language's
+# types; `gives` ends in `*` when the answer may be a list where an argument is
+# one, and in `[]` when it may always be one.
+
+profile = "esql/1"
+language = "esql"
+
+# Numbers --------------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["abs"]
+gives = "same"
+term = '{"call": "abs", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/abs"
+
+[[row]]
+of = "function"
+names = ["ceil"]
+gives = "same"
+term = '{"call": "ceil", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/ceil and Elasticsearch 9.5.6: a whole number is itself, and so is a list of them"
+
+[[row]]
+of = "function"
+names = ["floor"]
+gives = "same"
+term = '{"call": "floor", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/floor and Elasticsearch 9.5.6: a whole number is itself, and so is a list of them"
+
+[[row]]
+of = "function"
+names = ["acos"]
+gives = "double"
+term = '{"call": "acos", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/acos and Elasticsearch 9.5.6: null outside its domain"
+
+[[row]]
+of = "function"
+names = ["asin"]
+gives = "double"
+term = '{"call": "asin", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/asin and Elasticsearch 9.5.6: null outside its domain"
+
+[[row]]
+of = "function"
+names = ["atan"]
+gives = "double"
+term = '{"call": "atan", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/atan and Elasticsearch 9.5.6: null outside its domain"
+
+[[row]]
+of = "function"
+names = ["cos"]
+gives = "double"
+term = '{"call": "cos", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/cos and Elasticsearch 9.5.6: null outside its domain"
+
+[[row]]
+of = "function"
+names = ["sin"]
+gives = "double"
+term = '{"call": "sin", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/sin and Elasticsearch 9.5.6: null outside its domain"
+
+[[row]]
+of = "function"
+names = ["tan"]
+gives = "double"
+term = '{"call": "tan", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/tan and Elasticsearch 9.5.6: null outside its domain"
+
+[[row]]
+of = "function"
+names = ["exp"]
+gives = "double"
+term = '{"call": "exp", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/exp and Elasticsearch 9.5.6: infinite past 709.78, so a box there"
+
+[[row]]
+of = "function"
+names = ["atan2"]
+gives = "double"
+term = '{"call": "atan2", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/atan2"
+
+[[row]]
+of = "function"
+names = ["sqrt"]
+gives = "double"
+term = '{"call": "sqrt", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/sqrt and Elasticsearch 9.5.6: null below 0"
+
+[[row]]
+of = "function"
+names = ["pow"]
+gives = "double"
+term = '{"call": "pow", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/pow and Elasticsearch 9.5.6: null where the result is no number"
+
+[[row]]
+of = "function"
+names = ["log"]
+gives = "double"
+code = "`log` of the last argument, with the first of two as its `base` where the query writes it as a number; else a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/log and Elasticsearch 9.5.6: LOG(base, value); null for 0, for less, and for base 1"
+
+[[row]]
+of = "function"
+names = ["log10"]
+gives = "double"
+term = '{"call": "log", "args": [{"arg": 0}], "base": 10}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/log10 and Elasticsearch 9.5.6: null for 0 and less"
+
+[[row]]
+of = "function"
+names = ["round"]
+gives = "same"
+code = "`round` with `half` = `away`, after a multiplication by the power of ten where there are digits; a whole number is itself. A box for negative digits, or where the query does not write them."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/round and Elasticsearch 9.5.6: 2.5 is 3, -2.5 is -3; ROUND(2.675, 2) is 2.68"
+
+[[row]]
+of = "function"
+names = ["signum"]
+gives = "double"
+term = '{"choose": [[{"test": {"arg": 0}, "op": "gt", "values": [{"const": 0}], "elements": "single", "missing": "unknown"}, {"const": 1.0, "type": "real"}], [{"test": {"arg": 0}, "op": "lt", "values": [{"const": 0}], "elements": "single", "missing": "unknown"}, {"const": -1.0, "type": "real"}], [{"test": {"arg": 0}, "op": "eq", "values": [{"const": 0}], "elements": "single", "missing": "unknown"}, {"const": 0.0, "type": "real"}]]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/signum"
+
+[[row]]
+of = "function"
+names = ["e"]
+gives = "double"
+term = '{"const": 2.718281828459045, "type": "real"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/e"
+
+[[row]]
+of = "function"
+names = ["pi"]
+gives = "double"
+term = '{"const": 3.141592653589793, "type": "real"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/pi"
+
+[[row]]
+of = "function"
+names = ["tau"]
+gives = "double"
+term = '{"const": 6.283185307179586, "type": "real"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/tau"
+
+[[row]]
+of = "function"
+names = ["greatest", "least"]
+gives = "same"
+code = "Null when an argument is null; else the greatest or least of all values of all arguments. A box for addresses and versions, and open where a field's type is not known."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/conditional-functions-and-expressions/greatest and Elasticsearch 9.5.6: GREATEST(1, null) is null, GREATEST(m) of [b, a] is b"
+
+[[row]]
+of = "function"
+names = ["clamp"]
+gives = "same"
+term = '{"choose": [[{"all": [{"test": {"call": "size", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": 1}], "missing": false}, {"test": {"call": "size", "args": [{"arg": 1}]}, "op": "eq", "values": [{"const": 1}], "missing": false}, {"test": {"call": "size", "args": [{"arg": 2}]}, "op": "eq", "values": [{"const": 1}], "missing": false}]}, {"call": "least", "args": [{"call": "greatest", "args": [{"arg": 0}, {"arg": 1}]}, {"arg": 2}]}]]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/conditional-functions-and-expressions/clamp and Elasticsearch 9.5.6: null when a bound is, or any of them has several values"
+
+[[row]]
+of = "function"
+names = ["clamp_max"]
+gives = "same"
+term = '{"choose": [[{"all": [{"test": {"call": "size", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": 1}], "missing": false}, {"test": {"call": "size", "args": [{"arg": 1}]}, "op": "eq", "values": [{"const": 1}], "missing": false}]}, {"call": "least", "args": [{"arg": 0}, {"arg": 1}]}]]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/conditional-functions-and-expressions/clamp_max and Elasticsearch 9.5.6: null when either is, or has several values"
+
+[[row]]
+of = "function"
+names = ["clamp_min"]
+gives = "same"
+term = '{"choose": [[{"all": [{"test": {"call": "size", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": 1}], "missing": false}, {"test": {"call": "size", "args": [{"arg": 1}]}, "op": "eq", "values": [{"const": 1}], "missing": false}]}, {"call": "greatest", "args": [{"arg": 0}, {"arg": 1}]}]]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/conditional-functions-and-expressions/clamp_min and Elasticsearch 9.5.6: null when either is, or has several values"
+
+[[row]]
+of = "function"
+names = ["acosh", "asinh", "atanh", "cosh", "sinh", "tanh", "cbrt", "copy_sign", "hypot", "scalb", "round_to", "to_degrees", "to_radians"]
+gives = "double*"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions: no core function of the MIR rounds as they do"
+
+[[row]]
+of = "function"
+names = ["day", "hour", "month", "year", "json_string", "multi_match", "mv_greater", "mv_in_range", "mv_less", "mv_like", "mv_rlike", "to_double_range"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "open"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators: new in 9.6, whose engine was not asked"
+
+# Conditions -----------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["case"]
+code = "`choose`: the value of the first condition that is true; a condition that is null or a list is not. The last argument alone is the `else`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/conditional-functions-and-expressions/case and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["coalesce"]
+gives = "same*"
+term = '{"call": "coalesce", "args": [{"args": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/conditional-functions-and-expressions/coalesce and Elasticsearch 9.5.6: a list is given whole"
+
+# Texts ----------------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["concat"]
+gives = "keyword"
+term = '{"call": "concat", "args": [{"args": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/concat and Elasticsearch 9.5.6: null when an argument is null or a list"
+
+[[row]]
+of = "function"
+names = ["contains"]
+gives = "boolean"
+test = '{"test": {"arg": 0}, "op": "contains", "values": [{"arg": 1}], "elements": "single", "missing": "unknown", "case": "exact"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/contains and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["starts_with"]
+gives = "boolean"
+test = '{"test": {"arg": 0}, "op": "prefix", "values": [{"arg": 1}], "elements": "single", "missing": "unknown", "case": "exact"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/starts_with and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["ends_with"]
+gives = "boolean"
+test = '{"test": {"arg": 0}, "op": "suffix", "values": [{"arg": 1}], "elements": "single", "missing": "unknown", "case": "exact"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/ends_with and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["left"]
+gives = "keyword"
+term = '{"call": "substring", "args": [{"arg": 0}, {"const": 0}, {"arg": 1}], "unit": "char"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/left and Elasticsearch 9.5.6: counts code points"
+
+[[row]]
+of = "function"
+names = ["right"]
+gives = "keyword"
+term = '{"call": "substring", "args": [{"arg": 0}, {"call": "greatest", "args": [{"const": 0}, {"call": "subtract", "args": [{"call": "length", "args": [{"arg": 0}], "unit": "char"}, {"arg": 1}]}]}, {"arg": 1}], "unit": "char"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/right and Elasticsearch 9.5.6: counts code points"
+
+[[row]]
+of = "function"
+names = ["substring"]
+gives = "keyword"
+code = "`substring` by code points, from 1; 0 is 1, and a negative start counts from the end and stops at the first. A box where the query does not write the start as a number."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/substring and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["length"]
+gives = "integer"
+term = '{"call": "length", "args": [{"arg": 0}], "unit": "char"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/length and Elasticsearch 9.5.6: code points"
+
+[[row]]
+of = "function"
+names = ["byte_length"]
+gives = "integer"
+term = '{"call": "length", "args": [{"arg": 0}], "unit": "byte"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/byte_length and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["bit_length"]
+gives = "integer"
+term = '{"call": "multiply", "args": [{"call": "length", "args": [{"arg": 0}], "unit": "byte"}, {"const": 8}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/bit_length and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["locate"]
+gives = "integer"
+code = "`index_of` counted from 1, and 0 where the text is not there. A box with a start."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/locate and Elasticsearch 9.5.6: LOCATE(\"abc\", \"\") is 1"
+
+[[row]]
+of = "function"
+names = ["trim"]
+gives = "keyword"
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": "\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/trim and Elasticsearch 9.5.6: Java's white space, which has no U+00A0 and no U+0085"
+
+[[row]]
+of = "function"
+names = ["ltrim"]
+gives = "keyword"
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": "\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000", "side": "start"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/ltrim and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["rtrim"]
+gives = "keyword"
+term = '{"call": "trim", "args": [{"arg": 0}], "chars": "\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f\u3000", "side": "end"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/rtrim and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["replace"]
+gives = "keyword"
+code = "`replace` in Java's dialect, with a leading `(?i)` as its `case`; a box where the query does not write the pattern, or where the new text has a backslash."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/replace and Elasticsearch 9.5.6: $1 is a group, a dot is no line break, null gives null"
+
+[[row]]
+of = "function"
+names = ["split"]
+gives = "keyword[]"
+term = '{"call": "split", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/split and Elasticsearch 9.5.6: \"a,,\" splits to a and two empty texts"
+
+[[row]]
+of = "function"
+names = ["to_lower"]
+gives = "keyword*"
+term = '{"call": "lower", "args": [{"arg": 0}], "case": "full", "lists": "each"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/to_lower and Elasticsearch 9.5.6: each value of a list; the final sigma and ß by the full tables"
+
+[[row]]
+of = "function"
+names = ["to_upper"]
+gives = "keyword*"
+term = '{"call": "upper", "args": [{"arg": 0}], "case": "full", "lists": "each"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/to_upper and Elasticsearch 9.5.6: each value of a list; the final sigma and ß by the full tables"
+
+[[row]]
+of = "function"
+names = ["url_decode"]
+gives = "keyword"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/url_decode and Elasticsearch 9.5.6: a broken escape is null, but bytes that are no UTF-8 become U+FFFD, which `url_decode` of the MIR does not say"
+
+[[row]]
+of = "function"
+names = ["from_base64"]
+gives = "keyword"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/from_base64 and Elasticsearch 9.5.6: it reads a text without its padding, which `base64_decode` of the MIR does not say"
+
+[[row]]
+of = "function"
+names = ["reverse"]
+gives = "keyword"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/reverse and Elasticsearch 9.5.6: it turns grapheme clusters round, not characters"
+
+[[row]]
+of = "function"
+names = ["hash"]
+gives = "keyword"
+code = "`hash` where the query writes md5, sha1, sha256 or sha512; else a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/hash and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["md5"]
+gives = "keyword"
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "md5"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/md5 and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["sha1"]
+gives = "keyword"
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha1"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/sha1 and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["sha256"]
+gives = "keyword"
+term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha256"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/sha256 and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["repeat", "space", "to_base64", "url_encode", "url_encode_component", "json_extract", "chunk"]
+gives = "keyword*"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions: no core function of the MIR does it"
+
+[[row]]
+of = "function"
+names = ["field_extract"]
+gives = "keyword*"
+code = "The key of a `flattened` field, as a column `field.key`, where the query writes the key; else a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/field_extract and Elasticsearch 9.5.6: the value of a key; null for an object"
+
+# Dates ----------------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["now"]
+gives = "date"
+term = '{"run": "now"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/now and Elasticsearch 9.5.6: one time for the whole query"
+
+[[row]]
+of = "function"
+names = ["date_diff"]
+takes = ["keyword", "date", "date"]
+gives = "integer"
+code = "`date_diff`, `count: elapsed`, for a unit from second to year; a shorter unit divides the difference, a quarter is three months. Null where the count does not fit 32 bits. A box where the query does not write the unit."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/date_diff and Elasticsearch 9.5.6: whole units, cut toward zero"
+
+[[row]]
+of = "function"
+names = ["date_extract"]
+takes = ["keyword", "date"]
+gives = "long"
+code = "`date_part` where the query writes one of the parts it knows; else a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/date_extract and Elasticsearch 9.5.6: day_of_week 1 is Monday"
+
+[[row]]
+of = "function"
+names = ["date_format"]
+gives = "keyword"
+code = "`format_time` where the query writes a format of the letters yyyy, MM, dd, HH, mm, ss and SSS, or none; else a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/date_format and Elasticsearch 9.5.6: without a format, 2024-03-06T10:17:36.123Z"
+
+[[row]]
+of = "function"
+names = ["date_parse"]
+gives = "date"
+code = "`parse_time` where the query writes a format of the letters above that has the year; else a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/date_parse and Elasticsearch 9.5.6: strict, null for any other text"
+
+[[row]]
+of = "function"
+names = ["date_trunc", "bucket", "tbucket"]
+code = "`bin` for a span of fixed length, with a Monday as the origin of one week; the first instant of the month or year for one of those; a box for more months, for a quarter, and for a BUCKET that is given a number of buckets."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/date_trunc, https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/grouping-functions/bucket and Elasticsearch 9.5.6: 168 hours count from 1970-01-01, 7 days from a Monday. Not followed: where the index holds dates of one span only, STATS BY it puts a missing date in that span"
+
+[[row]]
+of = "function"
+names = ["day_name", "month_name"]
+takes = ["date"]
+gives = "keyword"
+code = "`format_time`, in English."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions/day_name and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["trange", "date_unit_count"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions"
+
+[[row]]
+of = "function"
+names = ["tstep"]
+box = { why = "unsupported" }
+status = "open"
+source = "Snapshot builds only; no page describes it"
+
+# Addresses ------------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["cidr_match"]
+gives = "boolean"
+test = '{"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "elements": "single", "missing": "unknown"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/ip-functions/cidr_match and Elasticsearch 9.5.6: true when one of the blocks holds the address; ::/0 holds every IPv4 address, and a null block leaves it null"
+
+[[row]]
+of = "function"
+names = ["ip_prefix", "network_direction"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/ip-functions"
+
+# Lists ----------------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["mv_append"]
+gives = "same[]"
+term = '{"choose": [[{"all": [{"present": {"arg": 0}}, {"present": {"arg": 1}}]}, {"call": "list_concat", "args": [{"arg": 0}, {"arg": 1}]}]]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_append and Elasticsearch 9.5.6: null when either is"
+
+[[row]]
+of = "function"
+names = ["mv_avg"]
+gives = "double"
+term = '{"call": "divide", "args": [{"call": "list_sum", "args": [{"arg": 0}]}, {"call": "size", "args": [{"arg": 0}]}], "result": "real"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_avg and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_concat"]
+gives = "keyword"
+term = '{"call": "join", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_concat and Elasticsearch 9.5.6: in the order of the list"
+
+[[row]]
+of = "function"
+names = ["mv_contains"]
+gives = "boolean"
+test = '{"any": [{"not": {"present": {"arg": 1}}}, {"settle": {"every": {"arg": 1}, "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 0}], "missing": false}}}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_contains and Elasticsearch 9.5.6: true when the second is null, false when only the first is"
+
+[[row]]
+of = "function"
+names = ["mv_intersects"]
+gives = "boolean"
+test = '{"settle": {"some": {"arg": 0}, "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": false}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_intersects and Elasticsearch 9.5.6: false when either is null"
+
+[[row]]
+of = "function"
+names = ["mv_count"]
+gives = "integer"
+term = '{"call": "size", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_count and Elasticsearch 9.5.6: null for null"
+
+[[row]]
+of = "function"
+names = ["mv_dedupe"]
+gives = "same[]"
+term = '{"call": "list_distinct", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_dedupe and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_intersection"]
+gives = "same[]"
+term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_distinct", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": false}}]}]}, "op": "gt", "values": [{"const": 0}], "elements": "single", "missing": false}, {"call": "list_distinct", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": false}}]}]]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_intersection and Elasticsearch 9.5.6: without repeats, null when there is none"
+
+[[row]]
+of = "function"
+names = ["mv_difference"]
+gives = "same[]"
+term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_distinct", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]}]}, "op": "gt", "values": [{"const": 0}], "elements": "single", "missing": false}, {"call": "list_distinct", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]}]]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_difference and Elasticsearch 9.5.6: without repeats, null when there is none; the first where the second is null"
+
+[[row]]
+of = "function"
+names = ["mv_union"]
+gives = "same[]"
+code = "The different values of both; the other where one is null."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_union and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_first"]
+gives = "same"
+term = '{"call": "get", "args": [{"call": "slice", "args": [{"arg": 0}, {"const": 0}]}, {"const": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_first and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_last"]
+gives = "same"
+term = '{"call": "get", "args": [{"call": "slice", "args": [{"arg": 0}, {"const": 0}]}, {"const": -1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_last and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_min"]
+gives = "same"
+term = '{"call": "get", "args": [{"call": "list_sort", "args": [{"arg": 0}]}, {"const": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_min and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_max"]
+gives = "same"
+term = '{"call": "get", "args": [{"call": "list_sort", "args": [{"arg": 0}]}, {"const": -1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_max and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_sort"]
+gives = "same[]"
+code = "`list_sort`; a box for a descending order, for addresses and for versions, and open where a field's type is not known."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_sort and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_slice"]
+gives = "same[]"
+code = "`slice` where the query writes a start and an end counted from the same side; null when no value is there. Else a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_slice and Elasticsearch 9.5.6: the end is included"
+
+[[row]]
+of = "function"
+names = ["mv_sum"]
+gives = "same"
+term = '{"call": "list_sum", "args": [{"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_sum and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["mv_median", "mv_median_absolute_deviation", "mv_percentile", "mv_pseries_weighted_sum", "mv_zip"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions"
+
+# Conversions ----------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["to_string", "to_text"]
+gives = "keyword*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "time"}], "missing": false}, {"choose": [[{"test": {"call": "cast", "args": [{"element": "v"}], "to": "string"}, "op": "regex", "values": [{"const": "[^.]*([.][0-9]{1,3})?Z"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}, {"call": "format_time", "args": [{"element": "v"}], "format": "%Y-%m-%dT%H:%M:%S.%3fZ"}]], "else": {"box": "TO_STRING", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "real"}], "missing": false}, {"box": "TO_STRING", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"call": "cast", "args": [{"element": "v"}], "to": "string"}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_string and Elasticsearch 9.5.6: a date has its milliseconds, and what only a date_nanos holds is a box; a double is Java's text (1.0E7), which is a box"
+
+[[row]]
+of = "function"
+names = ["to_version"]
+gives = "version*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"element": "v"}]], "else": {"box": "TO_VERSION", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_version and Elasticsearch 9.5.6: the text stays, and compares equal only to itself"
+
+[[row]]
+of = "function"
+names = ["to_long"]
+gives = "long*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}, {"element": "v"}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "real"}], "missing": false}, {"call": "round", "args": [{"element": "v"}], "half": "up"}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "bool"}], "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "int"}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "time"}], "missing": false}, {"box": "TO_LONG", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}], [{"test": {"element": "v"}, "op": "regex", "values": [{"const": "-?[0-9]{1,18}"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "int"}]], "else": {"box": "TO_LONG", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_long and Elasticsearch 9.5.6: half up, so -7.5 is -7; a date is its milliseconds, a date_nanos its nanoseconds, and a time whose field nobody typed is a box; a text of anything but digits (1e3, 0x1F, spaces) is a box"
+
+[[row]]
+of = "function"
+names = ["to_integer"]
+gives = "integer*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}, {"choose": [[{"all": [{"test": {"element": "v"}, "op": "ge", "values": [{"const": -2147483648}], "missing": false}, {"test": {"element": "v"}, "op": "le", "values": [{"const": 2147483647}], "missing": false}]}, {"element": "v"}]]}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "real"}], "missing": false}, {"choose": [[{"all": [{"test": {"call": "round", "args": [{"element": "v"}], "half": "up"}, "op": "ge", "values": [{"const": -2147483648}], "missing": false}, {"test": {"call": "round", "args": [{"element": "v"}], "half": "up"}, "op": "le", "values": [{"const": 2147483647}], "missing": false}]}, {"call": "round", "args": [{"element": "v"}], "half": "up"}]]}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "bool"}], "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "int"}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "time"}], "missing": false}, {"box": "TO_INTEGER", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}], [{"test": {"element": "v"}, "op": "regex", "values": [{"const": "-?[0-9]{1,9}"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "int"}]], "else": {"box": "TO_INTEGER", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_integer and Elasticsearch 9.5.6: as TO_LONG, null past 32 bits"
+
+[[row]]
+of = "function"
+names = ["to_unsigned_long"]
+gives = "unsigned_long*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"all": [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}, {"test": {"element": "v"}, "op": "ge", "values": [{"const": 0}], "missing": false}]}, {"element": "v"}]], "else": {"box": "TO_UNSIGNED_LONG", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_unsigned_long and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["to_double"]
+gives = "double*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"any": [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}, {"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "real"}], "missing": false}, {"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "bool"}], "missing": false}]}, {"call": "cast", "args": [{"element": "v"}], "to": "real"}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "time"}], "missing": false}, {"box": "TO_DOUBLE", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}], [{"test": {"element": "v"}, "op": "regex", "values": [{"const": "-?[0-9]{1,15}([.][0-9]{1,15})?"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "real"}]], "else": {"box": "TO_DOUBLE", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_double and Elasticsearch 9.5.6: Java's other spellings of a number (1.5d, 0x1p3) are a box"
+
+[[row]]
+of = "function"
+names = ["to_boolean"]
+gives = "boolean*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "bool"}], "missing": false}, {"element": "v"}], [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"bool": {"test": {"element": "v"}, "op": "eq", "values": [{"const": "true"}], "case": "ascii", "missing": false}}]], "else": {"bool": {"test": {"element": "v"}, "op": "eq", "values": [{"const": 0}], "negated": true, "missing": false}}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_boolean and Elasticsearch 9.5.6: only `true` in any case is true; any number but 0"
+
+[[row]]
+of = "function"
+names = ["to_ip"]
+gives = "ip*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "ip"}], "missing": false}, {"element": "v"}], [{"test": {"element": "v"}, "op": "regex", "values": [{"const": "[0-9.]+"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "ip"}]], "else": {"box": "TO_IP", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_ip and Elasticsearch 9.5.6: no zero before a digit, no network; an IPv6 text is a box, since ::ffff:1.2.3.4 becomes 1.2.3.4"
+
+[[row]]
+of = "function"
+names = ["to_datetime"]
+gives = "date*"
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"all": [{"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "time"}], "missing": false}, {"test": {"call": "cast", "args": [{"element": "v"}], "to": "string"}, "op": "regex", "values": [{"const": "[^.]*([.][0-9]{1,3})?Z"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}]}, {"element": "v"}], [{"test": {"element": "v"}, "op": "regex", "values": [{"const": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "time"}]], "else": {"box": "TO_DATETIME", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_datetime and Elasticsearch 9.5.6: strict_date_optional_time; what a date cannot hold of a date_nanos is a box; a full time in UTC is read here, its shorter forms and numbers are a box"
+
+[[row]]
+of = "function"
+names = ["to_date_nanos"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_date_nanos and Elasticsearch 9.5.6: null before 1970"
+
+[[row]]
+of = "function"
+names = ["to_dateperiod", "to_timeduration"]
+gives = "duration"
+code = "The span the query writes; else a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_timeduration"
+
+[[row]]
+of = "function"
+names = ["to_aggregate_metric_double", "to_cartesianpoint", "to_cartesianshape", "to_counter", "to_date_range", "to_dense_vector", "to_exponential_histogram", "to_gauge", "to_geohash", "to_geohex", "to_geopoint", "to_geoshape", "to_geotile", "to_range", "to_tdigest"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions: the MIR has no such type"
+
+# Full text ------------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["match"]
+gives = "boolean"
+code = "As the operator `:`; a box with options."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions/match and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["match_phrase"]
+gives = "boolean"
+code = "As MATCH, but a text field must have the words in a row; a box with options."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions/match_phrase and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["kql"]
+gives = "boolean"
+code = "The query it holds, read by Elasticsearch's own KQL grammar; a box where the query does not write it, or with options."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions/kql and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["qstr"]
+gives = "boolean"
+code = "The query it holds, read by Lucene's grammar; a box where the query does not write it, or with options."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions/qstr and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["knn", "score", "decay", "embedding", "text_embedding", "top_snippets"]
+box = { why = "closed" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions"
+
+# Shapes, vectors and ranges -------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["st_buffer", "st_contains", "st_difference", "st_dimension", "st_disjoint", "st_distance", "st_envelope", "st_geohash", "st_geohex", "st_geometrytype", "st_geotile", "st_intersection", "st_intersects", "st_isempty", "st_npoints", "st_simplify", "st_simplifypreservetopology", "st_symdifference", "st_union", "st_within", "st_x", "st_xmax", "st_xmin", "st_y", "st_ymax", "st_ymin"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/spatial-functions: the MIR has no shapes"
+
+[[row]]
+of = "function"
+names = ["v_cosine", "v_dot_product", "v_hamming", "v_l1_norm", "v_l2_norm", "v_magnitude"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/dense-vector-functions"
+
+[[row]]
+of = "function"
+names = ["range_contains", "range_intersects", "range_max", "range_min", "range_within"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators: the MIR has no ranges"
+
+# Aggregates -----------------------------------------------------------------
+
+[[row]]
+of = "function"
+names = ["count"]
+gives = "long"
+code = "`count`: rows for `*` or nothing, else every value."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/count and Elasticsearch 9.5.6: 0 of no rows; a list counts each value"
+
+[[row]]
+of = "function"
+names = ["count_distinct"]
+gives = "long"
+code = "`distinct`, close up to its precision: 3,000 unless the query says another."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/count_distinct: an estimate, exact at small counts"
+
+[[row]]
+of = "function"
+names = ["sum", "avg", "min", "max"]
+code = "As named, over every value. MIN and MAX of addresses and versions are a box, and open where a field's type is not known."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/sum and Elasticsearch 9.5.6: null of no value; of a constant it is worked out before a row is read, so MAX(5) of no row is 5 and SUM(5) is 0"
+
+[[row]]
+of = "function"
+names = ["values"]
+gives = "same[]"
+code = "`set`, null when there is none, in no order."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/values and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["top"]
+gives = "same[]"
+code = "`list` with a `max`, in the order of the values; repeats stay. A box where the query does not write the number and the order, or asks for another column."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/top and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["median", "percentile"]
+gives = "double"
+code = "`percentile`, `method: linear`; an estimate (t-digest)."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/percentile and Elasticsearch 9.5.6: exact and linear on a few values"
+
+[[row]]
+of = "function"
+names = ["std_dev", "variance"]
+gives = "double"
+code = "`stdev` and `variance` of the population; 0 of one value."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/std_dev and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["present", "absent"]
+gives = "boolean"
+code = "Whether the `count` of values is above 0, or is 0."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/present and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["first", "last"]
+code = "The value of the first or last row by the second argument, a list whole and null too; rows without that argument are passed over."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/first and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["earliest", "latest"]
+code = "FIRST and LAST by @timestamp. A box with a WHERE of its own."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/earliest and Elasticsearch 9.5.6: EARLIEST(x) WHERE c reads the rows where c is false too, against its page"
+
+[[row]]
+of = "function"
+names = ["weighted_avg"]
+gives = "double"
+code = "The sum of value times weight, by the sum of all weights."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/weighted_avg and Elasticsearch 9.5.6: a row whose value is a list still adds its weight"
+
+[[row]]
+of = "function"
+names = ["median_absolute_deviation", "sample", "sparkline", "st_centroid_agg", "st_extent_agg"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions"
+
+[[row]]
+of = "function"
+names = ["categorize"]
+box = { why = "closed", reads = "table" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/grouping-functions/categorize: the category depends on every text it reads"
+
+[[row]]
+of = "function"
+names = ["absent_over_time", "avg_over_time", "count_distinct_over_time", "count_over_time", "delta", "deriv", "first_over_time", "idelta", "increase", "irate", "last_over_time", "max_over_time", "min_over_time", "percentile_over_time", "present_over_time", "rate", "stddev_over_time", "sum_over_time", "variance_over_time", "without"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/time-series-aggregation-functions"

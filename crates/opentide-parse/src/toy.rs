@@ -7,8 +7,7 @@
 //! function equal to it ([`reads`]).
 
 use crate::{
-    Cursor, Input, Parse, Parser, Tok, build, eof_of, kinds_of, lemma_limited_follows, limited,
-    tokens_of,
+    Cursor, Input, Parse, Parser, Tok, build, eof_of, group_follows, kinds_of, limited, tokens_of,
 };
 use rowan::SyntaxKind;
 use vstd::prelude::*;
@@ -118,7 +117,7 @@ fn parse_item(p: &mut Parser<'_>) {
 
 verus! {
 
-broadcast use lemma_limited_follows;
+broadcast use group_follows;
 
 /// The kinds of `toks`.
 spec fn kinds(toks: Seq<Tok>) -> Seq<SyntaxKind> {

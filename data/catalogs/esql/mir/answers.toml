@@ -1,0 +1,354 @@
+# What ES|QL means, as the detection MIR needs to know it (specs/mir.md,
+# "Profiles"; #4520): the ten answers, the values nobody states, and the
+# commands and operators. The functions are in functions.toml.
+#
+# "Elasticsearch 9.5.6" in a `source` is what that release answered to a query
+# on a few documents with missing values and several values. The queries whose
+# answer changes a result are cases in crates/opentide-lower/tests/cases/esql.json.
+
+profile = "esql/1"
+language = "esql"
+
+[[answer]]
+to = "letter case"
+says = "Exact, for every operator, function and key. `:` and MATCH ignore it on a field mapped as `text`, whose words the index keeps in lower case."
+status = "measured"
+source = "Elasticsearch 9.5.6: ==, IN, LIKE, RLIKE, STARTS_WITH, CONTAINS, BY and VALUES tell `foo` from `FOO`; x:\"QUICK\" finds `quick` in a text field, s:\"foo bar\" does not find `Foo Bar` in a keyword one"
+
+[[answer]]
+to = "missing"
+says = "Comparisons are unknown on a missing value, written plain or negated, and AND, OR and NOT are three-valued; WHERE keeps what is true. Functions give null for a null argument, except COALESCE, CASE, and some MV_ functions. Aggregates skip nulls. A null key is a group. A null key of LOOKUP JOIN matches nothing. Full-text tests (`:`, MATCH, KQL, QSTR) are two-valued."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-syntax and Elasticsearch 9.5.6: `s != \"x\"` and `NOT s == \"x\"` drop a row with no s; `NOT x:\"a\"` keeps it; what the engine works out before it reads a row is not unknown: `n == 1 AND n == 2` is false where n is missing, and in WHERE `null AND x` is null whatever x is"
+
+[[answer]]
+to = "lists"
+says = "A comparison or a function of one value gives null for a field of several, with a warning. MV_ functions, COALESCE, CASE and the conversions take it whole. Aggregates read each value. As a key of STATS it puts the row in the group of each value. Full-text tests ask whether any value matches."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-multivalued-fields and Elasticsearch 9.5.6"
+
+[[answer]]
+to = "conversion"
+says = "Columns have the types of the index mapping. A text the query writes beside a date, an address, a version or a boolean is converted; any other two types are an error. A date loses what is past its milliseconds. For a boolean every text but `true` is false: beside a field whose type is not known only the texts `true` and `false` are read so. Numbers compare by value. A failed conversion function gives null. Whole numbers divide to a whole number, cut toward zero. `integer` has 32 bits, and a result past its type is null."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-implicit-casting and Elasticsearch 9.5.6: 7 / 2 is 3, 2147483647 + 1 is null"
+
+[[answer]]
+to = "order"
+says = "None without SORT. SORT puts nulls last ascending and first descending, sorts a list by its least value ascending and its greatest descending, and does not break ties. An IPv4 address is ordered as the IPv6 one it maps to, and a version by its parts; where a field's type is not known, which order it has is open. The order lasts through WHERE, EVAL, KEEP and MV_EXPAND to the next LIMIT, and no aggregation reads it."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/sort and Elasticsearch 9.5.6"
+
+[[answer]]
+to = "limits"
+says = "1,000 rows of the result when the query has no LIMIT; 10,000 at most when it has one, in the main pipeline, a FORK branch or a subquery. LIMIT BY is none of these. What STATS reads is not cut. A cut is silent."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/limitations and Elasticsearch 9.5.6: over 12,000 rows, no LIMIT gives 1,000, LIMIT 11000 gives 10,000, LIMIT 11000 before STATS counts 11,000, LIMIT 1 BY k gives 1,000"
+
+[[answer]]
+to = "time"
+says = "The run selects by `@timestamp`, or by the field the rule names. NOW() is one time for the whole query. DATE_TRUNC, BUCKET and the other date functions use UTC. Weeks start on Monday; any other number of days or weeks is counted from the epoch."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions and Elasticsearch 9.5.6: 1 week and 7 days start on Monday, 2 weeks and 5 days count from 1970-01-01"
+
+[[answer]]
+to = "empty input"
+says = "STATS without BY gives one row of no rows: COUNT and COUNT_DISTINCT are 0, PRESENT false, ABSENT true, all others null; MIN, MAX, AVG and MEDIAN of a constant are the constant, and SUM of one is 0. With BY it gives none."
+status = "measured"
+source = "Elasticsearch 9.5.6: FROM t | WHERE id > 100 | STATS COUNT(*), SUM(n), PRESENT(n)"
+
+[[answer]]
+to = "words"
+says = "`:`, MATCH and MATCH_PHRASE read a `text` field by its analyzer, which cuts by Unicode's word boundaries and lowers the case unless the mapping names another. Any word is enough for `:` and MATCH. A keyword field is one word."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions/match and https://www.elastic.co/docs/reference/text-analysis/analysis-standard-analyzer"
+
+[[answer]]
+to = "fields"
+says = "`@timestamp` is $time. `_id` and `_index`, which FROM gives when METADATA asks for them, are $id and $source. Where every index named holds ECS documents (`logs-*` and the like), a field of ECS has the type ECS gives it; any other field's type is open where it changes the result."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-metadata-fields and https://www.elastic.co/docs/reference/ecs/ecs-field-reference"
+
+[[open]]
+name = "mapping"
+reason = "The answer depends on the field's type in the index mapping, which the query does not say."
+
+[[open]]
+name = "whole_numbers"
+reason = "Two whole numbers divide to a whole number and any others do not, and the index mapping says which a field holds."
+
+[[open]]
+name = "lookup"
+reason = "The lookup index has a column of this name or it does not; where it has one, that column replaces the query's."
+
+# Commands -------------------------------------------------------------------
+
+[[row]]
+of = "command"
+names = ["from"]
+code = "A `source` with the names as written; `cluster:name` and `name::selector` stay in the name. Several subqueries, or a subquery beside an index, are a `union`."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/from"
+
+[[row]]
+of = "command"
+names = ["row"]
+code = "`values` of one row without columns, and what EVAL does."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/row"
+
+[[row]]
+of = "command"
+names = ["where"]
+code = "A `filter`."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/where"
+
+[[row]]
+of = "command"
+names = ["eval"]
+code = "A `map`, and another wherever an expression reads a column the same EVAL sets."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/eval and Elasticsearch 9.5.6: EVAL a = 1, b = a + 1 gives 2"
+
+[[row]]
+of = "command"
+names = ["keep", "drop"]
+code = "A `map` with `keep` or `drop`. A pattern is spelled out where every column is known; over the columns of an index it is `keep_like` or `drop_like`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/keep, https://www.elastic.co/docs/reference/query-languages/esql/commands/drop"
+
+[[row]]
+of = "command"
+names = ["rename"]
+code = "A `map` that sets the new names and drops the old. The clauses act one after another."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/rename and Elasticsearch 9.5.6: RENAME a AS b, b AS c gives c"
+
+[[row]]
+of = "command"
+names = ["sort"]
+code = "The `order` of the `keep` that cuts next: a LIMIT, or the engine's own. Left out where nothing reads it."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/sort and Elasticsearch 9.5.6: ascending puts nulls last and takes a list's least value, descending the opposite"
+
+[[row]]
+of = "command"
+names = ["limit"]
+code = "A `keep`, with BY as its `per`; a missing key is a key and a list is one value."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/limit and Elasticsearch 9.5.6: LIMIT 1 BY m keeps one row for null and one for [a, b]"
+
+[[row]]
+of = "command"
+names = ["stats"]
+code = "A `group`: a missing key is a key, a list puts the row in the group of each value. An expression over aggregates is a `map` above it. After TS it is a box, since a time series is aggregated by itself first."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/stats-by and Elasticsearch 9.5.6"
+
+[[row]]
+of = "command"
+names = ["inline stats", "inlinestats"]
+code = "A `window` over the whole partition where every key has one value, else an `apply` that collects the aggregates of the group of each value, in a list where there are several."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/inlinestats-by and Elasticsearch 9.5.6: a row with m = [a, b] keeps its place and gets both groups' counts"
+
+[[row]]
+of = "command"
+names = ["mv_expand"]
+code = "An `expand` that keeps the row of a missing value."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/mv_expand and Elasticsearch 9.5.6: a null column gives one row"
+
+[[row]]
+of = "command"
+names = ["fork"]
+code = "A `union` of the branches over one named plan, each with its `_fork`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/fork and Elasticsearch 9.5.6: `_fork` is fork1, fork2; no limit of its own is put on a branch"
+
+[[row]]
+of = "command"
+names = ["grok"]
+code = "A `capture` for each name, where every pattern it uses is a plain one (DATA, GREEDYDATA, NOTSPACE, SPACE, WORD, INT, NUMBER, BASE10NUM, POSINT, NONNEGINT, USERNAME, USER) or a regular expression of its own. `:int` has 32 bits, and `:float` is a box, because it has 32 too. Else a box that answers row by row and sets the names."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/grok and Elasticsearch 9.5.6: no match sets every name to null; \\w, \\d and \\s have only ASCII and \\b knows every letter; the patterns' text is what GET _ingest/processor/grok answers"
+
+[[row]]
+of = "command"
+names = ["dissect"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/dissect and Elasticsearch 9.5.6: no match sets every name to null; it reads `a  b` with %{a} %{b} as `a` and an empty text, which no split does"
+
+[[row]]
+of = "command"
+names = ["lookup join"]
+code = "A `left` join with a `reference`, where a missing key and a list match nothing. The lookup's columns replace the query's, also with null: a later name is open between the two (`lookup:<name>`). A box where the result shows columns nobody names, or where ON is an expression."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/lookup-join and Elasticsearch 9.5.6"
+
+[[row]]
+of = "command"
+names = ["enrich"]
+box = { why = "unresolved" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/enrich: the policy's fields are on the cluster, not in the query"
+
+[[row]]
+of = "command"
+names = ["left join", "right join", "full join"]
+box = { why = "unsupported" }
+status = "open"
+source = "Snapshot builds only; no page describes them"
+
+[[row]]
+of = "command"
+names = ["uri_parts", "registered_domain", "user_agent"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/processing-commands and Elasticsearch 9.5.6, for the columns each sets; a text that is no address gives null in each"
+
+[[row]]
+of = "command"
+names = ["ip_location"]
+box = { why = "closed", reads = "outside", same_answer = "run", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/ip-location: it reads the cluster's location databases"
+
+[[row]]
+of = "command"
+names = ["completion", "rerank"]
+box = { why = "closed" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/completion: a language model answers"
+
+[[row]]
+of = "command"
+names = ["change_point", "fuse", "mmr", "highlight", "dense_vector", "promql", "metrics_info", "ts_info", "ts_collapse", "show", "explain"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/esql-commands"
+
+[[row]]
+of = "command"
+names = ["sample"]
+box = { why = "closed", same_answer = "never" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/sample: a random share of the rows"
+
+[[row]]
+of = "command"
+names = ["dedup"]
+code = "A `keep` of one row for each combination of all columns, where they are known; a box that leaves rows out where they are not."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/dedup"
+
+[[row]]
+of = "command"
+names = ["fillnull"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "open"
+source = "No page describes it: https://www.elastic.co/docs/reference/query-languages/esql/esql-commands does not list it"
+
+[[row]]
+of = "command"
+names = ["ts"]
+code = "A `source`; what aggregates it next is a box."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/ts"
+
+[[row]]
+of = "command"
+names = ["set"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/commands/set: a setting such as `time_zone` or `approximation` changes what the whole query means"
+
+# Operators ------------------------------------------------------------------
+
+[[row]]
+of = "operator"
+names = ["equals", "not_equals", "less_than", "less_than_or_equal", "greater_than", "greater_than_or_equal"]
+code = "A `test` with `elements: single` and an unknown `missing`. A text beside a date or an address is converted; where the field's type is not known and the text reads as either, the test asks for each type. The order of a `version` is a box. `==` with TO_LOWER(x) or TO_UPPER(x) is written as the engine does it: x is compared whatever the letter case of ASCII, and with a text in the other case `==` is false and `!=` asks whether x has a value."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6"
+
+[[row]]
+of = "operator"
+names = ["in", "not_in"]
+code = "One `test` with the values. IN (subquery) reads the subquery's one column: a null in it leaves a value that is not found unknown, and nothing is in an empty one."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: s IN (\"a\", null) is unknown for any s but a"
+
+[[row]]
+of = "operator"
+names = ["like", "not_like"]
+code = "A `glob` test on the whole value. A pattern of stars alone, or a list that has one, asks only whether there is a value, and is false without one."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: s LIKE \"*\" is false for null and true for a list, `?*` is neither; NOT TO_LOWER(s) LIKE \"FOO*\" is true for every row"
+
+[[row]]
+of = "operator"
+names = ["rlike", "not_rlike"]
+code = "A `regex` test in Lucene's dialect on the whole value. A pattern that matches every text, by its automaton, asks only whether there is a value; one whose automaton is too large is a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: `#`, `&`, `~` and `<1-9>` have Lucene's meanings"
+
+[[row]]
+of = "operator"
+names = ["is_null", "is_not_null"]
+code = "`present`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6"
+
+[[row]]
+of = "operator"
+names = ["match_operator"]
+code = "Any value of the field equals the text (keyword, number, date), is in the network (ip), or has one of its words (text); open between the first and the last where the mapping is not known. False on a missing value."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: x:\"quick fox\" finds either word, s:\"Foo\" does not find `Foo Bar` in a keyword field"
+
+[[row]]
+of = "operator"
+names = ["add", "sub", "mul"]
+code = "`add`, `subtract`, `multiply`. A date plus or minus a time span of fixed length is `add` or `subtract`; months and years are a box."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: a result past 32 or 64 bits is null"
+
+[[row]]
+of = "operator"
+names = ["div"]
+code = "`divide`: `truncate` between whole numbers, `real` where one is not, open where the types are not known. By zero it is null."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: 7 / 2 is 3, 7 / 2.0 is 3.5, 7 / 0 is null"
+
+[[row]]
+of = "operator"
+names = ["mod"]
+term = '{"call": "modulo", "args": [{"arg": 0}, {"arg": 1}], "result": "truncate"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators and Elasticsearch 9.5.6: -7 % 2 is -1, n % 0 is null"
+
+[[row]]
+of = "operator"
+names = ["neg"]
+term = '{"call": "subtract", "args": [{"const": 0}, {"arg": 0}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators"
+
+[[row]]
+of = "operator"
+names = ["cast"]
+code = "The conversion function of the type."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions"
+
+# Types of `::` ----------------------------------------------------------------
+
+[[row]]
+of = "type"
+names = ["aggregate_metric_double", "bool", "boolean", "cartesian_point", "cartesian_shape", "counter", "date", "date_nanos", "date_period", "date_range", "datetime", "dense_vector", "double", "double_range", "exponential_histogram", "gauge", "geo_point", "geo_shape", "geohash", "geohex", "geotile", "int", "integer", "ip", "keyword", "long", "string", "tdigest", "time_duration", "unsigned_long", "version"]
+code = "The row of the conversion function that the catalogue names for it."
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/operators (cast)"

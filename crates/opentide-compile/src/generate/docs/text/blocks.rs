@@ -276,6 +276,13 @@ fn digit_len(bytes: &[u8], i: usize, e: usize) -> usize {
     k - i
 }
 
+/// Whether three backticks or three tildes start `bytes[j..b]` ([`starts3`]).
+#[verus_spec(r => requires j < b <= bytes.len(), ensures r == starts3(bytes@, j as int, b as int))]
+fn starts_fence(bytes: &[u8], j: usize, b: usize) -> bool {
+    let c = bytes[j];
+    b - j >= 3 && (c == b'`' || c == b'~') && bytes[j + 1] == c && bytes[j + 2] == c
+}
+
 /// Whether a renderer could read the line `bytes[a..b]` as opening a fence
 /// with no footnote label ([`lf0`]).
 #[expect(
@@ -302,10 +309,7 @@ fn looks_like_fence_plain(bytes: &[u8], a: usize, b: usize) -> bool {
             j = j + d + 1;
             continue;
         }
-        return b - j >= 3
-            && bytes[j] == bytes[j + 1]
-            && bytes[j + 1] == bytes[j + 2]
-            && (c == 96 || c == 126);
+        return starts_fence(bytes, j, b);
     }
     false
 }
@@ -363,10 +367,7 @@ fn looks_like_fence_in(bytes: &[u8], a: usize, b: usize) -> bool {
             j = j + d + 1;
             continue;
         }
-        return b - j >= 3
-            && bytes[j] == bytes[j + 1]
-            && bytes[j + 1] == bytes[j + 2]
-            && (c == 96 || c == 126);
+        return starts_fence(bytes, j, b);
     }
     false
 }
