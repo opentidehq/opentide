@@ -14,8 +14,13 @@ use opentide_mir::read;
 
 /// An open test with two candidates, or with three.
 fn open(id: usize, three: bool) -> String {
+    named(&format!("tag_{id}"), three)
+}
+
+/// The same, with this id.
+fn named(id: &str, three: bool) -> String {
     let more = if three { r#",{"lit":true}"# } else { "" };
-    format!(r#"{{"open":[{{"lit":true}},{{"lit":false}}{more}],"id":"tag_{id}","reason":"r"}}"#)
+    format!(r#"{{"open":[{{"lit":true}},{{"lit":false}}{more}],"id":"{id}","reason":"r"}}"#)
 }
 
 /// A module whose filter is any of these tests.
@@ -47,6 +52,21 @@ fn ten_times_the_open_values_cost_about_ten_times_as_much() {
     // Comparing each with all before it takes near 100 times as long; close
     // to linear is 10 to 14.
     assert!(many < few * 40, "{few:?} for 2,000, {many:?} for 20,000");
+}
+
+#[test]
+fn a_long_id_costs_its_length_and_not_once_for_each_other() {
+    let mut tests: Vec<String> = (0..2_000)
+        .map(|id| named(&format!("tag_{id:04}"), false))
+        .collect();
+    let short = cost(&any_of(&tests));
+    // It stands first and comes last, so half of the others are compared with
+    // it one by one.
+    tests[0] = named(&"z".repeat(100_000), false);
+    let long = cost(&any_of(&tests));
+    // Reading it whole for each comparison takes near 100 times as long;
+    // reading what both share takes less than twice.
+    assert!(long < short * 20, "{short:?} without, {long:?} with it");
 }
 
 #[test]
