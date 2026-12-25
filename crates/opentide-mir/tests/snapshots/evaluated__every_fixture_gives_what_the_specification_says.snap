@@ -3,10 +3,4 @@ source: crates/opentide-mir/tests/evaluated.rs
 expression: "said.join(\"\\n\")"
 ---
 aggregates rows: lacks RealFunction
-capture-all rows: lacks Regex
 functions-bits-and-lists rows: lacks RealFunction
-functions-more rows: lacks Regex
-functions-text rows: lacks Regex
-text-operators-on-a-number rows: lacks Regex
-word-custom-tokenizer rows: lacks Regex
-word-pattern rows: lacks Regex

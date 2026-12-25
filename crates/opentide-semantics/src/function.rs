@@ -16,6 +16,8 @@ use crate::json::*;
 use crate::module::{CaptureGroup, Function};
 use crate::number::*;
 #[cfg(verus_keep_ghost)]
+use crate::perl::number_of;
+#[cfg(verus_keep_ghost)]
 use crate::test::has_key;
 use crate::text::*;
 #[cfg(verus_keep_ghost)]
@@ -229,11 +231,9 @@ pub open spec fn swapped(s: Text, what: Text, new: Text, case: Case, first: bool
 
 /// What a match holds under a group's name.
 pub open spec fn named_group(m: Match, name: Text) -> Option<Text> {
-    if exists|i: int| 0 <= i < m.names.len() && (#[trigger] m.names[i]).0 == name {
-        let i = choose|i: int| 0 <= i < m.names.len() && (#[trigger] m.names[i]).0 == name;
-        numbered_group(m, m.names[i].1)
-    } else {
-        None
+    match number_of(m.names, name) {
+        Some(n) => numbered_group(m, n),
+        None => None,
     }
 }
 
@@ -899,7 +899,11 @@ pub open spec fn function(
                         what,
                         flags,
                         taken(e, case),
-                        false,
+                        if first {
+                            Asks::First
+                        } else {
+                            Asks::Groups
+                        },
                         text,
                     ) {
                         None => Value::Missing,
@@ -922,7 +926,11 @@ pub open spec fn function(
                     pattern,
                     flags,
                     taken(e, case),
-                    false,
+                    if taken(e, all) && !(group is Named) {
+                        Asks::Groups
+                    } else {
+                        Asks::First
+                    },
                     text,
                 ) {
                     None => Value::Missing,

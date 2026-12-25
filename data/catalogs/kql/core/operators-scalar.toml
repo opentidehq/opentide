@@ -111,18 +111,6 @@ name = "!in~"
 name = "matches regex"
 
 [[scalar_operators]]
-name = "has_ipv4"
-
-[[scalar_operators]]
-name = "has_ipv4_prefix"
-
-[[scalar_operators]]
-name = "has_any_ipv4"
-
-[[scalar_operators]]
-name = "has_any_ipv4_prefix"
-
-[[scalar_operators]]
 name = "and"
 
 [[scalar_operators]]
@@ -174,7 +162,7 @@ docs = "Multiplication"
 citation = "https://learn.microsoft.com/kusto/query/numerical-operators"
 
 # Legacy spellings Kusto's parser still accepts (containscs,
-# notcontains, notcontainscs). The engine warns and suggests `deprecated`.
+# notcontains, notcontainscs, and the four of like). The engine warns and suggests `deprecated`.
 [[scalar_operators]]
 name = "containscs"
 docs = "Legacy spelling of contains_cs: RHS is a case-sensitive subsequence of LHS."
@@ -190,5 +178,29 @@ deprecated = "!contains"
 [[scalar_operators]]
 name = "notcontainscs"
 docs = "Legacy spelling of !contains_cs: RHS is not a case-sensitive subsequence of LHS."
+citation = "https://learn.microsoft.com/kusto/query/not-contains-cs-operator"
+deprecated = "!contains_cs"
+
+[[scalar_operators]]
+name = "like"
+docs = "Legacy spelling of contains. It takes no wildcards: `*` and `%` stand for themselves."
+citation = "https://learn.microsoft.com/kusto/query/contains-operator"
+deprecated = "contains"
+
+[[scalar_operators]]
+name = "notlike"
+docs = "Legacy spelling of !contains. It takes no wildcards: `*` and `%` stand for themselves."
+citation = "https://learn.microsoft.com/kusto/query/not-contains-operator"
+deprecated = "!contains"
+
+[[scalar_operators]]
+name = "likecs"
+docs = "Legacy spelling of contains_cs. It takes no wildcards: `*` and `%` stand for themselves."
+citation = "https://learn.microsoft.com/kusto/query/contains-cs-operator"
+deprecated = "contains_cs"
+
+[[scalar_operators]]
+name = "notlikecs"
+docs = "Legacy spelling of !contains_cs. It takes no wildcards: `*` and `%` stand for themselves."
 citation = "https://learn.microsoft.com/kusto/query/not-contains-cs-operator"
 deprecated = "!contains_cs"

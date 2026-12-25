@@ -1,0 +1,34 @@
+{
+  "about": "`(?i)` folds beyond ASCII in RE2, and holds to the end of its group",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "f"},
+          "op": "regex",
+          "values": [{"const": "(?:x|(?i)k)y"}],
+          "dialect": "re2",
+          "span": "part",
+          "case": "exact",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "ky"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "Ky"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "\u212ay"}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "KY"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["b"]}, {"events": ["c"]}, {"events": ["a"]}]}]
+}

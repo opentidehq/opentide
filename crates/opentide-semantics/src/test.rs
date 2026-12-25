@@ -207,7 +207,11 @@ pub open spec fn on_texts(
             v,
             flags,
             case,
-            taken(e, span) is Whole,
+            if taken(e, span) is Whole {
+                Asks::Whole
+            } else {
+                Asks::Part
+            },
             s,
         ) {
             Some(found) => said(found.len() > 0),
