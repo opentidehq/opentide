@@ -316,14 +316,14 @@ pub(crate) fn records(root: &Path) -> Result<BTreeMap<String, Record>, String> {
         )
     };
     let folder = root.join(STATE_DIR);
-    let entries = match std::fs::read_dir(&folder) {
+    let entries = match opentide_workspace::fs::list(&folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(unreadable("", &error)),
     };
     let mut found = BTreeMap::new();
     for entry in entries {
-        let path = entry.map_err(|error| unreadable("", &error))?.path();
+        let path = entry.into_path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };

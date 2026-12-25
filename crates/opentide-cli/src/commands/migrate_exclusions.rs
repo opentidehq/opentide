@@ -171,11 +171,9 @@ fn read_text(path: &Path) -> Result<String, String> {
 /// old entry; written only with `apply`, and only when no entry lacks what
 /// `fill` does not give. Paths are shown relative to `root`.
 fn rewrite(root: &Path, rules: &Path, fill: &Fill<'_>, apply: bool) -> Result<Migration, String> {
-    let mut paths: Vec<PathBuf> = walkdir::WalkDir::new(rules)
-        .min_depth(1)
+    let mut paths: Vec<PathBuf> = opentide_workspace::fs::walk(rules)
         .into_iter()
-        .filter_map(Result::ok)
-        .map(walkdir::DirEntry::into_path)
+        .map(opentide_workspace::fs::Listed::into_path)
         .filter(|path| {
             path.extension()
                 .is_some_and(|ext| ext == "yaml" || ext == "yml")

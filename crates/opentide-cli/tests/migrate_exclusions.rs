@@ -74,12 +74,11 @@ fn workspace() -> tempfile::TempDir {
     let fixtures =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/fixtures/vscode-workspace");
     let dir = tempfile::tempdir().unwrap();
-    for entry in walkdir::WalkDir::new(&fixtures) {
-        let entry = entry.unwrap();
+    for entry in opentide_workspace::fs::walk(&fixtures) {
         let to = dir
             .path()
             .join(entry.path().strip_prefix(&fixtures).unwrap());
-        if entry.file_type().is_dir() {
+        if entry.is_dir() {
             std::fs::create_dir_all(to).unwrap();
         } else {
             std::fs::copy(entry.path(), to).unwrap();
