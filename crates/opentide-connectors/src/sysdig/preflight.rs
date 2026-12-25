@@ -399,6 +399,54 @@ pub(super) fn check_tuning_name(
     })
 }
 
+/// Whether a compiled *body* holds an exception opentide wrote for an
+/// exclusion (`opentide_<name>`) that compares with `glob`.
+pub(super) fn globs_exclusions(body: &[u8]) -> bool {
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    let exceptions = body["details"]["exceptions"].as_array();
+    exceptions.into_iter().flatten().any(|exception| {
+        let ours = exception["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("opentide_"));
+        let mut comps = exception["comps"].as_array().into_iter().flatten();
+        ours && comps.any(|comp| comp == "glob")
+    })
+}
+
+/// `Ok` when none of *rules*, but for the tunings, is a `windows` rule named
+/// *name*, which matches no `glob` an exclusion compiles to.
+///
+/// # Errors
+///
+/// `exclusion_operator_unsupported`, saying to sync the snapshot.
+pub(super) fn check_exclusions(
+    rules: &[&Object],
+    name: &str,
+    tenant: &str,
+) -> Result<(), ApiError> {
+    let windows = rules.iter().any(|rule| {
+        let details = rule.get("details");
+        let detail = |key: &str| details.and_then(|details| details.get(key));
+        rule.get("name").and_then(Json::as_str) == Some(name)
+            && !matches!(detail("append"), Some(Json::Bool(true)))
+            && detail("source").and_then(Json::as_str) == Some("windows")
+    });
+    if !windows {
+        return Ok(());
+    }
+    Err(ApiError {
+        code: opentide_core::codes::EXCLUSION_OPERATOR_UNSUPPORTED,
+        status: None,
+        message: format!(
+            "preflight on tenant {tenant}: the rule '{name}' is a windows one, where the \
+             exclusions of its tuning would exclude nothing as they are compiled; nothing was \
+             written. Run `opentide sync sysdig`, then compare text with `contains`"
+        ),
+    })
+}
+
 /// One policy a tenant setup lists, and its `name` label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupPolicy {
