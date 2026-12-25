@@ -108,7 +108,7 @@ def test_the_browser_module_and_its_glue_are_read_from_the_pool(
 ) -> None:
     given, work, target = pool
     calls = _run(tmp_path, "browser", given, work)
-    module = target / "wasm32-unknown-unknown" / "wasm-web" / "opentide_wasm.wasm"
+    module = target / "wasm32-unknown-unknown" / "release" / "opentide_wasm.wasm"
     glue = target / "wasm-bindgen"
     assert ["--target", "nodejs", "--out-dir", str(glue), str(module)] in _arguments(
         calls, "wasm-bindgen"
