@@ -114,12 +114,12 @@ fn a_directive_after_an_operator_or_a_loose_operator() {
         ("a=TERM(x)", true),
         ("== TERM(x)", true),
         ("a == TERM(x)", true),
-        ("TERM( (", false),
+        ("TERM( (", true),
         ("TERM(x) y", true),
         ("a=CASE(x) b", true),
         ("a!=TERM(x)", true),
         ("TERM(", true),
-        ("TERM((", false),
+        ("TERM((", true),
     ]);
 }
 

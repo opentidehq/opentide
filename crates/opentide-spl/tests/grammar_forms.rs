@@ -717,3 +717,121 @@ fn escu_forms_splunk_parses_the_rest() {
         "index=a | convert ctime(*time as x",
     ]);
 }
+
+/// What `TERM(` and `CASE(` hold goes on to the first `)`, as Splunk 10.6.1 reads it (#5313).
+#[test]
+fn a_directive_holds_its_text_to_the_first_parenthesis() {
+    assert_parses(&[
+        "index=a TERM(a b)",
+        "index=a TERM(a, b) c",
+        "index=a CASE(a \"b) c\" d) e",
+        "index=a TERM(a ( b)",
+        "index=a TERM(a\\)b)",
+        "index=a TERM(a\\\"b)",
+        "index=a TERM(a `m` b)",
+        "index=a TERM([search b] c)",
+        "index=a TERM( [ search b ] )",
+        "index=a (TERM(a b c))",
+        "index=a TERM(a b",
+        "index=a TERM(a b | stats count",
+        "index=a x=TERM(a b) c",
+        "index=a x=CASE(a",
+        "index=a x!=TERM(a)",
+        "index=a x IN (TERM(a), CASE(b c), d)",
+        "| tstats count where TERM(a b) by PREFIX(c d)",
+    ]);
+    assert_rejected(&[
+        "index=a TERM(a (b))",
+        "index=a TERM(a f() b)",
+        "index=a TERM(a] b)",
+        "index=a TERM(a [search b)",
+        "index=a (TERM(a b c)",
+        "index=a x IN (TERM(a)",
+    ]);
+}
+
+/// With no parenthesis that touches it `TERM` is a word like another, and `TERM (a)` is it and a
+/// group.
+#[test]
+fn a_directive_touches_its_parenthesis() {
+    assert_parses(&[
+        "index=a TERM",
+        "index=a CASE, b",
+        "index=a TERM=5",
+        "index=a TERM IN (5)",
+        "index=a TERM OR b",
+        "index=a TERM (a b)",
+        "index=a x=TERM (a)",
+        "index=a x=TERM",
+    ]);
+    assert_rejected(&["index=a x IN (TERM (a))", "index=a TERM (a"]);
+}
+
+/// Splunk refuses a list as the value of a comparison: "has an invalid term on the right hand
+/// side" (#5313). After a loose operator the list is a group of its own.
+#[test]
+fn a_list_is_no_value_of_a_comparison() {
+    let queries = [
+        "index=a x=(b)",
+        "index=a x!=(\"b\", \"c\")",
+        "index=a x>=(5) d=1",
+        "| search x=(b)",
+        "| tstats count where x=(b) by d",
+    ];
+    for query in queries {
+        let found: Vec<String> = analyze(query)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::SPL_PARSE_ERROR)
+            .map(|d| d.message)
+            .collect();
+        assert!(
+            matches!(found.as_slice(), [m] if m.contains("write `field IN (a, b)`")),
+            "{query}: {found:#?}"
+        );
+    }
+    assert_parses(&["index=a x IN (b)", "index=a x==(b)"]);
+}
+
+/// The first error of each shape a search refuses.
+#[test]
+fn a_search_says_what_is_missing() {
+    for (query, says) in [
+        ("AND a", "unexpected 'AND'"),
+        ("a NOT", "expected a search term after `NOT`"),
+        ("a NOT NOT AND b", "unexpected 'AND'"),
+        ("a OR", "expected a search term"),
+        ("a OR AND b", "unexpected 'AND'"),
+        ("a ()", "expected a search term"),
+        ("a (b", "never closed"),
+        ("a IN b", "expected `(` after `IN`"),
+        ("a IN ()", "expected a value"),
+        ("a IN (b,, c)", "before ','"),
+        ("IN (a)", "expected a field"),
+        ("a=", "missing the value of the comparison"),
+        ("a=IN", "missing the value of the comparison"),
+        ("a=OR b", "missing the value of the comparison"),
+        ("a=b,c", "a comma makes no list"),
+        ("a==b,c", "a comma makes no list"),
+    ] {
+        let found = analyze(query).diagnostics;
+        let first = found
+            .iter()
+            .find(|d| d.code == codes::SPL_PARSE_ERROR)
+            .map(|d| d.message.as_str());
+        assert!(
+            first.is_some_and(|m| m.contains(says)),
+            "{query}: {first:?}"
+        );
+    }
+    assert_parses(&[
+        "a,b",
+        "a=\"b\",\"c\"",
+        "a=b, c",
+        "a=b ,c",
+        "(a=b,c)",
+        "a IN (, b, c d,)",
+        "| tstats count where by=1 by d",
+        "| tstats count where a OR by by d",
+    ]);
+}

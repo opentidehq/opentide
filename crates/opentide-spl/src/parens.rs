@@ -145,7 +145,7 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 /// The raw contents of a directive, as the grammar's `term_text`: up to the
-/// closing `)` (consumed), or to whitespace or a `|` when it is left open. It
+/// closing `)` (consumed), or to a `|` when it is left open. It
 /// starts at the directive's own `(`, which it steps over like any other byte.
 fn end_of_directive(bytes: &[u8], mut i: usize, memo: &mut NoClose) -> usize {
     while i < bytes.len() {
@@ -153,7 +153,7 @@ fn end_of_directive(bytes: &[u8], mut i: usize, memo: &mut NoClose) -> usize {
             b')' => return i + 1,
             b'"' => i = string_end(bytes, i, memo),
             b'|' => return i,
-            b if b.is_ascii_whitespace() => return i,
+            b'\\' if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 2,
             _ => i += 1,
         }
     }
@@ -312,14 +312,14 @@ mod tests {
         assert_eq!(at("index=a foo.CASE(x"), Some(16));
     }
 
-    /// A directive left open ends at white space: what comes after is read as
-    /// ordinary text, so a `)` there has no `(`.
+    /// A directive's text goes on past white space, to its `)`, as Splunk reads it (#5313).
     #[test]
-    fn a_directive_left_open_ends_at_white_space() {
+    fn a_directive_goes_on_past_white_space() {
         let at = |query: &str| unbalanced(query).map(|(span, _)| span.start);
-        assert_eq!(at("index=a TERM(x )"), Some(15));
-        assert_eq!(at("index=a TERM(x\t)"), Some(15));
-        assert_eq!(at("index=a TERM(x\n)"), Some(15));
+        assert_eq!(at("index=a TERM(x )"), None);
+        assert_eq!(at("index=a TERM(x y))"), Some(17));
+        assert_eq!(at("index=a TERM(x\t)"), None);
+        assert_eq!(at("index=a TERM(x\n)"), None);
         assert_eq!(at("index=a TERM(x)"), None);
         assert_eq!(at("index=a TERM(x | y)"), Some(18));
     }

@@ -22,6 +22,11 @@ use crate::words::{As, Case, Elements, OnEmpty, Truth, Wildcards, WordPart};
 const MAJOR: &str = r#"\s\[\]<>(){}|!;,'"*&?+"#;
 const MINOR: &str = r"/:=@.$#%\\_-";
 
+/// Whether a character is a major breaker, but for the two wildcards.
+fn breaks(c: char) -> bool {
+    c.is_whitespace() || r#"[]<>(){}|!;,'"&+"#.contains(c)
+}
+
 /// A value of a search, as Splunk reads it.
 enum Value {
     /// A number without quotes: compared as one with what reads as one.
@@ -187,12 +192,7 @@ impl Lowering<'_> {
                 vec![Argument::Row],
             )),
             K::SUBSEARCH => self.subsearch(of, table),
-            K::TERM_CLAUSE => {
-                let inside = Self::inside(of);
-                let small = inside.contains(|c: char| "/:=@.$#%\\_-".contains(c));
-                self.words(&inside, table, small, Case::Ascii)
-            }
-            K::CASE_CLAUSE => self.words(&Self::inside(of), table, false, Case::Exact),
+            K::TERM_CLAUSE | K::CASE_CLAUSE => self.directive(of, table),
             _ => {
                 let written = text(of);
                 if matches!(written.as_str(), "TERM()" | "CASE()") {
@@ -206,10 +206,46 @@ impl Lowering<'_> {
         }
     }
 
-    fn inside(of: &Node) -> String {
-        child(of, K::TERM_TEXT)
-            .map(|t| text(&t))
-            .unwrap_or_default()
+    /// `TERM(x)` and `CASE(x)`.
+    fn directive(&mut self, of: &Node, table: &Table) -> Predicate {
+        let whole = of.kind() == K::TERM_CLAUSE;
+        match Self::inside(of) {
+            // No word of an event has a major breaker in it, so Splunk finds nothing; `NOT TERM(a b)`
+            // drops what has the phrase all the same (measured). Neither is a test of a word.
+            Some(inside) if !(whole && inside.contains(breaks)) => {
+                let small = whole && inside.contains(|c: char| "/:=@.$#%\\_-".contains(c));
+                let case = if whole { Case::Ascii } else { Case::Exact };
+                self.words(&inside, table, small, case)
+            }
+            _ => self.unread(of),
+        }
+    }
+
+    /// A test this lowering does not know, with every search nested in it.
+    fn unread(&mut self, of: &Node) -> Predicate {
+        let args = vec![Argument::Of(Term::text(&text(of))), Argument::Row];
+        let (span, via) = self.place(of);
+        let boxed = Term::boxed(Boxed::new("search", Why::Unsupported, args));
+        Predicate::truth(boxed.at(span, &via))
+    }
+
+    /// The text of a directive, without the quotes around it; `None` where a macro, a search or a
+    /// quoted part makes it one that is not known here.
+    fn inside(of: &Node) -> Option<String> {
+        let mut parts = of.children();
+        let Some(first) = parts.next() else {
+            return Some(String::new());
+        };
+        let comment = first.children_with_tokens().any(|e| e.kind() == K::COMMENT);
+        if parts.next().is_some() || first.kind() != K::TERM_TEXT || comment {
+            return None;
+        }
+        let written = text(&first);
+        let bare = written
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or(&written);
+        (!bare.contains('"')).then(|| bare.to_owned())
     }
 
     /// Words of the event's text.
@@ -292,6 +328,7 @@ impl Lowering<'_> {
         }
         let inner = written.children().next();
         match inner.as_ref().map(Node::kind) {
+            Some(K::TERM_CLAUSE | K::CASE_CLAUSE) => return self.unread(of),
             Some(K::MACRO_CALL | K::VALUE_LIST) | None => return refused(self),
             _ => {}
         }
@@ -345,6 +382,10 @@ impl Lowering<'_> {
                     Why::Unresolved,
                     vec![Argument::Row],
                 )));
+                continue;
+            }
+            if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE) {
+                rest.push(self.unread(&one));
                 continue;
             }
             match value(&text(&one)) {

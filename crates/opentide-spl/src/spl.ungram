@@ -85,17 +85,18 @@ InClause = field:FieldRef 'IN' (ValueList | MacroCall)
 
 ValueList = '(' (Value | ',')* ')'
 
-Value = Str | Glob | Identifier | Number | MacroCall | SearchWord
+Value = Str | Glob | Identifier | Number | MacroCall | SearchWord | TermClause | CaseClause
 
-// `TERM(EventID=4688)`, `CASE(Ab)`: the `)` may be missing.
-TermClause = 'TERM' '(' (TermText | MacroCall)? ')'?
+// `TERM(EventID=4688)`, `CASE(Ab Cd)`: the `)` may be missing.
+TermClause = 'TERM' '(' (TermText | MacroCall | Subsearch)* ')'?
 
-CaseClause = 'CASE' '(' (TermText | MacroCall)? ')'?
+CaseClause = 'CASE' '(' (TermText | MacroCall | Subsearch)* ')'?
 
 // tstats `PREFIX(src=)`, in a `by` clause or an aggregate.
-PrefixClause = 'PREFIX' '(' (TermText | MacroCall)? ')'?
+PrefixClause = 'PREFIX' '(' (TermText | MacroCall | Subsearch)* ')'?
 
-TermText = 'term_text'
+// Every text of a directive, blanks between them included.
+TermText = ('term_text' | '(')*
 
 // `field=value`, and Splunk's loose comparisons (`x==1`), which may lack a
 // field or a value.

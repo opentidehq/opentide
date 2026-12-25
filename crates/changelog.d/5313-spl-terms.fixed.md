@@ -1,0 +1,3 @@
+#### `opentide-spl`
+- **`TERM(...)` and `CASE(...)` read their text to the first `)`**, past blanks, macros and subsearches, and a backslash takes the character after it. `TermClause`, `CaseClause` and `PrefixClause` have `term_texts()`, `macro_calls()` and `subsearches()` in place of `term_text()` and `macro_call()`, and a `Value` can be a `TermClause` or a `CaseClause` (`x=TERM(a)`, `x IN (CASE(a))`). `TERM (a)`, with a blank, is a word and a group. ([#5313](https://github.com/opentidehq/opentide/issues/5313))
+- **A list after a comparison operator is `spl_parse_error`** (`x=(a)`, `x!=("a", "b")`), as Splunk refuses it. ([#5313](https://github.com/opentidehq/opentide/issues/5313))

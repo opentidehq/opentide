@@ -473,6 +473,9 @@ fn in_piece(node: &SyntaxNode) -> Option<Piece> {
     let list = node
         .children()
         .find(|child| child.kind() == K::VALUE_LIST)?;
+    if list.children().any(|item| is_directive(&item)) {
+        return None;
+    }
     let values: Vec<String> = list
         .children()
         .map(|item| item.text().to_string().trim_matches('"').to_owned())
@@ -520,6 +523,11 @@ fn group_piece(group: &SyntaxNode) -> Option<Piece> {
     })
 }
 
+/// Whether a value is `TERM(x)` or `CASE(x)`: what it holds is no name of a source by itself.
+fn is_directive(value: &SyntaxNode) -> bool {
+    matches!(value.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE)
+}
+
 /// The source field `node` tests for equality, and the value, when it is a useful one.
 fn source_term(node: &SyntaxNode) -> Option<(&'static str, String)> {
     if node.kind() != K::FIELD_VALUE {
@@ -533,9 +541,11 @@ fn source_term(node: &SyntaxNode) -> Option<(&'static str, String)> {
         .any(|token| token.kind() == K::EQ);
     let value = node
         .children()
-        .find(|child| child.kind() == K::FIELD_VALUE_RHS)?
-        .text()
-        .to_string();
+        .find(|child| child.kind() == K::FIELD_VALUE_RHS)?;
+    if value.children().any(|item| is_directive(&item)) {
+        return None;
+    }
+    let value = value.text().to_string();
     let value = value.trim_matches('"');
     (equals && !value.is_empty() && !value.chars().all(|c| c == '*'))
         .then(|| (*field, value.to_owned()))
@@ -1158,6 +1168,13 @@ mod tests {
             found(&["a"], "sourcetype IN (s, t) index=a | stats count")
         );
         assert_eq!(sources("index IN (*)"), None);
+        // What a directive holds is no name of a source by itself.
+        assert_eq!(sources("index=TERM(a)"), None);
+        assert_eq!(sources("index IN (a, TERM(b))"), None);
+        assert_eq!(
+            sources("index=a sourcetype=CASE(s)"),
+            found(&["a"], "index=a | stats count")
+        );
         assert_eq!(sources("index IN (a, *)"), None);
         assert_eq!(sources("host IN (a, b)"), None);
         assert_eq!(
