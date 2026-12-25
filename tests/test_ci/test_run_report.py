@@ -34,6 +34,10 @@ def filed(number: int, title: str, *labels: str) -> dict[str, Any]:
     return {"number": number, "title": title, "labels": [{"name": label} for label in labels]}
 
 
+#: What nightly_mutants.py titles a report with a gap in proved code.
+WITH_A_GAP = "Mutation testing report D: 1 proved-code gap in 1 file, 2 survivors in 1 file"
+
+
 class FakeGh:
     """The runs' jobs, the workflow's scheduled runs and the open issues; writes are recorded."""
 
@@ -70,9 +74,9 @@ class FakeGh:
                 assert "state=open" in line and "creator=github-actions%5Bbot%5D" in line
                 return json.dumps(
                     [
-                        filed(7, "Mutation testing: 3 survivors in #1's code", "mutants"),
+                        filed(7, "Mutation testing report D: 3 survivors in 1 file", "mutants"),
                         filed(8, "A pull request") | {"pull_request": {}},
-                        filed(9, "Spec gap: 1 mutant of proved code in #1's code", "mutants"),
+                        filed(9, WITH_A_GAP, "mutants"),
                         filed(10, "Nightly CI failure", "nightly-failure"),
                     ]
                 )

@@ -20,6 +20,8 @@
 //! The sequences are dealt out to [`PARTS`] tests: nextest runs each in a
 //! process of its own, side by side, which the threads of one process cannot
 //! do. The settings below are of the whole run, whatever part a seed is in.
+//! A pull request runs the first [`FEW`] sequences of each part, in tests of
+//! their own; a push to a base branch and the nightly run them all.
 //!
 //! - `OPENTIDE_DIFF_SEQUENCES`: how many sequences (200)
 //! - `OPENTIDE_DIFF_SEED`: the first seed (1); `OPENTIDE_DIFF_ONLY` runs that
@@ -872,14 +874,23 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 /// every kind of client ([`sequence`]).
 const PARTS: u64 = 8;
 
-/// One test for each part: the sequences whose seed is the part, modulo
-/// [`PARTS`].
+/// How many sequences of a part the test of its first ones runs: short enough
+/// for a pull request (`scripts/ci/slow_tests.py`).
+const FEW: usize = 6;
+
+/// Two tests for each part, the sequences whose seed is the part modulo
+/// [`PARTS`]: the first [`FEW`], and all of them.
 macro_rules! parts {
-    ($($name:ident = $part:literal),+ $(,)?) => {
+    ($($few:ident, $name:ident = $part:literal),+ $(,)?) => {
         $(
             #[test]
+            fn $few() {
+                incremental_findings_equal_a_fresh_servers($part, FEW);
+            }
+
+            #[test]
             fn $name() {
-                incremental_findings_equal_a_fresh_servers($part);
+                incremental_findings_equal_a_fresh_servers($part, usize::MAX);
             }
         )+
 
@@ -893,19 +904,19 @@ macro_rules! parts {
 }
 
 parts! {
-    incremental_findings_equal_a_fresh_servers_part_0 = 0,
-    incremental_findings_equal_a_fresh_servers_part_1 = 1,
-    incremental_findings_equal_a_fresh_servers_part_2 = 2,
-    incremental_findings_equal_a_fresh_servers_part_3 = 3,
-    incremental_findings_equal_a_fresh_servers_part_4 = 4,
-    incremental_findings_equal_a_fresh_servers_part_5 = 5,
-    incremental_findings_equal_a_fresh_servers_part_6 = 6,
-    incremental_findings_equal_a_fresh_servers_part_7 = 7,
+    a_few_findings_equal_a_fresh_servers_part_0, incremental_findings_equal_a_fresh_servers_part_0 = 0,
+    a_few_findings_equal_a_fresh_servers_part_1, incremental_findings_equal_a_fresh_servers_part_1 = 1,
+    a_few_findings_equal_a_fresh_servers_part_2, incremental_findings_equal_a_fresh_servers_part_2 = 2,
+    a_few_findings_equal_a_fresh_servers_part_3, incremental_findings_equal_a_fresh_servers_part_3 = 3,
+    a_few_findings_equal_a_fresh_servers_part_4, incremental_findings_equal_a_fresh_servers_part_4 = 4,
+    a_few_findings_equal_a_fresh_servers_part_5, incremental_findings_equal_a_fresh_servers_part_5 = 5,
+    a_few_findings_equal_a_fresh_servers_part_6, incremental_findings_equal_a_fresh_servers_part_6 = 6,
+    a_few_findings_equal_a_fresh_servers_part_7, incremental_findings_equal_a_fresh_servers_part_7 = 7,
 }
 
-/// After any edit sequence of `part`, the findings of the kept server are
-/// those of a fresh one.
-fn incremental_findings_equal_a_fresh_servers(part: u64) {
+/// After any of the first `most` edit sequences of `part`, the findings of the
+/// kept server are those of a fresh one.
+fn incremental_findings_equal_a_fresh_servers(part: u64, most: usize) {
     let _serial = serial();
     let count = env("OPENTIDE_DIFF_SEQUENCES", 200);
     let first = env("OPENTIDE_DIFF_SEED", 1);
@@ -927,7 +938,8 @@ fn incremental_findings_equal_a_fresh_servers(part: u64) {
         "not run: {MAX_FAILURES} sequences of the other parts diverge"
     );
     let mut failures = Vec::new();
-    for seed in seeds.into_iter().filter(|seed| seed % PARTS == part) {
+    let own = seeds.into_iter().filter(|seed| seed % PARTS == part);
+    for seed in own.take(most) {
         let (ops, pull, watch) = sequence(seed, steps);
         let Some((first_step, first)) = run(&ops, seed, pull, watch) else {
             continue;

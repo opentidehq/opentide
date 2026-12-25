@@ -868,11 +868,17 @@ def test_mutation_testing_has_a_workflow_of_its_own_on_the_nights_diff() -> None
         assert f'"{state}"' in planner
         upload = next(s for s in report["steps"] if s.get("with", {}).get("name") == state)
         assert "github.ref == 'refs/heads/development'" in upload["if"]
-        # A report that failed filed no issue for what survived: its base does not move.
+        # A report that failed, or whose issue was refused, filed nothing for what survived: its
+        # base does not move.
         assert f"steps.{kind}.outcome == 'success'" in upload["if"]
+        assert "steps.file.outcome == 'success'" in upload["if"]
         folder = Path(upload["with"]["path"]).parent
         [filed] = [s for s in report["steps"] if f"--state-dir {folder} " in str(s.get("run", ""))]
         assert filed["id"] == kind
+    # One issue a night, from what both kinds' reports left.
+    [filing] = [s for s in report["steps"] if "nightly_mutants.py file " in str(s.get("run", ""))]
+    assert filing["id"] == "file" and "${FILE_ISSUES}" in filing["run"]
+    assert "--tests-state mutants-state --spec-state spec-state" in filing["run"]
     # One kind's plan or report that fails leaves the other's to run.
     for job in (plan, report):
         for step in (s for s in job["steps"] if "spec" in str(s.get("run", ""))):

@@ -1,0 +1,1 @@
+- **`opentide validate` finds more searches that Splunk refuses.** A `rex` whose pattern names no field (`rex "user=(\S+)"`), a broken `rex mode=sed` expression (`s/a/b/gi`), and a comparison after a value that ends in a backslash (`path=C:\dir\ user=admin`) passed until the deploy. ([#5109](https://github.com/opentidehq/opentide/issues/5109))

@@ -21,11 +21,14 @@
 //! Verus's own the solver's work for it ([`work`]), printed slowest first and,
 //! with `--budget`, the work held to its budget ([`budgets`]).
 
+pub mod asked;
 pub mod budgets;
 pub mod compare;
 pub mod doc;
 pub mod fmt;
+pub mod functions;
 pub mod pin;
+pub mod reasons;
 pub mod scope;
 pub mod timings;
 pub mod unsafe_gate;

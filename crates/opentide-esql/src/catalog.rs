@@ -693,8 +693,8 @@ mod tests {
     fn versions_cover_the_tracked_releases() {
         use crate::version::RELEASES;
         let catalog = Catalog::cached();
-        let tracked: Vec<String> = RELEASES.iter().map(ToString::to_string).collect();
-        assert_eq!(catalog.branches, tracked);
+        let known: Vec<String> = RELEASES.iter().map(ToString::to_string).collect();
+        assert_eq!(catalog.branches, known);
         let v = |s: &str| StackVersion::parse(s).unwrap();
         let fork = catalog.command("fork").and_then(CommandRow::availability);
         assert!(fork.is_some_and(|a| !a.contains(v("8.19")) && a.contains(v("9.1"))));

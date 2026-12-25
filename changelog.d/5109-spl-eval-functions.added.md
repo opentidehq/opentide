@@ -1,0 +1,1 @@
+- **Completion and hover know 17 more `eval` functions of Splunk**: `ismv`, `isarray`, `isobject`, `tobool`, `toarray`, `toobject`, `tomv`, `json_delete`, `json_entries`, `json_has_key_exact` and others. Five of them, such as `mvreverse`, work in Splunk but are not in its documentation, and the hover says so. ([#5109](https://github.com/opentidehq/opentide/issues/5109))
