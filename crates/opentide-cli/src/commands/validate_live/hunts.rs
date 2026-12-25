@@ -108,11 +108,12 @@ pub(super) async fn check(
 }
 
 /// What one hunt's search got, recorded.
+// unproved(pending #5282)
 fn outcome(
     run: &mut TenantRun<'_>,
     rule: &opentide_compile::Rule,
     hunt: &Hunt,
-    found: Result<LiveCheck, ConnectorError>,
+    found: Result<(LiveCheck, Option<std::time::Duration>), ConnectorError>,
     report: &mut CheckReport,
 ) -> Result<Next, Early> {
     let place = Place {
@@ -128,9 +129,10 @@ fn outcome(
         errors,
         warnings: Vec::new(),
         code: None,
+        ran: None,
     };
     match found {
-        Ok(found) => {
+        Ok((found, run_time)) => {
             run.streak.answered();
             let warnings = live_warnings(found.warnings, found.result.as_ref());
             for warning in &warnings {
@@ -150,6 +152,11 @@ fn outcome(
             }
             let mut checked = check(Vec::new());
             checked.warnings = warnings;
+            checked.ran = run_time.map(|time| super::Ran {
+                time,
+                of_rule: true,
+                in_block: false,
+            });
             report.checks.push(checked);
         }
         Err(answer @ ConnectorError::Inconclusive { .. }) => {
@@ -293,6 +300,7 @@ mod tests {
         };
         run.streak.count = timeouts_before;
         let mut report = CheckReport::default();
+        let found = found.map(|check| (check, None));
         let (next, events) = logged(|| outcome(&mut run, &rule, &hunt, found, &mut report));
         let streak = (run.streak.count, run.streak.ever_answered);
         let refused = refusals

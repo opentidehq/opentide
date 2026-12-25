@@ -13,7 +13,7 @@
 //! and its `name`, at line 1.
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use opentide_connectors::connector::{LiveCheck, QueryRequest, TenantContext};
 use opentide_connectors::datadog::{Datadog, Failure, check_query, check_window};
@@ -40,9 +40,11 @@ struct Search {
 }
 
 /// The run: the files read, then each tenant's checks, and the result.
+// unproved(pending #5282)
 pub(super) fn run(
     args: &Args,
     config: &opentide_compile::config::Config,
+    workspace: &opentide_workspace::Workspace,
     cx: &Context<'_>,
 ) -> Live {
     let searches = match read(&args.files, cx.cwd) {
@@ -97,7 +99,7 @@ pub(super) fn run(
         Err(_) => Err(Early::Crashed("the check stopped unexpectedly".to_owned())),
     };
     step.seconds = started.elapsed().as_secs_f64();
-    let result = match checked {
+    let mut result = match checked {
         Err(early) => {
             step.status = StepStatus::Failed;
             stopped_result(PLATFORM, early, &report, &reach, &refused)
@@ -117,10 +119,19 @@ pub(super) fn run(
             }
         }
     };
+    let slow = super::slow_queries(PLATFORM, &report, workspace);
+    let mut findings = findings(&report, cx);
+    findings.extend(super::report_slow(
+        &mut result,
+        &slow,
+        cx.cwd,
+        cx.cwd,
+        cx.env,
+    ));
     Live {
         result,
         step: Some(step),
-        findings: findings(&report, cx),
+        findings,
     }
 }
 
@@ -260,6 +271,7 @@ async fn check(
 
 /// What one search got, recorded: `true` when the tenant refused the check,
 /// so that its other searches are not sent.
+// unproved(pending #5282)
 #[expect(
     clippy::too_many_arguments,
     reason = "one search's check, its tenant and the run's records"
@@ -268,7 +280,7 @@ fn outcome(
     search: &Search,
     tenant: &str,
     host: &str,
-    found: Result<LiveCheck, ConnectorError>,
+    found: Result<(LiveCheck, Option<Duration>), ConnectorError>,
     timeout: f64,
     streak: &mut Streak,
     refusals: &Refusals,
@@ -286,9 +298,10 @@ fn outcome(
         errors,
         warnings: Vec::new(),
         code,
+        ran: None,
     };
     match found {
-        Ok(found) => {
+        Ok((found, run_time)) => {
             streak.answered();
             let warnings = live_warnings(found.warnings, found.result.as_ref());
             for warning in &warnings {
@@ -303,6 +316,11 @@ fn outcome(
             }
             let mut checked = check(Vec::new(), None);
             checked.warnings = warnings;
+            checked.ran = run_time.map(|time| super::Ran {
+                time,
+                of_rule: false,
+                in_block: false,
+            });
             report.checks.push(checked);
         }
         Err(answer @ ConnectorError::Inconclusive { .. }) => {
@@ -456,7 +474,7 @@ mod tests {
                 &search,
                 "lab",
                 "https://h.invalid",
-                found,
+                found.map(|check| (check, None)),
                 5.0,
                 &mut streak,
                 &refusals,

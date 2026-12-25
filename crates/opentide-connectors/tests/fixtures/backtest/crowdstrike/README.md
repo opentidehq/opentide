@@ -31,3 +31,6 @@ events and of two chunks, and the failures (`401`, `403`, `429`, `502`, `503`,
 `cancelled` and `messages` (a partial job) and of `done` is the documented one;
 the way the tenant reports a failed job, and whether starting a job needs the
 write scope, are **unverified**.
+
+`rows.json` carries `metaData.timeMillis`, the time the job ran; the others carry
+none, so their run time is unknown.

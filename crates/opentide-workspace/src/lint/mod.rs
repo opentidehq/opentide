@@ -29,6 +29,7 @@
 mod expected;
 pub mod levels;
 pub mod plan;
+pub mod slow_query;
 pub mod stems;
 
 use std::path::{Path, PathBuf};
@@ -640,11 +641,18 @@ pub struct Skipped {
     /// sets.
     pub codes: Vec<String>,
     /// The `[[overrides]]` entry whose `uses` could not be judged.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// The platform whose blocks were not judged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<&'static str>,
     /// What was missing.
     pub needs: &'static str,
     /// Why, as a sentence without its full stop.
     pub reason: String,
+    /// How many blocks of `platform` that is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<usize>,
 }
 
 /// What `lint` reports.
@@ -774,6 +782,8 @@ struct Record {
     /// What the conditions of `lint.toml` read of it, for a file the run
     /// reports on.
     facts: Object,
+    /// The platforms of its blocks that `query_slow_measured` is on for.
+    timed: Vec<&'static str>,
 }
 
 /// Runs `lint` on the workspace at `root` with its resolved `config`, over the
@@ -1041,7 +1051,7 @@ fn lint_with(
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
-    result.skipped = unjudged(config);
+    result.skipped = unjudged(config, &records, &shown);
     warn_first(&mut result, config);
     result
 }
@@ -1259,6 +1269,12 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
                     record.kind = folder_of(self.folders, path).map(|folder| folder.kind);
                     if in_scope(path) {
                         record.facts = self.judge.facts(&record);
+                        record.timed = match &record.root {
+                            Some(root) if self.query_check.is_some() => {
+                                slow_query::blocks(root.node(), &self.judge.resolver, &record.facts)
+                            }
+                            _ => Vec::new(),
+                        };
                     }
                     record
                 })
@@ -1439,20 +1455,30 @@ impl<'a> Judge<'a> {
     }
 }
 
-/// The `[[overrides]]` entries whose `uses` this version cannot judge: they
-/// apply to nothing, and the report says so.
+/// What the run could not judge of the records at `shown`. The `[[overrides]]`
+/// entries whose `uses` this version cannot read apply to nothing, and a lint
+/// that needs a tenant has none here.
 // unproved(pending #5360)
-fn unjudged(config: &LintConfig) -> Vec<Skipped> {
-    config
+fn unjudged(config: &LintConfig, records: &[Record], shown: &[usize]) -> Vec<Skipped> {
+    let timed: Vec<&str> = shown
+        .iter()
+        .flat_map(|&at| &records[at].timed)
+        .copied()
+        .collect();
+    let overrides = config
         .overrides
         .iter()
         .filter(|entry| entry.conditions.uses.is_some())
         .map(|entry| Skipped {
             codes: entry.codes.iter().map(|(name, _)| name.clone()).collect(),
             name: entry.name.clone(),
+            platform: None,
             needs: "mir",
             reason: "what a query does is not read yet, so its `uses` matches nothing".to_owned(),
-        })
+            blocks: None,
+        });
+    overrides
+        .chain(slow_query::skipped(config, &timed))
         .collect()
 }
 

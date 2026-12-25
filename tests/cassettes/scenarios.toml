@@ -343,8 +343,8 @@ cwd = "repo"
 
 [[scenario]]
 name = "sentinel/validate"
-description = "Sentinel: validate query --live's one-row checks of two queries."
-client = ["{python}", "tests/cassettes/sentinel/client.py", "validate"]
+description = "Sentinel: validate query --live's one-row checks of two queries, recorded with the Rust connector since it asks how long each query ran (Prefer: include-statistics=true, #5138), which the Python client never did."
+client = ["cargo", "run", "-q", "-p", "opentide-connectors", "--example", "sentinel_client", "--", "validate"]
 tenant = ["{python}", "tests/cassettes/sentinel/tenant.py"]
 routes = ["login.microsoftonline.com", "management.azure.com", "api.loganalytics.io"]
 secrets = ["AZURE_CLIENT_SECRET"]

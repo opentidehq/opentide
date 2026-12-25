@@ -25,6 +25,8 @@ use opentide_compile::backtest::{
     SkipReason, Source, Status, Window,
 };
 use opentide_schema::platforms::PlatformId;
+use opentide_workspace::lint::slow_query::{Budget, Measured, SlowQuery};
+use opentide_workspace::{Options, OsFs, RootOptions, Workspace};
 
 fn window() -> Window {
     Window::new(
@@ -62,6 +64,7 @@ fn measurement(daily: &[u32]) -> Measurement {
         samples: Vec::new(),
         samples_asked: 0,
         grouped: false,
+        slowest_run: None,
     }
 }
 
@@ -85,6 +88,7 @@ fn unmeasured() -> Measurement {
         samples: Vec::new(),
         samples_asked: 0,
         grouped: false,
+        slowest_run: None,
     }
 }
 
@@ -144,6 +148,7 @@ fn report(results: Vec<BacktestResult>) -> Report {
     Report {
         window: window(),
         results,
+        lints: Vec::new(),
         today: date(2026, 12, 13),
         max_exception_days: 90,
         secrets: Vec::new(),
@@ -1651,3 +1656,176 @@ fn what_each_exclusion_removed_prints_in_all_but_sarif() {
 }
 
 const SECRET_OWNER: &str = "hunter2-value";
+
+// ---- slow queries ----
+
+/// The findings of runs of 2 minutes over a budget of 30 seconds, made as the
+/// command makes them: one a `(name, tenant)`, at the level `level`.
+fn slow(level: &str, runs: &[(&str, &str)]) -> Vec<SlowQuery> {
+    let dir = tempfile::tempdir().unwrap();
+    let configurations = dir.path().join(".opentide/configurations");
+    std::fs::create_dir_all(&configurations).unwrap();
+    std::fs::write(
+        configurations.join("lint.toml"),
+        format!("[queries]\nmax_runtime = \"30s\"\n\n[codes]\nquery_slow_measured = \"{level}\"\n"),
+    )
+    .unwrap();
+    let workspace = Workspace::open(
+        std::sync::Arc::new(OsFs),
+        Options {
+            roots: RootOptions {
+                repo: Some(dir.path().to_path_buf()),
+                cwd: dir.path().to_path_buf(),
+                ..RootOptions::default()
+            },
+        },
+    )
+    .unwrap();
+    let budget = Budget::of(&workspace, None).unwrap();
+    runs.iter()
+        .map(|(name, tenant)| {
+            budget
+                .finding(&Measured {
+                    path: "objects/rules/a rule.yaml".into(),
+                    line: Some(12),
+                    uuid: Some("00000000-0000-4000-8000-000000000001".into()),
+                    name: (*name).into(),
+                    platform: "sentinel".into(),
+                    in_block: true,
+                    tenant: (*tenant).into(),
+                    run_time: Duration::from_mins(2),
+                })
+                .unwrap()
+        })
+        .collect()
+}
+
+fn slow_report(results: Vec<BacktestResult>, lints: Vec<SlowQuery>) -> Report {
+    Report {
+        lints,
+        ..report(results)
+    }
+}
+
+const SLOW: &str = "The query ran for 2m, over the `max_runtime` of 30s";
+
+#[test]
+fn json_lists_the_slow_queries_last_and_only_when_there_is_one() {
+    let fast: serde_json::Value = json_of(&[over()]);
+    assert_eq!(fast.get("lints"), None);
+    let lints = slow("warning", &[("b", "z"), ("b", "a")]);
+    let text = emit(Format::Json, &slow_report(vec![over()], lints));
+    let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(text.find("\"summary\"") < text.find("\"lints\""));
+    let lints = document["lints"].as_array().unwrap();
+    // Ordered by tenant, whatever order they were found in.
+    assert_eq!(lints[0]["tenant"], "a");
+    assert_eq!(lints[1]["tenant"], "z");
+    assert_eq!(lints[0]["code"], "query_slow_measured");
+    assert_eq!(lints[0]["severity"], "warning");
+    assert_eq!(lints[0]["message"], SLOW);
+    assert_eq!(lints[0]["path"], "objects/rules/a rule.yaml");
+    assert_eq!(lints[0]["yaml_line"], 11);
+    assert_eq!(lints[0]["run_time_ms"], 120_000);
+    assert_eq!(lints[0]["max_runtime_ms"], 30_000);
+    assert_eq!(document["summary"], fast["summary"]);
+
+    let schemas = opentide_cli::schemas::Schemas::load();
+    let mut schema: serde_json::Value =
+        serde_json::from_str(&schemas.output_schema("backtest").to_pretty(2)).unwrap();
+    schema["$defs"] = serde_json::from_str(&schemas.defs().to_pretty(2)).unwrap();
+    let validator = jsonschema::validator_for(&schema).expect("a valid schema");
+    assert!(validator.is_valid(&document));
+}
+
+#[test]
+fn table_lists_the_slow_queries_under_the_results_and_without_any() {
+    let lints = slow("advisory", &[("Encoded\nPowerShell", "soc")]);
+    let line = format!("\nSlow queries:\n  Encoded PowerShell on soc: {SLOW} (advisory)\n");
+    let shown = emit(Format::Table, &slow_report(vec![over()], lints.clone()));
+    assert_eq!(shown, table_of(vec![over()]) + &line);
+    let off = plain(Status::Within, Level::Off, &FLAT_14);
+    let shown = emit(Format::Table, &slow_report(vec![off], lints));
+    assert_eq!(
+        shown,
+        format!("Nothing to report: 1 result at level off.\n{line}")
+    );
+}
+
+#[test]
+fn markdown_has_a_section_of_the_slow_queries() {
+    let lints = slow("error", &[("A `rule`", "soc"), ("B", "lab")]);
+    let shown = emit(Format::Markdown, &slow_report(vec![over()], lints));
+    let section = format!(
+        "\n## Slow queries\n\n\
+         - `B` on `lab`, level `error`: {SLOW}. Rule file: `objects/rules/a rule.yaml`\n\
+         - `` A `rule` `` on `soc`, level `error`: {SLOW}. Rule file: `objects/rules/a rule.yaml`\n"
+    );
+    assert_eq!(shown, markdown_of(vec![over()]) + &section);
+}
+
+#[test]
+fn sarif_has_a_result_for_each_slow_query_at_its_level() {
+    let plain_log = sarif_of(vec![over()]);
+    for (level, sarif, property) in [
+        ("error", "error", None),
+        ("warning", "warning", None),
+        ("advisory", "note", Some("advisory")),
+        ("info", "note", None),
+    ] {
+        let lints = slow(level, &[("R", "soc"), ("R", "lab")]);
+        let log: serde_json::Value =
+            serde_json::from_str(&emit(Format::Sarif, &slow_report(vec![over()], lints))).unwrap();
+        assert_valid_sarif(&log);
+        let results = log["runs"][0]["results"].as_array().unwrap();
+        assert_eq!(results.len(), 3, "{level}");
+        assert_eq!(
+            results[0]["ruleId"],
+            plain_log["runs"][0]["results"][0]["ruleId"]
+        );
+        let found = &results[1];
+        assert_eq!(found["ruleId"], "query_slow_measured");
+        assert_eq!(
+            log["runs"][0]["tool"]["driver"]["rules"][rule_index(found)]["id"],
+            "query_slow_measured"
+        );
+        assert_eq!(found["level"], sarif, "{level}");
+        assert_eq!(
+            found["properties"]
+                .get("opentide.level")
+                .and_then(|l| l.as_str()),
+            property,
+            "{level}"
+        );
+        assert_eq!(found["message"]["text"], format!("R on lab: {SLOW}"));
+        let place = &found["locations"][0]["physicalLocation"];
+        assert_eq!(
+            place["artifactLocation"]["uri"],
+            "objects/rules/a%20rule.yaml"
+        );
+        assert_eq!(place["region"]["startLine"], 12);
+        // One alert a tenant, told apart by its fingerprint.
+        assert_ne!(
+            found["partialFingerprints"],
+            results[2]["partialFingerprints"]
+        );
+    }
+}
+
+#[test]
+fn a_slow_query_is_masked_in_every_format() {
+    for format in [Format::Table, Format::Json, Format::Markdown, Format::Sarif] {
+        let mut lints = slow("warning", &[("rule hunter2", "soc")]);
+        lints[0].finding.entry.path = "rules/hunter2.yaml".into();
+        lints[0].finding.entry.uuid = Some("hunter2".into());
+        let shown = emit(
+            format,
+            &Report {
+                secrets: vec![String::new(), "hunter2".into()],
+                ..slow_report(vec![over()], lints)
+            },
+        );
+        assert!(shown.contains(SLOW), "{shown}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+    }
+}

@@ -200,7 +200,10 @@ async fn a_row_query_is_one_post_with_the_rules_text_and_the_span() {
     let query = query[0];
     assert_eq!(query.method.as_str(), "POST");
     assert_eq!(query.headers.get("authorization").unwrap(), "Bearer tok-1");
-    assert_eq!(query.headers.get("prefer").unwrap(), "wait=600");
+    assert_eq!(
+        query.headers.get("prefer").unwrap(),
+        "wait=600, include-statistics=true"
+    );
     assert_eq!(
         query.headers.get("content-type").unwrap(),
         "application/json"
@@ -985,6 +988,7 @@ async fn a_request_that_times_out_is_truncated_and_not_sent_again() {
     assert_eq!(
         rows,
         opentide_connectors::backtest::Rows {
+            run_time: None,
             observations: Vec::new(),
             truncated: true,
             partial: false,
@@ -1006,6 +1010,7 @@ async fn a_504_is_a_truncated_chunk_and_is_never_sent_again() {
     assert_eq!(
         rows,
         opentide_connectors::backtest::Rows {
+            run_time: None,
             observations: Vec::new(),
             truncated: true,
             partial: false,
@@ -1023,6 +1028,7 @@ async fn a_504_is_a_truncated_chunk_and_is_never_sent_again() {
     assert_eq!(
         bins,
         opentide_connectors::backtest::Bins {
+            run_time: None,
             bins: Vec::new(),
             truncated: true,
             partial: false,
@@ -1585,4 +1591,48 @@ fn the_texts_of_a_row_and_a_count_query_are_exact() {
          | where opentide_at >= datetime(2026-12-01T10:00:00.000Z) and opentide_at < datetime(2026-12-01T10:30:00.1234Z)\n\
          | summarize opentide_count = count() by opentide_bin = bin(opentide_at, 1500ms)"
     );
+}
+
+// --- the run time -----------------------------------------------------------
+
+/// `statistics.query.executionTime` is the run time: of the one query, or of
+/// the chunks together, and unknown when one of them did not say.
+#[tokio::test]
+async fn the_run_time_is_the_execution_time_the_statistics_give() {
+    let stand = Stand::new().await;
+    stand.answer("rows").await;
+    let hour = rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z");
+    let rows = stand.backtester().rows(stand.cx(), &hour).await.unwrap();
+    assert_eq!(rows.run_time, Some(Duration::from_millis(1500)));
+    let days = RowsRequest {
+        chunk_hint: Some(Duration::from_hours(24)),
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z")
+    };
+    let rows = stand.backtester().rows(stand.cx(), &days).await.unwrap();
+    assert_eq!(rows.run_time, Some(Duration::from_millis(4500)));
+
+    let stand = Stand::new().await;
+    stand.answer("bins").await;
+    let request = bins_request("2026-12-01T10:00:00Z", "2026-12-01T10:15:00Z");
+    let bins = stand.backtester().bins(stand.cx(), &request).await.unwrap();
+    assert_eq!(bins.run_time, Some(Duration::from_millis(250)));
+}
+
+#[tokio::test]
+async fn a_chunk_without_statistics_leaves_the_run_time_unknown() {
+    let stand = Stand::new().await;
+    Mock::given(method("POST"))
+        .and(path(QUERY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixture("rows")))
+        .up_to_n_times(1)
+        .mount(&stand.server)
+        .await;
+    stand.answer("empty").await;
+    let days = RowsRequest {
+        chunk_hint: Some(Duration::from_hours(24)),
+        ..rows_request("2026-12-01T10:00:00Z", "2026-12-03T10:00:00Z")
+    };
+    let rows = stand.backtester().rows(stand.cx(), &days).await.unwrap();
+    assert_eq!(rows.observations.len(), 3);
+    assert_eq!(rows.run_time, None);
 }

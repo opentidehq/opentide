@@ -138,6 +138,9 @@ pub struct Rows {
     pub truncated: bool,
     /// The platform answered with a partial result (`lower_bound: partial`).
     pub partial: bool,
+    /// How long the platform says the request's queries ran, together; `None`
+    /// when it did not say.
+    pub run_time: Option<Duration>,
 }
 
 /// A count query: the matching rows per `bin` of `span` (and per group).
@@ -186,6 +189,9 @@ pub struct Bins {
     pub truncated: bool,
     /// The platform answered with a partial result.
     pub partial: bool,
+    /// How long the platform says the request's queries ran, together; `None`
+    /// when it did not say.
+    pub run_time: Option<Duration>,
 }
 
 /// Where a [`SourceRequest`]'s source is named.
@@ -283,6 +289,9 @@ pub struct NativeAlerts {
     /// Where the call began without the suppression state of the one before
     /// (`state_reset`).
     pub state_resets: Vec<Timestamp>,
+    /// How long the platform says its slowest run of the rule took; `None` when
+    /// it did not say.
+    pub slowest_run: Option<Duration>,
 }
 
 /// Why the sources a rule names cannot be replayed ([`Backtester::scope`]): the
@@ -650,6 +659,7 @@ mod tests {
     fn fake() -> Fake {
         Fake {
             rows: Rows {
+                run_time: None,
                 observations: vec![Observation::new("2026-12-01T10:00:00Z".parse().unwrap())],
                 truncated: true,
                 partial: false,

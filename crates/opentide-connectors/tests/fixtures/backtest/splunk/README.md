@@ -44,3 +44,7 @@ Not fixtures, built in the tests: the pages of 25,000, 499,999, 500,000, 500,001
 times out). The shapes are the documented ones, not recorded: **unverified**,
 in particular `isFinalized` after `max_time`, the type codes of `messages`, and
 that a tenant's `maxresultrows` can cap `max_count`.
+
+`job_done.json` carries the job's `runDuration` (seconds) as a number and
+`job_empty.json` as a text; the other jobs carry none, so their run time is
+unknown.
