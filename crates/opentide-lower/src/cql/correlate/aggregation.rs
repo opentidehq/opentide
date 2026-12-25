@@ -376,12 +376,13 @@ impl Lowerer<'_> {
             self.at(Term::field(&format!("${name}.time"), None), at)
         };
         let moved = |from: Term, seconds: i64| {
-            if seconds == 0 {
-                return from;
-            }
+            let way = match seconds {
+                0 => return from,
+                ..0 => "subtract",
+                _ => "add",
+            };
             let by = Constant::Duration(Duration::seconds(seconds.saturating_abs()));
             let by = self.at(Term::constant(by), at);
-            let way = if seconds < 0 { "subtract" } else { "add" };
             self.at(Term::call(way, vec![from, by]), at)
         };
         let every = |of_times: &str| {
