@@ -151,9 +151,20 @@ fn refused(lsp: &mut Lsp, uri: &str) -> bool {
 /// rule, read again when a sync changes it, whether or not the client watches.
 #[test]
 fn a_snapshots_rule_source_reaches_the_open_tunings_exclusions() {
-    for watches in [true, false] {
+    // The snapshots may be behind a link, which the workspace reads through.
+    let mut layouts = vec![(true, false), (false, false)];
+    if cfg!(unix) {
+        layouts.push((true, true));
+    }
+    for (watches, linked) in layouts {
         let scratch = Scratch::new("sysdig-snapshot-source");
         let root = &scratch.0;
+        #[cfg(unix)]
+        if linked {
+            std::fs::create_dir_all(root.join(".opentide")).unwrap();
+            std::fs::create_dir_all(root.join("shared")).unwrap();
+            std::os::unix::fs::symlink("../shared", root.join(".opentide/catalogs")).unwrap();
+        }
         std::fs::create_dir_all(root.join("objects/rules")).unwrap();
         std::fs::create_dir_all(root.join(".opentide/configurations/platforms")).unwrap();
         std::fs::write(
@@ -183,7 +194,8 @@ fn a_snapshots_rule_source_reaches_the_open_tunings_exclusions() {
             "textDocument/didOpen",
             json!({ "textDocument": { "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
         );
-        assert!(refused(&mut lsp, &uri), "watches: {watches}");
+        let case = format!("watches: {watches}, linked: {linked}");
+        assert!(refused(&mut lsp, &uri), "{case}");
 
         snapshot_rule(root, "syscall");
         if watches {
@@ -195,7 +207,7 @@ fn a_snapshots_rule_source_reaches_the_open_tunings_exclusions() {
         } else {
             change(&mut lsp, &uri, 2, &format!("{text}# edited\n"));
         }
-        assert!(!refused(&mut lsp, &uri), "watches: {watches}");
+        assert!(!refused(&mut lsp, &uri), "{case}");
     }
 }
 
