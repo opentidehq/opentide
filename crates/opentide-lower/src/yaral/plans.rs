@@ -15,7 +15,7 @@ use super::funcs::duration;
 use super::query::{
     Blocks, Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind, bare_variable,
 };
-use super::shape::{INPUTS, TALL, filtered, height, mapped, too_tall};
+use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
 use super::tail::{column_name, is_true};
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{
@@ -666,6 +666,18 @@ impl Lowering<'_, '_> {
         Some(Plan::boxed(of, Vec::new(), BoxRows::Any))
     }
 
+    /// The filters of `condition` where the query has them, each a stage of it.
+    fn above(&mut self, filters: Vec<(Predicate, ByteSpan)>) -> Vec<(Predicate, ByteSpan)> {
+        let written: Vec<ByteSpan> = filters.iter().map(|(_, at)| *at).collect();
+        for at in stages(&written) {
+            self.session.stage(at);
+        }
+        let placed = filters.into_iter();
+        placed
+            .map(|(filter, at)| (filter, self.session.place(at)))
+            .collect()
+    }
+
     /// Puts the whole query together.
     pub(super) fn materialize(
         &mut self,
@@ -745,14 +757,7 @@ impl Lowering<'_, '_> {
             .map(|(name, term, span)| (name, term, self.session.place(span)))
             .collect();
         plan = mapped(plan, after);
-        let conditions = condition
-            .filters
-            .into_iter()
-            .map(|(filter, span)| {
-                self.session.stage(span);
-                (filter, self.session.place(span))
-            })
-            .collect();
+        let conditions = self.above(condition.filters);
         plan = filtered(plan, conditions);
         // What only `condition` counted is not a column of the result.
         if grouped && !counted.is_empty() {

@@ -1055,11 +1055,11 @@ impl Lower<'_> {
                     [format, of] => (java_format(&self.string(format)?)?, of),
                     _ => return None,
                 };
-                self.formatted(&format, of)
+                self.formatted(&format, of)?
             }
             "day_name" | "month_name" => {
                 let [of] = args else { return None };
-                self.formatted(if function == "day_name" { "%A" } else { "%B" }, of)
+                self.formatted(if function == "day_name" { "%A" } else { "%B" }, of)?
             }
             "date_parse" => {
                 let [format, of] = args else { return None };
@@ -1104,10 +1104,14 @@ impl Lower<'_> {
         Some(of)
     }
 
-    fn formatted(&mut self, format: &str, of: &SyntaxNode) -> Val {
+    /// A format of no letters has no word in a module.
+    fn formatted(&mut self, format: &str, of: &SyntaxNode) -> Option<Val> {
+        if format.is_empty() {
+            return None;
+        }
         let of = converted(&self.value(of), Ty::Time).term;
         let term = Term::call("format_time", vec![of]).with("format", format);
-        Val::one(term, Ty::Text)
+        Some(Val::one(term, Ty::Text))
     }
 
     fn truncated(&mut self, span: &SyntaxNode, of: &SyntaxNode) -> Option<Val> {
@@ -1500,7 +1504,12 @@ impl Lower<'_> {
             let args = vec![read.term, Term::text(says)];
             Predicate::truth(Term::boxed(pure("equal in any case", args)))
         };
-        if differ { of.negated() } else { of }
+        match (differ, says.is_ascii()) {
+            (false, _) => of,
+            (true, true) => of.negated(),
+            // Only a test has a flag for it.
+            (true, false) => Predicate::not(of),
+        }
     }
 
     /// Which of two comes first.

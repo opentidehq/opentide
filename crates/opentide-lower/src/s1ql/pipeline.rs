@@ -342,7 +342,8 @@ impl Lower<'_> {
     /// `let a = x`: new columns beside the row's own.
     fn let_stage(&mut self, table: Table, of: &ast::LetStage, at: ByteSpan) -> Table {
         let names: Vec<String> = of.assignments().map(|a| self.assigned_name(&a)).collect();
-        if !named_once(&names) {
+        // What assigns nothing would be read and dropped.
+        if !named_once(&names) || of.assignments().any(|one| one.value().is_none()) {
             return self.boxed_stage(table, "let", Why::Unsupported, at);
         }
         self.windows = Some(Windows::default());

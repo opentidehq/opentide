@@ -268,6 +268,9 @@ impl Lowerer<'_> {
                 }
                 _ => field.literal(self.query)?,
             };
+            if name.is_empty() {
+                return None;
+            }
             keys.push(name);
         }
         let limit = self.group_limit(call)?;

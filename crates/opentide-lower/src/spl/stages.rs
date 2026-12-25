@@ -456,7 +456,7 @@ impl Lowering<'_> {
                 left_out: Some("`*` keeps every column"),
             });
         }
-        if names.is_empty() {
+        if names.is_empty() || names.iter().any(String::is_empty) {
             return Err(table);
         }
         let mut chosen: Vec<String> = Vec::new();

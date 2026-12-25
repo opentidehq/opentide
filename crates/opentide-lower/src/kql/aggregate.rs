@@ -121,7 +121,11 @@ impl Kql<'_> {
             "dcount" | "make_list" | "make_set" | "percentile" | "arg_max" | "arg_min" => 2,
             _ => 1,
         };
-        if args.len() > most {
+        // An accuracy is a number or a name of one, and it is not lowered:
+        // anything else there would be read by nobody.
+        let odd_accuracy = which == "dcount"
+            && (args.get(1)).is_some_and(|a| !matches!(a, Expr::Literal(_) | Expr::NameRef(_)));
+        if args.len() > most || odd_accuracy {
             let made = self.unread_aggregate(name, call, env, row);
             return (made, found);
         }
@@ -328,7 +332,9 @@ impl Kql<'_> {
             );
         }
         let (which, conditional) = plain(name);
-        if conditional {
+        // Before the aggregates are taken: a way out after that would lose them.
+        let none_compared = matches!(which, "arg_max" | "arg_min") && args.is_empty();
+        if conditional || none_compared {
             return None;
         }
         let mut found = row.aggregates.take()?;

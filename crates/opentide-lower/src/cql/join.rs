@@ -342,6 +342,7 @@ impl Lowerer<'_> {
             for (test, step) in clause {
                 all.push(test.again());
                 self.node(&mut side, step, |plan| plan.filter(test));
+                self.eased(&mut side);
             }
             any.push(match all.len() {
                 1 => all.remove(0),
@@ -678,7 +679,12 @@ impl Lowerer<'_> {
         } else {
             columns
         };
-        if fields.is_empty() || fields.len() != columns.len() || (negated && !strict) {
+        let unnamed = [&fields, &columns, &include]
+            .into_iter()
+            .flatten()
+            .chain([&file])
+            .any(String::is_empty);
+        if unnamed || fields.is_empty() || fields.len() != columns.len() || (negated && !strict) {
             return false;
         }
         let Some((mode, rows)) = self.match_rows(call) else {

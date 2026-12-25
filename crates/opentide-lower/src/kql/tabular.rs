@@ -1014,7 +1014,9 @@ impl Kql<'_> {
             BoxRows::Any => Vec::new(),
         };
         let table = Self::unordered(table);
-        Table::new(Plan::boxed(of, vec![table.plan], rows), columns, true)
+        let at = self.s.place(span(node));
+        let plan = Plan::boxed(of, vec![table.plan], rows).at(at, self.s.via());
+        Table::new(plan, columns, true)
     }
 
     #[expect(

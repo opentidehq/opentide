@@ -1449,11 +1449,11 @@ impl Kql<'_> {
                 } else {
                     (value, ty)
                 };
-                // A text is no width: Kusto refuses it, and no term holds it.
-                let listed = width
+                // A text or a time is no width: Kusto refuses it, and no term holds it.
+                let no_width = width
                     .as_constant()
-                    .is_some_and(|(of, _)| matches!(of.kind, Is::List(_)));
-                if matches!(width_ty, Type::Str | Type::Bool) || listed {
+                    .is_some_and(|(of, _)| matches!(of.kind, Is::List(_) | Is::Null));
+                if matches!(width_ty, Type::Str | Type::Bool | Type::Time) || no_width {
                     return Some(self.not_lowered(name, vec![value, width], ty));
                 }
                 let origin = first_bin(&width);

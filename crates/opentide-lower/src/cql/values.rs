@@ -250,7 +250,10 @@ impl Lowerer<'_> {
     }
 
     fn round(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "how", "as"]) {
+        let unnamed = call
+            .literal(self.query, "field")
+            .is_some_and(|field| field.is_empty());
+        if !call.only(&["field", "how", "as"]) || unnamed {
             return None;
         }
         let value = self.input(call, cols, "field")?;

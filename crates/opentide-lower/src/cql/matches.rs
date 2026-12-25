@@ -95,7 +95,12 @@ impl Lowerer<'_> {
         } else {
             columns
         };
-        if fields.is_empty() || fields.len() != columns.len() {
+        let unnamed = [&fields, &columns, &include]
+            .into_iter()
+            .flatten()
+            .chain([&file])
+            .any(String::is_empty);
+        if unnamed || fields.is_empty() || fields.len() != columns.len() {
             return false;
         }
         // Without `include`, every column but those of the key: each is named

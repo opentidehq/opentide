@@ -639,8 +639,16 @@ impl<'q> Lower<'q> {
                 ) && !has(node, K::NOT_EQ)
                     && !has(node, K::NOT_KW)
                     && inside(node).iter().all(|n| {
-                        !n.descendants()
-                            .any(|n| matches!(n.kind(), K::NULL | K::COMPARISON))
+                        !n.descendants().any(|n| {
+                            matches!(
+                                n.kind(),
+                                K::NULL
+                                    | K::COMPARISON
+                                    | K::NOT_EXPRESSION
+                                    | K::AND_EXPRESSION
+                                    | K::OR_EXPRESSION
+                            )
+                        })
                     }) =>
             {
                 // It is null where a field it reads has no value; but `==` is
@@ -963,9 +971,12 @@ impl<'q> Lower<'q> {
                 // The index reads the text that comes of a call, as a pattern too.
                 (_, _, None) if !script => boxed(lower),
                 // A script finds an empty text in none.
-                ("stringContains", _, Some(texts))
-                    if script && texts.iter().all(String::is_empty) =>
+                ("stringContains", [of, ..], Some(texts))
+                    if script && !texts.is_empty() && texts.iter().all(String::is_empty) =>
                 {
+                    lower
+                        .s
+                        .leave_out(span(of), "a script finds an empty text in none");
                     Predicate::literal(Truth::False)
                 }
                 ("cidrMatch", [of, ..], Some(networks)) if !networks.is_empty() => {
