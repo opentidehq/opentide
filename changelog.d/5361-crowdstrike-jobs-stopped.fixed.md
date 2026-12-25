@@ -1,0 +1,1 @@
+- **A cancelled or timed-out CrowdStrike backtest stops its searches** ([#5361](https://github.com/opentidehq/opentide/issues/5361)). When a backtest was cancelled, or reached its time budget, while it waited on a search, the search job was left running on the tenant until Next-Gen SIEM ended it. The run now stops each job it started before it returns.

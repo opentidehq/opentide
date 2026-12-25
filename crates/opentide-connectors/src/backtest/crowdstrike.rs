@@ -59,18 +59,21 @@
 //!
 //! # Orphaned jobs
 //!
-//! A start cut by a timeout or a `504` may have started a job whose id is not
-//! known, so it cannot be stopped; it runs on to the tenant's own end. The
+//! A start cut by a timeout, a `504` or the end of the run may have started a
+//! job whose id is not known, so it cannot be stopped; it runs on to the tenant's own end. The
 //! job body carries no lifetime (the API has no parameter for one that is
 //! known), so this is a cost the run cannot bound: it is why a cut start is
 //! never sent again.
 //!
 //! # Stopping
-//!//!
+//!
 //! A job a run no longer waits for costs production capacity: it is stopped
 //! (`DELETE`) when the run is cancelled, when it outlives [`MAX_JOB`], when its
 //! polls fail, and when the tenant cancelled it. It is not stopped after it
-//! answered. The stop is sent even when the run was cancelled.
+//! answered. The stop is sent even when the run was cancelled. The executor
+//! drops a request in flight when the run is cancelled or out of time: the
+//! job is then stopped by [`Backtester::settle`], which the run awaits before
+//! it returns.
 //!
 //! # What a failure says
 //!
@@ -95,8 +98,8 @@
 //! Read-only: `FORBIDDEN` lists what this file must never name and
 //! `tests/backtest_read_only.rs` holds it to that.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -116,9 +119,11 @@ use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::crowdstrike::{DEFAULT_REPOSITORY, PLATFORM, base_api, sign_in_as};
 use crate::error::ConnectorError;
+use crate::http::HttpClient;
 use crate::pace::Pacer;
 use crate::retry::Attempt;
 use crate::segment::seg;
+use crate::tenant::Tenant;
 use crate::token::TokenCache;
 
 /// What this file's code must not contain: the names of the platform's write
@@ -251,6 +256,56 @@ pub struct CrowdstrikeBacktest {
     pace: Pace,
     job: Duration,
     polling: (Duration, Duration),
+    abandoned: Mutex<Vec<Abandoned>>,
+}
+
+/// A job whose request was dropped before the job ended or was stopped.
+#[derive(Debug)]
+struct Abandoned {
+    /// The `execute` call it belongs to.
+    run: u64,
+    tenant: Tenant,
+    http: HttpClient,
+    base: String,
+    url: String,
+}
+
+/// A job on the tenant: [`Backtester::settle`] stops it when the future that
+/// holds this is dropped before [`Running::ended`].
+struct Running<'a> {
+    abandoned: &'a Mutex<Vec<Abandoned>>,
+    cx: TenantContext<'a>,
+    base: &'a str,
+    url: &'a str,
+    ended: bool,
+}
+
+impl Running<'_> {
+    /// The job answered, or its stop was sent: nothing is left to do.
+    fn ended(mut self) {
+        self.ended = true;
+    }
+}
+
+impl Drop for Running<'_> {
+    // unproved(pending #5281)
+    fn drop(&mut self) {
+        if !self.ended {
+            lock(self.abandoned).push(Abandoned {
+                run: super::run_id(),
+                tenant: self.cx.tenant.clone(),
+                http: self.cx.http.clone(),
+                base: self.base.to_owned(),
+                url: self.url.to_owned(),
+            });
+        }
+    }
+}
+
+/// The list, whatever a panic elsewhere did: a push or a take never leaves it
+/// half-written.
+fn lock(abandoned: &Mutex<Vec<Abandoned>>) -> MutexGuard<'_, Vec<Abandoned>> {
+    abandoned.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Default for CrowdstrikeBacktest {
@@ -261,6 +316,7 @@ impl Default for CrowdstrikeBacktest {
             pace: Pace::default(),
             job: MAX_JOB,
             polling: (FIRST_POLL_DELAY, MAX_POLL_DELAY),
+            abandoned: Mutex::default(),
         }
     }
 }
@@ -466,6 +522,7 @@ impl CrowdstrikeBacktest {
 
     /// One job on the tenant's repository over `span`: started, polled,
     /// read. A slot is held from the start to the stop.
+    // unproved(pending #5281)
     async fn job(
         &self,
         cx: TenantContext<'_>,
@@ -528,18 +585,39 @@ impl CrowdstrikeBacktest {
                 )
             })?;
         let url = format!("{jobs}/{}", seg(&cx.tenant.label, &id)?);
+        let running = Running {
+            abandoned: &self.abandoned,
+            cx,
+            base: &base,
+            url: &url,
+            ended: false,
+        };
         let polled = self.poll(cx, &base, &url).await;
-        match polled {
-            Ok((done, stop)) => {
-                if stop {
-                    self.stop(cx, &base, &url).await;
-                }
-                Ok(done)
-            }
-            Err(error) => {
-                self.stop(cx, &base, &url).await;
-                Err(error)
-            }
+        // Stopped unless it answered.
+        if !matches!(polled, Ok((_, false))) {
+            self.stop(cx, &base, &url).await;
+        }
+        running.ended();
+        polled.map(|(done, _)| done)
+    }
+
+    /// Stops the jobs of this run whose request was dropped.
+    // unproved(pending #5281)
+    async fn stop_abandoned(&self) {
+        let run = super::run_id();
+        let mine: Vec<Abandoned> = lock(&self.abandoned)
+            .extract_if(.., |job| job.run == run)
+            .collect();
+        // `stop` waits on a token of its own.
+        let cancel = CancellationToken::new();
+        // At most `CONCURRENCY` of them, each bounded by `STOP_TIMEOUT`.
+        for job in &mine {
+            let cx = TenantContext {
+                tenant: &job.tenant,
+                http: &job.http,
+                cancel: &cancel,
+            };
+            self.stop(cx, &job.base, &job.url).await;
         }
     }
 
@@ -1051,6 +1129,13 @@ pub fn age(oldest: Timestamp, now: Timestamp) -> Duration {
 }
 
 impl Backtester for CrowdstrikeBacktest {
+    fn settle(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async {
+            self.stop_abandoned().await;
+            Vec::new()
+        })
+    }
+
     fn limits(&self) -> Limits {
         Limits {
             max_span: MAX_SPAN,
