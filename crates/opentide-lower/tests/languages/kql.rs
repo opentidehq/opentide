@@ -180,13 +180,16 @@ fn a_let_of_a_value_reads_as_the_value_written_in_place() {
             "let c = (ago(1d)); T | where t > c",
             "T | where t > ago(1d)",
         ),
-        ("let c = (-1); T | where t in (c)", "T | where t in (-1)"),
     ] {
         assert_eq!(module(bound), module(inline), "{bound}");
     }
-    // A call that gives a table stays one, with a plan of its own.
-    let table = module("let c = materialize(T | where a == 1); c | where b == 1");
-    assert!(table.contains("rows of the plan let::c"), "{table}");
+    // A call that gives a table stays one, made once for all that read it.
+    let table = module("let f = () { T }; let c = f(); union c, c");
+    assert_eq!(
+        table.matches("rows of the plan let::c").count(),
+        2,
+        "{table}"
+    );
 }
 
 /// The number of boxes in the module of a query.

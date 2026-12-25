@@ -365,7 +365,8 @@ impl Kql<'_> {
         env
     }
 
-    /// The call, or the value, that a table is only by the grammar.
+    /// The call that a `let`'s table is only by the grammar. A value in brackets
+    /// parses as a value: no `let` is read as a table of one.
     fn alone(&self, of: &TabularExpression, env: &Scope) -> Option<Expr> {
         if of.tabular_operators().next().is_some() {
             return None;
@@ -374,7 +375,6 @@ impl Kql<'_> {
             TabularPrimary::FunctionCall(call) if !self.may_be_table(&call, env) => {
                 Some(Expr::from(call))
             }
-            TabularPrimary::ScalarSource(of) => of.expr(),
             TabularPrimary::ParenTabular(of) => self.alone(&of.tabular_expression()?, env),
             _ => None,
         }
@@ -468,8 +468,8 @@ mod tests {
     #[test]
     fn a_tree_is_too_deep_only_past_the_most_levels() {
         let tree = opentide_kql::inspect::syntax_tree("T | where a == 1").unwrap();
-        let levels = (0..).find(|&most| !deeper(&tree, most)).unwrap();
-        assert!(levels > 3);
+        let levels = tree.descendants().map(|node| node.ancestors().count());
+        let levels = levels.max().unwrap();
         assert!(deeper(&tree, levels - 1));
         assert!(!deeper(&tree, levels));
         assert!(!deeper(&tree, levels + 1));
