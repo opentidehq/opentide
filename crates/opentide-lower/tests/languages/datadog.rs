@@ -273,7 +273,7 @@ fn a_pattern_that_is_not_read_is_a_box_of_its_part() {
         (r"@a:?\<* @b:1".to_owned(), 1),
     ] {
         let lowered = lower(&query, Surface::Rule).unwrap();
-        assert_eq!(lowered.gave_up, None, "{}", &query[..20.min(query.len())]);
+        assert_eq!(lowered.gave_up, None, "{}", query.len());
         assert_eq!(lowered.unread.len(), unread, "{}", query.len());
         let mut of = Vec::new();
         boxes(&module(&query), &mut of);
