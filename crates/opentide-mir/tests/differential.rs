@@ -200,8 +200,9 @@ const KNOWN: &[Known] = &[
         why: "under `lists: each` the reference takes an element that is a list of one as a \
               list, where \"a list of one value is that value\" in a scalar function",
         holds: |case, _| {
-            any_object(&case["module"], &|o| o.get("lists").is_some_and(|l| says(l, "each")))
-                && (nested_list_of_one(&case["module"]) || nested_list_of_one(&case["trace"]))
+            any_object(&case["module"], &|o| {
+                o.get("lists").is_some_and(|l| says(l, "each"))
+            }) && (nested_list_of_one(&case["module"]) || nested_list_of_one(&case["trace"]))
         },
     },
     Known {
