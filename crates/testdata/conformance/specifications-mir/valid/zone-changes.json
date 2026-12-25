@@ -1,0 +1,171 @@
+{
+  "about": "the clocks of a named zone at each side of a change, far past the last one listed, and which time a text means",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "winter",
+            {
+              "call": "format_time",
+              "args": [{"const": "2026-03-29T00:59:59Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "summer",
+            {
+              "call": "format_time",
+              "args": [{"const": "2026-03-29T01:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "summer_ends",
+            {
+              "call": "format_time",
+              "args": [{"const": "2026-10-25T00:59:59Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "winter_again",
+            {
+              "call": "format_time",
+              "args": [{"const": "2026-10-25T01:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "far_summer",
+            {
+              "call": "format_time",
+              "args": [{"const": "2199-07-01T00:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "far_winter",
+            {
+              "call": "format_time",
+              "args": [{"const": "2199-01-01T00:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "south_january",
+            {
+              "call": "format_time",
+              "args": [{"const": "2199-01-01T00:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Australia/Sydney"
+            }
+          ],
+          [
+            "south_july",
+            {
+              "call": "format_time",
+              "args": [{"const": "2199-07-01T00:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Australia/Sydney"
+            }
+          ],
+          [
+            "half_an_hour",
+            {
+              "call": "format_time",
+              "args": [{"const": "2199-01-01T00:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Australia/Lord_Howe"
+            }
+          ],
+          [
+            "sun_time",
+            {
+              "call": "format_time",
+              "args": [{"const": "1880-01-01T00:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "a_day_skipped",
+            {
+              "call": "format_time",
+              "args": [{"const": "2011-12-30T10:00:00Z", "type": "time"}],
+              "format": "%F %T %z",
+              "zone": "Pacific/Apia"
+            }
+          ],
+          [
+            "no_change",
+            {"call": "format_time", "args": [{"const": "2200-01-01T00:00:00Z", "type": "time"}], "format": "%F %T %z", "zone": "Asia/Tokyo"}
+          ],
+          [
+            "in_new_york",
+            {"call": "format_time", "args": [{"const": "2026-07-01T00:00:00Z", "type": "time"}], "format": "%F %T %z", "zone": "America/New_York"}
+          ],
+          ["read_twice", {"call": "parse_time", "args": [{"const": "2026-10-25 02:30:00"}], "format": "%F %T", "zone": "Europe/Paris"}],
+          ["read_skipped", {"call": "parse_time", "args": [{"const": "2026-03-29 02:30:00"}], "format": "%F %T", "zone": "Europe/Paris"}],
+          ["read_before", {"call": "parse_time", "args": [{"const": "2026-03-29 01:59:59"}], "format": "%F %T", "zone": "Europe/Paris"}],
+          ["read_after", {"call": "parse_time", "args": [{"const": "2026-03-29 03:00:00"}], "format": "%F %T", "zone": "Europe/Paris"}],
+          [
+            "read_new_york",
+            {"call": "parse_time", "args": [{"const": "2026-11-01 01:30:00"}], "format": "%F %T", "zone": "America/New_York"}
+          ],
+          [
+            "read_new_york_skipped",
+            {"call": "parse_time", "args": [{"const": "2026-03-08 02:30:00"}], "format": "%F %T", "zone": "America/New_York"}
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {
+            "winter": "2026-03-29 01:59:59 +0100",
+            "summer": "2026-03-29 03:00:00 +0200",
+            "summer_ends": "2026-10-25 02:59:59 +0200",
+            "winter_again": "2026-10-25 02:00:00 +0100",
+            "far_summer": "2199-07-01 02:00:00 +0200",
+            "far_winter": "2199-01-01 01:00:00 +0100",
+            "south_january": "2199-01-01 11:00:00 +1100",
+            "south_july": "2199-07-01 10:00:00 +1000",
+            "half_an_hour": "2199-01-01 11:00:00 +1100",
+            "sun_time": "1880-01-01 00:09:21 +0009",
+            "a_day_skipped": "2011-12-31 00:00:00 +1400",
+            "no_change": "2200-01-01 09:00:00 +0900",
+            "in_new_york": "2026-06-30 20:00:00 -0400",
+            "read_twice": "2026-10-25T00:30:00Z",
+            "read_skipped": "2026-03-29T01:30:00Z",
+            "read_before": "2026-03-29T00:59:59Z",
+            "read_after": "2026-03-29T01:00:00Z",
+            "read_new_york": "2026-11-01T05:30:00Z",
+            "read_new_york_skipped": "2026-03-08T07:30:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

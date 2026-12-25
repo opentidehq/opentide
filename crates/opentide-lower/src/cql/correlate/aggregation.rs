@@ -15,7 +15,7 @@ use crate::words::{MissingKey, Truth};
 
 use super::super::args::{Arg, Call};
 use super::super::stats::Folds;
-use super::super::{Columns, DEPTH, Flow, Lowerer, text};
+use super::super::{Columns, Flow, Lowerer, text};
 use super::{Link, Pattern, Query};
 
 /// The most aggregation queries that are lowered.
@@ -109,7 +109,7 @@ impl Lowerer<'_> {
                 let jitter = text::seconds(&jitter.literal(self.query)?)?;
                 // The vendor takes it only for a sequence, and no longer
                 // than `within`.
-                if !ordered || jitter < 0 || seconds.is_some_and(|w| jitter > w) {
+                if !ordered || seconds.is_some_and(|w| jitter > w) {
                     return None;
                 }
                 Some(jitter)
@@ -142,7 +142,7 @@ impl Lowerer<'_> {
             .iter()
             .flat_map(Arg::elements)
             .collect();
-        if all.len() > AGGREGATIONS || self.depth >= DEPTH / 4 {
+        if all.len() > AGGREGATIONS {
             return None;
         }
         let mut out: Vec<Aggregation> = Vec::new();
@@ -376,12 +376,13 @@ impl Lowerer<'_> {
             self.at(Term::field(&format!("${name}.time"), None), at)
         };
         let moved = |from: Term, seconds: i64| {
-            if seconds == 0 {
-                return from;
-            }
+            let way = match seconds {
+                0 => return from,
+                ..0 => "subtract",
+                _ => "add",
+            };
             let by = Constant::Duration(Duration::seconds(seconds.saturating_abs()));
             let by = self.at(Term::constant(by), at);
-            let way = if seconds < 0 { "subtract" } else { "add" };
             self.at(Term::call(way, vec![from, by]), at)
         };
         let every = |of_times: &str| {

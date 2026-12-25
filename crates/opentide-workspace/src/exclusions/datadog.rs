@@ -91,7 +91,9 @@ pub(super) fn errors(query: &str) -> Vec<(String, String)> {
 mod tests {
     use opentide_schema::objects::platform::exclusion::{Condition, Operator};
 
-    use super::{errors, predicate};
+    use opentide_core::codes;
+
+    use super::{errors, predicate, raw_fault};
 
     #[test]
     fn a_pattern_escapes_everything_but_letters_digits_dots_and_underscores() {
@@ -102,6 +104,22 @@ mod tests {
         assert_eq!(
             predicate(&condition).ok(),
             Some(r"@id:*1.2_3\-4\ 5*".into())
+        );
+    }
+
+    #[test]
+    fn a_raw_is_one_expression_that_parses() {
+        assert_eq!(raw_fault("service:web"), None);
+        assert_eq!(
+            raw_fault("service:(web"),
+            Some((
+                codes::EXCLUSION_QUERY,
+                "does not parse as Datadog search syntax".into()
+            ))
+        );
+        assert_eq!(
+            raw_fault("| count").map(|(code, _)| code),
+            Some(codes::EXCLUSION_NOT_A_FILTER)
         );
     }
 

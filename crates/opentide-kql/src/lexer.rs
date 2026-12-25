@@ -60,10 +60,13 @@ enum Token {
     /// the same line, as Kusto's lexer reads it).
     #[regex(r"\$?[A-Za-z_][A-Za-z0-9_]*", typed_literal)]
     Word(bool),
-    /// The keywords with a hyphen: read as one token, split by [`fix_up`]
-    /// where they are not an operator.
+    /// The keywords with a hyphen: one word wherever they stand, as Kusto
+    /// reads them (#5314), so no name and no subtraction (`top-nested`, where
+    /// `top - nested` is one). With more name characters after it the keyword
+    /// is none (`top-nestedb` is `top - nestedb`): [`fix_up`] cuts that one at
+    /// its hyphens.
     #[regex(
-        r"(project-away|project-rename|project-keep|project-reorder|parse-where|parse-kv|mv-expand|mv-apply|make-series|sample-distinct|top-nested|make-graph|graph-match|graph-shortest-paths|graph-to-table|graph-mark-components|top-hitters|granny-asc|granny-desc)"
+        r"(project-away|project-rename|project-keep|project-reorder|parse-where|parse-kv|mv-expand|mv-apply|make-series|sample-distinct|top-nested|make-graph|graph-match|graph-shortest-paths|graph-to-table|graph-mark-components|top-hitters|granny-asc|granny-desc)[A-Za-z0-9_]*"
     )]
     HyphenWord,
     /// A name that starts with a digit (`5xxErrors`, `3p`, `1d2h`), as Kusto
@@ -384,12 +387,6 @@ const ENDS_A_VALUE: [K; 6] = [
     K::DOT,
 ];
 
-/// The kinds a hyphen keyword may follow: an operator starts after a pipe,
-/// after the `(` of a sub-pipeline, after the comma of `top-nested`, and
-/// after the `with` of `facet` (only there: `| with a-b` is an unknown
-/// operator `with` and a subtraction).
-const BEFORE_AN_OPERATOR: [K; 3] = [K::PIPE, K::L_PAREN, K::COMMA];
-
 /// The lexemes of the bracketed name `lexemes` starts with: `[`, one string
 /// and `]`, with any blanks and comments between them. None when they are no
 /// such thing.
@@ -488,38 +485,13 @@ fn dynamic_after(l: &Lexeme, previous: Option<rowan::SyntaxKind>, open: usize) -
     }
 }
 
-/// Whether a `facet` came since the last pipe, after `l`. Trusted to return.
+/// Whether the word `l` is split at its hyphens: it starts with a hyphen
+/// keyword and goes on (`top-nestedb`), so it is a name with a hyphen in it,
+/// which no other name has. Trusted to return; the tiling holds whatever it
+/// answers.
 #[verus_verify(external_body)]
-fn facet_after(l: &Lexeme, in_facet: bool) -> bool {
-    match K::from_raw(l.kind) {
-        K::PIPE => false,
-        K::FACET_KW => true,
-        _ => in_facet,
-    }
-}
-
-/// Whether the word `l` is split at its hyphens: a hyphen keyword that does
-/// not start an operator here, or that the parser read as an expression.
-/// Trusted to return; the tiling holds whatever it answers.
-#[verus_verify(external_body)]
-fn splits(
-    source: &str,
-    l: &Lexeme,
-    previous: Option<rowan::SyntaxKind>,
-    in_facet: bool,
-    index_at: &[TextSize],
-) -> bool {
-    let kind = K::from_raw(l.kind);
-    let text = slice(source, l.range);
-    if matches!(kind, K::GRANNY_ASC_KW | K::GRANNY_DESC_KW)
-        || !(text.contains('-') && kind.is_word())
-    {
-        return false;
-    }
-    let previous = previous.map(K::from_raw);
-    let facet_with = previous == Some(K::WITH_KW) && in_facet;
-    let in_expression = index_at.binary_search(&l.range.start()).is_ok();
-    in_expression || !(facet_with || previous.is_some_and(|p| BEFORE_AN_OPERATOR.contains(&p)))
+fn splits(source: &str, l: &Lexeme) -> bool {
+    l.kind == K::IDENT.raw() && slice(source, l.range).contains('-')
 }
 
 /// The kind of the piece `source[from..to]` of a split word: the keyword it
@@ -1202,8 +1174,6 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> Vec<Lex
     let n = lexemes.len();
     let mut out: Vec<Lexeme> = Vec::with_capacity(n);
     let mut previous: Option<rowan::SyntaxKind> = None;
-    // Since the last pipe, a `facet` came: its `with` may start an operator.
-    let mut in_facet = false;
     // The open parentheses of a `dynamic(...)`: a bracket in one is a list.
     let mut in_dynamic: usize = 0;
     let mut i: usize = 0;
@@ -1279,9 +1249,8 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> Vec<Lex
                 previous = Some(made_kind(Made::QuotedIdent));
                 taken = name;
             } else {
-                in_facet = facet_after(&l, in_facet);
                 in_dynamic = dynamic_after(&l, previous, in_dynamic);
-                let split = splits(source, &l, previous, in_facet, index_at);
+                let split = splits(source, &l);
                 count_fix_reads(end - start);
                 proof! {
                     // `splits` reads this lexeme.
@@ -1759,8 +1728,6 @@ pub(crate) mod tests {
     fn fix_up_as_before(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) -> Vec<Lexeme> {
         let mut out: Vec<Lexeme> = Vec::with_capacity(lexemes.len());
         let mut previous = None;
-        // Since the last pipe, a `facet` came: its `with` may start an operator.
-        let mut in_facet = false;
         let mut in_dynamic = 0usize;
         let mut i = 0;
         while let Some(lexeme) = lexemes.get(i) {
@@ -1789,33 +1756,16 @@ pub(crate) mod tests {
                 continue;
             }
             match kind {
-                K::PIPE => in_facet = false,
-                K::FACET_KW => in_facet = true,
-                _ => {}
-            }
-            match kind {
                 K::PIPE | K::SEMICOLON => in_dynamic = 0,
                 K::L_PAREN if in_dynamic > 0 || previous == Some(K::DYNAMIC_KW) => in_dynamic += 1,
                 K::R_PAREN => in_dynamic = in_dynamic.saturating_sub(1),
                 _ => {}
             }
             let text = slice(source, lexeme.range);
-            let split_at: Vec<usize> = match kind {
-                K::GRANNY_ASC_KW | K::GRANNY_DESC_KW => Vec::new(),
-                kind if text.contains('-') && kind.is_word() => {
-                    let facet_with = previous == Some(K::WITH_KW) && in_facet;
-                    // Where the parser wanted an expression (`count(project-away)`):
-                    // names and a minus, whatever came before.
-                    let in_expression = index_at.binary_search(&lexeme.range.start()).is_ok();
-                    if !in_expression
-                        && (facet_with || previous.is_some_and(|p| BEFORE_AN_OPERATOR.contains(&p)))
-                    {
-                        Vec::new()
-                    } else {
-                        text.match_indices('-').map(|(at, _)| at).collect()
-                    }
-                }
-                _ => Vec::new(),
+            let split_at: Vec<usize> = if kind == K::IDENT {
+                text.match_indices('-').map(|(at, _)| at).collect()
+            } else {
+                Vec::new()
             };
             // `1..3`: the number and the range's `..` read with it (#3464).
             if kind == K::NUMBER && text.len() >= 3 && text.ends_with("..") {
@@ -1894,8 +1844,8 @@ pub(crate) mod tests {
             "project-away",
             "a-b",
             "-",
-            "facet",
-            "with",
+            "b",
+            "_",
             "[",
             "'x'",
             "\"y\"",
@@ -2094,7 +2044,10 @@ pub(crate) mod tests {
             ("one white space each", " x".repeat(n)),
             ("bracketed strings", "[\"a b\" ".repeat(n)),
             ("bracketed names", "['a']".repeat(n)),
-            ("split words", "x = a-b-project-away ".repeat(n)),
+            (
+                "split words",
+                "x = graph-to-tables-project-awayb ".repeat(n),
+            ),
             ("near hyphen keywords", "graph-mark-component ".repeat(n)),
             ("typed literals", "int(1) long(".repeat(n)),
             ("unclosed typed literals", "datetime(".repeat(n)),
@@ -2392,20 +2345,34 @@ pub(crate) mod tests {
         assert_eq!(kinds("a==b<>c<=d=~e=>f")[1].0, K::CMP_OP);
     }
 
+    /// Wherever it stands (#5314), and only up to its end: with more name
+    /// characters after it Kusto reads a subtraction.
     #[test]
-    fn a_hyphen_keyword_is_an_operator_only_where_one_starts() {
-        assert_eq!(
-            kinds("T | project-away a")[2],
-            (K::PROJECT_AWAY_KW, "project-away")
-        );
-        assert_eq!(
-            kinds("T | take 1 | parse-kv x")[5],
-            (K::PARSE_KV_KW, "parse-kv")
-        );
-        let got: Vec<K> = kinds("x = parse-where").iter().map(|t| t.0).collect();
-        assert_eq!(got, [K::IDENT, K::EQ, K::PARSE_KW, K::MINUS, K::WHERE_KW]);
-        assert_eq!(kinds("a graph-shortest-paths").len(), 6);
+    fn a_hyphen_keyword_is_one_word() {
+        for source in [
+            "T | parse-where a",
+            "x = parse-where",
+            "a-parse-where",
+            "a.parse-where",
+            "(parse-where-b",
+        ] {
+            assert!(
+                kinds(source).contains(&(K::PARSE_WHERE_KW, "parse-where")),
+                "{source}"
+            );
+        }
         assert_eq!(kinds("a granny-asc")[1], (K::GRANNY_ASC_KW, "granny-asc"));
+        for (source, want) in [
+            ("parse-whereb", [K::PARSE_KW, K::MINUS, K::IDENT]),
+            ("parse-where_", [K::PARSE_KW, K::MINUS, K::IDENT]),
+            ("parse-where1", [K::PARSE_KW, K::MINUS, K::IDENT]),
+            ("top - nested", [K::TOP_KW, K::MINUS, K::IDENT]),
+            ("granny-ascb", [K::IDENT, K::MINUS, K::IDENT]),
+            ("aparse-where", [K::IDENT, K::MINUS, K::WHERE_KW]),
+        ] {
+            let got: Vec<K> = kinds(source).iter().map(|t| t.0).collect();
+            assert_eq!(got, want, "{source}");
+        }
     }
 
     #[test]

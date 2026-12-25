@@ -3,8 +3,7 @@
 Everything in this directory comes from
 [opentidehq/specifications](https://github.com/opentidehq/specifications) at
 commit `efadec304e4a76294ea8a70db22091ea91258384` (2026-12-25, language-exabeam 1.3),
-licensed under the Creative Commons Attribution 4.0 International License
-(<https://creativecommons.org/licenses/by/4.0/>). Copyright the opentide authors.
+licensed under the EUPL-1.2 (CC BY 4.0 at that commit). Copyright the opentide authors.
 
 | File here | Upstream |
 | --- | --- |

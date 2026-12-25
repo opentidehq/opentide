@@ -1,10 +1,9 @@
 //! Texts: letter case, patterns of a glob, words, digits and calendar dates.
 //!
 //! What this file names and does not define (`regex_matches` and so on) is a
-//! vendor's or a zone table's.
+//! vendor's.
 //! `evaluate` refuses a query that needs one until its kernel is proved
 //! (specs/mir.md, "In full", rule 5).
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -475,9 +474,6 @@ pub open spec fn date(days: int) -> (int, int, int) {
     )
 }
 
-/// How far a zone's clocks are ahead of UTC at a time, in seconds.
-pub uninterp spec fn zone_offset(zone: Text, at: int) -> int;
-
 /// The number two digits write.
 pub open spec fn two_digits(tens: char, ones: char) -> Option<int> {
     if '0' <= tens <= '9' && '0' <= ones <= '9' {
@@ -511,15 +507,7 @@ pub open spec fn fixed_offset(zone: Text) -> Option<int> {
 
 /// What a zone's clocks and calendar show at a time.
 pub open spec fn civil(zone: Text, at: int) -> Civil {
-    let ahead = if zone == "UTC"@ {
-        0
-    } else {
-        match fixed_offset(zone) {
-            Some(ahead) => ahead,
-            None => zone_offset(zone, at),
-        }
-    };
-    let wall = at / second() + ahead;
+    let wall = at / second() + crate::zone::ahead(zone, at / second());
     let (year, month, day) = date(wall / 86400);
     Civil { year, month, day, second: wall % 86400, nano: at % second() }
 }

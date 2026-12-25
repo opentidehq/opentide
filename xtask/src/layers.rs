@@ -987,12 +987,21 @@ mod tests {
             &[("opentide-semantics", None), ("vstd", None)],
         ),
         (
+            "opentide-zones",
+            &[
+                ("jiff-tzdb", None),
+                ("opentide-semantics", None),
+                ("vstd", None),
+            ],
+        ),
+        (
             "opentide-mir",
             &[
                 ("opentide-real", None),
                 ("opentide-semantics", None),
                 ("opentide-spec", None),
                 ("opentide-unicode", None),
+                ("opentide-zones", None),
                 ("vstd", None),
             ],
         ),
@@ -1298,7 +1307,7 @@ mod tests {
     fn the_repository_table_places_todays_workspace() {
         let report = check(&table(REPOSITORY_TABLE), &metadata(WORKSPACE));
         assert_eq!(report.violations, []);
-        assert_eq!(report.crates, 44);
+        assert_eq!(report.crates, 45);
     }
 
     #[test]

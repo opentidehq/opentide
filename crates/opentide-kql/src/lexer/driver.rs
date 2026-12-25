@@ -36,9 +36,7 @@ pub(crate) fn input<'s>(source: &'s str, index_at: &[TextSize], grammar: Grammar
 /// other way: as an index (`[`, a string, `]`) where it reads a quoted name
 /// and the parser found that right after an expression, which the old grammar
 /// read as `step['x']`; as a quoted name after a value, where the parser
-/// wants a name (`parse a with "x" ['b']`, #4879). A hyphen keyword that starts at one of `index_at` is split
-/// into names and a minus: where the parser found it starting an expression
-/// (`count(project-away)`), as the old grammar read it.
+/// wants a name (`parse a with "x" ['b']`, #4879).
 #[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
 pub(crate) fn lex_kql_indexing(source: &str, index_at: &[TextSize]) -> Vec<Lexeme> {
     proof_decl! { let tracked mut reads: Ghost<int> = Ghost(0); }
@@ -68,9 +66,8 @@ fn lex_kql_reading(source: &str, index_at: &[TextSize]) -> Vec<Lexeme> {
 /// What the lexer cannot decide on one token, decided on its neighbours (the
 /// tree-sitter lexer knew which tokens its grammar could take here):
 ///
-/// - a hyphen keyword (`parse-where`) that does not start an operator is a
-///   subtraction of names (`a - b`), so it is split; after a `(` or a `,`
-///   it may start one, unless the parser said it starts an expression;
+/// - a name that starts with a hyphen keyword (`top-nestedb`) is a
+///   subtraction (`top - nestedb`), so it is split;
 /// - `['k']` after a value (`d['k']`, `d.['k']`) is an index, not a quoted
 ///   name, and one in a `dynamic(...)` is a list: `[`, the string and `]`.
 ///

@@ -16,6 +16,8 @@ use opentide_semantics::module as means;
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{self as formal, converted, folded as formal_folded, in_network};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means, key, keys, rank, two_to};
@@ -29,8 +31,9 @@ use crate::address::{Network, network};
 use crate::as_text::as_text;
 #[cfg(verus_keep_ghost)]
 use crate::double::ordering;
+use crate::found::contains;
 use crate::keyed::{again, one};
-use crate::matching::{contains, ends, matches, pieces, starts_at};
+use crate::matching::{ends, matches, pieces, starts_at};
 use crate::moment::time;
 use crate::numeral::{as_number, number};
 use crate::read::{characters, part};
@@ -109,6 +112,14 @@ pub open spec fn is_of(of: Comparison, e: Env, own: Map<Text, Text>, p: means::T
     &&& is_op(of.op, e, own, p.op)
     &&& of.case == taken(e, p.case)
     &&& of.convert == taken_if(e, p.convert)
+}
+
+/// Whether these are the folded characters of a tested text, for an operator that
+/// looks in them.
+pub open(crate) spec fn is_ready(by: Comparison, tested: Means, f: Seq<char>) -> bool {
+    &&& by.op is Prefix || by.op is Suffix || by.op is Contains || by.op is Glob || by.op is Word
+    &&& by.convert is None || by.convert == Some(As::Auto) || by.convert == Some(As::Str)
+    &&& opentide_semantics::value::one(tested) matches Means::Str(s) && f == fold(by.case, s)
 }
 
 /// Two values, as the definition has them.
@@ -452,20 +463,19 @@ fn in_order(op: Operator, a: &Value, b: &Value) -> Truth {
     })
 }
 
-/// The operators on texts.
+/// The operators on texts, where the first is folded already.
 #[verus_spec(r =>
     requires
         op is Prefix || op is Suffix || op is Contains || op is Glob || op is Word,
     ensures
-        forall|e: Env, own: Map<Text, Text>, asked: means::Op|
-            #[trigger] is_op(op, e, own, asked) ==> r == #[trigger] formal::on_texts(
-                e, own, asked, case, s@, v@),
+        forall|e: Env, own: Map<Text, Text>, asked: means::Op, s: Text|
+            #[trigger] is_op(op, e, own, asked) && f@ == fold(case, s) ==> r
+                == #[trigger] formal::on_texts(e, own, asked, case, s, v@),
 )]
-fn on_texts(op: Operator, case: Case, s: &str, v: &str) -> Truth {
+fn on_folded(op: Operator, case: Case, f: &Vec<char>, v: &str) -> Truth {
     proof! { reveal(formal::on_texts); }
-    let (s, v) = (characters(s), characters(v));
-    let t = folded(case, s.as_slice());
-    let t = t.as_slice();
+    let v = characters(v);
+    let t = f.as_slice();
     if let Operator::Glob(wildcards) = op {
         let p = pieces(v.as_slice(), wildcards, case);
         return said(matches(t, &p));
@@ -479,6 +489,21 @@ fn on_texts(op: Operator, case: Case, s: &str, v: &str) -> Truth {
         Operator::Word(tokenizer, part) => has_as_word(tokenizer, part, t, w),
         _ => contains(t, w),
     })
+}
+
+/// The operators on texts.
+#[verus_spec(r =>
+    requires
+        op is Prefix || op is Suffix || op is Contains || op is Glob || op is Word,
+    ensures
+        forall|e: Env, own: Map<Text, Text>, asked: means::Op|
+            #[trigger] is_op(op, e, own, asked) ==> r == #[trigger] formal::on_texts(
+                e, own, asked, case, s@, v@),
+)]
+fn on_texts(op: Operator, case: Case, s: &str, v: &str) -> Truth {
+    let s = characters(s);
+    let t = folded(case, s.as_slice());
+    on_folded(op, case, &t, v)
 }
 
 /// Whether a value is missing or an empty list.
@@ -657,4 +682,52 @@ pub fn compare(by: Comparison, a: &Value, b: &Value) -> Truth {
         return same(by, a, b);
     }
     compare_copies(by, a, b)
+}
+
+/// The folded characters of a tested text, where an operator looks in them: so
+/// that several values are looked for without a copy for each.
+#[verus_spec(r =>
+    ensures
+        r matches Some(f) ==> is_ready(by, value_of(*tested), f@),
+)]
+pub(crate) fn ready(by: Comparison, tested: &Value) -> Option<Vec<char>> {
+    match by.op {
+        Operator::Prefix
+        | Operator::Suffix
+        | Operator::Contains
+        | Operator::Glob(_)
+        | Operator::Word(..) => {}
+        _ => return None,
+    }
+    match by.convert {
+        None | Some(As::Auto | As::Str) => {}
+        _ => return None,
+    }
+    let Value::Str(s) = one(tested) else {
+        return None;
+    };
+    let s = characters(s.as_str());
+    Some(folded(by.case, s.as_slice()))
+}
+
+/// The same as [`compare`], with the tested text's characters where they are
+/// ready.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        *f matches Some(f) ==> is_ready(by, value_of(*a), f@),
+    ensures
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_of(by, e, own, p) ==> r == #[trigger] formal::compare(
+                e, own, p, value_of(*a), value_of(*b)),
+)]
+pub(crate) fn compare_ready(by: Comparison, f: &Option<Vec<char>>, a: &Value, b: &Value) -> Truth {
+    if let (Some(f), Value::Str(v)) = (f, one(b)) {
+        proof! {
+            lemma_one_twice(value_of(*a));
+            lemma_one_twice(value_of(*b));
+        }
+        return on_folded(by.op, by.case, f, v.as_str());
+    }
+    compare(by, a, b)
 }

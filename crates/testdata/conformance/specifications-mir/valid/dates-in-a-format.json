@@ -1,0 +1,140 @@
+{
+  "about": "every letter of a format, and the texts that are no date in it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "numbers",
+            {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%Y %y %m %d %H %M %S"}
+          ],
+          [
+            "short",
+            {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%-m/%-d %-H %-I"}
+          ],
+          ["space", {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "[%e]"}],
+          ["morning", {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%I %p"}],
+          ["noon", {"call": "format_time", "args": [{"const": "2026-02-03T12:00:00Z", "type": "time"}], "format": "%I %p"}],
+          ["midnight", {"call": "format_time", "args": [{"const": "2026-02-03T00:00:00Z", "type": "time"}], "format": "%I %p"}],
+          ["names", {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%a %A %b %B"}],
+          ["days", {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%j %u %w"}],
+          ["sunday", {"call": "format_time", "args": [{"const": "2026-02-01T00:00:00Z", "type": "time"}], "format": "%u %w"}],
+          ["weeks", {"call": "format_time", "args": [{"const": "2026-01-04T00:00:00Z", "type": "time"}], "format": "%U %W"}],
+          ["weeks_after", {"call": "format_time", "args": [{"const": "2026-01-05T00:00:00Z", "type": "time"}], "format": "%U %W"}],
+          ["weeks_before", {"call": "format_time", "args": [{"const": "2026-01-03T00:00:00Z", "type": "time"}], "format": "%U %W"}],
+          [
+            "fraction",
+            {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%3f %6f %9f"}
+          ],
+          ["before_1970", {"call": "format_time", "args": [{"const": "1969-12-31T23:59:59.999Z", "type": "time"}], "format": "%F %T.%3f"}],
+          [
+            "together",
+            {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%F|%T|%R|%D"}
+          ],
+          ["percent", {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "100%% é"}],
+          [
+            "offset",
+            {
+              "call": "format_time",
+              "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}],
+              "format": "%H%z",
+              "zone": "-03:30"
+            }
+          ],
+          ["in_utc", {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%z"}],
+          ["read", {"call": "parse_time", "args": [{"const": "2026-02-03 04:05:06.123456789"}], "format": "%Y-%m-%d %H:%M:%S.%9f"}],
+          ["read_short", {"call": "parse_time", "args": [{"const": "3/2/2026"}], "format": "%-d/%-m/%Y"}],
+          ["read_two", {"call": "parse_time", "args": [{"const": "13/12/2026"}], "format": "%-d/%-m/%Y"}],
+          ["read_name", {"call": "parse_time", "args": [{"const": "03 Feb 2026"}], "format": "%d %b %Y"}],
+          ["read_long_name", {"call": "parse_time", "args": [{"const": "May 3, 2026"}], "format": "%B %-d, %Y"}],
+          ["read_noon", {"call": "parse_time", "args": [{"const": "2026-01-01 12 PM"}], "format": "%F %I %p"}],
+          ["read_midnight", {"call": "parse_time", "args": [{"const": "2026-01-01 12 AM"}], "format": "%F %I %p"}],
+          ["read_no_half", {"call": "parse_time", "args": [{"const": "2026-01-01 03"}], "format": "%F %I"}],
+          [
+            "read_offset",
+            {"call": "parse_time", "args": [{"const": "2026-01-01T00:00:00+0530"}], "format": "%FT%T%z", "zone": "America/New_York"}
+          ],
+          ["read_century", {"call": "parse_time", "args": [{"const": "68 69"}], "format": "%y %H"}],
+          ["in_2068", {"call": "parse_time", "args": [{"const": "68"}], "format": "%y"}],
+          ["in_1969", {"call": "parse_time", "args": [{"const": "69"}], "format": "%y"}],
+          ["no_year", {"call": "parse_time", "args": [{"const": "02-03"}], "format": "%m-%d"}],
+          ["twice_alike", {"call": "parse_time", "args": [{"const": "26 2026"}], "format": "%y %Y"}],
+          ["leap_day", {"call": "parse_time", "args": [{"const": "2028-02-29"}], "format": "%F"}],
+          ["no_leap_day", {"call": "parse_time", "args": [{"const": "2026-02-29"}], "format": "%F"}],
+          ["no_leap_1900", {"call": "parse_time", "args": [{"const": "1900-02-29"}], "format": "%F"}],
+          ["one_digit", {"call": "parse_time", "args": [{"const": "2026-2-3"}], "format": "%F"}],
+          ["more", {"call": "parse_time", "args": [{"const": "2026-02-03 "}], "format": "%F"}],
+          ["less", {"call": "parse_time", "args": [{"const": "2026-02"}], "format": "%F"}],
+          ["letter_case", {"call": "parse_time", "args": [{"const": "03 feb 2026"}], "format": "%d %b %Y"}],
+          ["month_13", {"call": "parse_time", "args": [{"const": "2026-13-01"}], "format": "%F"}],
+          ["day_0", {"call": "parse_time", "args": [{"const": "2026-01-00"}], "format": "%F"}],
+          ["hour_24", {"call": "parse_time", "args": [{"const": "24:00"}], "format": "%R"}],
+          ["second_60", {"call": "parse_time", "args": [{"const": "23:59:60"}], "format": "%T"}],
+          ["hour_0_of_12", {"call": "parse_time", "args": [{"const": "00 AM"}], "format": "%I %p"}],
+          ["disagree", {"call": "parse_time", "args": [{"const": "01 02"}], "format": "%d %d"}],
+          ["other_year", {"call": "parse_time", "args": [{"const": "26 2027"}], "format": "%y %Y"}],
+          ["other_half", {"call": "parse_time", "args": [{"const": "15 AM"}], "format": "%H %p"}],
+          ["offset_24", {"call": "parse_time", "args": [{"const": "00 +2400"}], "format": "%H %z"}],
+          ["too_far", {"call": "parse_time", "args": [{"const": "2300-01-01"}], "format": "%F"}],
+          ["first", {"call": "parse_time", "args": [{"const": "1677-09-21 00:12:43.145224192"}], "format": "%F %T.%9f"}],
+          ["before_first", {"call": "parse_time", "args": [{"const": "1677-09-21 00:12:43.145224191"}], "format": "%F %T.%9f"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {
+            "numbers": "2026 26 02 03 04 05 06",
+            "short": "2/3 4 4",
+            "space": "[ 3]",
+            "morning": "04 AM",
+            "noon": "12 PM",
+            "midnight": "12 AM",
+            "names": "Tue Tuesday Feb February",
+            "days": "034 2 2",
+            "sunday": "7 0",
+            "weeks": "01 00",
+            "weeks_after": "01 01",
+            "weeks_before": "00 00",
+            "fraction": "123 123456 123456789",
+            "before_1970": "1969-12-31 23:59:59.999",
+            "together": "2026-02-03|04:05:06|04:05|02/03/26",
+            "percent": "100% é",
+            "offset": "00-0330",
+            "in_utc": "+0000",
+            "read": "2026-02-03T04:05:06.123456789Z",
+            "read_short": "2026-02-03T00:00:00Z",
+            "read_two": "2026-12-13T00:00:00Z",
+            "read_name": "2026-02-03T00:00:00Z",
+            "read_long_name": "2026-05-03T00:00:00Z",
+            "read_noon": "2026-01-01T12:00:00Z",
+            "read_midnight": "2026-01-01T00:00:00Z",
+            "read_no_half": "2026-01-01T03:00:00Z",
+            "read_offset": "2025-12-31T18:30:00Z",
+            "in_2068": "2068-01-01T00:00:00Z",
+            "in_1969": "1969-01-01T00:00:00Z",
+            "no_year": "1970-02-03T00:00:00Z",
+            "twice_alike": "2026-01-01T00:00:00Z",
+            "leap_day": "2028-02-29T00:00:00Z",
+            "first": "1677-09-21T00:12:43.145224192Z"
+          }
+        }
+      ]
+    }
+  ]
+}

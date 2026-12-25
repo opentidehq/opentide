@@ -1,7 +1,5 @@
-//! `date_diff` and `date_part` in UTC and in a zone of a fixed offset
-//! (specs/mir.md, "Functions"). A zone with a name takes a zone table, which
-//! this crate does not have.
-
+//! `date_diff` and `date_part` on the clocks of a zone (specs/mir.md,
+//! "Functions").
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -18,26 +16,29 @@ use opentide_semantics::words::{DateCount, DatePart, DateUnit};
 
 use crate::as_text::{date_of, parted, seconds};
 use crate::read::characters;
+use crate::zone::{Clocks, ahead};
+#[cfg(verus_keep_ghost)]
+use crate::zone::{is_clock, lemma_clock};
 
 /// A date and a time of day.
 #[verus_verify]
-struct Civil {
+pub(crate) struct Civil {
     /// The year.
-    year: i64,
+    pub(crate) year: i64,
     /// The month, from 1.
-    month: i64,
+    pub(crate) month: i64,
     /// The day of the month, from 1.
-    day: i64,
+    pub(crate) day: i64,
     /// The second of the day.
-    second: i64,
+    pub(crate) second: i64,
     /// The nanosecond of the second.
-    nano: i64,
+    pub(crate) nano: i64,
 }
 
 verus! {
 
 /// What it is to the definition.
-spec fn means(of: Civil) -> Means {
+pub(crate) open(crate) spec fn means(of: Civil) -> Means {
     Means {
         year: of.year as int,
         month: of.month as int,
@@ -48,7 +49,7 @@ spec fn means(of: Civil) -> Means {
 }
 
 /// How large its parts are.
-spec fn small(of: Civil) -> bool {
+pub(crate) open(crate) spec fn small(of: Civil) -> bool {
     &&& 1000 <= of.year <= 3000
     &&& 0 <= of.month <= 20
     &&& 0 <= of.day <= 400
@@ -66,7 +67,6 @@ pub open spec fn is_ahead(zone: Text, ahead: i64) -> bool {
 }
 
 } // verus!
-
 /// The number two digits write.
 #[verus_spec(r =>
     ensures
@@ -110,19 +110,21 @@ pub fn fixed_zone(zone: &str) -> Option<i64> {
     Some(if s[0] == '-' { -ahead } else { ahead })
 }
 
-/// What the clocks and the calendar show at a time that are so many seconds
-/// ahead of UTC.
+/// What the clocks of a zone and the calendar show at a time.
 #[verus_spec(r =>
     requires
-        -86400 < ahead < 86400,
+        exists|zone: Text| is_clock(zone, *clock),
     ensures
-        forall|zone: Text| is_ahead(zone, ahead) ==> means(r) == #[trigger] formal_civil(zone, at as int),
+        forall|zone: Text| is_clock(zone, *clock) ==> means(r) == #[trigger] formal_civil(zone, at as int),
         small(r),
+        1 <= r.month <= 12,
+        1 <= r.day <= 31,
 )]
 #[expect(clippy::cast_possible_wrap, reason = "every part is small")]
-fn civil(at: i64, ahead: i64) -> Civil {
+pub(crate) fn civil(at: i64, clock: &Clocks) -> Civil {
     let (whole, nano) = seconds(at);
-    let whole = whole + ahead;
+    proof! { broadcast use lemma_clock; }
+    let whole = whole + ahead(clock, whole);
     let (days, second) = parted(whole, 86400);
     proof! {
         vstd::arithmetic::div_mod::lemma_fundamental_div_mod(whole as int, 86400);
@@ -148,7 +150,7 @@ fn civil(at: i64, ahead: i64) -> Civil {
         r == day_number(year as int, month as int, day as int),
         -1_000_000 < r < 1_000_000,
 )]
-fn number_of(year: i64, month: i64, day: i64) -> i64 {
+pub(crate) fn number_of(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let since_march = (month + 9) % 12;
     365 * y + y / 4 - y / 100 + y / 400 + (153 * since_march + 2) / 5 + day - 1 - 719_468
@@ -329,14 +331,14 @@ fn units_between(a: i64, b: i64, unit: DateUnit) -> i64 {
     out as i64
 }
 
-/// "Whole units passed, or unit boundaries crossed", on clocks that are so many
-/// seconds ahead of UTC ([`fixed_zone`]). Weeks start on Monday.
+/// "Whole units passed, or unit boundaries crossed", on the clocks of a zone.
+/// Weeks start on Monday.
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        -86400 < ahead < 86400,
+        exists|zone: Text| is_clock(zone, *clock),
     ensures
-        forall|zone: Text| is_ahead(zone, ahead) ==> r == #[trigger] formal::date_diff(
+        forall|zone: Text| is_clock(zone, *clock) ==> r == #[trigger] formal::date_diff(
             a as int,
             b as int,
             unit,
@@ -345,8 +347,8 @@ fn units_between(a: i64, b: i64, unit: DateUnit) -> i64 {
         ),
 )]
 #[expect(clippy::cast_possible_truncation, reason = "there are few years")]
-pub fn date_diff(a: i64, b: i64, unit: DateUnit, count: DateCount, ahead: i64) -> i64 {
-    let (x, y) = (civil(a, ahead), civil(b, ahead));
+pub fn date_diff(a: i64, b: i64, unit: DateUnit, count: DateCount, clock: &Clocks) -> i64 {
+    let (x, y) = (civil(a, clock), civil(b, clock));
     match (unit, count) {
         (DateUnit::Year, DateCount::Boundaries) => y.year - x.year,
         (DateUnit::Year, DateCount::Elapsed) => {
@@ -359,17 +361,16 @@ pub fn date_diff(a: i64, b: i64, unit: DateUnit, count: DateCount, ahead: i64) -
     }
 }
 
-/// A part of a date, on clocks that are so many seconds ahead of UTC
-/// ([`fixed_zone`]).
+/// A part of a date, on the clocks of a zone.
 #[verus_spec(r =>
     requires
-        -86400 < ahead < 86400,
+        exists|zone: Text| is_clock(zone, *clock),
     ensures
-        forall|zone: Text| is_ahead(zone, ahead) ==> r == #[trigger] formal::date_part(at as int, part, zone),
+        forall|zone: Text| is_clock(zone, *clock) ==> r == #[trigger] formal::date_part(at as int, part, zone),
 )]
 #[expect(clippy::cast_possible_wrap, reason = "a week has seven days")]
-pub fn date_part(at: i64, part: DatePart, ahead: i64) -> i64 {
-    let c = civil(at, ahead);
+pub fn date_part(at: i64, part: DatePart, clock: &Clocks) -> i64 {
+    let c = civil(at, clock);
     let day = number_of(c.year, c.month, c.day);
     match part {
         DatePart::Year => c.year,
@@ -383,19 +384,18 @@ pub fn date_part(at: i64, part: DatePart, ahead: i64) -> i64 {
     }
 }
 
-/// The day of the epoch, and the second of that day, that clocks so many
-/// seconds ahead of UTC show at a time.
+/// The day of the epoch, and the second of that day, that clocks show at a time.
 #[verus_spec(r =>
     requires
-        -86400 < ahead < 86400,
+        exists|zone: Text| is_clock(zone, *clock),
     ensures
-        forall|zone: Text| is_ahead(zone, ahead) ==> ({
+        forall|zone: Text| is_clock(zone, *clock) ==> ({
             let c = #[trigger] formal_civil(zone, at as int);
             r.0 == day_number(c.year, c.month, c.day) && r.1 == c.second
         }),
         -1_000_000 < r.0 < 1_000_000,
 )]
-pub(crate) fn on_clock(at: i64, ahead: i64) -> (i64, i64) {
-    let c = civil(at, ahead);
+pub(crate) fn on_clock(at: i64, clock: &Clocks) -> (i64, i64) {
+    let c = civil(at, clock);
     (number_of(c.year, c.month, c.day), c.second)
 }

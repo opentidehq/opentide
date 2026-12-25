@@ -1,7 +1,6 @@
 //! The order an engine picks for rows whose order nothing says (specs/mir.md,
 //! "Traces, rows and environments"): the environment's, which is always one of
 //! all the rows.
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -102,7 +101,6 @@ pub(crate) proof fn lemma_is_order(of: Picks, n: nat)
 }
 
 } // verus!
-
 /// The numbers below `n`, in order.
 #[verus_spec(r =>
     ensures
@@ -214,6 +212,7 @@ pub(crate) fn order(g: &Environment, n: usize) -> Result<Vec<usize>, Ended> {
         }
         let all = numbers(n);
         proof! {
+            assert(all@.len() == numbers_of(all@).len());
             assert forall|e: Env, site: Site| #[trigger] picked(e, site, n as nat) == numbers_of(all@) by {
                 let s = (e.order)(site, n as nat);
                 if is_order(s, n as nat) {
@@ -222,6 +221,7 @@ pub(crate) fn order(g: &Environment, n: usize) -> Result<Vec<usize>, Ended> {
             }
             assert forall|i: int| 0 <= i < n implies #[trigger] all@[i] < n by {
                 assert(numbers_of(all@)[i] == i);
+                assert(numbers_of(all@)[i] == all@[i] as int);
             }
         }
         return Ok(all);

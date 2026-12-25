@@ -2,7 +2,7 @@
   "name": "@opentide/lsp-client",
   "version": "0.1.0",
   "description": "opentide language client. createOpentideClient — never createOtideClient.",
-  "license": "MIT",
+  "license": "EUPL-1.2",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {

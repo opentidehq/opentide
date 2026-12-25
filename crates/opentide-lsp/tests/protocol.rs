@@ -5226,7 +5226,15 @@ fn engine_analyses_across_late_catalogs(scratch: &Scratch, rules: usize) -> (u64
     );
     let engine = |lsp: &mut Lsp| counts(lsp)["engineAnalyses"].as_u64().unwrap();
     pull_all(&mut lsp, &texts);
-    let before = counts(&mut lsp);
+    // The thread that generates them may not have begun by the first pulls.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut before = counts(&mut lsp);
+    while before["catalogsStarted"] == 0 && before["catalogsBuilt"] == 0 {
+        assert!(std::time::Instant::now() < deadline, "{before}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        before = counts(&mut lsp);
+    }
+    assert_eq!(before["catalogsStarted"], 1, "{before}");
     assert_eq!(before["catalogsBuilt"], 0, "{before}");
     assert_eq!(before["catalogInstalled"], false, "{before}");
     let first = engine(&mut lsp);

@@ -9,6 +9,10 @@
 //! `<target>_random` runs [`random`]: 2 s of arbtest, seeded by the target's
 //! name under `CI`.
 //!
+//! A replay of a corpus can take long enough to be left to the push. So
+//! `every_known_answer_holds` and `every_regression_holds` run the saved inputs
+//! that say what is right, of every target, on every pull request too.
+//!
 //! `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target.
 
 use std::cell::Cell;
@@ -229,6 +233,45 @@ target! {
     redact: redact_saved, redact_random;
     mcp_protocol: mcp_protocol_saved, mcp_protocol_random;
     mcp_framing: mcp_framing_saved, mcp_framing_random;
+}
+
+/// Every known seed's answer, of every target: also a part of `<target>_saved`,
+/// which a pull request leaves to the push where its corpora are slow (#5326).
+#[test]
+fn every_known_answer_holds() {
+    let wrong: Vec<String> = all()
+        .iter()
+        .filter(|target| saved::selected_by_environment(target.name))
+        .flat_map(|target| {
+            let folder = expected::folder(target.name);
+            expected::check(target.name, &folder, expected::mode_from_environment())
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Every input that once found a bug, of every target.
+#[test]
+fn every_regression_holds() {
+    let regressions = saved::crate_dir().join("regressions");
+    let known = saved::known();
+    let mut ran = 0;
+    let mut failed = Vec::new();
+    for target in all() {
+        if !saved::selected_by_environment(target.name) {
+            continue;
+        }
+        let mut inputs = saved::inputs(target.name, None, &known);
+        inputs.retain(|input| input.path.starts_with(&regressions));
+        let outcome = replay(target, &inputs, &[]);
+        ran += outcome.ran;
+        failed.extend(outcome.failed);
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(
+        ran > 0 || std::env::var_os("OPENTIDE_FUZZ_TARGET").is_some(),
+        "no regression was replayed: regressions/ was renamed or emptied"
+    );
 }
 
 /// A target added to `opentide_fuzz::all()` gets its two tests here.

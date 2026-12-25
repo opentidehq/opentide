@@ -12,7 +12,7 @@ use crate::words::{Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth};
 
 use super::args::Call;
 use super::stats::Folds;
-use super::{Columns, DEPTH, Event, Flow, Lowerer};
+use super::{Columns, DEPTH, Flow, Lowerer};
 
 /// The column that holds the place of a group, while `top()` tells the rest.
 const PLACE: &str = "$row";
@@ -85,9 +85,10 @@ impl Lowerer<'_> {
                 Some(ast::Expr::FunctionCall(of)) => Some(Call::read(self.query, of)),
                 _ => None,
             };
+            // `folded` refuses a function that gives several rows, a second
+            // `groupBy()` among them.
             match read {
                 Some(of) if of.name == "groupBy" && inner.is_none() => inner = Some(of),
-                Some(of) if super::stats::SEVERAL.contains(&of.name.as_str()) => return false,
                 _ => others.push(one),
             }
         }
@@ -283,7 +284,6 @@ impl Lowerer<'_> {
         flow.cols = Columns {
             changed: true,
             no_time: true,
-            event: Event::Lost,
             ..Columns::default()
         };
         flow.cols.set("source", false);

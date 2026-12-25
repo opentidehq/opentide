@@ -525,6 +525,20 @@ tokens = [
 ]
 length = 3
 
+# An operator's name with a hyphen is one word wherever it stands, unless more
+# of a name follows it.
+[[kql]]
+name = "names with a hyphen"
+frames = [
+  "T | where {} == 1", "T | extend a = f({})", "T | project {}", "T | sort by {}", "T | {}",
+  "T | mv-apply a on ({})",
+]
+tokens = [
+  "top-nested", "mv-expand", "project-away", "graph-to-table", "granny-asc", "top-nestedb",
+  "mv-expand_", "b-make-series", "bmake-series", "a.parse-kv", "a", "-", "(", ")", ",", "=",
+]
+length = 3
+
 [[kql]]
 name = "in and between"
 frames = [
