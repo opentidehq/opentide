@@ -1511,3 +1511,48 @@ fn an_argument_is_named_by_any_name_the_published_grammar_takes() {
         assert!(!crate::parses(query), "{query}");
     }
 }
+
+/// Each binary operator's place: `*`, `/` and `%` before `+` and `-`, and those before the
+/// comparisons.
+#[test]
+fn each_operator_binds_at_its_level() {
+    /// The text of the query's innermost binary expression.
+    fn innermost(query: &str) -> String {
+        let (root, parse) = parser::parse(query);
+        assert!(parse.errors.is_empty(), "{query}: {:?}", parse.errors);
+        root.descendants()
+            .filter(|node| node.kind() == syntax::SyntaxKind::BINARY_EXPRESSION)
+            .last()
+            .map(|node| node.text().to_string())
+            .unwrap_or_default()
+    }
+    for tight in ["*", "/", "%"] {
+        for loose in ["+", "-"] {
+            let query = format!("x := a {loose} b {tight} c");
+            assert_eq!(innermost(&query), format!("b {tight} c"), "{query}");
+        }
+    }
+    for add in ["+", "-"] {
+        for compare in ["==", "!=", "<", "<=", ">", ">=", "<=>"] {
+            let query = format!("x := a {compare} b {add} c");
+            assert_eq!(innermost(&query), format!("b {add} c"), "{query}");
+        }
+    }
+}
+
+/// Verdicts that a change to the grammar and the parser together could turn with no proof
+/// failing: the proof only says that the two agree.
+#[test]
+fn verdicts_the_grammar_alone_decides() {
+    for (query, parses) in [
+        ("x := (a b: c)", true),
+        ("x match { !f() => * }", true),
+        ("$a(x=/r/)", false),
+        ("a=?{and=1}", false),
+        ("true <=> a", false),
+    ] {
+        assert_eq!(crate::parses(query), parses, "{query}");
+    }
+    // A `$` alone lacks its name and its `(`, which is all there is to say.
+    assert_eq!(parser::parse("$").1.errors.len(), 2);
+}

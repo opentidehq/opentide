@@ -493,8 +493,7 @@ snapshots! {
 }
 
 /// `3Dchart`, Kusto's chart type that starts with a digit, is a chart name
-/// (#3440); the lexer reads it as `3` and `Dchart`. Kusto (12.4.1) rejects
-/// `3dchart` and `3 Dchart`, and a `3Dchart` anywhere else.
+/// (#3440). Kusto (12.4.1) rejects `3dchart` and `3 Dchart`.
 #[test]
 fn render_3dchart_is_a_chart_name() {
     for source in [
@@ -521,7 +520,6 @@ fn render_3dchart_is_a_chart_name() {
         "T | render 3 Dchart",
         "T | render 4Dchart",
         "T | render 3Chart",
-        "print 3Dchart",
     ] {
         assert!(!errors(source).is_empty(), "{source} parses");
     }

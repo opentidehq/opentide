@@ -14,6 +14,9 @@ Exit status: 0 passed; 1 a check failed; 2 a usage error, or the check could not
   in a reviewed change.
 - **Exceptions shrink.** `EXCEPTIONS` ([`languages.rs`](src/languages.rs)) and `[modules] baseline`
   ([`verus.toml`](verus.toml)) take no new entry, and an entry that excuses nothing fails the check.
+- **A reason in the code has one form**, `// <tag>(<cause>): <reason>` above what it excuses, and a
+  budget for each crate ([`verus/src/reasons.rs`](verus/src/reasons.rs)). A new check that needs
+  exceptions uses it.
 - **A command that is not finished exits 1**, never 0: no script may take a stub for a pass.
 - **No panics.** An error goes through `anyhow` to exit status 2.
 - **Never compile a path in with `env!`** in a command. The workspace is found at run time
@@ -40,7 +43,7 @@ The last column says who runs a command: `rust-tests`, `lint`, … are jobs of `
 | `check-duties` | Every platform answers each duty of [`src/duties.rs`](src/duties.rs) (a removed rule already gone, an incomplete answer `partial`, …) with a test that runs, a documented exception or a named gap | `rust-tests`, quick |
 | `spec-fields` | Every model field's description equals the specifications' field table, and every platform has a spec | `rust-tests` |
 | `cassettes check` | The recorded HTTP cassettes: no hand edit, nothing left to redact, one for each scenario | `rust-tests`, quick |
-| `verify-scope` | Every crate and module has a proof or says why not; `unsafe_code` is allowed in one module only | `rust-tests`, quick |
+| `verify-scope` | Every crate, file and function has a proof or says why not (functions: printed only until `[functions] enforce`); `unsafe_code` is allowed in one module only | `rust-tests`, quick |
 | `verify` | The Verus proofs ([`proofs.md`](../docs/internal/proofs.md)). `--compare REV`: a refactor proves and builds the same | `verify` |
 | `fuzz-floors --base REV` | No fuzz floor falls, unless the pull request says why (label `fuzz-floor-lowered`) | `rust-tests`, on pull requests |
 

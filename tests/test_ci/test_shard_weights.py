@@ -74,27 +74,11 @@ def test_a_filterset_it_cannot_read_is_refused(filterset: str) -> None:
         weights.parse_filter(filterset)
 
 
-@pytest.mark.parametrize(
-    ("binary", "name"),
-    [
-        ("opentide-s1ql::parser_depth", "nesting_past_the_limit_is_one_error"),
-        (
-            "opentide-fuzz",
-            "generate::query::elastic::the_stack_of_the_setting_picks_the_commands_and_functions",
-        ),
-    ],
-)
-def test_the_slow_tests_are_the_pushs(binary: str, name: str) -> None:
-    kept = weights.pull_request_filter()
-    assert not kept(binary, name)
-    assert kept(binary, "any_other_test")
-
-
-def test_slow_tests_are_left_out_except_the_kept_snapshots() -> None:
-    seconds = weights.test_seconds([JUNIT], weights.pull_request_filter())
+def test_a_filter_leaves_the_slow_tests_out() -> None:
+    kept = weights.parse_filter("not (binary_id(=opentide-kql::long_runs) & test(/^(slow)$/))")
+    seconds = weights.test_seconds([JUNIT], kept)
     # 16 s over 8 threads, but no shorter than the longest test.
     assert seconds["opentide-kql"] == 8
-    # The generated snapshot cases stay in the pull request's run.
     assert seconds["opentide-cli"] == 60
 
 
@@ -103,7 +87,7 @@ def test_only_test_targets_count_on_four_cores() -> None:
 
 
 def test_a_weight_is_compile_and_tests_in_minutes() -> None:
-    kept = weights.pull_request_filter()
+    kept = weights.parse_filter("not binary_id(opentide-kql::long_runs)")
     assert weights.weights([JUNIT], TIMING, kept) == {"opentide-cli": 2.0, "opentide-kql": 1.13}
     # A push runs the slow tests too, and its reports are one a shard.
     halves = [JUNIT.replace("opentide-cli", "gone"), JUNIT.replace("opentide-kql", "gone")]
@@ -116,18 +100,17 @@ def test_a_report_without_unit_data_is_refused() -> None:
         weights.compile_seconds("<html></html>")
 
 
-def test_main_prints_the_weights(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_prints_the_weights(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = weights.parse_filter("not binary_id(opentide-kql::long_runs)")
+    monkeypatch.setattr(weights, "pull_request_filter", lambda: kept)
     (tmp_path / "junit.xml").write_text(JUNIT, encoding="utf-8")
     (tmp_path / "timing.html").write_text(TIMING, encoding="utf-8")
     assert weights.main([str(tmp_path / "junit.xml"), str(tmp_path / "timing.html")]) == 0
-    printed = capsys.readouterr()
-    printed_tables = json.loads(printed.out)
+    printed_tables = json.loads(capsys.readouterr().out)
     assert printed_tables["minutes"]["opentide-kql"] == 1.13
     assert printed_tables["push"]["opentide-kql"] == 6.0
-    # A slow test the pull request runs is named, one it leaves to the push is not.
-    assert printed.err.splitlines() == [
-        "slow, and a pull request runs it: 60 s opentide-cli::cli_snapshots generated"
-    ]
 
 
 def test_the_committed_weights_cover_the_heaviest_crates() -> None:

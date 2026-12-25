@@ -21,6 +21,8 @@ foundation, tier 2: depends on opentide-core, -dataset, -parse, -highlight, -ecs
 
 ## Invariants
 
+- `src/grammar.rs` states what the parser accepts, and `src/parser.rs` is proved to accept exactly that
+  (`cargo xtask verify -p opentide-cql`): a change to what CQL accepts changes both.
 - I/O-free: no `std::fs` in `src/`; the catalogs are compiled in (`include_str!`) and parsed once (`OnceLock`).
 - CQL findings are `opentide_core::Diagnostic`s with `cql_*` codes from `opentide_core::codes`; no error enum of its own.
 - Errors are what LogScale refuses to compile; a field, saved search, lookup file or repository is never reported unknown: they live in the tenant. The one field finding is a near miss of a known name (`cql_unknown_field` for ECS names in CPS data, a warning; `cql_event_field_near_miss` for Falcon event fields, a hint).

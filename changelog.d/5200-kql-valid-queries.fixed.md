@@ -1,0 +1,5 @@
+- **`validate` no longer rejects these valid Sentinel and Defender queries** ([#5200](https://github.com/opentidehq/opentide/issues/5200)):
+  - names that start with a digit, such as `3rdPartyApp = countif(...)`
+  - `join ... where` in place of `join ... on`
+  - `datatable() []`
+  - columns that Kusto names itself, such as `bag_p` from `make_bag(p)` and `series_decompose_anomalies_l_ad_flag`
