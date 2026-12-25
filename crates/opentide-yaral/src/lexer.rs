@@ -720,6 +720,7 @@ fn is_white_space_at(b: &[u8], i: usize) -> bool {
         is_char_boundary(text.spec_bytes(), m as int),
         old(memo).inv(text.spec_bytes()),
     ensures
+        e == blanks_ref(text.spec_bytes(), m as int),
         m <= e <= text.spec_bytes().len(),
         is_char_boundary(text.spec_bytes(), e as int),
         !white_space_at(text.spec_bytes(), e as int),
@@ -741,6 +742,7 @@ pub fn blanks_end(text: &str, m: usize, memo: &mut Memo) -> usize {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             m <= pos <= len,
+            blanks_ref(b@, pos as int) == blanks_ref(b@, m as int),
             len == b@.len(),
             b@ == text.spec_bytes(),
             vstd::utf8::valid_utf8(b@),
@@ -765,7 +767,6 @@ pub fn blanks_end(text: &str, m: usize, memo: &mut Memo) -> usize {
         }
         pos += w;
         proof! { memo.reads = Ghost(memo.reads@ + 3); }
-        count_reads(3);
         count_reads(3);
     }
     proof! {
@@ -839,6 +840,7 @@ pub fn line_end(text: &str, m: usize, memo: &mut Memo) -> usize {
         1 <= m <= text.spec_bytes().len(),
         old(memo).inv(text.spec_bytes()),
     ensures
+        r is Some <==> m < text.spec_bytes().len() && name_start(text.spec_bytes()[m as int]),
         r matches Some(e) ==> {
             &&& m < e <= text.spec_bytes().len()
             &&& is_char_boundary(text.spec_bytes(), e as int)
@@ -891,7 +893,7 @@ pub fn ref_list_end(text: &str, m: usize, memo: &mut Memo) -> Option<usize> {
     clippy::manual_range_contains,
     reason = "Verus specifies no `RangeInclusive::contains`"
 )]
-#[verus_spec(r => ensures r == ((0x61u8 <= c <= 0x7Au8) || (0x41u8 <= c <= 0x5Au8) || c == 0x5Fu8))]
+#[verus_spec(r => ensures r == name_start(c))]
 fn is_name_start(c: u8) -> bool {
     (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || c == b'_'
 }
@@ -1611,6 +1613,23 @@ pub open spec fn line_stop(b: Seq<u8>, j: int) -> int
         j
     } else {
         line_stop(b, j + 1)
+    }
+}
+
+/// A byte that starts a name: an ASCII letter or `_`.
+pub open spec fn name_start(c: u8) -> bool {
+    (0x61u8 <= c <= 0x7Au8) || (0x41u8 <= c <= 0x5Au8) || c == 0x5Fu8
+}
+
+/// Where the run of blanks from `i` ends: at the first character that is
+/// none (`white_space_at`), every one before it skipped whole.
+pub open spec fn blanks_ref(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if white_space_at(b, i) {
+        blanks_ref(b, i + lead_width(b[i]))
+    } else {
+        i
     }
 }
 
