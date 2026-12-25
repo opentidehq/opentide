@@ -1050,6 +1050,9 @@ impl Kql<'_> {
                 self.on_text(plain, &written, (left, lt), values, how)
             }
             "in~" => self.on_text("=~", &written, (left, lt), values, Quantor::Any),
+            // Kusto has these as functions only and refuses them as operators,
+            // so what one would mean here is not known.
+            "has_any_ipv4" | "has_any_ipv4_prefix" => None,
             _ => {
                 let to = values
                     .iter()
@@ -1223,6 +1226,12 @@ impl Kql<'_> {
                 continue;
             }
             let (term, ty) = self.term(arg, env, row);
+            // Only a text is read as JSON: a `dynamic` value stays what it is,
+            // a text in it too.
+            if matches!(name.as_str(), "parse_json" | "todynamic" | "parsejson") && ty == Type::Dyn
+            {
+                return Expressed::Value(term, ty);
+            }
             let to = takes.get(n).or_else(|| takes.last());
             let to = to.map_or(ty, |to| if to == "any" { ty } else { Type::named(to) });
             // A number that may be whole or not stays what it is.
@@ -1296,6 +1305,17 @@ impl Kql<'_> {
             } else {
                 ty
             };
+            // `toreal` reads `nan`, and `todecimal` gives null of it.
+            if name == "todecimal" && (from == Type::Str || from.is_loose()) {
+                let text = term.again();
+                let real = self.converted(term, from, to);
+                let made = self.made(
+                    "conversion",
+                    "text::decimal",
+                    vec![(text, None), (real, None)],
+                );
+                return Some(Expressed::Value(made, to));
+            }
             return Some(Expressed::Value(self.converted(term, from, to), to));
         }
         if let ("parse_json" | "todynamic" | "parsejson", [arg]) = (name, args)
