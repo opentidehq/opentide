@@ -164,16 +164,43 @@ pub open spec fn value_of(q: Asked, name: Text) -> Value {
     }
 }
 
-/// A text with a wildcard, as the query writes it but for its escapes.
+/// A text whose characters stand for themselves, as a query can write it: a `\\`
+/// before each that would be something else.
+pub open spec fn guarded(text: Text) -> Text
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else {
+        let (before, c) = (guarded(text.drop_last()), text.last());
+        if c == '\\' || c == '*' || c == '"' {
+            before.push('\\').push(c)
+        } else {
+            before.push(c)
+        }
+    }
+}
+
+/// A text with its wildcards, as a query can write it.
 pub open spec fn starred(pieces: Seq<String>) -> Text
     decreases pieces.len(),
 {
     if pieces.len() == 0 {
         Seq::empty()
     } else if pieces.len() == 1 {
-        pieces[0]@
+        guarded(pieces[0]@)
     } else {
-        starred(pieces.drop_last()) + seq!['*'] + pieces.last()@
+        starred(pieces.drop_last()) + seq!['*'] + guarded(pieces.last()@)
+    }
+}
+
+/// A name or a value, as a query can write it: two that the index reads apart,
+/// such as `foo\\*`, `"foo*"` and `foo*`, are two texts.
+pub open spec fn spelled(of: Literal) -> Text {
+    if of.quoted {
+        seq!['"'] + starred(of.pieces@) + seq!['"']
+    } else {
+        starred(of.pieces@)
     }
 }
 
@@ -182,10 +209,16 @@ pub open spec fn index_says(q: Asked, name: Text, args: Seq<Value>) -> bool {
     says_so(q.env, name, args)
 }
 
+/// What the index is asked of a field: its value, its name, by which the index
+/// knows its type, and what the query looks for.
+pub open spec fn field_asked(q: Asked, operator: Text, name: Text, v: Value, value: Literal) -> bool {
+    index_says(q, operator, seq![v, Value::Str(name), Value::Str(spelled(value))])
+}
+
 /// "A path with a wildcard": the index finds the fields, and is told whether the
 /// clauses hold.
 pub open spec fn answered_nested(q: Asked, path: Literal, of: bool) -> bool {
-    index_says(q, "nested"@, seq![Value::Str(starred(path.pieces@)), Value::Bool(of)])
+    index_says(q, "nested"@, seq![every_value(q.row), Value::Str(spelled(path)), Value::Bool(of)])
 }
 
 /// How the index is asked for an order.
@@ -213,7 +246,7 @@ pub open spec fn in_range(q: Asked, name: Literal, order: Order, value: Literal)
         _ => index_says(
             q,
             sign_of(order_of(order)),
-            seq![Value::Str(starred(name.pieces@)), Value::Str(starred(value.pieces@))],
+            seq![every_value(q.row), Value::Str(spelled(name)), Value::Str(spelled(value))],
         ),
     }
 }
@@ -228,7 +261,7 @@ pub open spec fn ranges(
     value: Literal,
 ) -> bool {
     let text = value.pieces@[0]@;
-    let asked = index_says(q, sign_of(order), seq![v, Value::Str(text)]);
+    let asked = field_asked(q, sign_of(order), name, v, value);
     if text == "null"@ && !value.quoted && q.reader is Kibana {
         // "A range without an end", which every value is in.
         asked
@@ -381,7 +414,7 @@ pub open spec fn found(q: Asked, name: Option<Literal>, value: Literal) -> bool 
             index_says(
                 q,
                 "multi_match"@,
-                seq![every_value(q.row), Value::Str(starred(value.pieces@))],
+                seq![every_value(q.row), Value::Str(spelled(value))],
             )
         }
     } else {
@@ -390,7 +423,11 @@ pub open spec fn found(q: Asked, name: Option<Literal>, value: Literal) -> bool 
             None => index_says(
                 q,
                 "fields"@,
-                seq![Value::Str(starred(name->0.pieces@)), Value::Str(starred(value.pieces@))],
+                seq![
+                    every_value(q.row),
+                    Value::Str(spelled(name->0)),
+                    Value::Str(spelled(value)),
+                ],
             ),
             Some(name) => has(
                 q,
@@ -420,7 +457,7 @@ pub open spec fn undecided(name: Text, field: Text) -> Text {
 /// Whether a field has a value that is asked for.
 pub open spec fn has(q: Asked, name: Text, v: Value, kind: Mapped, value: Literal) -> bool {
     let any = !value.quoted && anything(value);
-    let asked = index_says(q, ":"@, seq![v, Value::Str(starred(value.pieces@))]);
+    let asked = field_asked(q, ":"@, name, v, value);
     if kind is Other || kind is Rounded && !any {
         // "A field that holds others", and one "which the index rounds".
         asked
@@ -445,7 +482,7 @@ pub open spec fn has(q: Asked, name: Text, v: Value, kind: Mapped, value: Litera
         like(q, name, v, kind, value)
     } else if value.pieces@[0]@ == "null"@ && !value.quoted && q.reader is Kibana {
         // "A box for `null`."
-        index_says(q, ":"@, seq![v, Value::Missing])
+        asked
     } else {
         same(q, name, v, kind, value)
     }
@@ -601,27 +638,41 @@ pub open spec fn marked(pieces: Seq<Text>) -> bool {
         0 <= i < pieces.len() && 0 <= j < pieces[i].len() && #[trigger] pieces[i][j] == '?'
 }
 
-/// What the index is asked whole.
-pub open spec fn asked(q: Asked, v: Value, value: Literal) -> bool {
-    index_says(q, ":"@, seq![v, Value::Str(starred(value.pieces@))])
+/// "The words without a wildcard that follow each other are one, with a space
+/// between them."
+pub open spec fn plain_together(words: Seq<Seq<Text>>) -> Seq<Seq<Text>>
+    decreases words.len(),
+{
+    if words.len() == 0 {
+        Seq::empty()
+    } else {
+        let (before, last) = (plain_together(words.drop_last()), words.last());
+        if before.len() > 0 && before.last().len() == 1 && last.len() == 1 {
+            before.drop_last().push(seq![before.last()[0] + seq![' '] + last[0]])
+        } else {
+            before.push(last)
+        }
+    }
 }
 
-/// "Of a `wildcard` field each part between spaces is a pattern of its own."
-pub open spec fn like_each(q: Asked, v: Value, value: Literal) -> bool {
+/// "From `KQL()`, each part between spaces is a pattern of its own of a `wildcard`
+/// field."
+pub open spec fn like_each(q: Asked, name: Text, v: Value, value: Literal) -> bool {
     let words = apart(views(value.pieces@));
+    let each = plain_together(words);
     if has_operator(words) {
-        asked(q, v, value)
+        field_asked(q, ":"@, name, v, value)
     } else {
-        exists|i: int| 0 <= i < words.len() && is_like(v, #[trigger] words[i])
+        exists|i: int| 0 <= i < each.len() && is_like(v, #[trigger] each[i])
     }
 }
 
 /// "In a field cut into words": one of them is like one of the pattern's.
-pub open spec fn like_words(q: Asked, v: Value, value: Literal) -> bool {
+pub open spec fn like_words(q: Asked, name: Text, v: Value, value: Literal) -> bool {
     let words = apart(views(value.pieces@));
     if has_operator(words) || exists|i: int|
         0 <= i < words.len() && !followed(#[trigger] words[i]) {
-        asked(q, v, value)
+        field_asked(q, ":"@, name, v, value)
     } else {
         exists|i: int| 0 <= i < words.len() && word_like(q.env, q.own, v, #[trigger] words[i])
     }
@@ -633,23 +684,26 @@ pub open spec fn like(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
     // "From `KQL()` a `?` in a pattern is a wildcard too and an escaped character
     // is not looked for as itself, which are boxes."
     if q.reader is Elasticsearch && (value.escaped || marked(pieces)) {
-        asked(q, v, value)
+        field_asked(q, ":"@, name, v, value)
     } else {
         match kind {
-            Mapped::Value(Ty::Text, words) => if words && spaced(pieces) {
-                like_each(q, v, value)
+            Mapped::Value(Ty::Text, words) => if words && q.reader is Elasticsearch && spaced(pieces) {
+                like_each(q, name, v, value)
             } else {
                 is_like(v, pieces)
             },
-            Mapped::Words => like_words(q, v, value),
+            Mapped::Words => like_words(q, name, v, value),
             Mapped::Unknown => if second(q.env, undecided("mapping"@, name)) {
-                like_words(q, v, value)
-            } else if spaced(pieces) && second(q.env, undecided("patterns"@, name)) {
-                like_each(q, v, value)
+                like_words(q, name, v, value)
+            } else if q.reader is Elasticsearch && spaced(pieces) && second(
+                q.env,
+                undecided("patterns"@, name),
+            ) {
+                like_each(q, name, v, value)
             } else {
                 is_like(v, pieces)
             },
-            _ => asked(q, v, value),
+            _ => field_asked(q, ":"@, name, v, value),
         }
     }
 }
