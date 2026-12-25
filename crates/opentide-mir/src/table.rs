@@ -15,6 +15,7 @@ use opentide_semantics::value::{Record, Text, Value as Means, over};
 use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
 use crate::asked::lists;
+use crate::behind::Behind;
 use crate::columns::is_own;
 use crate::constant::set;
 use crate::given::Row;
@@ -33,7 +34,7 @@ pub(crate) struct Line {
     /// Its columns.
     pub(crate) row: Row,
     /// The identities of the events.
-    pub(crate) behind: Vec<String>,
+    pub(crate) behind: Behind,
 }
 
 verus! {
@@ -51,7 +52,7 @@ pub open(crate) spec fn ids_of(of: Seq<String>) -> Set<Text>
 
 /// A row, to the definition.
 pub open(crate) spec fn line_of(of: Line) -> Tuple {
-    Tuple { row: record_of(of.row), behind: ids_of(of.behind@) }
+    Tuple { row: record_of(of.row), behind: of.behind.ids() }
 }
 
 /// Some rows, likewise.
@@ -282,34 +283,6 @@ pub(crate) fn stay(row: &Row, keep: &Option<Naming>, drop: &Naming) -> Row {
     out
 }
 
-/// Some identities again.
-#[verus_spec(r =>
-    ensures
-        ids_of(r@) == ids_of(of@),
-)]
-pub(crate) fn same_ids(of: &Vec<String>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::with_capacity(of.len());
-    let mut i: usize = 0;
-    proof! { assert(of@.take(0) =~= out@); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= of@.len(),
-            ids_of(out@) == ids_of(of@.take(i as int)),
-        decreases of@.len() - i,
-    ))]
-    while i < of.len() {
-        proof_decl! { let ghost was = out@; }
-        out.push(of[i].clone());
-        proof! {
-            assert(out@.drop_last() =~= was);
-            assert(of@.take(i + 1).drop_last() =~= of@.take(i as int));
-        }
-        i += 1;
-    }
-    proof! { assert(of@.take(i as int) =~= of@); }
-    out
-}
-
 /// A row again.
 #[verus_spec(r =>
     ensures
@@ -318,6 +291,6 @@ pub(crate) fn same_ids(of: &Vec<String>) -> Vec<String> {
 pub(crate) fn same_line(of: &Line) -> Line {
     Line {
         row: map_again(&of.row),
-        behind: same_ids(&of.behind),
+        behind: of.behind.again(),
     }
 }

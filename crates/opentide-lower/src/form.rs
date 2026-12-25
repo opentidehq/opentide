@@ -1658,6 +1658,7 @@ impl Predicate {
     #[must_use]
     #[verus_spec(r =>
         ensures
+            r.formal() == one("present"@, of.formal()),
             forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(of.formal(), x) && empty == means::Choice::Set(false)),
     )]
     pub fn present(of: Term) -> Self {

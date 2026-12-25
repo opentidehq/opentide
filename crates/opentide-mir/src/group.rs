@@ -54,7 +54,6 @@ use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::{Here, Scope};
-use crate::size::hold_behind;
 use crate::some_groups::{all_groups, events_behind, picked_groups, some_rows};
 #[cfg(verus_keep_ghost)]
 use crate::some_groups::{every_group, plain_of};
@@ -499,11 +498,10 @@ fn one_group(
     }
     lay(&mut row, names, &values);
     lay(&mut row, &columns_of_aggs(aggs), &more);
-    hold_behind(w.budget, table, &some)?;
     let mut out: Vec<Line> = Vec::new();
     out.push(Line {
         row,
-        behind: events_behind(table, &some),
+        behind: events_behind(table, &some, w.budget)?,
     });
     proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
     Ok(out)
