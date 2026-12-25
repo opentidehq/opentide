@@ -29,6 +29,7 @@ pub mod grammar;
 mod highlight;
 mod lexer;
 mod parser;
+pub mod reading;
 mod scan;
 mod syntax;
 mod tiling;

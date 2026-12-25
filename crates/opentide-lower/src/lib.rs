@@ -34,6 +34,7 @@ pub mod language;
 pub mod lucene;
 pub mod made;
 pub mod pattern;
+pub mod placed;
 pub mod profile;
 pub mod s1ql;
 pub mod seal;

@@ -4,30 +4,43 @@
 //! What each construct means is in `data/catalogs/exabeam/mir/profile.toml`,
 //! with the page that says it, and where no page does, the value is open.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! What is proved: the module of a query that is one filter gives an event exactly
+//! when the filter finds it, as `meaning` defines that, for every query, event and
+//! answer of Exabeam's; a search keeps as many of them as one gives. The statements
+//! of a pipe (`stages`) are not proved yet (#5250). `docs/internal/proofs.md` lists
+//! what is trusted.
 
-mod filter;
+pub mod column;
+pub mod compared;
+pub mod filter;
+pub mod glyphs;
+pub mod lookup;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
+pub mod numbers;
+pub mod patterns;
+pub mod place;
 mod stages;
-mod value;
+pub mod texts;
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_exabeam::ast::{self, Expr, Part, Query};
 use opentide_exabeam::check::check;
+use opentide_exabeam::reading::{self, Says, part};
 use opentide_exabeam::{Profile as Runs, SyntaxNode, syntax_tree};
 use opentide_parse::ast::AstNode;
 
-use crate::form::{Argument, Boxed, From, Keys, Limit, Plan, Predicate, Term, Why};
+use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Predicate, Term, Why};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{BoxRows, Clock, Truth};
+use crate::words::{BoxRows, Clock, KeepTies, PastKeep};
 
-use filter::{operands, ungroup};
-use value::Column;
+use column::Shown;
+use lookup::{Table, filled, tables};
+use place::{Lower, cuts};
 
 /// The events a query reads.
 const SOURCE: &str = "events";
@@ -61,17 +74,10 @@ struct Lowering<'q> {
     query: &'q str,
     /// The field of the `FOREACH` being lowered.
     each: Option<String>,
-    /// How many chains have been left open between `AND` and `OR`.
-    adjacent: usize,
-    /// The columns a stage gave the result at hand, by their names in lower
-    /// case.
-    names: HashMap<String, Column>,
-    /// Whether the result at hand has the columns of a `SELECT` only, so that
-    /// nobody says what a name not in `names` gives.
-    closed: bool,
-    /// The context tables read, with the column and the place each is first
-    /// read at.
-    tables: Vec<(String, Option<String>, ByteSpan)>,
+    /// The columns a stage gave the result at hand.
+    shown: Shown,
+    /// The context tables read.
+    tables: Vec<Table>,
     /// The sort that waits for a `keep`.
     order: Option<stages::Sorted>,
     /// The name `AS` gave the result at hand, and where.
@@ -116,52 +122,104 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     if u32::try_from(query.len()).is_err() {
         return Err(Refused::Long);
     }
+    let session = Session::new(profile, query);
     let written = query.trim_start();
     if written.is_empty() {
         // An empty search returns every event; a rule needs a query.
         if runs == Runs::Rule {
             return Err(Refused::Empty);
         }
-    } else if written.starts_with('/') {
+        return searched(session, query, runs, None, &[]);
+    }
+    if written.starts_with('/') {
         let at = query.len() - written.len();
         return Err(Refused::Syntax(
             Some(ByteSpan::new(at, at + 1)),
             "a query cannot start with `/`".to_owned(),
         ));
     }
-    let file = if written.is_empty() {
-        None
-    } else {
-        let tree = syntax_tree(query).ok_or_else(|| unreadable(query, runs))?;
-        Some(ast::SourceFile::cast(tree).ok_or_else(|| unreadable(query, runs))?)
-    };
+    let tree = syntax_tree(query).ok_or_else(|| unreadable(query, runs))?;
+    let file = ast::SourceFile::cast(tree).ok_or_else(|| unreadable(query, runs))?;
     let mut lowering = Lowering {
-        session: Session::new(profile, query),
+        session,
         profile,
         query,
         each: None,
-        adjacent: 0,
-        names: HashMap::new(),
-        closed: false,
+        shown: Shown::default(),
         tables: Vec::new(),
         order: None,
         named: None,
         limited: false,
     };
-    let plan = lowering.file(file.as_ref(), runs);
+    lowering.outline(file.syntax());
+    if let Some(filter) = alone(&file) {
+        let found = filter
+            .expr()
+            .map(|expr| (part(expr), span(filter.syntax())));
+        if let Some((of, _)) = &found {
+            tables(of, &mut lowering.tables);
+        }
+        lowering.table_bounds();
+        let filter = found.as_ref().map(|(of, at)| (of, *at));
+        return searched(lowering.session, query, runs, filter, &lowering.tables);
+    }
+    let plan = lowering.file(&file, runs);
     lowering.session.finish_boxing(plan)
 }
 
+/// The module of a query that is one filter, or none: the events that it finds, and
+/// of a search as many as one gives.
+fn searched(
+    s: Session<'_>,
+    query: &str,
+    runs: Runs,
+    filter: Option<(&reading::Part, ByteSpan)>,
+    tables: &[Table],
+) -> Result<Lowered, Refused> {
+    let all = ByteSpan::new(0, query.len());
+    let shown = Shown::default();
+    let mut plan = events().at(s.place(all), s.via());
+    if let Some((of, at)) = filter {
+        let lower = Lower {
+            s: &s,
+            query,
+            each: None,
+            shown: &shown,
+        };
+        plan = plan
+            .filter(lower.part(of, 0, None))
+            .at(s.place(at), s.via());
+    }
+    for table in tables {
+        plan = plan
+            .filter(filled(&s, table))
+            .from(From::Engine)
+            .at(s.place(table.at), s.via());
+    }
+    if runs == Runs::Search {
+        let rows = Limit::by(From::Default, DEFAULT_ROWS);
+        plan = plan
+            .keep(rows, Keys::None, Order::default())
+            .past(PastKeep::Cut)
+            .ties(KeepTies::Pick)
+            .at(s.place(all), s.via());
+    }
+    s.finish_boxing(plan)
+}
+
 /// The filter of a query that is nothing but one.
-fn plain(file: &ast::SourceFile) -> bool {
+fn alone(file: &ast::SourceFile) -> Option<ast::Filter> {
     let mut queries = file.queries();
-    match (queries.next(), queries.next()) {
-        (None, _) => true,
-        (Some(Query::Statement(statement)), None) if file.filter().is_none() => {
+    match (file.filter(), queries.next(), queries.next()) {
+        (filter, None, _) => filter,
+        (None, Some(Query::Statement(statement)), None) => {
             let mut parts = statement.parts();
-            matches!(parts.next(), Some(Part::Filter(_))) && parts.next().is_none()
+            match (parts.next(), parts.next()) {
+                (Some(Part::Filter(filter)), None) => Some(filter),
+                _ => None,
+            }
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -170,67 +228,31 @@ impl Lowering<'_> {
         self.query.get(at.start..at.end).unwrap_or_default()
     }
 
-    fn placed(&self, predicate: Predicate, at: ByteSpan) -> Predicate {
-        predicate.at(self.session.place(at), self.session.via())
-    }
-
     fn placed_plan(&self, plan: Plan, at: ByteSpan) -> Plan {
         plan.at(self.session.place(at), self.session.via())
     }
 
-    /// The column a name is, in the result at hand.
-    fn column(&self, written: &str) -> Column {
-        self.names
-            .get(&written.to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_else(|| {
-                if self.closed {
-                    Column::unsaid(written, &self.profile.unknown("not_selected"))
-                } else {
-                    Column::of_event(written)
-                }
-            })
+    /// The predicate of a filter in a statement.
+    fn meets(&mut self, expr: Expr) -> Predicate {
+        let of = part(expr);
+        tables(&of, &mut self.tables);
+        let lower = Lower {
+            s: &self.session,
+            query: self.query,
+            each: self.each.as_deref(),
+            shown: &self.shown,
+        };
+        lower.part(&of, 0, None)
     }
 
-    /// Notes a context table a term reads.
-    fn table(&mut self, table: &str, key: Option<&str>, at: ByteSpan) {
-        if !self.tables.iter().any(|(t, ..)| t == table) {
-            self.tables
-                .push((table.to_owned(), key.map(str::to_owned), at));
-        }
-    }
-
-    /// What the tree says it has of connectives and stages, told to the session
-    /// before anything is made of it.
+    /// What the tree says it has of connectives and stages, and the words of this
+    /// language, told to the session before anything is made of it.
     fn outline(&mut self, root: &SyntaxNode) {
         for node in root.descendants() {
             let at = span(&node);
-            if let Some(expr) = Expr::cast(node.clone()) {
-                let what = match &expr {
-                    Expr::AndExpression(_) => Some(Connective::All),
-                    Expr::OrExpression(_) => Some(Connective::Any),
-                    Expr::NotExpression(not) => {
-                        if let Some(term) = not
-                            .term()
-                            .and_then(|term| Expr::cast(term.syntax().clone()))
-                        {
-                            let term = span(ungroup(term).syntax());
-                            self.session.connective(at, Connective::Not, &[term]);
-                        }
-                        None
-                    }
-                    _ => None,
-                };
-                if let Some(what) = what
-                    && !merged(&node, what)
-                {
-                    let parts: Vec<ByteSpan> = operands(&expr, what)
-                        .iter()
-                        .map(|part| span(part.expr.syntax()))
-                        .collect();
-                    self.session.connective(at, what, &parts);
-                }
-                continue;
+            if let Some(expr) = ast::Filter::cast(node.clone()).and_then(|filter| filter.expr()) {
+                cuts(&mut self.session);
+                connectives(&mut self.session, &part(expr));
             }
             let stage = match Part::cast(node.clone()) {
                 // A filter inside a clause is the clause's.
@@ -246,46 +268,50 @@ impl Lowering<'_> {
         }
     }
 
-    fn file(&mut self, file: Option<&ast::SourceFile>, runs: Runs) -> Plan {
+    /// A query with more than a filter.
+    fn file(&mut self, file: &ast::SourceFile, runs: Runs) -> Plan {
         let all = ByteSpan::new(0, self.query.len());
         let mut plan = self.placed_plan(events(), all);
-        if let Some(file) = file {
-            self.outline(file.syntax());
-            if runs == Runs::Rule && !plain(file) {
-                // A rule's query is a filter: the advanced form is search's.
-                let written = Term::text(self.query);
-                let of = Boxed::new(
-                    "advanced search",
-                    Why::Unsupported,
-                    vec![Argument::Of(written)],
-                );
-                let boxed = Plan::boxed(of, vec![plan], BoxRows::Any);
-                return self.placed_plan(boxed, all);
-            }
-            let top = file.filter();
-            if let Some(filter) = &top
-                && let Some(expr) = filter.expr()
-            {
-                let at = span(filter.syntax());
-                let meets = self.predicate(expr, 0);
-                let filtered = plan.filter(meets);
-                plan = self.placed_plan(filtered, at);
-            }
-            let queries: Vec<Query> = file.queries().collect();
-            if queries.len() > 1 {
-                self.session.bound(
-                    "exabeam:pipe_days",
-                    Limit::by(From::Engine, PIPE_DAYS),
-                    "A search with a pipe reads at most 7 days.",
-                );
-            }
-            plan = self.statements(plan, &queries, top.is_some());
-            if let Some((_, named)) = self.named.take() {
-                self.session.leave_out(named, "no FROM reads the name");
-            }
+        if runs == Runs::Rule {
+            // A rule's query is a filter: the advanced form is search's.
+            let written = Term::text(self.query);
+            let of = Boxed::new(
+                "advanced search",
+                Why::Unsupported,
+                vec![Argument::Of(written)],
+            );
+            let boxed = Plan::boxed(of, vec![plan], BoxRows::Any);
+            return self.placed_plan(boxed, all);
         }
-        plan = self.filled_tables(plan);
-        if runs == Runs::Search && !self.limited {
+        let top = file.filter();
+        if let Some(filter) = &top
+            && let Some(expr) = filter.expr()
+        {
+            let at = span(filter.syntax());
+            let meets = self.meets(expr);
+            let filtered = plan.filter(meets);
+            plan = self.placed_plan(filtered, at);
+        }
+        let queries: Vec<Query> = file.queries().collect();
+        if queries.len() > 1 {
+            self.session.bound(
+                "exabeam:pipe_days",
+                Limit::by(From::Engine, PIPE_DAYS),
+                "A search with a pipe reads at most 7 days.",
+            );
+        }
+        plan = self.statements(plan, &queries, top.is_some());
+        if let Some((_, named)) = self.named.take() {
+            self.session.leave_out(named, "no FROM reads the name");
+        }
+        self.table_bounds();
+        for table in std::mem::take(&mut self.tables) {
+            let filtered = plan
+                .filter(filled(&self.session, &table))
+                .from(From::Engine);
+            plan = self.placed_plan(filtered, table.at);
+        }
+        if !self.limited {
             let rows = Limit::by(From::Default, DEFAULT_ROWS);
             let kept = self.kept(plan, rows, Keys::None);
             plan = self.placed_plan(kept, all);
@@ -294,11 +320,10 @@ impl Lowering<'_> {
         plan
     }
 
-    /// "There must be at least one entry in the context table in order for
-    /// search results to be returned."
-    fn filled_tables(&mut self, mut plan: Plan) -> Plan {
+    /// What a query that looks in a context table may read.
+    fn table_bounds(&mut self) {
         if self.tables.is_empty() {
-            return plan;
+            return;
         }
         self.session.bound(
             "exabeam:context_rows",
@@ -310,36 +335,24 @@ impl Lowering<'_> {
             Limit::by(From::Engine, TABLE_DAYS),
             "A context table lookup reads at most 90 days.",
         );
-        for (table, key, at) in std::mem::take(&mut self.tables) {
-            let rows = Plan::reference(&table, key.into_iter().collect());
-            let rows = self.placed_plan(rows, at);
-            let count = self.counted(rows, at);
-            let count = count.at(self.session.place(at), self.session.via());
-            let filled = Predicate::test(
-                count,
-                crate::form::Op::Gt,
-                vec![Term::constant(crate::form::Constant::Int(0))],
-                Truth::False,
-            )
-            .from(From::Engine);
-            let filled = self.placed(filled, at);
-            let filtered = plan.filter(filled).from(From::Engine);
-            plan = self.placed_plan(filtered, at);
-        }
-        plan
     }
 }
 
-/// Whether a chain is part of a chain of the same kind around it.
-fn merged(node: &SyntaxNode, what: Connective) -> bool {
-    let mut above = node.parent();
-    while let Some(parent) = above {
-        match Expr::cast(parent.clone()) {
-            Some(Expr::Group(_)) => above = parent.parent(),
-            Some(Expr::AndExpression(_)) => return what == Connective::All,
-            Some(Expr::OrExpression(_)) => return what == Connective::Any,
-            _ => return false,
-        }
+/// Tells the session of every connective in a filter.
+fn connectives(s: &mut Session<'_>, of: &reading::Part) {
+    let (what, parts): (_, Vec<&reading::Part>) = match &of.says {
+        Says::Or(parts) => (Connective::Any, parts.iter().collect()),
+        Says::And(links) => (
+            Connective::All,
+            links.iter().map(|link| &link.part).collect(),
+        ),
+        Says::Not(part) => (Connective::Not, vec![&**part]),
+        _ => return,
+    };
+    let places: Vec<ByteSpan> = parts.iter().map(|part| s.place(part.at)).collect();
+    let at = s.place(of.at);
+    s.connective(at, what, &places);
+    for part in parts {
+        connectives(s, part);
     }
-    false
 }
