@@ -102,16 +102,16 @@ pub(super) fn fold(findings: Vec<LintFinding>, elsewhere: Vec<LintFinding>) -> V
     // as a whole run's.
     places.sort_by(|(a, _), (b, _)| a.entry.path.cmp(&b.entry.path));
     let mut subjects: IndexMap<(String, String), Vec<Found>> = IndexMap::new();
-    let mut met: HashSet<(String, String, String, Option<String>)> = HashSet::new();
+    let mut met = HashSet::new();
     for (finding, at) in places {
-        let Some(subject) = &finding.subject else {
-            continue;
-        };
         let entry = &finding.entry;
-        let (code, key) = (entry.code.clone(), subject.key.clone());
         let block = block_platform(&entry.field_path).map(str::to_owned);
-        if met.insert((code.clone(), key.clone(), entry.path.clone(), block)) {
-            subjects.entry((code, key)).or_default().push((finding, at));
+        let subject = finding.subject.as_ref();
+        let about = subject.map(|subject| (entry.code.clone(), subject.key.clone()));
+        if let Some(about) = about
+            && met.insert((about.clone(), entry.path.clone(), block))
+        {
+            subjects.entry(about).or_default().push((finding, at));
         }
     }
     out.extend(

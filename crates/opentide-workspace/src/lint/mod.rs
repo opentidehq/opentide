@@ -1416,7 +1416,8 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
         let mut found = engine_findings(checked, target, selected, config)?;
         found.retain(|finding| finding.subject.is_some());
         let found = judge.engine(found, &facts_of(&records, &every));
-        // No check: what is wrong with a comment there is not this run's to say.
+        // No check: what is wrong with a comment there is not this run's to say, and `fold`
+        // would leave it out, as it is about no subject.
         let settled = allow::settle(fs, target, found, (&records, &every), &[], judge);
         Ok(settled.findings)
     }
