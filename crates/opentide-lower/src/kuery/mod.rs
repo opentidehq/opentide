@@ -6,9 +6,11 @@
 //!
 //! What it all means is the profile, `data/catalogs/kuery/mir/`.
 //!
-//! What is proved: the module of a query (`alerting`) gives an event of the indices
+//! What is proved: the module of a query (`lower`) gives an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for every query,
-//! event and answer of the index. `docs/internal/proofs.md` lists what it trusts.
+//! event and answer of the index. A query within another language's (`held`) is
+//! true or false exactly as it holds. `docs/internal/proofs.md` lists what they
+//! trust.
 
 use std::sync::LazyLock;
 
@@ -52,6 +54,10 @@ use crate::profile::Profile;
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
+use crate::told::exact::{
+    as_known, comes_to, lemma_literal_comes, lemma_only_tells, lemma_settle_exact, may_be, only,
+};
+#[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, answer, asks, box_of, gives, kept, lemma_all_tells, lemma_any_tells, lemma_asks_worth,
     lemma_box_of, lemma_filter_tells, lemma_get_gives, lemma_get_named, lemma_literal_tells,
@@ -69,8 +75,8 @@ pub(crate) mod words;
 #[cfg(verus_keep_ghost)]
 use meaning::{
     Asked, Hold, answered_nested, anything, elements, every_value, flat, found, full, has, holds,
-    index_says, is_read, keys, kind, lemma_flat_all, lemma_flat_any, linked, literal_of, one_field,
-    stands_for, starred, undecided, under_keys, upto, value_of, worded,
+    index_says, is_read, keys, kind, lemma_and, lemma_flat_all, lemma_flat_any, linked, literal_of,
+    one_field, stands_for, starred, undecided, under_keys, upto, value_of, worded,
 };
 
 pub use opentide_kuery::reading::Reader;
@@ -83,7 +89,9 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
 });
 
 /// What the language means.
+// unproved(library): std reads the profile when it is first asked for
 #[must_use]
+#[verus_verify(external_body)]
 pub fn profile() -> &'static Profile {
     &PROFILE
 }
@@ -99,16 +107,27 @@ pub struct Context<'c> {
     pub reader: Reader,
 }
 
-/// A query as a module.
+/// A query as a module: the events of its indices that it holds for.
 ///
 /// # Errors
 ///
 /// When it does not parse.
-// unproved(library): it hands the tree of a text to `alerting`, and tells the
-// session what the tree has
+#[verus_spec(r =>
+    ensures
+        tree_of(source@, context.reader) is None ==> r is Err,
+        tree_of(source@, context.reader) matches Some(part) ==> {
+            &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
+            &&& r matches Ok(it) ==> it.gave_up is None ==> {
+                &&& it.module@.plans.dom().contains("main"@)
+                &&& keeps(it.module@.plans["main"@], context, match part {
+                    Some(part) => Some(&part),
+                    None => None,
+                })
+            }
+        },
+)]
 pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
-    let part = reading::read(source, context.reader)
-        .map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))?;
+    let part = parsed(source, context.reader)?;
     if source.len() > i32::MAX as usize {
         return Err(Refused::Long);
     }
@@ -120,6 +139,20 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         connectives(&mut s, part);
     }
     alerting(s, context, part.as_ref())
+}
+
+/// The tree of a text: `None` where it has no clause.
+// unproved(library): `opentide_kuery::reading` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(part) => tree_of(source@, reader) == Some(part),
+            Err(_) => tree_of(source@, reader) is None,
+        },
+)]
+fn parsed(source: &str, reader: Reader) -> Result<Option<Part>, Refused> {
+    reading::read(source, reader).map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))
 }
 
 /// The module of a query that is read: the events of its indices that it holds
@@ -207,8 +240,14 @@ pub(crate) fn indices_are_ecs(indices: &[&str]) -> bool {
 ///
 /// `call` is the place of what holds it, and `body` where its text begins, where
 /// the other query writes that as it is.
-// unproved(library): it hands the tree of a text to `met`, and tells the session
-// what the tree has
+#[verus_spec(r =>
+    ensures
+        final(s).named() == old(s).named(),
+        r is None <==> tree_of(source@, Reader::Elasticsearch) is None,
+        r matches Some(of) ==> forall|w: World, at: Scope|
+            #![trigger may_be(w, of, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), tree_of(source@, Reader::Elasticsearch)->0))))]
+            admits(w.module, w.env) ==> may_be(w, of, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), tree_of(source@, Reader::Elasticsearch)->0)))),
+)]
 pub fn held(
     s: &mut Session<'_>,
     source: &str,
@@ -216,20 +255,48 @@ pub fn held(
     body: Option<usize>,
     ecs: bool,
 ) -> Option<Predicate> {
-    let Some(mut part) = reading::read(source, Reader::Elasticsearch).ok()? else {
-        return Some(Predicate::literal(Truth::True));
+    let Ok(part) = parsed(source, Reader::Elasticsearch) else {
+        return None;
     };
+    proof_decl! { let ghost read = part; }
+    let Some(mut part) = part else {
+        let r = Predicate::literal(Truth::True);
+        proof! {
+            assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), read))))]
+                admits(w.module, w.env) implies may_be(w, r, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), read)))) by {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(as_known(true))) by {
+                    lemma_literal_comes(w, Truth::True, at);
+                }
+            }
+        }
+        return Some(r);
+    };
+    proof_decl! { let ghost first = part; }
+    proof! { lemma_same_itself(part); }
     if let Some(body) = body {
-        moved(&mut part, body);
+        part = moved(part, body);
         connectives(s, &part);
     }
-    Some(met(s, &part, call, body.is_some(), ecs))
+    let r = met(s, &part, call, body.is_some(), ecs);
+    proof! {
+        lemma_same_holds(first, part);
+        assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), read))))]
+            admits(w.module, w.env) implies may_be(w, r, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), read)))) by {
+            let q = asked_of(w, Reader::Elasticsearch, ecs, at.row);
+            assert(holds(q, first) == holds(q, part));
+            assert(may_be(w, r, at, only(as_known(holds(q, part)))));
+        }
+    }
+    Some(r)
 }
 
 /// Whether an event meets a query that Elasticsearch reads. `placed` says whether
 /// its parts have places of their own.
 #[verus_spec(r =>
     ensures
+        forall|w: World, at: Scope|
+            #![trigger may_be(w, r, at, only(as_known(holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))))]
+            admits(w.module, w.env) ==> may_be(w, r, at, only(as_known(holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)))),
         forall|w: World, at: Scope, p: means::Predicate|
             #![trigger says(r.formal(), p), tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))]
             admits(w.module, w.env) && says(r.formal(), p) ==> tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)),
@@ -246,15 +313,23 @@ fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) ->
     // The call and what it holds are two parts, each at its own place.
     let r = settled.at(s.place(call), s.via());
     proof! {
+        assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))))]
+            admits(w.module, w.env) implies may_be(w, r, at, only(as_known(holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)))) by {
+            let q = asked_of(w, Reader::Elasticsearch, ecs, at.row);
+            assert(lower.fits(None, q, w, at));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(as_known(holds(q, *part)))) by {
+                lemma_dressed(r.formal(), settled.formal(), p);
+                let own = *p->Settle_0;
+                assert(says(of.formal(), own));
+                lemma_settle_exact(w, own, at, holds(q, *part));
+            }
+        }
         assert forall|w: World, at: Scope, p: means::Predicate|
             #![trigger says(r.formal(), p), tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))]
             admits(w.module, w.env) && says(r.formal(), p) implies tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)) by {
             let q = asked_of(w, Reader::Elasticsearch, ecs, at.row);
-            lemma_dressed(r.formal(), settled.formal(), p);
-            let own = *p->Settle_0;
-            assert(lower.fits(None, q, w, at));
-            assert(says(of.formal(), own));
-            lemma_settle_tells(w, own, at, holds(q, *part));
+            assert(may_be(w, r, at, only(as_known(holds(q, *part)))));
+            lemma_only_tells(w, p, at, as_known(holds(q, *part)));
         }
     }
     r
@@ -262,8 +337,152 @@ fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) ->
 
 verus! {
 
+/// What `opentide_kuery::reading` reads a text as: `None` where it does not parse,
+/// and `Some(None)` where it has no clause.
+pub uninterp spec fn tree_of(source: Seq<char>, reader: Reader) -> Option<Option<Part>>;
+
+/// Whether an event meets a query within another: every one meets one without a
+/// clause.
+pub closed spec fn found_by(q: Asked, of: Option<Part>) -> bool {
+    match of {
+        Some(part) => holds(q, part),
+        None => true,
+    }
+}
+
+/// Whether two trees differ in the places of their parts alone.
+pub closed spec fn same_says(a: Part, b: Part) -> bool
+    decreases a,
+{
+    match (a.says, b.says) {
+        (Says::Or(x), Says::Or(y)) => x@.len() == y@.len() && forall|i: int|
+            0 <= i < x@.len() ==> same_says(#[trigger] x@[i], y@[i]),
+        (Says::And(x), Says::And(y)) => x@.len() == y@.len() && forall|i: int|
+            0 <= i < x@.len() ==> same_says(#[trigger] x@[i], y@[i]),
+        (Says::Not(x), Says::Not(y)) => same_says(*x, *y),
+        (Says::Nested(p, x), Says::Nested(q, y)) => p == q && same_says(*x, *y),
+        (Says::Range(..), _) | (Says::Value(..), _) => a.says == b.says,
+        _ => false,
+    }
+}
+
+/// A tree says what it says.
+proof fn lemma_same_itself(a: Part)
+    ensures
+        same_says(a, a),
+    decreases a,
+{
+    match a.says {
+        Says::Or(x) | Says::And(x) => {
+            assert forall|i: int| 0 <= i < x@.len() implies same_says(#[trigger] x@[i], x@[i]) by {
+                lemma_same_itself(x@[i]);
+            }
+        },
+        Says::Not(x) | Says::Nested(_, x) => {
+            lemma_same_itself(*x);
+        },
+        Says::Range(..) | Says::Value(..) => {},
+    }
+}
+
+/// The places of a query's parts change nothing of what holds.
+proof fn lemma_same_holds(a: Part, b: Part)
+    requires
+        same_says(a, b),
+    ensures
+        forall|q: Asked| #[trigger] holds(q, a) == holds(q, b),
+    decreases a,
+{
+    assert forall|q: Asked| #[trigger] holds(q, a) == holds(q, b) by {
+        match (a.says, b.says) {
+            (Says::Or(x), Says::Or(y)) => {
+                assert forall|i: int| 0 <= i < x@.len() implies holds(q, #[trigger] x@[i]) == holds(
+                    q,
+                    y@[i],
+                ) by {
+                    lemma_same_holds(x@[i], y@[i]);
+                }
+                if holds(q, a) {
+                    let i = choose|i: int| 0 <= i < x@.len() && holds(q, #[trigger] x@[i]);
+                    assert(holds(q, y@[i]));
+                }
+                if holds(q, b) {
+                    let i = choose|i: int| 0 <= i < y@.len() && holds(q, #[trigger] y@[i]);
+                    assert(holds(q, x@[i]));
+                }
+            },
+            (Says::And(x), Says::And(y)) => {
+                lemma_and(q, a);
+                lemma_and(q, b);
+                assert forall|i: int| 0 <= i < x@.len() implies holds(q, #[trigger] x@[i]) == holds(
+                    q,
+                    y@[i],
+                ) by {
+                    lemma_same_holds(x@[i], y@[i]);
+                }
+                if forall|i: int| 0 <= i < x@.len() ==> holds(q, #[trigger] x@[i]) {
+                    assert forall|i: int| 0 <= i < y@.len() implies holds(q, #[trigger] y@[i]) by {
+                        assert(holds(q, x@[i]));
+                    }
+                }
+                if forall|i: int| 0 <= i < y@.len() ==> holds(q, #[trigger] y@[i]) {
+                    assert forall|i: int| 0 <= i < x@.len() implies holds(q, #[trigger] x@[i]) by {
+                        assert(holds(q, y@[i]));
+                    }
+                }
+            },
+            (Says::Not(x), Says::Not(y)) => {
+                lemma_same_holds(*x, *y);
+                assert(holds(q, *x) == holds(q, *y));
+            },
+            (Says::Nested(path, x), Says::Nested(_, y)) => {
+                lemma_same_holds(*x, *y);
+                assert(holds(q, *x) == holds(q, *y));
+                if let Some(name) = one_field(q.reader, path) {
+                    let all = elements(value_of(q, name));
+                    if holds(q, a) {
+                        let i = choose|i: int|
+                            0 <= i < all.len() && holds(
+                                Asked { of: #[trigger] all[i], path: Some(full(q, name)), ..q },
+                                *x,
+                            );
+                        let one = Asked { of: all[i], path: Some(full(q, name)), ..q };
+                        assert(holds(one, *x));
+                        assert(holds(one, *y));
+                    }
+                    if holds(q, b) {
+                        let i = choose|i: int|
+                            0 <= i < all.len() && holds(
+                                Asked { of: #[trigger] all[i], path: Some(full(q, name)), ..q },
+                                *y,
+                            );
+                        let one = Asked { of: all[i], path: Some(full(q, name)), ..q };
+                        assert(holds(one, *x) == holds(one, *y));
+                        assert(holds(one, *x));
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Whether a part is within another, so that a walk that goes to it ends.
+spec fn inside(whole: Part, part: Part) -> bool {
+    is_smaller_than_lexicographic((part,), (whole,))
+}
+
+/// An element of a list is within it.
+proof fn lemma_element(of: Vec<Part>, i: int)
+    requires
+        0 <= i < of@.len(),
+    ensures
+        is_smaller_than_lexicographic((of@[i],), (of,)),
+{
+}
+
 /// What a query is asked of where a module reads a row of its indices.
-spec fn asked_of(w: World, reader: Reader, ecs: bool, row: Record) -> Asked {
+pub closed spec fn asked_of(w: World, reader: Reader, ecs: bool, row: Record) -> Asked {
     Asked {
         env: w.env,
         own: w.module.tokenizers,
@@ -279,7 +498,7 @@ spec fn asked_of(w: World, reader: Reader, ecs: bool, row: Record) -> Asked {
 /// Whether a plan gives, in every run, the events of a query's indices that the
 /// query holds for, in their order: all of them where it is empty. It stops only
 /// where the reading of the indices does.
-spec fn keeps(p: means::Plan, context: Context<'_>, part: Option<&Part>) -> bool {
+pub closed spec fn keeps(p: means::Plan, context: Context<'_>, part: Option<&Part>) -> bool {
     let ecs = context.indices@.len() > 0 && meaning::hold_ecs(context.indices@);
     match part {
         None => reads_all(p, meaning::sources(context.indices@)),
@@ -310,24 +529,93 @@ pub(crate) proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
 
 } // verus!
 /// Moves every place of a query to where its text begins in another.
-fn moved(part: &mut Part, by: usize) {
-    part.at = ByteSpan::new(part.at.start + by, part.at.end + by);
-    match &mut part.says {
-        Says::Or(of) | Says::And(of) => of.iter_mut().for_each(|p| moved(p, by)),
-        Says::Not(of) | Says::Nested(_, of) => moved(of, by),
-        Says::Range(..) | Says::Value(..) => {}
-    }
+#[verus_spec(r =>
+    ensures
+        same_says(part, r),
+    decreases part,
+)]
+fn moved(part: Part, by: usize) -> Part {
+    let at = ByteSpan {
+        start: part.at.start.saturating_add(by),
+        end: part.at.end.saturating_add(by),
+    };
+    let says = match part.says {
+        Says::Or(of) => Says::Or(all_moved(of, by)),
+        Says::And(of) => Says::And(all_moved(of, by)),
+        Says::Not(of) => Says::Not(Box::new(moved(*of, by))),
+        Says::Nested(path, of) => Says::Nested(path, Box::new(moved(*of, by))),
+        Says::Range(name, order, value) => Says::Range(name, order, value),
+        Says::Value(name, value) => Says::Value(name, value),
+    };
+    Part { at, says }
 }
 
-/// The parts of a chain of one connective, whatever its parentheses.
+/// The same of each of some.
+#[verus_spec(r =>
+    ensures
+        r@.len() == of@.len(),
+        forall|i: int| 0 <= i < of@.len() ==> same_says(#[trigger] of@[i], r@[i]),
+    decreases of,
+)]
+fn all_moved(of: Vec<Part>, by: usize) -> Vec<Part> {
+    let mut all = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            all@.len() == iter.index(),
+            forall|i: int| 0 <= i < all@.len() ==> same_says(#[trigger] of@[i], all@[i]),
+    ))]
+    for part in of {
+        proof! { lemma_element(of, iter.index() as int); }
+        all.push(moved(part, by));
+    }
+    all
+}
+
+/// The parts of a chain of one connective, whatever its parentheses: each is
+/// within the part, or is the part where that is no such chain.
+#[verus_spec(
+    ensures
+        old(out)@.len() <= final(out)@.len(),
+        forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
+        forall|i: int| old(out)@.len() <= i < final(out)@.len() ==> if linked(*part, all) is Some {
+            inside(*part, *(#[trigger] final(out)@[i]))
+        } else {
+            *final(out)@[i] == *part
+        },
+    decreases *part,
+)]
 fn chain<'p>(part: &'p Part, all: bool, out: &mut Vec<&'p Part>) {
-    match &part.says {
-        Says::And(of) if all => of.iter().for_each(|p| chain(p, all, out)),
-        Says::Or(of) if !all => of.iter().for_each(|p| chain(p, all, out)),
-        _ => out.push(part),
+    let of = match &part.says {
+        Says::And(of) if all => of,
+        Says::Or(of) if !all => of,
+        _ => {
+            out.push(part);
+            return;
+        }
+    };
+    proof_decl! { let ghost first = out@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@.map_values(|p: Part| &p),
+            linked(*part, all) == Some(*of),
+            first.len() <= out@.len(),
+            forall|i: int| 0 <= i < first.len() ==> #[trigger] out@[i] == first[i],
+            forall|i: int| first.len() <= i < out@.len() ==> inside(*part, *(#[trigger] out@[i])),
+    ))]
+    for below in of {
+        proof! {
+            lemma_element(*of, iter.index() as int);
+            assert(*below == of@[iter.index() as int]);
+        }
+        chain(below, all, out);
     }
 }
 
+#[verus_spec(r =>
+    ensures
+        linked(*part, all) is Some ==> forall|i: int| 0 <= i < r@.len() ==> inside(*part, *(#[trigger] r@[i])),
+)]
 fn parts(part: &Part, all: bool) -> Vec<&Part> {
     let mut out = Vec::new();
     chain(part, all, &mut out);
@@ -335,6 +623,11 @@ fn parts(part: &Part, all: bool) -> Vec<&Part> {
 }
 
 /// Tells the session of every connective in a query.
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+    decreases *part,
+)]
 fn connectives(s: &mut Session<'_>, part: &Part) {
     let (what, of) = match &part.says {
         Says::And(_) => (Connective::All, parts(part, true)),
@@ -343,10 +636,23 @@ fn connectives(s: &mut Session<'_>, part: &Part) {
         Says::Nested(_, of) => return connectives(s, of),
         Says::Range(..) | Says::Value(..) => return,
     };
-    let places: Vec<ByteSpan> = of.iter().map(|p| p.at).collect();
+    proof! {
+        assert forall|i: int| 0 <= i < of@.len() implies inside(*part, *(#[trigger] of@[i])) by {}
+    }
+    let mut places: Vec<ByteSpan> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec())]
+    for one in &of {
+        places.push(one.at);
+    }
     s.connective(part.at, what, &places);
-    for part in of {
-        connectives(s, part);
+    proof_decl! { let ghost named = s.named(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            s.named() == named,
+            forall|i: int| 0 <= i < iter.seq().len() ==> inside(*part, *(#[trigger] iter.seq()[i])),
+    ))]
+    for below in of {
+        connectives(s, below);
     }
 }
 

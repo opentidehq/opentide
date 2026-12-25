@@ -786,7 +786,7 @@ pub open spec fn upto(q: Asked, part: Part, all: bool, n: nat) -> Seq<bool>
 }
 
 /// What a connective says of its parts.
-proof fn lemma_and(q: Asked, part: Part)
+pub proof fn lemma_and(q: Asked, part: Part)
     requires
         part.says is And,
     ensures
