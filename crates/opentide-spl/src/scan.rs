@@ -317,19 +317,13 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> Option<usize>
     }
     let open = i;
     let mut j = open + 1;
-    // Whether an odd run of backslashes ends just before `j`.
-    let mut escaped = false;
-    // Where the arguments end, without the padding before `j`.
-    let mut last = j;
     proof! {
         lemma_first_tick(bytes@, j as int, stop as int);
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            open + 1 <= last <= j <= stop,
-            last == pad_start(bytes@, open as int + 1, j as int),
+            open + 1 <= j <= stop,
             stop <= bytes@.len(),
-            escaped == escaped_quote(bytes@, j as int),
             first_tick(bytes@, j as int, stop as int) == first_tick(
                 bytes@,
                 open as int + 1,
@@ -337,14 +331,29 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> Option<usize>
             ),
         decreases stop - j,
     ))]
-    while j < stop && (bytes[j] != b'`' || escaped) {
-        escaped = bytes[j] == b'\\' && !escaped;
-        if bytes[j] != b' ' && bytes[j] != b'\t' {
-            last = j + 1;
-        }
+    while j < stop && (bytes[j] != b'`' || escaped_at(bytes, j)) {
         j += 1;
     }
-    if j >= stop || bytes[last - 1] != b')' {
+    if j >= stop {
+        return None;
+    }
+    // Where the arguments end, without the padding before the backtick.
+    let mut last = j;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            open + 1 <= last <= j < stop,
+            stop <= bytes@.len(),
+            pad_start(bytes@, open as int + 1, last as int) == pad_start(
+                bytes@,
+                open as int + 1,
+                j as int,
+            ),
+        decreases last,
+    ))]
+    while last > open + 1 && (bytes[last - 1] == b' ' || bytes[last - 1] == b'\t') {
+        last -= 1;
+    }
+    if bytes[last - 1] != b')' {
         return None;
     }
     Some(j + 1)
