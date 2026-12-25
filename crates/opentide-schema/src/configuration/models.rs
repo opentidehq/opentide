@@ -2442,8 +2442,9 @@ fn generic_setup() -> GenericTenantSetup {
     GenericTenantSetup { ssl: ssl_true() }
 }
 
-/// `[[tenants]]` of a platform opentide has no model for. A plugin is handed the
-/// `setup` table alone, so only that is open: any other key reaches no reader.
+/// `[[tenants]]` of a platform opentide has no model for: the keys every
+/// platform's tenant has. A plugin is handed the `setup` table and the name, so
+/// only `setup` is open.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[from_node(model = "GenericTenant")]

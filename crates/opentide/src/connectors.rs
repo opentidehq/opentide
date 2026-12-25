@@ -279,7 +279,7 @@ impl Workspace {
     ///     "/ws",
     ///     [(
     ///         ".opentide/configurations/platforms/splunk.toml",
-    ///         "enabled = true\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"$SPLUNK_URL\"\n",
+    ///         "[platform]\nenabled = true\n[[tenants]]\nname = \"prod\"\n[tenants.setup]\nurl = \"$SPLUNK_URL\"\n",
     ///     )],
     /// )?;
     /// let tenants = ws.tenants("splunk")?;
@@ -305,9 +305,9 @@ impl Workspace {
     ///
     /// [`Error::Usage`] (`usage_invalid_choice`) for a `platform` the command
     /// line's `--platform` refuses: neither built in nor a loaded platform
-    /// plugin's. [`Error::Configuration`] (`schema_validation`) when a
-    /// configuration file holds a key of the wrong type, naming the file and
-    /// the key.
+    /// plugin's. [`Error::Configuration`] when the platform's file holds
+    /// a key of the wrong type (`schema_validation`) or one opentide does not
+    /// know (`unknown_key`), naming the file and the key.
     pub fn tenants(&self, platform: &str) -> Result<Vec<TenantConfig>, Error> {
         crate::workspace::known_platform(platform)?;
         let config = opentide_compile::config::Config::for_platform(

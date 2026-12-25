@@ -33,7 +33,7 @@
   "additionalProperties": false,
   "$defs": {
     "GenericTenant": {
-      "description": "`[[tenants]]` of a platform opentide has no model for. A plugin is handed the\n`setup` table alone, so only that is open: any other key reaches no reader.",
+      "description": "`[[tenants]]` of a platform opentide has no model for: the keys every\nplatform's tenant has. A plugin is handed the `setup` table and the name, so\nonly `setup` is open.",
       "type": "object",
       "properties": {
         "description": {

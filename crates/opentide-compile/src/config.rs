@@ -32,7 +32,8 @@
 //! file), so a run on another platform is not stopped by it. `validate`'s
 //! `configuration` check still reports it, and [`Config::for_platform`], for a
 //! command that names one platform, on or off, refuses it. `[platform]` itself
-//! is always held to its model: a misspelt `enabled` turns a platform off.
+//! and the names of the tables are always held to the model: a misspelt `enabled`
+//! turns a platform off.
 
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -40,7 +41,7 @@ use serde::Deserialize;
 use crate::json::{Json, Object};
 use crate::modifiers::Modifiers;
 use opentide_schema::configuration::checks;
-use opentide_schema::configuration::codes::{SCHEMA_VALIDATION, UNKNOWN_KEY};
+use opentide_schema::configuration::codes::{BACKTEST_UNKNOWN_KEY, SCHEMA_VALIDATION, UNKNOWN_KEY};
 use opentide_schema::configuration::modifiers as spec;
 use opentide_schema::configuration::resolve::Resolved;
 use opentide_schema::configuration::{Finding, Severity};
@@ -206,12 +207,7 @@ impl Config {
             config.deployment = deployment(file)?;
         }
         if let Some(Json::Object(platforms)) = tree.get("platforms") {
-            let statuses: Vec<String> = config
-                .deployment
-                .statuses
-                .iter()
-                .map(|status| status.name.clone())
-                .collect();
+            let statuses = statuses(&config.deployment);
             for (id, file) in platforms {
                 match platform(id, file, &statuses) {
                     Ok(read) => {
@@ -240,14 +236,17 @@ impl Config {
     /// # Errors
     ///
     /// [`ConfigError`] as [`Config::from_tree`], then for the first unknown key
-    /// of `deployment.toml`, an enabled platform's file or any `[platform]`
-    /// table.
+    /// of `deployment.toml` or an enabled platform's file. Of the file of a
+    /// platform that is off, only the tables and `[platform]` count.
     pub fn from_resolved(resolved: &Resolved) -> Result<Self, ConfigError> {
         let config = Self::lenient(resolved)?;
         refuse(resolved, |file, issue| {
             file == DEPLOYMENT_FILE
                 || platform_of(file).is_some_and(|id| {
+                    // Off, a file says so in `[platform]`: a misspelt key
+                    // there, or a misspelt table, may be why.
                     resolved.platform_enabled(id)
+                        || matches!(issue.field_path.as_slice(), [_])
                         || issue
                             .field_path
                             .first()
@@ -258,15 +257,25 @@ impl Config {
     }
 
     /// The configuration of a resolved workspace, for a command that reaches
-    /// the tenants of `platform` alone, enabled or not, and no rule's status.
+    /// the tenants of `platform_id` alone, enabled or not, and no rule's status.
     ///
     /// # Errors
     ///
-    /// [`ConfigError`] as [`Config::from_tree`], then for the first unknown key
-    /// of the platform's own file.
-    pub fn for_platform(resolved: &Resolved, platform: &str) -> Result<Self, ConfigError> {
+    /// [`ConfigError`] as [`Config::from_tree`], then for the first key of the
+    /// platform's own file that has the wrong type, or that no model names.
+    pub fn for_platform(resolved: &Resolved, platform_id: &str) -> Result<Self, ConfigError> {
         let config = Self::lenient(resolved)?;
-        refuse(resolved, |file, _| platform_of(file) == Some(platform))?;
+        if config.platform(platform_id).is_none()
+            && let Some(file) = resolved.platforms().and_then(|all| all.get(platform_id))
+        {
+            // Off, and left out for a fault: the fault is why it has no tenant.
+            platform(
+                platform_id,
+                &Json::from_node(file),
+                &statuses(&config.deployment),
+            )?;
+        }
+        refuse(resolved, |file, _| platform_of(file) == Some(platform_id))?;
         Ok(config)
     }
 
@@ -326,22 +335,38 @@ fn platform_of(file: &str) -> Option<&str> {
     file.strip_prefix("platforms/")?.strip_suffix(".toml")
 }
 
-/// Refuses the first key no model names, in what `read` says the caller reads.
+/// The names of the configured statuses.
+fn statuses(deployment: &Deployment) -> Vec<String> {
+    let names = deployment.statuses.iter();
+    names.map(|status| status.name.clone()).collect()
+}
+
+/// The codes of a key that no reader sees: an unknown one, its code in
+/// `[tenants.backtest]`, and that of an entry of a Sysdig tenant's `policies`,
+/// which a deploy would leave out.
+const UNREAD: [&str; 3] = [
+    UNKNOWN_KEY,
+    BACKTEST_UNKNOWN_KEY,
+    opentide_core::codes::SYSDIG_TENANT_POLICIES,
+];
+
+/// Refuses the first key of [`UNREAD`], in what `read` says the caller reads.
 fn refuse(resolved: &Resolved, read: impl Fn(&str, &Finding) -> bool) -> Result<(), ConfigError> {
-    let found = resolved
-        .document_issues()
-        .into_iter()
-        .find(|(file, issue)| {
-            issue.code == UNKNOWN_KEY && issue.severity == Severity::Error && read(file, issue)
-        });
-    found.map_or(Ok(()), |(file, issue)| {
-        Err(ConfigError {
-            code: UNKNOWN_KEY,
-            file,
-            key: issue.field_path.join("."),
-            message: issue.message,
-        })
-    })
+    for (file, issue) in resolved.document_issues() {
+        let unread = UNREAD.into_iter().find(|code| *code == issue.code);
+        if let Some(code) = unread
+            && issue.severity == Severity::Error
+            && read(&file, &issue)
+        {
+            return Err(ConfigError {
+                code,
+                file,
+                key: issue.field_path.join("."),
+                message: issue.message,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Whether the platform file `file` enables its platform, read as the

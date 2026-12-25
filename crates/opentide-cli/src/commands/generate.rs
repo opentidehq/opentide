@@ -636,8 +636,8 @@ pub fn docs(args: &DocsArgs, cx: &Context<'_>) -> Report {
 }
 
 /// The typed configuration the docs phase reads, or the failed `docs` phase
-/// of a file that holds a key of the wrong type (`schema_validation`, with the
-/// file and the key).
+/// of a file that holds a key of the wrong type or one no model names (its
+/// code, with the file and the key).
 fn docs_config(
     command: &str,
     workspace: &Workspace,

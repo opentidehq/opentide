@@ -516,3 +516,58 @@ fn a_lenient_load_leaves_an_unknown_key_to_validate() {
         "tenants.0.manual"
     );
 }
+
+#[test]
+fn a_misspelt_key_in_a_policy_or_a_backtest_table_stops_a_run() {
+    let sysdig = resolved(
+        "[platforms.sysdig.platform]\nenabled = true\n\
+         [[platforms.sysdig.tenants]]\nname = \"lab\"\n\
+         [platforms.sysdig.tenants.setup]\nurl = \"https://s.example\"\napi_token = \"$T\"\n\
+         policies = [{ id = 7 }, { idd = 5 }]\n",
+    );
+    let refused = stopped(Config::from_resolved(&sysdig));
+    assert_eq!(refused.0, "sysdig_tenant_policies");
+    assert!(refused.2.starts_with("tenants.0.setup.policies.1"));
+    let backtest = "[platforms.splunk.tenants.backtest]\ntokn = \"$T\"";
+    assert_eq!(
+        stopped(Config::from_resolved(&splunk(true, backtest))),
+        (
+            "backtest_unknown_key",
+            "platforms/splunk.toml".to_owned(),
+            "tenants.0.backtest.tokn".to_owned()
+        )
+    );
+    // A plugin has no backtest, so its table is a key like any other.
+    let plugin = resolved(
+        "[platforms.acme.platform]\nenabled = true\n[[platforms.acme.tenants]]\n\
+         name = \"a\"\n[platforms.acme.tenants.backtest]\nx = \"$A\"\n",
+    );
+    assert_eq!(
+        stopped(Config::from_resolved(&plugin)).1,
+        "platforms/acme.toml"
+    );
+}
+
+#[test]
+fn a_misspelt_table_that_turns_a_platform_off_stops_a_run() {
+    for (text, key) in [
+        ("[platforms.splunk.platfrom]\nenabled = true\n", "platfrom"),
+        ("[platforms.splunk]\nenabled = true\n", "enabled"),
+    ] {
+        assert_eq!(
+            stopped(Config::from_resolved(&resolved(text))),
+            unknown("platforms/splunk.toml", key)
+        );
+    }
+}
+
+#[test]
+fn a_command_that_names_a_platform_that_is_off_says_what_is_wrong_in_its_file() {
+    let off = splunk(false, "manual = \"yes\"");
+    Config::from_resolved(&off).unwrap();
+    let error = Config::for_platform(&off, "splunk").unwrap_err();
+    assert_eq!(
+        (error.code, error.key.as_str()),
+        ("schema_validation", "tenants.0.manual")
+    );
+}
