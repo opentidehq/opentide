@@ -119,7 +119,8 @@ def static(doc: str, name: str, kind: str, items: list[str]) -> list[str]:
     """A table, as rustfmt lays it out."""
     if len(items) == 1:
         return [f"/// {doc}", f"pub(crate) static {name}: &[{kind}] = &[{items[0]}];", ""]
-    return [f"/// {doc}", f"pub(crate) static {name}: &[{kind}] = &[", *(f"    {item}," for item in items), "];", ""]
+    head = f"pub(crate) static {name}: &[{kind}] = &["
+    return [f"/// {doc}", head, *(f"    {item}," for item in items), "];", ""]
 
 
 def spans(doc: str, name: str, of: list[tuple[int, int]]) -> list[str]:
@@ -127,12 +128,13 @@ def spans(doc: str, name: str, of: list[tuple[int, int]]) -> list[str]:
 
 
 def singles(doc: str, name: str, of: dict[int, int]) -> list[str]:
-    return static(doc, name, "(char, char)", [f"({char(a)}, {char(b)})" for a, b in sorted(of.items())])
+    return spans(doc, name, sorted(of.items()))
 
 
 def several(doc: str, name: str, of: dict[int, str]) -> list[str]:
     texts = {a: "".join(f"\\u{{{int(p, 16):x}}}" for p in b.split()) for a, b in of.items()}
-    return static(doc, name, "(char, &str)", [f'({char(a)}, "{b}")' for a, b in sorted(texts.items())])
+    items = [f'({char(a)}, "{b}")' for a, b in sorted(texts.items())]
+    return static(doc, name, "(char, &str)", items)
 
 
 def render(files: dict[str, str]) -> str:
@@ -156,6 +158,9 @@ def render(files: dict[str, str]) -> str:
         mapped = {int(row[0], 16): row[column] for row in special}
         return {a: b for a, b in mapped.items() if b != f"{simple_of.get(a, a):04X}"}
 
+    letters = merged([s for k, v in kinds.items() if k[0] == "L" for s in v])
+    fold_full = {int(row[0], 16): row[2] for row in folding if row[1] == "F"}
+    not_simple = "case of `SpecialCasing.txt` that is not the simple one."
     out = [
         "//! Unicode 17.0.0's tables, each in ascending order of its characters.",
         "//!",
@@ -165,7 +170,7 @@ def render(files: dict[str, str]) -> str:
         "",
         "use opentide_semantics::unicode::WordBreak;",
         "",
-        *spans("General category L.", "LETTER", merged([s for k, v in kinds.items() if k[0] == "L" for s in v])),
+        *spans("General category L.", "LETTER", letters),
         *spans("General category Nd.", "DIGIT", merged(kinds["Nd"])),
         *spans("`White_Space`.", "SPACE", with_property(files["PropList.txt"], "White_Space")),
         *spans("`Cased`.", "CASED", with_property(core, "Cased")),
@@ -176,13 +181,11 @@ def render(files: dict[str, str]) -> str:
             with_property(files["emoji-data.txt"], "Extended_Pictographic"),
         ),
         *singles("`CaseFolding.txt`, status C and S.", "FOLD", simple),
-        *several(
-            "`CaseFolding.txt`, status F.", "FOLD_FULL", {int(row[0], 16): row[2] for row in folding if row[1] == "F"}
-        ),
+        *several("`CaseFolding.txt`, status F.", "FOLD_FULL", fold_full),
         *singles("`Simple_Lowercase_Mapping`.", "LOWER", lower),
-        *several("The lower case of `SpecialCasing.txt` that is not the simple one.", "LOWER_FULL", own(1, lower)),
+        *several(f"The lower {not_simple}", "LOWER_FULL", own(1, lower)),
         *singles("`Simple_Uppercase_Mapping`.", "UPPER", upper),
-        *several("The upper case of `SpecialCasing.txt` that is not the simple one.", "UPPER_FULL", own(3, upper)),
+        *several(f"The upper {not_simple}", "UPPER_FULL", own(3, upper)),
         *static(
             "`Word_Break`, where it is not `Other`.",
             "WORD_BREAK",
