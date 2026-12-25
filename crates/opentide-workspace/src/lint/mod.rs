@@ -2665,7 +2665,7 @@ fn shown(root: &Path, cwd: &Path) -> String {
 }
 
 /// `3 files clean` or `3 findings in 2 files · 1 warning, 2 notes · 1 fixed`.
-// unproved(no-promise): the wording of a line for a person
+// unproved(pending #5360)
 fn outcome_line(
     left: &[&LintFinding],
     files: usize,
