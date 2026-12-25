@@ -3,6 +3,9 @@
 //!
 //! Nothing is proved about how much is left. A result never depends on it: with
 //! too little there is no result, and [`Lacks::Budget`] says so.
+//!
+//! A step costs the same whatever the size of its values, so this does not
+//! bound the memory yet (#5065).
 
 use vstd::prelude::*;
 
@@ -24,8 +27,9 @@ use crate::scope::{Here, Scope};
 #[verus_verify]
 pub const DEFAULT_BUDGET: u64 = 20_000_000;
 
-/// How many plans, terms and tests may stand inside each other. The deepest
-/// evaluation fits in the stack of a thread that Rust starts, which is 2 MiB.
+/// How many plans, terms and tests may stand inside each other. That many fit in
+/// the stack of a thread that Rust starts, which is 2 MiB. How deep a value
+/// nests has no limit yet (#5065).
 #[verus_verify]
 pub const MOST_NESTED: usize = 200;
 
