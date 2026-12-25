@@ -15,6 +15,9 @@ mod catalog;
 mod check;
 mod cim;
 mod declared;
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 mod hidden;
 mod highlight;
 mod lexer;

@@ -885,7 +885,7 @@ fn a_precedence_chain_in_each_level_stops_with_one_error() {
 
 /// SPL's eval chain through every precedence inside each call, closed by two parentheses a
 /// level: `f(a OR b AND NOT c == d + e * -(`. It aborted a 1 MB stack at 450 levels, the
-/// operands recursing unchecked (#1473); each step is now six of SPL's 1,024 levels.
+/// operands recursing unchecked (#1473); each step is now seven of SPL's 1,024 levels.
 fn spl_eval_ladder(n: usize) -> String {
     format!(
         "index=x | eval z={}1{}",
@@ -894,16 +894,16 @@ fn spl_eval_ladder(n: usize) -> String {
     )
 }
 
-/// The eval ladder analyses cleanly at the limit its six levels a step leave (170, which
-/// take 1,020 of 1,024), and past it, up to a million characters of it, is one parse error:
+/// The eval ladder analyses cleanly at the limit its seven levels a step leave (146, which
+/// take 1,022 of 1,024), and past it, up to a million characters of it, is one parse error:
 /// never an abort, and linear.
 #[test]
 fn spl_eval_ladder_stops_with_one_error() {
-    analyzes_cleanly("spl eval ladder", spl_eval_ladder(170), |q| {
+    analyzes_cleanly("spl eval ladder", spl_eval_ladder(146), |q| {
         opentide_spl::analyze(q).diagnostics
     });
     let step = "f(a OR b AND NOT c == d + e * -(".len() + "))".len();
-    for n in [171, 450, 1_000_000 / step] {
+    for n in [147, 450, 1_000_000 / step] {
         let q = spl_eval_ladder(n);
         let diagnostics = on_small_stack("spl eval ladder past", move || {
             opentide_spl::analyze(&q).diagnostics
