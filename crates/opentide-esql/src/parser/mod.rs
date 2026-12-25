@@ -1043,6 +1043,69 @@ mod tests {
         }
     }
 
+    /// #5359: what Elastic's grammar reads and ours refused, and its neighbours that it refuses.
+    #[test]
+    fn a_quoted_function_a_pattern_in_parentheses_and_a_fill_value() {
+        for source in [
+            "FROM a | EVAL x = `abs`(y)",
+            "FROM a | STATS `count`(*) BY `date_trunc`(1 day, d)",
+            "FROM a | WHERE a LIKE (\"x\"::keyword)",
+            "FROM a | WHERE a LIKE (\"x\")::keyword AND b",
+            "FROM a | WHERE a LIKE (?p)::keyword",
+            "FROM a | WHERE a RLIKE (CONCAT(\"x\", \"y\"))",
+            "FROM a | WHERE a LIKE (??p)",
+            "FROM a | FILLNULL -1 ON b",
+            "FROM a | FILLNULL +1.5 ON b",
+            "FROM a | FILLNULL DEFAULT ON default",
+            "FROM a | FILLNULL null ON b*",
+        ] {
+            clean(source);
+        }
+        for source in [
+            "FROM a | EVAL x = `abs`.b(y)",
+            "FROM a | WHERE a LIKE (\"x\", \"y\")::keyword",
+            "FROM a | WHERE a LIKE (\"x\", ??p)",
+            "FROM a | WHERE a LIKE ()",
+            "FROM a | FILLNULL - ON b",
+            "FROM a | FILLNULL -\"x\" ON b",
+            "FROM a | FILLNULL 1 day ON b",
+            "FROM a | FILLNULL [1] ON b",
+            "FROM a | FILLNULL ??p ON b",
+        ] {
+            let (tree, errors) = tree(source);
+            assert!(errors > 0, "{source}\n{tree}");
+        }
+    }
+
+    /// A list of patterns is one with a single pattern too, but not one that is cast.
+    #[test]
+    fn one_pattern_in_parentheses_is_a_list() {
+        let list = clean("FROM a | WHERE a LIKE (\"x\")");
+        assert!(!list.contains("PARENTHESIZED_EXPRESSION"), "{list}");
+        let cast = clean("FROM a | WHERE a LIKE (\"x\")::keyword");
+        assert!(cast.contains("PARENTHESIZED_EXPRESSION"), "{cast}");
+    }
+
+    /// #5359: the missing value is the error, not that it is a condition.
+    #[test]
+    fn a_tuple_that_misses_its_first_value_has_one_reason() {
+        let errors = parse("FROM i | WHERE ( , a) IN (FROM j)").errors;
+        assert!(!errors.is_empty());
+        assert!(
+            errors
+                .iter()
+                .all(|e| !e.message.contains("put a condition in it")),
+            "{errors:?}"
+        );
+        let errors = parse("FROM i | WHERE (a == 1 AND b, a) IN (FROM j)").errors;
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("put a condition in it")),
+            "{errors:?}"
+        );
+    }
+
     /// Elasticsearch's builder refuses what its grammar takes: a suffix with no field.
     #[test]
     fn a_suffix_needs_a_field() {

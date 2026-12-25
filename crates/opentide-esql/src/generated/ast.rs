@@ -3603,7 +3603,7 @@ impl DenseVectorCommand {
     }
 }
 
-/// `FillNullCommand = 'fillnull' value:Constant 'on' NamePattern (',' NamePattern)*`
+/// `FillNullCommand = 'fillnull' value:FillValue? 'default'? 'on' NamePattern (',' NamePattern)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FillNullCommand {
     syntax: SyntaxNode,
@@ -3634,6 +3634,7 @@ impl FillNullCommand {
             self.value(),
             &[
                 SyntaxKind::STRING as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NULL as u16,
                 SyntaxKind::QUALIFIED_INTERVAL as u16,
                 SyntaxKind::NUMBER as u16,
@@ -3642,6 +3643,7 @@ impl FillNullCommand {
                 SyntaxKind::ARRAY as u16,
             ],
         );
+        probe.token("default_token", self.default_token(), &[T![default] as u16]);
         probe.token("on_token", self.on_token(), &[T![on] as u16]);
         probe.nodes(
             "name_patterns",
@@ -3654,9 +3656,13 @@ impl FillNullCommand {
     pub fn fillnull_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![fillnull])
     }
-    /// The `Constant` child.
-    pub fn value(&self) -> Option<Constant> {
+    /// The `FillValue` child.
+    pub fn value(&self) -> Option<FillValue> {
         support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn default_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![default])
     }
     /// The token child.
     pub fn on_token(&self) -> Option<SyntaxToken> {
@@ -4690,6 +4696,47 @@ impl ForkBranch {
     }
 }
 
+/// `FillValue = Constant | UnaryExpression`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FillValue {
+    /// A `Constant`.
+    Constant(Constant),
+    /// A `UnaryExpression`.
+    UnaryExpression(UnaryExpression),
+}
+
+impl AstNode for FillValue {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        Constant::can_cast(kind) || UnaryExpression::can_cast(kind)
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let node = match syntax.kind() {
+            SyntaxKind::UNARY_EXPRESSION => Self::UnaryExpression(UnaryExpression { syntax }),
+            _ => return Constant::cast(syntax.clone()).map(Self::Constant),
+        };
+        Some(node)
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            Self::Constant(it) => it.syntax(),
+            Self::UnaryExpression(it) => it.syntax(),
+        }
+    }
+}
+
+impl From<Constant> for FillValue {
+    fn from(node: Constant) -> Self {
+        Self::Constant(node)
+    }
+}
+
+impl From<UnaryExpression> for FillValue {
+    fn from(node: UnaryExpression) -> Self {
+        Self::UnaryExpression(node)
+    }
+}
+
 /// `CommandName = 'command_word'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CommandName {
@@ -5583,7 +5630,7 @@ impl BinaryExpression {
     }
 }
 
-/// `FunctionCall = (Identifier | BooleanExpression) '(' (Star | (BooleanExpression (',' BooleanExpression)* (',' MapExpression)?))? ')'`
+/// `FunctionCall = (Identifier | QuotedIdentifier | BooleanExpression) '(' (Star | (BooleanExpression (',' BooleanExpression)* (',' MapExpression)?))? ')'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionCall {
     syntax: SyntaxNode,
@@ -5608,6 +5655,11 @@ impl FunctionCall {
             "identifier",
             self.identifier(),
             &[SyntaxKind::IDENTIFIER as u16],
+        );
+        probe.node(
+            "quoted_identifier",
+            self.quoted_identifier(),
+            &[SyntaxKind::QUOTED_IDENTIFIER as u16],
         );
         probe.nodes(
             "boolean_expressions",
@@ -5648,6 +5700,10 @@ impl FunctionCall {
     }
     /// The `Identifier` child.
     pub fn identifier(&self) -> Option<Identifier> {
+        support::child(&self.syntax)
+    }
+    /// The `QuotedIdentifier` child.
+    pub fn quoted_identifier(&self) -> Option<QuotedIdentifier> {
         support::child(&self.syntax)
     }
     /// The `BooleanExpression` children.
@@ -8886,18 +8942,22 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::FILL_NULL_COMMAND as u16,
         name: "FillNullCommand",
-        text: "'fillnull' value:Constant 'on' NamePattern (',' NamePattern)*",
+        text: "'fillnull' value:FillValue? 'default'? 'on' NamePattern (',' NamePattern)*",
         rule: Rule::Seq(&[
             Rule::Kind(T![fillnull] as u16),
-            Rule::Alt(&[
-                Rule::Kind(SyntaxKind::NULL as u16),
-                Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
-                Rule::Kind(SyntaxKind::NUMBER as u16),
-                Rule::Kind(SyntaxKind::BOOLEAN as u16),
-                Rule::Kind(SyntaxKind::PARAMETER as u16),
-                Rule::Kind(SyntaxKind::STRING as u16),
-                Rule::Kind(SyntaxKind::ARRAY as u16),
-            ]),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::NULL as u16),
+                    Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
+                    Rule::Kind(SyntaxKind::NUMBER as u16),
+                    Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                    Rule::Kind(SyntaxKind::PARAMETER as u16),
+                    Rule::Kind(SyntaxKind::STRING as u16),
+                    Rule::Kind(SyntaxKind::ARRAY as u16),
+                ]),
+                Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
+            ])),
+            Rule::Opt(&Rule::Kind(T![default] as u16)),
             Rule::Kind(T![on] as u16),
             Rule::Kind(SyntaxKind::NAME_PATTERN as u16),
             Rule::Rep(&Rule::Seq(&[
@@ -9892,10 +9952,11 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::FUNCTION_CALL as u16,
         name: "FunctionCall",
-        text: "(Identifier | BooleanExpression) '(' (Star | (BooleanExpression (',' BooleanExpression)* (',' MapExpression)?))? ')'",
+        text: "(Identifier | QuotedIdentifier | BooleanExpression) '(' (Star | (BooleanExpression (',' BooleanExpression)* (',' MapExpression)?))? ')'",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::QUOTED_IDENTIFIER as u16),
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::NOT_EXPRESSION as u16),
                     Rule::Kind(SyntaxKind::AND_EXPRESSION as u16),

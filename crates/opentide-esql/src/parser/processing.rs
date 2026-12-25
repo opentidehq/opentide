@@ -134,7 +134,7 @@ fn body(p: &mut Parser<'_>, kw: K) {
         }
         K::METRICS_INFO_KW | K::TS_INFO_KW | K::TS_COLLAPSE_KW | K::DEDUP_KW => {}
         K::FILLNULL_KW => {
-            constant(p);
+            filling(p);
             expect_kw(p, K::ON_KW);
             comma_list(p, Item::Pattern);
         }
@@ -644,6 +644,37 @@ fn parameters_node(p: &mut Parser<'_>) {
     p.bump_as(K::WITH_KW.raw());
     map_expression(p);
     m.complete(p, K::NAMED_PARAMETERS.raw());
+}
+
+/// The value of `FILLNULL`: a constant that is no array and has no unit, or `DEFAULT`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::filling(old(p)@.toks, old(p)@.pos)),
+)]
+fn filling(p: &mut Parser<'_>) {
+    proof! { reveal(g::constant); }
+    let signed = on(p, 0, K::MINUS) || on(p, 0, K::PLUS);
+    if signed {
+        let m = p.start();
+        p.bump();
+        if at(p, K::NUMBER_LIT) {
+            token_node(p, K::NUMBER_LIT, K::NUMBER);
+        } else {
+            p.error("expected a number");
+        }
+        m.complete(p, K::UNARY_EXPRESSION.raw());
+    } else if on(p, 0, K::NUMBER_LIT) {
+        token_node(p, K::NUMBER_LIT, K::NUMBER);
+    } else if at_kw(p, K::DEFAULT_KW) {
+        p.bump_as(K::DEFAULT_KW.raw());
+    } else if on(p, 0, K::L_BRACK) {
+        p.error("expected a number, a string, a boolean, `null` or `default`");
+    } else {
+        constant(p);
+    }
 }
 
 #[verus_spec(

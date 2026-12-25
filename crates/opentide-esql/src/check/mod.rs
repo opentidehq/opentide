@@ -149,6 +149,12 @@ fn node_diagnostics(
     if matches!(kind, K::QUALIFIED_NAME | K::COMMAND_OPTION) {
         diagnostics.extend(reserved_name(node, source));
     }
+    if matches!(
+        kind,
+        K::LIMIT_COMMAND | K::SAMPLE_COMMAND | K::METADATA_FIELD | K::SET_COMMAND
+    ) {
+        diagnostics.extend(refused_value(node, source));
+    }
     if kind == K::UNKNOWN_COMMAND {
         diagnostics.push(unknown_command(node, source, suggestions));
     } else if let Some(name) = command_name(node, source) {
@@ -206,6 +212,93 @@ fn node_diagnostics(
             ));
         }
     }
+}
+
+/// What the grammar reads and Elasticsearch refuses when it parses the query: a `LIMIT` that is no
+/// whole number, a `SAMPLE` that is no probability, a parameter in `METADATA`, a sign in a setting
+/// and a setting with no query after it.
+fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
+    let refused = |span: ByteSpan, message: String| {
+        Some(Diagnostic::error(
+            codes::ESQL_PARSE_ERROR,
+            message,
+            range(source, span),
+        ))
+    };
+    let kind = node.kind();
+    match kind {
+        K::LIMIT_COMMAND | K::SAMPLE_COMMAND => {
+            let (value, span) = first_node(node)?;
+            let text = source.get(span.start..span.end)?;
+            let taken = match value {
+                K::NUMBER if kind == K::LIMIT_COMMAND => text.parse::<i32>().is_ok(),
+                K::NUMBER => text.parse::<f64>().is_ok_and(|p| p > 0.0 && p < 1.0),
+                K::STRING | K::BOOLEAN | K::NULL | K::ARRAY | K::QUALIFIED_INTERVAL => false,
+                // A parameter's value is not known here, and an error is reported as one.
+                _ => true,
+            };
+            let expected = if kind == K::LIMIT_COMMAND {
+                "`LIMIT` takes a whole number"
+            } else {
+                "`SAMPLE` takes a number between 0 and 1, both excluded"
+            };
+            (!taken).then(|| refused(span, format!("{expected}, not `{text}`")))?
+        }
+        K::METADATA_FIELD => {
+            let text = text_of(node, source);
+            let name = text.strip_prefix('?')?;
+            let name = name.strip_prefix('?').unwrap_or(name);
+            name.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                .then(|| {
+                    let message =
+                        format!("`METADATA` takes the name of a field, not the parameter `{text}`");
+                    refused(span_of(node), message)
+                })?
+        }
+        K::SET_COMMAND => {
+            let span = span_of(node);
+            let text = text_of(node, source);
+            // Most settings have neither: read the text before the tree.
+            if text.contains(['+', '-'])
+                && let Some(sign) = node
+                    .descendants_with_tokens()
+                    .filter_map(NodeOrToken::into_token)
+                    .find(|t| matches!(t.kind(), K::PLUS | K::MINUS))
+            {
+                let at = usize::from(sign.text_range().start());
+                let sign = sign.text();
+                return refused(
+                    ByteSpan::new(at, at + sign.len()),
+                    format!(
+                        "a number in a setting has no sign: Elasticsearch refuses the `{sign}`"
+                    ),
+                );
+            }
+            let queries = node.parent()?.green().children().any(|c| {
+                c.into_node()
+                    .is_some_and(|n| K::from_raw(n.kind()) == K::QUERY)
+            });
+            // Of several settings, the last one says it.
+            (!queries && text.ends_with(';') && node.next_sibling().is_none())
+                .then(|| refused(span, "a query must follow the setting".to_string()))?
+        }
+        _ => None,
+    }
+}
+
+/// The kind and the place of `node`'s first child node, read from the tree's data: a cursor on it
+/// would allocate.
+fn first_node(node: &SyntaxNode) -> Option<(K, ByteSpan)> {
+    let mut start = usize::from(node.text_range().start());
+    for child in node.green().children() {
+        let end = start + usize::from(child.text_len());
+        if let NodeOrToken::Node(child) = child {
+            return Some((K::from_raw(child.kind()), ByteSpan::new(start, end)));
+        }
+        start = end;
+    }
+    None
 }
 
 /// An index `FROM` or `TS` reads whose name has a character Elasticsearch

@@ -1,0 +1,6 @@
+- **ES|QL: the diagnostics agree with Elasticsearch on more queries.** A function's name in
+  backquotes (`` `abs`(x) ``), a `LIKE` pattern in parentheses (`x LIKE ("a*"::keyword)`),
+  `FILLNULL -1 ON x` and `FILLNULL DEFAULT ON x` no longer fail. `LIMIT 1.5`, `SAMPLE 2`, a parameter
+  in `METADATA`, a number with a sign in a `SET`, and a `SET` with no query after it, which
+  Elasticsearch refuses, are now errors.
+  ([#5359](https://github.com/opentidehq/opentide/issues/5359))

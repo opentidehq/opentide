@@ -214,7 +214,8 @@ fn operators(p: &mut Parser<'_>, min: u8) -> bool {
         }
     }
     let Some((mut lhs, mut ceiling)) = start else {
-        return false;
+        // Nothing was read, which is reported: not that it is a condition.
+        return true;
     };
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -531,7 +532,7 @@ fn atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     if WORDS.contains(kind) {
         word_atom(p)
     } else if is(kind, K::QUOTED_IDENT) {
-        Some(qualified_name(p))
+        Some(quoted_atom(p))
     } else if CONSTANTS.contains(kind) {
         constant(p)
     } else if is(kind, K::PARAM) {
@@ -591,6 +592,27 @@ fn at_literal(p: &Parser<'_>) -> bool {
     match word(p) {
         Some(text) => is_literal(text),
         None => false,
+    }
+}
+
+/// A name in backquotes, or a call of the function it names.
+#[inline(never)]
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        live(*old(p)),
+        g::on(old(p)@.toks, old(p)@.pos, K::QUOTED_IDENT),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::atom(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 5nat,
+)]
+fn quoted_atom(p: &mut Parser<'_>) -> CompletedMarker {
+    proof! { reveal(g::atom); reveal(g::arguments); reveal(g::expr); reveal(g::name); reveal(g::reserves); }
+    if on(p, 1, K::L_PAREN) {
+        function_call(p)
+    } else {
+        qualified_name(p)
     }
 }
 
@@ -740,6 +762,21 @@ fn is_subquery(p: &Parser<'_>) -> bool {
     nth_kw(p, 1, K::FROM_KW) || nth_kw(p, 1, K::TS_KW) || nth_kw(p, 1, K::ROW_KW)
 }
 
+/// Whether a list of patterns starts here, and no primary expression in parentheses
+/// (`("a"::keyword)`).
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> live(*p),
+        p@.cut() || r == g::listing(p@.toks, p@.pos),
+)]
+fn at_list(p: &Parser<'_>) -> bool {
+    on(p, 0, K::L_PAREN)
+        && (on(p, 1, K::STRING_LIT) || on(p, 1, K::PARAM) && !is_name_param(p.nth_text(1)))
+        && (on(p, 2, K::COMMA) || on(p, 2, K::R_PAREN) && !on(p, 3, K::COLON_COLON))
+}
+
 /// The pattern of `LIKE`: a primary expression, or a parenthesised list of
 /// strings and parameters.
 #[verus_spec(
@@ -752,10 +789,13 @@ fn is_subquery(p: &Parser<'_>) -> bool {
 )]
 fn patterns(p: &mut Parser<'_>) {
     proof! { reveal(g::patterns); reveal(g::expr); reveal(g::list); }
-    if eat(p, K::L_PAREN) {
+    if at_list(p) {
+        p.bump();
         comma_list(p, Item::Like);
         expect(p, K::R_PAREN, "expected `)`");
     } else {
+        // For the next error's expected set: a list may stand here.
+        at(p, K::L_PAREN);
         primary(p);
     }
 }
@@ -917,13 +957,13 @@ fn passed(p: &mut Parser<'_>) {
     }
 }
 
-/// `name(args)`, `?param(args)`.
+/// `name(args)`, `` `name`(args) ``, `?param(args)`.
 #[inline(never)]
 #[verus_spec(r =>
     requires
         ready(*old(p)),
         live(*old(p)),
-        g::on(old(p)@.toks, old(p)@.pos, K::WORD) || g::on(old(p)@.toks, old(p)@.pos, K::PARAM),
+        g::on(old(p)@.toks, old(p)@.pos, K::WORD) || g::on(old(p)@.toks, old(p)@.pos, K::QUOTED_IDENT) || g::on(old(p)@.toks, old(p)@.pos, K::PARAM),
         g::on(old(p)@.toks, old(p)@.pos + 1, K::L_PAREN),
     ensures
         ready(*final(p)),
@@ -934,6 +974,8 @@ fn function_call(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     if on(p, 0, K::PARAM) {
         token_node(p, K::PARAM, K::PARAMETER);
+    } else if on(p, 0, K::QUOTED_IDENT) {
+        token_node(p, K::QUOTED_IDENT, K::QUOTED_IDENTIFIER);
     } else {
         token_node(p, K::IDENT, K::IDENTIFIER);
     }
@@ -1087,7 +1129,7 @@ fn literal(p: &mut Parser<'_>) -> CompletedMarker {
 }
 
 /// A constant whose number may have a sign, after `:` in a match and in a map. Elsewhere in an
-/// expression the sign is an operator.
+/// expression the sign is an operator, and a command that takes a constant takes no negative one.
 #[verus_spec(
     requires
         ready(*old(p)),

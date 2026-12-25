@@ -1408,3 +1408,66 @@ fn a_quoted_type_is_checked() {
     }
     assert!(!codes("ROW a = 1::`foo`").is_empty());
 }
+
+/// #5359: Elasticsearch's grammar reads these and its `LogicalPlanBuilder` or its lexer refuses
+/// them, all when it parses the query.
+#[test]
+fn a_value_elasticsearch_refuses_is_reported() {
+    let errors = |q: &str| -> Vec<String> {
+        analyze(q)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::ESQL_PARSE_ERROR && d.severity == Severity::Error)
+            .map(|d| d.message)
+            .collect()
+    };
+    for (q, message) in [
+        ("FROM a | LIMIT 1.5", "whole number, not `1.5`"),
+        ("FROM a | LIMIT \"x\"", "whole number, not `\"x\"`"),
+        ("FROM a | LIMIT null", "whole number"),
+        ("FROM a | LIMIT 2147483648", "whole number"),
+        ("FROM a | LIMIT 1 day", "whole number"),
+        ("FROM a | SAMPLE 0", "between 0 and 1"),
+        ("FROM a | SAMPLE 1", "between 0 and 1"),
+        ("FROM a | SAMPLE 1.5", "between 0 and 1"),
+        ("FROM a | SAMPLE \"x\"", "between 0 and 1"),
+        ("FROM a METADATA _id, ?p", "not the parameter `?p`"),
+        ("FROM a METADATA ??p", "not the parameter `??p`"),
+        ("SET a = {\"b\": -1}; FROM a", "has no sign"),
+        ("SET a = [1, +1]; FROM a", "has no sign"),
+        ("SET a = 1;", "a query must follow"),
+        ("SET a = 1; SET b = 2;", "a query must follow"),
+    ] {
+        let found = errors(q);
+        assert_eq!(found.len(), 1, "{q}: {found:?}");
+        assert!(found[0].contains(message), "{q}: {found:?}");
+    }
+    for q in [
+        "FROM a | LIMIT 0",
+        "FROM a | LIMIT 2147483647 BY b",
+        "FROM a | LIMIT ?n",
+        "FROM a | SAMPLE 0.5",
+        "FROM a | SAMPLE 1e-3",
+        "FROM a | SAMPLE ?p",
+        "FROM a METADATA _id, x?p",
+        "FROM a METADATA ?p-x",
+        "SET a = {\"b\": 1}; SET b = [1]; FROM a | WHERE b == -1",
+    ] {
+        assert_eq!(errors(q), Vec::<String>::new(), "{q}");
+    }
+}
+
+/// #5359: a function in backquotes is the function it names, for every check.
+#[test]
+fn a_quoted_function_is_checked_as_the_one_it_names() {
+    let codes =
+        |q: &str| -> Vec<String> { analyze(q).diagnostics.into_iter().map(|d| d.code).collect() };
+    for name in ["abs", "nosuch", "count"] {
+        assert_eq!(
+            codes(&format!("FROM a | EVAL x = `{name}`(y)")),
+            codes(&format!("FROM a | EVAL x = {name}(y)")),
+            "{name}"
+        );
+    }
+    assert!(codes("FROM a | EVAL x = `nosuch`(y)").contains(&codes::ESQL_UNKNOWN_FUNCTION.into()));
+}

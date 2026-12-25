@@ -177,7 +177,7 @@ HighlightCommand =
 
 DenseVectorCommand = 'dense_vector' PrimaryExpression? (('=' | ',' | 'on') PrimaryExpression)* NamedParameters?
 
-FillNullCommand = 'fillnull' value:Constant 'on' NamePattern (',' NamePattern)*
+FillNullCommand = 'fillnull' value:FillValue? 'default'? 'on' NamePattern (',' NamePattern)*
 
 UnknownCommand = name:CommandName (String | UnknownText)*
 
@@ -232,7 +232,7 @@ InlineCast = value:PrimaryExpression '::' type_name:TypeName
 TypeName = Identifier? QuotedIdentifier?
 
 FunctionCall =
-  (Identifier | BooleanExpression) '('
+  (Identifier | QuotedIdentifier | BooleanExpression) '('
   (Star | BooleanExpression (',' BooleanExpression)* (',' MapExpression)?)?
   ')'
 
@@ -260,6 +260,8 @@ String = 'string_lit'
 
 // Choices that are no node of their own in the tree.
 MapValue = Constant | UnaryExpression | MapExpression
+
+FillValue = Constant | UnaryExpression
 
 OptionName = Identifier | QuotedIdentifier
 

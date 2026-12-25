@@ -162,8 +162,10 @@ impl Catalog {
             .find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
-    /// Function names are case-insensitive; aliases resolve to their function.
+    /// Function names are case-insensitive; aliases resolve to their function, and a name in
+    /// backquotes is the name.
     pub fn function(&self, name: &str) -> Option<&FunctionRow> {
+        let name = name.trim_matches('`');
         if self.is_bundled() {
             static INDEX: OnceLock<NameIndex> = OnceLock::new();
             let index = INDEX.get_or_init(|| {
