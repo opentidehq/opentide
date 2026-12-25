@@ -2318,16 +2318,17 @@ mod tests {
                 found.entry.help.unwrap(),
             )
         };
-        let declare = |name: &str, system: &str| {
+        let declare = |code: &str, name: &str, system: &str| {
             format!(
-                "declare it once: a [[logsources]] entry with name = {name} and system = \"{system}\" in visibility.toml"
+                "declare it once: a [[logsources]] entry with name = {name} and system = \"{system}\" in visibility.toml \
+                 (https://opentide.org/docs/cli/lint-rules/{code}/)"
             )
         };
         assert_eq!(
             found("kql_unknown_table", PlatformId::Sentinel, "Mine_CL", None),
             (
                 Some(("sentinel::Mine_CL".to_owned(), 1)),
-                declare("\"Mine_CL\"", "sentinel")
+                declare("kql_unknown_table", "\"Mine_CL\"", "sentinel")
             )
         );
         assert_eq!(
@@ -2339,7 +2340,7 @@ mod tests {
             ),
             (
                 Some(("splunk::winevt".to_owned(), 1)),
-                declare("\"WinEvt\"", "splunk")
+                declare("spl_dataset_not_declared", "\"WinEvt\"", "splunk")
             )
         );
         let (subject, help) = found(
