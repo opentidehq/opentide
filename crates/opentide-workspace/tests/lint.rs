@@ -604,6 +604,27 @@ mod lint {
         assert_eq!(shown, ["T1685", "T1686", "T0807"]);
     }
 
+    /// The editor sees one file, so it cannot say that a comment on a copy
+    /// covers nothing.
+    #[test]
+    fn the_editor_leaves_a_comment_on_a_copy_alone() {
+        let unused = |code: &str| {
+            let text = rule(U1, "A").replace(
+                "configurations: {}",
+                &format!("configurations: {{}}  # opentide:allow {code} -- why"),
+            );
+            let (allowed, faults) =
+                opentide_workspace::lint::levels::Levels::default().settle(None, &text, &[], false);
+            assert!(allowed.is_empty());
+            faults
+                .iter()
+                .map(|fault| fault.code.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(unused("query_copied").is_empty());
+        assert_eq!(unused("false_positives_empty"), ["allow_unused"]);
+    }
+
     /// Two files with an edit at the same place: each finding is told its own.
     #[test]
     fn a_fix_is_told_to_the_finding_of_its_file() {
