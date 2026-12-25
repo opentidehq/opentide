@@ -187,10 +187,8 @@ fn explain_compiles_after_the_tenant_s_modifiers_and_fails_what_cannot() {
         text(sentinel, "compiled"),
         "P\n| where not((Computer =~ \"s\"))"
     );
-    assert_eq!(
-        items(&platforms[1], "queries")[0].get("compiled"),
-        Some(&Json::Null)
-    );
+    // A HarfangLab rule has no query to show.
+    assert!(items(&platforms[1], "queries").is_empty());
     assert!(text(&platforms[1], "error").starts_with("exclusion_unsupported: "));
 
     let report = run(dir.path(), |cx| {
@@ -237,7 +235,7 @@ fn a_manual_tenant_takes_the_entries_of_the_rules_that_list_it() {
     let found = rows(dir.path(), &Filters::default());
     assert_eq!(names(&found), ["gone", "scanner", "soon"]);
     assert_eq!(held(&found[0]), ["sentinel/lab false changed"]);
-    assert_eq!(held(&found[1]), ["crowdstrike/prod true none"]);
+    assert_eq!(held(&found[1]), ["harfanglab/prod true none"]);
     let report = run(dir.path(), |cx| explain(SCAN, "prod", only, cx));
     assert_ne!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
     assert!(
@@ -260,7 +258,7 @@ fn a_manual_tenant_takes_the_entries_of_the_rules_that_list_it() {
     assert_eq!(held(&found[0]), ["sentinel/prod false none"]);
     assert_eq!(
         held(&found[1]),
-        ["sentinel/prod true none", "crowdstrike/prod true none"]
+        ["sentinel/prod true none", "harfanglab/prod true none"]
     );
     let report = run(dir.path(), |cx| explain(SCAN, "prod", only, cx));
     assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
