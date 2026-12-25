@@ -681,6 +681,9 @@ fn count_up(w: &Here<'_>, rule: &Alert, by: Option<&String>, past: Past) -> Resu
     proof_with! { Ghost(alert_of(*rule)) }
     let counted = guarded(w, &rule.guardrails, by);
     let counted = counted?;
+    let seen = (past.counts.len() as u64).saturating_add(past.raised.len() as u64);
+    w.budget
+        .spend(seen.saturating_mul(rule.guardrails.len() as u64) / 128)?;
     let mut past = past;
     proof_decl! { let ghost was = past; }
     past.counts.push((w.times.now, counted));
@@ -1022,7 +1025,7 @@ pub(crate) fn history(
             continue;
         }
         let turn = &turns[i];
-        budget.spend(t.events.len() as u64 / 8)?;
+        budget.spend(t.events.len() as u64 / 8 + 1)?;
         let had = (past.raised.len(), past.known.len());
         let events = arrived(t, turn.times.now);
         let w = Here {

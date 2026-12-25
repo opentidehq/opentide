@@ -1,8 +1,8 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-46 queries: 0 with neither, 9 with a box, 44 with an open value
-    39  open exabeam:field_words
+47 queries: 0 with neither, 9 with a box, 45 with an open value
+    40  open exabeam:field_words
      8  open exabeam:group_case
      8  open exabeam:group_missing
      6  box key column (unresolved)

@@ -66,6 +66,7 @@ use crate::view::{
     argument_of, arguments_of, cases_of, columns_of, function_of, opaque_of, open_predicate_of,
     open_term_of, plan_of, predicate_of, predicates_of, term_of, terms_of, test_of,
 };
+use crate::work::find_column;
 
 verus! {
 
@@ -180,7 +181,7 @@ fn term_here(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
         broadcast use {lemma_field, lemma_const, lemma_choose, lemma_bool, lemma_param, lemma_element, lemma_run};
     }
     match x {
-        Term::Field(name, of) => Ok(field(at, name.as_str(), of.as_ref())),
+        Term::Field(name, of) => field(w, at, name.as_str(), of.as_ref()),
         Term::Const(v) => Ok(again(v)),
         Term::Call(..) => call_of(w, x, at),
         Term::Choose(cases, otherwise) => match first_case(w, cases, at)? {
@@ -308,7 +309,8 @@ pub(crate) fn time(at: Option<i64>) -> Value {
 /// "The row's value", of another side where `of` names one.
 #[verus_spec(r =>
     ensures
-        value_of(r) == opentide_semantics::value::one(
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Ok(r) ==> value_of(r) == opentide_semantics::value::one(
             opentide_semantics::value::column(
                 Means::Map(
                     match of {
@@ -324,7 +326,7 @@ pub(crate) fn time(at: Option<i64>) -> Value {
             ),
         ),
 )]
-fn field(at: Scope<'_>, name: &str, of: Option<&String>) -> Value {
+fn field(w: &Here<'_>, at: Scope<'_>, name: &str, of: Option<&String>) -> Result<Value, Ended> {
     let nothing: Vec<(String, Value)> = Vec::new();
     proof! { assert(record_of(nothing) =~= Seq::empty()); }
     let row = match of {
@@ -334,7 +336,8 @@ fn field(at: Scope<'_>, name: &str, of: Option<&String>) -> Value {
             None => &nothing,
         },
     };
-    again(one(&column_of_row(row, characters(name).as_slice())))
+    find_column(w.budget, row, name)?;
+    Ok(again(one(&column_of_row(row, characters(name).as_slice()))))
 }
 
 /// The value of an open one.
@@ -1080,7 +1083,7 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
     let v = term(w, &p.test, at)?;
     let values = terms(w, &p.values, at)?;
     let of = testing(w.env, p)?;
-    hold_test(w.budget, of.by.op, &v, &values)?;
+    hold_test(w.budget, of.by, &v, &values)?;
     match test(of, &v, &values) {
         Some(t) => Ok(t),
         None => Err(Ended::Lacks(Lacks::Function(Kernel::LetterCase))),

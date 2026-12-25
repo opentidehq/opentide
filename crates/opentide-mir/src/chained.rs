@@ -24,6 +24,7 @@ use crate::sides::all_matches;
 use crate::stand::key_of;
 use crate::stand::{same_key, stand};
 use crate::value::Value;
+use crate::work::compare_value;
 
 /// What a `path` knows of a link row.
 #[verus_verify]
@@ -221,7 +222,7 @@ fn follows(links: &Vec<Linked>, chain: &Vec<usize>, j: usize) -> bool {
         are_rows(chain@, links@.len() as int),
         are_chains(old(open)@, links@.len() as int),
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
         r is Ok ==> are_chains(final(open)@, links@.len() as int),
         r is Ok ==> to_do(links_of(links@), max, all_matches(final(open)@)) == longer(
             links_of(links@),
@@ -237,7 +238,7 @@ fn go_on(
     chain: &Vec<usize>,
     budget: &Budget,
 ) -> Result<(), Ended> {
-    budget.compare(links.len())?;
+    compare_value(budget, &links[chain[chain.len() - 1]].to, links.len())?;
     let mut j = links.len();
     proof_decl! {
         let ghost all = links_of(links@);
@@ -375,7 +376,9 @@ fn firsts(links: &Vec<Linked>, max: Option<u64>) -> Vec<Vec<usize>> {
         match r {
             Ok(r) => are_chains(r@, links@.len() as int) && all_matches(r@) == first_chains(
                 links_of(links@), most_of(max), links@.len()),
-            Err(why) => why == Ended::Lacks(Lacks::Budget),
+            Err(why) => why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(
+                Lacks::Depth,
+            ),
         },
 )]
 pub(crate) fn all_chains(

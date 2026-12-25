@@ -333,6 +333,60 @@ fn mixed_boolean() {
     );
 }
 
+/// The findings of `code` in a Logs Search: where each is, and what it names.
+fn placed(source: &str, code: &str) -> Vec<(usize, usize, String)> {
+    findings(source, Profile::Search)
+        .into_iter()
+        .filter(|f| f.code == code)
+        .map(|f| {
+            let named = f.message.split('`').nth(1).unwrap_or_default().to_owned();
+            (f.span.start, f.span.end, named)
+        })
+        .collect()
+}
+
+/// #5198: a lower-case operator is one between two operands that are not free text, one whole
+/// word, and the finding is on that word whatever the spaces around it.
+#[test]
+fn a_lowercase_operator_is_a_whole_word_between_two_fields() {
+    let at = |source| placed(source, codes::DATADOG_LOWERCASE_OPERATOR);
+    assert_eq!(at("@a:1  and  @b:2"), [(6, 9, "and".to_owned())]);
+    assert_eq!(at("@a:1 And @b:2"), [(5, 8, "And".to_owned())]);
+    for free in [
+        "@a:1 and \"p\"",
+        "@a:1 and b",
+        "a and @b:2",
+        "and @b:2",
+        "@a:1 and",
+        "@a:1 and* @b:2",
+        "@a:1 and and @b:2",
+        "@a:1 AND @b:2",
+    ] {
+        assert_eq!(at(free), [], "{free}");
+    }
+    // In a value group every operand is a word: one of them is enough.
+    assert_eq!(at("@a:(x  or y)"), [(7, 9, "or".to_owned())]);
+}
+
+/// #5198: the finding is on the word that holds the operator, not on the term's first.
+#[test]
+fn a_glued_operator_is_placed_on_its_word() {
+    let at = |source| placed(source, codes::DATADOG_SYMBOL_OPERATOR);
+    let found = findings("c*a&&b", Profile::Search);
+    let glued: Vec<_> = found
+        .iter()
+        .filter(|f| f.code == codes::DATADOG_SYMBOL_OPERATOR)
+        .collect();
+    assert_eq!(glued.len(), 1);
+    assert_eq!((glued[0].span.start, glued[0].span.end), (2, 6));
+    assert!(
+        glued[0].message.contains("(`a&&b`)"),
+        "{}",
+        glued[0].message
+    );
+    assert_eq!(at("a&b|c"), []);
+}
+
 #[test]
 fn lowercase_operator() {
     assert_eq!(

@@ -283,6 +283,99 @@ fn foreign_functions_name_the_exabeam_form() {
     assert!(r.diagnostics[0].message.contains("NOT user:value"));
 }
 
+/// What the grammar of exabeam-1.0 refuses and the parser took (#5217).
+#[test]
+fn a_query_the_grammar_refuses_is_an_error() {
+    for query in [
+        "a: AND b:\"c\"",
+        "OR:\"x\"",
+        "a AND OR(b)",
+        "a:AND(b)",
+        "a:to",
+        "a:(b, in)",
+        "WHERE a:\"b\" AND LIMIT 5",
+        "WHERE a:\"b\" OR select c",
+        "WHERE SELECT a",
+        "SELECT a AS b.c",
+        "SELECT a AS b-c",
+        "SELECT a AS bé",
+        "SELECT a AS GROUP-BY",
+        "FROM a.b c:\"d\"",
+        "a:RGX(\"x\",)",
+        "SELECT RGX_EXTRACT(a \"x\")",
+        "SELECT RGX_EXTRACT(a, \"x\",)",
+        "SELECT a | FOREACH a [FOREACH b [SELECT c]]",
+        "SELECT a | FOREACH a [WHERE b:@]",
+        "SELECT a | FOREACH a [WHERE b:@1]",
+        "SELECT a | FOREACH a [WHERE b:@and]",
+        "time: AND a:\"b\"",
+        "count:[1 TOx 5]",
+        "SELECT NOT",
+        "SELECT a, and",
+        "SELECT COUNT(or)",
+        "SELECT a GROUP-BY not",
+        "WHERE a: LIMIT 5",
+        "WHERE a: SELECT b",
+        "WHERE a:\"b\" limit:\"5\"",
+        "a:\"x\0y\"",
+    ] {
+        let found = codes_of(query, Profile::Search);
+        assert!(
+            found.contains(&codes::EXABEAM_PARSE_ERROR),
+            "{query}: {found:?}"
+        );
+    }
+    for query in [
+        "SELECT RGX_EXTRACT(\"x\", user)",
+        "SELECT RGX_EXTRACT(\"x\", \"y\")",
+    ] {
+        assert_eq!(
+            codes_of(query, Profile::Search),
+            [codes::EXABEAM_FUNCTION_ARITY],
+            "{query}"
+        );
+    }
+    assert_eq!(
+        codes_of("src_ip:[10.0.0.0/008]", Profile::Search),
+        [codes::EXABEAM_RANGE]
+    );
+    // A string that does not end hides the pipe after it.
+    assert_eq!(
+        codes_of("user:\"x\0\" | b", Profile::Rule),
+        [codes::EXABEAM_PARSE_ERROR]
+    );
+    for query in ["*\"x\"", "*| SELECT user"] {
+        assert!(
+            codes_of(query, Profile::Search).contains(&codes::EXABEAM_BARE_WILDCARD),
+            "{query}"
+        );
+    }
+}
+
+/// What the grammar accepts and the parser refused (#5217), and its neighbours.
+#[test]
+fn a_query_the_grammar_accepts_is_no_error() {
+    for query in [
+        "from-host:\"x\"",
+        "limit-of:\"x\" AND group-by-x:\"y\"",
+        "web in-reply:\"x\"",
+        "WHERE a:\"b\" AND limit:\"5\"",
+        "to:\"joe\" AND in:\"x\"",
+        "WHERE (web OR limit)",
+        "a IN \"b\" . \"c\"",
+        "count:[-10 TO-5]",
+        "SELECT from",
+        "known as speedlimit zone",
+        "SELECT a | FOREACH a [WHERE b < @a AND c:(@a, @a.b)]",
+    ] {
+        let found: Vec<&str> = codes_of(query, Profile::Search)
+            .into_iter()
+            .filter(|c| !crate::is_warning(c))
+            .collect();
+        assert!(found.is_empty(), "{query}: {found:?}");
+    }
+}
+
 #[test]
 fn deep_nesting_is_a_parse_error_not_a_crash() {
     let deep = format!("{}a:\"b\"{}", "(".repeat(5000), ")".repeat(5000));
@@ -290,13 +383,11 @@ fn deep_nesting_is_a_parse_error_not_a_crash() {
     assert!(found.contains(&codes::EXABEAM_PARSE_ERROR), "{found:?}");
     let nots = format!("{}a:\"b\"", "NOT ".repeat(5000));
     assert!(codes_of(&nots, Profile::Rule).contains(&codes::EXABEAM_PARSE_ERROR));
-    // FOREACH in a FOREACH's body, which overflowed the stack.
+    // FOREACH in a FOREACH's body, which overflowed the stack, is an error at the second.
     let foreach = format!("a:b | {}", "FOREACH a [".repeat(50_000));
     let found = codes_of(&foreach, Profile::Search);
     assert!(found.contains(&codes::EXABEAM_PARSE_ERROR), "{found:?}");
     assert!(!crate::analyze(&foreach).diagnostics.is_empty());
-    let within = format!("a:b | {}c{}", "FOREACH a [".repeat(150), "]".repeat(150));
-    assert!(!codes_of(&within, Profile::Search).contains(&codes::EXABEAM_PARSE_ERROR));
     // A long flat query is fine.
     let wide = vec![r#"process_name:"a.exe""#; 3000].join(" OR ");
     assert!(codes_of(&wide, Profile::Rule).is_empty());

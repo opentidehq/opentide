@@ -17,6 +17,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Order, Text, numbers};
 use opentide_semantics::words::Edges;
 
+use crate::budget::{self, Budget};
 use crate::given::{Ended, Environment, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lacking};
@@ -215,7 +216,7 @@ proof fn lemma_time_more(times: Seq<int>, later: Seq<int>, i: int)
 
 } // verus!
 
-/// Puts a moment behind those no later.
+/// Puts a moment behind those no later, and says how many were later.
 #[verus_spec(
     with
         Ghost(events): Ghost<Seq<Event>>,
@@ -228,7 +229,7 @@ proof fn lemma_time_more(times: Seq<int>, later: Seq<int>, i: int)
         forall|n: int| started(old(out)@, n) && (x.by matches Some(k) ==> k < n)
             ==> #[trigger] started(final(out)@, n),
 )]
-fn put(out: &mut Vec<Moment>, x: Moment) {
+fn put(out: &mut Vec<Moment>, x: Moment) -> usize {
     let mut i = out.len();
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -248,7 +249,9 @@ fn put(out: &mut Vec<Moment>, x: Moment) {
         lemma_place(all, moment_of(events, x), i as int);
         assert(moments_of(events, out@.insert(i as int, x)) =~= all.insert(i as int, moment_of(events, x)));
     }
+    let passed = out.len() - i;
     out.insert(i, x);
+    passed
 }
 
 /// How much later the same window is read again.
@@ -286,6 +289,16 @@ fn reruns(env: &Environment, of: &Vec<Choice<i64>>) -> Result<Vec<i64>, Ended> {
     Ok(all)
 }
 
+/// Holds so many moments more, and the runs they become.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
+)]
+fn hold_moments(budget: &Budget, many: usize) -> Result<(), Ended> {
+    let many = (many as u64).saturating_add(1);
+    budget.hold(many.saturating_mul(128))
+}
+
 /// Puts the moments of one time among those of the times before.
 #[verus_spec(r =>
     with
@@ -302,7 +315,12 @@ fn reruns(env: &Environment, of: &Vec<Choice<i64>>) -> Result<Vec<i64>, Ended> {
             by_time(),
         ) && started(final(out)@, events.len() as int),
 )]
-fn put_time(out: &mut Vec<Moment>, from: i64, later: &Vec<i64>) -> Result<(), Ended> {
+fn put_time(
+    budget: &Budget,
+    out: &mut Vec<Moment>,
+    from: i64,
+    later: &Vec<i64>,
+) -> Result<(), Ended> {
     proof_decl! {
         let ghost whole = from_time(from as int, later@.map_values(|x: i64| x as int));
     }
@@ -312,7 +330,8 @@ fn put_time(out: &mut Vec<Moment>, from: i64, later: &Vec<i64>) -> Result<(), En
         by: None,
     };
     proof_with! { Ghost(events) }
-    put(out, first);
+    let passed = put(out, first);
+    budget.spend(passed as u64 / 256)?;
     proof! {
         lemma_sorted_more(before, moment_of(events, first));
         assert(before.push(moment_of(events, first)) =~= before + whole.take(1));
@@ -336,7 +355,8 @@ fn put_time(out: &mut Vec<Moment>, from: i64, later: &Vec<i64>) -> Result<(), En
             by: None,
         };
         proof_with! { Ghost(events) }
-        put(out, next);
+        let passed = put(out, next);
+        budget.spend(passed as u64 / 256)?;
         proof! {
             let some = before + whole.take(i + 1);
             lemma_sorted_more(some, moment_of(events, next));
@@ -367,6 +387,7 @@ fn at_times(env: &Environment, s: &Schedule, t: &Trace) -> Result<Vec<Moment>, E
         let ghost after = later@.map_values(|x: i64| x as int);
         let ghost times = trace_of(*t).times;
     }
+    let budget = budget::of(env);
     let mut out: Vec<Moment> = Vec::new();
     let mut i: usize = 0;
     proof! {
@@ -386,8 +407,9 @@ fn at_times(env: &Environment, s: &Schedule, t: &Trace) -> Result<Vec<Moment>, E
     ))]
     while i < t.times.len() {
         proof! { lemma_time_more(times, after, i as int); }
+        hold_moments(&budget, later.len())?;
         proof_with! { Ghost(t.events@), Ghost(from_times(times.take(i as int), after)), Ghost(*env) }
-        let done = put_time(&mut out, t.times[i], &later);
+        let done = put_time(&budget, &mut out, t.times[i], &later);
         done?;
         i += 1;
     }

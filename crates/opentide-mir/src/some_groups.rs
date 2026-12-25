@@ -89,7 +89,7 @@ proof fn lemma_every(of: Seq<int>, n: nat, x: int)
 )]
 #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
 pub(crate) fn all_groups(of: Grouping) -> Vec<Gathered> {
-    let Grouping { groups, alone } = of;
+    let Grouping { groups, alone, .. } = of;
     let mut out: Vec<Gathered> = Vec::with_capacity(groups.len());
     let mut i = groups.len();
     #[cfg_attr(verus_keep_ghost, verus_spec(

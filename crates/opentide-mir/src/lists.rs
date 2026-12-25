@@ -15,8 +15,20 @@ use opentide_semantics::value::{Order, Value as Means, key, keys};
 
 #[cfg(verus_keep_ghost)]
 use crate::double::ordering;
+#[cfg(verus_keep_ghost)]
+use crate::grouping::ints_of;
+#[cfg(verus_keep_ghost)]
+use crate::key_order::{lemma_chain, lemma_turn};
 use crate::keyed::again;
+use crate::sorted_keys::place_of;
+#[cfg(verus_keep_ghost)]
+use crate::sorted_keys::{Keys, lemma_alone, lemma_more_sorted, sorts};
+#[cfg(verus_keep_ghost)]
+use crate::sorting::below;
+use crate::sorting::{Stands, numbers_in_order};
 use crate::stand::{same_key, stand};
+#[cfg(verus_keep_ghost)]
+use crate::standing::lemma_sorted;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
@@ -60,15 +72,6 @@ pub fn present(of: &Vec<Value>) -> Vec<Value> {
     out
 }
 
-/// Whether some values hold one, as a key.
-#[verus_spec(r =>
-    ensures
-        r == has_key(values_of(*of), value_of(*one)),
-)]
-fn holds(of: &Vec<Value>, one: &Value) -> bool {
-    first_like(of, one).is_some()
-}
-
 /// Where a value first stands among some, as a key.
 #[verus_spec(r =>
     ensures
@@ -108,6 +111,7 @@ pub(crate) fn first_like(of: &Vec<Value>, one: &Value) -> Option<usize> {
 )]
 pub fn list_distinct(of: &Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
+    let mut sorted: Vec<usize> = Vec::new();
     let mut i: usize = 0;
     proof_decl! { let ghost all = values_of(*of); }
     proof! { assert(values_of(out) =~= formal::different(all.take(0))); }
@@ -117,6 +121,7 @@ pub fn list_distinct(of: &Vec<Value>) -> Vec<Value> {
             all == values_of(*of),
             all.len() == of@.len(),
             values_of(out) == formal::different(all.take(i as int)),
+            sorts(sorted@, out.keys()),
         decreases of@.len() - i,
     ))]
     while i < of.len() {
@@ -126,9 +131,31 @@ pub fn list_distinct(of: &Vec<Value>) -> Vec<Value> {
             assert(next.drop_last() =~= all.take(i as int));
             assert(next.last() == value_of(of@[i as int]));
         }
-        if !holds(&out, &of[i]) {
+        let count = out.len();
+        let (place, found) = place_of(&sorted, &out, &of[i]);
+        proof! {
+            let one = all[i as int];
+            assert(has_key(was, one) == found) by {
+                if found {
+                    let g = sorted@[place as int] as int;
+                    assert(was[g] == value_of(out@[g]));
+                }
+                assert forall|g: int| 0 <= g < was.len() && !found implies key(#[trigger] was[g])
+                    != key(one) by {
+                    assert(was[g] == value_of(out@[g]));
+                    lemma_alone(sorted@, out.keys(), key(one), place as int, found, g);
+                }
+            }
+        }
+        if !found {
+            proof_decl! { let ghost before = out.keys(); }
+            proof! { lemma_more_sorted(sorted@, before, key(all[i as int]), place as int); }
+            sorted.insert(place, count);
             out.push(again(&of[i]));
-            proof! { assert(values_of(out) =~= was.push(all[i as int])); }
+            proof! {
+                assert(values_of(out) =~= was.push(all[i as int]));
+                assert(out.keys() =~= before.push(key(all[i as int])));
+            }
         }
         i += 1;
     }
@@ -145,51 +172,39 @@ pub open(crate) spec fn by_key() -> spec_fn(Means, Means) -> Order {
 
 } // verus!
 
-/// Puts one more value in its place among some already in order.
-#[verus_spec(
-    ensures
-        values_of(*final(of)) == formal::placed(values_of(*old(of)), value_of(one), by_key()),
-)]
-fn place(of: &mut Vec<Value>, one: Value) {
-    let mut at = of.len();
-    proof_decl! { let ghost (all, x) = (values_of(*of), value_of(one)); }
-    proof! {
-        assert(all.take(at as int) =~= all);
-        assert(formal::placed(all, x, by_key()) + all.skip(at as int)
-            =~= formal::placed(all, x, by_key()));
+verus! {
+
+/// Values in the order of their keys.
+struct ByKey<'a> {
+    /// The values.
+    all: &'a Vec<Value>,
+}
+
+impl Stands for ByKey<'_> {
+    closed spec fn by(&self) -> spec_fn(int, int) -> Order {
+        |i: int, j: int| by_key()(value_of(self.all@[i]), value_of(self.all@[j]))
     }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            at <= of@.len(),
-            all == values_of(*of),
-            all.len() == of@.len(),
-            x == value_of(one),
-            formal::placed(all.take(at as int), x, by_key()) + all.skip(at as int)
-                == formal::placed(all, x, by_key()),
-        ensures
-            at == 0 || !(by_key()(all[at - 1], x) is After),
-        decreases at,
-    ))]
-    while at > 0 {
-        proof! { assert(all[at - 1] == value_of(of@[at - 1])); }
-        if !matches!(stand(&of[at - 1], &one), Ordering::Greater) {
-            break;
-        }
-        proof! {
-            let some = all.take(at as int);
-            assert(some.drop_last() =~= all.take(at - 1));
-            let less = formal::placed(all.take(at - 1), x, by_key());
-            assert(less.push(all[at - 1]) + all.skip(at as int) =~= less + all.skip(at - 1));
-        }
-        at -= 1;
+
+    closed spec fn many(&self) -> nat {
+        self.all@.len()
     }
-    proof_decl! { let ghost was = of@; }
-    of.insert(at, one);
-    proof! {
-        assert(of@ == was.insert(at as int, one));
-        assert(values_of(*of) =~= all.take(at as int).push(x) + all.skip(at as int));
+
+    closed spec fn whole(&self) -> bool {
+        true
+    }
+
+    proof fn lemma_order(&self, i: int, j: int, k: int) {
+        let key_at = |i: int| key(value_of(self.all@[i]));
+        lemma_chain(key_at(i), key_at(j), key_at(k));
+        lemma_turn(key_at(i), key_at(j));
+    }
+
+    fn stands(&self, i: usize, j: usize) -> (r: Ordering) {
+        stand(&self.all[i], &self.all[j])
     }
 }
+
+} // verus!
 
 /// The values in order, those tied as they stood.
 #[verus_spec(r =>
@@ -197,28 +212,45 @@ fn place(of: &mut Vec<Value>, one: Value) {
         values_of(r) == formal::sorted(values_of(*of), by_key()),
 )]
 pub fn list_sort(of: &Vec<Value>) -> Vec<Value> {
+    let by = ByKey { all: of };
+    let found = numbers_in_order(&by, of.len());
     let mut out: Vec<Value> = Vec::with_capacity(of.len());
     let mut i: usize = 0;
-    proof_decl! { let ghost all = values_of(*of); }
-    proof! { assert(values_of(out) =~= formal::sorted(all.take(0), by_key())); }
+    proof_decl! {
+        let ghost all = values_of(*of);
+        let ghost there = ints_of(found@).map_values(|i: int| all[i]);
+    }
+    proof! {
+        assert(all.take(all.len() as int) =~= all);
+        assert forall|i: int, j: int| 0 <= i < all.len() && 0 <= j < all.len() implies by_key()(all[i], all[j])
+            == #[trigger] by.by()(i, j) by {
+            assert(all[i] == value_of(of@[i]) && all[j] == value_of(of@[j]));
+        }
+        lemma_sorted(all, by_key(), by.by(), all.len());
+        assert(values_of(out) =~= there.take(0));
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= of@.len(),
+            i <= found@.len(),
             all == values_of(*of),
             all.len() == of@.len(),
-            values_of(out) == formal::sorted(all.take(i as int), by_key()),
-        decreases of@.len() - i,
+            below(ints_of(found@), of@.len() as int),
+            there == ints_of(found@).map_values(|i: int| all[i]),
+            values_of(out) == there.take(i as int),
+        decreases found@.len() - i,
     ))]
-    while i < of.len() {
+    while i < found.len() {
+        proof_decl! { let ghost was = values_of(out); }
+        proof! { assert(ints_of(found@)[i as int] == found@[i as int]); }
+        out.push(again(&of[found[i]]));
         proof! {
-            let next = all.take(i + 1);
-            assert(next.drop_last() =~= all.take(i as int));
-            assert(next.last() == value_of(of@[i as int]));
+            assert(there[i as int] == value_of(of@[found@[i as int] as int]));
+            assert(values_of(out) =~= was.push(there[i as int]));
+            assert(there.take(i as int + 1) =~= there.take(i as int).push(there[i as int]));
         }
-        place(&mut out, again(&of[i]));
         i += 1;
     }
-    proof! { assert(all.take(i as int) =~= all); }
+    proof! { assert(there.take(i as int) =~= there); }
     out
 }
 

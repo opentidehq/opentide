@@ -302,12 +302,56 @@ pub(crate) fn pieces(p: &[char], w: Wildcards, case: Case) -> Option<Vec<Piece>>
     Some(all)
 }
 
+/// The places from which the rest of a text matches the last parts of a
+/// pattern.
+#[verus_verify]
+enum Places {
+    /// Every one up to this.
+    Upto(usize),
+    /// These.
+    At(Vec<usize>),
+}
+
 verus! {
 
-/// Whether the rest of a text from each place on matches some parts.
-pub open(crate) spec fn answers(row: Seq<bool>, s: Seq<char>, p: Seq<formal::Piece>) -> bool {
-    &&& row.len() == s.len() + 1
-    &&& forall|j: int| 0 <= j <= s.len() ==> #[trigger] row[j] == glob(s.skip(j), p)
+/// Whether a place is one of them.
+spec fn has(of: Places, j: int) -> bool {
+    match of {
+        Places::Upto(m) => 0 <= j <= m,
+        Places::At(all) => among(all@, j),
+    }
+}
+
+/// Whether a place is in a list.
+spec fn among(all: Seq<usize>, j: int) -> bool {
+    exists|k: int| 0 <= k < all.len() && #[trigger] all[k] == j
+}
+
+/// A list with one more place in it.
+proof fn lemma_one_more(all: Seq<usize>, x: usize)
+    ensures
+        forall|j: int| #[trigger] among(all.push(x), j) == (among(all, j) || j == x),
+{
+    let more = all.push(x);
+    assert forall|j: int| #[trigger] among(more, j) == (among(all, j) || j == x) by {
+        if among(all, j) {
+            let k = choose|k: int| 0 <= k < all.len() && #[trigger] all[k] == j;
+            assert(more[k] == j);
+        }
+        if j == x {
+            assert(more[all.len() as int] == j);
+        }
+        if among(more, j) {
+            let k = choose|k: int| 0 <= k < more.len() && #[trigger] more[k] == j;
+            assert(k < all.len() ==> all[k] == j);
+        }
+    }
+}
+
+/// Whether they are those from which a text matches some parts.
+spec fn answers(of: Places, s: Seq<char>, p: Seq<formal::Piece>) -> bool {
+    &&& forall|j: int| #[trigger] has(of, j) ==> 0 <= j <= s.len()
+    &&& forall|j: int| 0 <= j <= s.len() ==> has(of, j) == #[trigger] glob(s.skip(j), p)
 }
 
 /// What one part more in front asks at a place.
@@ -335,84 +379,302 @@ proof fn lemma_glob(s: Seq<char>, j: int, p: Seq<formal::Piece>)
     }
 }
 
-} // verus!
-
-/// A list of as many `false`.
-#[verus_spec(r =>
+/// A run matches from a place when the parts behind it do from there or later.
+proof fn lemma_run(s: Seq<char>, j: int, p: Seq<formal::Piece>)
+    requires
+        0 <= j <= s.len(),
+        p.len() > 0,
+        p[0] is Run,
     ensures
-        r@.len() == n,
-        forall|k: int| 0 <= k < n ==> !#[trigger] r@[k],
-)]
-fn blank(n: usize) -> Vec<bool> {
-    let mut all: Vec<bool> = Vec::with_capacity(n);
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            all@.len() <= n,
-            forall|k: int| 0 <= k < all@.len() ==> !#[trigger] all@[k],
-        decreases n - all@.len(),
-    ))]
-    while all.len() < n {
-        all.push(false);
+        glob(s.skip(j), p) == exists|k: int|
+            j <= k <= s.len() && #[trigger] glob(s.skip(k), p.skip(1)),
+    decreases s.len() - j,
+{
+    lemma_glob(s, j, p);
+    if j < s.len() {
+        lemma_run(s, j + 1, p);
     }
-    all
 }
 
-/// The answers with the part at `i` in front, from those without it.
+} // verus!
+
+/// The last of some places.
+#[verus_spec(r =>
+    ensures
+        r is None == (of@.len() == 0),
+        r matches Some(most) ==> (exists|k: int| 0 <= k < of@.len() && #[trigger] of@[k] == most)
+            && forall|k: int| 0 <= k < of@.len() ==> #[trigger] of@[k] <= most,
+)]
+fn last_of(of: &Vec<usize>) -> Option<usize> {
+    if of.is_empty() {
+        return None;
+    }
+    let mut most: usize = of[0];
+    let mut i: usize = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= of@.len(),
+            exists|k: int| 0 <= k < of@.len() && #[trigger] of@[k] == most,
+            forall|k: int| 0 <= k < i ==> #[trigger] of@[k] <= most,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if of[i] > most {
+            most = of[i];
+        }
+        i += 1;
+    }
+    Some(most)
+}
+
+/// The places with a run in front.
+#[verus_spec(r =>
+    with
+        Ghost(s): Ghost<Seq<char>>,
+        Ghost(p): Ghost<Seq<formal::Piece>>,
+    requires
+        p.len() > 0,
+        p[0] is Run,
+        answers(after, s, p.skip(1)),
+    ensures
+        answers(r, s, p),
+)]
+fn with_run(after: Places) -> Places {
+    proof_decl! { let ghost was = after; }
+    let r = match after {
+        Places::Upto(m) => Places::Upto(m),
+        Places::At(all) => match last_of(&all) {
+            Some(most) => Places::Upto(most),
+            None => Places::At(all),
+        },
+    };
+    proof! {
+        assert forall|j: int| #[trigger] has(r, j) implies 0 <= j <= s.len() by {
+            if let Places::Upto(m) = r {
+                assert(has(was, m as int));
+            }
+        }
+        assert forall|j: int| 0 <= j <= s.len() implies has(r, j) == #[trigger] glob(s.skip(j), p) by {
+            lemma_run(s, j, p);
+            if let Places::Upto(m) = r {
+                assert(has(was, m as int));
+                assert(glob(s.skip(m as int), p.skip(1)));
+            }
+            assert forall|k: int| j <= k <= s.len() && #[trigger] glob(s.skip(k), p.skip(1)) implies has(r, j) by {
+                assert(has(was, k));
+            }
+        }
+    }
+    r
+}
+
+/// The places with one more character in front.
+#[verus_spec(r =>
+    with
+        Ghost(s): Ghost<Seq<char>>,
+        Ghost(p): Ghost<Seq<formal::Piece>>,
+    requires
+        p.len() > 0,
+        p[0] is One,
+        answers(*after, s, p.skip(1)),
+    ensures
+        answers(r, s, p),
+)]
+fn with_one(after: &Places) -> Places {
+    let r = match after {
+        Places::Upto(0) => Places::At(Vec::new()),
+        Places::Upto(m) => Places::Upto(*m - 1),
+        Places::At(all) => {
+            let mut out: Vec<usize> = Vec::new();
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    forall|j: int| #[trigger] among(out@, j) ==> 0 <= j && among(all@, j + 1),
+                    forall|k: int| 0 <= k < i && #[trigger] all@[k] > 0 ==> among(out@, all@[k] - 1),
+                decreases all@.len() - i,
+            ))]
+            while i < all.len() {
+                if all[i] > 0 {
+                    let x = all[i] - 1;
+                    proof! {
+                        lemma_one_more(out@, x);
+                        assert(all@[i as int] == x + 1);
+                        assert(among(all@, x + 1));
+                    }
+                    out.push(x);
+                }
+                i += 1;
+            }
+            Places::At(out)
+        }
+    };
+    proof! {
+        assert forall|j: int| 0 <= j implies #[trigger] has(r, j) == has(*after, j + 1) by {
+            if let Places::At(all) = after {
+                if among(all@, j + 1) {
+                    let k = choose|k: int| 0 <= k < all@.len() && #[trigger] all@[k] == j + 1;
+                    assert(all@[k] > 0);
+                }
+            }
+        }
+        assert forall|j: int| #[trigger] has(r, j) implies 0 <= j <= s.len() by {
+            assert(has(*after, j + 1));
+        }
+        assert forall|j: int| 0 <= j <= s.len() implies has(r, j) == #[trigger] glob(s.skip(j), p) by {
+            lemma_glob(s, j, p);
+            assert(has(r, j) == has(*after, j + 1));
+        }
+    }
+    r
+}
+
+/// The places with a text in front.
+#[verus_spec(r =>
+    with
+        Ghost(p): Ghost<Seq<formal::Piece>>,
+    requires
+        p.len() > 0,
+        p[0] == formal::Piece::Is(c@),
+        answers(*after, s@, p.skip(1)),
+    ensures
+        answers(r, s@, p),
+)]
+fn with_text(s: &[char], c: &[char], after: &Places) -> Places {
+    let mut out: Vec<usize> = Vec::new();
+    let many = c.len();
+    match after {
+        Places::Upto(m) => {
+            proof! { assert(has(*after, *m as int)); }
+            let mut at: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    many == c@.len(),
+                    *m <= s@.len(),
+                    at == 0 || at + many <= *m + 1,
+                    forall|j: int| #[trigger] among(out@, j) ==> 0 <= j && j + many <= *m && starts(
+                        s@.skip(j), c@),
+                    forall|j: int| 0 <= j < at && #[trigger] starts(s@.skip(j), c@) ==> among(out@, j),
+                ensures
+                    forall|j: int| 0 <= j && j + many <= *m && #[trigger] starts(s@.skip(j), c@) ==> among(out@, j),
+                decreases *m + 1 - at,
+            ))]
+            while many <= *m && at <= *m - many {
+                if starts_at(s, at, c) {
+                    proof! { lemma_one_more(out@, at); }
+                    out.push(at);
+                }
+                if at == *m - many {
+                    break;
+                }
+                at += 1;
+            }
+        }
+        Places::At(all) => {
+            proof! {
+                assert forall|j: int| #[trigger] among(all@, j) implies 0 <= j <= s@.len() by {
+                    assert(has(*after, j));
+                }
+            }
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    many == c@.len(),
+                    forall|j: int| #[trigger] among(all@, j) ==> 0 <= j <= s@.len(),
+                    forall|j: int| #[trigger] among(out@, j) ==> 0 <= j && among(all@, j + many)
+                        && starts(s@.skip(j), c@),
+                    forall|k: int| 0 <= k < i && #[trigger] all@[k] >= many && starts(
+                        s@.skip(all@[k] - many), c@) ==> among(out@, all@[k] - many),
+                decreases all@.len() - i,
+            ))]
+            while i < all.len() {
+                proof! { assert(among(all@, all@[i as int] as int)); }
+                if all[i] >= many && starts_at(s, all[i] - many, c) {
+                    let x = all[i] - many;
+                    proof! {
+                        lemma_one_more(out@, x);
+                        assert(among(all@, x + many));
+                    }
+                    out.push(x);
+                }
+                i += 1;
+            }
+        }
+    }
+    let r = Places::At(out);
+    proof! {
+        assert forall|j: int| #[trigger] has(r, j) implies 0 <= j && has(*after, j + many) by {}
+        assert forall|j: int| #[trigger] has(r, j) implies 0 <= j <= s@.len() by {
+            assert(has(*after, j + many));
+        }
+        assert forall|j: int| 0 <= j <= s@.len() implies has(r, j) == #[trigger] glob(s@.skip(j), p) by {
+            lemma_glob(s@, j, p);
+            if has(r, j) {
+                assert(has(*after, j + many));
+            }
+            if starts(s@.skip(j), c@) && has(*after, j + many) {
+                if let Places::At(all) = after {
+                    let k = choose|k: int| 0 <= k < all@.len() && #[trigger] all@[k] == j + many;
+                    assert(all@[k] >= many);
+                }
+                assert(has(r, j));
+            }
+        }
+    }
+    r
+}
+
+/// The places with the part at `i` in front, from those without it.
 #[verus_spec(r =>
     requires
         i < p@.len(),
-        answers(after@, s@, pieces_of(p@).skip(i + 1)),
+        answers(after, s@, pieces_of(p@).skip(i + 1)),
     ensures
-        answers(r@, s@, pieces_of(p@).skip(i as int)),
+        answers(r, s@, pieces_of(p@).skip(i as int)),
 )]
-fn before(s: &[char], p: &Vec<Piece>, i: usize, after: &Vec<bool>) -> Vec<bool> {
+fn before(s: &[char], p: &Vec<Piece>, i: usize, after: Places) -> Places {
     proof_decl! { let ghost parts = pieces_of(p@).skip(i as int); }
     proof! {
         assert(parts.skip(1) =~= pieces_of(p@).skip(i + 1));
         assert(parts[0] == piece_of(p@[i as int]));
     }
-    let size = s.len();
-    let mut row = blank(after.len());
-    let mut at: usize = after.len();
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            size == s@.len(),
-            at <= row@.len() == s@.len() + 1,
-            i < p@.len(),
-                answers(after@, s@, parts.skip(1)),
-            parts.len() > 0,
-            parts[0] == piece_of(p@[i as int]),
-            forall|k: int| at <= k <= s@.len() ==> #[trigger] row@[k] == glob(s@.skip(k), parts),
-        decreases at,
-    ))]
-    while at > 0 {
-        at -= 1;
-        proof! { lemma_glob(s@, at as int, parts); }
-        let here = match &p[i] {
-            Piece::Run => after[at] || (at < s.len() && row[at + 1]),
-            Piece::One => at < s.len() && after[at + 1],
-            Piece::Is(c) => {
-                let many = c.len();
-                many <= size - at && starts_at(s, at, c.as_slice()) && after[at + many]
-            }
-        };
-        row.set(at, here);
+    match &p[i] {
+        Piece::Run => {
+            proof_with! { Ghost(s@), Ghost(parts) }
+            let r = with_run(after);
+            r
+        }
+        Piece::One => {
+            proof_with! { Ghost(s@), Ghost(parts) }
+            let r = with_one(&after);
+            r
+        }
+        Piece::Is(only) => {
+            proof_with! { Ghost(parts) }
+            let r = with_text(s, only.as_slice(), &after);
+            r
+        }
     }
-    row
 }
 
-/// "The whole text matches the pattern." The time it takes is the text's
-/// length times the pattern's, whatever the wildcards are.
+/// "The whole text matches the pattern." The time it takes is at most the
+/// text's length times the pattern's, whatever the wildcards are; a part that
+/// stands at few places takes no more than those.
 #[verus_spec(r =>
     ensures
         r == glob(s@, pieces_of(p@)),
 )]
+#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
 pub(crate) fn matches(s: &[char], p: &Vec<Piece>) -> bool {
-    let mut row = blank(s.len());
-    row.push(true);
+    let mut all: Vec<usize> = Vec::new();
+    all.push(s.len());
+    proof! { assert(all@ =~= Seq::empty().push(s.len())); }
+    let mut places = Places::At(all);
     let mut i: usize = p.len();
     proof! {
-        assert forall|j: int| 0 <= j <= s@.len() implies #[trigger] row@[j] == glob(
+        lemma_one_more(Seq::empty(), s.len());
+        assert forall|j: int| 0 <= j <= s@.len() implies has(places, j) == #[trigger] glob(
             s@.skip(j), pieces_of(p@).skip(p@.len() as int)) by {
             assert(s@.skip(j).len() == s@.len() - j);
         }
@@ -420,16 +682,41 @@ pub(crate) fn matches(s: &[char], p: &Vec<Piece>) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= p@.len(),
-                answers(row@, s@, pieces_of(p@).skip(i as int)),
+            answers(places, s@, pieces_of(p@).skip(i as int)),
         decreases i,
     ))]
     while i > 0 {
         i -= 1;
-        row = before(s, p, i, &row);
+        places = before(s, p, i, places);
     }
     proof! {
         assert(s@.skip(0) =~= s@);
         assert(pieces_of(p@).skip(0) =~= pieces_of(p@));
     }
-    row[0]
+    match &places {
+        Places::Upto(_) => true,
+        Places::At(all) => holds_start(all),
+    }
+}
+
+/// Whether the start is one of some places.
+#[verus_spec(r =>
+    ensures
+        r == among(of@, 0),
+)]
+fn holds_start(of: &Vec<usize>) -> bool {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] of@[k] != 0,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if of[i] == 0 {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }

@@ -267,12 +267,28 @@ fn tojson(p: &mut Parser<'_>) {
         } else if at_bare_boolean(p) {
             p.err_and_bump("expected `(` after the name");
         } else if at_call(p) {
-            expr::name_or_call(p);
+            typed_field(p);
         } else if !field_entry(p) {
             break;
         }
     }
     m.complete(p, K::TOJSON_COMMAND.raw());
+}
+
+/// `auto(user*)`: the type of `tojson`'s one field, or of the fields a wildcard matches.
+fn typed_field(p: &mut Parser<'_>) {
+    let m = p.start();
+    name_leaf(p);
+    p.bump();
+    if at_quoted_name(p) {
+        leaf(p, K::STR, K::STRING_TOKEN);
+    } else {
+        field_entry(p);
+    }
+    if !p.eat(K::R_PAREN.raw()) {
+        p.error("missing `)`");
+    }
+    m.complete(p, K::FUNCTION_CALL.raw());
 }
 
 /// The commands with a rule of their own here.
