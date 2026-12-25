@@ -47,6 +47,8 @@ use super::operator::{Join, Operator, Sign};
 #[cfg(verus_keep_ghost)]
 use crate::called::{after_last, how_many, in_case, over_each, per_text, together};
 #[cfg(verus_keep_ghost)]
+use crate::pattern::views;
+#[cfg(verus_keep_ghost)]
 use crate::tested::{against, decided};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::answered;
@@ -1695,8 +1697,284 @@ pub ghost enum Wrote {
     Text(Text),
 }
 
-/// The text of an exception (`build_rule_exception_infos`).
-pub uninterp spec fn exception_text(of: Exception) -> Wrote;
+// What Falco's rule loader reads of an exception and writes for it:
+// `rule_loader_reader.cpp`, `validate_exception_info` in
+// `rule_loader_collector.cpp`, and `build_rule_exception_infos` in
+// `rule_loader_compiler.cpp`.
+/// "Value must be non-empty": whether a value is an empty text, or holds one.
+pub open spec fn holds_empty(of: Item) -> bool
+    decreases of,
+{
+    match of {
+        Item::Scalar(of) => of@.len() == 0,
+        Item::List(all) => exists|i: int| 0 <= i < all@.len() && holds_empty(#[trigger] all@[i]),
+    }
+}
+
+/// The same of a `fields` or a `comps`.
+pub open spec fn has_empty_text(of: Option<Strs>) -> bool {
+    match of {
+        Some(Strs::One(of)) => of@.len() == 0,
+        Some(Strs::Many(all)) => exists|i: int| 0 <= i < all@.len() && (#[trigger] all@[i])@.len() == 0,
+        None => false,
+    }
+}
+
+/// Whether the reader refuses an exception: it reads each of its texts first.
+pub open spec fn reader_refuses(of: Exception) -> bool {
+    has_empty_text(of.fields) || has_empty_text(of.comps) || exists|i: int|
+        0 <= i < of.values@.len() && holds_empty(#[trigger] of.values@[i])
+}
+
+/// Whether a `fields` or a `comps` is given (`is_valid`): an empty list is as
+/// good as none.
+pub open spec fn is_given(of: Option<Strs>) -> bool {
+    match of {
+        Some(Strs::One(of)) => of@.len() > 0,
+        Some(Strs::Many(of)) => of@.len() > 0,
+        None => false,
+    }
+}
+
+/// The blanks that `normalize_comp` strips.
+pub open spec fn is_comp_blank(c: char) -> bool {
+    c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+/// "Strips leading and trailing ASCII whitespace from a comp string".
+pub open spec fn comp_normalized(s: Text) -> Text
+    decreases s.len(),
+{
+    if s.len() > 0 && is_comp_blank(s[0]) {
+        comp_normalized(s.skip(1))
+    } else if s.len() > 0 && is_comp_blank(s.last()) {
+        comp_normalized(s.drop_last())
+    } else {
+        s
+    }
+}
+
+/// libsinsp's operators that take a list (`supported_operators(true)`).
+pub open spec fn is_list_operator(op: Text) -> bool {
+    op == "intersects"@ || op == "in"@ || op == "pmatch"@
+}
+
+/// "Only string comparison operators support oneof/anyof/allof".
+pub open spec fn takes_modifier(op: Text) -> bool {
+    op == "="@ || op == "=="@ || op == "!="@ || op == "contains"@ || op == "icontains"@ || op
+        == "bcontains"@ || op == "startswith"@ || op == "bstartswith"@ || op == "endswith"@ || op
+        == "glob"@ || op == "iglob"@ || op == "regex"@
+}
+
+/// All of libsinsp's operators (`supported_operators()`).
+pub open spec fn is_operator(op: Text) -> bool {
+    op == "exists"@ || op == "<="@ || op == "<"@ || op == ">="@ || op == ">"@ || takes_modifier(op)
+        || is_list_operator(op)
+}
+
+/// Where the first blank of a text is; its length where it has none.
+pub open spec fn first_blank(s: Text) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 || s[0] == ' ' {
+        0
+    } else {
+        1 + first_blank(s.skip(1))
+    }
+}
+
+/// `is_str_operator_with_modifier`: an operator that takes one, the first
+/// blank, and a modifier, as in `startswith oneof`.
+pub open spec fn is_modified(op: Text) -> bool {
+    let at = first_blank(op) as int;
+    at < op.len() && takes_modifier(op.take(at)) && {
+        let by = op.skip(at + 1);
+        by == "oneof"@ || by == "anyof"@ || by == "allof"@
+    }
+}
+
+/// `quote_item`: `"` goes around an item that has a blank, unless a quote
+/// starts it.
+pub open spec fn quoted_item(item: Text) -> Text {
+    if item.contains(' ') && !is_quoted(item) {
+        "\""@ + item + "\""@
+    } else {
+        item
+    }
+}
+
+/// `paren_item`: round brackets go around an item, unless one starts it.
+pub open spec fn in_parens(item: Text) -> Text {
+    if item.len() > 0 && item[0] == '(' {
+        item
+    } else {
+        "("@ + item + ")"@
+    }
+}
+
+/// The text Falco reads in an entry: a list has none of its own.
+pub open spec fn word_of(of: Item) -> Text {
+    match of {
+        Item::Scalar(of) => of@,
+        Item::List(_) => Seq::empty(),
+    }
+}
+
+/// Some values, each quoted, with `, ` between them. Falco asks whether it has
+/// written anything yet (`istr == "("`), so no `, ` follows nothing.
+pub open spec fn listing(of: Seq<Item>) -> Text
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = listing(of.drop_last());
+        let next = quoted_item(word_of(of.last()));
+        if before.len() == 0 {
+            next
+        } else {
+            before + ", "@ + next
+        }
+    }
+}
+
+/// What stands on the right in a row: a list in brackets, and a single value in
+/// brackets where the operator takes a list, else quoted.
+pub open spec fn value_in_row(comp: Text, of: Item) -> Text {
+    match of {
+        Item::List(of) => "("@ + listing(of@) + ")"@,
+        Item::Scalar(of) => if is_list_operator(comp) || is_modified(comp) {
+            in_parens(of@)
+        } else {
+            quoted_item(of@)
+        },
+    }
+}
+
+/// The first so many checks of a row, joined by `and`. Falco puts a blank before
+/// each field (`icond += " " + field.item`).
+pub open spec fn row_checks(fields: Seq<Text>, comps: Seq<Text>, row: Seq<Item>, n: nat) -> Text
+    decreases n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        let k = n - 1;
+        let check = " "@ + fields[k] + " "@ + comps[k] + " "@ + value_in_row(comps[k], row[k]);
+        if k == 0 {
+            check
+        } else {
+            row_checks(fields, comps, row, k as nat) + " and "@ + check
+        }
+    }
+}
+
+/// The items of a row; a row that is one value has none.
+pub open spec fn items_in(row: Item) -> Seq<Item> {
+    match row {
+        Item::List(of) => of@,
+        Item::Scalar(_) => Seq::empty(),
+    }
+}
+
+/// The rows, each in brackets, joined by `or`.
+pub open spec fn rows_text(fields: Seq<Text>, comps: Seq<Text>, rows: Seq<Item>) -> Text
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        Seq::empty()
+    } else {
+        let row = "("@ + row_checks(fields, comps, items_in(rows.last()), fields.len()) + ")"@;
+        if rows.len() == 1 {
+            row
+        } else {
+            rows_text(fields, comps, rows.drop_last()) + " or "@ + row
+        }
+    }
+}
+
+/// The text for one field. `comps` is `in` where it is not given, and then
+/// "comps must be one of (in, pmatch, intersects) or a modifier operator". Every
+/// value is one text.
+pub open spec fn one_field_text(field: Text, comps: Option<Strs>, values: Seq<Item>) -> Wrote {
+    let comp = match comps {
+        Some(Strs::One(of)) => Some(comp_normalized(of@)),
+        // "Fields and comps must both be strings".
+        Some(Strs::Many(of)) if of@.len() > 0 => None,
+        _ => Some("in"@),
+    };
+    match comp {
+        Some(comp) if is_list_operator(comp) || is_modified(comp) => if exists|i: int|
+            0 <= i < values.len() && (#[trigger] values[i]) is List {
+            // "Expected values array to contain a list of strings".
+            Wrote::Refused
+        } else if values.len() == 0 {
+            Wrote::Nothing
+        } else {
+            Wrote::Text("("@ + field + " "@ + comp + " ("@ + listing(values) + "))"@)
+        },
+        _ => Wrote::Refused,
+    }
+}
+
+/// The comps of some fields: `=` for each where none is given. A single text is
+/// no list of them, so it has none.
+pub open spec fn comps_of(comps: Option<Strs>, fields: nat) -> Seq<Text> {
+    match comps {
+        Some(Strs::One(_)) => Seq::empty(),
+        Some(Strs::Many(of)) if of@.len() > 0 => Seq::new(
+            of@.len(),
+            |i: int| comp_normalized(of@[i]@),
+        ),
+        _ => Seq::new(fields, |i: int| "="@),
+    }
+}
+
+/// The text for a list of fields: as many comps, each an operator, and as many
+/// items in each row.
+pub open spec fn tuples_text(fields: Seq<Text>, comps: Option<Strs>, rows: Seq<Item>) -> Wrote {
+    let comps = comps_of(comps, fields.len());
+    if fields.len() == 0 || comps.len() != fields.len() {
+        // "Fields and comps lists must have equal length".
+        Wrote::Refused
+    } else if exists|i: int|
+        0 <= i < comps.len() && !is_operator(#[trigger] comps[i]) && !is_modified(comps[i]) {
+        Wrote::Refused
+    } else if exists|i: int|
+        0 <= i < rows.len() && items_in(#[trigger] rows[i]).len() != fields.len() {
+        // "Fields and values lists must have equal length".
+        Wrote::Refused
+    } else if rows.len() == 0 {
+        Wrote::Nothing
+    } else {
+        Wrote::Text("("@ + rows_text(fields, comps, rows) + ")"@)
+    }
+}
+
+/// The text of an exception. An exception without `fields` adds values to one of
+/// the same name, which has its `fields` and `comps`: it may not give `comps`,
+/// and nobody gave the other here.
+///
+/// Whether the source has a field is not asked here (`is_valid_lhs_field`):
+/// that is for the comparisons of the text.
+pub open spec fn exception_text(of: Exception) -> Wrote {
+    if reader_refuses(of) {
+        Wrote::Refused
+    } else {
+        match of.fields {
+            Some(Strs::One(field)) => one_field_text(field@, of.comps, of.values@),
+            Some(Strs::Many(fields)) => tuples_text(views(fields@), of.comps, of.values@),
+            None => if is_given(of.comps) {
+                // "Can not append exception comps to existing exception".
+                Wrote::Refused
+            } else if of.values@.len() == 0 {
+                Wrote::Nothing
+            } else {
+                Wrote::NotGiven
+            },
+        }
+    }
+}
 
 /// Whether an exception may hold of an event.
 pub open spec fn may_except(q: Asked, of: Exception, b: bool, room: Room) -> bool {
