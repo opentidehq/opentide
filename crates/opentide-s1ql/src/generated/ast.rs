@@ -1395,9 +1395,13 @@ impl Field {
     pub fn quoted_keys(&self) -> AstChildren<QuotedKey> {
         support::children(&self.syntax)
     }
-    /// The token child.
+    /// The token child, after `name`.
     pub fn tail(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![ident])
+        support::token_between(
+            &self.syntax,
+            support::after(self.name())..support::END,
+            &[T![ident]],
+        )
     }
 }
 
@@ -3292,10 +3296,11 @@ impl LookupColumn {
             ],
         );
     }
-    /// The token child.
+    /// The token child, before `eq_token`.
     pub fn name(&self) -> Option<SyntaxToken> {
-        support::token_in(
+        support::token_between(
             &self.syntax,
+            support::START..support::before(self.eq_token()),
             &[
                 T![ident],
                 T![backtick],
@@ -3309,10 +3314,11 @@ impl LookupColumn {
     pub fn eq_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![=])
     }
-    /// The token child.
+    /// The token child, after any `eq_token`.
     pub fn column(&self) -> Option<SyntaxToken> {
-        support::token_in(
+        support::token_between(
             &self.syntax,
+            support::after_any(self.eq_token())..support::END,
             &[
                 T![ident],
                 T![backtick],

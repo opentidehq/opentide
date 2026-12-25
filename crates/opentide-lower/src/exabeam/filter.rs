@@ -30,11 +30,10 @@ enum End {
     At(As, Term),
 }
 
-/// What a call is given. The tree's list begins with the function's name.
+/// What a call is given.
 fn arguments(call: &ast::Call) -> Vec<SyntaxToken> {
     call.arguments()
         .into_iter()
-        .skip(1)
         .filter(|token| token.text() != ",")
         .collect()
 }

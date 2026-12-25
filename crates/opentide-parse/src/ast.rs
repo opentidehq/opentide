@@ -73,6 +73,10 @@ impl<N: AstNode> Iterator for AstChildren<N> {
 
 /// The child accessors of generated wrappers.
 pub mod support {
+    use std::ops::Range;
+
+    use rowan::TextSize;
+
     use super::{AstChildren, AstNode, Language, SyntaxNode, SyntaxToken};
 
     /// The first child of `parent` that is an `N`.
@@ -106,6 +110,51 @@ pub mod support {
             .filter_map(rowan::NodeOrToken::into_token)
             .filter(|token| kinds.contains(&token.kind()))
             .collect()
+    }
+
+    /// Where a node starts, as a bound of [`tokens_between`].
+    pub const START: TextSize = TextSize::new(0);
+
+    /// Where a node ends, as a bound of [`tokens_between`].
+    pub const END: TextSize = TextSize::new(u32::MAX);
+
+    /// Where the tokens after `mark` start; without a `mark`, none do.
+    pub fn after<L: Language>(mark: Option<SyntaxToken<L>>) -> TextSize {
+        mark.map_or(END, |token| token.text_range().end())
+    }
+
+    /// Where the tokens after `mark` start; without a `mark`, all do.
+    pub fn after_any<L: Language>(mark: Option<SyntaxToken<L>>) -> TextSize {
+        mark.map_or(START, |token| token.text_range().end())
+    }
+
+    /// Where the tokens before `mark` end; without a `mark`, none do.
+    pub fn before<L: Language>(mark: Option<SyntaxToken<L>>) -> TextSize {
+        mark.map_or(START, |token| token.text_range().start())
+    }
+
+    /// [`tokens_in`], of the tokens that stand in `bounds`: for a rule in
+    /// which another child may be a token of the same kind.
+    pub fn tokens_between<L: Language>(
+        parent: &SyntaxNode<L>,
+        bounds: Range<TextSize>,
+        kinds: &[L::Kind],
+    ) -> Vec<SyntaxToken<L>> {
+        let mut tokens = tokens_in(parent, kinds);
+        tokens.retain(|token| {
+            let at = token.text_range();
+            bounds.start <= at.start() && at.end() <= bounds.end
+        });
+        tokens
+    }
+
+    /// The first of [`tokens_between`].
+    pub fn token_between<L: Language>(
+        parent: &SyntaxNode<L>,
+        bounds: Range<TextSize>,
+        kinds: &[L::Kind],
+    ) -> Option<SyntaxToken<L>> {
+        tokens_between(parent, bounds, kinds).into_iter().next()
     }
 
     /// The first token directly under `parent` whose kind is one of `kinds`.

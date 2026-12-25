@@ -172,6 +172,79 @@ fn tokens_of_one_name_share_their_accessor() -> TestResult {
     Ok(())
 }
 
+/// Two children that may be tokens of one kind are told apart by the tokens
+/// between them (#4970: the arguments of Exabeam's `f("a", b)` began with
+/// `f`, and Sigma's `count() by host` had `host` for its field).
+#[test]
+fn tokens_of_one_kind_are_told_apart_by_what_stands_between_them() -> TestResult {
+    for (grammar, expected) in [
+        (
+            "Root = 'w' '(' args:('s' | 'w' | ',')* ')'\n",
+            vec![
+                "pub fn w_token(&self) -> Option<SyntaxToken> { support::token(&self.syntax, T![w])",
+                "/// The token children, in order, after `l_paren_token`. pub fn args(&self) -> \
+                 Vec<SyntaxToken> { support::tokens_between(&self.syntax, \
+                 support::after(self.l_paren_token())..support::END, &[T![s], T![w], T![,]])",
+            ],
+        ),
+        // An optional one first: it ends where the token after it starts.
+        (
+            "Root = 'f' ('(' field:'w'? ')')? ('by' group:'w')?\n",
+            vec![
+                "/// The token child, before `r_paren_token`. pub fn field(&self) -> \
+                 Option<SyntaxToken> { support::token_between(&self.syntax, \
+                 support::START..support::before(self.r_paren_token()), &[T![w]])",
+                "/// The token child, after `by_token`. pub fn group(&self) -> \
+                 Option<SyntaxToken> { support::token_between(&self.syntax, \
+                 support::after(self.by_token())..support::END, &[T![w]])",
+            ],
+        ),
+        // Without the `=`, there is no name to pass over.
+        (
+            "Root = (name:'w' '=')? column:'w'\n",
+            vec![
+                "support::START..support::before(self.eq_token()), &[T![w]])",
+                "/// The token child, after any `eq_token`. pub fn column(&self) -> \
+                 Option<SyntaxToken> { support::token_between(&self.syntax, \
+                 support::after_any(self.eq_token())..support::END, &[T![w]])",
+            ],
+        ),
+        // The first of two that are always there is the first token.
+        (
+            "Root = open:'-' close:'-' head:'>'?\n",
+            vec![
+                "pub fn open(&self) -> Option<SyntaxToken> { support::token(&self.syntax, T![-])",
+                "support::token_between(&self.syntax, support::after(self.open())..support::END, &[T![-]])",
+            ],
+        ),
+    ] {
+        let text = squeezed(&generate(grammar, "toy.ungram")?);
+        for expected in expected {
+            assert!(text.contains(&squeezed(expected)), "{expected}\n{text}");
+        }
+    }
+    Ok(())
+}
+
+/// With nothing between them, or nothing that is sure to be there, the
+/// generator refuses.
+#[test]
+fn tokens_of_one_kind_with_nothing_between_them_are_refused() {
+    for grammar in [
+        // One `w` is either.
+        "Root = a:'w'? b:'w'\n",
+        // `args` has no end before `last`.
+        "Root = args:('s' | 'w')* last:'w'\n",
+        // `;` may be missing beside `a`.
+        "Root = a:'w'? ';'? b:'w'\n",
+        // A list has no one place to start after.
+        "Root = 'w'* (a:('w' | 's')*)\n",
+    ] {
+        let error = refusal(grammar);
+        assert!(error.contains("tokens of one kind"), "{grammar}: {error}");
+    }
+}
+
 /// What one accessor could not read whole is refused, under `?` and `*` as
 /// without them; a `*` under a `?` still reads every token (#1454 review).
 #[test]
