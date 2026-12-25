@@ -8,8 +8,10 @@
 //!
 //! What is proved: the module of a rule (`alerting`) gives an event of its source
 //! exactly when the rule may alert on it, as `meaning` defines that, for every
-//! condition, event and answer of the host. `docs/internal/proofs.md` lists what
-//! it trusts.
+//! condition, event and answer of the host, and each exception that deploy adds
+//! (`each_excepted`) holds as Falco reads it. Both speak of a rule within the
+//! limits of this lowering (`limit`), of `list.rs` and, for a module, of its
+//! regular expressions. `docs/internal/proofs.md` lists what it trusts.
 
 mod asked;
 mod compare;
@@ -17,6 +19,8 @@ mod constant;
 mod exception;
 mod field;
 mod host;
+#[cfg(verus_keep_ghost)]
+mod limit;
 mod list;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
@@ -80,6 +84,12 @@ use field::{Cannot, Kind};
 #[cfg(verus_keep_ghost)]
 use host::{all_argued, comes, lemma_comes_wider, out};
 #[cfg(verus_keep_ghost)]
+use limit::{
+    all_expand, condition_expands, exception_expands, exception_past, exceptions_within,
+    expansions, lemma_bare, lemma_some_expand, name_expands, name_height, name_lowerable, past,
+    within_limits, writes_not_twice,
+};
+#[cfg(verus_keep_ghost)]
 use list::MAX_LISTS;
 #[cfg(verus_keep_ghost)]
 use meaning::{
@@ -90,7 +100,7 @@ use meaning::{
 use number::letters;
 use part::Written;
 #[cfg(verus_keep_ghost)]
-use part::{lemma_may_part, may_join, may_part, turns};
+use part::{lemma_may_part, lemma_some_total, may_join, may_part, measured, total, turns};
 #[cfg(verus_keep_ghost)]
 use sift::{Either, both, lemma_one_filter, lemma_sifts_twice, lemma_sifts_wider, sifts};
 use stand::Place;
@@ -178,17 +188,19 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
     })?;
     let session = Session::new(profile, query);
-    alerting(session, definitions, query, &ast, shift).map(|(made, _)| made)
+    alerting(session, definitions, query, &ast, shift).map(|(made, ..)| made)
 }
 
-/// The module of a rule whose condition is read, and whether a part of the rule is
-/// past a limit of this lowering.
+/// The module of a rule whose condition is read, whether a part of the rule is
+/// past a limit of this lowering, and whether one of its lists is past a limit of
+/// `list.rs`, which goes with those.
 #[verus_spec(r =>
     requires
         condition_in(query@) == Some((*ast, shift as nat)),
         session.named().len() == 0,
     ensures
-        r matches Ok((it, cut)) ==> !cut && it.gave_up is None && it.unread@.len() == 0 ==> {
+        r matches Ok((it, cut, long)) ==> within_limits(*definitions, query@) && !long ==> !cut,
+        r matches Ok((it, cut, long)) ==> within_limits(*definitions, query@) && !long && it.gave_up is None && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& gives(it.module@.plans["main"@], *definitions, query@)
         },
@@ -199,10 +211,10 @@ fn alerting(
     query: &str,
     ast: &Expr,
     shift: usize,
-) -> Result<(Lowered, bool), Refused> {
+) -> Result<(Lowered, bool, bool), Refused> {
     let mut work = Work::new(session, definitions);
     proof_decl! { let ghost (new, d) = (work, *definitions); }
-    let text = Text { text: query, shift };
+    let text = Text::new(query, shift);
     let all = ByteSpan {
         start: 0,
         end: query.len(),
@@ -227,6 +239,8 @@ fn alerting(
         proof_decl! { let ghost within = views(work.expanding@); }
         let r = work.predicate(&whole, text, 0);
         proof! {
+            lemma_bare(d, *ast, within);
+            assert(within =~= Seq::<Word>::empty());
             if !work.cut {
                 let had = of_tree(page(text), *whole.of, whole.nots@.len(), within);
                 assert forall|q: Asked, room: Room, b: bool| q.rule == d && fits(room, 0) && #[trigger] had(q, room, b)
@@ -239,6 +253,12 @@ fn alerting(
         r
     };
     proof_decl! { let ghost first = condition; }
+    proof! {
+        if within_limits(d, query@) && !work.long {
+            assert(!work.cut);
+            assert(work.expansions <= condition_expands(d, query@));
+        }
+    }
     let source = vec![definitions.source.clone()];
     proof! { assert(source@.map_values(|n: String| n@) =~= seq![source_of(d)]); }
     let from = Plan::source(&source);
@@ -255,6 +275,7 @@ fn alerting(
     }
     let but = work.no_exception(all);
     proof_decl! { let ghost second = but; }
+    proof! { assert(within_limits(d, query@) && !work.long ==> !work.cut); }
     let main = match but {
         None => plan,
         Some(but) => {
@@ -269,7 +290,7 @@ fn alerting(
             r
         }
     };
-    let cut = work.cut;
+    let (cut, long) = (work.cut, work.long);
     proof_decl! { let ghost (named, it) = (work.session.named(), main.formal()); }
     match work.session.finish_boxing(main) {
         Ok(of) => {
@@ -283,7 +304,7 @@ fn alerting(
                     lemma_gives(p, first, second, d, query@);
                 }
             }
-            Ok((of, cut))
+            Ok((of, cut, long))
         }
         Err(why) => Err(why),
     }
@@ -305,10 +326,12 @@ pub(crate) fn excepted(
     Ok(each_excepted(session, exceptions, definitions).0)
 }
 
-/// Each of some exceptions as a predicate, `None` for one that says nothing, and
-/// whether a part of them is past a limit of this lowering.
+/// Each of some exceptions as a predicate, `None` for one that says nothing,
+/// whether a part of them is past a limit of this lowering, and whether one of
+/// their lists is past a limit of `list.rs`, which goes with those.
 #[verus_spec(r =>
     ensures
+        exceptions_within(*definitions, listed(exceptions@), 0) && !r.2 ==> !r.1,
         r.0@.len() == exceptions@.len(),
         forall|i: int| 0 <= i < r.0@.len() && (#[trigger] r.0@[i]) is None ==>
             exception_text(*exceptions@[i]) is Nothing,
@@ -319,12 +342,9 @@ fn each_excepted(
     session: Session<'_>,
     exceptions: &[&Exception],
     definitions: &Definitions,
-) -> (Vec<Option<Predicate>>, bool) {
+) -> (Vec<Option<Predicate>>, bool, bool) {
     let mut work = Work::new(session, definitions);
-    let nowhere = ByteSpan {
-        start: 0,
-        end: 0,
-    };
+    let nowhere = ByteSpan { start: 0, end: 0 };
     let mut made: Vec<Option<Predicate>> = Vec::with_capacity(exceptions.len());
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -333,6 +353,8 @@ fn each_excepted(
             made@.len() == i,
             *work.definitions == *definitions,
             views(work.expanding@).len() == 0,
+            work.cut ==> work.long || !exceptions_within(*definitions, listed(exceptions@), 0),
+            !work.cut ==> work.expansions <= all_expand(*definitions, listed(exceptions@).take(i as int)),
             forall|k: int| 0 <= k < i && (#[trigger] made@[k]) is None ==>
                 exception_text(*exceptions@[k]) is Nothing,
             !work.cut ==> forall|k: int| 0 <= k < i && (#[trigger] made@[k]) is Some ==>
@@ -353,19 +375,94 @@ fn each_excepted(
             }
             None => None,
         };
+        proof! {
+            let of = listed(exceptions@);
+            lemma_some_expand(*definitions, of, i + 1);
+            assert(of.take(i + 1).drop_last() =~= of.take(i as int));
+            assert(of.take(i + 1).last() == *exceptions@[i as int]);
+            assert(of[i as int] == *exceptions@[i as int]);
+        }
         made.push(one);
         i += 1;
     }
-    (made, work.cut)
+    (made, work.cut, work.long)
 }
 
 /// A text that spans are into, and how far on the spans are.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy)]
+#[expect(clippy::struct_field_names, reason = "a text is what spans are into")]
 struct Text<'t> {
     text: &'t str,
     shift: usize,
+    /// Whether it writes `not not` ([`limit`]).
+    twice: bool,
+}
+
+verus! {
+
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "the prover asks a type invariant for the name"
+)]
+impl<'t> Text<'t> {
+    #[verifier::type_invariant]
+    spec fn counted(self) -> bool {
+        self.twice == writes_not_twice(self.text@)
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl<'t> Text<'t> {
+    #[verus_spec(r =>
+        ensures
+            r.text == text,
+            r.shift == shift,
+    )]
+    fn new(text: &'t str, shift: usize) -> Self {
+        Self {
+            text,
+            shift,
+            twice: writes_twice(text),
+        }
+    }
+}
+
+/// Whether a text writes `not` twice with no letter between.
+#[verus_spec(r =>
+    ensures
+        r == writes_not_twice(text@),
+)]
+fn writes_twice(text: &str) -> bool {
+    let all = letters(text);
+    let mut i = 0;
+    let mut pending = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == text@,
+            writes_not_twice(text@) == limit::twice_from(all@, i as int, pending),
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        if all.len() - i >= 3 && all[i] == 'n' && all[i + 1] == 'o' && all[i + 2] == 't' {
+            if pending {
+                return true;
+            }
+            pending = true;
+            i += 3;
+        } else {
+            let c = all[i];
+            if c.is_ascii_alphabetic() {
+                pending = false;
+            }
+            i += 1;
+        }
+    }
+    false
 }
 
 impl<'t> Text<'t> {
@@ -393,6 +490,66 @@ impl<'t> Text<'t> {
 }
 
 verus! {
+
+/// The exceptions of some references to them.
+spec fn listed(of: Seq<&Exception>) -> Seq<Exception> {
+    of.map_values(|one: &Exception| *one)
+}
+
+/// Whether some parts that are joined, `depth` levels deep and after `before`
+/// expansions, are past a limit.
+spec fn past_parts(
+    d: Definitions,
+    text: Word,
+    parts: Seq<Written<'_>>,
+    depth: nat,
+    before: nat,
+    within: Seq<Word>,
+) -> bool {
+    ||| before + total(d, parts, within) > MAX_EXPANSIONS
+    ||| exists|i: int|
+        0 <= i < parts.len() && #[trigger] past(
+            d,
+            text,
+            *parts[i].of,
+            (depth + 2 * parts[i].nots@.len()) as nat,
+            0,
+            within,
+        )
+}
+
+/// A chain is past a limit where its parts, a level down, are.
+proof fn lemma_past_joined(
+    d: Definitions,
+    text: Word,
+    of: Expr,
+    parts: Seq<Written<'_>>,
+    depth: nat,
+    before: nat,
+    within: Seq<Word>,
+)
+    requires
+        of is And || of is Or,
+        measured(d, within, of, parts, writes_not_twice(text)),
+        past_parts(d, text, parts, depth + 1, before, within),
+    ensures
+        past(d, text, of, depth, before, within),
+{
+    if before + total(d, parts, within) <= MAX_EXPANSIONS {
+        let i = choose|i: int|
+            0 <= i < parts.len() && #[trigger] past(
+                d,
+                text,
+                *parts[i].of,
+                (depth + 1 + 2 * parts[i].nots@.len()) as nat,
+                0,
+                within,
+            );
+        lemma_some_total(d, parts, i + 1, within);
+        assert(parts.take(i + 1).drop_last() =~= parts.take(i));
+        assert(parts.take(i + 1).last() == parts[i]);
+    }
+}
 
 /// The page the meaning speaks of.
 spec fn page(of: Text<'_>) -> meaning::Page {
@@ -432,6 +589,8 @@ struct Work<'q> {
     expansions: usize,
     /// Whether a part is past a limit of this lowering, and says nothing.
     cut: bool,
+    /// Whether a list is past one of `list.rs`'s limits. It goes with them.
+    long: bool,
 }
 
 verus! {
@@ -1109,6 +1268,7 @@ impl Work<'_> {
         &&& self.definitions == before.definitions
         &&& views(self.expanding@) == views(before.expanding@)
         &&& before.cut ==> self.cut
+        &&& before.long ==> self.long
     }
 }
 
@@ -1122,6 +1282,8 @@ impl<'q> Work<'q> {
             *r.definitions == *definitions,
             views(r.expanding@) == Seq::<Word>::empty(),
             !r.cut,
+            !r.long,
+            r.expansions == 0,
     )]
     fn new(session: Session<'q>, definitions: &'q Definitions) -> Self {
         let r = Self {
@@ -1130,6 +1292,7 @@ impl<'q> Work<'q> {
             expanding: Vec::new(),
             expansions: 0,
             cut: false,
+            long: false,
         };
         proof! { assert(views(r.expanding@) =~= Seq::<Word>::empty()); }
         r
@@ -1140,6 +1303,8 @@ impl<'q> Work<'q> {
         ensures
             final(self).follows(*old(self)),
             final(self).cut == old(self).cut,
+            final(self).long == old(self).long,
+            final(self).expansions == old(self).expansions,
     )]
     fn outline(&mut self, part: &Written<'_>, text: Text<'_>) {
         let shapes = part::shapes(part, text);
@@ -1147,6 +1312,8 @@ impl<'q> Work<'q> {
             invariant
                 self.follows(*old(self)),
                 self.cut == old(self).cut,
+                self.long == old(self).long,
+                self.expansions == old(self).expansions,
         ))]
         for (at, what, of) in shapes {
             self.session.connective(at, what, &of);
@@ -1157,8 +1324,12 @@ impl<'q> Work<'q> {
     #[verus_spec(r =>
         requires
             depth <= MAX_NEST,
+            views(old(self).expanding@).len() <= depth,
+            !(*part.of is Not),
         ensures
             final(self).follows(*old(self)),
+            final(self).cut ==> old(self).cut || final(self).long || past(*old(self).definitions, text.text@, *part.of, (depth + 2 * part.nots@.len()) as nat, old(self).expansions as nat, views(old(self).expanding@)),
+            !final(self).cut ==> final(self).expansions <= old(self).expansions + expansions(*old(self).definitions, *part.of, views(old(self).expanding@)),
             !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_tree(page(text), *part.of, part.nots@.len(), views(old(self).expanding@))),
         decreases MAX_NEST + 4 - depth, 2nat,
     )]
@@ -1191,6 +1362,8 @@ impl<'q> Work<'q> {
                 d == *old(self).definitions,
                 i <= n,
                 n == part.nots@.len(),
+                self.cut ==> old(self).cut || self.long || past(d, text.text@, e, (depth + 2 * n) as nat, old(self).expansions as nat, within),
+                !self.cut ==> self.expansions <= old(self).expansions + expansions(d, e, within),
                 !self.cut ==> comes_so(made, d, depth as nat, of_tree(on, e, (n - i) as nat, within)),
             decreases i
         ))]
@@ -1225,6 +1398,7 @@ impl<'q> Work<'q> {
         ensures
             final(self).follows(*old(self)),
             final(self).cut,
+            final(self).long == old(self).long,
     )]
     fn too_deep(&mut self, at: ByteSpan, text: Text<'_>) -> Predicate {
         self.cut = true;
@@ -1280,11 +1454,16 @@ impl<'q> Work<'q> {
     #[verus_spec(r =>
         requires
             depth <= MAX_NEST + 1,
+            views(old(self).expanding@).len() <= depth,
+            !(*part.of is Not),
         ensures
             final(self).follows(*old(self)),
+            final(self).cut ==> old(self).cut || final(self).long || past(*old(self).definitions, text.text@, *part.of, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
+            !final(self).cut ==> final(self).expansions <= old(self).expansions + expansions(*old(self).definitions, *part.of, views(old(self).expanding@)),
             !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_tree(page(text), *part.of, 0, views(old(self).expanding@))),
         decreases MAX_NEST + 4 - depth, 1nat,
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof of each arm")]
     fn positive(&mut self, part: &Written<'_>, text: Text<'_>, depth: usize) -> Predicate {
         let at = part.at;
         if depth >= MAX_NEST {
@@ -1301,6 +1480,12 @@ impl<'q> Work<'q> {
                 let parts = part::chain(part.of, text);
                 let made = self.each(&parts, text, depth + 1);
                 proof_decl! { let ghost of = made@; }
+                proof! {
+                    assert(measured(d, within, e, parts@, writes_not_twice(text.text@)));
+                    if self.cut && !old(self).cut && !self.long {
+                        lemma_past_joined(d, text.text@, e, parts@, depth as nat, old(self).expansions as nat, within);
+                    }
+                }
                 let joined = if all {
                     Predicate::all(made)
                 } else {
@@ -1327,6 +1512,7 @@ impl<'q> Work<'q> {
             Expr::Unary { left, span, .. } => {
                 let made = compare::unary(self.definitions, left, text, *span, self.here(at));
                 self.cut = self.cut || made.cut;
+                self.long = self.long || made.long;
                 proof! {
                     if !self.cut {
                         assert forall|q: Asked, w: World, here: Scope, room: Room|
@@ -1353,11 +1539,14 @@ impl<'q> Work<'q> {
                 let place = self.here(at);
                 let made = compare::binary(self.definitions, sides, text, *span, place, &mut used);
                 self.cut = self.cut || made.cut;
-                proof_decl! { let ghost cut = self.cut; }
+                self.long = self.long || made.long;
+                proof_decl! { let ghost (cut, long, expanded) = (self.cut, self.long, self.expansions); }
                 #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
                     invariant
                         self.follows(*old(self)),
                         self.cut == cut,
+                        self.long == long,
+                        self.expansions == expanded,
                 ))]
                 for name in used {
                     self.session.used(as_used("list", &name));
@@ -1385,9 +1574,13 @@ impl<'q> Work<'q> {
     #[verus_spec(r =>
         requires
             depth <= MAX_NEST,
+            views(old(self).expanding@).len() <= depth,
+            forall|i: int| 0 <= i < parts@.len() ==> !(*(#[trigger] parts@[i]).of is Not),
         ensures
             final(self).follows(*old(self)),
             r@.len() == parts@.len(),
+            final(self).cut ==> old(self).cut || final(self).long || past_parts(*old(self).definitions, text.text@, parts@, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
+            !final(self).cut ==> final(self).expansions <= old(self).expansions + total(*old(self).definitions, parts@, views(old(self).expanding@)),
             !final(self).cut ==> forall|i: int| 0 <= i < r@.len() ==>
                 comes_so(#[trigger] r@[i], *old(self).definitions, depth as nat, of_tree(page(text), *parts@[i].of, parts@[i].nots@.len(), views(old(self).expanding@))),
         decreases MAX_NEST + 4 - depth, 3nat,
@@ -1400,16 +1593,31 @@ impl<'q> Work<'q> {
                 i <= parts@.len(),
                 made@.len() == i,
                 depth <= MAX_NEST,
+                views(old(self).expanding@).len() <= depth,
+                forall|k: int| 0 <= k < parts@.len() ==> !(*(#[trigger] parts@[k]).of is Not),
                 self.follows(*old(self)),
+                self.cut ==> old(self).cut || self.long || past_parts(*old(self).definitions, text.text@, parts@, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
+                !self.cut ==> self.expansions <= old(self).expansions + total(*old(self).definitions, parts@.take(i as int), views(old(self).expanding@)),
                 !self.cut ==> forall|k: int| 0 <= k < i ==>
                     comes_so(#[trigger] made@[k], *old(self).definitions, depth as nat, of_tree(page(text), *parts@[k].of, parts@[k].nots@.len(), views(old(self).expanding@))),
             decreases parts@.len() - i
         ))]
         while i < parts.len() {
+            proof_decl! { let ghost (cut, before) = (self.cut, self.expansions); }
             let one = self.predicate(&parts[i], text, depth);
+            proof! {
+                let (d, within) = (*old(self).definitions, views(old(self).expanding@));
+                lemma_some_total(d, parts@, i + 1, within);
+                assert(parts@.take(i + 1).drop_last() =~= parts@.take(i as int));
+                assert(parts@.take(i + 1).last() == parts@[i as int]);
+                if self.cut && !cut && !self.long && before + expansions(d, *parts@[i as int].of, within) <= MAX_EXPANSIONS {
+                    assert(past(d, text.text@, *parts@[i as int].of, (depth + 2 * parts@[i as int].nots@.len()) as nat, 0, within));
+                }
+            }
             made.push(one);
             i += 1;
         }
+        proof! { assert(parts@.take(parts@.len() as int) =~= parts@); }
         made
     }
 
@@ -1417,8 +1625,14 @@ impl<'q> Work<'q> {
     #[verus_spec(r =>
         requires
             depth < MAX_NEST,
+            views(old(self).expanding@).len() <= depth,
         ensures
             final(self).follows(*old(self)),
+            final(self).cut ==> old(self).cut || final(self).long
+                || depth + name_height(*old(self).definitions, name@, views(old(self).expanding@)) >= MAX_NEST
+                || old(self).expansions + name_expands(*old(self).definitions, name@, views(old(self).expanding@)) > MAX_EXPANSIONS
+                || !name_lowerable(*old(self).definitions, name@, views(old(self).expanding@)),
+            !final(self).cut ==> final(self).expansions <= old(self).expansions + name_expands(*old(self).definitions, name@, views(old(self).expanding@)),
             !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_name(name@, views(old(self).expanding@))),
         decreases MAX_NEST + 4 - depth, 0nat,
     )]
@@ -1461,12 +1675,12 @@ impl<'q> Work<'q> {
         self.session.enter(name, at, from);
         self.expanding.push(name.to_owned());
         proof! { assert(views(self.expanding@) =~= within.push(name@)); }
-        let text = Text {
-            text: condition,
-            shift: 0,
-        };
+        let text = Text::new(condition, 0);
         let part = Written::of(&ast, text, 0);
         let made = self.predicate(&part, text, depth + 1);
+        proof! {
+            lemma_bare(d, ast, within.push(name@));
+        }
         proof! {
             if !self.cut {
                 lemma_expanded(made, d, depth as nat, part, ast, page(text), name@, within);
@@ -1490,6 +1704,8 @@ impl<'q> Work<'q> {
             views(old(self).expanding@).len() == 0,
         ensures
             final(self).follows(*old(self)),
+            final(self).cut ==> old(self).cut || final(self).long || !exceptions_within(*old(self).definitions, old(self).definitions.exceptions@, old(self).expansions as nat),
+            !final(self).cut ==> final(self).expansions <= old(self).expansions + all_expand(*old(self).definitions, old(self).definitions.exceptions@),
             !final(self).cut ==> match r {
                 Some(of) => comes_so(of, *old(self).definitions, 0, of_no_exception(old(self).definitions.exceptions@.len())),
                 None => forall|i: int| 0 <= i < old(self).definitions.exceptions@.len() ==>
@@ -1508,6 +1724,8 @@ impl<'q> Work<'q> {
                 d == *old(self).definitions,
                 views(old(self).expanding@).len() == 0,
                 self.follows(*old(self)),
+                self.cut ==> old(self).cut || self.long || !exceptions_within(d, d.exceptions@, old(self).expansions as nat),
+                !self.cut ==> self.expansions <= old(self).expansions + all_expand(d, d.exceptions@.take(i as int)),
                 !self.cut ==> are_exceptions(made@, which, d, i as nat),
             decreases definitions.exceptions@.len() - i
         ))]
@@ -1531,10 +1749,14 @@ impl<'q> Work<'q> {
                 if !self.cut {
                     lemma_one_exception_more(before, had, made@, which, d, i as nat);
                 }
+                lemma_some_expand(d, d.exceptions@, i + 1);
+                assert(d.exceptions@.take(i + 1).drop_last() =~= d.exceptions@.take(i as int));
+                assert(d.exceptions@.take(i + 1).last() == d.exceptions@[i as int]);
             }
             self.session.leave();
             i += 1;
         }
+        proof! { assert(d.exceptions@.take(d.exceptions@.len() as int) =~= d.exceptions@); }
         proof_decl! { let ghost of = made@; }
         if made.is_empty() {
             return None;
@@ -1558,6 +1780,8 @@ impl<'q> Work<'q> {
             views(old(self).expanding@).len() == 0,
         ensures
             final(self).follows(*old(self)),
+            final(self).cut ==> old(self).cut || final(self).long || exception_past(*old(self).definitions, *exception, old(self).expansions as nat),
+            !final(self).cut ==> final(self).expansions <= old(self).expansions + exception_expands(*old(self).definitions, *exception),
             match r {
                 Some(of) => !final(self).cut ==> comes_so(of, *old(self).definitions, 0, of_exception(*exception, false)),
                 None => exception_text(*exception) is Nothing,
@@ -1591,17 +1815,15 @@ impl<'q> Work<'q> {
             }
             return Some(r);
         };
-        let on = Text {
-            text: &text,
-            shift: 0,
-        };
+        let on = Text::new(&text, 0);
         let part = Written::of(&ast, on, 0);
         proof_decl! { let ghost within = views(self.expanding@); }
         // Around it stand a filter, a `not` and its `settle`.
         let r = self.predicate(&part, on, 3);
         proof! {
+            lemma_bare(d, ast, within);
+            assert(within =~= Seq::<Word>::empty());
             if !self.cut {
-                assert(within =~= Seq::<Word>::empty());
                 let had = of_tree(page(on), *part.of, part.nots@.len(), within);
                 assert forall|q: Asked, room: Room, b: bool| q.rule == d && fits(room, 0) && #[trigger] had(q, room, b)
                     implies whole(q, room, b) by {

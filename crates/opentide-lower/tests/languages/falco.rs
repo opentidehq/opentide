@@ -496,6 +496,28 @@ fn a_macro_is_the_rules_own_before_a_default_one() {
     }
 }
 
+/// libsinsp's tree has one `not` for three of them, and the module keeps each as
+/// it is written. Too many of them are past how deep a module may go, whatever
+/// the tree says.
+#[test]
+fn every_written_not_counts_to_the_depth() {
+    let written = |query: &str| {
+        let lowered = lower(query, &Definitions::default()).expect("a module");
+        lowered.module.write().matches(r#""not":"#).count()
+    };
+    for (query, nots) in [
+        ("not not evt.type = open", 2),
+        ("not (not evt.type = open)", 2),
+        ("not not not evt.type = open", 3),
+    ] {
+        assert_eq!(written(query), nots, "{query}");
+    }
+    let many = format!("{}evt.type = open", "not not ".repeat(12));
+    let all = boxes_of(&many, &json!({}));
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["box"], "condition");
+}
+
 /// Every box of a module, wherever it stands.
 fn boxes(of: &Value, into: &mut Vec<Value>) {
     match of {

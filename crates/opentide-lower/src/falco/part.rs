@@ -3,12 +3,19 @@
 //!
 //! What is proved: taking the `not`s off a part, and the parts out of a chain of
 //! one connective, changes nothing of what a condition may come to
-//! ([`meaning::may`](super::meaning)). Where they are written is not proved.
+//! ([`meaning::may`](super::meaning)), and makes nothing deeper or larger than
+//! [`limit`](super::limit) says of the tree. Where they are written is not proved.
 use opentide_core::ByteSpan;
 use opentide_falco::expr::Expr;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::Definitions;
 use super::Text;
+#[cfg(verus_keep_ghost)]
+use super::limit::{
+    expansions, height, lemma_bare, lemma_child, lowerable, spread, tree_nots, writes_not_twice,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, Page, Room, may};
 use crate::seal::Connective;
@@ -90,6 +97,261 @@ pub open(super) spec fn may_join(
     } else {
         exists|i: int|
             0 <= i < parts.len() && may_part(q, page, #[trigger] parts[i], b, within, room)
+    }
+}
+
+/// How many macros some parts expand.
+pub(super) open spec fn total(d: Definitions, parts: Seq<Written<'_>>, within: Seq<Word>) -> nat
+    decreases parts.len(),
+{
+    if parts.len() == 0 {
+        0
+    } else {
+        total(d, parts.drop_last(), within) + expansions(d, *parts.last().of, within)
+    }
+}
+
+/// Whether the parts of a chain are within what the chain is: they expand no
+/// more macros, are lowerable where it is, and each, with its `not`s, is lower.
+/// `twice` says that the text writes `not not`, so that no height is known.
+pub(super) open spec fn measured(
+    d: Definitions,
+    within: Seq<Word>,
+    of: Expr,
+    parts: Seq<Written<'_>>,
+    twice: bool,
+) -> bool {
+    &&& total(d, parts, within) <= expansions(d, of, within)
+    &&& lowerable(d, of, within) ==> forall|i: int|
+        0 <= i < parts.len() ==> lowerable(d, *(#[trigger] parts[i]).of, within)
+    &&& !twice ==> forall|i: int|
+        0 <= i < parts.len() ==> 2 * (#[trigger] parts[i]).nots@.len() + height(
+            d,
+            *parts[i].of,
+            within,
+        ) < height(d, of, within)
+}
+
+/// Some of the parts expand no more than all.
+pub(super) proof fn lemma_some_total(
+    d: Definitions,
+    parts: Seq<Written<'_>>,
+    n: int,
+    within: Seq<Word>,
+)
+    requires
+        0 <= n <= parts.len(),
+    ensures
+        total(d, parts.take(n), within) <= total(d, parts, within),
+    decreases parts.len(),
+{
+    if n == parts.len() {
+        assert(parts.take(n) =~= parts);
+    } else {
+        lemma_some_total(d, parts.drop_last(), n, within);
+        assert(parts.drop_last().take(n) =~= parts.take(n));
+    }
+}
+
+/// How many macros the parts that wait expand.
+spec fn queued(d: Definitions, rest: Seq<(&Expr, usize)>, within: Seq<Word>) -> nat
+    decreases rest.len(),
+{
+    if rest.len() == 0 {
+        0
+    } else {
+        queued(d, rest.drop_last(), within) + expansions(d, *rest.last().0, within)
+    }
+}
+
+/// What waits, with the parts of a chain that are still to wait.
+spec fn queued_with(
+    d: Definitions,
+    within: Seq<Word>,
+    rest: Seq<(&Expr, usize)>,
+    of: Vec<Expr>,
+    left: nat,
+) -> nat {
+    queued(d, rest, within) + spread(d, of, left, within)
+}
+
+/// The same of what is found and what waits: together they are within the chain.
+spec fn measures(
+    d: Definitions,
+    within: Seq<Word>,
+    of: Expr,
+    parts: Seq<Written<'_>>,
+    rest: Seq<(&Expr, usize)>,
+    twice: bool,
+) -> bool {
+    &&& total(d, parts, within) + queued(d, rest, within) == expansions(d, of, within)
+    &&& lowerable(d, of, within) ==> {
+        &&& forall|i: int| 0 <= i < parts.len() ==> lowerable(d, *(#[trigger] parts[i]).of, within)
+        &&& forall|j: int| 0 <= j < rest.len() ==> lowerable(d, *(#[trigger] rest[j]).0, within)
+    }
+    &&& !twice ==> {
+        &&& forall|i: int|
+            0 <= i < parts.len() ==> 2 * (#[trigger] parts[i]).nots@.len() + height(
+                d,
+                *parts[i].of,
+                within,
+            ) < height(d, of, within)
+        &&& forall|j: int|
+            0 <= j < rest.len() ==> *(#[trigger] rest[j]).0 == of || height(d, *rest[j].0, within)
+                < height(d, of, within)
+    }
+}
+
+/// At the start the whole chain waits.
+proof fn lemma_measures_first(of: &Expr, start: usize, twice: bool)
+    ensures
+        forall|d: Definitions, within: Seq<Word>| #[trigger]
+            measures(d, within, *of, Seq::empty(), seq![(of, start)], twice),
+{
+    let rest = seq![(of, start)];
+    assert forall|d: Definitions, within: Seq<Word>| #[trigger]
+        measures(d, within, *of, Seq::empty(), rest, twice) by {
+        assert(rest.drop_last() =~= Seq::empty());
+        assert(queued(d, rest.drop_last(), within) == 0);
+    }
+}
+
+/// The last that waits is found to be a part.
+proof fn lemma_measures_found(
+    of: Expr,
+    parts: Seq<Written<'_>>,
+    rest: Seq<(&Expr, usize)>,
+    part: Written<'_>,
+    twice: bool,
+)
+    requires
+        rest.len() > 0,
+        part.is(*rest.last().0),
+        !twice ==> part.nots@.len() <= tree_nots(*rest.last().0) && *rest.last().0 != of,
+        forall|d: Definitions, within: Seq<Word>| #[trigger]
+            measures(d, within, of, parts, rest, twice),
+    ensures
+        forall|d: Definitions, within: Seq<Word>| #[trigger]
+            measures(d, within, of, parts.push(part), rest.drop_last(), twice),
+{
+    let next = *rest.last().0;
+    let (more, less) = (parts.push(part), rest.drop_last());
+    assert(more.drop_last() =~= parts);
+    assert forall|d: Definitions, within: Seq<Word>| #[trigger]
+        measures(d, within, of, more, less, twice) by {
+        assert(measures(d, within, of, parts, rest, twice));
+        lemma_bare(d, next, within);
+        assert(rest[rest.len() - 1].0 == rest.last().0);
+        if lowerable(d, of, within) {
+            assert forall|i: int| 0 <= i < more.len() implies lowerable(
+                d,
+                *(#[trigger] more[i]).of,
+                within,
+            ) by {
+                if i < parts.len() {
+                    assert(more[i] == parts[i]);
+                }
+            }
+            assert forall|j: int| 0 <= j < less.len() implies lowerable(
+                d,
+                *(#[trigger] less[j]).0,
+                within,
+            ) by {
+                assert(less[j] == rest[j]);
+            }
+        }
+        if !twice {
+            assert forall|i: int| 0 <= i < more.len() implies 2 * (#[trigger] more[i]).nots@.len()
+                + height(d, *more[i].of, within) < height(d, of, within) by {
+                if i < parts.len() {
+                    assert(more[i] == parts[i]);
+                }
+            }
+            assert forall|j: int| 0 <= j < less.len() implies *(#[trigger] less[j]).0 == of
+                || height(d, *less[j].0, within) < height(d, of, within) by {
+                assert(less[j] == rest[j]);
+            }
+        }
+    }
+}
+
+/// The last that waits is a chain of the same connective, and its parts wait in
+/// its place.
+proof fn lemma_measures_opened(
+    of: Expr,
+    parts: Seq<Written<'_>>,
+    rest: Seq<(&Expr, usize)>,
+    opened: Seq<(&Expr, usize)>,
+    part: Written<'_>,
+    children: Vec<Expr>,
+    all: bool,
+    twice: bool,
+)
+    requires
+        rest.len() > 0,
+        part.is(*rest.last().0),
+        all ==> (*part.of matches Expr::And(c, _) && c == children),
+        !all ==> (*part.of matches Expr::Or(c, _) && c == children),
+        opened.len() == rest.len() - 1 + children@.len(),
+        forall|j: int| 0 <= j < rest.len() - 1 ==> #[trigger] opened[j] == rest[j],
+        forall|j: int|
+            0 <= j < children@.len() ==> *(#[trigger] opened[rest.len() - 1 + j]).0
+                == children@[children@.len() - 1 - j],
+        forall|d: Definitions, within: Seq<Word>| #[trigger]
+            queued(d, opened, within) == queued_with(
+                d,
+                within,
+                rest.drop_last(),
+                children,
+                children@.len(),
+            ),
+        forall|d: Definitions, within: Seq<Word>| #[trigger]
+            measures(d, within, of, parts, rest, twice),
+    ensures
+        forall|d: Definitions, within: Seq<Word>| #[trigger]
+            measures(d, within, of, parts, opened, twice),
+{
+    let next = *rest.last().0;
+    let n = rest.len() - 1;
+    let m = children@.len() as int;
+    assert forall|d: Definitions, within: Seq<Word>| #[trigger]
+        measures(d, within, of, parts, opened, twice) by {
+        assert(measures(d, within, of, parts, rest, twice));
+        lemma_bare(d, next, within);
+        assert(rest[n].0 == rest.last().0);
+        assert(queued(d, opened, within) == queued_with(
+            d,
+            within,
+            rest.drop_last(),
+            children,
+            children@.len(),
+        ));
+        assert forall|j: int| n <= j < opened.len() implies (lowerable(d, next, within)
+            ==> lowerable(d, *(#[trigger] opened[j]).0, within)) && height(d, *opened[j].0, within)
+            < height(d, next, within) by {
+            let k = m - 1 - (j - n);
+            assert(*opened[n + (j - n)].0 == children@[k]);
+            lemma_child(d, children, children@.len(), k, within);
+        }
+        if lowerable(d, of, within) {
+            assert forall|j: int| 0 <= j < opened.len() implies lowerable(
+                d,
+                *(#[trigger] opened[j]).0,
+                within,
+            ) by {
+                if j < n {
+                    assert(opened[j] == rest[j]);
+                }
+            }
+        }
+        if !twice {
+            assert forall|j: int| 0 <= j < opened.len() implies *(#[trigger] opened[j]).0 == of
+                || height(d, *opened[j].0, within) < height(d, of, within) by {
+                if j < n {
+                    assert(opened[j] == rest[j]);
+                }
+            }
+        }
     }
 }
 
@@ -632,14 +894,17 @@ impl<'e> Written<'e> {
     #[verus_spec(r =>
         ensures
             r.is(*of),
+            !(*r.of is Not),
+            !writes_not_twice(text.text@) ==> r.nots@.len() <= tree_nots(*of),
     )]
-    pub fn of(of: &'e Expr, text: Text<'_>, from: usize) -> Self {
+    pub(super) fn of(of: &'e Expr, text: Text<'_>, from: usize) -> Self {
         let mut said = Vec::new();
         let mut inner = of;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 bare(*inner) == bare(*of),
                 is_turned(*of) == (turns(said@.len()) != is_turned(*inner)),
+                said@.len() + tree_nots(*inner) == tree_nots(*of),
             ensures
                 !(*inner is Not),
             decreases *inner,
@@ -654,8 +919,10 @@ impl<'e> Written<'e> {
         }
         let at = place(text, inner);
         let mut nots = nots_before(text, from, at);
-        // The tree decides what the condition means.
-        if nots.len() % 2 != said.len() % 2 {
+        proof! { use_type_invariant(text); }
+        // The tree decides what the condition means, and only `not not` writes
+        // more of them than it has.
+        if nots.len() % 2 != said.len() % 2 || !text.twice && nots.len() > said.len() {
             nots = said;
         }
         Self {
@@ -681,7 +948,10 @@ impl Written<'_> {
     ensures
         forall|q: Asked, page: Page, b: bool, within: Seq<Word>, room: Room|
             #[trigger] may(q, page, *of, b, within, room) == may_join(q, page, r@, of is And, b, within, room),
+        forall|i: int| 0 <= i < r@.len() ==> !(*(#[trigger] r@[i]).of is Not),
+        forall|d: Definitions, within: Seq<Word>| #[trigger] measured(d, within, *of, r@, writes_not_twice(text.text@)),
 )]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof of the loop")]
 pub(super) fn chain<'e>(of: &'e Expr, text: Text<'_>) -> Vec<Written<'e>> {
     let all = matches!(of, Expr::And(..));
     let start = place(text, of).start;
@@ -689,6 +959,7 @@ pub(super) fn chain<'e>(of: &'e Expr, text: Text<'_>) -> Vec<Written<'e>> {
     let mut rest = vec![(of, start)];
     proof! {
         lemma_stands_first(of, start, all);
+        lemma_measures_first(of, start, writes_not_twice(text.text@));
         assert(parts@ =~= Seq::empty());
         assert(rest@ =~= seq![(of, start)]);
     }
@@ -698,6 +969,9 @@ pub(super) fn chain<'e>(of: &'e Expr, text: Text<'_>) -> Vec<Written<'e>> {
             all == (*of is And),
             rest@ == waited,
             stands(*of, parts@, rest@, all),
+            of is And || of is Or,
+            forall|i: int| 0 <= i < parts@.len() ==> !(*(#[trigger] parts@[i]).of is Not),
+            forall|d: Definitions, within: Seq<Word>| #[trigger] measures(d, within, *of, parts@, rest@, writes_not_twice(text.text@)),
         ensures
             rest@.len() == 0,
         decreases waiting(rest@),
@@ -735,6 +1009,8 @@ pub(super) fn chain<'e>(of: &'e Expr, text: Text<'_>) -> Vec<Written<'e>> {
                             *children,
                             children@.len(),
                         ),
+                        forall|d: Definitions, within: Seq<Word>| #[trigger] queued_with(d, within, rest@, *children, left as nat)
+                            == queued_with(d, within, kept, *children, children@.len()),
                     decreases left,
                 ))]
                 while left > 0 {
@@ -746,20 +1022,39 @@ pub(super) fn chain<'e>(of: &'e Expr, text: Text<'_>) -> Vec<Written<'e>> {
                     };
                     proof_decl! { let ghost short = rest@; }
                     rest.push((&children[left], from));
-                    proof! { assert(rest@.drop_last() =~= short); }
+                    proof! {
+                        assert(rest@.drop_last() =~= short);
+                        assert forall|d: Definitions, within: Seq<Word>| #[trigger] queued_with(d, within, rest@, *children, left as nat)
+                            == queued_with(d, within, kept, *children, children@.len()) by {
+                            assert(queued_with(d, within, short, *children, (left + 1) as nat) == queued_with(d, within, kept, *children, children@.len()));
+                        }
+                    }
                 }
                 proof! {
                     lemma_stands_opened(*of, parts@, had, rest@, part, children@, all);
+                    assert forall|d: Definitions, within: Seq<Word>| #[trigger] queued(d, rest@, within)
+                        == queued_with(d, within, had.drop_last(), *children, children@.len()) by {
+                        assert(queued_with(d, within, rest@, *children, 0) == queued_with(d, within, kept, *children, children@.len()));
+                    }
+                    lemma_measures_opened(*of, parts@, had, rest@, part, *children, all, writes_not_twice(text.text@));
                 }
             }
             _ => {
                 parts.push(part);
-                proof! { lemma_stands_found(*of, found, had, part, all); }
+                proof! {
+                    lemma_stands_found(*of, found, had, part, all);
+                    lemma_measures_found(*of, found, had, part, writes_not_twice(text.text@));
+                }
             }
         }
         proof! { waited = rest@; }
     }
-    proof! { lemma_stands_last(*of, parts@, rest@, all); }
+    proof! {
+        lemma_stands_last(*of, parts@, rest@, all);
+        assert forall|d: Definitions, within: Seq<Word>| #[trigger] measured(d, within, *of, parts@, writes_not_twice(text.text@)) by {
+            assert(measures(d, within, *of, parts@, rest@, writes_not_twice(text.text@)));
+        }
+    }
     parts
 }
 

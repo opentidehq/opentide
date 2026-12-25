@@ -22,6 +22,8 @@ use super::Definitions;
 #[cfg(verus_keep_ghost)]
 use super::constant::is_sized;
 #[cfg(verus_keep_ghost)]
+use super::limit::{most_nested, nesting};
+#[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Beyond, Found, Side, Sort, argument, change_of, changed, changing, counted, is_ancestor,
     part, side, text_in, transformer_in, type_of, value, values_in, written_field,
@@ -214,7 +216,9 @@ pub open(super) spec fn beyond(of: Cannot) -> Beyond {
     }
 }
 
-/// Whether a side is no term for this reason.
+/// Whether a side is no term for this reason. `TooDeep` says
+/// nothing of the side: what gives it says how deep the expression nests
+/// ([`limit::nesting`](super::limit)).
 pub open(super) spec fn cannot_be(of: Cannot, side: Side) -> bool {
     match of.kind {
         Kind::Refused => side is Refused,
@@ -391,7 +395,7 @@ fn ancestors(base: &str) -> bool {
         match r {
             Ok(o) => meaning::field_side(*d, name@, text_in(*arg)) == Side::Known(sort_of(o)) && is_sized(o.ty)
                 && plainly(o.term.formal()) && forall|w: World, at: Scope| #[trigger] worth(w, o.term, at, one(column(Value::Map(at.row), written_field(name@, text_in(*arg))))),
-            Err(of) => cannot_be(of, meaning::field_side(*d, name@, text_in(*arg))),
+            Err(of) => !(of.kind is TooDeep) && cannot_be(of, meaning::field_side(*d, name@, text_in(*arg))),
         },
 )]
 #[expect(
@@ -658,6 +662,7 @@ fn change_each(term: Term, how: Transformer) -> Term {
             Ok(o) => is_operand(o, *d, *of) && argument(side(*d, *of)) == side(*d, *of),
             Err(c) => cannot_be(c, argument(side(*d, *of))),
         },
+        r matches Err(why) ==> (why.kind is TooDeep ==> nesting(*of) > left),
     decreases left, 1nat
 )]
 fn taken(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
@@ -673,9 +678,17 @@ fn taken(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
 #[verus_spec(r =>
     ensures
         is_side(r, *d, *of),
+        r matches Err(why) ==> (why.kind is TooDeep ==> nesting(*of) > left),
     decreases left, 0nat
 )]
 pub(super) fn operand(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
+    proof! {
+        if let Expr::Transformer { values, .. } = of {
+            if values@.len() > 0 {
+                lemma_nested(*values, values@.len(), 0);
+            }
+        }
+    }
     if left == 0 {
         return Err(Cannot::new("transformer", Why::Unsupported, Kind::TooDeep));
     }
@@ -756,6 +769,7 @@ pub(super) fn operand(d: &Definitions, of: &Expr, left: usize) -> Result<Operand
         of matches Expr::Transformer { name, values, arg: None, .. } && values@.len() == 1 && transformer_in(name@) == Some(Transformer::Len),
     ensures
         is_side(r, *d, *of),
+        r matches Err(why) ==> (why.kind is TooDeep ==> nesting(*of) > left + 1),
     decreases left, 2nat
 )]
 fn len(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
@@ -763,6 +777,7 @@ fn len(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
         return Err(Cannot::new("len", Why::Unsupported, Kind::TooDeep));
     };
     let inner = &values[0];
+    proof! { lemma_nested(*values, values@.len(), 0); }
     if let Expr::TransformerList(items, _) = inner {
         if items.is_empty() {
             let none = Constant::Int(0);
@@ -796,7 +811,7 @@ fn len(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
         match r {
             Ok(o) => counted(Side::Known(sort_of(it))) == Side::Known(sort_of(o)) && is_sized(o.ty)
                 && plainly(o.term.formal()) && forall|w: World, at: Scope, v: Value| #[trigger] worth(w, it.term, at, v) ==> worth(w, o.term, at, meaning::length_of(it.many is List, v)),
-            Err(c) => cannot_be(c, counted(Side::Known(sort_of(it)))),
+            Err(c) => !(c.kind is TooDeep) && cannot_be(c, counted(Side::Known(sort_of(it)))),
         },
 )]
 fn length_of(it: Operand) -> Result<Operand, Cannot> {
@@ -818,7 +833,7 @@ fn length_of(it: Operand) -> Result<Operand, Cannot> {
         match r {
             Ok(o) => changed(Side::Known(sort_of(it))) == Side::Known(sort_of(o)) && is_sized(o.ty)
                 && plainly(o.term.formal()) && forall|w: World, at: Scope, v: Value| #[trigger] worth(w, it.term, at, v) ==> worth(w, o.term, at, change_of(how, it.many is List, v)),
-            Err(c) => cannot_be(c, changed(Side::Known(sort_of(it)))),
+            Err(c) => !(c.kind is TooDeep) && cannot_be(c, changed(Side::Known(sort_of(it)))),
         },
 )]
 fn changed_so(it: Operand, how: Transformer) -> Result<Operand, Cannot> {
@@ -864,6 +879,19 @@ spec fn some_part(d: Definitions, within: Text, of: Seq<Expr>, refused: bool) ->
 
 verus! {
 
+/// Each of some sides nests no deeper than the deepest.
+proof fn lemma_nested(of: Vec<Expr>, n: nat, i: int)
+    requires
+        0 <= i < n <= of@.len(),
+    ensures
+        nesting(of@[i]) <= most_nested(of, n),
+    decreases n,
+{
+    if i < n - 1 {
+        lemma_nested(of, (n - 1) as nat, i);
+    }
+}
+
 /// Each value is that of its side.
 proof fn lemma_values_in(d: Definitions, row: Record, of: Vec<Expr>, n: nat)
     requires
@@ -888,7 +916,7 @@ proof fn lemma_values_in(d: Definitions, row: Record, of: Vec<Expr>, n: nat)
             Ok(terms) => terms@.len() == of@.len() && !some_part(*d, within@, of@, true) && !some_part(*d, within@, of@, false)
                 && forall|w: World, at: Scope| #[trigger] all_worth(w, terms@, at, values_in(*d, at.row, *of, of@.len())),
             Err(Kind::Refused) => some_part(*d, within@, of@, true),
-            Err(Kind::TooDeep) => true,
+            Err(Kind::TooDeep) => most_nested(*of, of@.len()) > left,
             Err(_) => !some_part(*d, within@, of@, true) && some_part(*d, within@, of@, false),
         },
     decreases left, 2nat
@@ -919,7 +947,10 @@ fn parts(d: &Definitions, of: &Vec<Expr>, within: &str, left: usize) -> Result<V
                 proof! { assert(part(within@, side(*d, of@[i as int])) is Refused); }
                 return Err(Kind::Refused);
             }
-            Err(Kind::TooDeep) => return Err(Kind::TooDeep),
+            Err(Kind::TooDeep) => {
+                proof! { lemma_nested(*of, of@.len(), i as int); }
+                return Err(Kind::TooDeep);
+            }
             Err(_) => {
                 proof! { assert(part(within@, side(*d, of@[i as int])) is Beyond); }
                 hosts = true;
@@ -947,7 +978,7 @@ fn parts(d: &Definitions, of: &Vec<Expr>, within: &str, left: usize) -> Result<V
         match r {
             Ok(term) => part(within@, side(*d, *of)) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(*d, at.row, *of)),
             Err(Kind::Refused) => part(within@, side(*d, *of)) is Refused,
-            Err(Kind::TooDeep) => true,
+            Err(Kind::TooDeep) => nesting(*of) > left,
             Err(_) => part(within@, side(*d, *of)) is Beyond,
         },
     decreases left, 1nat
@@ -993,6 +1024,7 @@ fn of_parts(name: &str, kind: Kind) -> Cannot {
         of matches Expr::Transformer { name, values, arg: None, .. } && values@.len() >= 2 && transformer_in(name@) == Some(Transformer::Concat),
     ensures
         is_side(r, *d, *of),
+        r matches Err(why) ==> (why.kind is TooDeep ==> nesting(*of) > left + 1),
     decreases left, 3nat
 )]
 fn joined_all(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
@@ -1019,6 +1051,7 @@ fn joined_all(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot
         of matches Expr::Transformer { name, values, arg: None, .. } && values@.len() == 2 && transformer_in(name@) == Some(Transformer::Join),
     ensures
         is_side(r, *d, *of),
+        r matches Err(why) ==> (why.kind is TooDeep ==> nesting(*of) > left + 1),
     decreases left, 4nat
 )]
 fn joined_by(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
@@ -1026,6 +1059,7 @@ fn joined_by(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot>
         return Err(of_parts("join", Kind::TooDeep));
     };
     let by = one_part(d, &all[0], "concat", left);
+    proof! { lemma_nested(*all, all@.len(), 0); }
     if let Err(Kind::Refused | Kind::TooDeep) = by {
         let kind = if matches!(by, Err(Kind::Refused)) {
             Kind::Refused
@@ -1050,6 +1084,7 @@ fn joined_by(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot>
             },
     ensures
         is_side(r, *d, *of),
+        r matches Err(why) ==> (why.kind is TooDeep ==> nesting(*of) > left + 1),
     decreases left, 3nat
 )]
 fn joined_parts(
@@ -1064,6 +1099,7 @@ fn joined_parts(
     let Expr::TransformerList(items, _) = &all[1] else {
         return Err(of_parts("join", Kind::TooDeep));
     };
+    proof! { lemma_nested(*all, all@.len(), 1); }
     let terms = match parts(d, items, "join", left) {
         Ok(terms) => terms,
         Err(kind) => return Err(of_parts("join", kind)),
@@ -1094,6 +1130,7 @@ fn joined_parts(
             },
     ensures
         is_side(r, *d, *of),
+        r matches Err(why) ==> (why.kind is TooDeep ==> nesting(*of) > left + 1),
     decreases left, 2nat
 )]
 fn joined_list(
@@ -1105,6 +1142,7 @@ fn joined_list(
     let Expr::Transformer { values: all, .. } = of else {
         return Err(of_parts("join", Kind::TooDeep));
     };
+    proof! { lemma_nested(*all, all@.len(), 1); }
     let list = match taken(d, &all[1], left) {
         Ok(list) => list,
         Err(cannot) => return Err(of_parts("join", cannot.kind)),

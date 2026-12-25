@@ -29,6 +29,9 @@ use super::host::host;
 #[cfg(verus_keep_ghost)]
 use super::host::{all_argued, comes, lemma_comes_wider, lemma_true_comes};
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use super::limit::nesting;
+#[cfg(verus_keep_ghost)]
 use super::list::MAX_LISTS;
 use super::list::{MAX_ITEMS, Reader, Right};
 #[cfg(verus_keep_ghost)]
@@ -71,6 +74,8 @@ pub(super) struct Told {
     /// Whether a side is past a limit of this lowering, so that nothing is said
     /// of it.
     pub cut: bool,
+    /// Whether that limit is one of `list.rs`'s. It goes with `list.rs`.
+    pub long: bool,
 }
 
 /// What every part of a comparison is made with.
@@ -1019,6 +1024,8 @@ impl Around<'_> {
             self.name@ == meaning::base_of(op@),
             self.whole@ == meaning::wording(page(text), at),
         ensures
+            r.cut ==> nesting(*left) > MAX_NEST || nesting(*right) > MAX_NEST
+                || r.long, // goes with list.rs
             !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
                 told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at, MAX_LISTS as nat)),
     )]
@@ -1053,6 +1060,7 @@ impl Around<'_> {
             Err(_) => Told {
                 of: self.on_event(&Cannot::new("list", Why::Unsupported, Kind::TooDeep)),
                 cut: true,
+                long: true, // goes with list.rs
             },
             Ok(of) => {
                 let r = self.beside_right(d, &left, operator, of);
@@ -1073,6 +1081,8 @@ impl Around<'_> {
             plainly(left.term.formal()),
             is_sized(left.ty),
         ensures
+            !r.long,
+            r.cut ==> (right matches Right::Of(e) && nesting(*e) > MAX_NEST),
             !r.cut ==> forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger speaks_of(q, w, at), is_worth(w, left.term, q.row, v)]
                 speaks_of(q, w, at) && q.rule == *d && is_worth(w, left.term, q.row, v) ==>
@@ -1107,6 +1117,7 @@ impl Around<'_> {
     #[verus_spec(r =>
         ensures
             r.cut == (of.kind is TooDeep),
+            !r.long,
             of.kind is Refused ==> forall|q: Asked, w: World, at: Scope| #[trigger] told(w, r.of, at, q, Says::Refused),
             !(of.kind is Refused) ==> forall|q: Asked, w: World, at: Scope| #[trigger] speaks_of(q, w, at) ==>
                 told(w, r.of, at, q, Says::Host(beyond(*of), seq![event(q), Value::Str(self.whole@)])),
@@ -1118,6 +1129,7 @@ impl Around<'_> {
         Told {
             of: self.on_event(of),
             cut: matches!(of.kind, Kind::TooDeep),
+            long: false,
         }
     }
 
@@ -1129,6 +1141,8 @@ impl Around<'_> {
         requires
             self.whole@ == meaning::wording(page(text), at),
         ensures
+            !r.long,
+            r.cut ==> nesting(*left) > MAX_NEST,
             !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
                 told(w, r.of, here, q, existence(q, page(text), *left, at)),
     )]
@@ -1171,9 +1185,14 @@ impl Around<'_> {
     ensures
         r.of == of,
         !r.cut,
+        !r.long,
 )]
 fn said(of: Predicate) -> Told {
-    Told { of, cut: false }
+    Told {
+        of,
+        cut: false,
+        long: false,
+    }
 }
 
 /// Whether Falco compares two fields so.
@@ -1223,6 +1242,8 @@ fn same_many(a: Many, b: Many) -> bool {
 /// reads.
 #[verus_spec(r =>
     ensures
+        r.cut ==> nesting(*left) > MAX_NEST || nesting(*right) > MAX_NEST
+            || r.long, // goes with list.rs
         !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
             told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at, MAX_LISTS as nat)),
 )]
@@ -1249,6 +1270,8 @@ pub(super) fn binary(
 /// `field exists` in a text, at a place.
 #[verus_spec(r =>
     ensures
+        !r.long,
+        r.cut ==> nesting(*left) > MAX_NEST,
         !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
             told(w, r.of, here, q, existence(q, page(text), *left, at)),
 )]
