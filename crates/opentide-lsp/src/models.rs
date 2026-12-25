@@ -71,48 +71,27 @@ fn bundled_configuration() -> &'static NodeRef {
     })
 }
 
-static DEFAULT: OnceLock<Arc<Catalog>> = OnceLock::new();
-
-/// The catalogs for the bundled configuration, generated once per process
-/// (a warm-up thread does it at start-up): what the documents outside every
-/// root use, and a root whose configuration is the bundled one.
-#[cfg_attr(
-    target_family = "wasm",
-    allow(
-        dead_code,
-        reason = "the WebAssembly builds have no warm-up thread to generate it"
-    )
-)]
-pub(crate) fn default_catalog() -> Arc<Catalog> {
-    Arc::clone(DEFAULT.get_or_init(|| Arc::new(build(&sources(bundled_configuration())))))
+/// The catalogs compiled into the engine, as a root's: installed, they put
+/// the engine back on its own, which it holds in a form that parses nothing.
+/// The models generate the same ones for the bundled configuration (a test
+/// holds it), so nothing generates those: a document outside every root, a
+/// root whose configuration is the bundled one, and one whose own
+/// configuration changes no row all use these.
+pub(crate) fn compiled_in() -> Arc<Catalog> {
+    static COMPILED_IN: OnceLock<Arc<Catalog>> = OnceLock::new();
+    Arc::clone(COMPILED_IN.get_or_init(|| Arc::new(Catalog::default())))
 }
 
-/// [`default_catalog`] if it has been generated, without waiting for it:
-/// until then the engine keeps the catalogs compiled into it, which the same
-/// models generated (a test holds it). A host with no warm-up thread (the
-/// WebAssembly builds) keeps those, rather than generate the same catalogs
-/// on a request.
-pub(crate) fn default_catalog_if_ready() -> Option<Arc<Catalog>> {
-    DEFAULT.get().cloned()
+/// Whether `catalog` is [`compiled_in`]: installed first, it changes no
+/// analysis made before (#2169).
+pub(crate) fn is_compiled_in(catalog: &Catalog) -> bool {
+    catalog.fields.is_none() && catalog.visibility.is_none()
 }
 
-/// Whether `catalog` holds what the catalogs compiled into the engine hold,
-/// their version label aside (#2169): installed in their place, it changes
-/// no analysis. The bundled configuration's catalogs do ([`default_catalog`],
-/// whose answer is kept: the warm-up thread asks once they are generated).
-pub(crate) fn is_compiled_in(catalog: &Arc<Catalog>) -> bool {
-    static DEFAULT_IS: OnceLock<bool> = OnceLock::new();
-    if DEFAULT
-        .get()
-        .is_some_and(|default| Arc::ptr_eq(default, catalog))
-    {
-        return *DEFAULT_IS.get_or_init(|| holds_compiled_in(catalog));
-    }
-    holds_compiled_in(catalog)
-}
-
-/// [`is_compiled_in`], compared as JSON without the keys that say where a
-/// catalog came from (`LABEL_KEYS`).
+/// Whether a generated catalog holds what the ones compiled into the engine
+/// hold, compared as JSON without the keys that say where a catalog came from
+/// (`LABEL_KEYS`): most configurations say what the bundled one does about
+/// all a catalog reads.
 fn holds_compiled_in(catalog: &Catalog) -> bool {
     static COMPILED: OnceLock<Option<serde_json::Value>> = OnceLock::new();
     let fields =
@@ -179,9 +158,17 @@ impl Generated {
     }
 }
 
-/// `slot`'s catalogs, generated for `config` if nothing has yet.
+/// `slot`'s catalogs, generated for `config` if nothing has yet: the engine's
+/// own when they hold the same.
 fn fill(slot: &Slot, config: &NodeRef) -> Arc<Catalog> {
-    Arc::clone(slot.get_or_init(|| Arc::new(build(&sources(config)))))
+    Arc::clone(slot.get_or_init(|| {
+        let catalog = build(&sources(config));
+        if holds_compiled_in(&catalog) {
+            compiled_in()
+        } else {
+            Arc::new(catalog)
+        }
+    }))
 }
 
 /// Whether two configurations generate the same catalogs: the same
@@ -211,9 +198,8 @@ impl FieldCatalog {
         {
             return Some(Arc::clone(catalog));
         }
-        // The bundled configuration's are generated at start-up.
         if config.resolved.tree == *bundled_configuration() {
-            let catalog = default_catalog_if_ready()?;
+            let catalog = compiled_in();
             self.built = Some((Arc::clone(config), Arc::clone(&catalog)));
             return Some(catalog);
         }
@@ -388,21 +374,24 @@ mod tests {
     }
 
     /// The catalogs generated for the bundled configuration are the ones
-    /// compiled into the engine, but for their version label.
+    /// compiled into the engine, but for their version label: what lets the
+    /// server use those and generate none.
     #[test]
     fn the_default_catalogs_are_the_bundled_ones() {
-        let generated = default_catalog();
+        let generated = build(&sources(bundled_configuration()));
         let bundled = opentide_analysis::bundled_catalog();
         let ours = unlabelled(generated.fields.as_deref());
         assert!(ours.is_some(), "generated");
         assert_eq!(ours, unlabelled(bundled.fields.as_deref()));
-        assert!(is_compiled_in(&generated));
+        assert!(holds_compiled_in(&generated));
+        let filled = fill(&Slot::default(), bundled_configuration());
+        assert!(is_compiled_in(&filled), "the engine's own, not a copy");
     }
 
     /// A catalog that holds anything else than the compiled-in ones is not
     /// them (#2169); one with another label alone is.
     #[test]
-    fn a_catalog_is_compiled_in_only_when_it_holds_what_they_hold() {
+    fn a_catalog_holds_the_compiled_in_ones_only_when_all_it_says_is_theirs() {
         let bundled = opentide_analysis::bundled_catalog();
         let relabelled = |text: Option<&String>| {
             let mut value: serde_json::Value =
@@ -414,7 +403,7 @@ mod tests {
             fields: relabelled(bundled.fields.as_ref()),
             visibility: None,
         });
-        assert!(is_compiled_in(&catalog));
+        assert!(holds_compiled_in(&catalog));
         let mut fields: serde_json::Value =
             serde_json::from_str(catalog.fields.as_deref().expect("fields")).expect("JSON");
         fields["fields"]
@@ -425,7 +414,8 @@ mod tests {
             fields: Some(fields.to_string()),
             visibility: None,
         });
+        assert!(!holds_compiled_in(&other));
         assert!(!is_compiled_in(&other));
-        assert!(!is_compiled_in(&Arc::new(Catalog::default())));
+        assert!(!holds_compiled_in(&Catalog::default()), "nothing generated");
     }
 }
