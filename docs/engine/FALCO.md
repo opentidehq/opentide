@@ -199,6 +199,13 @@ What the lowering to the MIR takes from Falco itself, where the source and the g
 | `regex` `(?i)…`, `\w`, `[\w]`, `\z`, `\pL` | refused | RE2's POSIX mode |
 | `proc.name in one_item` / `in two_items` / `in (two_items)` / `in unknown_name` | 1 / refused / 1 / 0 | a bare list has to have one item, and an unknown name is a text |
 | `evt.buffer contains root` / `bcontains 726f6f74` | 16 / 16 | the digits are the bytes |
+| `fd.types intersects (file, ipv4, unix)` / the same of `tolower(fd.types)` | 451 / 0 | a transformer keeps a NUL, which `in` and `intersects` do not strip from a list |
+| `proc.name in val(proc.name)` / `in toupper(proc.name)` / `in basename(proc.name)` | 7741 / 0 / 0 | the same for a field on the right |
+| `join(toupper("-"), ("a", proc.name)) = "a-systemd"` | 0 | `join` keeps the NUL of its separator |
+| `fd.cnet = "172.17.0.0/16"` / `= anyof (…)` / `!= allof (…)` | 5 / 0 / 5 | `= anyof` and `!= allof` do not compare networks |
+| `proc.exepath pmatch (/l*/nothing, /?ib/systemd)` / in the other order | 135 / 0 | two globs in `pmatch` find paths by the order of a hash table |
+| `proc.aname = systemd` / `proc.aname[-1] = systemd` / `proc.aname[-2] = systemd` | 5130 / 5130 / 0 | the index -1 is no index |
+| `proc.name glob systemd` / `glob s\ystemd` / `glob s\\ystemd` | 54 / 54 / 0 | `fnmatch` reads `\y` as `y` |
 
 ## Known differences
 

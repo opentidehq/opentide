@@ -26,6 +26,7 @@ use super::meaning::{
     self, Beyond, Found, Side, Sort, argument, change_of, changed, changing, counted, is_ancestor,
     part, side, text_in, transformer_in, type_of, value, values_in, written_field,
 };
+use super::number::whole_number;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
     after_last, all_worth, in_case, lemma_mapped_worth, over_each, per_text, together,
@@ -87,6 +88,10 @@ pub enum Many {
 
 /// One side of a comparison.
 #[verus_verify]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "facts that do not exclude each other"
+)]
 pub(super) struct Operand {
     pub term: Term,
     pub ty: Ty,
@@ -101,6 +106,10 @@ pub(super) struct Operand {
     pub no_transformer: bool,
     /// The field's name, where it is one and no transformer of one.
     pub field: Option<String>,
+    /// Whether `tolower`, `toupper` or `basename` made it.
+    pub changed: bool,
+    /// Whether it is a list, or may be one.
+    pub may_list: bool,
 }
 
 /// Why a side of a comparison is not a term: the box that stands for the test.
@@ -194,6 +203,8 @@ pub open(super) spec fn sort_of(o: Operand) -> Sort {
         no_rhs: o.no_rhs,
         no_transformer: o.no_transformer,
         field: text_in(o.field),
+        changed: o.changed,
+        may_list: o.may_list,
     }
 }
 
@@ -352,6 +363,24 @@ fn as_written(name: &str, arg: &Option<String>) -> String {
     all
 }
 
+/// The argument of a field as libsinsp keeps it.
+#[verus_spec(r =>
+    ensures
+        text_in(r) == meaning::index_of(name@, text_in(*arg)),
+)]
+#[expect(
+    clippy::ref_option,
+    reason = "the meaning speaks of the field of the tree"
+)]
+fn index_of(name: &str, arg: &Option<String>) -> Option<String> {
+    let of = arg.as_ref()?;
+    // An ancestor field takes -1 as no index, however it is written.
+    if ancestors(name) && name != "proc.aenv" && whole_number(of.as_str(), true, 32) == Some(-1) {
+        return None;
+    }
+    Some(of.clone())
+}
+
 /// How many values a field has, by its name.
 #[verus_spec(r =>
     ensures
@@ -390,7 +419,7 @@ fn ancestors(base: &str) -> bool {
     ensures
         match r {
             Ok(o) => meaning::field_side(*d, name@, text_in(*arg)) == Side::Known(sort_of(o)) && is_sized(o.ty)
-                && plainly(o.term.formal()) && forall|w: World, at: Scope| #[trigger] worth(w, o.term, at, one(column(Value::Map(at.row), written_field(name@, text_in(*arg))))),
+                && plainly(o.term.formal()) && forall|w: World, at: Scope| #[trigger] worth(w, o.term, at, one(column(Value::Map(at.row), written_field(name@, meaning::index_of(name@, text_in(*arg)))))),
             Err(of) => cannot_be(of, meaning::field_side(*d, name@, text_in(*arg))),
         },
 )]
@@ -399,8 +428,9 @@ fn ancestors(base: &str) -> bool {
     reason = "the meaning speaks of the field of the tree"
 )]
 fn field(d: &Definitions, name: &str, arg: &Option<String>) -> Result<Operand, Cannot> {
-    let written = as_written(name, arg);
-    let indexed = arg.is_some();
+    let kept = index_of(name, arg);
+    let written = as_written(name, &kept);
+    let indexed = kept.is_some();
     let mut of = Operand {
         term: column_of(written.as_str()),
         ty: Ty::Unknown,
@@ -410,9 +440,12 @@ fn field(d: &Definitions, name: &str, arg: &Option<String>) -> Result<Operand, C
         no_rhs: false,
         no_transformer: false,
         field: None,
+        changed: false,
+        may_list: false,
     };
     let row = match look_up(d, name, arg) {
         Listed::NoTable => {
+            of.may_list = true;
             of.field = Some(written);
             return Ok(of);
         }
@@ -443,6 +476,7 @@ fn field(d: &Definitions, name: &str, arg: &Option<String>) -> Result<Operand, C
     of.many = many(base, row.list, indexed);
     // A process with no open file has no types, and the field is there.
     of.may_be_empty = base == "fd.types" && !indexed;
+    of.may_list = matches!(of.many, Many::List);
     of.no_rhs = row.no_rhs;
     of.no_transformer = row.no_transformer;
     of.declared = row.declared;
@@ -527,6 +561,8 @@ fn made(term: Term, ty: Ty, declared: &str) -> Operand {
         no_rhs: false,
         no_transformer: false,
         field: None,
+        changed: false,
+        may_list: false,
     }
 }
 
@@ -684,7 +720,7 @@ pub(super) fn operand(d: &Definitions, of: &Expr, left: usize) -> Result<Operand
             let r = field(d, name.as_str(), arg)?;
             proof! {
                 assert forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, value(*d, at.row, *of)) by {
-                    assert(worth(w, r.term, at, one(column(Value::Map(at.row), written_field(name@, text_in(*arg))))));
+                    assert(worth(w, r.term, at, one(column(Value::Map(at.row), written_field(name@, meaning::index_of(name@, text_in(*arg)))))));
                 }
             }
             Ok(r)
@@ -846,6 +882,8 @@ fn changed_so(it: Operand, how: Transformer) -> Result<Operand, Cannot> {
         no_rhs: false,
         no_transformer: false,
         field: None,
+        changed: true,
+        may_list: it.may_list,
     })
 }
 
@@ -952,11 +990,60 @@ fn parts(d: &Definitions, of: &Vec<Expr>, within: &str, left: usize) -> Result<V
         },
     decreases left, 1nat
 )]
+#[expect(clippy::let_and_return, reason = "a ghost argument needs a `let`")]
 fn one_part(d: &Definitions, of: &Expr, within: &str, left: usize) -> Result<Term, Kind> {
     let it = match operand(d, of, left) {
         Ok(it) => it,
         Err(cannot) => return Err(cannot.kind),
     };
+    proof_with! { Ghost(*d), Ghost(*of) }
+    let r = as_part(it, within);
+    r
+}
+
+/// The separator of `join`.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(term) => meaning::separator(side(*d, *of)) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(*d, at.row, *of)),
+            Err(Kind::Refused) => meaning::separator(side(*d, *of)) is Refused,
+            Err(Kind::TooDeep) => true,
+            Err(_) => meaning::separator(side(*d, *of)) is Beyond,
+        },
+    decreases left, 1nat
+)]
+fn separator(d: &Definitions, of: &Expr, left: usize) -> Result<Term, Kind> {
+    let it = match operand(d, of, left) {
+        Ok(it) => it,
+        Err(cannot) => return Err(cannot.kind),
+    };
+    let changed = it.changed;
+    proof_with! { Ghost(*d), Ghost(*of) }
+    let term = as_part(it, "concat");
+    let term = term?;
+    // The NUL that ends it stays between the parts.
+    if changed {
+        return Err(Kind::ByEvent);
+    }
+    Ok(term)
+}
+
+/// An operand as one text of a `concat`, or of the list that `join` takes.
+#[verus_spec(r =>
+    with
+        Ghost(d): Ghost<Definitions>,
+        Ghost(of): Ghost<Expr>,
+    requires
+        is_operand(it, d, of),
+    ensures
+        match r {
+            Ok(term) => part(within@, side(d, of)) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(d, at.row, of)),
+            Err(Kind::Refused) => part(within@, side(d, of)) is Refused,
+            Err(Kind::TooDeep) => false,
+            Err(_) => part(within@, side(d, of)) is Beyond,
+        },
+)]
+fn as_part(it: Operand, within: &str) -> Result<Term, Kind> {
     if it.no_transformer {
         return Err(Kind::Refused);
     }
@@ -1025,7 +1112,7 @@ fn joined_by(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot>
     let Expr::Transformer { values: all, .. } = of else {
         return Err(of_parts("join", Kind::TooDeep));
     };
-    let by = one_part(d, &all[0], "concat", left);
+    let by = separator(d, &all[0], left);
     if let Err(Kind::Refused | Kind::TooDeep) = by {
         let kind = if matches!(by, Err(Kind::Refused)) {
             Kind::Refused
@@ -1045,8 +1132,8 @@ fn joined_by(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot>
     requires
         of matches Expr::Transformer { name, values, arg: None, .. } && values@.len() == 2 && transformer_in(name@) == Some(Transformer::Join) && values@[1] is TransformerList
             && match by {
-                Ok(term) => part("concat"@, side(*d, values@[0])) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(*d, at.row, values@[0])),
-                Err(kind) => !(kind is Refused || kind is TooDeep) && part("concat"@, side(*d, values@[0])) is Beyond,
+                Ok(term) => meaning::separator(side(*d, values@[0])) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(*d, at.row, values@[0])),
+                Err(kind) => !(kind is Refused || kind is TooDeep) && meaning::separator(side(*d, values@[0])) is Beyond,
             },
     ensures
         is_side(r, *d, *of),
@@ -1089,8 +1176,8 @@ fn joined_parts(
     requires
         of matches Expr::Transformer { name, values, arg: None, .. } && values@.len() == 2 && transformer_in(name@) == Some(Transformer::Join) && !(values@[1] is TransformerList)
             && match by {
-                Ok(term) => part("concat"@, side(*d, values@[0])) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(*d, at.row, values@[0])),
-                Err(kind) => !(kind is Refused || kind is TooDeep) && part("concat"@, side(*d, values@[0])) is Beyond,
+                Ok(term) => meaning::separator(side(*d, values@[0])) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(*d, at.row, values@[0])),
+                Err(kind) => !(kind is Refused || kind is TooDeep) && meaning::separator(side(*d, values@[0])) is Beyond,
             },
     ensures
         is_side(r, *d, *of),

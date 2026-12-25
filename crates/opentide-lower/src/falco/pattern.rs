@@ -5,8 +5,8 @@
 //! `fnmatch` runs in the C locale, so `?` and a bracket take one byte, and an
 //! `é` is two of them.
 //!
-//! Verus: out of scope (rule 1): each function writes the pattern its name says.
-//! The proofs of a comparison only name what they answer.
+//! The functions that write a pattern are trusted: the meaning only names what
+//! they answer, and the tests below hold them.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -199,11 +199,10 @@ fn pieces(pattern: &str) -> Option<Vec<Piece>> {
                 }
             }
             '?' => run(&mut pieces)?.marks += 1,
+            // With one at the very end `fnmatch` matches nothing.
             '\\' => {
-                if let Some(next) = rest.chars().nth(1) {
-                    text = next;
-                    taken += next.len_utf8();
-                }
+                text = rest.chars().nth(1)?;
+                taken += text.len_utf8();
             }
             '[' => match bracket(rest) {
                 Bracket::Literal => {}
@@ -307,8 +306,9 @@ fn glob(pattern: &str, path: bool, into: &mut String) -> Option<()> {
     Some(())
 }
 
-/// Whether the MIR reads a glob another way than `fnmatch` does: a bracket, and
-/// a `?` that is one character there. One next to a `*` is one or more of either.
+/// Whether the MIR reads a glob another way than `fnmatch` does: a bracket, a
+/// `?` that is one character there, and a `\` at the very end. A `?` next to a
+/// `*` is one or more of either.
 // unproved(no-promise): which globs `fnmatch` reads another way
 #[verus_verify(external_body)]
 #[verus_spec(r =>
@@ -545,18 +545,27 @@ mod tests {
         assert_eq!(of("a*[!b]"), "a.*[^b]");
         assert_eq!(of("a[!b]c"), "a[^b\u{80}-\u{10ffff}]c");
         assert_eq!(of(r"a\*[x"), r"a\*\[x");
+        assert_eq!(of(r"s\ystemd"), "systemd");
         assert_eq!(of("[[:digit:]_-]z"), r"[0-9_\-]z");
         assert_eq!(of("[]a-c]"), r"[\]a-c]");
         assert_eq!(of("*?"), ".+");
         assert_eq!(of("??"), "(?:[\\x00-\\x7f][\\x00-\\x7f]|[\u{80}-\u{7ff}])");
-        for refused in ["[é]", "[!a]?", "[c-a]", "[[:nope:]]", "???????"] {
+        for refused in [
+            "[é]",
+            "[!a]?",
+            "[c-a]",
+            "[[:nope:]]",
+            "???????",
+            r"a\",
+            r"[a\",
+        ] {
             assert_eq!(of_glob(refused), None, "{refused}");
         }
     }
 
     #[test]
     fn a_mark_is_a_byte() {
-        for glob in ["a?", "?*?", "[a]", "[!a]*"] {
+        for glob in ["a?", "?*?", "[a]", "[!a]*", "a\\"] {
             assert!(beyond_glob(glob), "{glob}");
         }
         for glob in ["a*?", "?*", r"a\?", "[a", "*.d"] {
