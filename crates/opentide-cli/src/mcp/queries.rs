@@ -314,9 +314,11 @@ fn with_verdict(mut result: Json, summary: Option<&Json>) -> Json {
 }
 
 /// The workspace root whose `visibility.toml` declares the datasets, and the
-/// levels of its `lint.toml`, read afresh on each call as lint and validate read them. A configuration file that does
-/// not parse is `config_parse`, its place in the message, not a workspace read
-/// as if it declared nothing (#1659).
+/// levels of its `lint.toml`, read afresh on each call as lint and validate
+/// read them. A configuration file that does not parse is `config_parse`, its
+/// place in the message, not a workspace read as if it declared nothing
+/// (#1659).
+// unproved(pending #5285)
 fn offline_workspace(context: &Context<'_>) -> Result<Option<(PathBuf, Levels)>, String> {
     if context.workspace_problem.is_some() {
         return Ok(None);
@@ -333,6 +335,7 @@ fn offline_workspace(context: &Context<'_>) -> Result<Option<(PathBuf, Levels)>,
 
 /// The severity of an engine finding as `opentide lint` gives it: an error is
 /// one whatever `lint.toml` says, and `None` is a lint that it turns off.
+// unproved(pending #5285)
 fn severity_of(
     finding: &opentide_analysis::queries::Finding,
     platform: &str,
@@ -351,6 +354,7 @@ fn severity_of(
 }
 
 /// One engine finding as the tool's diagnostic object.
+// unproved(pending #5285)
 fn diagnostic_json(finding: &opentide_analysis::queries::Finding, severity: &str) -> Json {
     Json::object([
         ("code", Json::str(&finding.code)),
@@ -391,6 +395,7 @@ fn live_step(query: &str, platform: &str) -> Json {
     )
 }
 
+// unproved(pending #5285)
 fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
     let QueryCheck {
         query,
@@ -488,6 +493,7 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
 }
 
 /// Whether the language accepts the query, and the findings to show.
+// unproved(pending #5285)
 fn verdict(
     findings: &[opentide_analysis::queries::Finding],
     platform: &str,
@@ -519,6 +525,7 @@ struct OfflineReport<'a> {
 
 /// The checked query's document: the errors and warnings among the
 /// diagnostics, the verdict, and the next actions.
+// unproved(pending #5285)
 fn offline_report(report: OfflineReport<'_>, diagnostics: Vec<Json>, live_step: Json) -> Json {
     let OfflineReport {
         mut payload,

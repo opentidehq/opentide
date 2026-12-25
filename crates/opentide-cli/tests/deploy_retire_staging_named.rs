@@ -21,6 +21,10 @@ use opentide_cli::commands::deploy_retire_staging::{Args, Context, report};
 use opentide_cli::commands::result::ExitCode;
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
+use opentide_cli::logging::{Config, LogLayer, subscriber};
+use opentide_cli::redact::Redactor;
+use opentide_cli::render::text::Colour;
+use opentide_connectors::Registry;
 use opentide_connectors::connector::BoxFuture;
 use opentide_connectors::transport::{
     self, HeaderMap, Request, Response, StatusCode, Transport, TransportFactory, TransportFailure,
@@ -204,22 +208,34 @@ fn macros_record(entries: &[(&str, &[u64])]) -> String {
 }
 
 fn retire(ws: &Path, stand: &Stand) -> Report {
+    retire_in(
+        ws,
+        stand,
+        &[
+            ("SYSDIG_SECURE_API_TOKEN", "sysdig-stand-in-token"),
+            ("SPLUNK_TOKEN", "splunk-stand-in-token-0123"),
+        ],
+        &opentide_connectors::builtin(),
+        &|| false,
+    )
+}
+
+/// [`retire`] with the tenants' variables *tokens*, the connectors
+/// *registry*, and the run interrupted once *interrupted* says so.
+fn retire_in(
+    ws: &Path,
+    stand: &Stand,
+    tokens: &[(&str, &str)],
+    registry: &Registry,
+    interrupted: &(dyn Fn() -> bool + Sync),
+) -> Report {
     let _one = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let _installed = transport::install(Arc::new(stand.clone()));
-    let env = Env::from_pairs([
-        (
-            "SYSDIG_SECURE_API_TOKEN".to_owned(),
-            "sysdig-stand-in-token".to_owned(),
-        ),
-        (
-            "SPLUNK_TOKEN".to_owned(),
-            "splunk-stand-in-token-0123".to_owned(),
-        ),
-        ("OPENTIDE_DEFAULT_BRANCH".to_owned(), "main".to_owned()),
-    ]);
-    let registry = opentide_connectors::builtin();
+    let mut pairs = vec![("OPENTIDE_DEFAULT_BRANCH", "main")];
+    pairs.extend_from_slice(tokens);
+    let env = Env::from_pairs(pairs);
     output_schema::checked(report(
         &Args {
             closed_unmerged: vec![41],
@@ -231,8 +247,8 @@ fn retire(ws: &Path, stand: &Stand) -> Report {
             env: &env,
             cwd: ws,
             proxy: None,
-            interrupted: &|| false,
-            registry: &registry,
+            interrupted,
+            registry,
             now: "2026-12-22T12:00:00Z".parse().unwrap(),
         },
     ))
@@ -942,4 +958,330 @@ fn a_splunk_macro_production_holds_on_the_same_instance_is_left() {
             "{held}: {report:?}"
         );
     }
+}
+
+/// Two entries of one tenant, both held by the closed change.
+fn two_of_each() -> (String, String) {
+    (
+        falco_record(&[
+            ("macro", "m", false, "7", &[41]),
+            ("macro", "n", false, "8", &[41]),
+        ]),
+        macros_record(&[("corp", &[41]), ("kept", &[41])]),
+    )
+}
+
+/// The report's `message` of each failed entry.
+fn failures(report: &Report) -> Vec<&str> {
+    entries(report, "staging_retire_failed")
+        .iter()
+        .map(|entry| field(entry, "message"))
+        .collect()
+}
+
+fn assert_untouched(ws: &Path, records: &[(&str, &str)]) {
+    for (path, text) in records {
+        assert_eq!(
+            std::fs::read_to_string(ws.join(path)).unwrap(),
+            *text,
+            "{path}"
+        );
+    }
+}
+
+/// What the tip defines on a `RELEASE` tenant is production's: where the
+/// definitions file does not read, that cannot be told, so nothing is sent
+/// and the record is named.
+#[test]
+fn definitions_that_do_not_read_keep_the_record_and_send_nothing() {
+    let record = falco_record(&[("macro", "m", false, "7", &[41])]);
+    let ws = workspace(
+        "[\"PREVIEW\", \"RELEASE\"]",
+        (
+            "\n[[macros]]\nname = \"first\"\nbogus = 1\n\n[[macros]]\nname = \"second\"\nother = 2\n",
+            "",
+        ),
+        &[(FALCO_RECORD, record.clone())],
+    );
+    let stand = Stand::new(|_, _| not_found());
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    assert!(entries(&report, "staging_retired").is_empty());
+    let unread = entries(&report, "records_unread");
+    assert_eq!(field(&unread[0], "path"), FALCO_RECORD);
+    let message = field(&unread[0], "message");
+    assert!(
+        message.starts_with("the tip's file cannot be read: "),
+        "{message}"
+    );
+    // Both entries' faults, one line: the second follows the first's last.
+    assert!(
+        message.contains("`bogus`") && message.contains("`other`"),
+        "{message}"
+    );
+    assert!(message.contains("enabled; [[macros]] needs"), "{message}");
+    assert_untouched(ws.path(), &[(FALCO_RECORD, &record)]);
+}
+
+/// A state file that does not read may own any entry of its record.
+#[test]
+fn a_state_file_that_does_not_read_keeps_its_record_and_sends_nothing() {
+    let (falco_text, macros_text) = two_of_each();
+    for (state, record, text) in [
+        (
+            ".opentide/states/sysdig-falco/eu3.json",
+            FALCO_RECORD,
+            &falco_text,
+        ),
+        (
+            ".opentide/states/splunk-macros/lab.json",
+            MACROS_RECORD,
+            &macros_text,
+        ),
+    ] {
+        let ws = workspace(
+            "[\"PREVIEW\"]",
+            ("", ""),
+            &[(record, text.clone()), (state, "{not json".to_owned())],
+        );
+        let stand = Stand::new(|_, _| not_found());
+        let report = retire(ws.path(), &stand);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+        assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+        assert!(entries(&report, "staging_retired").is_empty());
+        let unread = entries(&report, "records_unread");
+        assert_eq!(unread.len(), 1, "{report:?}");
+        assert_eq!(field(&unread[0], "path"), record);
+        assert!(
+            field(&unread[0], "message").contains("cannot be read"),
+            "{report:?}"
+        );
+        assert_untouched(ws.path(), &[(record, text)]);
+    }
+}
+
+#[test]
+fn a_splunk_macro_the_state_file_names_is_left_and_sends_nothing() {
+    let state = json!({
+        "entries": [{"app": "search", "arity": 0, "name": "corp", "owner": "nobody",
+            "sharing": "app", "updated": "2026-12-21T10:15:00+00:00"}],
+        "schema": "splunk.macros.state::1.0",
+        "tenant": "lab",
+    });
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[
+            (MACROS_RECORD, macros_record(&[("corp", &[41])])),
+            (".opentide/states/splunk-macros/lab.json", state.to_string()),
+        ],
+    );
+    let stand = splunk("1", json!({"entry": []}), 200);
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    let retired = &entries(&report, "staging_retired")[0];
+    assert_eq!(field(retired, "reason"), "bound elsewhere");
+}
+
+#[test]
+fn a_duplicate_falco_id_is_deleted_and_reported_as_one() {
+    let record = serde_json::to_string_pretty(&json!({
+        "duplicates": [{"append": false, "id": "5", "kind": "macro", "name": "m"}],
+        "entries": [],
+        "schema": "sysdig.falco.inflight::1.0",
+        "tenant": "eu3",
+    }))
+    .unwrap();
+    let ws = workspace("[\"PREVIEW\"]", ("", ""), &[(FALCO_RECORD, record)]);
+    let stand = Stand::new(|method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/5") => (200, falco(5, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([falco(5, "m", false)])),
+        ("DELETE", "/api/secure/falco/macros/5") => (200, json!({})),
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("5", "deleted")]);
+    assert_eq!(
+        field(&entries(&report, "staging_retired")[0], "held"),
+        "duplicates"
+    );
+}
+
+/// A change that merged is not closed without merging: its entry is kept for
+/// the production run, and the run says so.
+#[test]
+fn a_change_recorded_as_merged_is_kept_and_logged() {
+    let merged = |text: String| {
+        let mut record: Value = serde_json::from_str(&text).unwrap();
+        record["entries"][0]["changes"][0]["merged"] = json!(true);
+        serde_json::to_string_pretty(&record).unwrap()
+    };
+    let falco_text = merged(falco_record(&[("macro", "m", false, "7", &[41])]));
+    let macros_text = merged(macros_record(&[("corp", &[41])]));
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        (SYSDIG_MACRO, SPLUNK_MACRO),
+        &[
+            (FALCO_RECORD, falco_text.clone()),
+            (MACROS_RECORD, macros_text.clone()),
+        ],
+    );
+    let stand = Stand::new(|_, _| not_found());
+    let written = Lines::default();
+    // These are `info` lines, which a run writes under `--debug`.
+    let layer = LogLayer::new(
+        Config {
+            debug: true,
+            quiet: false,
+            json_lines: true,
+            colour: Colour::None,
+        },
+        Arc::new(Mutex::new(written.clone())),
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let report = tracing::subscriber::with_default(subscriber(layer), || retire(ws.path(), &stand));
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+    let log = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+    let logged: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|line: &Value| line.to_string().contains("staging_change_merged"))
+        .collect();
+    assert_eq!(logged.len(), 2, "{log}");
+    for (line, (platform, tenant)) in logged.iter().zip([("sysdig", "eu3"), ("splunk", "lab")]) {
+        assert_eq!(line["platform"], platform, "{line}");
+        assert_eq!(line["tenant"], tenant, "{line}");
+        assert_eq!(line["change"], 41, "{line}");
+    }
+}
+
+/// The log's bytes.
+#[derive(Clone, Default)]
+struct Lines(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// With no connector, an interrupt or no way to sign in, every entry fails
+/// unsent and stays in its record.
+#[test]
+fn an_entry_that_cannot_be_sent_fails_and_stays_recorded() {
+    let (falco_text, macros_text) = two_of_each();
+    let records = [
+        (FALCO_RECORD, falco_text.as_str()),
+        (MACROS_RECORD, macros_text.as_str()),
+    ];
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &records.map(|(path, text)| (path, text.to_owned())),
+    );
+    let tokens = [
+        ("SYSDIG_SECURE_API_TOKEN", "sysdig-stand-in-token"),
+        ("SPLUNK_TOKEN", "splunk-stand-in-token-0123"),
+    ];
+    let stand = Stand::new(|_, _| not_found());
+    let run = |tokens: &[(&str, &str)], registry: &Registry, interrupted: bool| {
+        let report = retire_in(ws.path(), &stand, tokens, registry, &|| interrupted);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+        assert!(stand.seen().is_empty(), "{:?}", stand.seen());
+        assert_untouched(ws.path(), &records);
+        report
+    };
+    let report = run(&tokens, &Registry::new(), false);
+    assert_eq!(
+        failures(&report),
+        [
+            "no Sysdig connector",
+            "no Sysdig connector",
+            "no Splunk connector",
+            "no Splunk connector"
+        ]
+    );
+    let report = run(&tokens, &opentide_connectors::builtin(), true);
+    assert_eq!(failures(&report), ["interrupted"; 4]);
+    let report = run(&[], &opentide_connectors::builtin(), false);
+    let failed = failures(&report);
+    assert_eq!(failed.len(), 4, "{report:?}");
+    assert!(
+        failed[0].contains("SYSDIG_SECURE_API_TOKEN") && failed[2].contains("SPLUNK_TOKEN"),
+        "{failed:?}"
+    );
+}
+
+/// A tenant that refuses the sign-in is asked once: its other entries fail
+/// unsent, and both records stay as they were.
+#[test]
+fn a_tenant_that_refuses_the_sign_in_is_asked_no_more() {
+    let (falco_text, macros_text) = two_of_each();
+    let records = [
+        (FALCO_RECORD, falco_text.as_str()),
+        (MACROS_RECORD, macros_text.as_str()),
+    ];
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &records.map(|(path, text)| (path, text.to_owned())),
+    );
+    // Assumed: the body of a refused token; the status is what counts.
+    let stand = Stand::new(|_, _| (401, json!({"message": "Unauthorized"})));
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    let seen = stand.seen();
+    assert_eq!(seen.len(), 2, "one request a tenant: {seen:?}");
+    let failed = failures(&report);
+    assert_eq!(failed.len(), 4, "{report:?}");
+    assert!(
+        failed[0].contains("401") && failed[2].contains("401"),
+        "{failed:?}"
+    );
+    assert_eq!(failed[0], failed[1]);
+    assert_eq!(failed[2], failed[3]);
+    assert_untouched(ws.path(), &records);
+}
+
+#[test]
+fn a_name_keyed_record_that_cannot_be_written_is_named_and_fails_the_run() {
+    let ws = workspace(
+        "[\"PREVIEW\"]",
+        ("", ""),
+        &[(
+            FALCO_RECORD,
+            falco_record(&[("macro", "m", false, "7", &[41])]),
+        )],
+    );
+    // While Sysdig deletes the macro, a folder takes the record's place.
+    let record = ws.path().join(FALCO_RECORD);
+    let replaced = record.clone();
+    let stand = Stand::new(move |method, path| match (method, path) {
+        ("GET", "/api/secure/falco/macros/7") => (200, falco(7, "m", false)),
+        ("GET", "/api/secure/falco/macros/groups?name=m") => (200, json!([falco(7, "m", false)])),
+        ("DELETE", _) => {
+            std::fs::remove_file(&replaced).unwrap();
+            std::fs::create_dir(&replaced).unwrap();
+            std::fs::write(replaced.join("in-the-way"), "").unwrap();
+            (200, json!({}))
+        }
+        _ => not_found(),
+    });
+    let report = retire(ws.path(), &stand);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert_eq!(outcomes(&report, "staging_retired"), [pair("7", "deleted")]);
+    let unread = entries(&report, "records_unread");
+    assert_eq!(field(&unread[0], "path"), FALCO_RECORD);
+    let message = field(&unread[0], "message");
+    assert!(message.starts_with("could not be written ("), "{message}");
+    assert!(entries(&report, "removed").is_empty(), "{report:?}");
 }

@@ -11,10 +11,13 @@ use opentide_compile::state_plan::Planned;
 use opentide_compile::strategy::StatusStrategy;
 use opentide_compile::{Json, Owned, Rule};
 use opentide_connectors::connector::Operation;
+use opentide_connectors::credentials::Mode;
 use opentide_connectors::deploy::{
-    bitdefender_request, datadog_request, elastic_suppression, exabeam_request, graylog_request,
-    splunk_request,
+    BuildError, bitdefender_request, carbon_black_request, datadog_request, elastic_suppression,
+    exabeam_request, graylog_request, harfanglab_request, resolved_table, splunk_request,
 };
+use opentide_connectors::http::HttpSettings;
+use opentide_connectors::{Environment, Tenant};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
 
@@ -339,6 +342,36 @@ fn a_graylog_adoption_carries_the_definition_unless_it_deletes() {
     let table: Json =
         serde_json::from_value(serde_json::to_value(&tenant["tenants"][0]).unwrap()).unwrap();
     let table = opentide_compile::config::Tenant::from_json(&table).unwrap();
+    // A version that cannot take a field of the block says which.
+    let version = opentide_compile::graylog::Version(6, 3, 0);
+    let older = graylog_request(
+        &cx,
+        &rule,
+        &table,
+        version,
+        &Planned::Create,
+        Operation::Create,
+        None,
+    )
+    .unwrap();
+    let warned: Vec<(&str, &str)> = older
+        .warnings
+        .iter()
+        .map(|warning| (warning.code.as_str(), warning.message.as_str()))
+        .collect();
+    assert_eq!(
+        warned,
+        [
+            (
+                "graylog_field_unsupported_version",
+                "summary is left out: Graylog 6.3.0 has no event summary template (7.1 and later)"
+            ),
+            (
+                "graylog_field_unsupported_version",
+                "tags are left out: Graylog 6.3.0 has no definition tags (7.2 and later)"
+            ),
+        ]
+    );
     let built = |action: &Planned, operation| {
         let version = opentide_compile::graylog::Version(7, 2, 0);
         graylog_request(&cx, &rule, &table, version, action, operation, None)
@@ -367,4 +400,47 @@ fn a_graylog_adoption_carries_the_definition_unless_it_deletes() {
         };
         assert_eq!(adoption.body, carried, "{operation:?}");
     }
+}
+
+/// A tenant connection, for the builders that read its setup.
+fn connection() -> Tenant {
+    Tenant::from_setup(
+        "harfanglab",
+        "lab",
+        &opentide_core::json::Object::new(),
+        &Environment::from_pairs(std::iter::empty::<(String, String)>()),
+        Mode::Required,
+        &HttpSettings::default(),
+    )
+    .unwrap()
+}
+
+/// The builders of the platforms that go by uuid, for a rule that has no block
+/// of theirs: Carbon Black Cloud has nothing to send, HarfangLab refuses it.
+#[test]
+fn a_rule_without_the_platforms_block_is_not_sent() {
+    with_rule(|cx, rule, table| {
+        let tenant = connection();
+        let now = jiff::Timestamp::UNIX_EPOCH;
+        let report = carbon_black_request(cx, rule, table, &tenant, now).unwrap();
+        assert!(report.is_none());
+        let refused = harfanglab_request(cx, rule, table, &tenant, false).unwrap_err();
+        assert!(matches!(refused, BuildError::Refused(_)), "{refused:?}");
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "HarfangLab rule {} is neither a sigma nor a yara rule",
+                rule.uuid
+            )
+        );
+    });
+}
+
+#[test]
+fn a_tenant_table_without_a_setup_has_nothing_to_resolve() {
+    with_rule(|_, _, table| {
+        let mut bare = table.clone();
+        bare.setup = Json::Null;
+        assert_eq!(resolved_table(&bare, &connection()).unwrap(), bare);
+    });
 }

@@ -235,6 +235,7 @@ struct ClosedMemo {
 impl Root {
     /// Whether the level of a finding on a rule can change with its objective,
     /// another file ([`Levels::follows_objectives`]).
+    // unproved(pending #5284)
     fn follows_objectives(&self) -> bool {
         self.checks
             .try_borrow()
@@ -242,6 +243,7 @@ impl Root {
     }
 
     /// The levels of `lint.toml` on every object of the root.
+    // unproved(pending #5284)
     fn object_levels(&self) -> Levels {
         self.checks
             .try_borrow()
@@ -2525,6 +2527,7 @@ impl Session {
     /// The analysis of an open document, run once per document state and
     /// shared by publish, pull, semantic tokens, code actions, symbols,
     /// lenses and links.
+    // unproved(pending #5284)
     pub(crate) fn analysis(&self, uri: &str) -> Option<Arc<AnalyzeResponse>> {
         let doc = self.docs.get(uri)?;
         let host = self.host(doc.root);
@@ -2622,6 +2625,7 @@ impl Session {
 
     /// The engine's `analysis` of a query that is in no object, each lint at the
     /// level the `lint.toml` of `root` gives its code.
+    // unproved(pending #5284)
     pub(crate) fn query_findings(
         &self,
         root: Option<usize>,
@@ -2651,6 +2655,7 @@ impl Session {
     /// outside the root's object folders, has none (`validate` checks no such
     /// file either). The engine's `analysis` of the document follows, a
     /// fault both find once ([`object_diagnostics`]).
+    // unproved(pending #5284)
     fn object_findings(
         &self,
         uri: &str,
@@ -2721,6 +2726,7 @@ impl Session {
     /// neither holds is `invalid_ref`, as in any workspace. `text`, when
     /// given, is `uri`'s text (an `opentide/analyze` request's), in place of
     /// an open document's. `None` when `uri` names no family.
+    // unproved(pending #5284)
     fn standalone_findings(&self, uri: &str, text: Option<&str>) -> Option<Checked> {
         let root = PathBuf::from(VIRTUAL_ROOT);
         let mut buffers = self.buffers(None);
@@ -2775,6 +2781,7 @@ impl Session {
     /// it: an open document's, when the text is the document's; a text
     /// outside every root and `objects/` folder, checked on its own
     /// ([`Self::standalone_findings`]); none for another text of a workspace.
+    // unproved(pending #5284)
     pub(crate) fn analyze_findings(
         &self,
         uri: &str,
@@ -2827,6 +2834,7 @@ impl Session {
     ///
     /// `ready` is given the entries of each batch of files once they are
     /// made: a file's is then what the whole pull says of it.
+    // unproved(pending #5284)
     pub(crate) fn closed_entries(
         &self,
         root: usize,

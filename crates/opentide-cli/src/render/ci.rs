@@ -127,6 +127,7 @@ pub fn github_command(level: &str, message: &str, properties: &[(&str, Option<St
     format!("::{head}::{}", github_escape_data(message))
 }
 
+// unproved(pending #5285)
 fn github_level(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "error",
@@ -199,6 +200,7 @@ pub fn azure_command(area: &str, message: &str, properties: &[(&str, Option<Stri
 }
 
 /// One diagnostic as `##vso[task.logissue …]`; none for a note (Azure has no notice level).
+// unproved(pending #5285)
 pub fn azure_annotation(diagnostic: &Diagnostic, root: Option<&Path>) -> Option<String> {
     let kind = match diagnostic.severity {
         Severity::Error => "error",
@@ -233,6 +235,7 @@ pub fn github_overflow_notice(count: usize) -> String {
 
 /// Errors, then warnings and advisories (one level to GitHub), then notes, each cut to what GitHub shows; and how many
 /// were cut. When anything is cut, one notice slot is kept for the overflow notice.
+// unproved(pending #5285)
 fn github_capped(diagnostics: &[Diagnostic]) -> (Vec<&Diagnostic>, usize) {
     let mut ordered: Vec<&Diagnostic> = diagnostics.iter().collect();
     ordered.sort_by_key(|item| item.severity);

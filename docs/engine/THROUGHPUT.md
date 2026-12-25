@@ -187,7 +187,7 @@ past the gate's band, on the same side of its budget, in each of the last three 
 than 1% for an instruction count, more than 2 calls and 0.1% for an allocation count. The nightly
 report then files the issue. A count under its budget fails as one over it does: until the gain is
 recorded, a regression as large as the gain passes the gate. A record between two pushes starts the
-drift over, since each file has its own budget.
+drift over, since each file has its own budget, and a record since the newest push ends it.
 
 A rising count is traced with the Throughput job's table on each push (the count of every row, so the
 merge that moved it is the first push whose number stepped) and `cargo xtask throughput --language

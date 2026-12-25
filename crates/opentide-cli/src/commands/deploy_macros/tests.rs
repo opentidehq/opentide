@@ -792,3 +792,149 @@ fn a_snapshot_macro_calls_a_macro_by_its_name_and_argument_count() {
         ["macro 'same' (app search, snapshot)"]
     );
 }
+
+/// A macro that does not parse, `enabled` or not, under *name*.
+fn broken(name: &str, enabled: bool) -> String {
+    format!(
+        "[[macros]]\nname = \"{name}\"\ndefinition = 'index=x | where ('\nenabled = {enabled}\ntenants = [\"prod\"]\n\n"
+    )
+}
+
+/// Only an enabled entry's definition is checked.
+#[test]
+fn a_switched_off_macro_that_does_not_parse_stops_nothing() {
+    let (workspace, owned) = open(fs_with(&format!("{}{CHAIN}", broken("off", false))));
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    assert!(run.issues.is_empty(), "{}", run.issues[0].message);
+    assert_eq!(run.items.len(), 5);
+}
+
+/// What the tip defines cannot be told from a file with an issue: every
+/// issue is named, and no identity is returned.
+#[test]
+fn a_broken_macros_file_gives_no_identities_and_says_why() {
+    let (workspace, owned) = open(fs_with(&format!(
+        "{}{}",
+        broken("one", true),
+        broken("two", true)
+    )));
+    let why = tip_identities(&workspace, &owned, &env()).unwrap_err();
+    let named: Vec<&str> = why.split("; splunk_macro_definition: ").collect();
+    assert_eq!(named.len(), 2, "{why}");
+    assert!(named[0].starts_with("splunk_macro_definition: "), "{why}");
+}
+
+/// Text between backticks that is no call, and a backtick never closed,
+/// call no macro.
+#[test]
+fn a_malformed_call_names_no_macro() {
+    let (workspace, owned) = open(fs_with(CHAIN));
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        false,
+    );
+    assert_eq!(
+        uses(&run.resolver, "prod", "`alone` | search `never closed"),
+        BTreeSet::from([Identity::new("search", "alone", 0)])
+    );
+    let gone = Item {
+        tenant: "prod".into(),
+        identity: Identity::new("search", "gone", 0),
+        want: None,
+        recorded: None,
+        from_record: false,
+        elsewhere: false,
+        kept: None,
+    };
+    let on = run.resolver.tenant("prod").unwrap();
+    let retired = |text: &str| calls_retired(&run.resolver, on, "search", text, &gone);
+    assert!(retired("`gone`"));
+    assert!(!retired("`gone"));
+}
+
+/// A rule reaches a macro that left the file through the validation of a
+/// macro it calls; a rule whose Splunk block has no query calls nothing, and
+/// the rules after it are still read.
+#[test]
+fn a_caller_through_a_validation_is_found_past_a_rule_with_no_query() {
+    let fs = fs_with(
+        "[[macros]]\nname = \"via\"\nargs = [\"u\"]\ndefinition = 'user=$u$'\nvalidation = '`gone` > 0'\nerrormsg = \"no\"\ntenants = [\"prod\"]\n",
+    );
+    fs.create_dir("/ws/objects/rules");
+    let silent = splunk_rule("x")
+        .replace("    query: 'x'\n", "")
+        .replace("000000000099", "000000000001");
+    assert!(!silent.contains("query:"));
+    fs.write("/ws/objects/rules/a.yaml", silent);
+    fs.write("/ws/objects/rules/b.yaml", splunk_rule("`via(alice)`"));
+    fs.write("/ws/.opentide/states/splunk-macros/prod.json", GONE_STATE);
+    let (workspace, owned) = open(fs);
+    assert_eq!(workspace.index().rules().count(), 2);
+    let run = plan_of(
+        &workspace,
+        &owned,
+        &[StatusStrategy::Release],
+        false,
+        &[],
+        true,
+    );
+    assert!(run.issues.is_empty(), "{}", run.issues[0].message);
+    let gone = run
+        .of("prod")
+        .find(|item| item.identity.name == "gone")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        callers(&gone, &run, &workspace),
+        [
+            "macro 'via(1)' (app search) of .opentide/configurations/platforms/splunk.toml",
+            "rule 00000000-0000-4000-8003-000000000099 (Caller)",
+        ]
+    );
+}
+
+/// A state file that cannot be written says which macro to record by hand.
+/// A link to a folder that does not exist reads as no state, and takes no
+/// write, for root too.
+#[cfg(unix)]
+#[test]
+fn a_state_that_cannot_be_written_says_to_record_it_by_hand() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let platforms = root.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(platforms.join("splunk.toml"), splunk_toml("")).unwrap();
+    let workspace = Workspace::open_os(Some(root.to_path_buf())).unwrap();
+    let identity = Identity::new("search", "m", 0);
+    let path = wire::state_path(workspace.root(), "prod");
+    let folder = path.parent().unwrap();
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(root.join("nowhere"), folder).unwrap();
+    let change = wire::StateChange::Record(StateEntry::new(&identity, wire::Sharing::App, None));
+    let why = record(&workspace, "prod", &identity, &change).unwrap_err();
+    assert!(
+        why.starts_with(
+            "deployment_state_write_failed: the Splunk macro state of tenant prod could not be \
+             written ("
+        ),
+        "{why}"
+    );
+    assert!(
+        why.ends_with(&format!(
+            "); record the macro in {} by hand before the next deploy",
+            path.display()
+        )),
+        "{why}"
+    );
+}

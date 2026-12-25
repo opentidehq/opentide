@@ -19,6 +19,8 @@
 //! - **Functions.** Every function that decides something is proved or says why not, above it:
 //!   [`crate::asked`]. Only printed until `[functions] enforce` is true.
 //!
+//! - **Invariants.** No code that Verus does not read builds or changes a type with an invariant:
+//!   [`crate::invariants`]. Printed as the functions are.
 //! - **`unsafe_code`.** The workspace forbids it; `opentide-spec` copies the table with `deny`
 //!   and one module of Verus specifications allows it for a proof run (ADR 0021);
 //!   [`crate::unsafe_gate`] fails on any other `allow` of the lint and on any `unsafe` in a

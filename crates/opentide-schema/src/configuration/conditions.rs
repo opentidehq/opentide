@@ -511,6 +511,7 @@ struct Called<T> {
 /// what `old` holds once the layer that holds `new` is read. No two entries of
 /// one layer have one name: the reader of the file refuses that.
 #[must_use]
+// unproved(pending #5360)
 pub fn merge_by_name<T: Clone>(old: Vec<T>, new: Vec<T>, name: fn(&T) -> &str) -> Vec<T> {
     let called = |entries: Vec<T>| -> Vec<Called<T>> {
         entries

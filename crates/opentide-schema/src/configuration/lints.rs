@@ -6,8 +6,6 @@
 //! [`CATALOGUE`] is the one list. Every code of `opentide explain` that is not
 //! retired is in exactly one half of it: a test of the command line fails for a
 //! code that is in neither.
-//!
-//! Verus: out of scope (rule 3): a fixed table, each row held by a test.
 
 use std::sync::LazyLock;
 
@@ -41,6 +39,7 @@ pub const LEVELS: [Level; 5] = [
 impl Level {
     /// The level as `lint.toml` and `lint --json` write it.
     #[must_use]
+    // unproved(no-decision): the name of each level, one row each
     pub const fn name(self) -> &'static str {
         match self {
             Self::Error => "error",
@@ -53,23 +52,20 @@ impl Level {
 
     /// The level called `name`.
     #[must_use]
+    // unproved(pending #5360)
     pub fn parse(name: &str) -> Option<Self> {
         LEVELS.into_iter().find(|level| level.name() == name)
     }
 
     /// The more severe of two levels.
     #[must_use]
-    pub fn most_severe(self, other: Self) -> Self {
-        let rank = |level| LEVELS.iter().position(|known| *known == level);
-        if rank(other) < rank(self) {
-            other
-        } else {
-            self
-        }
+    pub const fn most_severe(self, other: Self) -> Self {
+        super::level::most_severe(self, other)
     }
 }
 
 impl<'de> Deserialize<'de> for Level {
+    // unproved(library): serde reads the text, and `Level::parse` decides
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
         Self::parse(&name).ok_or_else(|| serde::de::Error::custom(format!("{name} is not a level")))
@@ -139,6 +135,7 @@ pub struct Entry {
 
 impl Entry {
     /// The codes it takes over in `language` or on `platform`.
+    // unproved(pending #5360)
     pub fn replaced<'a>(
         &'a self,
         language: Option<&'a str>,
@@ -157,6 +154,7 @@ impl Entry {
     /// needs a tenant is no code of the engine: the commands that ask a tenant
     /// report it.
     #[must_use]
+    // unproved(pending #5360)
     pub fn is_reported(&self) -> bool {
         self.rfc == "shipped"
             || self.needs.iter().any(|need| need == "tenant")
@@ -165,6 +163,7 @@ impl Entry {
 
     /// The case of the findings the engine reports as a note.
     #[must_use]
+    // unproved(pending #5360)
     pub fn note_case(&self) -> Option<&Case> {
         self.cases.iter().find(|case| case.engine_note)
     }
@@ -191,15 +190,21 @@ impl Catalogue {
     ///
     /// # Errors
     ///
-    /// The text is not one.
+    /// The text is not one, or lists a lint twice.
+    // unproved(pending #5360)
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let file: File = toml::from_str(text)?;
+        let mut lints = IndexMap::with_capacity(file.lints.len());
+        for lint in file.lints {
+            if let Some(first) = lints.insert(lint.code.clone(), lint) {
+                return Err(serde::de::Error::custom(format!(
+                    "{} is listed twice",
+                    first.code
+                )));
+            }
+        }
         Ok(Self {
-            lints: file
-                .lints
-                .into_iter()
-                .map(|lint| (lint.code.clone(), lint))
-                .collect(),
+            lints,
             validate_only: file.validate_only,
         })
     }

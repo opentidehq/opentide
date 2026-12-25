@@ -300,6 +300,92 @@ pub fn fails(ls: &[Level], strict: bool) -> bool {
     false
 }
 
+/// A level's place from the most severe down.
+#[verus_spec(r =>
+    ensures
+        r == rank(l),
+)]
+const fn place(l: Level) -> u8 {
+    match l {
+        Level::Error => 0,
+        Level::Warning => 1,
+        Level::Advisory => 2,
+        Level::Info => 3,
+        Level::Off => 4,
+    }
+}
+
+/// The more severe of two levels.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r == (if rank(b) < rank(a) { b } else { a }),
+)]
+pub const fn most_severe(a: Level, b: Level) -> Level {
+    if place(b) < place(a) { b } else { a }
+}
+
+/// The place whose level a finding on the workspace takes: the first of the
+/// most severe ones that are not `off`, or none when fewer than `needs` are
+/// left.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r is None <==> (left(ls@) < needs || left(ls@) == 0),
+        r matches Some(at) ==> {
+            &&& at < ls@.len()
+            &&& ls@[at as int] != Level::Off
+            &&& forall|k: int|
+                0 <= k < ls@.len() && #[trigger] ls@[k] != Level::Off ==> rank(ls@[at as int])
+                    <= rank(ls@[k])
+            &&& forall|k: int|
+                0 <= k < at && #[trigger] ls@[k] != Level::Off ==> rank(ls@[at as int]) < rank(
+                    ls@[k],
+                )
+        },
+)]
+pub fn highest(ls: &[Level], needs: usize) -> Option<usize> {
+    let mut on: usize = 0;
+    let mut most: Option<usize> = None;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= ls@.len(),
+            on <= i,
+            on == left(ls@.take(i as int)),
+            most is None <==> on == 0,
+            most is None ==> forall|k: int| 0 <= k < i ==> #[trigger] ls@[k] == Level::Off,
+            most matches Some(at) ==> {
+                &&& at < i
+                &&& ls@[at as int] != Level::Off
+                &&& forall|k: int|
+                    0 <= k < i && #[trigger] ls@[k] != Level::Off ==> rank(ls@[at as int])
+                        <= rank(ls@[k])
+                &&& forall|k: int|
+                    0 <= k < at && #[trigger] ls@[k] != Level::Off ==> rank(ls@[at as int]) < rank(
+                        ls@[k],
+                    )
+            },
+        decreases ls@.len() - i,
+    ))]
+    while i < ls.len() {
+        proof! {
+            assert(ls@.take(i + 1).drop_last() =~= ls@.take(i as int));
+            assert(ls@.take(i + 1).last() == ls@[i as int]);
+        }
+        if !matches!(ls[i], Level::Off) {
+            on += 1;
+            most = match most {
+                Some(at) if place(ls[at]) <= place(ls[i]) => Some(at),
+                _ => Some(i),
+            };
+        }
+        i += 1;
+    }
+    proof! { assert(ls@.take(i as int) =~= ls@); }
+    if on < needs { None } else { most }
+}
+
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -310,6 +396,32 @@ impl Named for Override {
 
     fn same_name(&self, other: &Self) -> bool {
         same(self.name.as_slice(), other.name.as_slice())
+    }
+}
+
+/// A level's place from the most severe down.
+pub open spec fn rank(l: Level) -> u8 {
+    match l {
+        Level::Error => 0,
+        Level::Warning => 1,
+        Level::Advisory => 2,
+        Level::Info => 3,
+        Level::Off => 4,
+    }
+}
+
+/// How many levels are not `off`.
+pub open spec fn left(ls: Seq<Level>) -> nat
+    decreases ls.len(),
+{
+    if ls.len() == 0 {
+        0
+    } else {
+        left(ls.drop_last()) + if ls.last() == Level::Off {
+            0nat
+        } else {
+            1nat
+        }
     }
 }
 

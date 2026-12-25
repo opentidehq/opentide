@@ -125,6 +125,7 @@ fn changed_files(root: &Path, cwd: &Path, env: &Env, objects: &[PathBuf]) -> Cha
 }
 
 /// Runs the lint of `ws` with `args`' options.
+// unproved(pending #5360)
 fn run_lint(
     args: &Args,
     cx: &Context<'_>,
@@ -219,6 +220,7 @@ fn base_report(lint: &opentide_workspace::lint::LintReport) -> Report {
 
 /// `opentide lint --plan`: each lint on the object in `file`, its level and the
 /// setting it came from.
+// unproved(pending #5360)
 fn plan(file: &str, cx: &Context<'_>, ws: &opentide_workspace::Workspace) -> Report {
     let resolved = &ws.configuration().resolved;
     let config = match resolved.lint_config() {
@@ -253,6 +255,7 @@ fn plan(file: &str, cx: &Context<'_>, ws: &opentide_workspace::Workspace) -> Rep
 }
 
 /// What a run could not judge, a line each (`--verbose`).
+// unproved(no-promise): the wording of a line for a person
 fn skipped_text(skipped: &[Skipped]) -> String {
     let mut text = String::new();
     for entry in skipped {
@@ -268,6 +271,7 @@ fn skipped_text(skipped: &[Skipped]) -> String {
 }
 
 /// One block of a plan: what it is, then a line for each lint.
+// unproved(no-promise): the layout of a table for a person
 fn part_text(plan: &Plan, part: &Part) -> String {
     let title = if plan.name.is_empty() {
         &plan.path
@@ -304,6 +308,7 @@ fn part_text(plan: &Plan, part: &Part) -> String {
 }
 
 /// `opentide lint`.
+// unproved(pending #5360)
 pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     let terminal = cx.terminal;
     let format = args.format;

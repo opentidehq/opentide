@@ -860,8 +860,8 @@ reported before anything changes.
 - When the reset is more than 120 seconds away, the call is not resent and is reported as
   `datadog_rate_limited`.
 - A create that gets no answer, or a 5xx, is looked for (#3433): the org's custom rules are listed
-  (`GET /security_monitoring/rules`, page by page; one listing a run per tenant, used only for the
-  creates sent before it began) and matched by the rule's `opentide_uuid:<uuid>` tag. No match: the
+  (`GET /security_monitoring/rules`, page by page; one listing shared by a tenant's rules, used only
+  for the creates that failed before it began, #5354) and matched by the rule's `opentide_uuid:<uuid>` tag. No match: the
   create is sent once more, and only once. One: its id is recorded as the create's
   (`datadog_create_confirmed`). More: the rule fails naming them (`datadog_rule_duplicated`). A
   listing that fails, or a second create unanswered too, is `datadog_create_unconfirmed`.

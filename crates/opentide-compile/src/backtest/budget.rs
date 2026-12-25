@@ -67,6 +67,7 @@ pub fn resolve(
 
 /// The result `facts` as the matcher reads an object: a rule with one block, on
 /// one tenant.
+// unproved(pending #5281)
 fn object(facts: &RuleFacts) -> conditions::Object {
     let one = |value: &str| vec![conditions::text(value)];
     conditions::Object {
@@ -95,6 +96,7 @@ pub fn matches(conditions: &Conditions, facts: &RuleFacts) -> bool {
 
 /// The positions in `config.overrides` of the entries whose conditions match
 /// `facts`, in file order.
+// unproved(pending #5281)
 pub(crate) fn matching_overrides(config: &BacktestConfig, facts: &RuleFacts) -> Vec<usize> {
     let object = object(facts);
     config

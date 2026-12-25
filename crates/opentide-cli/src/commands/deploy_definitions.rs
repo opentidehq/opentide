@@ -1350,6 +1350,84 @@ mod tests {
         assert!(none.is_empty());
     }
 
+    fn owned_of(workspace: &Workspace) -> Owned {
+        Owned::new(
+            &opentide_schema::vocab::Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_file_that_does_not_read_leaves_the_entries_a_rule_sends_unknown() {
+        let (dir, _) = snapshot_workspace("[]", "[]");
+        let file = dir
+            .path()
+            .join(".opentide/configurations/platforms/sysdig.toml");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str("\n[[macros]]\nname = 1\n");
+        std::fs::write(&file, text).unwrap();
+        let workspace = Workspace::open_os(Some(dir.path().to_path_buf())).unwrap();
+        let owned = owned_of(&workspace);
+        assert_eq!(
+            entries_sent_with_rule(&workspace, &owned, "eu3", RULE_UUID),
+            None
+        );
+    }
+
+    #[test]
+    fn a_rule_with_no_sysdig_block_is_no_referrer_and_hides_none() {
+        let (dir, _) = snapshot_workspace("[]", "[]");
+        // Read before the Sysdig rule, and names the base in another block.
+        std::fs::write(
+            dir.path().join("objects/rules/a.yaml"),
+            "name: Other\nmetadata:\n  uuid: 00000000-0000-4000-8099-000000000001\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d\nconfigurations:\n  splunk:\n    status: STAGING\n    query: in_rule\n",
+        )
+        .unwrap();
+        let workspace = Workspace::open_os(Some(dir.path().to_path_buf())).unwrap();
+        assert_eq!(workspace.index().rules().count(), 2);
+        let found = referrers(
+            &removes("in_rule", Kind::List, false),
+            &Run::default(),
+            &workspace,
+        );
+        assert_eq!(found, [format!("rule {RULE_UUID} (Tune the shell rule)")]);
+    }
+
+    /// A link to a folder that does not exist reads as no state, and takes
+    /// no write, for root too.
+    #[cfg(unix)]
+    #[test]
+    fn a_state_that_cannot_be_written_says_to_record_the_entry_by_hand() {
+        use opentide_connectors::sysdig::BindingChange;
+        let (_dir, workspace) = snapshot_workspace("[]", "[]");
+        let path = sysdig_falco::state_path(workspace.root(), "eu3");
+        let folder = path.parent().unwrap();
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(workspace.root().join("nowhere"), folder).unwrap();
+        let key = Key {
+            kind: Kind::List,
+            name: "l".to_owned(),
+            append: false,
+        };
+        let change = BindingChange::Record(StateEntry::new(&key, "7", Some(1)));
+        let why = record(&workspace, "eu3", &key, &change).unwrap_err();
+        assert!(
+            why.starts_with(
+                "deployment_state_write_failed: the Sysdig Falco state of tenant eu3 could not \
+                 be written ("
+            ),
+            "{why}"
+        );
+        assert!(
+            why.ends_with(&format!(
+                "); record the entry in {} by hand before the next deploy",
+                path.display()
+            )),
+            "{why}"
+        );
+    }
+
     fn recorded_item(name: &str, kind: Kind, append: bool, text: &str, id: &str) -> Item {
         let mut item = writes(name, kind, append, text);
         item.recorded = Some(StateEntry::new(&item.key, id, Some(1)));
@@ -1733,6 +1811,18 @@ mod tests {
                 "macro/a_macro"
             ]
         );
+    }
+
+    /// Only the strings of a block name anything.
+    #[test]
+    fn a_value_that_is_no_text_names_nothing() {
+        let json = CJson::from_node(
+            opentide_schema::node::load("{a: x_one, b: true, c: 7, d: null}")
+                .unwrap()
+                .root_node()
+                .unwrap(),
+        );
+        assert_eq!(words_of(&json), ["x_one"]);
     }
 
     #[test]

@@ -753,6 +753,20 @@ fn the_catalogue_is_whole() {
         assert!(!CATALOGUE.codes().any(|known| known == code), "{code}");
     }
     assert!(Catalogue::parse("lints = 1").is_err());
+    let lint = |code: &str| {
+        format!(
+            "[[lints]]\ncode = \"{code}\"\ngroup = \"hygiene\"\ncheck = \"metadata\"\nlevel = \"info\"\n\
+             judged = \"object\"\nneeds = []\nrfc = \"shipped\"\n"
+        )
+    };
+    let listed = |codes: &[&str]| {
+        let lints: String = codes.iter().map(|code| lint(code)).collect();
+        Catalogue::parse(&format!("validate_only = []\n{lints}"))
+    };
+    let two: Vec<String> = listed(&["b", "a"]).unwrap().lints.into_keys().collect();
+    assert_eq!(two, ["b", "a"]);
+    let twice = listed(&["a", "b", "a"]).unwrap_err().to_string();
+    assert!(twice.contains("a is listed twice"), "{twice}");
 }
 
 #[test]

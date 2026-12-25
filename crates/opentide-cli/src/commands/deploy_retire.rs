@@ -1785,4 +1785,67 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_rules_own_correlation_search_switch_names_the_splunk_search() {
+        let table = |setup: &str| {
+            let table = json(&format!(r#"{{"name": "es", "setup": {setup}}}"#));
+            opentide_compile::config::Tenant::from_json(&table).unwrap()
+        };
+        let enterprise = table(r#"{"enterprise_security": true}"#);
+        let plain = table(r#"{"enterprise_security": false}"#);
+        for (set, table, expected) in [(true, &plain, "Gone - Rule"), (false, &enterprise, "Gone")]
+        {
+            let block = json(&format!(r#"{{"correlation_search": {set}}}"#));
+            let request = stateless_request("splunk", &orphan("Gone", ""), &block, Some(table));
+            let Request::Delete { rule_id, .. } = request else {
+                unreachable!("a delete: {request:?}")
+            };
+            assert_eq!(rule_id, expected, "correlation_search = {set}");
+        }
+    }
+
+    /// Only a delete of an address derived from the rule may hit what the
+    /// default branch deploys: a shard's id is guarded by the shard, and a
+    /// retirement that sends nothing names none.
+    #[test]
+    fn only_a_derived_address_is_a_production_address() {
+        let retirement = |request: Request| Retirement {
+            platform: "splunk".into(),
+            tenant: "lab".into(),
+            uuid: "00000000-0000-4000-8003-000000000001".into(),
+            name: "Gone".into(),
+            status: String::new(),
+            unproven: false,
+            deselected: false,
+            spares: None,
+            request,
+        };
+        let delete = |binding: Binding| {
+            retirement(Request::Delete {
+                rule_id: "52".into(),
+                body: Vec::new(),
+                binding,
+            })
+        };
+        assert_eq!(
+            delete(Binding::None).production_address(),
+            Some("52".into())
+        );
+        for nothing_of_production in [
+            delete(Binding::Shard),
+            retirement(Request::Unsupported("no delete".into())),
+            retirement(Request::Refused(StateError::new(
+                "deployment_state_shape",
+                "unread",
+            ))),
+        ] {
+            assert_eq!(
+                nothing_of_production.production_address(),
+                None,
+                "{:?}",
+                nothing_of_production.request
+            );
+        }
+    }
 }

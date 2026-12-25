@@ -227,6 +227,7 @@ impl Workspace {
     /// The queries check runs on the query engines with the `queries`
     /// feature; without it a lint that runs it fails with `engine_unavailable`
     /// (its [`LintReport::failure_code`]).
+    // unproved(pending #5360)
     pub fn lint(&self, options: &LintOptions) -> LintReport {
         queries::with_lint_check(&self.inner, |check| {
             self.inner.lint(

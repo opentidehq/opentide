@@ -2343,6 +2343,7 @@ impl<'a> Run<'a> {
     }
 
     /// The `configuration` check.
+    // unproved(pending #5282)
     fn configuration_findings(&self, issues: &mut Vec<Diagnostic>, warnings: &mut Vec<Diagnostic>) {
         // The drift policy is checked in either scope (validation 1.30): a
         // narrowed run (`--file`, `--uuid`) still reads `drift.toml`.
@@ -3411,6 +3412,7 @@ fn backtest_findings(
 /// The findings of each configuration folder's `lint.toml` (the `configuration`
 /// check), a layer on its own. One that is not TOML stops the configuration
 /// from loading, so none is left here.
+// unproved(pending #5282)
 fn lint_findings(ws: &Workspace) -> Vec<Finding> {
     let fs = ws.fs().as_ref();
     let configuration = ws.configuration();
