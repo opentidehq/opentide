@@ -18,7 +18,7 @@ use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::{admits, must_agree};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, function, get, some_missing};
+use opentide_semantics::function::{call, function, get, some_list, some_missing, type_name};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -26,25 +26,32 @@ use opentide_semantics::meaning::{World, over_elements, pred, reply, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{Operation, arithmetic};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{
-    lemma_arguments, lemma_box, lemma_call, lemma_const, lemma_element, lemma_field,
-    lemma_open_pred, lemma_pred, nth_argument, nth_pred, nth_term,
+    inner_of, lemma_arguments, lemma_bool, lemma_box, lemma_call, lemma_const, lemma_element,
+    lemma_field, lemma_open_pred, lemma_pred, lemma_run, nth_argument, nth_pred, nth_term,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, compared_with, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, column, listed, one};
+use opentide_semantics::value::{Text, Value, column, leaves, listed, one, own};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Depends, Elements, OnFailure, Quantor, Repeats};
+use opentide_semantics::words::{Case, Depends, Elements, OnFailure, Quantor, Repeats, WordPart};
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::form::{Op, Predicate, Term, Value as _};
+use crate::clock::{lemma_length, lemma_time};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Choice, Constant, Op, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    call_json, case_says, each_says, op_says, plainly, says, says_function, says_term,
+    Reads as _, call_json, case_says, constant_says, each_says, op_says, plainly, says,
+    says_function, says_term,
 };
 
 /// The names of functions, letter by letter.
@@ -319,6 +326,38 @@ pub proof fn lemma_get_named(args: formal::Json, f: means::Function)
     assert(canonical_get(j, "call"@) == Some(formal::Json::Str("get"@)));
 }
 
+/// What a map has under a name.
+proof fn lemma_call_get(
+    e: Env,
+    v: Value,
+    key: Text,
+    each_element: bool,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    ensures
+        call(e, means::Function::Get, seq![v, Value::Str(key)], each_element, inner) == Ok::<
+            Value,
+            Stop,
+        >(child(v, key)),
+{
+    reveal(call);
+    let of = seq![v, Value::Str(key)];
+    if v is Missing {
+        assert(of[0] is Missing);
+        assert(some_missing(of));
+    } else {
+        assert(!some_missing(of));
+        lemma_get(e, of, inner);
+    }
+}
+
+proof fn lemma_get(e: Env, of: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        function(e, means::Function::Get, of, inner) == Ok::<Value, Stop>(get(of[0], of[1])),
+{
+    reveal(function);
+}
+
 /// `get` of a value and a key gives what is under it.
 pub proof fn lemma_get_gives(
     w: World,
@@ -349,15 +388,13 @@ pub proof fn lemma_get_gives(
             assert(f(0) == Ok::<Value, Stop>(of[0]));
             assert(f(1) == Ok::<Value, Stop>(of[1]));
             assert(of =~= seq![v, Value::Str(key)]);
-            reveal(call);
-            reveal(function);
-            if v is Missing {
-                assert(some_missing(of)) by {
-                    assert(of[0] is Missing);
-                }
-            } else {
-                assert(!some_missing(of));
-            }
+            lemma_call_get(
+                w.env,
+                v,
+                key,
+                each_element,
+                inner_of(w, means::Function::Get, here.part(2)),
+            );
         }
     }
 }
@@ -877,7 +914,8 @@ pub proof fn lemma_asks_worth(
 /// Whether a value is met by one of these under an operator: one of its values,
 /// where it has several, as the profiles say under "lists".
 pub open spec fn one_meets(
-    w: World,
+    e: Env,
+    own: Map<Text, Text>,
     op: means::Op,
     case: Case,
     v: Value,
@@ -885,8 +923,8 @@ pub open spec fn one_meets(
 ) -> bool {
     exists|i: int, j: int|
         0 <= i < listed(one(v)).len() && 0 <= j < values.len() && #[trigger] compare(
-            w.env,
-            w.module.tokenizers,
+            e,
+            own,
             plain(op, case),
             listed(one(v))[i],
             values[j],
@@ -933,7 +971,7 @@ pub proof fn lemma_tests_tell(
             w,
             p,
             at,
-            one_meets(w, t.op, taken(w.env, t.case), v, values),
+            one_meets(w.env, w.module.tokenizers, t.op, taken(w.env, t.case), v, values),
         ),
 {
     let t = p->Test_0;
@@ -967,7 +1005,7 @@ pub proof fn lemma_tests_tell(
             );
         assert(compare(w.env, w.module.tokenizers, same, all[i], values[j]) is True);
     }
-    if one_meets(w, t.op, taken(w.env, t.case), v, values) {
+    if one_meets(w.env, w.module.tokenizers, t.op, taken(w.env, t.case), v, values) {
         let (i, j) = choose|i: int, j: int|
             0 <= i < all.len() && 0 <= j < values.len() && #[trigger] compare(
                 w.env,
@@ -1006,6 +1044,410 @@ pub proof fn lemma_one_of_tells(
             assert(true_when(w, of[i], at, hold[i]));
         }
         lemma_any_tells(w, ps, at, hold);
+    }
+}
+
+/// A predicate as a value is `true` or `false` where it is settled.
+pub proof fn lemma_settled_gives(w: World, p: means::Predicate, at: Scope, holds: bool)
+    requires
+        tells(w, p, at, holds),
+    ensures
+        gives(
+            w,
+            means::Term::Bool(Box::new(means::Predicate::Settle(Box::new(p)))),
+            at,
+            Value::Bool(holds),
+        ),
+{
+    reveal(tells);
+    reveal(gives);
+    let inner = means::Predicate::Settle(Box::new(p));
+    let x = means::Term::Bool(Box::new(inner));
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
+        && u == Value::Bool(holds)) by {
+        lemma_bool(w, Box::new(inner), here);
+        lemma_pred(w, inner, here);
+    }
+}
+
+/// Every value of the row, a module's own columns left out.
+pub proof fn lemma_row_gives(w: World, at: Scope)
+    ensures
+        gives(
+            w,
+            means::Term::Row,
+            at,
+            Value::List(leaves(Value::Map(at.row.filter(|c: (Text, Value)| !own(c.0))))),
+        ),
+{
+    reveal(gives);
+    broadcast use lemma_run;
+
+}
+
+/// What only the vendor can say: "a box". It holds where the vendor says so.
+pub open spec fn says_so(e: Env, name: Text, args: Seq<Value>) -> bool {
+    one(answer(e, name, args)) == Value::Bool(true)
+}
+
+/// Whether a predicate is a settled box of a whole clause.
+pub open spec fn box_of(p: means::Predicate, name: Text, args: Seq<Term>) -> bool {
+    p matches means::Predicate::Settle(of) && (*of matches means::Predicate::Truth(x) && asks(
+        x,
+        name,
+        args,
+    ))
+}
+
+/// Such a box holds where the vendor says so.
+pub proof fn lemma_box_of(
+    w: World,
+    at: Scope,
+    p: means::Predicate,
+    name: Text,
+    args: Seq<Term>,
+    values: Seq<Value>,
+)
+    requires
+        admits(w.module, w.env),
+        box_of(p, name, args),
+        args.len() == values.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> plainly((#[trigger] args[i]).formal()) && worth(
+                w,
+                args[i],
+                at,
+                values[i],
+            ),
+    ensures
+        tells(w, p, at, says_so(w.env, name, values)),
+{
+    let of = *p->Settle_0;
+    let x = of->Truth_0;
+    lemma_asks_worth(w, x, name, args, at, values);
+    lemma_truth_tells(w, x, at, answer(w.env, name, values));
+    lemma_settle_tells(w, of, at, says_so(w.env, name, values));
+}
+
+/// A text the query writes is worth itself.
+pub proof fn lemma_text_worth(w: World, of: Term, at: Scope, text: Text)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Const(Value::Str(text)),
+    ensures
+        worth(w, of, at, Value::Str(text)),
+{
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        Value::Str(text),
+    ) by {
+        lemma_plain_gives(w, x, at, Value::Str(text));
+    }
+}
+
+/// An operator on words, as its options are written.
+pub proof fn lemma_word_op(
+    case: Case,
+    tokenizer: Choice<&'static str>,
+    part: WordPart,
+    op: Op,
+    p: means::Test,
+)
+    requires
+        op matches Op::Word(c, t, w) && c.formal() == case.formal() && t == tokenizer && w == part,
+        tokenizer.formal() == formal::Json::Str("uax29"@),
+        op_says(op, p.op),
+        case_says(op, p.case),
+    ensures
+        p.op == means::Op::Word(means::Choice::Set("uax29"@), means::Choice::Set(part)),
+        p.case == means::Choice::Set(case),
+{
+    case.lemma_reads();
+    part.lemma_reads();
+    reveal_strlit("uax29");
+}
+
+/// An operator on a regular expression.
+pub proof fn lemma_regex_op(case: Case, op: Op, p: means::Test)
+    requires
+        op matches Op::Regex(c, _, _, _) && c.formal() == case.formal(),
+        op_says(op, p.op),
+        case_says(op, p.case),
+    ensures
+        op matches Op::Regex(_, dialect, flags, span) && p.op == means::Op::Regex(
+            means::Choice::Set(dialect),
+            flags@,
+            means::Choice::Set(span),
+        ),
+        p.case == means::Choice::Set(case),
+{
+    case.lemma_reads();
+    if let Op::Regex(_, dialect, _, span) = op {
+        dialect.lemma_reads();
+        span.lemma_reads();
+    }
+}
+
+/// The value a constant is.
+pub open spec fn value_in(of: Constant) -> Option<Value> {
+    match of {
+        Constant::Missing => Some(Value::Missing),
+        Constant::Bool(is) => Some(Value::Bool(is)),
+        Constant::Int(n) => Some(Value::Int(n as int)),
+        Constant::Real(x) => Some(Value::Real(x.to_bits_spec())),
+        Constant::Text(text) => Some(Value::Str(text@)),
+        Constant::Time(at) => Some(Value::Time(at as int)),
+        Constant::Duration(d) => Some(Value::Duration(d.0 as int)),
+        // As it is written.
+        Constant::Ip(_) | Constant::Json(_) => None,
+    }
+}
+
+/// What a constant with its type is written as.
+proof fn lemma_typed(of: formal::Json, kind: Text)
+    ensures
+        ({
+            let j = formal::Json::Object(seq![("const"@, of), ("type"@, formal::Json::Str(kind))]);
+            &&& canonical_get(j, "type"@) == Some(formal::Json::Str(kind))
+            &&& canonical_get(j, "const"@) == Some(of)
+        }),
+        "time"@ != "duration"@ && "time"@ != "real"@ && "time"@ != "ip"@,
+        "duration"@ != "real"@ && "duration"@ != "ip"@,
+{
+    letters!["const" "type" "time" "duration" "real" "ip"];
+    let j = formal::Json::Object(seq![("const"@, of), ("type"@, formal::Json::Str(kind))]);
+    let all = j->Object_0;
+    reveal_with_fuel(member, 3);
+    assert(all.last() == ("type"@, formal::Json::Str(kind)));
+    assert(all.drop_last().last() == ("const"@, of));
+    assert("type"@[0] != "const"@[0]);
+    assert("time"@[0] != "real"@[0]);
+}
+
+/// A constant is worth its value.
+pub proof fn lemma_constant_worth(w: World, of: Constant, term: Term, at: Scope)
+    requires
+        value_in(of) is Some,
+        forall|x: means::Term| #[trigger]
+            says_term(term.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                of.says(),
+                v,
+            )),
+    ensures
+        worth(w, term, at, value_in(of)->0),
+{
+    let v = value_in(of)->0;
+    match of {
+        Constant::Time(n) => lemma_time(n as int),
+        Constant::Duration(d) => lemma_length(d.0 as int),
+        _ => {},
+    }
+    if let Some(kind) = of.says().1 {
+        lemma_typed(of.says().0, kind);
+    }
+    assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        reveal(form::constant);
+        assert(constant_says(of.says(), x->Const_0));
+        lemma_plain_gives(w, x, at, v);
+    }
+}
+
+/// The functions that a call without options is read as.
+pub open spec fn known(name: Text) -> Option<means::Function> {
+    if name == "type_of"@ {
+        Some(means::Function::TypeOf)
+    } else if name == "add"@ {
+        Some(means::Function::Add)
+    } else if name == "subtract"@ {
+        Some(means::Function::Subtract)
+    } else {
+        None
+    }
+}
+
+/// A call of one of them is one.
+pub proof fn lemma_known(name: Text, args: formal::Json, f: means::Function)
+    requires
+        known(name) is Some,
+        says_function(call_json(name, args), f),
+    ensures
+        Some(f) == known(name),
+{
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "bin" "date_diff" "date_part" "format_time" "parse_time" "format_number" "parse_json" "to_json" "get" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "list_zip" "reverse" "bit_and" "bit_or" "bit_xor" "sin" "cos" "tan" "asin" "acos" "atan" "exp" "atan2" "type_of" "index_of" "slice" "entries" "list_map" "list_filter" "url_decode" "base64_decode" "hex_decode" "hash" "args"];
+    reveal(says_function);
+    reveal(form::function_form);
+    reveal_with_fuel(member, 3);
+    let j = call_json(name, args);
+    let of = j->Object_0;
+    assert(of.drop_last().drop_last() =~= Seq::empty());
+    assert(canonical_get(j, "call"@) == Some(formal::Json::Str(name)));
+}
+
+/// What `type_of` gives: "a function gives `missing` when an argument is".
+pub open spec fn type_said(v: Value) -> Value {
+    if v is Missing {
+        Value::Missing
+    } else {
+        Value::Str(type_name(v))
+    }
+}
+
+/// The type of a value.
+proof fn lemma_call_type(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        call(e, means::Function::TypeOf, seq![v], false, inner) == Ok::<Value, Stop>(type_said(v)),
+{
+    reveal(call);
+    assert(seq![v][0] == v);
+    lemma_type(e, seq![v], inner);
+}
+
+proof fn lemma_type(e: Env, of: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        function(e, means::Function::TypeOf, of, inner) == Ok::<Value, Stop>(
+            Value::Str(type_name(of[0])),
+        ),
+{
+    reveal(function);
+}
+
+/// One of the two that move a time.
+pub open spec fn mover(adds: bool) -> means::Function {
+    if adds {
+        means::Function::Add
+    } else {
+        means::Function::Subtract
+    }
+}
+
+/// The time it moves to.
+pub open spec fn moves(adds: bool, v: Value, by: Value) -> Value {
+    arithmetic(
+        if adds {
+            Operation::Add
+        } else {
+            Operation::Subtract
+        },
+        v,
+        by,
+    )
+}
+
+/// A sum or a difference of two values.
+proof fn lemma_call_moved(
+    e: Env,
+    adds: bool,
+    v: Value,
+    by: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        !(v is List) && !(by is List) && !(by is Missing),
+    ensures
+        call(e, mover(adds), seq![v, by], false, inner) == Ok::<Value, Stop>(moves(adds, v, by)),
+{
+    reveal(call);
+    let of = seq![v, by];
+    assert(of.map_values(|v: Value| one(v)) =~= of);
+    if v is Missing {
+        assert(of[0] is Missing);
+        assert(some_missing(of));
+    } else {
+        assert(!some_missing(of));
+        assert(!some_list(of, 0));
+        assert(!some_list(of, 1));
+        if adds {
+            lemma_add(e, of, inner);
+        } else {
+            lemma_subtract(e, of, inner);
+        }
+    }
+}
+
+proof fn lemma_add(e: Env, of: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        function(e, means::Function::Add, of, inner) == Ok::<Value, Stop>(
+            arithmetic(Operation::Add, of[0], of[1]),
+        ),
+{
+    reveal(function);
+}
+
+proof fn lemma_subtract(e: Env, of: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        function(e, means::Function::Subtract, of, inner) == Ok::<Value, Stop>(
+            arithmetic(Operation::Subtract, of[0], of[1]),
+        ),
+{
+    reveal(function);
+}
+
+/// The type of a value, as `type_of` gives it.
+pub proof fn lemma_type_gives(w: World, xs: Seq<means::Term>, at: Scope, v: Value)
+    requires
+        xs.len() == 1,
+        gives(w, xs[0], at, v),
+    ensures
+        gives(w, means::Term::Call(means::Function::TypeOf, xs, false), at, type_said(v)),
+{
+    reveal(gives);
+    let x = means::Term::Call(means::Function::TypeOf, xs, false);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
+        && u == type_said(v)) by {
+        lemma_call(w, means::Function::TypeOf, xs, false, here);
+        let f = nth_term(w, xs, here);
+        lemma_each(1, f);
+        assert(alike(here.part(0), at));
+        assert(f(0) is Ok);
+        if let Ok(of) = each(1, f) {
+            assert(f(0) == Ok::<Value, Stop>(of[0]));
+            assert(of =~= seq![v]);
+            lemma_call_type(w.env, v, inner_of(w, means::Function::TypeOf, here.part(1)));
+        }
+    }
+}
+
+/// A sum or a difference.
+pub proof fn lemma_moved_gives(
+    w: World,
+    adds: bool,
+    xs: Seq<means::Term>,
+    at: Scope,
+    v: Value,
+    by: Value,
+)
+    requires
+        xs.len() == 2,
+        gives(w, xs[0], at, v),
+        gives(w, xs[1], at, by),
+        !(v is List) && !(by is List) && !(by is Missing),
+    ensures
+        gives(w, means::Term::Call(mover(adds), xs, false), at, moves(adds, v, by)),
+{
+    reveal(gives);
+    let g = mover(adds);
+    let x = means::Term::Call(g, xs, false);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
+        && u == moves(adds, v, by)) by {
+        lemma_call(w, g, xs, false, here);
+        let f = nth_term(w, xs, here);
+        lemma_each(2, f);
+        assert(alike(here.part(0), at));
+        assert(alike(here.part(1), at));
+        assert(f(0) is Ok && f(1) is Ok);
+        if let Ok(of) = each(2, f) {
+            assert(f(0) == Ok::<Value, Stop>(of[0]));
+            assert(f(1) == Ok::<Value, Stop>(of[1]));
+            assert(of =~= seq![v, by]);
+            lemma_call_moved(w.env, adds, v, by, inner_of(w, g, here.part(2)));
+        }
     }
 }
 

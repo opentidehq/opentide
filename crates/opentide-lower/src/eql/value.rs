@@ -1,11 +1,42 @@
 //! The literals of EQL, as what each stands for beside a field of a type.
 //!
-//! Verus: out of scope (rule 3): formats, each with the tests below
+//! What is proved: a literal is read beside a field as `indexed::beside` says, given
+//! which number, date, address or version a text is. Those are formats, each held to
+//! the tests below.
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::int_text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+use vstd::prelude::*;
 
 use crate::esql::value::{DAY, Ty, address, instant, network, versioned};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Constant, Duration, Term};
+#[cfg(verus_keep_ghost)]
+use crate::indexed::{
+    self, Stands, Written, all_stand, beside, boolean_in, date_in, is_address, is_dated,
+    is_version, itself, moved, moves_in, number_in, some, stands, text_of, time_in, when,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::{call_json, each, plainly, says_function, says_term, terms_say};
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    gives, lemma_constant_worth, lemma_known, lemma_moved_gives, moves as moves_to, value_in, worth,
+};
 
 /// A literal the query writes.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {
     /// `null`.
@@ -21,6 +52,7 @@ pub enum Literal {
 }
 
 /// What a literal may stand for.
+#[verus_verify]
 pub enum Reading {
     /// A value of the field's type.
     Value(Term),
@@ -38,16 +70,44 @@ pub enum Reading {
     Unread,
 }
 
+#[verus_verify]
 impl Literal {
     /// It as a value of its own type.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|w: World, at: Scope| #[trigger] worth(w, r, at, itself(self.means())),
+    )]
     pub fn term(&self) -> Term {
-        Term::constant(match self {
+        let of = match self {
             Self::Null => Constant::Missing,
             Self::Text(text) => Constant::Text(text.clone()),
             Self::Int(n) => Constant::Int(*n),
             Self::Real(x, _) => Constant::Real(*x),
             Self::Bool(is) => Constant::Bool(*is),
-        })
+        };
+        proof_decl! { let ghost v = value_in(of)->0; }
+        let r = constant(of);
+        proof! {
+            let own = itself(self.means());
+            assert(v == own);
+            assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, own) by {
+                assert(worth(w, r, at, v));
+            }
+        }
+        r
+    }
+
+    /// It as what a field reads.
+    #[verus_spec(r =>
+        requires
+            !(self is Null),
+        ensures
+            stands(r, Stands::Value(itself(self.means()))),
+    )]
+    fn own(&self) -> Reading {
+        proof! { reveal(stands); }
+        Reading::Value(self.term())
     }
 
     /// Its type.
@@ -63,76 +123,311 @@ impl Literal {
 
     /// What it stands for beside a field of a type: Elasticsearch gives the text
     /// of a literal to the field, which reads it as one of its own values.
+    #[verus_spec(r =>
+        ensures
+            all_stand(r@, beside(self.means(), ty)),
+    )]
     pub fn beside(&self, ty: Ty) -> Vec<Reading> {
         let says = match self {
             Self::Null => return Vec::new(),
-            Self::Text(text) | Self::Real(_, text) => text.clone(),
-            Self::Int(n) => n.to_string(),
-            Self::Bool(is) => is.to_string(),
+            Self::Text(text) => text.clone(),
+            Self::Real(_, text) => text.clone(),
+            Self::Int(n) => written(*n),
+            Self::Bool(true) => "true".to_owned(),
+            Self::Bool(false) => "false".to_owned(),
         };
-        let text = || Reading::Value(Term::text(&says));
+        let is_text = matches!(self, Self::Text(_));
+        proof_decl! { let ghost of = self.means(); }
+        proof! { assert(says@ == text_of(of)); }
         match ty {
-            Ty::Text => vec![text()],
-            Ty::Int | Ty::Long | Ty::Double => match self {
-                Self::Text(_) => number(&says).map_or_else(|| vec![Reading::Unread], |n| vec![n]),
-                _ => vec![Reading::Value(self.term())],
-            },
-            Ty::Bool => says.parse().map_or_else(
-                |_| vec![Reading::Unread],
-                |is| vec![Reading::Value(Term::constant(Constant::Bool(is)))],
-            ),
-            Ty::Time => match self {
-                Self::Int(ms) => vec![ms.checked_mul(1_000_000).map_or(Reading::Unread, |at| {
-                    Reading::Span(at, at.saturating_add(1_000_000))
-                })],
-                _ => vec![time(&says).unwrap_or(Reading::Unread)],
-            },
-            Ty::Ip => vec![if network(&says) || address(&says).is_some() {
-                Reading::Network(says)
-            } else {
-                Reading::Unread
-            }],
-            Ty::Unknown => {
-                let mut all = vec![text()];
-                match self {
-                    Self::Text(_) => {
-                        all.extend(number(&says));
-                        all.extend(boolean(&says));
-                        if dated(&says) {
-                            all.push(time(&says).unwrap_or(Reading::Unread));
-                        }
-                        if network(&says) || address(&says).is_some() {
-                            all.push(Reading::Network(says.clone()));
-                        }
-                        if says.contains('.') && versioned(&says) {
-                            all.push(Reading::Version);
-                        }
-                    }
-                    _ => all.push(Reading::Value(self.term())),
+            Ty::Text => vec![read(Constant::Text(says))],
+            Ty::Int | Ty::Long | Ty::Double => {
+                if is_text {
+                    vec![number(&says).unwrap_or(unread())]
+                } else {
+                    vec![self.own()]
                 }
-                // A number is milliseconds beside a date. One before 1973 is far
-                // more often a number.
-                if let Self::Int(ms @ 100_000_000_000..) = self
-                    && let Some(at) = ms.checked_mul(1_000_000)
-                {
-                    all.push(Reading::Span(at, at.saturating_add(1_000_000)));
-                }
-                all
             }
-            Ty::Version => vec![text(), Reading::Version],
-            _ => vec![Reading::Value(self.term())],
+            Ty::Bool => vec![boolean(&says).unwrap_or(unread())],
+            Ty::Time => match self {
+                Self::Int(ms) => vec![millisecond(*ms).unwrap_or(unread())],
+                _ => vec![time(&says)],
+            },
+            Ty::Ip => {
+                if addressed(&says) {
+                    vec![network_of(&says)]
+                } else {
+                    vec![unread()]
+                }
+            }
+            Ty::Unknown => self.beside_any(&says),
+            Ty::Version => vec![read(Constant::Text(says)), version()],
+            _ => vec![self.own()],
         }
+    }
+
+    /// The same beside a field whose type nobody gave.
+    #[verus_spec(r =>
+        requires
+            !(self is Null),
+            says@ == text_of(self.means()),
+        ensures
+            all_stand(r@, beside(self.means(), Ty::Unknown)),
+    )]
+    fn beside_any(&self, says: &str) -> Vec<Reading> {
+        if let Self::Text(_) = self {
+            return text_beside_any(says);
+        }
+        let mut all = vec![read(Constant::Text(says.to_owned())), self.own()];
+        proof_decl! { let ghost mut of = seq![Stands::Value(Value::Str(says@)), Stands::Value(itself(self.means()))]; }
+        // A number is milliseconds beside a date. One before 1973 is far more
+        // often a number.
+        let at = match self {
+            Self::Int(ms) if *ms >= 100_000_000_000 => millisecond(*ms),
+            _ => None,
+        };
+        if let Some(at) = at {
+            all.push(at);
+            proof! { of = of.push(indexed::millisecond(self.means()->Int_0)->0); }
+        }
+        proof! { assert(of =~= beside(self.means(), Ty::Unknown)); }
+        all
     }
 }
 
+/// What a text stands for beside a field whose type nobody gave.
+#[verus_spec(r =>
+    ensures
+        all_stand(r@, beside(Written::Text(says@), Ty::Unknown)),
+)]
+fn text_beside_any(says: &str) -> Vec<Reading> {
+    let mut all = vec![read(Constant::Text(says.to_owned()))];
+    proof_decl! {
+        let ghost of = Written::Text(says@);
+        let ghost first = seq![Stands::Value(Value::Str(says@))];
+        let ghost numbers = some(match number_in(says@) { Some(n) => Some(Stands::Value(n)), None => None });
+        let ghost booleans = some(match boolean_in(says@) { Some(is) => Some(Stands::Value(Value::Bool(is))), None => None });
+        let ghost dates = when(is_dated(says@), time_in(says@));
+        let ghost addresses = when(is_address(says@), Stands::Network(says@));
+        let ghost versions = when(is_version(says@), Stands::Version);
+    }
+    proof_with! { Ghost(first), Ghost(numbers) }
+    push(&mut all, number(says));
+    proof_with! { Ghost(first + numbers), Ghost(booleans) }
+    push(&mut all, boolean(says));
+    let at = if dated(says) { Some(time(says)) } else { None };
+    proof_with! { Ghost(first + numbers + booleans), Ghost(dates) }
+    push(&mut all, at);
+    let address = if addressed(says) {
+        Some(network_of(says))
+    } else {
+        None
+    };
+    proof_with! { Ghost(first + numbers + booleans + dates), Ghost(addresses) }
+    push(&mut all, address);
+    let version = if in_versions(says) {
+        Some(version())
+    } else {
+        None
+    };
+    proof_with! { Ghost(first + numbers + booleans + dates + addresses), Ghost(versions) }
+    push(&mut all, version);
+    proof! {
+        assert(first + numbers + booleans + dates + addresses + versions =~= beside(of, Ty::Unknown));
+    }
+    all
+}
+
+/// One reading more, where there is one.
+#[verus_spec(
+    with
+        Ghost(before): Ghost<Seq<Stands>>,
+        Ghost(more): Ghost<Seq<Stands>>,
+    requires
+        all_stand(old(all)@, before),
+        match one {
+            Some(one) => more.len() == 1 && stands(one, more[0]),
+            None => more.len() == 0,
+        },
+    ensures
+        all_stand(final(all)@, before + more),
+)]
+fn push(all: &mut Vec<Reading>, one: Option<Reading>) {
+    if let Some(one) = one {
+        all.push(one);
+    }
+}
+
+/// The addresses of a network.
+#[verus_spec(r =>
+    ensures
+        stands(r, Stands::Network(says@)),
+)]
+fn network_of(says: &str) -> Reading {
+    proof! { reveal(stands); }
+    Reading::Network(says.to_owned())
+}
+
+/// A version.
+#[verus_spec(r =>
+    ensures
+        stands(r, Stands::Version),
+)]
+const fn version() -> Reading {
+    proof! { reveal(stands); }
+    Reading::Version
+}
+
+/// A reading that nothing here reads.
+#[verus_spec(r =>
+    ensures
+        stands(r, Stands::Unread),
+)]
+pub(crate) const fn unread() -> Reading {
+    proof! { reveal(stands); }
+    Reading::Unread
+}
+
+/// A constant that is some value.
+#[verus_spec(r =>
+    requires
+        value_in(of) is Some,
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, value_in(of)->0),
+)]
+fn constant(of: Constant) -> Term {
+    let r = Term::constant(of);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, value_in(of)->0) by {
+            lemma_constant_worth(w, of, r, at);
+        }
+    }
+    r
+}
+
+/// A constant that a field reads.
+#[verus_spec(r =>
+    requires
+        value_in(of) is Some && !(of is Missing),
+    ensures
+        stands(r, Stands::Value(value_in(of)->0)),
+)]
+fn read(of: Constant) -> Reading {
+    proof! { reveal(stands); }
+    Reading::Value(constant(of))
+}
+
+/// A whole number as text.
+#[verus_spec(r =>
+    ensures
+        r@ == int_text(n as int),
+)]
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "neither is below zero there, which is proved"
+)]
+fn written(n: i64) -> String {
+    let mut out = String::new();
+    if n < 0 {
+        out.push('-');
+        decimal((-(n + 1)) as u64 + 1, &mut out);
+    } else {
+        decimal(n as u64, &mut out);
+    }
+    proof! { assert(out@ =~= int_text(n as int)); }
+    out
+}
+
+/// The digits of a number, behind a text.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + opentide_semantics::text::decimal(n as nat),
+    decreases n
+)]
+fn decimal(n: u64, out: &mut String) {
+    if n >= 10 {
+        decimal(n / 10, out);
+    }
+    out.push((48 + (n % 10) as u8) as char);
+    proof! {
+        assert(final(out)@ =~= old(out)@ + opentide_semantics::text::decimal(n as nat));
+    }
+}
+
+/// A whole number of milliseconds, as the time it is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(one) => indexed::millisecond(ms as int) matches Some(of) && stands(one, of),
+            None => indexed::millisecond(ms as int) is None,
+        },
+)]
+#[expect(
+    clippy::manual_saturating_arithmetic,
+    reason = "Verus has no contract for `saturating_add`"
+)]
+fn millisecond(ms: i64) -> Option<Reading> {
+    proof! { reveal(stands); }
+    let at = ms.checked_mul(1_000_000)?;
+    let end = at.checked_add(1_000_000).unwrap_or(i64::MAX);
+    Some(Reading::Span(at, end))
+}
+
+/// `true` or `false`.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(one) => boolean_in(says@) matches Some(of) && stands(one, Stands::Value(Value::Bool(of))),
+            None => boolean_in(says@) is None,
+        },
+)]
 fn boolean(says: &str) -> Option<Reading> {
-    says.parse()
-        .ok()
-        .map(|is| Reading::Value(Term::constant(Constant::Bool(is))))
+    if says == "true" {
+        Some(read(Constant::Bool(true)))
+    } else if says == "false" {
+        Some(read(Constant::Bool(false)))
+    } else {
+        None
+    }
 }
 
 /// The number a text is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(one) => number_in(says@) matches Some(of) && stands(one, Stands::Value(of)),
+            None => number_in(says@) is None,
+        },
+)]
 fn number(says: &str) -> Option<Reading> {
+    let of = match numbered(says)? {
+        Number::Whole(n) => Constant::Int(n),
+        Number::Real(x) => Constant::Real(x),
+    };
+    Some(read(of))
+}
+
+/// A number.
+#[verus_verify]
+enum Number {
+    /// A whole one, of 64 bits.
+    Whole(i64),
+    /// Any other.
+    Real(f64),
+}
+
+/// The number that Java reads in a text.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        number_in(says@) == match r {
+            Some(Number::Whole(n)) => Some(Value::Int(n as int)),
+            Some(Number::Real(x)) => Some(Value::Real(x.to_bits_spec())),
+            None => None,
+        },
+)]
+fn numbered(says: &str) -> Option<Number> {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     let unsigned = |part: &'_ str| part.strip_prefix(['-', '+']).unwrap_or(part).to_owned();
     let (of, power) = says.split_once(['e', 'E']).unwrap_or((says, "0"));
@@ -143,15 +438,39 @@ fn number(says: &str) -> Option<Reading> {
     if !digits(&mantissa) || !digits(&unsigned(power)) {
         return None;
     }
-    let of = match says.parse() {
-        Ok(n) => Constant::Int(n),
-        Err(_) => Constant::Real(says.parse().ok().filter(|x: &f64| x.is_finite())?),
-    };
-    Some(Reading::Value(Term::constant(of)))
+    Some(match says.parse() {
+        Ok(n) => Number::Whole(n),
+        Err(_) => Number::Real(says.parse().ok().filter(|x: &f64| x.is_finite())?),
+    })
+}
+
+/// Whether a text is an address or a network of them.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == is_address(says@),
+)]
+fn addressed(says: &str) -> bool {
+    network(says) || address(says).is_some()
+}
+
+/// Whether a text could be a version with more than one part.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == is_version(says@),
+)]
+fn in_versions(says: &str) -> bool {
+    says.contains('.') && versioned(says)
 }
 
 /// Whether a text looks like a date, also one this lowering does not read. A year
 /// alone is far more often a number.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == is_dated(says@),
+)]
 fn dated(says: &str) -> bool {
     if let Some(rest) = says.strip_prefix("now") {
         return rest.is_empty() || rest.starts_with(['-', '+', '/', '|']);
@@ -167,14 +486,48 @@ fn dated(says: &str) -> bool {
                     .is_some_and(|r| r.is_empty() || r.starts_with(['-', '|'])))
 }
 
+/// The time a text stands for.
+#[verus_spec(r =>
+    ensures
+        stands(r, time_in(says@)),
+)]
+fn time(says: &str) -> Reading {
+    proof! { reveal(stands); }
+    match moves(says) {
+        Moves::By(by) => Reading::Moment(moment(&by)),
+        Moves::Unread => Reading::Unread,
+        Moves::None => match date(says) {
+            Some(Date::Span(from, to)) => Reading::Span(from, to),
+            Some(Date::Beyond(after)) => Reading::Beyond(after),
+            None => Reading::Unread,
+        },
+    }
+}
+
+/// What a text that is a date stands for.
+#[verus_verify]
+#[derive(Clone, Copy)]
+enum Date {
+    /// Every time from one to another, that one left out.
+    Span(i64, i64),
+    /// A time after every one a module can write, or before.
+    Beyond(bool),
+}
+
 /// The times a text stands for: a date is all of its day, a month its first, and
 /// a minute all of its seconds. A fraction is cut to its milliseconds.
-fn time(says: &str) -> Option<Reading> {
-    if let Some(rest) = says.strip_prefix("now") {
-        return moment(rest).map(Reading::Moment);
-    }
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        date_in(says@) == match r {
+            Some(Date::Span(from, to)) => Some(Stands::Span(from as int, to as int)),
+            Some(Date::Beyond(after)) => Some(Stands::Beyond(after)),
+            None => None,
+        },
+)]
+fn date(says: &str) -> Option<Date> {
     let Some(from) = instant(says) else {
-        return beyond(says);
+        return beyond(says).map(Date::Beyond);
     };
     let (_, clock) = says.split_once('T').unwrap_or((says, ""));
     let clock = clock.split(['Z', '+', '-']).next().unwrap_or_default();
@@ -191,30 +544,199 @@ fn time(says: &str) -> Option<Reading> {
         }
     };
     let from = from.checked_sub(from.rem_euclid(1_000_000))?;
-    Some(Reading::Span(from, from.checked_add(width)?))
+    Some(Date::Span(from, from.checked_add(width)?))
 }
 
 /// A date of a year that a module can write no time of.
-fn beyond(says: &str) -> Option<Reading> {
+fn beyond(says: &str) -> Option<bool> {
     let (year, rest) = says.split_at_checked(4)?;
     let year: i64 = year.parse().ok()?;
     instant(&format!("2024{rest}"))?;
     match year {
-        2262.. => Some(Reading::Beyond(true)),
-        ..=1677 => Some(Reading::Beyond(false)),
+        2262.. => Some(true),
+        ..=1677 => Some(false),
         _ => None,
     }
 }
 
-/// `now-5m-30s`, after its `now`. Months, years and rounding (`now/d`) follow a
-/// calendar and are not read.
-fn moment(says: &str) -> Option<Term> {
+/// The time of the run, moved: whether each is added, and its length.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, moved(Value::Time(w.run.now), steps(by@))),
+)]
+fn moment(by: &[(bool, i64)]) -> Term {
     let mut at = Term::now();
+    let mut i = 0;
+    proof! {
+        assert(steps(by@).take(0) =~= Seq::empty());
+        assert forall|w: World, here: Scope| #[trigger] worth(w, at, here, Value::Time(w.run.now)) by {
+            lemma_now_worth(w, at, here);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= by.len(),
+            plainly(at.formal()),
+            forall|w: World, here: Scope| #[trigger] worth(w, at, here, moved(Value::Time(w.run.now), steps(by@).take(i as int))),
+        decreases by.len() - i
+    ))]
+    while i < by.len() {
+        let (adds, length) = by[i];
+        let name = if adds { "add" } else { "subtract" };
+        let step = constant(Constant::Duration(Duration(length)));
+        proof_decl! { let ghost (before, moves) = (at, steps(by@)); }
+        proof_decl! { let ghost own = step; }
+        at = Term::call(name, vec![at, step]);
+        proof! {
+            assert(moves.take(i + 1).drop_last() =~= moves.take(i as int));
+            assert(moves.take(i + 1).last() == (adds, length as int));
+            assert forall|w: World, here: Scope| #[trigger] worth(w, at, here, moved(Value::Time(w.run.now), moves.take(i + 1))) by {
+                let v = moved(Value::Time(w.run.now), moves.take(i as int));
+                assert(worth(w, before, here, v));
+                assert(worth(w, own, here, Value::Duration(length as int)));
+                lemma_moved_plain(Value::Time(w.run.now), moves.take(i as int));
+                lemma_moved_worth(w, at, adds, before, own, here, v, Value::Duration(length as int));
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(steps(by@).take(by@.len() as int) =~= steps(by@)); }
+    at
+}
+
+verus! {
+
+/// Some moves, as the definition has them.
+pub open spec fn steps(of: Seq<(bool, i64)>) -> Seq<(bool, int)> {
+    of.map_values(|one: (bool, i64)| (one.0, one.1 as int))
+}
+
+/// A time that is moved is a time, or none.
+proof fn lemma_moved_plain(now: Value, by: Seq<(bool, int)>)
+    requires
+        now is Time,
+    ensures
+        moved(now, by) is Time || moved(now, by) is Missing,
+    decreases by.len(),
+{
+    if by.len() > 0 {
+        lemma_moved_plain(now, by.drop_last());
+    }
+}
+
+/// The time of the run.
+proof fn lemma_now_worth(w: World, now: Term, at: Scope)
+    requires
+        forall|x: means::Term| #[trigger] says_term(now.formal(), x) ==> x == means::Term::Now,
+    ensures
+        worth(w, now, at, Value::Time(w.run.now)),
+{
+    assert forall|x: means::Term| #[trigger] says_term(now.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        Value::Time(w.run.now),
+    ) by {
+        reveal(gives);
+        reveal(term);
+    }
+}
+
+/// A call that moves a time.
+proof fn lemma_moved_worth(
+    w: World,
+    r: Term,
+    adds: bool,
+    of: Term,
+    by: Term,
+    at: Scope,
+    v: Value,
+    length: Value,
+)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(seq![of, by]),
+                xs,
+            ) && says_function(
+                call_json(
+                    if adds {
+                        "add"@
+                    } else {
+                        "subtract"@
+                    },
+                    each(seq![of, by]),
+                ),
+                f,
+            )),
+        worth(w, of, at, v),
+        worth(w, by, at, length),
+        !(v is List) && length is Duration,
+    ensures
+        worth(w, r, at, moves_to(adds, v, length)),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        moves_to(adds, v, length),
+    ) by {
+        let (f, xs) = (x->Call_0, x->Call_1);
+        let name = if adds {
+            "add"@
+        } else {
+            "subtract"@
+        };
+        reveal_strlit("add");
+        reveal_strlit("subtract");
+        reveal_strlit("type_of");
+        lemma_known(name, each(seq![of, by]), f);
+        let all = each(seq![of, by])->List_0;
+        assert(all.len() == 2 && all[0] == of.formal() && all[1] == by.formal());
+        assert(says_term(of.formal(), xs[0]) && says_term(by.formal(), xs[1]));
+        lemma_moved_gives(w, adds, xs, at, v, length);
+    }
+}
+
+} // verus!
+/// What a text moves the time of the run by.
+#[verus_verify]
+enum Moves {
+    /// It does not speak of it.
+    None,
+    /// It does so in a way that is not read.
+    Unread,
+    /// Whether each is added, and its length.
+    By(Vec<(bool, i64)>),
+}
+
+/// What moves the time of the run in `now-5m-30s`, whether each is added and its
+/// length. `None` for a text that does not begin so. Months, years and rounding
+/// (`now/d`) follow a calendar and are not read.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        moves_in(says@) == match r {
+            Moves::By(by) => Some(Some(steps(by@))),
+            Moves::Unread => Some(None),
+            Moves::None => None,
+        },
+)]
+fn moves(says: &str) -> Moves {
+    says.strip_prefix("now").map_or(Moves::None, |after| {
+        moves_after(after).map_or(Moves::Unread, Moves::By)
+    })
+}
+
+/// The same after its `now`.
+fn moves_after(says: &str) -> Option<Vec<(bool, i64)>> {
+    let mut by = Vec::new();
     let mut rest = says;
     while !rest.is_empty() {
-        let call = match rest.get(..1)? {
-            "-" => "subtract",
-            "+" => "add",
+        let adds = match rest.get(..1)? {
+            "-" => false,
+            "+" => true,
             _ => return None,
         };
         let step = rest.get(1..)?;
@@ -228,11 +750,10 @@ fn moment(says: &str) -> Option<Term> {
             "w" => DAY * 7,
             _ => return None,
         };
-        let length = Constant::Duration(Duration(count.checked_mul(unit)?));
-        at = Term::call(call, vec![at, Term::constant(length)]);
+        by.push((adds, count.checked_mul(unit)?));
         rest = step.get(digits + 1..)?;
     }
-    Some(at)
+    Some(by)
 }
 
 /// A pattern of `:` or `like`, where every `\` is one of the text.
@@ -356,7 +877,7 @@ mod tests {
     use super::*;
 
     fn length(says: &str) -> Option<i64> {
-        match time(says)? {
+        match time(says) {
             Reading::Span(from, to) => Some((to - from) / 1_000_000),
             _ => None,
         }
@@ -379,10 +900,10 @@ mod tests {
     #[test]
     fn a_moment_has_one_fixed_length() {
         for read in ["", "-5m", "+1d", "-2w", "-1h-5m"] {
-            assert!(moment(read).is_some(), "{read}");
+            assert!(moves_after(read).is_some(), "{read}");
         }
         for not in ["-1M", "/d", "-1d/d", "-m", "5m", "-"] {
-            assert!(moment(not).is_none(), "{not}");
+            assert!(moves_after(not).is_none(), "{not}");
         }
     }
 
@@ -420,12 +941,12 @@ mod tests {
         for not in ["nowhere", "2024", "2024-abc", "10-20", "2024-031", "4624"] {
             assert!(!dated(not), "{not}");
         }
-        assert!(matches!(time("9999-12-31"), Some(Reading::Beyond(true))));
+        assert!(matches!(time("9999-12-31"), Reading::Beyond(true)));
         assert!(matches!(
             time("1500-01-01T10:00:00Z"),
-            Some(Reading::Beyond(false))
+            Reading::Beyond(false)
         ));
-        assert!(time("9999-13-31").is_none());
+        assert!(matches!(time("9999-13-31"), Reading::Unread));
     }
 
     #[test]
