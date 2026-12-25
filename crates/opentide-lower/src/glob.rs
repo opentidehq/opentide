@@ -135,7 +135,7 @@ verus! {
 /// A part of a pattern, as a language's meaning has it.
 pub ghost enum Part {
     /// A text, each character as itself.
-    Is(Text),
+    Is(Seq<char>),
     /// `*`: any run of characters.
     Run,
     /// `?`: any one character.
