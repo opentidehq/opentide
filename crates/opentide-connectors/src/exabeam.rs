@@ -1190,7 +1190,7 @@ fn canonical_id(id: &str) -> String {
 pub type Listings = crate::deploy::listing::Listings<Vec<Object>>;
 
 /// Exabeam's ids are compared as deployment state keeps them
-/// ([`canonical_id`]).
+/// (`canonical_id`).
 #[verus_verify]
 #[derive(Clone, Copy, Debug)]
 pub struct Canonical;

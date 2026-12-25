@@ -11,7 +11,7 @@ use super::lock::{Guarded, History, Seen};
 #[cfg(verus_keep_ghost)]
 use super::lock::{Locked, was};
 
-/// A point of the run, in loads begun before it ([`Listings::now`]).
+/// A point of the run, in loads begun before it ([`Listings::now`](super::Listings::now)).
 #[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment(u64);
