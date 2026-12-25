@@ -247,7 +247,7 @@ fn a_filter_nested_past_the_depth_is_refused_not_overflowed() {
     }
     let problems = check_filters(&filter);
     assert_eq!(problems.len(), 1);
-    assert!(!problems[0].code.is_warning());
+    assert_eq!(problems[0].code, Code::Filter);
     // Its drop is recursive; leak it rather than recurse in the test.
     std::mem::forget(filter);
 }
