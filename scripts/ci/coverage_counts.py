@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import mmap
 import os
+import struct
 import subprocess
 import sys
 from collections.abc import Collection, Sequence
@@ -51,14 +51,23 @@ def folders(crates: Collection[str]) -> list[str]:
 
 
 def is_instrumented(path: Path) -> bool:
-    """Whether *path* is a program or a shared library with a coverage map."""
+    """Whether *path* is a program or a shared library with a coverage map.
+
+    Only its section names are read: a shard's programs are gigabytes.
+    """
     if path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK):
         return False
     with path.open("rb") as file:
-        if file.read(4) != b"\x7fELF":
+        header = file.read(64)
+        # A 64-bit little-endian ELF file.
+        if len(header) < 64 or header[:6] != b"\x7fELF\x02\x01":
             return False
-        with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            return data.rfind(SECTION) != -1
+        (table,) = struct.unpack_from("<Q", header, 40)
+        size, _, names = struct.unpack_from("<HHH", header, 58)
+        file.seek(table + names * size + 24)
+        offset, length = struct.unpack("<QQ", file.read(16))
+        file.seek(offset)
+        return SECTION in file.read(length).split(b"\0")
 
 
 def objects(target: Path) -> list[Path]:

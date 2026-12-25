@@ -541,6 +541,14 @@ def test_an_opentide_schema_change_runs_stubs_and_the_python_job() -> None:
     assert outputs["python"] == "true"
 
 
+@pytest.mark.parametrize("beside", [(), ("Cargo.toml",), ("Cargo.lock",), ("unknown/file",)])
+def test_the_crates_with_a_changed_rust_file_are_counted_whatever_else_changes(
+    beside: tuple[str, ...],
+) -> None:
+    outputs = plan(*beside, "crates/opentide-kql/src/lib.rs", "crates/opentide-core/Cargo.toml")
+    assert outputs["counted"] == "opentide-kql"
+
+
 def test_the_wheel_roots_are_the_real_workspace_packages() -> None:
     # A renamed root would silently stop the Python job for the command line.
     root = Path(__file__).resolve().parents[2]

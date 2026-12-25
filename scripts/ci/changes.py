@@ -762,6 +762,10 @@ def plan_for_paths(
     """What a pull request that changes *paths* must check. *new_crates*: whether a changed
     Cargo.lock changes a crate from a registry."""
     plan = Plan(mode="pr")
+    paths = list(paths)
+    # First, for every path: a shared file, which ends the plan early, skips no line's check.
+    owners = {owning_crate(path, dirs) for path in paths if path.endswith(".rs")}
+    plan.counted = {crate for crate in owners if crate is not None}
     members = list(dirs)
     changed: set[str] = set()
     # The crates a changed file belongs to (not those a rule marks).
@@ -786,8 +790,6 @@ def plan_for_paths(
         if crate is not None:
             changed.add(crate)
             owned.add(crate)
-            if path.endswith(".rs"):
-                plan.counted.add(crate)
             for pattern, extra in PATH_CRATES:
                 if _matches(path, pattern):
                     changed.update(extra)
