@@ -217,6 +217,8 @@ fn node_diagnostics(
 /// What the grammar reads and Elasticsearch refuses before it runs the query: a `LIMIT` that is no
 /// whole number, a `SAMPLE` that is no probability, an `MMR` with a limit below one, a parameter in
 /// `METADATA`, a sign in a setting and a setting with no query after it.
+// Out of line: `node_diagnostics` runs on every node, and few are one of these.
+#[inline(never)]
 fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     let refused = |span: ByteSpan, message: String| {
         Some(Diagnostic::error(

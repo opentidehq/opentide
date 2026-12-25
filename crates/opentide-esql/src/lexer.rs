@@ -1467,6 +1467,9 @@ fn take_spaces(s: &str, pos: usize) -> usize {
         is_char_boundary(s.spec_bytes(), end as int),
         final(reads)@ <= old(reads)@ + 12 * (end - pos) + 12,
 )]
+// Inlined into the lexer's loop: PromQL's scan calls it too, and left as a call every source's
+// text costs more instructions.
+#[inline]
 fn source_text_at(s: &str, pos: usize) -> usize {
     let b = s.as_bytes();
     let n = b.len();
@@ -2012,6 +2015,8 @@ fn promql_marks_end(s: &str, pos: usize) -> usize {
         end == pos ==> final(reads)@ == old(reads)@,
         final(reads)@ <= old(reads)@ + 26 * (end - pos) + 15,
 )]
+// Out of line: only a PromQL query comes here, and every token goes through the lexer's loop.
+#[inline(never)]
 fn promql_text_at(s: &str, pos: usize, scans: &mut Scans) -> usize {
     let b = s.as_bytes();
     let n = b.len();
