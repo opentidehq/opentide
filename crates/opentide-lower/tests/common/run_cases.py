@@ -80,7 +80,7 @@ def wrong(mir, case):
             gives, says = [sorted(row["events"]) for row in result["rows"]], [[one] for one in case["ids"]]
         else:
             gives, says = [row["columns"] for row in result["rows"]], case["rows"]
-            names = case["any_order"]
+            names = case.get("any_order", [])
             idle = [name for name in names if not any(isinstance(row.get(name), list) for row in says)]
             if idle:
                 yield f"it lets the order of {', '.join(idle)} go, where no row has a list"
