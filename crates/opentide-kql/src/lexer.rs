@@ -191,6 +191,12 @@ fn fenced(lex: &mut logos::Lexer<'_, Token>, fence: u8) -> bool {
     closed
 }
 
+/// Whether `text` is one timespan (`5m`, `1.5h`), whole.
+pub(crate) fn is_timespan(text: &str) -> bool {
+    let mut lexer = Token::lexer(text);
+    matches!(lexer.next(), Some(Ok(Token::Timespan))) && lexer.span().end == text.len()
+}
+
 /// The type names that start a typed literal.
 const TYPED_LITERAL_TYPES: [&str; 13] = [
     "bool", "date", "datetime", "decimal", "double", "guid", "int", "int32", "int64", "long",

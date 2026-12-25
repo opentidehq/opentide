@@ -913,7 +913,7 @@ fn summarize(p: &mut P<'_>) -> K {
 }
 
 /// `join` and `lookup`: options, the right side, `on`, conditions. A `join`
-/// may say `where` and a predicate over both sides in place of its `on`
+/// may say `where` and one predicate over both sides in place of its `on`
 /// (#5200); Kusto refuses that of a `lookup`.
 fn join(p: &mut P<'_>) -> K {
     let kind = if p.current() == K::JOIN_KW {
@@ -926,10 +926,12 @@ fn join(p: &mut P<'_>) -> K {
     let s = p.start();
     source(p);
     p.done(s, K::TABULAR_SOURCE);
-    if !(kind == K::JOIN_OPERATOR && p.eat(K::WHERE_KW)) {
+    if kind == K::JOIN_OPERATOR && p.eat(K::WHERE_KW) {
+        expr_item(p);
+    } else {
         p.expect(K::ON_KW);
+        list(p, expr_item);
     }
-    list(p, expr_item);
     kind
 }
 

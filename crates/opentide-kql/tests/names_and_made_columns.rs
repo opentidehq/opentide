@@ -73,8 +73,35 @@ fn a_function_of_several_values_makes_a_column_for_each() {
         made("project series_fft(dynamic([1]))"),
         ["series_fft__real", "series_fft__imag"]
     );
+    // In parentheses it is one value, but not where that is assigned.
+    assert_eq!(made("project (series_fft(u))"), ["Column1"]);
+    assert_eq!(
+        made("project a = ((series_fft(u)))"),
+        ["a", "series_fft_u_imag"]
+    );
     // One value once another call reads it.
     assert_eq!(made("project tostring(series_fft(u))"), ["Column1"]);
+}
+
+#[test]
+fn print_makes_a_column_for_each_value() {
+    for (items, names) in [
+        (
+            "1, series_fft(dynamic([1])), 5",
+            &["print_0", "series_fft__real", "series_fft__imag", "print_2"][..],
+        ),
+        (
+            "a = series_fft(dynamic([1])), 5",
+            &["a", "series_fft__imag", "print_1"],
+        ),
+        ("(series_fft(dynamic([1])))", &["print_0"]),
+    ] {
+        assert_eq!(result(&format!("print {items} | take 1")), names, "{items}");
+    }
+    assert_eq!(
+        errors("let l = dynamic([1]); print series_fft(l) | project series_fft_l_real"),
+        [""; 0]
+    );
 }
 
 /// How many columns each such function makes, over the whole list.
@@ -108,6 +135,9 @@ fn a_taken_name_leaves_the_columns_open() {
         "extend series_fft(u), series_fft(u) | project series_fft_u_real1",
         "extend series_fft_u_real = 1 | extend series_fft(u) | project series_fft_u_real1",
         "summarize a = series_fft(make_list(N)) | project a, series_fft_list_N_imag",
+        "summarize a = (series_fft(make_list(N))) | project a, series_fft_list_N_imag",
+        "summarize count() by a = series_fft(u) | project a, series_fft_u_imag",
+        "distinct a = series_fft(u) | project a, series_fft_u_imag",
     ] {
         assert_eq!(errors(&format!("{SOURCE} | {tail}")), [""; 0], "{tail}");
     }
@@ -157,6 +187,9 @@ fn a_join_may_say_where() {
         "join m where $left.E == $right.P | project E, Q, P, Q1",
         "join kind=leftanti (m | take 1) where P == E | project E, Q",
         "join (Nowhere_CL) where Anything == E",
+        // A documented table may have gained the column: neither side says it
+        // is unknown.
+        "join (SigninLogs) where E == MyCustomColumn_s",
     ] {
         assert_eq!(errors(&with(rest)), [""; 0], "{rest}");
     }
@@ -168,9 +201,37 @@ fn a_join_may_say_where() {
         ("join m on E", codes::KQL_UNKNOWN_COLUMN),
         ("lookup m where P == E", codes::KQL_PARSE_ERROR),
         ("join m where", codes::KQL_PARSE_ERROR),
+        // One predicate, not a list as after `on`.
+        ("join m where P == E, Q == 2", codes::KQL_PARSE_ERROR),
         ("join m", codes::KQL_PARSE_ERROR),
     ] {
         assert_eq!(errors(&with(rest)), [code], "{rest}");
+    }
+}
+
+/// A timespan written wrong is a name, which no table of a service has.
+#[test]
+fn a_mistyped_timespan_is_an_unknown_column() {
+    for (text, meant) in [
+        ("5mins", Some("5min")),
+        ("5M", Some("5m")),
+        ("1D", Some("1d")),
+        ("2Hours", Some("2hours")),
+        ("5weeks", None),
+        ("3x", None),
+    ] {
+        for query in [
+            format!("SigninLogs | where TimeGenerated > ago({text})"),
+            format!("SigninLogs | join (AuditLogs) where TimeGenerated > ago({text})"),
+        ] {
+            let found = analyze(&query, Dialect::Sentinel).diagnostics;
+            let found: Vec<_> = found
+                .iter()
+                .filter(|d| d.code == codes::KQL_UNKNOWN_COLUMN)
+                .collect();
+            assert_eq!(found.len(), 1, "{query}: {found:?}");
+            assert_eq!(found[0].suggestion.as_deref(), meant, "{query}");
+        }
     }
 }
 

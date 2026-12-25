@@ -14466,10 +14466,6 @@ kql_unknown_table warning 0:0-0:1 'T' is not a table opentide knows; if the work
 184..187 variable
 188..189 operator
 190..208 number
-208..209 punctuation.delimiter
-210..214 variable
-215..216 operator
-217..219 variable
 == oracles/kql/in_case_insensitive_list.kql
 0..13 type
 14..15 operator.pipe

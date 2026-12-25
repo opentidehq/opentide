@@ -3521,7 +3521,7 @@ impl SummarizeOperator {
     }
 }
 
-/// `JoinOperator = 'join' OperatorOption* TabularSource ('on' | 'where') Expr (',' Expr)*`
+/// `JoinOperator = 'join' OperatorOption* TabularSource (('on' Expr (',' Expr)*) | ('where' Expr))`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JoinOperator {
     syntax: SyntaxNode,
@@ -3554,7 +3554,6 @@ impl JoinOperator {
             &[SyntaxKind::TABULAR_SOURCE as u16],
         );
         probe.token("on_token", self.on_token(), &[T![on] as u16]);
-        probe.token("where_token", self.where_token(), &[T![where] as u16]);
         probe.nodes(
             "exprs",
             self.exprs(),
@@ -3580,6 +3579,7 @@ impl JoinOperator {
             ],
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.token("where_token", self.where_token(), &[T![where] as u16]);
     }
     /// The token child.
     pub fn join_token(&self) -> Option<SyntaxToken> {
@@ -3597,10 +3597,6 @@ impl JoinOperator {
     pub fn on_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![on])
     }
-    /// The token child.
-    pub fn where_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![where])
-    }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
@@ -3608,6 +3604,10 @@ impl JoinOperator {
     /// The token child.
     pub fn comma_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![,])
+    }
+    /// The token child.
+    pub fn where_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![where])
     }
 }
 
@@ -13043,55 +13043,82 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::JOIN_OPERATOR as u16,
         name: "JoinOperator",
-        text: "'join' OperatorOption* TabularSource ('on' | 'where') Expr (',' Expr)*",
+        text: "'join' OperatorOption* TabularSource (('on' Expr (',' Expr)*) | ('where' Expr))",
         rule: Rule::Seq(&[
             Rule::Kind(T![join] as u16),
             Rule::Rep(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
             Rule::Kind(SyntaxKind::TABULAR_SOURCE as u16),
-            Rule::Alt(&[Rule::Kind(T![on] as u16), Rule::Kind(T![where] as u16)]),
             Rule::Alt(&[
-                Rule::Kind(SyntaxKind::OR_EXPR as u16),
-                Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
-                Rule::Kind(SyntaxKind::IN_EXPR as u16),
-                Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
-                Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
-                Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
-                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
-                Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
-                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
-                Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
-                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
-                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
-                Rule::Kind(SyntaxKind::NAME_REF as u16),
-                Rule::Kind(SyntaxKind::LITERAL as u16),
-                Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
-                Rule::Kind(SyntaxKind::STAR_EXPR as u16),
-            ]),
-            Rule::Rep(&Rule::Seq(&[
-                Rule::Kind(T![,] as u16),
-                Rule::Alt(&[
-                    Rule::Kind(SyntaxKind::OR_EXPR as u16),
-                    Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                    Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
-                    Rule::Kind(SyntaxKind::IN_EXPR as u16),
-                    Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
-                    Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
-                    Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
-                    Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
-                    Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
-                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
-                    Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
-                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                    Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
-                    Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
-                    Rule::Kind(SyntaxKind::NAME_REF as u16),
-                    Rule::Kind(SyntaxKind::LITERAL as u16),
-                    Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
-                    Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                Rule::Seq(&[
+                    Rule::Kind(T![on] as u16),
+                    Rule::Alt(&[
+                        Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                        Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                        Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
+                        Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
+                        Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
+                        Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
+                        Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                        Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
+                        Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::NAME_REF as u16),
+                        Rule::Kind(SyntaxKind::LITERAL as u16),
+                        Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
+                        Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                    ]),
+                    Rule::Rep(&Rule::Seq(&[
+                        Rule::Kind(T![,] as u16),
+                        Rule::Alt(&[
+                            Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                            Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                            Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
+                            Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                            Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
+                            Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
+                            Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                            Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
+                            Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
+                            Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                            Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
+                            Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                            Rule::Kind(SyntaxKind::NAME_REF as u16),
+                            Rule::Kind(SyntaxKind::LITERAL as u16),
+                            Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
+                            Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                        ]),
+                    ])),
                 ]),
-            ])),
+                Rule::Seq(&[
+                    Rule::Kind(T![where] as u16),
+                    Rule::Alt(&[
+                        Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                        Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                        Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
+                        Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
+                        Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
+                        Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
+                        Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                        Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
+                        Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::NAME_REF as u16),
+                        Rule::Kind(SyntaxKind::LITERAL as u16),
+                        Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
+                        Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                    ]),
+                ]),
+            ]),
         ]),
     },
     NodeRule {

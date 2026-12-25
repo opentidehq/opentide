@@ -905,18 +905,46 @@ fn type_name(name: &SyntaxToken, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
     );
 }
 
-/// The parameters of a function definition, and whether each takes a table,
-/// `(T:(x:string))` or `(T:(*))`: inside the body its name is a table. A
-/// scalar one names none, but may stand in a set, where a table may too: `X in
-/// (names)` (#5200).
-fn parameters(definition: &ast::FunctionDefinition) -> BTreeMap<String, bool> {
+/// Parameters of a function definition that take a table, `(T:(x:string))`
+/// or `(T:(*))`: inside the body their names are tables.
+fn tabular_parameters(definition: &ast::FunctionDefinition) -> BTreeSet<String> {
     definition
         .parameters()
-        .filter_map(|p| {
-            let tabular = p.r#type().and_then(|t| t.table_type()).is_some();
-            Some((name_text(&p.name()?).to_owned(), tabular))
-        })
+        .filter(|p| p.r#type().and_then(|t| t.table_type()).is_some())
+        .filter_map(|p| p.name().map(|t| name_text(&t).to_owned()))
         .collect()
+}
+
+/// Every parameter of the function definitions a set was read in, by the
+/// definition's index: read once for each, and only for a table in a set.
+type SetParameters = std::cell::RefCell<BTreeMap<usize, BTreeSet<String>>>;
+
+/// Whether `name`, read as a table at `index`, is a parameter of a function
+/// around it that stands in a set. A scalar parameter names no table, but may
+/// stand where a set takes one: `X in (names)` (#5200).
+fn is_parameter_in_a_set(
+    nodes: &[SyntaxNode],
+    walk: &ScopeWalk,
+    index: usize,
+    name: &str,
+    read: &SetParameters,
+) -> bool {
+    in_a_set(nodes, walk, index)
+        && std::iter::successors(walk.parent(index), |&above| walk.parent(above))
+            .filter_map(|above| Some((above, nodes.get(above)?)))
+            .filter(|(_, node)| node.kind() == K::FUNCTION_DEFINITION)
+            .any(|(above, node)| {
+                let mut read = read.borrow_mut();
+                let names = read.entry(above).or_insert_with(|| {
+                    with_ast(node, |d: ast::FunctionDefinition| {
+                        d.parameters()
+                            .filter_map(|p| Some(name_text(&p.name()?).to_owned()))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+                });
+                names.contains(name)
+            })
 }
 
 /// Whether the table at `index` is read inside a set, `in (…)`.
@@ -2561,14 +2589,14 @@ fn tables(
     }
     let nodes = walked.nodes();
     let count = nodes.len();
-    // Each function definition's parameters, when it has some: its
+    // Each function definition's tabular parameters, when it has some: its
     // layer. A query with no function definition allocates neither list.
     let any = holds(nodes, K::FUNCTION_DEFINITION);
     let (walk, params) = walked_scopes(walked, any, &mut |node: &SyntaxNode| {
         if node.kind() != K::FUNCTION_DEFINITION {
             return None;
         }
-        with_ast(node, |d| parameters(&d)).filter(|names| !names.is_empty())
+        with_ast(node, |d| tabular_parameters(&d)).filter(|names| !names.is_empty())
     });
     // `Some` for every tree (proved, `walked_scopes`): the `None` path, which
     // checks no table, stays total.
@@ -2601,6 +2629,7 @@ fn tables(
         }
     }
     let partitioned = holds(nodes, K::PARTITION_OPERATOR);
+    let set_parameters = SetParameters::default();
     for (index, node) in nodes.iter().enumerate() {
         if node.kind() != K::TABLE_REF {
             continue;
@@ -2616,14 +2645,15 @@ fn tables(
             && let Some(name) = with_ast(node, |t: ast::TableRef| t.table()).flatten()
         {
             let over = walk.functions_over(index);
-            let in_a_set = std::cell::LazyCell::new(|| in_a_set(nodes, &walk, index));
             let binds = |name: &str| {
                 lets.contains(name)
                     || over.iter().any(|&j| {
-                        let names = params.get(j).and_then(Option::as_ref);
-                        let found = names.and_then(|names| names.get(name));
-                        found.is_some_and(|tabular| *tabular || *in_a_set)
+                        params
+                            .get(j)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|names| names.contains(name))
                     })
+                    || is_parameter_in_a_set(nodes, &walk, index, name, &set_parameters)
                     || (partitioned && is_partition_key(node, name))
             };
             // Only a binding in scope here: a `let` before this statement,
@@ -2652,12 +2682,9 @@ fn tables(
                             .map(|t| name_text(&t).to_owned())
                     })
                     .or_else(|| {
-                        over.iter()
-                            .find_map(|&j| {
-                                let mut names = params.get(j)?.as_ref()?.iter();
-                                names.find(|(p, tabular)| **tabular && same(p))
-                            })
-                            .map(|(p, _)| p.clone())
+                        over.iter().find_map(|&j| {
+                            params.get(j)?.as_ref()?.iter().find(|p| same(p)).cloned()
+                        })
                     })
             };
             check_table_named(
@@ -2670,7 +2697,7 @@ fn tables(
             );
         }
     }
-    params.iter().flatten().map(BTreeMap::len).sum()
+    params.iter().flatten().map(BTreeSet::len).sum()
 }
 
 #[cfg(test)]
@@ -2779,7 +2806,7 @@ mod tests {
         let lets = let_names(walked.nodes());
         let mut out = Vec::new();
         let held = tables(&walked, &LineIndex::new(&source), &catalog, &lets, &mut out);
-        assert_eq!(held, 2 * n + 2);
+        assert_eq!(held, n + 2);
         // A parameter is not a table; an unknown name still is reported.
         assert!(out.iter().all(|d| !d.message.contains("'T'")), "{out:?}");
         assert!(

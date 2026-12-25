@@ -1104,6 +1104,12 @@ pub(crate) enum AggArg {
     Other,
 }
 
+/// Whether the scalar function `name` returns several columns
+/// (`series_stats(A)`).
+pub fn returns_several_columns(name: &str) -> bool {
+    tuple_columns_of(name).is_some()
+}
+
 /// The columns, each with its type, that the scalar function `name` returns
 /// when it returns several: `series_stats(A)` makes `series_stats_A_min`,
 /// `series_stats_A_min_idx` and five more (the KQL oracle over every function
@@ -1683,7 +1689,9 @@ pub(crate) fn unknown_column(
         Known::Closed => true,
         // A documented table is not complete: a binding in another case is
         // no evidence that the name is not one of its columns.
-        Known::Typos => suggestion.is_some(),
+        // No column of a service's table starts with a digit: such a name is
+        // a timespan or a number written wrong (`ago(5mins)`, #5200).
+        Known::Typos => suggestion.is_some() || name.starts_with(|c: char| c.is_ascii_digit()),
         Known::Open => false,
     };
     if !report {
@@ -1704,13 +1712,27 @@ pub(crate) fn unknown_column(
             ));
             Some(meant.to_string())
         }
-        None => suggestion,
+        None => suggestion.or_else(|| {
+            let timespan = timespan_meant(name)?;
+            message.push_str(&format!("; as a timespan it is written `{timespan}`"));
+            Some(timespan)
+        }),
     };
     let mut d = Diagnostic::error(codes::KQL_UNKNOWN_COLUMN, message, range);
     if let Some(s) = suggestion {
         d = d.with_suggestion(s);
     }
     Some(d)
+}
+
+/// The timespan that `name` is one letter off: its unit is in upper case
+/// (`5M`) or has an `s` that Kusto does not take (`5mins`).
+fn timespan_meant(name: &str) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    [lower.as_str(), lower.strip_suffix('s').unwrap_or_default()]
+        .into_iter()
+        .find(|text| crate::lexer::is_timespan(text))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

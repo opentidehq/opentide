@@ -906,13 +906,31 @@ fn parameter_list(params: &[ParamRow], signature: &str) -> Vec<ParameterInformat
     parameters_from_signature(signature)
 }
 
+/// Whether `step`, in lower case, is a `join` past its own `where`, outside
+/// every parenthesis (`join (T | where x) where P`).
+fn says_join_where(step: &str) -> bool {
+    let mut depth = 0_usize;
+    let outside: String = step
+        .chars()
+        .filter(|c| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        })
+        .collect();
+    outside.trim_start().starts_with("join") && outside.replace(')', " ").contains(" where ")
+}
+
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a signature has a handful of parameters, far below u32::MAX"
 )]
 fn active_operator_parameter(before: &str, params: &[ParameterInformation]) -> u32 {
     let lower = before.to_ascii_lowercase();
-    if lower.contains(" on ")
+    if (lower.contains(" on ") || says_join_where(&lower))
         && let Some(index) = params.iter().position(|param| {
             let label = param.label.to_ascii_lowercase();
             label.contains("condition") || label.contains("attribute") || label == "on"
@@ -1025,5 +1043,25 @@ pub(crate) fn word_at(source: &str, offset: usize) -> Option<String> {
         let word = source.get(start..j);
         debug_assert!(word.is_some(), "{start}..{j} in {} bytes", source.len());
         word.map(str::to_string)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_join_where;
+
+    /// The `where` of a join's own, not one of its right side.
+    #[test]
+    fn a_join_says_where_outside_its_parentheses() {
+        for (step, says) in [
+            ("join t where ", true),
+            ("join kind=inner (t | where x == 1) where p", true),
+            ("join (t | where x == 1) on p", false),
+            ("join (t | where x", false),
+            ("join t on x", false),
+            ("lookup t where p", false),
+        ] {
+            assert_eq!(says_join_where(step), says, "{step}");
+        }
     }
 }

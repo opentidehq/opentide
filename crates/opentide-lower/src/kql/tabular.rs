@@ -200,6 +200,9 @@ impl Kql<'_> {
             },
             TabularPrimary::PrintOperator(of) => {
                 let one = Table::new(super::scalar::one_row(), Vec::new(), false);
+                if several_columns(of.column_items()) {
+                    return self.unlowered("print", of.syntax(), one, BoxRows::Any);
+                }
                 let mut items = Vec::new();
                 for (n, item) in of.column_items().enumerate() {
                     let mut row = Row::nothing();
@@ -1014,6 +1017,21 @@ impl Kql<'_> {
         match of {
             TabularOperator::WhereOperator(of) => self.filtered(table, of.predicate(), env),
             TabularOperator::FilterOperator(of) => self.filtered(table, of.predicate(), env),
+            TabularOperator::ExtendOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("extend", node, table, BoxRows::Each)
+            }
+            TabularOperator::SerializeOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("serialize", node, table, BoxRows::Each)
+            }
+            TabularOperator::ProjectOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("project", node, table, BoxRows::Any)
+            }
+            TabularOperator::DistinctOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("distinct", node, table, BoxRows::Any)
+            }
+            TabularOperator::SummarizeOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("summarize", node, table, BoxRows::Any)
+            }
             TabularOperator::ExtendOperator(of) => self.extended(table, of.column_items(), env),
             TabularOperator::SerializeOperator(of) => {
                 let mut items = of.column_items().peekable();
@@ -2542,6 +2560,17 @@ fn named_call(of: &ColumnItem) -> Option<(FunctionCall, String, Vec<String>)> {
     };
     let name = name_of(&call.name()?);
     Some((call, name, names))
+}
+
+/// Whether one of the items is a function that makes several columns
+/// (`series_stats(a)`), which nothing here lowers. In parentheses, and under
+/// no name, it is one column.
+fn several_columns(mut items: impl Iterator<Item = ColumnItem>) -> bool {
+    items.any(|item| {
+        !matches!(&item, ColumnItem::Expr(Expr::ParenExpr(_)))
+            && named_call(&item)
+                .is_some_and(|(_, name, _)| opentide_kql::schema::returns_several_columns(&name))
+    })
 }
 
 /// The same, of a call that has a `*`.

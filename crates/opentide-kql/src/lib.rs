@@ -1196,15 +1196,12 @@ impl Catalog {
     }
 }
 
-/// The identifier-shaped words of `source` (`[A-Za-z_][A-Za-z0-9_]*`).
+/// The words of `source` that can be names: letters, digits and `_`, not
+/// digits alone.
 fn identifiers(source: &str) -> impl Iterator<Item = &str> {
     source
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|w| {
-            w.chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        })
+        .filter(|w| w.bytes().any(|b| !b.is_ascii_digit()))
 }
 
 /// Lowered HIR (snapshots via Display).

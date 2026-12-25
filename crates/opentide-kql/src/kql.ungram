@@ -198,7 +198,7 @@ TupleAssignment = NameTuple '=' value:Expr
 NameTuple = '(' NameRef (',' NameRef)* ')'
 
 JoinOperator =
-  'join' OperatorOption* TabularSource ('on' | 'where') Expr (',' Expr)*
+  'join' OperatorOption* TabularSource ('on' Expr (',' Expr)* | 'where' Expr)
 LookupOperator =
   'lookup' OperatorOption* TabularSource 'on' Expr (',' Expr)*
 

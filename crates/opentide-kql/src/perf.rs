@@ -611,7 +611,7 @@ struct Tok {
 /// The scope checks' reading of one of the lexer's tokens, of `kind` over
 /// `start..end` holding `text`: trivia is none, a quoted name counts as a
 /// string, as its quotes did, a word is any token that starts with a letter
-/// or `_` (names, keywords, word operators, a hyphen keyword whole), and any
+/// or `_` and any name that starts with a digit (names, keywords, word operators, a hyphen keyword whole), and any
 /// other token keeps its place (`Other`), so a string, a verbatim string, a
 /// comment and a fence end where the lexer ends them (#2915).
 fn scope_token(
@@ -631,7 +631,9 @@ fn scope_token(
         K::R_PAREN => Kind::RParen,
         K::SEMICOLON => Kind::Semi,
         K::R_BRACE => Kind::RBrace,
-        _ if text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => {
+        _ if kind == K::IDENT
+            || text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') =>
+        {
             Kind::Word(text.to_string())
         }
         _ => Kind::Other,
@@ -1002,11 +1004,11 @@ mod tests {
         assert_eq!(scanned, 0, "pipelines scanned by `Analysis::pipeline`");
     }
 
-    /// A word is a token that starts with a letter or `_`; any other token
+    /// A word is a name, or a token that starts with a letter or `_`; any other token
     /// the lexer reads (an operator, a dot) is `Other`, so a `*` after it is no
     /// table (#3150's survivor).
     #[test]
-    fn a_token_that_starts_with_no_letter_is_not_a_word() {
+    fn a_token_that_is_no_name_is_not_a_word() {
         use crate::syntax::SyntaxKind as K;
         let kind =
             |k: K, text: &str| format!("{:?}", scope_token(k, 0, text.len(), text).unwrap().kind);
@@ -1026,7 +1028,8 @@ mod tests {
         assert_eq!(kind(K::COMMA, ","), "Other");
         assert_eq!(kind(K::IDENT, "_x"), r#"Word("_x")"#);
         assert_eq!(kind(K::IDENT, "Abc"), r#"Word("Abc")"#);
-        assert_eq!(kind(K::IDENT, "1x"), "Other");
+        // A name may start with a digit.
+        assert_eq!(kind(K::IDENT, "1x"), r#"Word("1x")"#);
     }
 
     #[test]
