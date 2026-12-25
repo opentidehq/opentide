@@ -32,7 +32,7 @@ pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
         let written = match term {
             Term::Matched(text) => text.clone(),
             Term::Raw(raw) if !is_lookup(raw) => format!("({})", raw.trim()),
-            Term::Raw(_) | Term::Clause(_) => continue,
+            Term::Raw(_) | Term::Stage(_) | Term::Clause(_) => continue,
         };
         query = query
             .glue(if joined { " OR " } else { " AND NOT (" })

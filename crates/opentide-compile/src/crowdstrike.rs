@@ -2,6 +2,7 @@
 //! create, update or delete it: the body with its `null` values left out.
 
 use opentide_schema::objects::platform::crowdstrike::CrowdstrikeConfig;
+use opentide_schema::platforms::PlatformId;
 
 use crate::Context;
 use crate::config::Tenant;
@@ -14,7 +15,7 @@ use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Crowdstrike.as_str();
+pub const PLATFORM: &str = PlatformId::Crowdstrike.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "CrowdStrike";
@@ -113,6 +114,24 @@ fn marked_description(text: &str, uuid: &str) -> String {
     format!("{text}\n{line}")
 }
 
+/// The block's query as `tenant` is sent it: with the exclusions that apply
+/// there. A rule to delete is not sent, so no entry holds it back.
+fn sent_query(
+    cx: &Context<'_>,
+    rule: &Rule,
+    block: &CrowdstrikeConfig,
+    strategy: StatusStrategy,
+    tenant: &Tenant,
+) -> Result<String, CompileError> {
+    let query = block.query.as_str();
+    if strategy == StatusStrategy::Deletion {
+        return Ok(query.to_owned());
+    }
+    let tenant = deploy::tenant_name(tenant);
+    crate::exclusions::compile_block(cx, rule, query, PlatformId::Crowdstrike, tenant)
+        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))
+}
+
 /// The correlation rule body `rule` deploys to `tenant`, `null` values left
 /// out.
 ///
@@ -136,12 +155,12 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
         .next()
         .unwrap_or_default()
         .to_lowercase();
-    let rule_status =
-        if deploy::strategy(cx, DISPLAY, &block.status)? == StatusStrategy::Disablement {
-            "inactive"
-        } else {
-            "active"
-        };
+    let strategy = deploy::strategy(cx, DISPLAY, &block.status)?;
+    let rule_status = if strategy == StatusStrategy::Disablement {
+        "inactive"
+    } else {
+        "active"
+    };
     let severity = severity(set(details.severity.as_ref()).unwrap_or(rule.alert_severity()))?;
     let outcome = details.outcome.to_lowercase();
     let trigger_mode = details.trigger.to_lowercase();
@@ -156,7 +175,10 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
     }
     let mut search = Object::new();
     search.insert("outcome".into(), outcome.into());
-    search.insert("filter".into(), block.query.as_str().into());
+    search.insert(
+        "filter".into(),
+        sent_query(cx, rule, &block, strategy, tenant)?.into(),
+    );
     search.insert("lookback".into(), schedule.lookback.as_str().into());
     search.insert("trigger_mode".into(), trigger_mode.into());
     let mut definition = Object::new();

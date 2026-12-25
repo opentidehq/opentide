@@ -378,13 +378,16 @@ const DEFENDER: &[Field] = &[
 ];
 
 const CROWDSTRIKE: &[Field] = &[
-    text_field(
-        "query",
-        "crowdstrike::body",
-        &["search.filter"],
-        &["search.filter", "[].search.filter", "[].body.search.filter"],
-        &["query"],
-    ),
+    Field {
+        parts: &[&["exclusions"]],
+        ..text_field(
+            "query",
+            "crowdstrike::body",
+            &["search.filter"],
+            &["search.filter", "[].search.filter", "[].body.search.filter"],
+            &["query"],
+        )
+    },
     Field {
         shared: Some(SHARED_SEVERITY),
         shape: Shape::Number(CROWDSTRIKE_SEVERITY),

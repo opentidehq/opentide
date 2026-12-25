@@ -31,7 +31,7 @@ pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
             Term::Raw(raw) => events
                 .glue("\n")
                 .entry(at, &format!("not ({})", raw.trim())),
-            Term::Clause(_) => events,
+            Term::Stage(_) | Term::Clause(_) => events,
         };
     }
     events
@@ -106,7 +106,7 @@ pub(super) fn variable_fault(base: &str, term: &Term<'_>) -> Option<String> {
     let text = match term {
         Term::Matched(text) => text.as_str(),
         Term::Raw(raw) => raw,
-        Term::Clause(_) => return None,
+        Term::Stage(_) | Term::Clause(_) => return None,
     };
     let named = event_variables(text);
     if named.len() > 1 {

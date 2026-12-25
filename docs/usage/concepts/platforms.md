@@ -17,7 +17,7 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 | Splunk Enterprise Security | `splunk` | yes | yes | yes | yes | SPL | available (replayed) | available (inline) |
 | SentinelOne | `sentinel_one` | yes | yes | yes (S1QL) | yes | PowerQuery | available (estimated) | no (target: inline) |
 | Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene | available (estimated) | available (inline) |
-| CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | available (replayed) | no (target: inline) |
+| CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | available (replayed) | available (inline) |
 | HarfangLab | `harfanglab` | yes | yes (Sigma rules) | YARA, Sigma | telemetry filters | Sigma or YARA | no | no (target: inline) |
 | Sysdig Secure (Falco) | `sysdig` | yes | no | yes | no | Falco condition | no | available (native) |
 | Bitdefender GravityZone | `bitdefender` | yes | no | YARA | no | Basic criteria or YARA | no | no |

@@ -5,7 +5,7 @@
 use std::fmt;
 
 use crate::session::{Lowered, Refused};
-use crate::{cql, datadog, exabeam, falco, kql, s1ql, sigma, spl, yaral};
+use crate::{cql, datadog, eql, esql, exabeam, falco, kql, kuery, lucene, s1ql, sigma, spl, yaral};
 
 /// Where a query runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,6 +15,22 @@ pub enum Runs {
     /// As a search: a hunt, or one an analyst types.
     #[default]
     Search,
+}
+
+/// What a rule of Elastic Security says beside its query. An index is read by the
+/// Lucene of any platform.
+#[derive(Debug, Clone, Default)]
+pub struct Elastic {
+    /// The index patterns it reads; none when nobody says.
+    pub indices: Vec<String>,
+    /// The field of an EQL event's category, where it is not `event.category`.
+    pub category: Option<String>,
+    /// The field that orders EQL events, where it is not `@timestamp`.
+    pub timestamp: Option<String>,
+    /// The field that orders EQL events of one time.
+    pub tiebreaker: Option<String>,
+    /// The `LIMIT` that Kibana puts after a rule's ES|QL ([`esql::Context::limit`]).
+    pub limit: Option<u32>,
 }
 
 /// What a lowering has to know of a query beside its text.
@@ -31,6 +47,8 @@ pub struct Given<'a> {
     pub falco: falco::Definitions,
     /// The saved searches that a CQL query can call.
     pub cql: cql::Definitions,
+    /// What an Elastic rule says of its query.
+    pub elastic: Elastic,
     /// What is known of the Splunk tenant.
     pub splunk: spl::Context<'a>,
 }
@@ -66,6 +84,10 @@ pub const LANGUAGES: &[&str] = &[
     "falco",
     "spl",
     "sigma",
+    "esql",
+    "eql",
+    "kuery",
+    "lucene",
 ];
 
 /// The module of a query in a language of [`LANGUAGES`].
@@ -75,6 +97,7 @@ pub const LANGUAGES: &[&str] = &[
 /// [`Error::Language`] for another language, and else what its lowering refuses.
 pub fn lower(language: &str, query: &str, given: &Given<'_>) -> Result<Lowered, Error> {
     let rule = given.runs == Runs::Rule;
+    let indices: Vec<&str> = given.elastic.indices.iter().map(String::as_str).collect();
     match language {
         "kql" => {
             let dialect = if given.platform == "microsoft_defender" {
@@ -113,6 +136,35 @@ pub fn lower(language: &str, query: &str, given: &Given<'_>) -> Result<Lowered, 
                 ..sigma::Context::default()
             },
         ),
+        "esql" => esql::lower(
+            query,
+            esql::Context {
+                limit: given.elastic.limit,
+            },
+        ),
+        "eql" => eql::lower(
+            query,
+            eql::Context {
+                indices: &indices,
+                category: given.elastic.category.as_deref(),
+                timestamp: given.elastic.timestamp.as_deref(),
+                tiebreaker: given.elastic.tiebreaker.as_deref(),
+            },
+        ),
+        "kuery" => kuery::lower(
+            query,
+            kuery::Context {
+                indices: &indices,
+                reader: kuery::Reader::Kibana,
+            },
+        ),
+        "lucene" => lucene::lower(
+            query,
+            lucene::Context {
+                indices: &indices,
+                dialect: opentide_lucene::Dialect::for_platform(given.platform),
+            },
+        ),
         other => return Err(Error::Language(other.to_owned())),
     }
     .map_err(Error::Refused)
@@ -145,6 +197,10 @@ mod tests {
                 "sigma",
                 "title: a\nlogsource:\n  product: windows\ndetection:\n  s:\n    a: b\n  condition: s\n",
             ),
+            ("esql", "FROM logs | WHERE a == 1"),
+            ("eql", "process where process.name == \"a\""),
+            ("kuery", "process.name: a"),
+            ("lucene", "process.name:a"),
         ] {
             tried.push(language);
             for runs in [Runs::Rule, Runs::Search] {
