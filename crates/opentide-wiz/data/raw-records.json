@@ -1,0 +1,29 @@
+{
+  "about": "The top-level fields of each raw record whose shape its vendor publishes, for the wiz_filter_path_origin warning (specs/platforms/wiz-1.0.md, Source of a path). Lists err towards inclusion: a field missing here gives a warning, never a refusal.",
+  "records": [
+    {
+      "record": "CloudTrail record",
+      "source": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-record-contents.html",
+      "origins": ["AWS_CLOUDTRAIL", "AWS_CLOUDTRAIL_NETWORK_ACTIVITY", "AWS_S3_DATA_EVENTS"],
+      "fields": ["eventVersion", "eventTime", "userIdentity", "eventSource", "eventName", "awsRegion", "sourceIPAddress", "userAgent", "errorCode", "errorMessage", "requestParameters", "responseElements", "additionalEventData", "requestID", "eventID", "eventType", "apiVersion", "managementEvent", "readOnly", "resources", "recipientAccountId", "serviceEventDetails", "sharedEventID", "vpcEndpointId", "vpcEndpointAccountId", "eventCategory", "addendum", "sessionCredentialFromConsole", "edgeDeviceDetails", "tlsDetails", "insightDetails"]
+    },
+    {
+      "record": "LogEntry",
+      "source": "https://cloud.google.com/logging/docs/reference/v2/rest/v2/LogEntry",
+      "origins": ["GCP_AUDIT_LOGS", "GCP_GKE_AUDIT_LOGS", "GCP_STORAGE_DATA_ACCESS_LOGS"],
+      "fields": ["logName", "resource", "timestamp", "receiveTimestamp", "severity", "insertId", "httpRequest", "labels", "operation", "trace", "spanId", "traceSampled", "sourceLocation", "split", "errorGroups", "apphub", "apphubDestination", "apphubSource", "protoPayload", "textPayload", "jsonPayload"]
+    },
+    {
+      "record": "LogEvent",
+      "source": "https://developer.okta.com/docs/reference/api/system-log/",
+      "origins": ["OKTA_SYSTEM_LOGS"],
+      "fields": ["uuid", "published", "eventType", "version", "severity", "legacyEventType", "displayMessage", "actor", "client", "device", "request", "outcome", "target", "transaction", "debugContext", "authenticationContext", "securityContext"]
+    },
+    {
+      "record": "Kubernetes audit.k8s.io Event (v1 and v1beta1)",
+      "source": "https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/",
+      "origins": ["AWS_EKS_AUDIT_LOGS"],
+      "fields": ["kind", "apiVersion", "metadata", "timestamp", "level", "auditID", "stage", "requestURI", "verb", "user", "impersonatedUser", "sourceIPs", "userAgent", "objectRef", "responseStatus", "requestObject", "responseObject", "requestReceivedTimestamp", "stageTimestamp", "annotations"]
+    }
+  ]
+}

@@ -13,6 +13,8 @@ pub enum ItemModel {
     Str,
     /// A number.
     Number,
+    /// A whole number of 64 bits.
+    Int,
     /// An RFC 3339 time.
     DateTime,
     /// A string, number or boolean (the provider's `interface {}`).
@@ -58,4 +60,6 @@ pub struct Model {
     pub groups: Vec<GroupModel>,
     /// The enums.
     pub enums: Vec<EnumModel>,
+    /// The raw records: their origins and top-level fields.
+    pub records: Vec<(Vec<String>, Vec<String>)>,
 }

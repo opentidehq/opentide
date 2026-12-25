@@ -30,7 +30,7 @@ fn the_catalogue_is_the_specifications_fixture() {
     let copy = include_bytes!("../data/catalogue.json");
     assert_eq!(
         opentide_core::text::sha256_hex(copy),
-        "62eff6882d5440534d52797185eed2ddee362527f3cc0e91bbac1b275fc515f4"
+        "6ec2a22037bff7045103a8516f7a8762135d45696a5c5b221f057cfc9fbe213d"
     );
     let loaded = opentide_wiz::catalog::cached();
     assert_eq!(loaded.provider, "wizsec/wiz 1.28.19776");
@@ -47,12 +47,39 @@ fn the_catalogue_is_the_specifications_fixture() {
     assert_eq!(kinds, 66);
 }
 
+#[test]
+fn the_origin_table_is_the_specifications_fixture() {
+    // The SHA-256 of opentidehq/specifications' fixtures/platforms/wiz/raw-records.json.
+    let copy = include_bytes!("../data/raw-records.json");
+    assert_eq!(
+        opentide_core::text::sha256_hex(copy),
+        "4d908d33b8117a2e43c0fe6ec7346bdc96f07de25d40132078e3f1a2354e3916"
+    );
+    let file = json(std::str::from_utf8(copy).unwrap());
+    let texts = |record: &Json, name: &str| {
+        record
+            .get(name)
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let records = file.get("records").and_then(Json::as_array).unwrap();
+    let compiled = &opentide_wiz::catalog::cached().catalogue.records;
+    assert_eq!(records.len(), compiled.len());
+    for (record, built) in records.iter().zip(compiled) {
+        assert_eq!(texts(record, "origins"), built.origins);
+        assert_eq!(texts(record, "fields"), built.fields);
+    }
+}
+
 /// One valid value of `shape`, as the catalogue writes shapes.
 fn sample(file: &Json, shape: &Json) -> String {
     match shape.as_str() {
         Some("string" | "interface {}") => "\"x\"".to_owned(),
         Some("bool") => "true".to_owned(),
-        Some("number") => "1".to_owned(),
+        Some("number" | "int") => "1".to_owned(),
         Some("datetime") => "\"2026-12-25T00:00:00Z\"".to_owned(),
         Some(other) => panic!("unknown shape {other}"),
         None => {

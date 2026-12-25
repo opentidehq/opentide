@@ -4,12 +4,16 @@
 //!
 //! The `date-time` of RFC 3339 section 5.6, with its ranges (section 5.7), `T` and `Z`
 //! in upper case.
+#![expect(
+    clippy::cast_lossless,
+    reason = "the proved form: Verus has no specification of what the lint asks for"
+)]
 
 use vstd::prelude::*;
 
 /// The ASCII digit at `i`, as its value.
 #[verus_spec(r => ensures r == digit(b@, i as int))]
-fn digit_at(b: &[u8], i: usize) -> Option<u32> {
+pub(crate) fn digit_at(b: &[u8], i: usize) -> Option<u32> {
     if i < b.len() && b'0' <= b[i] && b[i] <= b'9' {
         Some(u32::from(b[i] - b'0'))
     } else {
@@ -134,7 +138,167 @@ pub fn is_rfc3339(b: &[u8]) -> bool {
     is_offset(b, at)
 }
 
+/// The instant of an RFC 3339 time, in nanoseconds from a fixed origin; `None` for any
+/// other text, for a leap second and for more than nine digits of fraction.
+#[verus_spec(r =>
+    ensures
+        r matches Some(v) ==> instant(b@) == Some(v as int),
+        r is None ==> instant(b@) is None,
+)]
+pub(crate) fn instant_of(b: &[u8]) -> Option<i128> {
+    if !is_rfc3339(b) {
+        return None;
+    }
+    let century = two_at(b, 0)?;
+    let years = two_at(b, 2)?;
+    let month = two_at(b, 5)?;
+    let day = two_at(b, 8)?;
+    let hour = two_at(b, 11)?;
+    let minute = two_at(b, 14)?;
+    let second = two_at(b, 17)?;
+    if second == 60 {
+        return None;
+    }
+    let mut nanos: u64 = 0;
+    let n = b.len();
+    if is_at(b, 19, b'.') {
+        let mut at = 20;
+        let mut weight: u64 = 100_000_000;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                20 <= at <= b@.len(),
+                rfc3339(b@),
+                byte_is(b@, 19, 46u8),
+                two(b@, 17) == Some(second),
+                second != 60,
+                weight <= 100_000_000,
+                nanos + 10 * weight <= 1_000_000_000,
+                fraction(b@, 20, 100_000_000) == match fraction(b@, at as int, weight) {
+                    Some(rest) => Some((nanos + rest) as u64),
+                    None => None::<u64>,
+                },
+            decreases b@.len() - at,
+        ))]
+        while at < b.len() && digit_at(b, at).is_some() {
+            let d = digit_at(b, at)?;
+            if weight == 0 {
+                return None;
+            }
+            proof! {
+                lemma_fraction_bound(b@, at + 1, weight / 10);
+                assert(d * weight <= 9 * weight) by (nonlinear_arith)
+                    requires d <= 9;
+            }
+            nanos += d as u64 * weight;
+            weight /= 10;
+            at += 1;
+        }
+    }
+    let mut offset: i64 = 0;
+    if n >= 6 && !is_at(b, n - 1, b'Z') {
+        let hours = two_at(b, n - 5)?;
+        let minutes = two_at(b, n - 2)?;
+        offset = hours as i64 * 3600 + minutes as i64 * 60;
+        if is_at(b, n - 6, b'-') {
+            offset = -offset;
+        }
+    }
+    let year = century * 100 + years;
+    let y: u32 = if month <= 2 { year + 399 } else { year + 400 };
+    let days: u32 = y * 365 + y / 4 - y / 100 + y / 400 + (153 * ((month + 9) % 12) + 2) / 5 + day;
+    let seconds: i64 =
+        days as i64 * 86400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64 - offset;
+    Some(seconds as i128 * 1_000_000_000 + nanos as i128)
+}
+
 verus! {
+
+/// The digits from `i` as nanoseconds, the first of weight `w`; `None` past the ninth.
+pub open spec fn fraction(b: Seq<u8>, i: int, w: u64) -> Option<u64>
+    decreases b.len() - i,
+{
+    if i < b.len() && digit(b, i) is Some {
+        if w == 0 {
+            None
+        } else {
+            match fraction(b, i + 1, w / 10) {
+                Some(rest) => Some((digit(b, i)->Some_0 * w + rest) as u64),
+                None => None,
+            }
+        }
+    } else {
+        Some(0)
+    }
+}
+
+proof fn lemma_fraction_bound(b: Seq<u8>, i: int, w: u64)
+    requires
+        w <= 100_000_000,
+    ensures
+        fraction(b, i, w) matches Some(v) ==> v <= 10 * w,
+    decreases b.len() - i,
+{
+    if i < b.len() && digit(b, i) is Some && w != 0 {
+        lemma_fraction_bound(b, i + 1, w / 10);
+        let d = digit(b, i)->Some_0;
+        assert(d * w <= 9 * w) by (nonlinear_arith)
+            requires
+                d <= 9,
+        ;
+    }
+}
+
+/// The offset from UTC in seconds: the last six characters, unless the text ends with `Z`.
+pub open spec fn offset_seconds(b: Seq<u8>) -> Option<int> {
+    let n = b.len() as int;
+    if n >= 6 && !byte_is(b, n - 1, 90u8) {
+        match (two(b, n - 5), two(b, n - 2)) {
+            (Some(h), Some(m)) => Some(
+                if byte_is(b, n - 6, 45u8) {
+                    -(h * 3600 + m * 60)
+                } else {
+                    h * 3600 + m * 60
+                },
+            ),
+            _ => None,
+        }
+    } else {
+        Some(0int)
+    }
+}
+
+/// Days from a fixed origin (Howard Hinnant's days-from-civil, shifted by 400 years).
+pub open spec fn days_of(year: int, month: int, day: int) -> int {
+    let y = if month <= 2 {
+        year + 399
+    } else {
+        year + 400
+    };
+    y * 365 + y / 4 - y / 100 + y / 400 + (153 * ((month + 9) % 12) + 2) / 5 + day
+}
+
+/// The instant of a time: see `instant_of`.
+pub open spec fn instant(b: Seq<u8>) -> Option<int> {
+    let nanos = if byte_is(b, 19, 46u8) {
+        fraction(b, 20, 100_000_000)
+    } else {
+        Some(0u64)
+    };
+    if !rfc3339(b) || two(b, 17) == Some(60u32) || nanos is None || offset_seconds(b) is None {
+        None
+    } else {
+        let days = days_of(
+            two(b, 0)->Some_0 * 100 + two(b, 2)->Some_0,
+            two(b, 5)->Some_0 as int,
+            two(b, 8)->Some_0 as int,
+        );
+        let seconds = days * 86400 + two(b, 11)->Some_0 * 3600 + two(b, 14)->Some_0 * 60 + two(
+            b,
+            17,
+        )->Some_0 - offset_seconds(b)->Some_0;
+        Some(seconds * 1_000_000_000 + nanos->Some_0)
+    }
+}
 
 /// The digit at `i`.
 pub open spec fn digit(b: Seq<u8>, i: int) -> Option<u32> {

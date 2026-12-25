@@ -9,6 +9,7 @@ use crate::exclusion::Out;
 use crate::filter::{self, Code, Item, Shape, Value};
 use crate::path::read_path;
 use crate::regex::read_regex;
+use crate::scope;
 use crate::token::{Class, char_offset};
 
 /// The depth a filter is read to. A deeper value is read as `null`, which no shape takes,
@@ -17,6 +18,15 @@ const MAX_DEPTH: usize = 128;
 
 /// The filter kind whose `path` is a raw record path.
 const JSON_PATH: &str = "CloudEventJSONPathFilter";
+
+/// A whole number past `i64::MAX`: a number, not a Go `int`, read as Go's `float64`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the nearest float is the value Go reads"
+)]
+fn past_i64(n: u64) -> Value {
+    Value::Float((n as f64).to_bits())
+}
 
 /// A finding with its place in the filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,9 +65,11 @@ impl Reader<'_> {
         let value = match json {
             _ if depth > MAX_DEPTH => Value::Null,
             Json::Null => Value::Null,
-            Json::Bool(_) => Value::Bool,
-            Json::Int(_) | Json::UInt(_) => Value::Number,
-            Json::Float(f) if f.is_finite() => Value::Number,
+            Json::Bool(b) => Value::Bool(*b),
+            Json::Int(n) => Value::Int(*n),
+            // `UInt` holds what is above `i64::MAX`; anything it holds below is an `Int`.
+            Json::UInt(n) => i64::try_from(*n).map_or_else(|_| past_i64(*n), Value::Int),
+            Json::Float(f) if f.is_finite() => Value::Float(f.to_bits()),
             Json::Float(_) => Value::Null,
             Json::Str(s) => Value::String(s.clone().into_bytes()),
             Json::Array(items) => Value::List(
@@ -188,7 +200,11 @@ pub fn check_filters(filters: &Json) -> Vec<Problem> {
         group: Some(0),
     };
     reader.read(filters, top, 0);
-    let typed = filter::check(&reader.tree, &loaded.catalogue)
+    let mut checked = filter::check(&reader.tree, &loaded.catalogue);
+    if checked.iter().all(|f| f.code.is_warning()) {
+        checked.extend(scope::warnings(&reader.tree, &loaded.catalogue));
+    }
+    let typed = checked
         .into_iter()
         .map(|finding| (finding.node, finding.code, None));
     let texts = (0..reader.tree.len()).filter_map(|node| {

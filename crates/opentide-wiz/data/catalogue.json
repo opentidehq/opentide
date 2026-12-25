@@ -2174,7 +2174,7 @@
   },
   "CloudEventFiltersMatchedRule": {
    "id": "string",
-   "minVersion": "number",
+   "minVersion": "int",
    "version": [
     "list",
     "number"
@@ -2236,9 +2236,9 @@
     "list",
     "number"
    ],
-   "greaterThan": "number",
+   "greaterThan": "int",
    "isSet": "bool",
-   "lessThan": "number",
+   "lessThan": "int",
    "notEquals": [
     "list",
     "number"
@@ -2271,9 +2271,9 @@
     "list",
     "interface {}"
    ],
-   "greaterThan": "number",
+   "greaterThan": "int",
    "isSet": "bool",
-   "lessThan": "number",
+   "lessThan": "int",
    "notEquals": [
     "list",
     "interface {}"
@@ -2674,7 +2674,7 @@
    ]
   },
   "DurationFilter": {
-   "amount": "number",
+   "amount": "int",
    "unit": [
     "enum",
     "DurationFilterValueUnit"
@@ -2900,9 +2900,9 @@
     "list",
     "number"
    ],
-   "greaterThan": "number",
+   "greaterThan": "int",
    "isSet": "bool",
-   "lessThan": "number"
+   "lessThan": "int"
   },
   "TechnologyPopularityFilter": {
    "equals": [
