@@ -1,0 +1,32 @@
+{
+  "about": "white space is Unicode's: a no-break space is, U+001C is not",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["both", {"call": "trim", "args": [{"const": " \t x 　 "}]}],
+          ["start", {"call": "trim", "args": [{"const": " x "}], "side": "start"}],
+          ["control", {"call": "trim", "args": [{"const": " \u001cx​ "}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {"both": "x", "start": "x ", "control": "\u001cx\u200b"}
+        }
+      ]
+    }
+  ]
+}

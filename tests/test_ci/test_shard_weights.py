@@ -32,10 +32,10 @@ JUNIT = """<testsuites>
 </testsuites>"""
 
 UNITS = [
-    {"name": "opentide-kql", "target": " (test)", "duration": 120.0},
-    {"name": "opentide-kql", "target": ' "corpus" (test)', "duration": 120.0},
+    {"name": "opentide-kql", "target": ' opentide_kql "lib" (test)', "duration": 120.0},
+    {"name": "opentide-kql", "target": ' corpus "test" (test)', "duration": 120.0},
     {"name": "opentide-kql", "target": "", "duration": 999.0},
-    {"name": "opentide-cli", "target": ' "cli_snapshots" (test)', "duration": 240.0},
+    {"name": "opentide-cli", "target": ' cli_snapshots "test" (test)', "duration": 240.0},
 ]
 TIMING = f"<script>\nconst UNIT_DATA = {json.dumps(UNITS)};\n</script>"
 
@@ -84,6 +84,23 @@ def test_a_filter_leaves_the_slow_tests_out() -> None:
 
 def test_only_test_targets_count_on_four_cores() -> None:
     assert weights.compile_seconds(TIMING) == {"opentide-kql": 60.0, "opentide-cli": 60.0}
+
+
+def test_a_split_crate_is_weighed_by_its_binaries() -> None:
+    assert weights.compile_seconds(TIMING, weights.whole) == {
+        "opentide-kql": 30.0,
+        "opentide-kql::corpus": 30.0,
+        "opentide-cli::cli_snapshots": 60.0,
+    }
+    seconds = weights.test_seconds([JUNIT], weights.every_test, weights.whole)
+    assert seconds["opentide-cli::cli_snapshots"] == 60 and seconds["opentide-cli"] == 16
+    # The two scripts split the same crates.
+    committed = json.loads(
+        (Path(__file__).resolve().parents[2] / "scripts" / "ci" / "shard-weights.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert {b.split("::")[0] for b in committed["binary_push"]} == set(weights.SPLIT)
 
 
 def test_a_weight_is_compile_and_tests_in_minutes() -> None:

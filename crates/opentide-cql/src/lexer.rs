@@ -258,10 +258,10 @@ enum Keep {
     Alpha,
     /// Field characters (`is_field_char`).
     Field,
-    /// A parameter's name: field characters and `-`.
+    /// A parameter's name in an expression: field characters and `-`.
     FieldDash,
-    /// A saved query's name and an expression pattern's body: field
-    /// characters, `* + - /` and `:`.
+    /// A saved query's name, a parameter's in a filter and an expression
+    /// pattern's body: field characters, `* + - /` and `:`.
     FieldPattern,
 }
 
@@ -3508,7 +3508,10 @@ impl Driver {
         };
     }
 
-    /// `?name` or `?"quoted name"`, after the `?` (`[FIELD_CHAR\-]+`).
+    /// `?name` or `?"quoted name"`, after the `?`. A name is an unquoted pattern
+    /// (`[FIELD_CHAR*+\-:/]+`, no `/` first). In an expression, where `* + /` are operators too,
+    /// it is one only where it starts with what starts no field name, as CrowdStrike says of a
+    /// pattern there; else it is `[FIELD_CHAR\-]+`: `x := ?a*(b)` multiplies.
     #[verus_spec(
         requires
             old(self).wf(s),
@@ -3517,7 +3520,7 @@ impl Driver {
             final(self).pos >= old(self).pos,
             final(self).same_reads(old(self)),
             final(self).f_sp@ == old(self).f_sp@,
-            final(self).spent(old(self), s, 4, 4),
+            final(self).spent(old(self), s, 4, 5),
     )]
     fn parameter(&mut self, s: &str) {
         proof! {
@@ -3544,7 +3547,22 @@ impl Driver {
             Some(end) => Some((K::STRING_TOKEN, end)),
             None => {
                 proof_with! { Tracked(&mut self.reads) }
-                let end = skip_while(s, start, Keep::FieldDash);
+                let first = byte_at(s, start);
+                let filter = matches!(
+                    self.mode,
+                    Mode::Step | Mode::Guard | Mode::Value | Mode::Cmp
+                );
+                let keep = if filter || first == b'*' || first == b'+' || first == b':' {
+                    Keep::FieldPattern
+                } else {
+                    Keep::FieldDash
+                };
+                let mut end = start;
+                if first != b'/' {
+                    proof_with! { Tracked(&mut self.reads) }
+                    let name_end = skip_while(s, start, keep);
+                    end = name_end;
+                }
                 if end > start {
                     Some((K::PARAMETER_NAME_TOKEN, end))
                 } else {
@@ -3555,9 +3573,9 @@ impl Driver {
         proof_decl! { let ghost q2 = self.reads@; }
         proof! {
             if found is Some {
-                assert(q2 - q1 <= 3 * (found->Some_0.1 - start) + 3);
+                assert(q2 - q1 <= 3 * (found->Some_0.1 - start) + 4);
             } else {
-                assert(q2 - q1 <= 3);
+                assert(q2 - q1 <= 4);
             }
         }
         if let Some((kind, end)) = found {
@@ -5380,6 +5398,12 @@ mod tests {
     #[test]
     fn saved_queries_outrun_by_comments_lex_as_before() {
         lexes_as_before(&["$", "/", "*", "\n", "a", "\"", " ", "("], 6);
+    }
+
+    /// A parameter's name, a pattern in a filter and shorter in an expression (#5295).
+    #[test]
+    fn parameter_names_lex_as_before() {
+        lexes_as_before(&["?", "a", "/", "*", "-", ":", "=", " ", "f("], 5);
     }
 
     /// #2711's `settle`, which reads the operator after an assignment's right

@@ -288,7 +288,7 @@ impl Lowering<'_, '_> {
         !parts.condition.is_empty()
             && parts.condition.iter().all(|statement| match statement {
                 ast::Statement::Expr(expr) => holds_of_none(expr, &zero, 0) != Some(false),
-                ast::Statement::CrossJoin(_) => true,
+                ast::Statement::CrossJoin(_) | ast::Statement::OuterJoin(_) => true,
             })
     }
 

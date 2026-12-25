@@ -32,10 +32,10 @@
 "oracle.kql.semantic" = 7 # 9
 
 # Every short query (scripts/engine/oracles/short.py): the queries short.toml writes out.
-"oracle.kql.short" = 768000 # 960148
+"oracle.kql.short" = 1138000 # 1422892
 "oracle.kuery.short" = 537000 # 671801
 "oracle.lucene.short" = 198000 # 248368
-"oracle.esql.short" = 253000 # 316753
+"oracle.esql.short" = 740000 # 925889
 "oracle.eql.short" = 361000 # 452142
 "oracle.spl.short" = 48000 # 60905
 

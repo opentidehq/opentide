@@ -402,6 +402,15 @@ code = "Stages are named plans that later variables read; a cross join is a join
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral"
 
+# Which rows of the kept side a join gives beside the events that match is not
+# worked out yet.
+[[row]]
+of = "section"
+names = ["left join", "right join"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/outer-joins"
+
 [[row]]
 of = "section"
 names = ["setup"]

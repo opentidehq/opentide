@@ -30,12 +30,12 @@ source = 'Splunk 10.6.1: `case(1=2, "a")` → no field; `validate(1=1, "a")` →
 
 [[row]]
 of = "eval"
-names = ["coalesce"]
+names = ["coalesce", "ifnull"]
 takes = ["any"]
 gives = "any"
 term = '{"call": "coalesce", "args": [{"args": 0}]}'
 status = "measured"
-source = 'Splunk 10.6.1: `coalesce(m, "")` with no `m` → `""`: an empty text is a value'
+source = 'Splunk 10.6.1: `coalesce(m, "")` with no `m` → `""`: an empty text is a value. `ifnull` gave the same for each of 14 argument lists'
 
 [[row]]
 of = "eval"
@@ -160,6 +160,21 @@ source = "Splunk 10.6.1: `isint(f)` → true for 5, -5, +5 and 05, false for 5.0
 
 [[row]]
 of = "eval"
+names = ["isarray", "isdouble", "isjson", "ismv", "isobject", "json_has_key_exact", "tobool"]
+gives = "bool"
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "open"
+source = "Splunk 10.6.1 runs them; which text counts as JSON, as a number with decimals or as a boolean is not lowered yet"
+
+[[row]]
+of = "eval"
+names = ["geohex", "mvreverse"]
+box = { why = "unsupported", reads = "args", same_answer = "always" }
+status = "open"
+source = "Splunk 10.6.1 runs them and does not document them; not lowered yet"
+
+[[row]]
+of = "eval"
 names = ["isbool"]
 gives = "bool"
 box = { why = "unsupported", reads = "args", same_answer = "always" }
@@ -175,12 +190,12 @@ source = "Splunk 10.6.1: `typeof(z)` with z=010 → `Number`, `typeof(lower(z))`
 
 [[row]]
 of = "eval"
-names = ["len"]
+names = ["len", "length"]
 takes = ["any"]
 gives = "count"
 term = '{"call": "length", "args": [{"arg": 0}], "unit": "char"}'
 status = "measured"
-source = 'Splunk 10.6.1: `len("é")` → 1, `len("")` → 0, no field for a list'
+source = 'Splunk 10.6.1: `len("é")` → 1, `len("")` → 0, no field for a list. `length` gave the same for each of 14 arguments'
 
 [[row]]
 of = "eval"
@@ -451,7 +466,7 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Cr
 
 [[row]]
 of = "eval"
-names = ["json_extract", "json_extract_exact", "json_object", "json_array", "json_keys", "json_valid", "json_set", "json_set_exact", "json_append", "json_extend", "json_array_to_mv", "mv_to_json_array"]
+names = ["json_extract", "json_extract_exact", "json_object", "json_array", "json_keys", "json_valid", "json_set", "json_set_exact", "json_append", "json_extend", "json_array_to_mv", "mv_to_json_array", "json", "json_delete", "json_entries", "toarray", "toobject", "tomv"]
 box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "open"
 source = "paths, escapes and how each gives a `null` are not lowered yet: https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions"

@@ -13457,7 +13457,7 @@ kql_parse_error error 1:0-1:10 KQL syntax error: expected `;`
 97..99 operator
 100..104 variable
 == oracles/kql/distinct_hint_case.broken.kql
-kql_parse_error error 0:22-0:35 KQL syntax error: unexpected input after the query; expected `|`, or `*`
+kql_parse_error error 0:22-0:35 KQL syntax error: expected an expression
 0..10 type
 11..12 operator.pipe
 13..21 keyword
@@ -13497,7 +13497,7 @@ kql_parse_error error 0:32-0:33 KQL syntax error: expected an expression
 22..31 variable
 32..33 operator
 == oracles/kql/distinct_unknown_hint.broken.kql
-kql_parse_error error 0:22-0:28 KQL syntax error: unexpected input after the query; expected `|`, or `*`
+kql_parse_error error 0:22-0:28 KQL syntax error: expected an expression
 0..10 type
 11..12 operator.pipe
 13..21 keyword

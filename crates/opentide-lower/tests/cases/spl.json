@@ -1266,6 +1266,33 @@
     ]
   },
   {
+    "name": "eval: ifnull is coalesce",
+    "query": "index=main | eval a=ifnull(u, \"none\")",
+    "covers": ["command::search", "command::eval", "eval::ifnull", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "u": "Admin"}},
+      {"fields": {"index": "main", "id": "2", "u": "bob"}},
+      {"fields": {"index": "main", "id": "3"}},
+      {"fields": {"index": "main", "id": "4", "u": ""}},
+      {"fields": {"index": "main", "id": "5", "u": "10"}},
+      {"fields": {"index": "main", "id": "6", "u": "010"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob"}},
+      {"fields": {"index": "main", "id": "8", "u": "Bob"}}
+    ],
+    "rows": [
+      {"a": "", "id": "4", "index": "main", "u": ""},
+      {"a": "010", "id": "6", "index": "main", "u": "010"},
+      {"a": "10", "id": "5", "index": "main", "u": "10"},
+      {"a": "Admin", "id": "1", "index": "main", "u": "Admin"},
+      {"a": "Bob", "id": "8", "index": "main", "u": "Bob"},
+      {"a": "bob", "id": "2", "index": "main", "u": "bob"},
+      {"a": "bob", "id": "7", "index": "main", "u": "bob"},
+      {"a": "none", "id": "3", "index": "main"}
+    ]
+  },
+  {
     "name": "eval: nullif",
     "query": "index=main | eval a=nullif(h, \"web1\")",
     "covers": ["command::search", "command::eval", "eval::nullif", "option::eval:assignment"],
@@ -1296,6 +1323,33 @@
     "name": "eval: len, lower and upper",
     "query": "index=main | eval a=len(p), b=lower(p), c=upper(u)",
     "covers": ["command::search", "command::eval", "eval::len", "eval::lower", "eval::upper", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "u": "Admin", "p": "C:\\Windows\\System32\\cmd.exe"}},
+      {"fields": {"index": "main", "id": "2", "u": "bob", "p": "/usr/bin/ssh -v"}},
+      {"fields": {"index": "main", "id": "3"}},
+      {"fields": {"index": "main", "id": "4", "u": "", "p": "powershell.exe -enc AbC="}},
+      {"fields": {"index": "main", "id": "5", "u": "10", "p": "rundll32.exe a.dll,Start"}},
+      {"fields": {"index": "main", "id": "6", "u": "010"}},
+      {"fields": {"index": "main", "id": "7", "u": "bob", "p": "C:\\Tools\\a%b.exe"}},
+      {"fields": {"index": "main", "id": "8", "u": "Bob", "p": "cmd.exe /c dir"}}
+    ],
+    "rows": [
+      {"a": 14, "b": "cmd.exe /c dir", "c": "BOB", "id": "8", "index": "main", "p": "cmd.exe /c dir", "u": "Bob"},
+      {"a": 15, "b": "/usr/bin/ssh -v", "c": "BOB", "id": "2", "index": "main", "p": "/usr/bin/ssh -v", "u": "bob"},
+      {"a": 16, "b": "c:\\tools\\a%b.exe", "c": "BOB", "id": "7", "index": "main", "p": "C:\\Tools\\a%b.exe", "u": "bob"},
+      {"a": 24, "b": "powershell.exe -enc abc=", "c": "", "id": "4", "index": "main", "p": "powershell.exe -enc AbC=", "u": ""},
+      {"a": 24, "b": "rundll32.exe a.dll,start", "c": "10", "id": "5", "index": "main", "p": "rundll32.exe a.dll,Start", "u": "10"},
+      {"a": 27, "b": "c:\\windows\\system32\\cmd.exe", "c": "ADMIN", "id": "1", "index": "main", "p": "C:\\Windows\\System32\\cmd.exe", "u": "Admin"},
+      {"c": "010", "id": "6", "index": "main", "u": "010"},
+      {"id": "3", "index": "main"}
+    ]
+  },
+  {
+    "name": "eval: length is len",
+    "query": "index=main | eval a=length(p), b=lower(p), c=upper(u)",
+    "covers": ["command::search", "command::eval", "eval::length", "eval::lower", "eval::upper", "option::eval:assignment"],
     "says": "measured",
     "source": "Splunk 10.6.1, asked over the same events",
     "events": [
