@@ -9,4 +9,5 @@ of `valid/` holds a `module`, an environment and what the module means in it; ea
 `scripts/mir_reference.py` is the specification's own, copied from opentidehq/specifications at 14dc561,
 with `mir_regex.py`, which it reads and matches regular expressions with.
 `crates/opentide-lower/tests/common/` runs lowered queries on its `evaluate` until they run on `opentide-mir`'s
-(#4516). Its `check` is not called here, so its schema is not copied.
+(#4516). `crates/opentide-mir/tests/differential.rs` compares `evaluate` with it on generated
+modules. Its `check` is not called here, so its schema is not copied.
