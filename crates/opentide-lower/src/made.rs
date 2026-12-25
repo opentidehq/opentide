@@ -836,6 +836,54 @@ pub proof fn lemma_test(
     reveal(says_term);
 }
 
+/// A test to which nothing was added has the defaults: one of the values, and
+/// one of the elements of a list, with no conversion.
+pub proof fn lemma_usual(
+    j: formal::Json,
+    of: formal::Json,
+    op: Op,
+    values: formal::Json,
+    missing: formal::Json,
+    p: means::Predicate,
+)
+    requires
+        compares(j, of, op, values, missing),
+        says(j, p),
+    ensures
+        p is Test,
+        says_term(of, p->Test_0.test),
+        terms_say(values, p->Test_0.values),
+        op_says(op, p->Test_0.op),
+        case_says(op, p->Test_0.case),
+        form::option::<Truth>(missing) == Some(p->Test_0.missing),
+        p->Test_0.both_missing == p->Test_0.missing,
+        p->Test_0.matches == means::Choice::Set(Quantor::Any),
+        p->Test_0.elements == means::Choice::Set(Elements::Any),
+        p->Test_0.negated == means::Choice::Set(false),
+        p->Test_0.convert is None,
+{
+    letters!["match" "as" "elements" "negated" "both_missing" "test" "op" "values" "missing" "case"
+        "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
+    lemma_test(j, j, of, op, values, missing, p);
+    lemma_compares(j, of, op, values, missing);
+    lemma_own_options(op, "match"@);
+    lemma_own_options(op, "as"@);
+    lemma_own_options(op, "elements"@);
+    lemma_own_options(op, "negated"@);
+    lemma_own_options(op, "both_missing"@);
+}
+
+/// An operator has no options but its own.
+proof fn lemma_own_options(op: Op, k: Seq<char>)
+    requires
+        k != "case"@ && k != "wildcards"@ && k != "dialect"@ && k != "flags"@ && k != "span"@ && k
+            != "tokenizer"@ && k != "part"@,
+    ensures
+        member(op.says(), k) is None,
+{
+    reveal_with_fuel(member, 6);
+}
+
 /// What has `test` is a test.
 proof fn lemma_test_is(j: formal::Json, r: form::Readers)
     requires
