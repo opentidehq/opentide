@@ -76,6 +76,8 @@ pub(crate) struct Operands<'a, 'n> {
     /// is looked at.
     until: TextSize,
     seen: Vec<&'n SyntaxNode>,
+    /// Whether one of them is a number that is none, and so has no type.
+    pub(crate) malformed: bool,
 }
 
 impl<'a, 'n> Operands<'a, 'n> {
@@ -84,11 +86,13 @@ impl<'a, 'n> Operands<'a, 'n> {
             source,
             until: TextSize::new(0),
             seen: Vec::new(),
+            malformed: false,
         }
     }
 
     /// Takes a node of the tree, of the kind `kind` at `range`, the nodes in preorder.
     // unproved(pending #5394)
+    #[inline]
     pub(crate) fn see(&mut self, node: &'n SyntaxNode, kind: K, range: TextRange) {
         let inside = range.end() <= self.until;
         let suspect = match kind {
@@ -100,10 +104,14 @@ impl<'a, 'n> Operands<'a, 'n> {
                 self.until = self.until.max(range.end());
                 false
             }
-            // One that is none, or with a point right after it, which may join.
+            // One that is none, or with a point right after it, which may join. Most are a few
+            // digits and nothing else.
             K::NUMBER if inside => {
-                let end = usize::from(range.end());
-                self.source.as_bytes().get(end) == Some(&b'.') || !is_number(node)
+                let text = written_at(self.source, range);
+                let digits = text.len() < 300 && text.bytes().all(|b| b.is_ascii_digit());
+                let none = !digits && !is_number(node);
+                self.malformed |= none;
+                none || self.source.as_bytes().get(usize::from(range.end())) == Some(&b'.')
             }
             K::IDENTIFIER if inside => holds_a_suspect(written_at(self.source, range)),
             _ => false,
@@ -140,11 +148,18 @@ impl<'a, 'n> Operands<'a, 'n> {
 /// Whether a name holds a `:` or a point with a digit after it.
 // unproved(pending #5394)
 fn holds_a_suspect(name: &str) -> bool {
-    name.contains(':')
-        || name
-            .as_bytes()
-            .windows(2)
-            .any(|w| w[0] == b'.' && w[1].is_ascii_digit())
+    // One pass over a name with neither, as most are.
+    let bytes = name.as_bytes();
+    bytes
+        .iter()
+        .position(|&b| b == b':' || b == b'.')
+        .is_some_and(|first| {
+            let rest = bytes.get(first..).unwrap_or_default();
+            rest.contains(&b':')
+                || rest
+                    .windows(2)
+                    .any(|w| w[0] == b'.' && w[1].is_ascii_digit())
+        })
 }
 
 /// Whether the number is `head`'s count, or an option's of it, which `crate::arguments` checks.
@@ -245,17 +260,7 @@ fn is_finite(number: &Written<'_>) -> bool {
 /// Whether a `NUMBER` is one, so that an expression may take its type from it.
 // unproved(pending #5394)
 pub(crate) fn is_number(node: &SyntaxNode) -> bool {
-    let green = node.green();
-    // Most are a few digits and nothing else.
-    let mut children = green.children();
-    let only = children.next().filter(|_| children.next().is_none());
-    if only
-        .and_then(|c| c.into_token())
-        .is_some_and(|t| t.text().len() < 300 && t.text().bytes().all(|b| b.is_ascii_digit()))
-    {
-        return true;
-    }
-    written(green).is_some_and(|n| is_formed(&n) && is_finite(&n))
+    written(node.green()).is_some_and(|n| is_formed(&n) && is_finite(&n))
 }
 
 /// What is wrong with a number (`NUMBER`: its digits, with a point before or after them).

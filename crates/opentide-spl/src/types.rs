@@ -419,6 +419,7 @@ pub(crate) fn collect<'n>(
     let first = out.len();
     let mut walk = Walk {
         lines,
+        malformed: operands.malformed,
         done: Vec::new(),
         found: Vec::new(),
     };
@@ -448,6 +449,8 @@ pub(crate) fn collect<'n>(
 
 struct Walk<'a, 'n> {
     lines: &'a LineIndex<'a>,
+    /// Whether a number of the tree may be none (`crate::operands`).
+    malformed: bool,
     /// What is done and has no parent yet, the first of the text on top.
     done: Vec<Made<'n>>,
     found: Vec<Diagnostic>,
@@ -495,8 +498,8 @@ impl Walk<'_, '_> {
             .any(|p| matches!(p.node.kind(), K::ERROR | K::MACRO_CALL | K::SUBSEARCH));
         match node.kind() {
             // One that is none is `crate::operands`'s to report, and has no type.
-            K::NUMBER if is_number(node) => Kind::Number,
-            K::NUMBER => Kind::Unknown,
+            K::NUMBER if self.malformed && !is_number(node) => Kind::Unknown,
+            K::NUMBER => Kind::Number,
             K::BOOLEAN => Kind::Value,
             K::STR => {
                 if node.text().char_at(0.into()) == Some('"') {
