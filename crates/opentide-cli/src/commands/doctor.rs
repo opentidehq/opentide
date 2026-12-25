@@ -544,9 +544,10 @@ fn options_for(options: &RootOptions) -> RootOptions {
     }
 }
 
-/// `path` made absolute and resolved, as far as it exists. Never in Windows'
-/// `\\?\` form: a path that does not exist has none, so the two would not
-/// compare, and the report shows these paths.
+/// `path` made absolute and resolved, as far as it exists. On Windows it is
+/// `C:\…`, not `\\?\C:\…`, where the short form can name it: a path that does
+/// not exist has no other, so the two would not compare, and the report shows
+/// these paths.
 fn resolve(path: &Path) -> PathBuf {
     if let Ok(real) = dunce::canonicalize(path) {
         return real;
