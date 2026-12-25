@@ -114,9 +114,7 @@ spec fn is_past(list: Seq<Todo>, at: nat) -> bool {
 }
 
 /// The shapes of the list that starts at one.
-pub(super) closed spec fn shapes_from(of: Seq<(Shape, Option<usize>)>, at: Option<usize>) -> Seq<
-    Shape,
->
+spec fn shapes_from(of: Seq<(Shape, Option<usize>)>, at: Option<usize>) -> Seq<Shape>
     decreases
             (match at {
                 Some(i) => i + 1,
