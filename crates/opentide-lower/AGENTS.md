@@ -88,8 +88,10 @@ read the modules in them.
   under `admits`). The others (`every`, `choose`, …) are added by the language that needs
   them first. `true_when` takes false and unknown as one: under a bare `not`, or in a language with
   three truth values, say the third apart.
-- `kuery` is the example to follow: `kuery/meaning.rs` is the meaning, and `Lower::alerts` has the
-  theorem of a whole query.
-- What cannot be proved is `#[verus_verify(external_body)]` with no claim beyond its signature, and is
+- `kuery` is the example to follow: `kuery/meaning.rs` is the meaning, and `alerting` has the
+  theorem of a whole query, down to the events its module gives. Keep nothing but the parser outside
+  that function: what stands around a theorem can be wrong and no proof says so.
+- What cannot be proved is `#[verus_verify(external_body)]`. It claims nothing, or only that its answer is
+  the one an `uninterp spec fn` names, which the meaning names too. It has a unit test, and is
   listed in [`docs/internal/proofs.md`](../../docs/internal/proofs.md).
 - An option the vendor sets is written with who set it (`From::Default`, `From::Engine`).

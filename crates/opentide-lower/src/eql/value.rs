@@ -469,6 +469,7 @@ fn in_versions(says: &str) -> bool {
 
 /// Whether a text looks like a date, also one this lowering does not read. A year
 /// alone is far more often a number.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -970,6 +971,22 @@ mod tests {
         // Every letter of these folds as the node says.
         for same in ["abc", "[abc]", "[a-zA-Z0-9]", "[0-9]x", r"[\w-]a"] {
             assert_eq!(letters_folded(same), None, "{same}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_an_address_or_a_version_by_its_form() {
+        for of in ["10.0.0.1", "10.0.0.0/8", "::1", "fe80::/10"] {
+            assert!(addressed(of), "{of}");
+        }
+        for not in ["10.0.0", "10.0.0.0/129", "a", ""] {
+            assert!(!addressed(not), "{not}");
+        }
+        for of in ["1.2", "1.2.3"] {
+            assert!(in_versions(of), "{of}");
+        }
+        for not in ["1", "1.", "1.a", ""] {
+            assert!(!in_versions(not), "{not}");
         }
     }
 }

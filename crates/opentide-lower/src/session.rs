@@ -282,9 +282,14 @@ impl<'q> Session<'q> {
 impl Session<'_> {
     /// Where a part is, for its `at`: where the query writes it, or, inside a
     /// definition that the query's text does not hold, where the query calls it.
-    // unproved(pending #5238)
     #[must_use]
-    #[verus_spec]
+    #[verus_spec(r =>
+        ensures
+            r == match self.call() {
+                Some(call) => call,
+                None => at,
+            },
+    )]
     pub fn place(&self, at: ByteSpan) -> ByteSpan {
         match self.outside() {
             Some(call) => call,
@@ -299,8 +304,12 @@ impl Session<'_> {
         &self.via
     }
 
-    // unproved(pending #5238)
-    #[verus_spec]
+    /// Where the query calls the definition a part is in, if its text does not
+    /// hold that.
+    #[verus_spec(r =>
+        ensures
+            r == self.call(),
+    )]
     fn outside(&self) -> Option<ByteSpan> {
         match self.outside.last() {
             Some(at) => *at,
@@ -317,6 +326,16 @@ impl Session<'_> {
 /// What it left out so far.
 pub closed spec fn set_aside(self) -> Seq<LeftOut> {
     self.left_out@
+}
+
+/// Where the query calls the innermost definition it is in, where its text does
+/// not hold that.
+pub closed spec fn call(self) -> Option<ByteSpan> {
+    if self.outside@.len() == 0 {
+        None
+    } else {
+        self.outside@.last()
+    }
 }
 
 /// The plans it has names for so far, as the definition has them.

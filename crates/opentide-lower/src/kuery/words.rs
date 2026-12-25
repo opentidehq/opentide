@@ -1,8 +1,8 @@
 //! Words, as Elasticsearch's standard analyzer cuts a text field and a query of it.
 //!
-//! What is proved: `found` and `any` ask what the analyzer finds, given the words
-//! it cuts the query's text into. That cut is held to the tests below and the
-//! measured cases.
+//! What is proved: `found`, `any` and `like` ask what the analyzer finds, given the
+//! words it cuts the query's text into. That cut, and the regular expression of a
+//! word, are held to the tests below and the measured cases.
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -127,6 +127,7 @@ pub fn plain(text: &str) -> bool {
 }
 
 /// The words of a text, each by itself.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -547,6 +548,7 @@ pub fn like(of: &Term, pieces: &[String]) -> Option<Predicate> {
 
 /// A regular expression of a word like a pattern, for where a part of the pattern
 /// is no word by itself: `.exe` is in the word `a.exe` and not in `1.exe`.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -584,7 +586,7 @@ fn word(pieces: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::cut;
+    use super::{cut, never};
 
     /// As `_analyze` of Elasticsearch 9.5.6 cuts them.
     #[test]
@@ -604,5 +606,16 @@ mod tests {
         }
         assert_eq!(cut("été – x"), Some(vec!["été", "x"]));
         assert_eq!(cut("日本"), None);
+    }
+
+    #[test]
+    fn a_character_no_word_has_is_known() {
+        let never = |pieces: &[&str]| {
+            let pieces: Vec<String> = pieces.iter().map(|&p| p.to_owned()).collect();
+            never(&pieces)
+        };
+        assert_eq!(never(&["ab", "c_1"]), Some(false));
+        assert_eq!(never(&["a-", ""]), Some(true));
+        assert_eq!(never(&["日", ""]), None);
     }
 }

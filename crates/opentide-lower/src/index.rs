@@ -2,8 +2,8 @@
 //! field's values beside a literal, which it reads as one of the field's own.
 //!
 //! What is proved: a box, a test and a choice of several are read as what their
-//! names say. How a literal is read beside a field is held to the measured cases
-//! of `eql` and `kuery`.
+//! names say; and a value is equal to, before or after a literal, or in a network,
+//! exactly when `indexed` says so.
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
@@ -567,6 +567,7 @@ fn as_own(of: &str) -> String {
 }
 
 /// Whether a network of IPv6 has every address of IPv4.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

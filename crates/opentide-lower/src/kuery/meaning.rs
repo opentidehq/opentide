@@ -53,6 +53,18 @@ pub ghost struct Asked {
     pub path: Option<Text>,
 }
 
+/// The sources that some indices are: `events` when nobody says.
+pub open spec fn sources(indices: Seq<&str>) -> Seq<Text> {
+    if indices.len() == 0 {
+        seq!["events"@]
+    } else {
+        indices.map_values(|name: &str| name@)
+    }
+}
+
+/// Whether indices hold documents of ECS, by their names: Elastic's own naming.
+pub uninterp spec fn hold_ecs(indices: Seq<&str>) -> bool;
+
 /// The one field a name is of: "a name with a wildcard is a box", as is one that
 /// Elasticsearch reads with its escapes in ways of its own.
 pub open spec fn one_field(reader: Reader, name: Literal) -> Option<Text> {

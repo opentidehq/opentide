@@ -6,7 +6,7 @@
 //!
 //! What it all means is the profile, `data/catalogs/kuery/mir/`.
 //!
-//! What is proved: `Lower::alerts` gives a plan that keeps an event of the indices
+//! What is proved: the module of a query (`alerting`) gives an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for every query,
 //! event and answer of the index. `docs/internal/proofs.md` lists what it trusts.
 
@@ -15,17 +15,21 @@ use std::sync::LazyLock;
 use opentide_core::ByteSpan;
 use opentide_kuery::reading::{self, Literal as Written, Part, Says};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
+use opentide_semantics::canonical::member;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Stop, Table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, fold};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, listed};
+use opentide_semantics::value::{Record, Value, listed};
 use vstd::prelude::*;
 
 use crate::eql::value::{Literal, Reading, unread};
@@ -38,8 +42,8 @@ use crate::index::{Order, Val, any_of, equal, negated, ordered, pure};
 use crate::indexed::{Stands, all_stand, itself, sign_of, stands};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    call_json, dressed, each, each_says, lemma_dressed, opens, plainly, says, says_function,
-    says_plan, says_term, terms_say,
+    call_json, dressed, each, each_says, lemma_dressed, module_says, opens, plainly, says,
+    says_function, says_plan, says_term, terms_say,
 };
 use crate::pattern;
 #[cfg(verus_keep_ghost)]
@@ -49,11 +53,11 @@ use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    alike, answer, asks, box_of, gives, lemma_all_tells, lemma_any_tells, lemma_asks_worth,
-    lemma_box_of, lemma_get_gives, lemma_get_named, lemma_literal_tells, lemma_not_tells,
-    lemma_one_of_tells, lemma_open_tells, lemma_plain_gives, lemma_present_tells, lemma_row_gives,
-    lemma_settle_tells, lemma_settled_gives, lemma_some_tells, lemma_text_worth, lemma_truth_tells,
-    one_of, second, tells, there, true_when, worth,
+    alike, answer, asks, box_of, gives, kept, lemma_all_tells, lemma_any_tells, lemma_asks_worth,
+    lemma_box_of, lemma_filter_tells, lemma_get_gives, lemma_get_named, lemma_literal_tells,
+    lemma_not_tells, lemma_one_of_tells, lemma_open_tells, lemma_plain_gives, lemma_present_tells,
+    lemma_row_gives, lemma_settle_tells, lemma_settled_gives, lemma_some_tells, lemma_text_worth,
+    lemma_truth_tells, one_of, second, tells, there, true_when, worth,
 };
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
@@ -85,6 +89,8 @@ pub fn profile() -> &'static Profile {
 }
 
 /// What a query is read in.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Context<'c> {
     /// The indices it reads; `events` when nobody says.
@@ -98,7 +104,8 @@ pub struct Context<'c> {
 /// # Errors
 ///
 /// When it does not parse.
-// unproved(pending #5238)
+// unproved(library): it hands the tree of a text to `alerting`, and tells the
+// session what the tree has
 pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     let part = reading::read(source, context.reader)
         .map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))?;
@@ -112,19 +119,87 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     if let Some(part) = &part {
         connectives(&mut s, part);
     }
-    let names: Vec<String> = if context.indices.is_empty() {
-        vec!["events".to_owned()]
-    } else {
-        context.indices.iter().map(|&n| n.to_owned()).collect()
-    };
+    alerting(s, context, part.as_ref())
+}
+
+/// The module of a query that is read: the events of its indices that it holds
+/// for.
+#[verus_spec(r =>
+    ensures
+        r matches Ok(it) ==> it.gave_up is None && s.named().len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& keeps(it.module@.plans["main"@], context, part)
+        },
+)]
+fn alerting(s: Session<'_>, context: Context<'_>, part: Option<&Part>) -> Result<Lowered, Refused> {
     let lower = Lower {
         s: &s,
         at: None,
-        ecs: !context.indices.is_empty() && opentide_ecs::indices_are_ecs(context.indices),
+        ecs: !context.indices.is_empty() && indices_are_ecs(context.indices),
         reader: context.reader,
     };
-    let plan = lower.alerts(&names, part.as_ref());
-    s.finish(plan)
+    let names = sources(context.indices);
+    let plan = lower.alerts(&names, part);
+    proof_decl! { let ghost (named, main) = (s.named(), plan.formal()); }
+    let r = s.finish(plan);
+    proof! {
+        assert(lower.within(context, names@));
+        if r is Ok && r->Ok_0.gave_up is None && named.len() == 0 {
+            let it = r->Ok_0;
+            assert(named.push(("main"@, main)) =~= seq![("main"@, main)]);
+            lemma_member_of_one("main"@, main);
+            assert(module_says(it.module@, seq![("main"@, main)]));
+            assert(it.module@.plans.dom().contains("main"@));
+            assert(says_plan(main, it.module@.plans["main"@]));
+        }
+    }
+    r
+}
+
+/// The names of the sources that some indices are: `events` when nobody says.
+#[verus_spec(r =>
+    ensures
+        views(r@) == meaning::sources(indices@),
+)]
+fn sources(indices: &[&str]) -> Vec<String> {
+    if indices.is_empty() {
+        let all = vec!["events".to_owned()];
+        proof! { assert(views(all@) =~= seq!["events"@]); }
+        return all;
+    }
+    let mut all: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= indices.len(),
+            views(all@) =~= meaning::sources(indices@).take(i as int),
+            indices@.len() > 0,
+        decreases indices.len() - i
+    ))]
+    while i < indices.len() {
+        proof_decl! { let ghost before = views(all@); }
+        let name = indices[i].to_owned();
+        proof_decl! { let ghost one = name@; }
+        all.push(name);
+        proof! {
+            assert(views(all@) =~= before.push(one));
+            assert(meaning::sources(indices@).take(i + 1) =~= meaning::sources(indices@).take(i as int).push(indices@[i as int]@));
+        }
+        i += 1;
+    }
+    proof! { assert(meaning::sources(indices@).take(indices@.len() as int) =~= meaning::sources(indices@)); }
+    all
+}
+
+/// Whether indices hold documents of ECS, by their names.
+// unproved(vendor): the names are Elastic's
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::hold_ecs(indices@),
+)]
+fn indices_are_ecs(indices: &[&str]) -> bool {
+    opentide_ecs::indices_are_ecs(indices)
 }
 
 /// A query within a query of another language, which Elasticsearch reads: whether
@@ -132,6 +207,8 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
 ///
 /// `call` is the place of what holds it, and `body` where its text begins, where
 /// the other query writes that as it is.
+// unproved(library): it hands the tree of a text to `met`, and tells the session
+// what the tree has
 pub fn held(
     s: &mut Session<'_>,
     source: &str,
@@ -146,17 +223,92 @@ pub fn held(
         moved(&mut part, body);
         connectives(s, &part);
     }
+    Some(met(s, &part, call, body.is_some(), ecs))
+}
+
+/// Whether an event meets a query that Elasticsearch reads. `placed` says whether
+/// its parts have places of their own.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, p: means::Predicate|
+            #![trigger says(r.formal(), p), tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))]
+            admits(w.module, w.env) && says(r.formal(), p) ==> tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)),
+)]
+fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) -> Predicate {
     let lower = Lower {
         s,
-        at: body.is_none().then_some(call),
+        at: if placed { None } else { Some(call) },
         ecs,
         reader: Reader::Elasticsearch,
     };
-    let of = lower.clause(&part, None);
+    let of = lower.clause(part, None);
+    let settled = Predicate::settle(of);
     // The call and what it holds are two parts, each at its own place.
-    Some(Predicate::settle(of).at(lower.s.place(call), lower.s.via()))
+    let r = settled.at(s.place(call), s.via());
+    proof! {
+        assert forall|w: World, at: Scope, p: means::Predicate|
+            #![trigger says(r.formal(), p), tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))]
+            admits(w.module, w.env) && says(r.formal(), p) implies tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)) by {
+            let q = asked_of(w, Reader::Elasticsearch, ecs, at.row);
+            lemma_dressed(r.formal(), settled.formal(), p);
+            let own = *p->Settle_0;
+            assert(lower.fits(None, q, w, at));
+            assert(says(of.formal(), own));
+            lemma_settle_tells(w, own, at, holds(q, *part));
+        }
+    }
+    r
 }
 
+verus! {
+
+/// What a query is asked of where a module reads a row of its indices.
+spec fn asked_of(w: World, reader: Reader, ecs: bool, row: Record) -> Asked {
+    Asked {
+        env: w.env,
+        own: w.module.tokenizers,
+        reader,
+        ecs,
+        now: w.run.now,
+        row,
+        of: Value::Map(row),
+        path: None,
+    }
+}
+
+/// Whether a plan gives, in every run, the events of a query's indices that the
+/// query holds for, in their order: all of them where it is empty. It stops only
+/// where the reading of the indices does.
+spec fn keeps(p: means::Plan, context: Context<'_>, part: Option<&Part>) -> bool {
+    let ecs = context.indices@.len() > 0 && meaning::hold_ecs(context.indices@);
+    match part {
+        None => reads_all(p, meaning::sources(context.indices@)),
+        Some(part) => p matches means::Plan::Filter { input, .. } && reads_all(
+            *input,
+            meaning::sources(context.indices@),
+        ) && forall|w: World, at: Scope|
+            admits(w.module, w.env) ==> #[trigger] table(w, p, at) == match table(
+                w,
+                *input,
+                at.part(0),
+            ) {
+                Err(stop) => Err(stop),
+                Ok(rows) => Ok::<Table, Stop>(
+                    kept(rows, |row: Record| holds(asked_of(w, context.reader, ecs, row), *part)),
+                ),
+            },
+    }
+}
+
+/// One plan is found by its name.
+proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
+    ensures
+        member(seq![(name, of)], name) == Some(of),
+{
+    reveal_with_fuel(member, 2);
+}
+
+} // verus!
 /// Moves every place of a query to where its text begins in another.
 fn moved(part: &mut Part, by: usize) {
     part.at = ByteSpan::new(part.at.start + by, part.at.end + by);
@@ -417,6 +569,7 @@ fn unknown(name: &str, field: &str) -> Unknown {
 }
 
 /// What the profile says of it.
+// unproved(no-promise): a sentence of the profile, for a person
 #[verus_verify(external_body)]
 fn because(name: &str) -> String {
     profile().unknown(name).reason
@@ -577,6 +730,7 @@ fn under(of: Term, name: &str) -> Term {
 }
 
 /// The name of an element, by how deep it is.
+// unproved(no-promise): any name does
 #[verus_verify(external_body)]
 fn element_of(depth: usize) -> String {
     format!("e{depth}")
@@ -594,10 +748,9 @@ fn boxed(name: &str, args: Vec<Term>) -> Predicate {
 verus! {
 
 /// Whether a plan is every event of some indices.
-spec fn reads_all(p: means::Plan, names: Seq<String>) -> bool {
-    p matches means::Plan::Source { names: of, clock, window } && of == names.map_values(
-        |name: String| name@,
-    ) && clock == means::Choice::Set(Clock::Time) && window is Run
+spec fn reads_all(p: means::Plan, names: Seq<Seq<char>>) -> bool {
+    p matches means::Plan::Source { names: of, clock, window } && of == names && clock
+        == means::Choice::Set(Clock::Time) && window is Run
 }
 
 impl Lower<'_, '_> {
@@ -626,16 +779,11 @@ impl Lower<'_, '_> {
         }
     }
 
-    /// Whether a plan keeps the events of some indices that a query holds for.
-    spec fn keeps(self, p: means::Plan, names: Seq<String>, part: Option<&Part>) -> bool {
-        match part {
-            None => reads_all(p, names),
-            Some(part) => p matches means::Plan::Filter { input, condition } && reads_all(
-                *input,
-                names,
-            ) && forall|q: Asked, w: World, at: Scope| #[trigger]
-                self.fits(None, q, w, at) ==> tells(w, condition, at, holds(q, *part)),
-        }
+    /// Whether this is what lowers a query of some indices.
+    spec fn within(self, context: Context<'_>, names: Seq<String>) -> bool {
+        &&& self.reader == context.reader
+        &&& self.ecs == (context.indices@.len() > 0 && meaning::hold_ecs(context.indices@))
+        &&& views(names) == meaning::sources(context.indices@)
     }
 
     /// Whether each predicate is true exactly when the query says.
@@ -971,7 +1119,9 @@ impl Lower<'_, '_> {
     /// empty.
     #[verus_spec(r =>
         ensures
-            forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> self.keeps(p, names@, part),
+            forall|p: means::Plan, context: Context<'_>|
+                #![trigger says_plan(r.formal(), p), self.within(context, names@)]
+                says_plan(r.formal(), p) && self.within(context, names@) ==> keeps(p, context, part),
     )]
     fn alerts(&self, names: &[String], part: Option<&Part>) -> Plan {
         let all = Plan::source(names);
@@ -981,10 +1131,20 @@ impl Lower<'_, '_> {
         let meets = self.clause(part, None);
         let r = all.filter(meets);
         proof! {
-            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies self.keeps(p, names@, Some(part)) by {
+            assert forall|p: means::Plan, context: Context<'_>|
+                #![trigger says_plan(r.formal(), p), self.within(context, names@)]
+                says_plan(r.formal(), p) && self.within(context, names@) implies keeps(p, context, Some(part)) by {
                 let condition = p->Filter_condition;
-                assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(None, q, w, at) implies tells(w, condition, at, holds(q, *part)) by {
-                    assert(says(meets.formal(), condition));
+                assert(says(meets.formal(), condition));
+                assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] table(w, p, at) == match table(w, *p->Filter_input, at.part(0)) {
+                    Err(stop) => Err(stop),
+                    Ok(rows) => Ok::<Table, Stop>(kept(rows, |row: Record| holds(asked_of(w, self.reader, self.ecs, row), *part))),
+                } by {
+                    let hold = |row: Record| holds(asked_of(w, self.reader, self.ecs, row), *part);
+                    assert forall|here: Scope| #[trigger] tells(w, condition, here, hold(here.row)) by {
+                        assert(self.fits(None, asked_of(w, self.reader, self.ecs, here.row), w, here));
+                    }
+                    lemma_filter_tells(w, p, at, hold);
                 }
             }
         }
@@ -1861,6 +2021,7 @@ fn has_char(text: &str, of: char) -> bool {
 }
 
 /// How a field is mapped, where the indices hold ECS documents or may hold any.
+// unproved(vendor): what ECS maps a name to is Elastic's data
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -1991,6 +2152,7 @@ fn no_number(text: &str) -> bool {
 }
 
 /// Whether a number is past those of 64 bits.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -2014,6 +2176,7 @@ pub(crate) fn beyond(text: &str) -> bool {
 
 /// Whether a network is of IPv4 addresses as IPv6 ones, or has a length that is
 /// not written plainly or is too long.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -2380,7 +2543,7 @@ spec fn deep(of: Seq<Vec<String>>) -> Seq<Seq<Seq<char>>> {
 } // verus!
 #[cfg(test)]
 mod tests {
-    use super::{beyond, chunks, milliseconds, no_number, odd_network, whole};
+    use super::{Mapped, Ty, beyond, chunks, mapped, milliseconds, no_number, odd_network, whole};
 
     #[test]
     fn a_pattern_is_cut_at_its_spaces() {
@@ -2461,5 +2624,41 @@ mod tests {
         for not in ["10.0.0.0/8", "::/0", "::1/128", "10.0.0.1"] {
             assert!(!odd_network(not), "{not}");
         }
+    }
+
+    #[test]
+    fn a_field_is_mapped_as_ecs_maps_it() {
+        let is = |name: &str, ecs: bool| match mapped(name, ecs) {
+            Mapped::Value(Ty::Text, true) => "wildcard",
+            Mapped::Value(Ty::Text, false) => "text",
+            Mapped::Value(Ty::Time, false) => "time",
+            Mapped::Value(Ty::Long, false) => "long",
+            Mapped::Value(Ty::Ip, false) => "ip",
+            Mapped::Value(..) => "value",
+            Mapped::Words => "words",
+            Mapped::Rounded => "rounded",
+            Mapped::Other => "other",
+            Mapped::Unknown => "unknown",
+        };
+        for (name, how) in [
+            ("@timestamp", "time"),
+            ("process.name", "text"),
+            ("process.command_line", "wildcard"),
+            ("data_stream.type", "wildcard"),
+            ("process.pid", "long"),
+            ("source.ip", "ip"),
+            ("message", "words"),
+            // Not looked into, an object, and one of the index.
+            ("event.original", "other"),
+            ("tls.server.x509.public_key_exponent", "other"),
+            ("process", "other"),
+            ("_id", "other"),
+            ("my.own", "unknown"),
+        ] {
+            assert_eq!(is(name, true), how, "{name}");
+        }
+        assert_eq!(is("process.pid", false), "unknown");
+        assert_eq!(is("@timestamp", false), "time");
+        assert_eq!(is("_id", false), "other");
     }
 }

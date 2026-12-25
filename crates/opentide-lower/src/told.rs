@@ -10,9 +10,11 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get as canonical_get, member};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Env, Fate, Reply, RunId, Scope, Site, Stop, each, taken};
+use opentide_semantics::env::{
+    Ask, Env, Fate, Reply, RunId, Scope, Site, Stop, Table, Tuple, each, each_row, taken,
+};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::equation::saying;
+use opentide_semantics::equation::{filter_is, saying};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -22,7 +24,9 @@ use opentide_semantics::function::{call, function, get, some_list, some_missing,
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, over_elements, pred, reply, term};
+use opentide_semantics::keys::{all_rows, passing, those};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, over_elements, pred, reply, table, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -37,7 +41,7 @@ use opentide_semantics::test::{compare, compared_with, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, column, leaves, listed, one, own};
+use opentide_semantics::value::{Record, Text, Value, column, leaves, listed, one, own};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Depends, Elements, OnFailure, Quantor, Repeats, WordPart};
 #[cfg(verus_keep_ghost)]
@@ -1448,6 +1452,100 @@ pub proof fn lemma_moved_gives(
             assert(of =~= seq![v, by]);
             lemma_call_moved(w.env, adds, v, by, inner_of(w, g, here.part(2)));
         }
+    }
+}
+
+/// The rows of a table that are so, in their order, each as it was.
+pub open spec fn kept(rows: Table, holds: spec_fn(Record) -> bool) -> Table {
+    rows.filter(|one: Tuple| holds(one.row))
+}
+
+/// "The rows whose predicate is true": a filter gives those of its input that its
+/// predicate tells are so, and stops only where its input does.
+pub proof fn lemma_filter_tells(w: World, p: means::Plan, at: Scope, holds: spec_fn(Record) -> bool)
+    requires
+        p matches means::Plan::Filter { condition, .. } && forall|here: Scope| #[trigger]
+            tells(w, condition, here, holds(here.row)),
+    ensures
+        p matches means::Plan::Filter { input, .. } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(kept(rows, holds)),
+        },
+{
+    filter_is(w, p, at);
+    if let means::Plan::Filter { input, condition } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let (all, says) = (all_rows(rows), saying(w, condition));
+            let f = |k: int|
+                match says(at.part(9).on(all[k] as nat, rows[all[k]].row)) {
+                    Ok(Truth::True) => Ok(seq![all[k]]),
+                    Ok(_) => Ok(Seq::empty()),
+                    Err(stop) => Err(stop),
+                };
+            assert forall|k: int| 0 <= k < rows.len() implies #[trigger] f(k) == Ok::<
+                Seq<int>,
+                Stop,
+            >(
+                if holds(rows[k].row) {
+                    seq![k]
+                } else {
+                    Seq::empty()
+                },
+            ) by {
+                let here = at.part(9).on(k as nat, rows[k].row);
+                assert(tells(w, condition, here, holds(here.row)));
+                reveal(tells);
+                assert(alike(here, here));
+            }
+            lemma_kept(rows, holds, f, rows.len());
+            assert(rows.take(rows.len() as int) =~= rows);
+            assert(passing(says, rows, all, at.part(9)) == each_row(rows.len(), f));
+            reveal(opentide_semantics::nodes::filter);
+        }
+    }
+}
+
+/// The numbers of the rows that are so give those rows.
+proof fn lemma_kept(
+    rows: Table,
+    holds: spec_fn(Record) -> bool,
+    f: spec_fn(int) -> Fate<Seq<int>>,
+    n: nat,
+)
+    requires
+        n <= rows.len(),
+        forall|k: int|
+            0 <= k < rows.len() ==> #[trigger] f(k) == Ok::<Seq<int>, Stop>(
+                if holds(rows[k].row) {
+                    seq![k]
+                } else {
+                    Seq::empty()
+                },
+            ),
+    ensures
+        each_row(n, f) matches Ok(of) && those(rows, of) == kept(rows.take(n as int), holds),
+    decreases n,
+{
+    reveal(Seq::filter);
+    if n == 0 {
+        assert(those(rows, Seq::empty()) =~= kept(rows.take(0), holds));
+    } else {
+        let k = n - 1;
+        lemma_kept(rows, holds, f, k as nat);
+        assert(rows.take(n as int).drop_last() =~= rows.take(k));
+        assert(rows.take(n as int).last() == rows[k]);
+        assert(f(k) is Ok);
+        let before = each_row(k as nat, f)->Ok_0;
+        let of = each_row(n, f)->Ok_0;
+        assert(those(rows, of) =~= if holds(rows[k].row) {
+            those(rows, before).push(rows[k])
+        } else {
+            those(rows, before)
+        });
     }
 }
 
