@@ -430,6 +430,28 @@ fn what_falco_refuses_is_a_box() {
     }
 }
 
+/// Falco refuses a macro that calls itself, at once or through another.
+#[test]
+fn a_macro_that_calls_itself_is_a_box() {
+    for (query, macros, name) in [
+        (
+            "shell",
+            json!({"shell": "proc.name = sh or shell"}),
+            "shell",
+        ),
+        (
+            "one",
+            json!({"one": "two and evt.type = open", "two": "not one"}),
+            "one",
+        ),
+    ] {
+        let all = boxes_of(query, &json!({"macros": macros}));
+        assert_eq!(all.len(), 1, "{query}: {all:?}");
+        assert_eq!(all[0]["box"], name, "{query}");
+        assert_eq!(all[0]["why"], "closed", "{query}");
+    }
+}
+
 /// Every box of a module, wherever it stands.
 fn boxes(of: &Value, into: &mut Vec<Value>) {
     match of {
