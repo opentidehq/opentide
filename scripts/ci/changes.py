@@ -553,6 +553,8 @@ class Plan:
     #: The verified crates the `verify` job proves; `None` is every one
     #: (a push, or the pin or the command changed).
     proofs: set[str] | None = None
+    #: The crates with a changed Rust file: each line it adds is to run in a test (`coverage`).
+    counted: set[str] = field(default_factory=set)
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
         """`rust-tests`' jobs: what each builds (its crates and the anchor, or some test binaries
@@ -612,6 +614,7 @@ class Plan:
         out = {
             "mode": self.mode,
             "crates": " ".join(crates),
+            "counted": " ".join(sorted(self.counted)),
             # The Rust tests' jobs (`rust-tests`): their names, which are its matrix (GitHub shows
             # a plain value beside the job's name), what each builds and runs, and the profile.
             "shard_names": json.dumps([shard["name"] for shard in shards]),
@@ -783,6 +786,8 @@ def plan_for_paths(
         if crate is not None:
             changed.add(crate)
             owned.add(crate)
+            if path.endswith(".rs"):
+                plan.counted.add(crate)
             for pattern, extra in PATH_CRATES:
                 if _matches(path, pattern):
                     changed.update(extra)

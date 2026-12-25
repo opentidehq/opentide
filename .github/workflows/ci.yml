@@ -75,6 +75,7 @@ jobs:
       contents: read
     outputs:
       crates: ${{ steps.plan.outputs.crates }}
+      counted: ${{ steps.plan.outputs.counted }}
       shard_names: ${{ steps.plan.outputs.shard_names }}
       shards: ${{ steps.plan.outputs.shards }}
       profile: ${{ steps.plan.outputs.profile }}
@@ -483,6 +484,8 @@ jobs:
       # `--test <name>` of each test binary, in a shard of a crate split over several; else empty.
       TARGETS: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].targets }}
       FILTER: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].filter }}
+      # The crates whose lines are counted, on a pull request: the compiler wrapper instruments them.
+      COVERAGE_CRATES: ${{ needs.changes.outputs.counted }}
       PROFILE: ${{ needs.changes.outputs.profile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -503,6 +506,14 @@ jobs:
 
       - name: Runner CPU
         run: grep -m1 "model name" /proc/cpuinfo
+
+      # One profile a program, which its processes share: thousands of them start.
+      - name: What counts the changed lines
+        if: env.COVERAGE_CRATES != ''
+        run: |
+          rustup component add llvm-tools
+          mkdir "${RUNNER_TEMP}/profiles"
+          echo "LLVM_PROFILE_FILE=${RUNNER_TEMP}/profiles/%4m.profraw" >> "$GITHUB_ENV"
 
       # With the binaries their tests run (CARGO_BIN_EXE_*).
       - name: Build the Rust tests
@@ -648,6 +659,27 @@ jobs:
           cargo nextest run --locked --profile "${PROFILE}" "${pkg_args[@]}" "${target_args[@]}" "${feature_args[@]}" \
             --no-tests=pass -E "${FILTER}"
 
+      - name: The changed crates' line counts
+        if: env.FILTER != '' && env.COVERAGE_CRATES != ''
+        run: python3 scripts/ci/coverage_counts.py --crates "${COVERAGE_CRATES}" --out "${RUNNER_TEMP}/counts.lcov"
+
+      - name: Upload the line counts
+        if: env.FILTER != '' && env.COVERAGE_CRATES != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-counts-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/counts.lcov
+          retention-days: 3
+
+      # For the `coverage` job, which compiles nothing.
+      - name: Upload xtask
+        if: env.COVERAGE_CRATES != '' && steps.bins.outputs.xtask == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xtask-${{ strategy.job-index }}
+          path: target/debug/xtask
+          retention-days: 3
+
       # nextest runs no doctests.
       - name: Doctests
         if: env.FILTER != '' && fromJSON(needs.changes.outputs.shards)[matrix.shard].doctests == 'true'
@@ -729,6 +761,42 @@ jobs:
           name: cargo-timings-${{ strategy.job-index }}
           path: target/cargo-timings/cargo-timing.html
           retention-days: 7
+
+  # Each line of Rust a pull request adds runs in a test, or says beside it why it cannot
+  # (docs/internal/test-strength.md): the shards' counts, added up. It compiles nothing.
+  coverage:
+    name: Tests / Coverage of the change
+    needs: [changes, rust-tests]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.counted != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      # xtask reads the workspace's members with the runner's cargo: no toolchain install.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit, as the shards built it, and the base it merges into.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/counts
+          pattern: rust-counts-*
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/xtask
+          pattern: xtask-*
+          merge-multiple: true
+      - name: The lines the change adds
+        run: |
+          set -o pipefail
+          chmod +x "${RUNNER_TEMP}/xtask/xtask"
+          reports=()
+          for counts in "${RUNNER_TEMP}"/counts/*/counts.lcov; do reports+=(--lcov "${counts}"); done
+          "${RUNNER_TEMP}/xtask/xtask" coverage new "${reports[@]}" --base HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The Python package on the wheel `native` built: the SDK, the plugin API, the console script end
   # to end (CLI, MCP, LSP), in one pytest run with the coverage gate; then the GitLab CI lint. When
@@ -1793,6 +1861,7 @@ jobs:
       - engine-lint-wasm
       - engine-lint-cross
       - rust-tests
+      - coverage
       - python
       - verify
       - facade
