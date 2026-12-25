@@ -246,7 +246,7 @@ accessors! {
         SeriesDefault => [default_token, eq_token, expr],
         EvaluateSchema => [l_paren_token, star_token, comma_token, datatable_columns, r_paren_token],
         StarArg => [star_token],
-        NamedArgument => [name, eq_token, value],
+        NamedArgument => [name, eq_token, paren_tabular, value],
         RenderWith => [with_token, l_paren_token, render_properties, comma_token, r_paren_token],
         RenderProperty => [],
         TopNestedClause => [keyword, count, top_nested_of, top_nested_others, top_nested_by],

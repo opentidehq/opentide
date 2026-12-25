@@ -512,7 +512,9 @@ fn argument(p: &mut P<'_>) {
         p.refuse_reserved(Place::Declared);
         p.bump_any_name();
         p.bump();
-        expr(p);
+        if !table_argument(p) {
+            expr(p);
+        }
         p.done(m, K::NAMED_ARGUMENT);
     } else if matches!(
         p.current(),
@@ -525,9 +527,20 @@ fn argument(p: &mut P<'_>) {
             tabular::tabular_literal(p);
             p.exit();
         }
-    } else {
+    } else if !table_argument(p) {
         expr(p);
     }
+}
+
+/// `f((T | where a == 1))`: a table that no value can be, in parentheses of
+/// its own, for a function's tabular parameter. False where none starts.
+fn table_argument(p: &mut P<'_>) -> bool {
+    let table = p.current() == K::L_PAREN && p.paren_is_query(0);
+    if table && p.enter() {
+        tabular::paren_tabular(p);
+        p.exit();
+    }
+    table
 }
 
 /// `(a, b)`, or `(T | project x)`.
@@ -594,6 +607,21 @@ pub(super) fn dynamic_literal(p: &mut P<'_>) -> CompletedMarker {
     p.done(m, K::DYNAMIC_LITERAL)
 }
 
+/// The types of a typed literal inside `dynamic(...)`: Kusto takes no `int`.
+const JSON_TYPES: &[&str] = &[
+    "bool", "date", "datetime", "decimal", "double", "guid", "int64", "long", "real", "time",
+    "timespan",
+];
+
+/// Those of [`JSON_TYPES`] a `-` may stand before.
+const JSON_SIGNED: &[&str] = &["double", "int64", "long", "real"];
+
+/// Whether the typed literal `text` (`long(1)`) is of one of `types`.
+fn json_type(text: &str, types: &[&str]) -> bool {
+    text.split_once('(')
+        .is_some_and(|(name, _)| types.contains(&name))
+}
+
 fn json_value(p: &mut P<'_>) {
     match p.current() {
         K::L_BRACKET => {
@@ -622,10 +650,26 @@ fn json_value(p: &mut P<'_>) {
             });
             p.done(m, K::JSON_OBJECT);
         }
-        K::STRING | K::MINUS | K::NUMBER | K::BOOLEAN | K::NULL_KW => {
+        K::DYNAMIC_KW if p.nth(1) == K::L_PAREN => {
+            dynamic_literal(p);
+        }
+        K::TYPED_LITERAL if !json_type(p.nth_text(0), JSON_TYPES) => {
+            p.expected("a JSON value");
+        }
+        K::STRING
+        | K::MINUS
+        | K::NUMBER
+        | K::TIMESPAN
+        | K::TYPED_LITERAL
+        | K::BOOLEAN
+        | K::NULL_KW => {
             let m = p.start();
             if p.eat(K::MINUS) {
-                p.expect(K::NUMBER);
+                if p.current() == K::TYPED_LITERAL && json_type(p.nth_text(0), JSON_SIGNED) {
+                    p.bump();
+                } else {
+                    p.expect(K::NUMBER);
+                }
             } else if p.eat(K::STRING) {
                 // Strings side by side are one (`dynamic('a' 'b')`).
                 while p.eat(K::STRING) {}

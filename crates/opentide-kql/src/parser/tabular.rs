@@ -93,13 +93,7 @@ fn source(p: &mut P<'_>) {
     }
     let next = p.nth(1);
     match p.current() {
-        K::L_PAREN => {
-            let m = p.start();
-            p.bump();
-            tabular_expression(p);
-            p.expect(K::R_PAREN);
-            p.done(m, K::PAREN_TABULAR);
-        }
+        K::L_PAREN => paren_tabular(p),
         K::PRINT_KW => print_operator(p),
         K::UNION_KW => union_operator(p),
         K::DATATABLE_KW => datatable(p),
@@ -170,8 +164,41 @@ fn at_scalar_source(p: &P<'_>) -> bool {
 }
 
 /// The functions that name another scope's table: `cluster("c")`,
-/// `database("d")`, `workspace("w")`, `app("a")`, spelt in lower case.
-const SCOPES: [&str; 4] = ["cluster", "database", "workspace", "app"];
+/// `database("d")`, `workspace("w")`, `app("a")`, and those of Azure Monitor
+/// for a table of Resource Graph (`arg("")`) and of Data Explorer
+/// (`adx("https://…/d")`), spelt in lower case.
+const SCOPES: [&str; 6] = ["cluster", "database", "workspace", "app", "arg", "adx"];
+
+/// The index of the token after the table in another scope that starts here
+/// (`database("d").T`, `cluster("c").database("d").f(1)`), if one does.
+pub(super) fn after_qualified_table(p: &P<'_>) -> Option<usize> {
+    let scope =
+        |n: usize| p.call_at(n) && SCOPES.contains(&crate::schema::unquote_name(p.nth_text(n)));
+    if !scope(0) {
+        return None;
+    }
+    let mut n = p.after_group(1);
+    if p.nth(n) != K::DOT {
+        return None;
+    }
+    // `cluster(...)` names the cluster a `database(...)` is in.
+    if crate::schema::unquote_name(p.nth_text(0)) == "cluster" {
+        if !scope(n + 1) {
+            return None;
+        }
+        n = p.after_group(n + 2);
+        if p.nth(n) != K::DOT {
+            return None;
+        }
+    }
+    // `.['T']`: the name is three tokens after a dot.
+    n += if p.nth(n + 1) == K::L_BRACKET { 4 } else { 2 };
+    Some(if p.nth(n) == K::L_PAREN {
+        p.after_group(n)
+    } else {
+        n
+    })
+}
 
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".
 /// `starts` when it starts a query, and is no operand (`union T`, `join T`).
@@ -1028,13 +1055,18 @@ fn union_operator(p: &mut P<'_>) {
     p.done(m, K::UNION_OPERATOR);
 }
 
+/// `(T | where x)`, at its `(`.
+pub(super) fn paren_tabular(p: &mut P<'_>) {
+    let m = p.start();
+    p.bump();
+    tabular_expression(p);
+    p.expect(K::R_PAREN);
+    p.done(m, K::PAREN_TABULAR);
+}
+
 fn union_leg(p: &mut P<'_>) {
     if p.at(K::L_PAREN) {
-        let m = p.start();
-        p.bump();
-        tabular_expression(p);
-        p.expect(K::R_PAREN);
-        p.done(m, K::PAREN_TABULAR);
+        paren_tabular(p);
     } else if p.call_at(0) {
         call_or_qualified_table(p, true);
     } else if !table_run(p, Some(K::TABLE_REF)) {

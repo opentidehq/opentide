@@ -1,16 +1,26 @@
 //! One lowering at work: the draft a language's code fills in, and what of the
 //! query it has to account for.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! What is proved is the last step: a module that was not given up has the plans
+//! it was given, each read as its lowering wrote it, and what was left out of it
+//! is said.
 
 use std::fmt;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 use opentide_mir::{Checked, Kind as Is, Problem};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+use vstd::prelude::*;
 
 use crate::alert::Alert;
 use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, list, object, text};
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_json, lemma_module, lemma_there, members_of, module_says, written};
 use crate::profile::Profile;
 use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
 use crate::words::BoxRows;
@@ -20,6 +30,7 @@ use crate::words::BoxRows;
 const DEEP: usize = 16;
 
 /// What a lowering leaves out of its module, and why that changes no alert.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftOut {
     /// Where the query writes it.
@@ -29,6 +40,7 @@ pub struct LeftOut {
 }
 
 /// A query as a module.
+#[verus_verify]
 pub struct Lowered {
     /// The module, well formed.
     pub module: Checked,
@@ -68,6 +80,7 @@ impl Lowered {
 }
 
 /// Why a query has no module.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     /// The language's parser does not read it: where it stops, and what it says.
@@ -90,6 +103,7 @@ impl fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// A lowering at work.
+#[verus_verify]
 pub struct Session<'q> {
     /// The profile it follows.
     pub profile: &'static Profile,
@@ -279,62 +293,171 @@ impl<'q> Session<'q> {
     pub fn alert(&mut self, alert: Alert) {
         self.alert = Some(alert);
     }
+}
 
+#[verus_verify]
+impl Session<'_> {
+    #[rustfmt::skip]
+    verus! {
+
+/// What it left out so far.
+pub closed spec fn set_aside(self) -> Seq<LeftOut> {
+    self.left_out@
+}
+
+/// The plans it has names for so far, as the definition has them.
+pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
+    members_of(self.plans@)
+}
+
+} // verus!
     /// The module, checked against the query.
     ///
     /// # Errors
     ///
     /// When the text is too long to say places in.
+    #[verus_spec(r =>
+        ensures
+            r matches Ok(it) ==> it.gave_up is None ==> module_says(
+                it.module@,
+                self.named().push(("main"@, main.formal())),
+            ),
+            r matches Ok(it) ==> it.gave_up is None ==> it.left_out@ == self.set_aside(),
+    )]
     pub fn finish(self, main: Plan) -> Result<Lowered, Refused> {
         let mut plans = self.plans;
         plans.push(("main".to_owned(), main.json()));
-        let mut of = vec![
-            ("mir", text("1.0")),
-            ("language", text(&self.profile.language)),
-            ("profile", text(&self.profile.name)),
-            (
-                "plans",
-                Json {
-                    at: 0,
-                    kind: Is::Object(plans),
-                },
-            ),
-            (
-                "alert",
-                self.alert.map_or(
-                    Json {
-                        at: 0,
-                        kind: Is::Null,
-                    },
-                    Value::json,
-                ),
-            ),
-        ];
-        let names = |of: &[String]| list(of.iter().map(|n| text(n)).collect());
+        let mut more = Vec::new();
         if !self.once.is_empty() {
-            of.push(("once", names(&self.once)));
+            more.push(("once", names(&self.once)));
         }
         if !self.context.is_empty() {
-            of.push(("context", names(&self.context)));
+            more.push(("context", names(&self.context)));
         }
         if !self.bounds.is_empty() {
-            of.push(("bounds", list(self.bounds)));
+            more.push(("bounds", list(self.bounds)));
         }
         if !self.tokenizers.is_empty() {
-            let all = self.tokenizers.iter().map(|(n, p)| (n.as_str(), text(p)));
-            of.push(("tokenizers", object(all.collect())));
+            more.push(("tokenizers", patterns(&self.tokenizers)));
         }
-        let draft = object(of);
+        let draft = assembled(self.profile, plans, raised(self.alert), more);
         let guide = Guide::of(&draft, &self.outline);
         match seal(draft, &self.outline, &guide, self.text.len()) {
-            Ok(module) => Ok(Lowered {
-                module,
-                left_out: self.left_out,
-                gave_up: None,
-            }),
+            Ok(module) => {
+                proof! {
+                    assert(members_of(plans@) =~= self.named().push(("main"@, main.formal())));
+                    lemma_module(module.form(), members_of(plans@), module@);
+                }
+                Ok(Lowered {
+                    module,
+                    left_out: self.left_out,
+                    gave_up: None,
+                })
+            }
             Err(broken) => whole(self.profile, self.text, said(&broken, self.text)),
         }
     }
+}
+
+/// The draft of a module. What else it says goes in under its own names.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < more@.len() ==> (#[trigger] more@[i]).0@ != "plans"@,
+    ensures
+        get(json(r), "plans"@) == Some(formal::Json::Object(members_of(plans@))),
+)]
+fn assembled(
+    profile: &Profile,
+    plans: Vec<(String, Json)>,
+    alert: Json,
+    more: Vec<(&'static str, Json)>,
+) -> Json {
+    let named = Json {
+        at: 0,
+        kind: Is::Object(plans),
+    };
+    proof! { lemma_json(named); }
+    let mut of = vec![
+        ("mir", text("1.0")),
+        ("language", text(profile.language())),
+        ("profile", text(profile.name())),
+        ("plans", named),
+        ("alert", alert),
+    ];
+    proof_decl! { let ghost first = written(of@); }
+    proof! { assert(first[3] == ("plans"@, json(named))); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == more@,
+            written(of@) == first + written(more@).take(iter.index() as int),
+    ))]
+    for one in more {
+        proof_decl! { let ghost before = written(of@); }
+        proof! {
+            let i = iter.index() as int;
+            assert(written(more@).take(i + 1) =~= written(more@).take(i).push(written(more@)[i]));
+        }
+        of.push(one);
+        proof! { assert(written(of@) =~= before.push((one.0@, json(one.1)))); }
+    }
+    proof! {
+        reveal_strlit("plans");
+        reveal_strlit("alert");
+        assert(written(more@).take(more@.len() as int) =~= written(more@));
+        let all = written(of@);
+        assert(all[3] == first[3]);
+        assert(all[4] == first[4]);
+        assert forall|n: int| 3 < n < all.len() implies (#[trigger] all[n]).0 != "plans"@ by {
+            if n >= 5 {
+                assert(all[n] == written(more@)[n - 5]);
+            }
+        }
+        lemma_there(all, 3);
+    }
+    object(of)
+}
+
+verus! {
+
+/// A rule's alert level, of which nothing is said here.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExAlert(Alert);
+
+} // verus!
+
+/// The rule around a query, where it has one.
+#[verus_verify(external_body)]
+fn raised(alert: Option<Alert>) -> Json {
+    alert.map_or(
+        Json {
+            at: 0,
+            kind: Is::Null,
+        },
+        Value::json,
+    )
+}
+
+#[verus_spec]
+fn names(of: &[String]) -> Json {
+    let mut all = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec())]
+    for one in of {
+        all.push(text(one));
+    }
+    list(all)
+}
+
+/// Names, each with its pattern.
+#[verus_spec]
+fn patterns(of: &[(String, String)]) -> Json {
+    let mut all = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec())]
+    for (name, pattern) in of {
+        all.push((name.as_str(), text(pattern)));
+    }
+    object(all)
 }
 
 /// How many plans nest in each other, by the inputs of nodes.
@@ -370,7 +493,24 @@ fn inputs(plan: &Json) -> usize {
 /// # Errors
 ///
 /// When the text is too long to say places in.
+#[verus_spec(r =>
+    ensures
+        r matches Ok(it) ==> it.gave_up is Some,
+)]
 pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<Lowered, Refused> {
+    match one_box(profile, query) {
+        Some(module) => Ok(Lowered {
+            module,
+            left_out: Vec::new(),
+            gave_up: Some(because),
+        }),
+        None => Err(Refused::Long),
+    }
+}
+
+/// The module that has one box alone.
+#[verus_verify(external_body)]
+fn one_box(profile: &'static Profile, query: &str) -> Option<Checked> {
     let at = ByteSpan::new(0, query.len());
     let of = Boxed::new(
         &profile.language,
@@ -391,18 +531,11 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
             },
         ),
     ]);
-    seal(draft, &Outline::default(), &Guide::default(), query.len()).map_or(
-        Err(Refused::Long),
-        |module| {
-            Ok(Lowered {
-                module,
-                left_out: Vec::new(),
-                gave_up: Some(because),
-            })
-        },
-    )
+    seal(draft, &Outline::default(), &Guide::default(), query.len()).ok()
 }
 
+/// What a refused draft lacks, in words.
+#[verus_verify(external_body)]
 fn said(broken: &Broken, query: &str) -> String {
     let there = |at: &(usize, usize)| query.get(at.0..at.1).unwrap_or_default().to_owned();
     match broken {

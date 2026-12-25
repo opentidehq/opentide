@@ -191,6 +191,7 @@ mod tested;
 mod texts;
 mod told;
 mod turns;
+mod unicode;
 mod units;
 mod value;
 mod view;
@@ -200,6 +201,7 @@ mod well;
 mod whole;
 mod window;
 mod windowed;
+mod worded;
 mod wording;
 mod words;
 mod work;
@@ -211,6 +213,8 @@ pub use as_text::as_text;
 pub use asked::Asked;
 pub use cast::cast;
 pub use check::{Fault, Where, check};
+#[cfg(verus_keep_ghost)]
+pub use checked::is_form;
 pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
 pub use dates::{date_diff, date_part, fixed_zone};
@@ -246,6 +250,7 @@ pub use sums::list_sum;
 pub use tested::{Testing, test};
 pub use value::Value;
 pub use walk::{Found, all_parts};
+pub use worded::{Tokenizer, all_words};
 pub use wording::{
     change_case, join_texts, position_in_text, replace_text, reverse, split_text, substring,
     text_length, trim, truncate,

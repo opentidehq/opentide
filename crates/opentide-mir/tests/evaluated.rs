@@ -117,6 +117,16 @@ fn environment(of: &Json, open: &Json, pick: Picks) -> Environment {
     }
 }
 
+/// "A list of one value is that value": which of the two it is, the fixtures
+/// don't say.
+fn one(mut of: Vec<Json>) -> Json {
+    if of.len() == 1 {
+        of.remove(0)
+    } else {
+        Json::Array(of)
+    }
+}
+
 /// A value as the fixtures write a result. "A result whose whole reals read as
 /// an int": which of the two a number is, the fixtures don't say.
 fn shown(of: &Value) -> Json {
@@ -126,7 +136,7 @@ fn shown(of: &Value) -> Json {
         Value::Int(n) => json!(n),
         Value::Real(bits) => plain(&json!(f64::from_bits(*bits))),
         Value::Str(s) => json!(s),
-        Value::List(all) => all.iter().map(shown).collect(),
+        Value::List(all) => one(all.iter().map(shown).collect()),
         Value::Map(r) => columns(r),
         Value::Time(_) | Value::Duration(_) | Value::Ip(..) => json!(as_text(of)),
     }
@@ -134,7 +144,7 @@ fn shown(of: &Value) -> Json {
 
 fn plain(of: &Json) -> Json {
     match of {
-        Json::Array(all) => all.iter().map(plain).collect(),
+        Json::Array(all) => one(all.iter().map(plain).collect()),
         Json::Object(all) => all.iter().map(|(k, v)| (k.clone(), plain(v))).collect(),
         #[expect(clippy::cast_possible_truncation, reason = "it is whole and small")]
         Json::Number(n) => match n.as_f64() {
@@ -219,10 +229,7 @@ fn lacks(of: &Lacks) -> String {
         Lacks::Estimate => "estimate".to_owned(),
         Lacks::Order(id) => format!("order {id}"),
         Lacks::Function(of) => match of {
-            Kernel::LetterCase
-            | Kernel::Space
-            | Kernel::Words
-            | Kernel::Regex
+            Kernel::Regex
             | Kernel::Zone
             | Kernel::DateFormat
             | Kernel::Hash

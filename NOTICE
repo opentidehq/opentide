@@ -20,6 +20,13 @@ data/catalogs/ocsf/NOTICE). The catalog holds the core schema and its Linux, mac
 Windows extensions: names, types, uids and enum values with their captions, reformatted;
 the schema's descriptions are not copied.
 
+Unicode Character Database (crates/opentide-unicode/src/tables.rs, generated from
+version 17.0.0 by scripts/engine/sync_unicode_tables.py; and, for the tests only,
+crates/testdata/conformance/unicode/WordBreakTest.txt)
+Copyright (c) 1991-2025 Unicode, Inc.
+Licensed under the Unicode License v3 (crates/opentide-unicode/NOTICE). Only the ranges
+of a few properties, the case mappings and the word breaks are kept, reformatted.
+
 Azure Monitor Logs table reference (data/catalogs/kql/azure-monitor/tables.toml,
 generated from MicrosoftDocs/azure-monitor-docs by
 scripts/engine/sync_azure_monitor_tables.py)

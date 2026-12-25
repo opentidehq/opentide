@@ -19,6 +19,45 @@ fn show(source: &str) -> String {
     out
 }
 
+/// What the proof trusts of `is` and `lexemes`: a contextual word is told in any
+/// ASCII case and by nothing else, and the lexemes are the text's alone.
+#[test]
+fn what_the_proof_trusts_holds() {
+    for word in ["join", "JOIN", "jOiN"] {
+        assert!(super::is(word, "join"), "{word}");
+    }
+    for other in ["", "joi", "joins", " join", "jo\u{131}n", "j\u{f6}in"] {
+        assert!(!super::is(other, "join"), "{other}");
+    }
+    let source = "rule r { events: $e.a = \"b\" nocase // c\n}";
+    let of = |s: &str| {
+        let lexemes = super::lexemes(s);
+        lexemes
+            .iter()
+            .map(|l| (l.kind, l.range))
+            .collect::<Vec<_>>()
+    };
+    // The lexer remembers scans: a text lexed between leaves nothing behind.
+    let first = of(source);
+    for other in ["$e.a = \"b", "/* rule r", "", "`", "/x"] {
+        of(other);
+        assert_eq!(of(source), first, "after {other:?}");
+    }
+    let mut at = 0.into();
+    for (_, range) in of(source) {
+        assert_eq!(range.start(), at);
+        at = range.end();
+    }
+    assert_eq!(usize::from(at), source.len());
+}
+
+/// `missing` names the kind: the proof says nothing of a message.
+#[test]
+fn a_missing_token_is_named() {
+    assert_eq!(super::missing(K::R_PAREN), "expected `)`");
+    assert_eq!(super::missing(K::OVER_KW), "expected `over`");
+}
+
 macro_rules! snapshots {
     ($($name:ident: $source:expr;)*) => {$(
         #[test]

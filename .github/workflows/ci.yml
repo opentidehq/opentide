@@ -89,6 +89,7 @@ jobs:
       website: ${{ steps.plan.outputs.website }}
       node: ${{ steps.plan.outputs.node }}
       wasm: ${{ steps.plan.outputs.wasm }}
+      wasm_modules: ${{ steps.plan.outputs.wasm_modules }}
       ts_packages: ${{ steps.plan.outputs.ts_packages }}
       textmate: ${{ steps.plan.outputs.textmate }}
       gitlab: ${{ steps.plan.outputs.gitlab }}
@@ -1380,12 +1381,13 @@ jobs:
         run: npm test
 
   # The browser module and the WASI language server, each smoke-tested, and the npm packages build
-  # and pack. When the parser layer changes too: a C dependency gained, and the stack a deep parse
-  # needs, show only in WebAssembly.
+  # and pack. When opentide-parse changes too: the stack a deep parse needs shows only in
+  # WebAssembly. For the other crates a pull request runs clippy on the targets (`engine-lint-wasm`),
+  # and the push this job.
   wasm:
     name: Packages / WebAssembly
     needs: changes
-    if: needs.changes.outputs.wasm == 'true'
+    if: needs.changes.outputs.wasm_modules == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -1435,7 +1437,7 @@ jobs:
   wasm-cli:
     name: Packages / WebAssembly command line
     needs: changes
-    if: needs.changes.outputs.wasm == 'true'
+    if: needs.changes.outputs.wasm_modules == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -1752,6 +1754,32 @@ jobs:
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   # --- The one required check -----------------------------------------------------------------
+
+  # A push that fails on development opens an issue, and one that passes closes it: a pull request
+  # leaves the slow tests and most packages to the push, so a break can show first there.
+  push-report:
+    name: Report
+    needs: gate
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/development' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Two reports at once would both look for the open issue before either files: one at a time. A
+    # third drops the second, whose push the third's outdates.
+    concurrency:
+      group: ci-push-report
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # this run's jobs, and the newer pushes
+      issues: write # the one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open or close the issue of a red development
+        run: python3 scripts/ci/run_report.py --title "CI failure on development" --push
 
   # Passes when `changes` succeeded and every other job succeeded or was skipped, which `changes`
   # alone decides. Branch protection requires this name (.github/AGENTS.md, "Required checks").
