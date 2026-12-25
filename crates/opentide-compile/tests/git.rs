@@ -3335,6 +3335,26 @@ fn the_lifetime_base_is_the_merge_base_with_the_default_branch() {
     );
 }
 
+/// `validate`'s compile check reads the merge base of a repository, which an
+/// exclusion's longest lifetime is judged against.
+#[test]
+fn the_compile_check_reads_the_lifetime_base_of_a_repository() {
+    use opentide_workspace::validate::{Committed, CompileCheck};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.yaml", "one\n");
+    git_cmd(&root, &["add", "-A"]);
+    git_cmd(&root, &["commit", "-q", "-m", "a"]);
+    write(&root, "a.yaml", "two\n");
+    let read = opentide_compile::validate::Compilers.read_base().unwrap();
+    let base = read(&root).expect("a base");
+    assert_eq!(
+        base.file(&root.join("a.yaml")),
+        Committed::Text("one\n".to_owned())
+    );
+}
+
 const UUID: &str = "0a0a0a0a-1111-4222-8333-444444444444";
 
 /// On the default branch the merge base of a push is the pushed commit
