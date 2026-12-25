@@ -1,0 +1,1 @@
+- **`opentide lint --fix` names the new file in a query finding** ([#5136](https://github.com/opentidehq/opentide/issues/5136)). A finding of the `queries` check still named the file as it was called before `--fix` renamed it.

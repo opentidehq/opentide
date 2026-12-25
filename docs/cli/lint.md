@@ -88,7 +88,7 @@ When nothing changed, the run passes with `No changed object file to lint`. With
 
 `--file` matches paths as [`validate --file`](./validate.md#selecting-a-file) does. A target that selects no object file fails with exit `1`, and `--json` lists it under `unmatched`.
 
-A narrowed run reports the same findings on a file as a full run would. `--fix` renames only the selected files. The JSON result has `scope` (`changed` or `selected`).
+A narrowed run reports the same findings on a file as a full run would. For an [undeclared table](#undeclared-tables), it lists the other rules that read it too. `--fix` renames only the selected files. The JSON result has `scope` (`changed` or `selected`).
 
 ### Query files
 
@@ -148,6 +148,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | `fix` | Always `null`: `--fix` renames files instead |
 | `explain` | The `opentide explain` command |
 | `assumes` | What the finding takes for granted, if anything |
+| `places` | Only on an [undeclared table](#undeclared-tables): every place that reads it, each with `path`, `uuid`, `platform`, `field_path` and its span |
 
 `allowed` lists the findings that [a comment allows](#allow-one-finding). Each has the keys above, its `reason`, and `comment_line`, the one-based line of the comment.
 
@@ -445,6 +446,26 @@ warning[kql_where_not_first]: `where` is not the first operator after the table 
    │
    ╰─ help: the KQL reference: https://learn.microsoft.com/kusto/query/
 ```
+
+#### Undeclared tables
+
+A table nobody declared needs one fix, however many rules read it. So `lint` reports it once, with the rules that read it. This sample is illustrative:
+
+```text illustrative
+warning[kql_unknown_table]: 'Firewall_CL' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+   ╭─▶ objects/rules/blocked-egress.yaml:18:9
+   │
+18 │         Firewall_CL
+   │         ━━━━━━━━━━━
+   │
+   ├─ also: objects/rules/port-scan.yaml:21:9
+   ╰─ help: declare it once: a [[logsources]] entry with name = "Firewall_CL" and system = "sentinel" in visibility.toml
+```
+
+- This covers `kql_unknown_table`, `kql_table_not_declared`, `spl_dataset_not_declared` and `elastic_dataset_not_declared`.
+- `kql_unknown_table` is a note until the workspace has a [`visibility.toml`](../usage/configuration.md#the-datasets-a-log-source-fills), then a warning. An empty file counts.
+- Each rule keeps its own level. The finding takes the highest one, and leaves out a rule where the lint is `off` or a comment allows it.
+- The editor and the MCP server look at one rule, so they show the table in each rule, at that rule's level.
 
 A placeholder query is left to the `placeholders` check. If the query checker cannot load, `lint` exits `1` with `engine_unavailable`.
 
