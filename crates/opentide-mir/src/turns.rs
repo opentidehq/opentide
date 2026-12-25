@@ -609,7 +609,7 @@ proof fn lemma_by_number(a: int, b: int)
                 formal::once_by_key(steps_of(h.tables@).flatten()),
                 turn_order(turns_of(h.broken@)),
             ),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module),
+            Err(why) => why == Ended::Lacks(Lacks::Range),
         },
 )]
 #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]

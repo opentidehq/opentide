@@ -897,6 +897,77 @@ proof fn lemma_past_anywhere(past: Past, h: History, f: World, g: World, rule: m
     }
 }
 
+/// What a run leaves is what the definition has after one run more.
+#[verifier::spinoff_prover]
+proof fn lemma_next(
+    w: Here,
+    by: Option<&String>,
+    rule: means::Alert,
+    runs: Seq<Run>,
+    i: nat,
+    was: Past,
+    next: Result<Past, Ended>,
+)
+    requires
+        i < runs.len(),
+        !was.off,
+        forall|f: World|
+            f.module == module_of(*w.module) && #[trigger] extends(f.env, given_of(*w.env)) ==> {
+                let g = world(f.module, f.env, runs[i as int]);
+                suits(w, g) && starts(w, by, g)
+            },
+        forall|f: World|
+            f.module == module_of(*w.module) && #[trigger] extends(f.env, given_of(*w.env))
+                ==> past_is(was, formal::history(f.module, rule, f.env, runs, i), f, rule),
+        forall|f: World, h: History| #[trigger]
+            starts(w, by, f) && #[trigger] past_is(was, h, f, rule) ==> leaves(
+                w,
+                next,
+                formal::ran(f, rule, h),
+                h,
+                f,
+                rule,
+            ),
+    ensures
+        forall|f: World|
+            f.module == module_of(*w.module) && #[trigger] extends(f.env, given_of(*w.env))
+                ==> match next {
+                Ok(next) => past_is(
+                    next,
+                    formal::history(f.module, rule, f.env, runs, (i + 1) as nat),
+                    f,
+                    rule,
+                ),
+                Err(Ended::Lacks(what)) => lacking(*w.env, what),
+                Err(_) => false,
+            },
+{
+    assert forall|f: World|
+        f.module == module_of(*w.module) && #[trigger] extends(
+            f.env,
+            given_of(*w.env),
+        ) implies match next {
+        Ok(next) => past_is(
+            next,
+            formal::history(f.module, rule, f.env, runs, (i + 1) as nat),
+            f,
+            rule,
+        ),
+        Err(Ended::Lacks(what)) => lacking(*w.env, what),
+        Err(_) => false,
+    } by {
+        let g = world(f.module, f.env, runs[i as int]);
+        let h = formal::history(f.module, rule, f.env, runs, i);
+        assert(starts(w, by, g));
+        lemma_past_anywhere(was, h, f, g, rule);
+        assert(!h.off);
+        assert(leaves(w, next, formal::ran(g, rule, h), h, g, rule));
+        if let Ok(next) = next {
+            lemma_past_anywhere(next, next_after(formal::ran(g, rule, h), h), g, f, rule);
+        }
+    }
+}
+
 } // verus!
 /// What one run leaves.
 #[verus_verify(spinoff_prover)]
@@ -1051,25 +1122,13 @@ pub(crate) fn history(
         proof_decl! { let ghost was = past; }
         let next = ran(&w, rule, readers, by, past);
         proof! {
-            assert forall|f: World| f.module == module && #[trigger] extends(f.env, given_of(*env)) implies match next {
-                Ok(next) => past_is(
-                    next, formal::history(module, formal_rule, f.env, runs, (i + 1) as nat), f, formal_rule),
-                Err(Ended::Lacks(what)) => lacking(*env, what),
-                Err(_) => false,
-            } by {
+            assert forall|f: World| f.module == module && #[trigger] extends(f.env, given_of(*env)) implies {
                 let g = world(module, f.env, runs[i as int]);
-                let h = formal::history(module, formal_rule, f.env, runs, i as nat);
+                suits(w, g) && starts(w, by, g)
+            } by {
                 assert(runs[i as int] == run_of(*t, i as nat, turns@[i as int]));
-                assert(suits(w, g));
-                assert(starts(w, by, g));
-                lemma_past_anywhere(was, h, f, g, formal_rule);
-                assert(!h.off);
-                assert(leaves(w, next, formal::ran(g, formal_rule, h), h, g, formal_rule));
-                if let Ok(ref next) = next {
-                    lemma_past_anywhere(
-                        *next, next_after(formal::ran(g, formal_rule, h), h), g, f, formal_rule);
-                }
             }
+            lemma_next(w, by, formal_rule, runs, i as nat, was, next);
         }
         past = next?;
         raised = keep_run(&budget, &past, had, raised)?;

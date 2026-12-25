@@ -603,6 +603,39 @@ proof fn lemma_read(
     }
 }
 
+/// What a state machine finds is what is looked for, where that is pending.
+#[verifier::spinoff_prover]
+proof fn lemma_waits(w: Here, h: Hunt, p: Plan, at: Scope, read: Seq<Met>, r: Result<Seq<Found>, Ended>)
+    requires
+        is_ready(w, h, p),
+        found_of(read) == sorted(
+            formal::once_by_key(crate::hunt::steps_of(h.tables@).flatten()),
+            turn_order(turns_of(h.broken@)),
+        ),
+        forall|f: World, s: Sees| suits(w, f) ==> (#[trigger] search(h, p, f, s)).seq.pick is Pending,
+        forall|f: World, s: Sees| is_here(w, at, f, s) ==> agrees(
+            w,
+            r,
+            output_of(#[trigger] formal::pending(search(h, p, f, s), found_of(read))),
+        ),
+    ensures
+        forall|f: World, s: Sees| #[trigger] is_here(w, at, f, s) ==> agrees(
+            w,
+            r,
+            looked(f.env, search(h, p, f, s.part(3)), s),
+        ),
+{
+    assert forall|f: World, s: Sees| #[trigger] is_here(w, at, f, s) implies agrees(
+        w,
+        r,
+        looked(f.env, search(h, p, f, s.part(3)), s),
+    ) by {
+        assert(is_here(w, at, f, s.part(3)));
+        let x = search(h, p, f, s.part(3));
+        assert(agrees(w, r, output_of(formal::pending(x, found_of(read)))));
+    }
+}
+
 } // verus!
 
 /// The occurrences that are output.
@@ -630,17 +663,7 @@ fn look<'a>(
     if matches!(pick, PickKind::Pending) {
         let read = read_once(h)?;
         let r = pending(w, h, p, &read, at);
-        proof! {
-            assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
-                *w,
-                to_founds(r),
-                looked(f.env, search(*h, *p, f, s.part(3)), s),
-            ) by {
-                assert(is_here(*w, at, f, s.part(3)));
-                let x = search(*h, *p, f, s.part(3));
-                assert(agrees(*w, to_founds(r), output_of(formal::pending(x, found_of(read@)))));
-            }
-        }
+        proof! { lemma_waits(*w, *h, *p, at, read@, to_founds(r)); }
         return r;
     }
     let none: Vec<Met<'a>> = Vec::new();
