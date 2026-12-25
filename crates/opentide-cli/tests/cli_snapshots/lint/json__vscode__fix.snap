@@ -7,12 +7,14 @@ exit: 0
 
 ━━━ stdout · json, 1 lines
 {
+  "allowed": [],
   "checks": [
     "filenames",
     "metadata",
     "recommended",
     "placeholders",
-    "queries"
+    "queries",
+    "rules"
   ],
   "command": "lint",
   "count": 6,
@@ -136,7 +138,7 @@ exit: 0
       "code": "filename_mismatch",
       "column": null,
       "end_column": null,
-      "end_line": null,
+      "end_line": 1,
       "expected": "detections/rules/suspicious-lsass-access.yaml",
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
@@ -146,12 +148,12 @@ exit: 0
       "group": "hygiene",
       "help": null,
       "level_from": "default",
-      "line": null,
+      "line": 1,
       "message": "Filename \"custom-folder-rule.yaml\" does not match slugify(name)=\"suspicious-lsass-access\"",
       "path": "detections/rules/suspicious-lsass-access.yaml",
       "severity": "warning",
       "uuid": "ff8bf67e-64dc-460d-b5df-48db643f3560",
-      "yaml_line": null
+      "yaml_line": 0
     }
   ],
   "fixed": 1,
@@ -164,6 +166,7 @@ exit: 0
   "status": "issues",
   "summary": {
     "advisories": 0,
+    "allowed": 0,
     "errors": 0,
     "files": 3,
     "findings": 5,

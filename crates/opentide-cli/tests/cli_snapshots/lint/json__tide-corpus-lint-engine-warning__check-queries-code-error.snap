@@ -7,6 +7,7 @@ exit: 0
 
 ━━━ stdout · json, 1 lines
 {
+  "allowed": [],
   "checks": [
     "queries"
   ],
@@ -51,6 +52,7 @@ exit: 0
   "status": "issues",
   "summary": {
     "advisories": 0,
+    "allowed": 0,
     "errors": 1,
     "files": 12,
     "findings": 1,
