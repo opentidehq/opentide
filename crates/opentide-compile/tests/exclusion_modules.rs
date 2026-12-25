@@ -25,7 +25,11 @@ use opentide_lower::session::Lowered;
 use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 
-const FILES: [(PlatformId, &str); 5] = [
+const FILES: [(PlatformId, &str); 6] = [
+    (
+        PlatformId::Exabeam,
+        include_str!("fixtures/exclusions/exabeam.yaml"),
+    ),
     (
         PlatformId::Sentinel,
         include_str!("fixtures/exclusions/sentinel.yaml"),
@@ -60,6 +64,9 @@ fn lower(platform: PlatformId, query: &str) -> Lowered {
         PlatformId::Datadog => {
             opentide_lower::datadog::lower(query, opentide_datadog::Profile::Rule)
         }
+        PlatformId::Exabeam => {
+            opentide_lower::exabeam::lower(query, opentide_exabeam::Profile::Rule)
+        }
         PlatformId::GoogleSecops => opentide_lower::yaral::lower(query),
         other => panic!("{} has no lowering here", other.as_str()),
     }
@@ -81,6 +88,7 @@ fn written(
         entry["owner"] = "o".into();
     }
     let block = match platform {
+        PlatformId::Exabeam => Json::object([("sequences", Json::Array(Vec::new()))]),
         PlatformId::GoogleSecops => Json::object([("condition", Json::str("$e"))]),
         PlatformId::Datadog => Json::object([(
             "cases",
@@ -302,7 +310,9 @@ fn every_exclusion_is_named() {
                 return;
             }
             if members.get("node") == Some(&json!("filter")) {
-                assert_eq!(members["from"], "rule", "{}", case.name);
+                // The engine's own: a context table without rows gives no alert at all.
+                let engine = case.name == LOOKUP && members["from"] == "engine";
+                assert!(engine || members["from"] == "rule", "{}", case.name);
                 on_filters.extend(of);
                 objects(&members["where"], &mut |inner| {
                     assert_eq!(inner.get("at"), None, "{}: {inner:?}", case.name);
@@ -319,6 +329,10 @@ fn every_exclusion_is_named() {
         assert_eq!(case.named.left_out, [], "{}", case.name);
     }
 }
+
+/// An entry that looks a value up in a context table. Nobody gave the table's key
+/// column, a box that may fail the run, so its test stays in the query's filter.
+const LOOKUP: &str = "exabeam/\"raw\"";
 
 /// The module without the filters that name an exclusion.
 fn without_exclusions(part: &Value) -> Value {
@@ -365,7 +379,7 @@ fn without_defaults(part: &Value) -> Value {
 /// same places.
 #[test]
 fn the_rest_is_the_author_s_query() {
-    for case in cases() {
+    for case in cases().into_iter().filter(|case| case.name != LOOKUP) {
         let own = lower(case.platform, &case.base);
         let expected: Vec<_> = own.left_out.iter().map(|one| one.at).collect();
         let found: Vec<_> = case

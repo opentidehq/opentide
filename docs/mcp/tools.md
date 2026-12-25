@@ -546,7 +546,7 @@ Says what a query or a rule does, as `opentide explain query` ([a query or a rul
 }
 ```
 
-The result has `rule` (`null` for a query) and `queries`, each with `platform`, `language`, `label`, `query`, `reason`, `open`, `not_computed`, `limits`, `left_out`, `missing` and `module`. A query without a module has `module: null` and says why in `reason`.
+The result has `rule` (`null` for a query) and `queries`, each with `platform`, `language`, `label`, `query`, `sent`, `exclusions`, `reason`, `open`, `not_computed`, `limits`, `left_out`, `missing` and `module`. A query without a module has `module: null` and says why in `reason`. A rule's exclusions are filters of its module, [each by its name](../cli/explain.md#exclusions); `query` is the text without them and `sent` the one deploy sends.
 
 ## run_query
 

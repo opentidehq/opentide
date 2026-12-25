@@ -144,6 +144,16 @@ pub fn assemble_written(
     .ok_or_else(|| CompileError::failed(DISPLAY, "its exclusions have no place in its text"))
 }
 
+/// The rule's text with no exclusion: what the pieces of [`assemble_written`] that are
+/// the author's are places in.
+///
+/// # Errors
+///
+/// [`assemble`]'s.
+pub fn own_text(cx: &Context<'_>, rule: &Rule) -> Result<String, CompileError> {
+    Ok(assembled(cx, rule, &block_node(rule)?)?.text)
+}
+
 /// The rule `own` with what `events`' entries add at the end of its `events`,
 /// indented as a section's lines are.
 fn around(own: &AssembledRule, events: &Written) -> Option<Written> {
