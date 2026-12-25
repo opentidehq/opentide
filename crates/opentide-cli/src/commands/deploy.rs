@@ -2262,6 +2262,144 @@ mod tests {
             .collect();
         assert_eq!(headings, ["  lab", "  prod", "  "]);
     }
+
+    /// A `detail` or `advice` that is empty, or no text, prints no line.
+    #[test]
+    fn an_empty_or_non_text_detail_or_advice_is_no_line() {
+        let mut dry = failed(String::new());
+        dry.outcome
+            .data
+            .insert("detail".to_owned(), Json::str("why"));
+        assert_eq!(dry.detail().as_deref(), Some("why"));
+        dry.outcome.data.insert("detail".to_owned(), Json::str(""));
+        dry.outcome.data.insert("advice".to_owned(), Json::Int(1));
+        assert_eq!(dry.detail(), None);
+        assert_eq!(dry.advice(), None);
+    }
+
+    /// A result with no `changes` plans no rule, so no promotion is said to
+    /// be planned.
+    #[test]
+    fn a_result_without_changes_plans_no_uuid() {
+        let result = Json::object([("message", Json::str("nothing"))]);
+        assert_eq!(planned_uuids(&result), Vec::<String>::new());
+    }
+
+    /// A summary with no `disable` count is left as it is.
+    #[test]
+    fn a_plan_that_counts_no_disable_is_not_uncounted() {
+        let message = "Plan: 1 to delete, 2 to disable";
+        let mut dry = failed(String::new());
+        dry.outcome.message = message.to_owned();
+        uncount_disables(&mut dry, 1);
+        assert_eq!(dry.outcome.summary.get("disable"), None);
+        assert_eq!(dry.outcome.message, message);
+    }
+
+    /// The header names only what the plan holds: no scope without both
+    /// counts as whole numbers, no strategy without a list of them.
+    #[test]
+    fn the_header_leaves_out_a_scope_and_strategies_it_cannot_read() {
+        let result = Json::parse(r#"{"strategies":"RELEASE"}"#).unwrap();
+        let mut summary = Object::new();
+        summary.insert("platforms".to_owned(), Json::str("1"));
+        summary.insert("tenants".to_owned(), Json::str("1"));
+        assert_eq!(
+            plan_header(&result, &summary).as_plain(),
+            "Deploy plan · dry run, nothing is sent"
+        );
+        summary.insert("platforms".to_owned(), Json::Int(1));
+        assert_eq!(
+            plan_header(&result, &summary).as_plain(),
+            "Deploy plan · dry run, nothing is sent"
+        );
+    }
+
+    #[test]
+    fn a_value_that_is_no_text_is_shown_as_its_document() {
+        assert_eq!(json_text(Some(&Json::Int(5))), "5");
+        assert_eq!(json_text(Some(&Json::Bool(true))), "true");
+        assert_eq!(json_text(Some(&Json::Null)), "");
+        assert_eq!(json_text(None), "");
+    }
+
+    /// Row 3c: a kept row reads `kept`, and says who takes it over.
+    #[test]
+    fn a_kept_row_says_it_is_left_to_the_production_run() {
+        let cells = row_cells(
+            r#"{"action":"delete","kept":true,"name":"Rule","status":"REMOVED"}"#,
+            None,
+        );
+        assert_eq!(cells[0], format!("{} kept", glyphs::SKIP));
+        assert_eq!(
+            cells[3],
+            "status REMOVED · bound in deployment state, left to the production run"
+        );
+        let bare = row_cells(r#"{"action":"delete","kept":true,"name":"Rule"}"#, None);
+        assert_eq!(
+            bare[3],
+            "bound in deployment state, left to the production run"
+        );
+    }
+
+    #[test]
+    fn a_plan_with_an_empty_list_of_changes_draws_nothing() {
+        let result = Json::parse(r#"{"changes":[]}"#).unwrap();
+        assert!(plan_view(&result, &Object::new(), &Names::new()).is_empty());
+    }
+
+    /// What the plan's result holds in a shape the envelope does not expect:
+    /// a warning that is no text is kept as its document, an `error` that is
+    /// no text gives way to the message, and `diagnostics` that are no list
+    /// frame nothing.
+    #[test]
+    fn a_result_of_another_shape_keeps_the_message_and_frames_nothing() {
+        let mut payload = Object::new();
+        for (key, value) in [
+            ("status", Json::str("failed")),
+            ("message", Json::str("the plan failed")),
+            (
+                "warnings",
+                Json::Array(vec![Json::str("first"), Json::Int(2)]),
+            ),
+            ("error", Json::Int(7)),
+            ("diagnostics", Json::str("none")),
+        ] {
+            payload.insert(key.to_owned(), value);
+        }
+        let outcome = dry_run::Outcome {
+            payload,
+            exit_code: 1,
+            summary: None,
+            outcome_kind: None,
+            outcome_line: None,
+            usage: None,
+            refused: Vec::new(),
+        };
+        let dry = from_outcome(outcome, true);
+        assert_eq!(dry.warnings, ["first", "2"]);
+        assert_eq!(
+            dry.outcome
+                .failure
+                .map(|failure| failure.message)
+                .as_deref(),
+            Some("the plan failed")
+        );
+        assert!(dry.diagnostics.is_empty(), "{:?}", dry.diagnostics);
+    }
+
+    #[test]
+    fn a_warning_finding_is_framed_as_a_warning() {
+        let framed = |severity: &str| {
+            plan_diagnostic(&Json::object([
+                ("severity", Json::str(severity)),
+                ("message", Json::str("m")),
+            ]))
+            .severity
+        };
+        assert_eq!(framed("warning"), Severity::Warning);
+        assert_eq!(framed("error"), Severity::Error);
+    }
 }
 
 #[cfg(test)]

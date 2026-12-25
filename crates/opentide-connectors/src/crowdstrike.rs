@@ -557,9 +557,10 @@ fn same_instant(sent: &str, held: &str) -> bool {
 /// `resources` omit the id with no `errors` or with only errors of code
 /// `404`, or a 404 whose `errors` name the id. A 404 that does not name it
 /// is the route's ([`AuditFailure::Route`]); a body that is not the
-/// `resources`/`errors` envelope, an item that is not an object, two items
-/// for one id, or an omitted id the answer also lists another error for is
-/// unreadable, never a pass (RFC 0024: uncertain is changed).
+/// `resources`/`errors` envelope (an `errors` that is no list among them,
+/// #5366), an item that is not an object, two items for one id, or an omitted
+/// id the answer also lists another error for is unreadable, never a pass
+/// (RFC 0024: uncertain is changed).
 ///
 /// CrowdStrike's own Terraform provider documents both readings (#3849): the
 /// read of a deleted rule answers `200` with a `404` error in `errors`, and
@@ -579,10 +580,15 @@ pub fn held_rule(
 ) -> Result<Option<Json>, AuditError> {
     let errors = body
         .and_then(|body| body.get("errors"))
-        .and_then(Json::as_array);
+        .filter(|errors| !matches!(errors, Json::Null));
+    let listed = errors.and_then(Json::as_array);
     match status {
         200..=299 => {
             let unreadable = || AuditError::with_status(AuditFailure::Unreadable, status);
+            // An error in another form than a list is one all the same.
+            if errors.is_some() && listed.is_none() {
+                return Err(unreadable());
+            }
             let resources = body
                 .and_then(|body| body.get("resources"))
                 .and_then(Json::as_array)
@@ -598,7 +604,7 @@ pub fn held_rule(
                     named.push(item);
                 }
             }
-            match (named.as_slice(), errors) {
+            match (named.as_slice(), listed) {
                 ([one], _) => Ok(Some((*one).clone())),
                 ([], None) => Ok(None),
                 ([], Some(errors)) if errors.iter().all(not_found_error) => Ok(None),
@@ -606,7 +612,7 @@ pub fn held_rule(
             }
         }
         404 => {
-            let names_the_rule = errors.is_some_and(|errors| {
+            let names_the_rule = listed.is_some_and(|errors| {
                 errors.iter().any(|error| {
                     error
                         .get("message")
@@ -2730,6 +2736,7 @@ mod tests {
         assert_eq!(one.unwrap().unwrap().get("name"), Some(&"a".into()));
         let omitted = |text| held_of(200, text).unwrap();
         assert_eq!(omitted(r#"{"resources":[],"errors":[]}"#), None);
+        assert_eq!(omitted(r#"{"resources":[],"errors":null}"#), None);
         assert_eq!(omitted(r#"{"resources":[]}"#), None);
         assert_eq!(omitted(r#"{"resources":[{"id":"r2"}]}"#), None);
         // CrowdStrike's read of a deleted rule: `200` with a `404` error,
@@ -2767,6 +2774,11 @@ mod tests {
             r#"{"resources":[],"errors":[{"code":404},{"code":500}]}"#,
             r#"{"resources":[],"errors":[{"code":"404"}]}"#,
             r#"{"resources":[],"errors":[{"message":"not found"}]}"#,
+            // An error in any form, not only a list of them.
+            r#"{"resources":[],"errors":{"code":404,"message":"denied"}}"#,
+            r#"{"resources":[],"errors":{}}"#,
+            r#"{"resources":[],"errors":"denied"}"#,
+            r#"{"resources":[{"id":"r1"}],"errors":{"message":"x"}}"#,
         ] {
             let error = held_of(200, text).unwrap_err();
             assert_eq!(error.class, AuditFailure::Unreadable, "{text}");

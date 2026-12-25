@@ -420,6 +420,10 @@ changes, under `PR gate`, and on every push and the nightly.
   returns an `Option` (`TokenKind::new`), so the function that needs it takes the type and cannot
   fail (`TokenSet::with`). A value known at build time is checked in a `const { }` block
   (`token_set!`), where a failure stops the build and never a run.
+- **A type invariant that plain code can break.** Verus holds it only where it reads the code that
+  builds or changes the type. Put every such function under `#[verus_verify]`, write `Default` and
+  `Deserialize` by hand there, and keep the fields private. `cargo xtask verify-scope` names what
+  is left.
 - **A private field in a public contract.** State the contract on a `closed spec fn view(self)`
   and write `ensures r@ == ...`.
 - **A type from another crate.** Declare it with `#[verifier::external_type_specification]`

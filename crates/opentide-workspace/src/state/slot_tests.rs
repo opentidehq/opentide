@@ -398,3 +398,35 @@ fn a_replay_of_two_runs_keeps_both_ids() {
         }
     }
 }
+
+/// A slot whose record binds nothing is left as it is, and nothing is asked.
+#[test]
+fn a_slot_with_no_record_binding_is_kept() {
+    let slot = Slot {
+        shard: Some("7"),
+        shard_replaces: None,
+        bound: None,
+        bound_replaces: None,
+        displaced: Vec::new(),
+        duplicates: Vec::new(),
+    };
+    let merge = Merge {
+        sysdig: false,
+        stored: true,
+        confirmed: true,
+        open: false,
+    };
+    let folding = fold_slot(&slot, merge, None);
+    assert!(
+        matches!(
+            folding,
+            Folding::Step(FoldStep {
+                fate: Fate::Kept,
+                list_replaced: false,
+                list_unfinished: false,
+                release_shards: false,
+            })
+        ),
+        "{folding:?}"
+    );
+}

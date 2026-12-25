@@ -49,6 +49,10 @@ mod columns;
 mod ecs;
 mod embedded;
 mod highlight;
+// The grammar the parser is proved equal to: read by a proof run alone.
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 // The lexer, the parser and the kinds: public but hidden, as the typed AST, for the crate's
 // corpus, tree and conformance tests (`tests/`). Not an API.
 #[doc(hidden)]

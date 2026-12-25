@@ -10,7 +10,7 @@ use opentide_sigma::Dialect;
 use opentide_sigma::catalog::{Catalog, CatalogKind, Document, Spec};
 use serde::Deserialize;
 
-use crate::common::{Case, cases, census, corpus, root};
+use crate::common::{Case, census, corpus, modules, root, rows_of_part};
 
 #[test]
 fn every_entry_has_a_row() {
@@ -50,32 +50,58 @@ struct With {
     files: Vec<(String, String)>,
 }
 
+/// Lowers a case as `with` says.
+fn lowered(case: &Case) -> Result<Lowered, Refused> {
+    let with: With = if case.with.is_null() {
+        With::default()
+    } else {
+        serde_json::from_value(case.with.clone()).unwrap()
+    };
+    let files: Vec<(&str, &str)> = with
+        .files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    let dialect = if with.harfanglab {
+        Dialect::HarfangLab
+    } else {
+        Dialect::Standard
+    };
+    lower(
+        &case.query,
+        &Context {
+            dialect,
+            files: &files,
+        },
+    )
+}
+
 #[test]
-fn every_case_gives_its_rows() {
-    cases(profile(), |case: &Case| {
-        let with: With = if case.with.is_null() {
-            With::default()
-        } else {
-            serde_json::from_value(case.with.clone()).unwrap()
-        };
-        let files: Vec<(&str, &str)> = with
-            .files
-            .iter()
-            .map(|(name, text)| (name.as_str(), text.as_str()))
-            .collect();
-        let dialect = if with.harfanglab {
-            Dialect::HarfangLab
-        } else {
-            Dialect::Standard
-        };
-        lower(
-            &case.query,
-            &Context {
-                dialect,
-                files: &files,
-            },
-        )
-    });
+fn every_case_gives_its_module() {
+    modules(profile(), lowered);
+}
+
+/// How many tests share the rows: together they are too slow for a pull request (#5329).
+const PARTS: usize = 4;
+
+#[test]
+fn every_case_gives_its_rows_part_0() {
+    rows_of_part(profile(), 0, PARTS, lowered);
+}
+
+#[test]
+fn every_case_gives_its_rows_part_1() {
+    rows_of_part(profile(), 1, PARTS, lowered);
+}
+
+#[test]
+fn every_case_gives_its_rows_part_2() {
+    rows_of_part(profile(), 2, PARTS, lowered);
+}
+
+#[test]
+fn every_case_gives_its_rows_part_3() {
+    rows_of_part(profile(), PARTS - 1, PARTS, lowered);
 }
 
 /// The rules of a folder of the repository's test data, by name.

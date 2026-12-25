@@ -515,6 +515,12 @@ fn a_delete_the_read_does_not_confirm_gone_fails() {
                 .set_body_json(json!({"data": [], "pagination": {"nextCursor": "abc"}})),
             unreadable.to_owned(),
         ),
+        // An error in any form, not only a list of them.
+        (
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data": [], "errors": {"detail": "denied"}})),
+            unreadable.to_owned(),
+        ),
         (
             ResponseTemplate::new(200).set_body_string("<html>gateway</html>"),
             unreadable.to_owned(),

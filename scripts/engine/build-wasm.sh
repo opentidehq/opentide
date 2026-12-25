@@ -56,8 +56,8 @@ for target in "${targets[@]}"; do
   case "$target" in
     browser)
       rustup target add wasm32-unknown-unknown >/dev/null
-      cargo build --profile wasm-web -p opentide-wasm --target wasm32-unknown-unknown
-      wasm="$target_dir/wasm32-unknown-unknown/wasm-web/opentide_wasm.wasm"
+      cargo build --release -p opentide-wasm --target wasm32-unknown-unknown
+      wasm="$target_dir/wasm32-unknown-unknown/release/opentide_wasm.wasm"
       node "$root/scripts/engine/wasm-smoke.mjs" imports "$wasm"
       if command -v wasm-bindgen >/dev/null 2>&1; then
         out="$target_dir/wasm-bindgen"

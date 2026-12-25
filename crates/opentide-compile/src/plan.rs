@@ -4029,7 +4029,7 @@ pub fn unset_warning(names: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use StatusStrategy::{Deletion, Preview, Release, Universal};
+    use StatusStrategy::{Deletion, Inert, Preview, Release, Universal};
 
     fn json(yaml: &str) -> Json {
         Json::from_node(
@@ -4874,6 +4874,216 @@ mod tests {
         assert_eq!(summary(&with, 1, 1).get("adopt"), Some(&Json::Int(2)));
         assert_eq!(summary(&with, 1, 1).get("create"), Some(&Json::Int(1)));
         assert_eq!(tally(&with)["adopt"], 2);
+    }
+
+    /// The text of every event logged while `run` runs.
+    fn logged<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Events(Arc<Mutex<Vec<String>>>);
+        impl tracing::Subscriber for Events {
+            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+            fn event(&self, event: &tracing::Event<'_>) {
+                struct Text(String);
+                impl tracing::field::Visit for Text {
+                    fn record_debug(
+                        &mut self,
+                        field: &tracing::field::Field,
+                        value: &dyn std::fmt::Debug,
+                    ) {
+                        self.0.push_str(&format!("{}={value:?} ", field.name()));
+                    }
+                }
+                let mut text = Text(String::new());
+                event.record(&mut text);
+                self.0.lock().unwrap().push(text.0);
+            }
+            fn enter(&self, _: &tracing::span::Id) {}
+            fn exit(&self, _: &tracing::span::Id) {}
+        }
+
+        let events = Events::default();
+        let out = tracing::subscriber::with_default(events.clone(), run);
+        let text = events.0.lock().unwrap().clone();
+        (out, text)
+    }
+
+    /// A RELEASE run of the rule files `rules` on Sentinel, `INERT` rules
+    /// being DRAFT and `UNIVERSAL` ones LIVE.
+    fn selected(rules: &[&str], nested: &[&str], log: bool) -> (Selection, Vec<String>) {
+        let fs = opentide_workspace::MemoryFs::new();
+        let mut scope = Scope::default();
+        for (n, text) in rules.iter().enumerate() {
+            let path = PathBuf::from(format!("/ws/objects/rules/{n}.yaml"));
+            fs.write(&path, *text);
+            scope.files.push(path);
+        }
+        scope.nested = nested.iter().map(|name| (*name).to_owned()).collect();
+        let statuses = Statuses(
+            vec![("DRAFT".to_owned(), Inert), ("LIVE".to_owned(), Universal)],
+            None,
+        );
+        let enabled = ["sentinel".to_owned()];
+        let read = |path: &Path| read_object_file(&fs, path);
+        logged(|| {
+            select(
+                &statuses,
+                &scope,
+                &read,
+                &SelectOptions {
+                    runs: &[Release],
+                    wide: false,
+                    keep_deprecated: false,
+                    enabled: &enabled,
+                    folder: "objects/rules",
+                    log,
+                },
+            )
+            .unwrap()
+        })
+    }
+
+    const LIVE: &str = "configurations: {sentinel: {status: LIVE}}\n";
+
+    /// A top-level `uuid` is the rule's, whatever `metadata.uuid` says.
+    #[test]
+    fn a_top_level_uuid_comes_before_the_metadatas() {
+        let rule = format!("name: a\nuuid: top\nmetadata: {{uuid: below}}\n{LIVE}");
+        let (selection, _) = selected(&[&rule], &[], false);
+        assert_eq!(selection.platforms["sentinel"], ["top"]);
+    }
+
+    /// A name that is not text is named as it is written.
+    #[test]
+    fn a_name_that_is_a_number_is_named_as_written() {
+        let rule = "name: 42\nuuid: u\nconfigurations: {sentinel: {status: DRAFT}}\n";
+        let (selection, _) = selected(&[rule], &[], false);
+        assert_eq!(selection.skipped[0].rule, "42");
+    }
+
+    /// The warning for a block no run strategy deploys says so: no run.
+    #[test]
+    fn a_status_no_run_deploys_is_logged_as_deployed_by_no_run() {
+        let rule = "name: a\nuuid: u\nconfigurations: {sentinel: {status: DRAFT}}\n";
+        let (_, events) = selected(&[rule], &[], true);
+        let skipped: Vec<&String> = events
+            .iter()
+            .filter(|event| event.contains("rule_skipped_for_strategy"))
+            .collect();
+        assert_eq!(skipped.len(), 1, "{events:?}");
+        assert!(skipped[0].contains("deployed_by=\"no run\""), "{skipped:?}");
+        let (_, quiet) = selected(&[rule], &[], false);
+        assert_eq!(quiet, Vec::<String>::new());
+    }
+
+    /// A rule with a vendor id on it is logged with the key that carries it.
+    #[test]
+    fn a_vendor_id_on_a_rule_is_logged_with_its_key() {
+        let held = "name: a\nuuid: held\n\
+                    configurations: {sentinel: {status: LIVE, rule_id: 7, rule_id_bundle: 8}}\n";
+        let other = format!("name: b\nuuid: other\n{LIVE}");
+        let (_, events) = selected(&[held, &other], &[], true);
+        let refused: Vec<&String> = events
+            .iter()
+            .filter(|event| event.contains("code=\"external_id_in_rule\""))
+            .collect();
+        assert_eq!(refused.len(), 1, "{events:?}");
+        assert!(
+            refused[0].contains(
+                "rule held still carries vendor ids on the rule (configurations.sentinel.rule_id, \
+                 configurations.sentinel.rule_id_bundle); deploy reads them only from .opentide/states/deployment/"
+            ),
+            "{refused:?}"
+        );
+        let (selection, quiet) = selected(&[held, &other], &[], false);
+        assert_eq!(selection.refused, ["held"]);
+        assert_eq!(quiet, Vec::<String>::new());
+    }
+
+    /// Rule files in subfolders are counted and named in the log.
+    #[test]
+    fn nested_rule_files_are_logged_with_their_count() {
+        let nested = ["objects/rules/sub/a.yaml", "objects/rules/sub/b.yaml"];
+        let (_, events) = selected(&[], &nested, true);
+        assert_eq!(events.len(), 1, "{events:?}");
+        for part in [
+            "deploy_nested_rules_skipped",
+            "count=2",
+            "objects/rules/sub/a.yaml",
+            "objects/rules/sub/b.yaml",
+        ] {
+            assert!(events[0].contains(part), "{part}: {events:?}");
+        }
+        let (selection, quiet) = selected(&[], &nested, false);
+        assert_eq!(selection.warnings.len(), 1);
+        assert_eq!(quiet, Vec::<String>::new());
+    }
+
+    /// A state shard that names a platform which stores no ids is not used,
+    /// for any platform in it.
+    #[test]
+    fn a_shard_naming_a_platform_without_ids_is_unusable() {
+        const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+        let fs = opentide_workspace::MemoryFs::new();
+        let shard = |platforms: &str| {
+            fs.write(
+                format!("/ws/.opentide/states/deployment/{UUID}.json"),
+                format!(
+                    r#"{{"schema":"deployment.state::1.0","object_uuid":"{UUID}","platforms":{{{platforms}}}}}"#
+                ),
+            );
+        };
+        let id = || state_id(&fs, Path::new("/ws"), UUID, "crowdstrike", "lab");
+        shard(r#""crowdstrike":{"lab":"1"}"#);
+        assert_eq!(id().as_deref(), Some("1"));
+        shard(r#""crowdstrike":{"lab":"1"},"sentinel":{"lab":"2"}"#);
+        assert_eq!(id(), None);
+    }
+
+    /// A rules folder whose listing names a file twice (a folder changed while
+    /// it was read) selects the file once.
+    #[test]
+    fn a_name_listed_twice_is_one_rule_file() {
+        use opentide_workspace::fs::{DirEntry, EntryKind};
+
+        struct Twice;
+        impl FileSystem for Twice {
+            fn read(&self, _: &Path) -> std::io::Result<Vec<u8>> {
+                Ok(b"name: a\n".to_vec())
+            }
+            fn kind(&self, path: &Path) -> std::io::Result<EntryKind> {
+                Ok(if path.ends_with("a.yaml") {
+                    EntryKind::File
+                } else {
+                    EntryKind::Dir
+                })
+            }
+            fn read_dir(&self, _: &Path) -> std::io::Result<Vec<DirEntry>> {
+                let entry = DirEntry {
+                    name: "a.yaml".to_owned(),
+                    file_name: "a.yaml".into(),
+                    kind: EntryKind::File,
+                    symlink: false,
+                };
+                Ok(vec![entry.clone(), entry])
+            }
+            fn resolve(&self, path: &Path) -> PathBuf {
+                path.to_path_buf()
+            }
+        }
+
+        let rules = Path::new("/ws/objects/rules");
+        let scope = local_scope(&Twice, rules, "objects/rules");
+        assert_eq!(scope.files, [rules.join("a.yaml")]);
+        assert!(scope.nested.is_empty());
     }
 }
 
