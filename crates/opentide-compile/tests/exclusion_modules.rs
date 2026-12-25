@@ -968,25 +968,24 @@ fn a_filter_takes_away_its_events() {
 /// module, each by its name, and take away what Falco's exceptions do.
 #[test]
 fn an_exception_is_a_filter_of_the_rule() {
-    use opentide_lower::falco;
-    let definitions = falco::Definitions::default();
-    let query = "evt.type = execve and not container.name startswith a";
-    let lower = || falco::lower(query, &definitions).unwrap();
-    let own = value(&lower());
     let file = include_str!("fixtures/exclusions/sysdig.yaml");
     let document = opentide_schema::node::load(file).unwrap();
     let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
-    let block = Json::object([("condition", Json::str(query))]);
-    let filter = |entries: &Value| written_in(PlatformId::Sysdig, &block, "", entries, false);
-    let mut ran = 0;
+    let mut ran = std::collections::BTreeMap::new();
     for case in goldens["cases"].as_array().unwrap() {
-        if case.get("block").is_some() {
+        // The condition of the rule that a tuning changes is not in the workspace.
+        let source = case["part"].as_str().unwrap_or("syscall");
+        if source == "tuning" {
             continue;
         }
-        let Some(written) = filter(&case["exclusions"]) else {
+        let base = case.get("base").unwrap_or(&goldens["base"]);
+        let Some(written) = exceptions(source, base, &case["exclusions"]) else {
+            assert!(case.get("refused").is_some(), "{}", case["name"]);
             continue;
         };
-        let found = value(&excepted(lower(), &written, &definitions).unwrap());
+        assert_eq!(case.get("refused"), None, "{}", case["name"]);
+        let own = value(&falco(source, None));
+        let found = value(&falco(source, Some(&written)));
         let main = &found["plans"]["main"];
         assert_eq!(main["input"], own["plans"]["main"], "{}", case["name"]);
         assert_eq!(main["from"], "rule", "{}", case["name"]);
@@ -1002,31 +1001,100 @@ fn an_exception_is_a_filter_of_the_rule() {
             on_tests.extend(names(members));
         });
         assert_eq!(on_tests, expected, "{}", case["name"]);
-        ran += 1;
+        *ran.entry(source).or_insert(0) += 1;
     }
-    assert!(ran > 8, "{ran}");
+    assert!(ran["syscall"] > 8, "{ran:?}");
+    assert_eq!((ran["windows"], ran["awscloudtrail"]), (3, 1), "{ran:?}");
+}
 
-    let entries = json!([
-        { "name": "x", "match": [{ "field": "container.name", "is": "build-01" }] },
-        { "name": "y", "match": [
-            { "field": "container.name", "starts_with": "scan-" },
-            { "field": "proc.name", "contains": "NMAP" },
-        ] },
-    ]);
-    let lowered = excepted(lower(), &filter(&entries).unwrap(), &definitions).unwrap();
-    let event = |name: &str, process: &str| json!({ "evt.type": "execve", "container.name": name, "proc.name": process });
-    let events = json!([
-        event("BUILD-01", "x"),
-        event("build-02", "x"),
-        event("Scan-7", "nmap"),
-        event("Scan-7", "sh"),
-        event("app", "nmap"),
-    ]);
-    let mut case = run("falco", &lowered, &events, ("ids", json!(["1", "3"])));
-    for event in case["trace"]["events"].as_array_mut().unwrap() {
-        event["source"] = "syscall".into();
+/// The exceptions that deploy writes for `entries` on a rule of this event source, which
+/// has the exceptions `base` of its own.
+fn exceptions(source: &str, base: &Value, entries: &Value) -> Option<Written> {
+    let block = json!({ "source": source, "exceptions": base });
+    written_in(PlatformId::Sysdig, &Json::from(&block), "", entries, false)
+}
+
+/// The module of a Falco condition on this event source, with these exceptions.
+fn falco(source: &str, written: Option<&Written>) -> Lowered {
+    let query = match source {
+        "windows" => "evt.type = PROCESS_CREATE",
+        "awscloudtrail" => "ct.name = CreateUser",
+        _ => "evt.type = execve and not container.name startswith a",
+    };
+    let definitions = opentide_lower::falco::Definitions {
+        source: source.to_owned(),
+        ..opentide_lower::falco::Definitions::default()
+    };
+    let lowered = opentide_lower::falco::lower(query, &definitions).unwrap();
+    match written {
+        Some(written) => excepted(lowered, written, &definitions).unwrap(),
+        None => lowered,
     }
-    let wrong = evaluate(&[case]);
+}
+
+/// An exception takes away the events that its entry matches, in any letter case, on each
+/// event source: a Windows rule's is written as an upper-case text in quotes.
+#[test]
+fn an_exception_takes_away_its_events() {
+    let case = |source: &str, entries: Value, events: &Value, ids: Value| {
+        let lowered = falco(
+            source,
+            Some(&exceptions(source, &json!([]), &entries).unwrap()),
+        );
+        let mut case = run(source, &lowered, events, ("ids", ids));
+        for event in case["trace"]["events"].as_array_mut().unwrap() {
+            event["source"] = source.into();
+        }
+        case
+    };
+    let container = |name: &str, process: &str| json!({ "evt.type": "execve", "container.name": name, "proc.name": process });
+    let process = |line: &str| json!({ "evt.type": "PROCESS_CREATE", "proc.cmdline": line });
+    let user = |name: &str| json!({ "ct.name": "CreateUser", "ct.user": name });
+    let cases = [
+        case(
+            "syscall",
+            json!([
+                { "name": "x", "match": [{ "field": "container.name", "is": "build-01" }] },
+                { "name": "y", "match": [
+                    { "field": "container.name", "starts_with": "scan-" },
+                    { "field": "proc.name", "contains": "NMAP" },
+                ] },
+            ]),
+            &json!([
+                container("BUILD-01", "x"),
+                container("build-02", "x"),
+                container("Scan-7", "nmap"),
+                container("Scan-7", "sh"),
+                container("app", "nmap"),
+            ]),
+            json!(["1", "3"]),
+        ),
+        case(
+            "windows",
+            json!([{ "name": "x", "match": [
+                { "field": "proc.cmdline", "contains": "Program Files\\Sysmon" },
+            ] }]),
+            &json!([
+                process("\"C:\\Program Files\\Sysmon\\a.exe\" -c"),
+                process("c:\\program files\\SYSMON64.exe"),
+                process("C:\\Program Files\\Other\\a.exe"),
+                process("C:\\Program FilesSysmon"),
+            ]),
+            json!(["2", "3"]),
+        ),
+        case(
+            "awscloudtrail",
+            json!([{ "name": "x", "match": [{ "field": "ct.user", "ends_with": "-Deploy" }] }]),
+            &json!([
+                user("ci-deploy"),
+                user("CI-DEPLOY"),
+                user("deploy"),
+                user("ci-deploy-2")
+            ]),
+            json!(["2", "3"]),
+        ),
+    ];
+    let wrong = evaluate(&cases);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
