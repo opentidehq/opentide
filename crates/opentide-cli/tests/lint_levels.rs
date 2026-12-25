@@ -738,3 +738,61 @@ fn every_code_is_in_one_half_of_the_catalogue() {
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+/// Two rules that run the same query are one finding where they share a tenant
+/// (#5137): the routing of a deploy says where, `strategies` and all.
+#[test]
+fn two_rules_with_one_query_are_a_copy_on_a_tenant_they_share() {
+    let scratch = readers("", "SecurityEvent");
+    let ws = scratch.path();
+    let on = |status: &str, tenants: &str| {
+        for path in [RULE, COPY] {
+            let text = std::fs::read_to_string(ws.join(path)).unwrap();
+            let (head, tail) = text.split_once("  sentinel:\n").unwrap();
+            let query = tail.split_once("    query:").unwrap().1;
+            let block = if path == RULE {
+                "    enabled: true\n    status: PRODUCTION\n".to_owned()
+            } else {
+                format!("    enabled: true\n    status: {status}\n    tenants: {tenants}\n")
+            };
+            write(
+                ws,
+                path,
+                &format!("{head}  sentinel:\n{block}    query:{query}"),
+            );
+        }
+        all_of(ws, "query_copied", &[])
+    };
+    let found = on("PRODUCTION", "[]");
+    let [finding] = found.as_slice() else {
+        panic!("{found:?}")
+    };
+    assert_eq!(finding["severity"], "warning");
+    assert_eq!(finding["check"], "queries");
+    assert_eq!(finding["path"], COPY.min(RULE));
+    assert_eq!(
+        finding["field_path"],
+        json!(["configurations", "sentinel", "query"])
+    );
+    assert_eq!(
+        finding["message"],
+        "another rule runs the same query on Microsoft Sentinel: the alerts come twice, or a copy was not changed"
+    );
+    assert_eq!(finding["help"], "fix the copy, or keep one of the rules");
+    let mut both = vec![COPY, RULE];
+    both.sort_unstable();
+    assert_eq!(paths(finding), both);
+    // Under `--file` it is compared with the rule that is not selected.
+    assert_eq!(all_of(ws, "query_copied", &["--file", RULE]).len(), 1);
+    // On another tenant, on one it does not reach, and on one that is unknown.
+    assert!(on("PRODUCTION", "[lab]").is_empty());
+    assert!(on("STAGING", "[]").is_empty());
+    assert!(on("PRODUCTION", "[elsewhere]").is_empty());
+    // Without a configured tenant, a block is where it says.
+    write(
+        ws,
+        ".opentide/configurations/platforms/sentinel.toml",
+        "[platform]\nenabled = true\n",
+    );
+    assert_eq!(on("PRODUCTION", "[elsewhere]").len(), 1);
+}

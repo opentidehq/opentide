@@ -9,7 +9,8 @@
 //! - `file: objects/threats/x.yaml`, where the object is;
 //! - `declared: SigninLogs, Audit_CL`, the log sources of `visibility.toml`;
 //! - `lint.toml: filenames.pattern = 'x'`, a line of `lint.toml`;
-//! - `tenant: live`, a tenant of the platform that sets nothing else.
+//! - `tenant: live`, a tenant of the platform that sets nothing else;
+//! - `rule: Name`, above each query of an example of several rules.
 //!
 //! An object with a `metadata` of its own is whole: nothing is added to it.
 //!
@@ -123,7 +124,10 @@ fn block(platform: &str, language: &str, query: &str) -> String {
         "bitdefender" | "harfanglab" => ("yara:\n  signature: |\n".to_owned(), 4),
         _ => ("query: |\n".to_owned(), 2),
     };
-    let body = format!("status: PRODUCTION\n{keys}{}", indented(query, depth));
+    let body = format!(
+        "enabled: true\nstatus: PRODUCTION\n{keys}{}",
+        indented(query, depth)
+    );
     format!("{platform}:\n{}", indented(&body, 2))
 }
 
@@ -133,6 +137,19 @@ fn said<'t>(text: &'t str, key: &str) -> Option<&'t str> {
         .map(|line| line.trim_start_matches(['/', '#', '`', ' ']))
         .find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
         .map(|value| value.trim_end_matches(['`', ' ']))
+}
+
+/// The rules of an example of several, each with its name and its query.
+fn rules(text: &str) -> Vec<(&str, &str)> {
+    text.split("// rule: ")
+        .skip(1)
+        .filter_map(|rule| rule.split_once('\n'))
+        .collect()
+}
+
+/// The query of the example's first rule: all of it, where it names none.
+fn first(text: &str) -> &str {
+    rules(text).first().map_or(text, |(_, query)| query)
 }
 
 /// The top-level keys of a part of an object.
@@ -208,11 +225,17 @@ fn codes(example: &Example, platform: &Platform) -> (BTreeSet<String>, BTreeSet<
             file
         }
         language => {
+            for (n, (name, query)) in rules(&example.text).into_iter().enumerate().skip(1) {
+                let other = object(&block(platform.id, language, query))
+                    .replace("name: Example\n", &format!("name: {name}\n"))
+                    .replace("-8003-000000000001", &format!("-8003-{:012}", n + 1));
+                write(at, &format!("objects/rules/example-{n}.yaml"), &other);
+            }
             let file = said(&example.text, "file").unwrap_or("objects/rules/example.yaml");
             let text = if language == "yaml" {
                 object(&example.text)
             } else {
-                object(&block(platform.id, language, &example.text))
+                object(&block(platform.id, language, first(&example.text)))
             };
             write(at, file, &text);
             file.to_owned()

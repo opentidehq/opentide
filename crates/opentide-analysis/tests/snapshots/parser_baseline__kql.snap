@@ -11621,6 +11621,7 @@ kql_parse_error error 0:33-0:34 KQL syntax error: expected an expression
 16..24 keyword
 25..33 property
 == corpus/kql/dynamic_literal__valid.kql
+name_unused information 1:4-1:10 `Limits` is defined, and nothing reads it: is a line missing that used it?
 0..3 keyword
 4..11 variable
 12..13 operator
@@ -12186,6 +12187,7 @@ kql_parse_error error 0:4-0:5 KQL syntax error: expected a name
 25..29 keyword
 30..31 number
 == corpus/kql/let_statement__valid.kql
+name_unused information 0:4-0:5 `x` is defined, and nothing reads it: is a line missing that used it?
 0..3 keyword
 4..5 variable
 6..7 operator
@@ -12852,6 +12854,7 @@ kql_parse_error error 0:34-0:36 KQL syntax error: expected an expression
 34..36 keyword
 37..45 property
 == corpus/kql/table_pattern__valid.kql
+name_unused information 0:4-0:10 `events` is defined, and nothing reads it: is a line missing that used it?
 0..3 keyword
 4..10 variable
 11..12 operator

@@ -106,6 +106,7 @@ The evasion lints build on the [Adversarial Detection Engineering framework](htt
 | [`falco_unknown_rule`](#falco_unknown_rule) | reliability | warning | Sysdig Secure | A tuning (`append_to_rule`) names a rule the Falco default rules do not define: Falco refuses the append, and on Sysdig the tenant must have that rule. |
 | [`falco_unsafe_na_check`](#falco_unsafe_na_check) | reliability | warning | Sysdig Secure | A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the field may hold that text. |
 | [`falco_value_type`](#falco_value_type) | reliability | warning | Sysdig Secure | The value cannot be parsed as the field's type (a number, `true` or `false`, an IP address or network, a hex string for `bcontains`); Falco refuses to load the rule. |
+| [`false_positives_empty`](#false_positives_empty) | triage | info | Elastic Security, HarfangLab | The rule says nothing about its false alarms. |
 | [`filename_mismatch`](#filename_mismatch) | hygiene | warning | All | The file name does not follow the convention. |
 | [`filename_pattern`](#filename_pattern) | hygiene | warning | All | The file name does not match the configured pattern. |
 | [`google_secops_live_frequency_unavailable`](#google_secops_live_frequency_unavailable) | portability | warning | Google Security Operations | `run_frequency` is `LIVE` on a multi-event rule: Google stores `LIVE_CUSTOMIZABLE`, so the block differs from the tenant on every deploy. |
@@ -163,8 +164,10 @@ The evasion lints build on the [Adversarial Detection Engineering framework](htt
 | [`microsoft_defender_nrt_query`](#microsoft_defender_nrt_query) | reliability | warning | Microsoft Defender | A `frequency: NRT` rule's query is one Defender documents it cannot run continuously: it reads more than one table or a table outside the NRT list, joins, unions, uses externaldata, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`. |
 | [`microsoft_defender_unprojected_output`](#microsoft_defender_unprojected_output) | triage | info | Microsoft Defender | The query returns columns no entity, action, custom detail or alert placeholder uses, from which Defender derives entity mappings of its own. |
 | [`name_missing`](#name_missing) | hygiene | error | All | The object has no name. |
+| [`name_unused`](#name_unused) | reliability | info | Microsoft Sentinel, Microsoft Defender | The query defines a name that nothing reads. |
 | [`nested_object_file`](#nested_object_file) | hygiene | warning | All | An object file is in a subfolder. |
 | [`placeholder`](#placeholder) | hygiene | warning | All | A value opentide new filled in is still there. |
+| [`query_copied`](#query_copied) | hygiene | warning | All | Two rules on one platform run the same query. |
 | [`recommended_field_missing`](#recommended_field_missing) | hygiene | info | All | A field the templates ask for is missing. |
 | [`reviewed_before_modified`](#reviewed_before_modified) | hygiene | warning | All | The review is older than the last change. |
 | [`risk_band`](#risk_band) | triage | warning | Elastic Security | Elastic: the risk score is outside its severity's band. |
@@ -204,6 +207,7 @@ The evasion lints build on the [Adversarial Detection Engineering framework](htt
 | [`splunk_real_time_bounds`](#splunk_real_time_bounds) | reliability | warning | Splunk Enterprise Security | Splunk: a real-time rule with an ordinary time never runs. |
 | [`sysdig_list_self_reference`](#sysdig_list_self_reference) | reliability | warning | Sysdig Secure | A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one. |
 | [`technique_not_enterprise`](#technique_not_enterprise) | portability | warning | Elastic Security | Elastic: the technique is not in the Enterprise matrix, so deploy skips it. |
+| [`technique_removed`](#technique_removed) | hygiene | advisory | All | The rule names an ATT&CK technique that has been removed. |
 | [`threshold_lookback`](#threshold_lookback) | noise | warning | Elastic Security | Elastic: a threshold rule's windows overlap, so alerts repeat. |
 | [`yaml_parse`](#yaml_parse) | hygiene | error | All | The file does not parse. |
 | [`yara_engine_version`](#yara_engine_version) | portability | warning | HarfangLab | This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule. |
@@ -4767,6 +4771,74 @@ falco_value_type = "off"
 
 - [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
+## false_positives_empty
+
+The rule says nothing about its false alarms.
+
+Severity: info. Group: triage. Platforms: Elastic Security, HarfangLab.
+
+**Nothing about false alarms.** Whoever wrote the rule usually knows one harmless cause. The analyst who gets the alert does not.
+
+### Reported
+
+It tells the analyst nothing.
+
+```yaml
+elastic:
+  status: PRODUCTION
+  type: eql
+  language: eql
+  scheduling:
+    interval: 5m
+    lookback: 10m
+  query: process where process.name == "reg.exe"
+  false_positives:
+    - Unknown
+```
+
+### Not reported
+
+A cause, and how to tell.
+
+```yaml
+elastic:
+  status: PRODUCTION
+  type: eql
+  language: eql
+  scheduling:
+    interval: 5m
+    lookback: 10m
+  query: process where process.name == "reg.exe"
+  false_positives:
+    - Backup agents that read the registry hive each night, started by svc_backup
+```
+
+### How to fix
+
+Name one harmless cause, and how to recognise it.
+
+### How it is found
+
+Reads the fields a rule has for this: `configurations.elastic.false_positives` and `configurations.harfanglab.sigma.false_positives`. The rule is reported when they are missing, empty, or hold only one of these, in any letter case and with or without a full stop: `unknown`, `none`, `none known`, `unlikely`, `n/a`, `na`, `tbd`, `todo`, `-`. One cause in either field is enough. Not reported: a rule with neither block, which has nowhere to write it.
+
+### When to ignore it
+
+The behaviour has no harmless cause. Say that in a sentence of your own, and the finding goes away.
+
+### Change its level
+
+In `.opentide/configurations/lint.toml`:
+
+```toml
+[codes]
+false_positives_empty = "off"
+```
+
+### Measured on public rules
+
+- SigmaHQ/sigma: 1953 findings in 3779 rules. A lookup.
+- elastic/detection-rules: 1259 findings in 2349 rules. A lookup.
+
 ## filename_mismatch
 
 The file name does not follow the convention.
@@ -7850,6 +7922,63 @@ In `.opentide/configurations/lint.toml`:
 name_missing = "off"
 ```
 
+## name_unused
+
+The query defines a name that nothing reads.
+
+Severity: info. Group: reliability. Platforms: Microsoft Sentinel, Microsoft Defender.
+
+**A name nothing uses.** A threshold or an exclusion list is defined, and no line reads it. The rule looks tuned and is not.
+
+### Reported
+
+The line that used the threshold is commented out.
+
+```kql
+// declared: Uploads
+let threshold = 2;
+Uploads
+| summarize Seen = count() by File
+// | where Seen > threshold
+```
+
+### Not reported
+
+The threshold is read.
+
+```kql
+// declared: Uploads
+let threshold = 2;
+Uploads
+| summarize Seen = count() by File
+| where Seen > threshold
+```
+
+### How to fix
+
+Put back the line that used the name, or delete the name.
+
+### How it is found
+
+A `let` names a value and no later statement reads it. A name is read when another statement writes it, also in another `let`, in a function's body or as a table's name in a string. A comment does not read it. A column of the same name counts as a read, because the two cannot always be told apart. A `view` is also read by a pattern such as `union Up*`, by `search` and by `find`. Not reported: a query that does not parse, and one that holds definitions only.
+
+### When to ignore it
+
+The name is a note to the reader, or a switch for a hunt that shares the text.
+
+### Change its level
+
+In `.opentide/configurations/lint.toml`:
+
+```toml
+[codes]
+name_unused = "off"
+```
+
+### Measured on public rules
+
+- Azure/Azure-Sentinel: 32 findings in 2567 rules. Of 20 read, 20 were real. All unused. In many, the line that used the name is commented out.
+
 ## nested_object_file
 
 An object file is in a subfolder.
@@ -7941,6 +8070,69 @@ In `.opentide/configurations/lint.toml`:
 [codes]
 placeholder = "off"
 ```
+
+## query_copied
+
+Two rules on one platform run the same query.
+
+Severity: warning. Group: hygiene. Platforms: all.
+
+**Two rules run the same query.** Either every alert comes twice, or someone copied a rule and forgot to change the query. Then what the copy is named after is not detected.
+
+### Reported
+
+The second rule was copied to make the first, and GenericAll is never detected.
+
+```kql
+// declared: Paths
+// rule: Large groups with GenericAll
+Paths
+| where Finding == "LargeGroupsPSRemote"
+
+// rule: Large groups with PS Remote
+Paths
+| where Finding == "LargeGroupsPSRemote"
+```
+
+### Not reported
+
+Each rule has its own query.
+
+```kql
+// declared: Paths
+// rule: Large groups with GenericAll
+Paths
+| where Finding == "LargeGroupsGenericAll"
+
+// rule: Large groups with PS Remote
+Paths
+| where Finding == "LargeGroupsPSRemote"
+```
+
+### How to fix
+
+Give the copy its own query, or keep one of the rules.
+
+### How it is found
+
+Two or more enabled blocks on one platform, with a tenant in common, run the same query. Comments and spacing do not count. Every setting of the block that decides what is found or when it alerts does, such as a threshold, an index or an exclusion. The schedule, suppression, severity, title and response actions do not. The group is reported once, at the query of the first rule, with the others named beside it. The editor does not show it, because it needs the other files.
+
+### When to ignore it
+
+The rules differ in schedule on purpose, such as a scheduled rule kept beside a near-real-time one. Say so at the query of one of them: `# opentide:allow query_copied -- the scheduled rule covers late events`.
+
+### Change its level
+
+In `.opentide/configurations/lint.toml`:
+
+```toml
+[codes]
+query_copied = "off"
+```
+
+### Measured on public rules
+
+- Azure/Azure-Sentinel and splunk/security_content: 32 findings in 4977 rules. Of 32 read, 32 were real. Groups of rules, 76 in all. 30 are renamed products, new versions or near-real-time twins. Two are copy mistakes.
 
 ## recommended_field_missing
 
@@ -10079,6 +10271,58 @@ In `.opentide/configurations/lint.toml`:
 [codes]
 technique_not_enterprise = "off"
 ```
+
+## technique_removed
+
+The rule names an ATT&CK technique that has been removed.
+
+Severity: advisory. Group: hygiene. Platforms: all.
+
+**The technique no longer exists.** ATT&CK removes and replaces techniques. An object that names an old one drops off a coverage map of the current version.
+
+### Reported
+
+ATT&CK replaced it with T1685.
+
+```yaml
+techniques:
+  - T1562.001
+```
+
+### Not reported
+
+The current technique.
+
+```yaml
+techniques:
+  - T1685
+```
+
+### How to fix
+
+Name the replacement, which the message gives. `opentide lint --fix` writes it when ATT&CK gives exactly one, and the editor has a quick fix. If the object already names the replacement, delete the old technique. `T0807` and `T0853` have no replacement: name the technique that describes the behaviour now, or delete them.
+
+### How it is found
+
+Reads the object's own techniques: `techniques` of a rule, `threat.mitre_attack` and `objective.mitre_attack`. Not reported: a platform's own field, such as `configurations.sentinel.alert.techniques`, which follows the version that platform is on. `opentide validate` accepts the id, because an object may name a technique of an older version.
+
+### When to ignore it
+
+Your coverage map is pinned to an older ATT&CK version.
+
+### Change its level
+
+In `.opentide/configurations/lint.toml`:
+
+```toml
+[codes]
+technique_removed = "off"
+```
+
+### Measured on public rules
+
+- Azure/Azure-Sentinel: 134 findings in 2214 rules. A lookup, on the rules that name a technique.
+- splunk/security_content: 157 findings in 2238 rules. A lookup. 75 of them name T1562.001.
 
 ## threshold_lookback
 

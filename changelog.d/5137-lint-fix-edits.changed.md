@@ -1,0 +1,1 @@
+- **`opentide lint --fix` can edit an object file** ([#5137](https://github.com/opentidehq/opentide/issues/5137)). It only renamed files before. It now also replaces a technique that ATT&CK removed, and leaves every other byte of the file as it was. `opentide lint --json` gives the edit in the finding's `fix`, which was always `null`.

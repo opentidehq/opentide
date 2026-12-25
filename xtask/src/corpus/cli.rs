@@ -83,6 +83,7 @@ impl GenerateArgs {
         (
             Options {
                 platforms: crate::corpus::vocab::PLATFORMS,
+                tidy: true,
                 seed: self.seed,
                 counts,
                 layout: self.layout,
@@ -597,6 +598,9 @@ fn drop_notes(found: &mut Vec<Finding>, notes: &[Finding]) {
     found.retain(|finding| !notes.iter().any(|note| same(note, finding)));
 }
 
+/// Two rules run the same query.
+const QUERY_COPIED: &str = "query_copied";
+
 fn run_kind(
     base: &Workspace,
     notes: &BTreeMap<Run, Vec<Finding>>,
@@ -616,6 +620,11 @@ fn run_kind(
     let mut found = faults::findings(&document, &dir.to_string_lossy())?;
     if let Some(notes) = notes.get(&(kind.command.clone(), kind.env.clone())) {
         drop_notes(&mut found, notes);
+    }
+    // A kind writes one query into each of its rules, which makes them copies.
+    // That is true, and only the kind that asks for it is about it.
+    if !kind.codes.iter().any(|code| code == QUERY_COPIED) {
+        found.retain(|finding| finding.code != QUERY_COPIED);
     }
     // A silence proves something only if the run checked every object.
     if kind.codes.is_empty() {

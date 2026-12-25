@@ -18,28 +18,30 @@ fn small(seed: u64, layout: Layout) -> Options {
         },
         layout,
         platforms: xtask::corpus::vocab::PLATFORMS,
+        tidy: true,
     }
 }
 
 #[test]
 fn recorded_digests() {
     let cases = [
-        (small(1, Layout::Explicit), "6cbd98e9739226bd"),
-        (small(1, Layout::Standard), "d94543e75c41f5cd"),
-        (Options::new(20_261_107), "15673a60088587e8"),
+        (small(1, Layout::Explicit), "d8cb0db80eab0cf0"),
+        (small(1, Layout::Standard), "99cd8b6e7d392fa0"),
+        (Options::new(20_261_107), "b6885dc231514125"),
         (
             Options {
                 counts: Counts::scaled(0.1).unwrap(),
                 layout: Layout::Custom,
                 ..Options::new(20_261_107)
             },
-            "c6040bceb9da1fad",
+            "a5b24c6f8005e24f",
         ),
         // The benchmarks' workspace: the platforms their 0.23.0 oracle knows,
         // the corpus their baselines were measured on (tests/bench/budgets.toml).
         (
             Options {
                 platforms: xtask::bench::oracle::ORACLE_PLATFORMS,
+                tidy: false,
                 ..Options::new(20_261_107)
             },
             "14bddbc9df085d65",
@@ -240,6 +242,7 @@ fn file_names_are_slugs_of_the_names() {
 fn the_benchmark_workspace_dry_runs_deploy_clean() {
     let workspace = generate::generate(&Options {
         platforms: xtask::bench::oracle::ORACLE_PLATFORMS,
+        tidy: false,
         ..Options::new(20_261_107)
     });
     let scratch = tempfile::tempdir().unwrap();

@@ -55,3 +55,9 @@ enabled = true
 # [queries.codes]
 # kql_join_summarize_before_project = "info"
 # kql_unknown_table = "error"
+
+[rules]
+# What an object says besides its queries: a technique ATT&CK removed, a rule
+# that says nothing of its false alarms, and the `# opentide:allow` comments.
+enabled = true
+# severity = "warning"

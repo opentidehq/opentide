@@ -170,6 +170,8 @@ pub fn lint_owned(code: &str) -> bool {
             .any(|(prefix, _, _)| code.starts_with(prefix))
         || ELASTIC_ADVISORIES.contains(&code)
         || code == opentide_core::codes::SYSDIG_LIST_SELF_REFERENCE
+        || code == opentide_core::codes::NAME_UNUSED
+        || code == opentide_core::codes::QUERY_COPIED
         || DECLARED_DATASET_CODES.contains(&code)
         || DEFENDER_OUTPUT_ADVISORIES.contains(&code)
 }
@@ -739,6 +741,56 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
     ) -> Result<Vec<opentide_workspace::lint::LintFinding>, opentide_workspace::lint::LintCheckError>
     {
         Ok(self.findings(file, relative, uuid, text, Some(document)))
+    }
+
+    /// The enabled blocks of the rule `document`, by what they find
+    /// (`tide::same_query`), each with the finding it has if another rule's is
+    /// the same.
+    // unproved(library): the blocks are read from the YAML tree
+    fn same_queries(
+        &self,
+        file: &Path,
+        relative: &str,
+        uuid: Option<&str>,
+        text: &str,
+        document: &opentide_schema::node::Document,
+    ) -> Vec<opentide_workspace::lint::copies::SameQuery> {
+        let blocks = crate::tide::same_query::blocks(document);
+        if blocks.is_empty() {
+            return Vec::new();
+        }
+        let lines = LineStarts::new(text);
+        let styles = crate::tide::ShownStyles::new(text);
+        blocks
+            .into_iter()
+            .map(|block| {
+                let platform = opentide_schema::platforms::Platform::of(block.platform).label;
+                let diagnostic = crate::Diagnostic {
+                    code: opentide_core::codes::QUERY_COPIED.to_owned(),
+                    severity: EngineSeverity::Warning,
+                    message: format!(
+                        "another rule runs the same query on {platform}: the alerts come twice, or a copy was not changed"
+                    ),
+                    range: opentide_core::span_to_range(text, block.span),
+                    field_path: Some(block.field_path),
+                    suggestion: None,
+                    object_uuid: None,
+                    object_type: None,
+                    undeclared: None,
+                };
+                let item = finding_in(text, &lines, &styles, diagnostic);
+                let shown = relative.to_owned();
+                let mut found = engine_diagnostic(&item, Severity::Warning, file, shown);
+                found.help = Some("fix the copy, or keep one of the rules".to_owned());
+                opentide_workspace::lint::copies::SameQuery {
+                    platform: block.platform.as_str().to_owned(),
+                    runs: block.runs,
+                    finding: opentide_workspace::lint::LintFinding::from_engine(
+                        relative, uuid, found,
+                    ),
+                }
+            })
+            .collect()
     }
 
     /// A query file's warnings and notes (#3416): checked as `validate
@@ -1963,7 +2015,7 @@ mod tests {
     /// Tide objects, the configuration files and the platform blocks, errors and warnings, which
     /// other checks report. A prefix a query language's findings use is never here: it goes in
     /// [`ENGINE_REFERENCES`].
-    const NOT_LINTS: [&str; 29] = [
+    const NOT_LINTS: [&str; 31] = [
         // Tide objects.
         "schema_validation",
         "vocab_unknown",
@@ -1977,6 +2029,9 @@ mod tests {
         "invalid_ref",
         "chaining_relation_",
         "deprecated_field",
+        // `opentide lint`'s `rules` check, on the object and not its query.
+        "technique_removed",
+        "false_positives_empty",
         // `validate`'s exclusion findings.
         "exclusion_",
         // Configuration files, macros and budgets.

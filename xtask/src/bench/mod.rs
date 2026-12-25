@@ -1237,6 +1237,7 @@ fn generate_here(scale: u32, dir: Option<&Path>) -> Result<Generated> {
     let options = crate::corpus::generate::Options {
         counts,
         platforms: oracle::ORACLE_PLATFORMS,
+        tidy: false,
         ..crate::corpus::generate::Options::new(workspace::SEED)
     };
     let generated = crate::corpus::generate::generate(&options);
@@ -1845,6 +1846,7 @@ mod tests {
         // The digest of the workspace a default run generates.
         let options = crate::corpus::generate::Options {
             platforms: oracle::ORACLE_PLATFORMS,
+            tidy: false,
             ..crate::corpus::generate::Options::new(workspace::SEED)
         };
         assert_eq!(
@@ -2045,6 +2047,7 @@ mod tests {
         let expected = crate::corpus::generate::generate(&crate::corpus::generate::Options {
             counts: crate::corpus::generate::Counts::scaled(2.0).unwrap(),
             platforms: oracle::ORACLE_PLATFORMS,
+            tidy: false,
             ..crate::corpus::generate::Options::new(workspace::SEED)
         });
         assert_eq!(generated.digest, expected.digest());

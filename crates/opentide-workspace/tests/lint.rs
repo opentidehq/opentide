@@ -17,7 +17,7 @@ mod lint {
     use opentide_schema::configuration::toml;
     use opentide_workspace::lint::{
         Changed, LintCheck, LintFinding, LintOptions, LintReport, LintStatus, NextAction, Subject,
-        lint,
+        copies::SameQuery, lint,
     };
     use opentide_workspace::{FileSystem, MemoryFs, RootOptions, Severity, Workspace};
 
@@ -402,6 +402,214 @@ mod lint {
             report.outcome.as_deref(),
             Some("1 note in 1 file · 2 fixed")
         );
+    }
+
+    fn text_of(fs: &MemoryFs, path: &str) -> String {
+        String::from_utf8(fs.read(Path::new(path)).unwrap()).unwrap()
+    }
+
+    /// A threat that names `techniques` (a YAML list).
+    fn threat(name: &str, techniques: &str) -> String {
+        format!(
+            "name: {name}\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\n  author: me\n  organisation: us\nthreat:\n  mitre_attack: {techniques}  # kept\n"
+        )
+    }
+
+    #[test]
+    fn fix_writes_the_replacement_of_a_removed_technique() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        fs.write(path, threat("A", "[T1562.001, T0807]"));
+        let before = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            codes(&before),
+            [
+                ("technique_removed", "objects/threats/a.yaml"),
+                ("technique_removed", "objects/threats/a.yaml")
+            ]
+        );
+        assert_eq!(
+            json(&before.findings[0]),
+            format!(
+                r#"{{"check":"rules","severity":"advisory","path":"objects/threats/a.yaml","yaml_line":7,"uuid":"{U1}","message":"ATT&CK removed T1562.001 (Impair Defenses: Disable or Modify Tools): use T1685 (Disable or Modify Tools)","code":"technique_removed","field_path":["threat","mitre_attack","0"],"line":8,"column":18,"end_line":8,"end_column":27,"help":"replace it with T1685","fix":{{"safe":true,"edits":[{{"line":8,"column":18,"end_line":8,"end_column":27,"replacement":"T1685"}}]}},"explain":"opentide explain technique_removed","group":"hygiene","level_from":"default","assumes":[]}}"#
+            )
+        );
+        // The one with no replacement is not counted as fixable.
+        assert_eq!(entry(&before.findings[1])["fix"], serde_json::Value::Null);
+        assert_eq!(before.next_actions[0].command, "opentide lint --fix");
+        assert_eq!(before.next_actions[0].reason, "replace 1 removed technique");
+        assert_eq!(before.fixed, 0);
+
+        let fix = LintOptions {
+            fix: true,
+            ..options()
+        };
+        let after = run(&fs, &LintConfig::default(), &fix);
+        assert_eq!(
+            text_of(&fs, path),
+            threat("A", "[T1685, T0807]"),
+            "every other byte is kept"
+        );
+        assert_eq!(after.fixed, 1);
+        assert_eq!(
+            after.outcome.as_deref(),
+            Some("1 finding in 1 file · 1 fixed")
+        );
+        assert!(after.next_actions.is_empty());
+        let fixed = &after.findings[0];
+        assert!(fixed.is_fixed());
+        let shown = entry(fixed);
+        assert_eq!(shown["fixed"], true);
+        assert_eq!(shown["fix"], serde_json::Value::Null);
+        assert_eq!(shown["help"], serde_json::Value::Null);
+        assert_eq!(shown["end_column"], 23, "the text that is there now");
+        assert_eq!(
+            fixed.diagnostic.notes,
+            [(
+                "note".to_owned(),
+                "replaced T1562.001 with T1685".to_owned()
+            )]
+        );
+        assert!(!after.findings[1].is_fixed());
+        assert_eq!(entry(&after.findings[1]).get("fixed"), None);
+        // Run again, it changes nothing more.
+        let again = run(&fs, &LintConfig::default(), &fix);
+        assert_eq!(again.fixed, 0);
+        assert_eq!(again.findings.len(), 1);
+    }
+
+    #[test]
+    fn fix_replaces_a_technique_and_renames_its_file_in_one_run() {
+        let fs = workspace();
+        fs.write("/ws/objects/threats/x.yaml", threat("A", "[T1562.001]"));
+        let before = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            before.next_actions[0].reason,
+            "rename 1 file to match their names, replace 1 removed technique"
+        );
+        let after = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        assert_eq!(after.fixed, 2);
+        assert_eq!(
+            text_of(&fs, "/ws/objects/threats/a.yaml"),
+            threat("A", "[T1685]")
+        );
+        assert!(!fs.is_file(Path::new("/ws/objects/threats/x.yaml")));
+        assert_eq!(after.outcome.as_deref(), Some("1 file clean · 2 fixed"));
+    }
+
+    #[test]
+    fn fix_leaves_a_technique_whose_lint_is_off() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        fs.write(path, threat("A", "[T1562.001]"));
+        let fix = LintOptions {
+            fix: true,
+            ..options()
+        };
+        for off in [
+            "[codes]\ntechnique_removed = \"off\"\n",
+            "[rules]\nenabled = false\n",
+        ] {
+            let report = run(&fs, &config(off), &fix);
+            assert!(report.findings.is_empty(), "{off}");
+            assert_eq!(text_of(&fs, path), threat("A", "[T1562.001]"), "{off}");
+        }
+    }
+
+    /// `# opentide:allow` keeps the technique, for a map of an older version.
+    #[test]
+    fn fix_leaves_a_technique_that_a_comment_allows() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        let text = threat(
+            "A",
+            "\n    - T1562.001  # opentide:allow technique_removed -- our map is ATT&CK 18\n    - T1562.002",
+        );
+        fs.write(path, text.clone());
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        assert_eq!(text_of(&fs, path), text.replace("T1562.002", "T1685.001"));
+        assert_eq!(report.fixed, 1);
+        assert_eq!(report.summary.unwrap().allowed, 1);
+        assert_eq!(codes(&report).len(), 1);
+    }
+
+    /// An aliased list is written in one place and read in two: an edit would
+    /// change both, so the finding stays, and says that it was not fixed.
+    #[test]
+    fn fix_keeps_a_finding_it_cannot_write() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        let text = threat("A", "&t [T1562.001]\ncopy: *t");
+        fs.write(path, text.clone());
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        assert_eq!(text_of(&fs, path), text);
+        assert_eq!(report.fixed, 0);
+        let left = entry(&report.findings[0]);
+        assert_eq!(left["fixed"], false);
+        assert!(left["fix"].is_object());
+        assert_eq!(left["help"], "replace it with T1685");
+    }
+
+    #[test]
+    fn a_rule_without_a_word_on_false_alarms_gets_a_note() {
+        let fs = workspace();
+        let path = "/ws/objects/rules/a.yaml";
+        let text = rule(U1, "A").replace(
+            "configurations: {}",
+            "configurations:\n  elastic:\n    false_positives: [Unknown]",
+        );
+        fs.write(path, text);
+        let report = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            codes(&report),
+            [("false_positives_empty", "objects/rules/a.yaml")]
+        );
+        assert_eq!(report.findings[0].check, LintCheck::Rules);
+        assert_eq!(report.findings[0].severity(), "info");
+        assert!(report.next_actions.is_empty(), "nothing to write for them");
+        // One the run is not asked about is not read for it.
+        fs.write("/ws/objects/rules/b.yaml", rule(U2, "B"));
+        let other = LintOptions {
+            files: vec!["objects/rules/b.yaml".to_owned()],
+            ..options()
+        };
+        let report = run(&fs, &LintConfig::default(), &other);
+        assert!(report.findings.is_empty(), "{:?}", codes(&report));
+    }
+
+    #[test]
+    fn the_editor_shows_what_the_rules_check_finds() {
+        let fs = workspace();
+        fs.write("/ws/objects/threats/a.yaml", threat("A", "[T1562.001]"));
+        let found = opentide_workspace::lint::lint_file(
+            &fs,
+            Path::new(ROOT),
+            &LintConfig::default(),
+            Path::new("/ws/objects/threats/a.yaml"),
+        );
+        let found: Vec<&str> = found.iter().map(LintFinding::code).collect();
+        assert_eq!(found, ["technique_removed"]);
     }
 
     #[test]
@@ -990,6 +1198,238 @@ mod lint {
         assert_eq!(platforms, [Some("sentinel"), Some("splunk")]);
     }
 
+    /// The host's comparison standing in for the engines': a block of a
+    /// `# runs: <platform> <what>` line, placed on the line above it. `compared` holds the files it read.
+    #[derive(Default)]
+    struct Copies {
+        compared: std::sync::Mutex<Vec<String>>,
+        checked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl opentide_workspace::lint::LintQueryCheck for Copies {
+        fn check(
+            &self,
+            _: &Path,
+            relative: &str,
+            _: Option<&str>,
+            _: &str,
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            self.checked.lock().unwrap().push(relative.to_owned());
+            Ok(Vec::new())
+        }
+
+        fn same_queries(
+            &self,
+            file: &Path,
+            relative: &str,
+            uuid: Option<&str>,
+            text: &str,
+            _: &opentide_schema::node::Document,
+        ) -> Vec<SameQuery> {
+            self.compared.lock().unwrap().push(relative.to_owned());
+            let lines = text.lines().enumerate();
+            lines
+                .filter_map(|(at, line)| {
+                    let (platform, runs) = line.strip_prefix("# runs: ")?.split_once(' ')?;
+                    let mut found = opentide_workspace::Diagnostic::new(
+                        "query_copied",
+                        Severity::Warning,
+                        "a copy",
+                    )
+                    .file(file)
+                    .at(["configurations", platform, "query"]);
+                    found.path = Some(relative.to_owned());
+                    found.line = Some(at);
+                    found.column = Some(1);
+                    Some(SameQuery {
+                        platform: platform.to_owned(),
+                        runs: runs.to_owned(),
+                        finding: LintFinding::from_engine(relative, uuid, found),
+                    })
+                })
+                .collect()
+        }
+    }
+
+    /// Where the blocks of the tests deploy: `sentinel` has tenants, and its
+    /// blocks go to the ones they name; `splunk` has none.
+    struct Sentinel;
+
+    impl opentide_workspace::lint::TenantReach for Sentinel {
+        fn has_tenants(&self, platform: &str) -> bool {
+            platform == "sentinel"
+        }
+
+        fn tenants(&self, _: &str, block: opentide_schema::tree::Node<'_>) -> Vec<String> {
+            let named = block.get("tenants").and_then(|named| named.items());
+            let named = named.into_iter().flatten();
+            named
+                .map(|name| name.as_str().unwrap().to_owned())
+                .collect()
+        }
+    }
+
+    /// Writes the rules `(name, tenants, what it runs)`, each on `platform`.
+    fn copied(platform: &str, rules: &[(&str, &str, &str)]) -> MemoryFs {
+        let fs = workspace();
+        for (name, tenants, runs) in rules {
+            fs.write(
+                format!("/ws/objects/rules/{name}.yaml"),
+                format!(
+                    "name: {name}\nmetadata:\n  uuid: {U1}\n  schema: rule::1.1\nconfigurations:\n  {platform}:\n    status: PRODUCTION\n    tenants: {tenants}\n# runs: {platform} {runs}\n"
+                ),
+            );
+        }
+        fs
+    }
+
+    /// The places of each finding of a run over `files`.
+    fn copies(
+        fs: &MemoryFs,
+        config: &LintConfig,
+        files: &[&str],
+        check: &Copies,
+    ) -> Vec<Vec<String>> {
+        let options = LintOptions {
+            checks: vec![LintCheck::Queries],
+            query_check: Some(check),
+            reach: Some(&Sentinel),
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+            ..options()
+        };
+        run(fs, config, &options)
+            .findings
+            .iter()
+            .map(|finding| {
+                assert_eq!(finding.code(), "query_copied");
+                let name = |path: &str| {
+                    path.trim_start_matches("objects/rules/")
+                        .trim_end_matches(".yaml")
+                        .to_owned()
+                };
+                finding.places.iter().map(|at| name(&at.path)).collect()
+            })
+            .collect()
+    }
+
+    fn groups(platform: &str, rules: &[(&str, &str, &str)]) -> Vec<Vec<String>> {
+        copies(
+            &copied(platform, rules),
+            &LintConfig::default(),
+            &[],
+            &Copies::default(),
+        )
+    }
+
+    #[test]
+    fn two_blocks_that_find_the_same_are_one_finding() {
+        let rules = [
+            ("a", "[x]", "Q"),
+            ("b", "[x]", "R"),
+            ("c", "[x]", "Q"),
+            ("d", "[x]", "Q"),
+        ];
+        assert_eq!(groups("sentinel", &rules), [["a", "c", "d"]]);
+        assert!(groups("sentinel", &rules[..2]).is_empty());
+        // Two platforms never run the same query.
+        let fs = copied("sentinel", &rules[..1]);
+        let other = text_of(&copied("splunk", &rules[..1]), "/ws/objects/rules/a.yaml");
+        fs.write("/ws/objects/rules/b.yaml", other);
+        assert!(copies(&fs, &LintConfig::default(), &[], &Copies::default()).is_empty());
+    }
+
+    /// Copies are on a tenant in common: through a third one is enough, and a
+    /// block that no tenant takes has none.
+    #[test]
+    fn copies_share_a_tenant() {
+        let on = |tenants: &[&str]| {
+            let names = ["a", "b", "c", "d"];
+            let rules: Vec<_> = names
+                .iter()
+                .zip(tenants)
+                .map(|(name, on)| (*name, *on, "Q"))
+                .collect();
+            groups("sentinel", &rules)
+        };
+        assert!(on(&["[x]", "[y]"]).is_empty());
+        assert!(on(&["[]", "[]", "[x]"]).is_empty());
+        assert_eq!(on(&["[x]", "[x, y]"]), [["a", "b"]]);
+        assert_eq!(on(&["[x]", "[y]", "[y, x]"]), [["a", "b", "c"]]);
+        assert_eq!(on(&["[x]", "[y]", "[x]", "[y]"]), [["a", "c"], ["b", "d"]]);
+    }
+
+    /// Without a tenant in the workspace a block is on the ones it names, or on
+    /// any.
+    #[test]
+    fn without_tenants_a_block_is_where_it_says() {
+        let on = |a: &str, b: &str| !groups("splunk", &[("a", a, "Q"), ("b", b, "Q")]).is_empty();
+        assert!(on("[]", "[]"));
+        assert!(on("[]", "[x]"));
+        assert!(on("[x]", "[x]"));
+        assert!(!on("[x]", "[y]"));
+    }
+
+    #[test]
+    fn a_narrowed_run_compares_with_the_files_it_does_not_report_on() {
+        let rules = [
+            ("a", "[x]", "Q"),
+            ("b", "[x]", "Q"),
+            ("c", "[x]", "R"),
+            ("d", "[x]", "R"),
+        ];
+        let (fs, config) = (copied("sentinel", &rules), LintConfig::default());
+        let check = Copies::default();
+        assert_eq!(copies(&fs, &config, &["b.yaml"], &check), [["a", "b"]]);
+        // The others are compared, and their queries are not checked.
+        assert_eq!(check.compared.lock().unwrap().len(), 4);
+        assert_eq!(*check.checked.lock().unwrap(), ["objects/rules/b.yaml"]);
+        // With nothing to compare with, they are not read.
+        let plain = copied("sentinel", &[("a", "[x]", "Q")]);
+        plain.write("/ws/objects/rules/b.yaml", "name: b\n");
+        let check = Copies::default();
+        assert!(copies(&plain, &config, &["b.yaml"], &check).is_empty());
+        assert!(check.compared.lock().unwrap().is_empty());
+    }
+
+    /// A comment in one of two rules, reported on or not, ends the finding; the
+    /// rest of three keep it.
+    #[test]
+    fn a_comment_takes_one_copy_out() {
+        let allowed = |rules: &[(&str, &str, &str)], file: &[&str]| {
+            let fs = copied("sentinel", rules);
+            let path = "/ws/objects/rules/a.yaml";
+            let text = text_of(&fs, path);
+            fs.write(
+                path,
+                text.replace(
+                    "\n# runs",
+                    " # opentide:allow query_copied -- its schedule differs\n# runs",
+                ),
+            );
+            copies(&fs, &LintConfig::default(), file, &Copies::default())
+        };
+        let rules = [("a", "[x]", "Q"), ("b", "[x]", "Q"), ("c", "[x]", "Q")];
+        for file in [&[][..], &["b.yaml"]] {
+            assert!(allowed(&rules[..2], file).is_empty(), "{file:?}");
+            assert_eq!(allowed(&rules, file), [["b", "c"]], "{file:?}");
+        }
+    }
+
+    /// A lint that is off compares nothing, unless a setting may turn it on for
+    /// some objects.
+    #[test]
+    fn nothing_is_compared_where_the_lint_is_off() {
+        let fs = copied("sentinel", &[("a", "[x]", "Q"), ("b", "[x]", "Q")]);
+        let off = config("[codes]\nquery_copied = \"off\"\n");
+        let check = Copies::default();
+        assert!(copies(&fs, &off, &[], &check).is_empty());
+        assert!(check.compared.lock().unwrap().is_empty());
+        let some = config(
+            "[codes]\nquery_copied = \"off\"\n[[overrides]]\nname = \"all\"\nconditions = { kinds = [\"rule\"] }\ncodes = { query_copied = \"error\" }\n",
+        );
+        assert_eq!(copies(&fs, &some, &[], &check), [["a", "b"]]);
+    }
+
     #[test]
     fn a_frame_names_three_other_places_and_counts_the_rest() {
         let fs = workspace();
@@ -1220,6 +1660,8 @@ mod lint {
             (codes::REVIEWED_BEFORE_MODIFIED, LintCheck::Metadata),
             (codes::RECOMMENDED, LintCheck::Recommended),
             (codes::PLACEHOLDER, LintCheck::Placeholders),
+            (codes::TECHNIQUE_REMOVED, LintCheck::Rules),
+            (codes::FALSE_POSITIVES_EMPTY, LintCheck::Rules),
             (codes::ALLOW_REASON_MISSING, LintCheck::Rules),
             (codes::ALLOW_CODE_UNKNOWN, LintCheck::Rules),
             (codes::ALLOW_UNUSED, LintCheck::Rules),

@@ -75,32 +75,6 @@ pub fn schema_id(root: Node<'_>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn resolve<'n>(node: Node<'n>, path: &[String], out: &mut Vec<Node<'n>>) {
-    let Some((head, rest)) = path.split_first() else {
-        return;
-    };
-    let Some(value) = get(node, head) else {
-        return;
-    };
-    if rest.is_empty() {
-        if !matches!(value.value(), Value::Null) {
-            out.push(value);
-        }
-        return;
-    }
-    match value.value() {
-        Value::Map(_) => resolve(value, rest, out),
-        Value::Seq(items) => {
-            for item in items {
-                if matches!(item.value(), Value::Map(_)) {
-                    resolve(item, rest, out);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 fn names(node: Node<'_>, out: &mut Vec<String>) {
     match node.value() {
         Value::Str(text) => {
@@ -128,15 +102,62 @@ fn names(node: Node<'_>, out: &mut Vec<String>) {
     }
 }
 
+/// The value of each field the object's model tags with `role`, with where it
+/// is: keys and list indexes, as a finding's `field_path` has them.
+// unproved(pending #5382)
+pub fn role_nodes(root: Node<'_>, role: FieldRole) -> Vec<(Vec<String>, Node<'_>)> {
+    let mut found = Vec::new();
+    for path in role_paths(schema_id(root).as_deref(), role) {
+        let mut at = Vec::new();
+        place(root, path, &mut at, &mut found);
+    }
+    found
+}
+
+/// Follows `path` from `node`, which is at `at`, through mappings and each
+/// mapping of a list.
+// unproved(pending #5382)
+fn place<'n>(
+    node: Node<'n>,
+    path: &[String],
+    at: &mut Vec<String>,
+    out: &mut Vec<(Vec<String>, Node<'n>)>,
+) {
+    let Some((head, rest)) = path.split_first() else {
+        out.push((at.clone(), node));
+        return;
+    };
+    match node.value() {
+        Value::Map(_) => {
+            if let Some(value) = node.get(head) {
+                at.push(head.clone());
+                place(value, rest, at, out);
+                at.pop();
+            }
+        }
+        Value::Seq(items) => {
+            for (index, item) in items.iter().enumerate() {
+                if matches!(item.value(), Value::Map(_)) {
+                    at.push(index.to_string());
+                    place(item, path, at, out);
+                    at.pop();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `object_role_values`: `(dotted field path, value)` for each value the
 /// object's model tags with `role`, in authored order, each once.
+// unproved(pending #5382)
 pub fn role_values(root: Node<'_>, role: FieldRole) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     for path in role_paths(schema_id(root).as_deref(), role) {
         let mut values = Vec::new();
-        resolve(root, path, &mut values);
-        for value in values {
+        place(root, path, &mut Vec::new(), &mut values);
+        for (_, value) in values {
             let mut out = Vec::new();
             names(value, &mut out);
             for name in out {
@@ -150,19 +171,16 @@ pub fn role_values(root: Node<'_>, role: FieldRole) -> Vec<(String, String)> {
 }
 
 /// `object_platforms`: the lowercased keys of the object's platform blocks.
+// unproved(pending #5382)
 pub fn platforms(root: Node<'_>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for path in role_paths(schema_id(root).as_deref(), FieldRole::Configurations) {
-        let mut values = Vec::new();
-        resolve(root, path, &mut values);
-        for value in values {
-            if let Value::Map(entries) = value.value() {
-                out.extend(
-                    entries
-                        .iter()
-                        .map(|entry| entry.key.to_string().to_lowercase()),
-                );
-            }
+    for (_, value) in role_nodes(root, FieldRole::Configurations) {
+        if let Value::Map(entries) = value.value() {
+            out.extend(
+                entries
+                    .iter()
+                    .map(|entry| entry.key.to_string().to_lowercase()),
+            );
         }
     }
     out
@@ -207,6 +225,36 @@ mod tests {
     }
 
     #[test]
+    fn a_role_node_comes_with_where_it_is() {
+        let threat = root(
+            "metadata: {schema: threat::1.0}\nthreat:\n  mitre_attack: [T1059]\n  actors: [{name: APT1}]\n",
+        );
+        let found = role_nodes(threat.root_node().unwrap(), FieldRole::Techniques);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, ["threat", "mitre_attack"]);
+        assert!(matches!(found[0].1.value(), Value::Seq(_)));
+        // Through a list, and past what is no mapping.
+        let document = root("a:\n  - {b: 1}\n  - 2\n  - {c: 4}\n  - {b: 5}\nd: 1\n");
+        let node = document.root_node().unwrap();
+        let mut found = Vec::new();
+        for path in [["a", "b"], ["d", "b"], ["e", "b"]] {
+            let path = path.map(str::to_owned);
+            place(node, &path, &mut Vec::new(), &mut found);
+        }
+        let shown: Vec<(String, String)> = found
+            .iter()
+            .map(|(at, node)| (at.join("."), node.to_string()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("a.0.b".to_owned(), "1".to_owned()),
+                ("a.3.b".to_owned(), "5".to_owned())
+            ]
+        );
+    }
+
+    #[test]
     fn scalars_print_as_yaml_writes_them() {
         let document = root("a: true\nb: ~\nc: 1.5\nd: ''\ne: x\n");
         let node = document.root_node().unwrap();
@@ -243,17 +291,5 @@ mod tests {
                 "{text}"
             );
         }
-    }
-
-    #[test]
-    fn a_path_runs_through_the_mappings_of_a_list() {
-        // #1614: each mapping of a list is followed; other items, a missing
-        // key and a null value give nothing.
-        let document = root("a:\n  - {b: 1}\n  - 2\n  - {b: ~}\n  - {c: 4}\n  - {b: 5}\n");
-        let path = ["a".to_owned(), "b".to_owned()];
-        let mut out = Vec::new();
-        resolve(document.root_node().unwrap(), &path, &mut out);
-        let found: Vec<String> = out.iter().map(ToString::to_string).collect();
-        assert_eq!(found, ["1", "5"]);
     }
 }

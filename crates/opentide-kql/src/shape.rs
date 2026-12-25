@@ -123,7 +123,7 @@ pub fn shape(source: &str) -> Option<Shape> {
 /// Whether the `NAME_REF` `name_ref` is a name an operator defines: the
 /// first name of an assignment or of a `project-rename` item (its new
 /// name), or a name of an assignment's tuple.
-fn defines(name_ref: &SyntaxNode) -> bool {
+pub(crate) fn defines(name_ref: &SyntaxNode) -> bool {
     let Some(parent) = name_ref.parent() else {
         return false;
     };

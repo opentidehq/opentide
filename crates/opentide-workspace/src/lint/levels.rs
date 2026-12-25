@@ -26,6 +26,10 @@ use crate::{Diagnostic, Severity};
 pub trait TenantReach: Sync {
     /// The tenants of `platform` that a deploy sends the block to.
     fn tenants(&self, platform: &str, block: Node<'_>) -> Vec<String>;
+
+    /// Whether the workspace has a tenant of `platform`: without one,
+    /// [`tenants`](Self::tenants) has nothing to say of a block.
+    fn has_tenants(&self, platform: &str) -> bool;
 }
 
 /// What the conditions of `lint.toml` read of an object.
@@ -371,6 +375,8 @@ impl Levels {
             let in_editor = super::EDITOR_CODES.contains(&code)
                 || !super::LINT_CODES.contains(&code)
                 || check_of_code(code) == Some(LintCheck::Rules.name());
+            // Whether a rule has a copy, the file alone does not say.
+            let in_editor = in_editor && code != super::codes::QUERY_COPIED;
             in_editor && super::allow::looks_for(&checks, code, comment.platform.as_deref(), level)
         });
         let faults = judged

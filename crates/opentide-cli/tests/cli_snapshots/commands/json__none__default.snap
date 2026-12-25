@@ -16957,7 +16957,7 @@ exit: 0
           "flags": [
             "--check"
           ],
-          "help": "Limit to one check: filenames, metadata, recommended, placeholders or queries (repeatable). Runs it even when lint.toml disables it",
+          "help": "Limit to one check: filenames, metadata, recommended, placeholders, queries or rules (repeatable). Runs it even when lint.toml disables it",
           "is_flag": false,
           "multiple": true,
           "name": "check",
