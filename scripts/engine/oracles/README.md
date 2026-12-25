@@ -19,6 +19,7 @@ CI-only checks that compare the opentide engine with the parser each query langu
 | Datadog search syntax | VRL's Datadog search grammar (vectordotdev/vrl `src/datadog/search/grammar.pest` at `1e3e2e8a`, v0.39.0, MPL-2.0; SHA-256 pinned), compiled with pest 2.8.3. VRL is the library behind Datadog's Observability Pipelines: its grammar is the pipelines' dialect, so the comparison is accept-or-reject only. Datadog publishes no grammar for log search, and Cloud SIEM's `POST /rules/validation` (`validate query --platform datadog --live`) is the tenant reference | `datadog/oracle.py`, which builds `datadog/` (a pest tool outside the workspace) | `oracle.yml` → VRL (Datadog); see [Datadog](#datadog) |
 | S1QL (SentinelOne) | SentinelOne's `pq_lint.py` 1.2.3 (`Sentinel-One/ai-siem` at `f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a`, AGPL-3.0; SHA-256 `562a304836e907d6e64e2272e2765c1a8ce8888cb062c272183f2c5f1d7d3ba4`), stdlib-only Python, and, for hunts, the queries SentinelOne ran on a tenant (`pq_live_cases.json`, same commit, SHA-256 `95723f3e55274a4346e77aceb708b09677b2986e61d9c9ba2c6912c01390d6ee`); both fetched at run time and never vendored. SentinelOne publishes no grammar or parser and no tenant exists for opentide, so this offline linter, each rule a behaviour measured on a live tenant, is the specification's reference ([`specs/languages/s1ql-1.0.md`](https://github.com/opentidehq/specifications/blob/development/specs/languages/s1ql-1.0.md), "The oracle"). It is a linter, not a parser: the comparison is error against error, by the specification's pairing | `s1ql/oracle.py`, which runs `pq_lint.py` as a child process | `oracle.yml` → pq_lint (S1QL); see [S1QL](#s1ql) |
 | Sigma | pySigma 2.5.x (LGPL-2.1: a test tool, never shipped; 2.5.0 measured): pySigma loads a file exactly when the engine reports no error, on every rule of `SigmaHQ/sigma`'s `rules*/` at `5ba74f21` (3,807, Detection Rule License 1.1, fetched at CI time and never vendored) and every file of `crates/testdata/conformance/sigma/` | `sigma/oracle.py`, in process (pySigma) and through `opentide-lsp analyze --language sigma` | `oracle.yml` → pySigma; see [Sigma](#sigma) and [SIGMA.md](../../../docs/engine/SIGMA.md) |
+| Sigma's meaning | pySigma 2.5.x and `pysigma-backend-elasticsearch` 2.3.0 (LGPL-2.1: test tools, never shipped): on the same `SigmaHQ` rules, the module of a rule and the module of the EQL and ES\|QL query written for it find the same events in logs made from the rule, and the values that the two read from a rule are the same | `sigma/meaning.py`, on the reference evaluator of `specs/mir.md` | `oracle.yml` → pySigma; see [Sigma](#sigma) |
 | YARA-L (Google SecOps) | None offline. Google publishes no grammar, compiler or reference parser for YARA-L; the only reference is a tenant's `verifyRuleText` (Chronicle API v1, `POST <endpoint>/v1/projects/<p>/locations/<l>/instances/<i>:verifyRuleText`, permission `chronicle.rules.verifyRuleText`), which compiles a rule without creating it | — | none yet; see [YARA-L](#yara-l). The engine follows yara-l-1.0 and Google's pages, measured on chronicle/detection-rules' 410 community rules ([docs/engine/YARAL.md](../../../docs/engine/YARAL.md)) |
 | Tide YAML | Pydantic models of this repository's `opentide` package (`src/opentide`) | `crates/opentide-schema/tests/oracle/` (`from_node_table.py`, `objects_table.py`) | `cargo test -p opentide-schema` (`from_node_table.rs`), `tests/test_models/test_native_models.py` |
 | EQL, ES\|QL, Lucene | A live Elasticsearch (8.19 and 9.x release images) | `elasticsearch/`, a throwaway container | `oracle.yml` (8.19.23 and 9.5.5), and locally for the other lines; see [Live Elasticsearch](#live-elasticsearch) |
@@ -218,6 +219,22 @@ git clone https://github.com/SigmaHQ/sigma && git -C sigma checkout 5ba74f214919
 cargo build -p opentide-lsp
 python3 scripts/engine/oracles/sigma/oracle.py --sigma sigma --report report.json
 ```
+
+### What a rule means
+
+`sigma/meaning.py` compares two readings of each rule (#5115). It is evidence about the specification's reference implementation, not a measurement on a vendor's engine.
+
+- **The same logs.** It lowers the rule (`opentide-lower`, `sigma`) and the query that `EqlBackend` and `ESQLBackend` write for it with no processing pipeline (our EQL and ES|QL lowerings were measured on Elasticsearch). `logs.py` makes events from pySigma's parsed rule: one for each way to meet the condition, and for each of those the events that differ in one test, lack a field, have the other letter case or text around them, or hold a list. The reference evaluator runs both modules. They agree when some choice of the open values of the Sigma profile gives the events of the query.
+- **Every other difference has a cause** in `sigma/meaning.toml`, one entry for each cause and backend. Each is a repair of the query's text, or of the types of the events (`sigma/repairs.py`), and a difference is explained only where the repaired side agrees. A difference that no repair explains fails, and so does an entry that explains nothing.
+- **The values alone** (`sigma/values.py`): pySigma's parsed values, after its modifiers, are the constants of our module, on the same rules and on 1,500 random ones.
+
+A rule that a backend refuses, or whose module has a box on either side (keywords, placeholders, a pattern that the query's language cannot write), is counted and not run. Run it with the two packages installed and the checkout below; `--every 20` runs a part while working on it.
+
+```bash
+pip install 'pysigma>=2.5,<2.6' pysigma-backend-elasticsearch==2.3.0
+python3 scripts/engine/oracles/sigma/meaning.py --sigma sigma --report report.json
+```
+
 
 ## YARA-L
 

@@ -50,6 +50,15 @@
 "oracle.sigma.sigmahq" = 3000 # 3807
 "oracle.sigma.fixtures" = 32 # 41
 
+# pySigma (sigma/meaning.py): SigmaHQ rules run on logs beside each backend's
+# query, those of them where the query finds an event, and the rules (SigmaHQ's
+# and random ones) whose values were compared.
+"oracle.sigma.meaning.eql" = 2900 # 3602
+"oracle.sigma.meaning.eql.found" = 2900 # 3599
+"oracle.sigma.meaning.esql" = 2850 # 3558
+"oracle.sigma.meaning.esql.found" = 2800 # 3531
+"oracle.sigma.meaning.values" = 3850 # 4822
+
 # Falco (falco/oracle.py): cases of cases.yaml, and default rule conditions.
 "oracle.falco.cases" = 135 # 172
 "oracle.falco.default-conditions" = 150 # 192
