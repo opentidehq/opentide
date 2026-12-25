@@ -54,6 +54,8 @@ pub(crate) struct Capped {
     pub(crate) more: Option<Vec<usize>>,
     /// Those that wait for a later run.
     pub(crate) waits: Vec<usize>,
+    /// Those raised, on their own or inside the one more.
+    pub(crate) known: Vec<usize>,
 }
 
 verus! {
@@ -64,7 +66,11 @@ pub open(crate) spec fn plain(of: Seq<Table>) -> Seq<(Table, bool)> {
 }
 
 /// What a cap makes, to the definition.
-pub open(crate) spec fn capped_of(all: Seq<Table>, c: Capped) -> (Seq<(Table, bool)>, Seq<Table>) {
+pub open(crate) spec fn capped_of(all: Seq<Table>, c: Capped) -> (
+    Seq<(Table, bool)>,
+    Seq<Table>,
+    Seq<Table>,
+) {
     let kept = plain(chosen_of(all, c.kept@));
     (
         match c.more {
@@ -72,12 +78,13 @@ pub open(crate) spec fn capped_of(all: Seq<Table>, c: Capped) -> (Seq<(Table, bo
             None => kept,
         },
         chosen_of(all, c.waits@),
+        chosen_of(all, c.known@),
     )
 }
 
 /// That, or why there is none.
 pub open(crate) spec fn to_capped(all: Seq<Table>, r: Result<Capped, Ended>) -> Result<
-    (Seq<(Table, bool)>, Seq<Table>),
+    (Seq<(Table, bool)>, Seq<Table>, Seq<Table>),
     Ended,
 > {
     match r {
@@ -91,6 +98,7 @@ pub open(crate) spec fn capped_below(c: Capped, n: int) -> bool {
     &&& all_below(c.kept@, n)
     &&& c.more matches Some(of) ==> all_below(of@, n)
     &&& all_below(c.waits@, n)
+    &&& all_below(c.known@, n)
 }
 
 /// Whether an alert counts in the period of this length that a time is in.
@@ -450,27 +458,11 @@ proof fn lemma_capped(
                 0
             };
             formal::capped(f, rule, h, now) == if now.len() <= left {
-                Ok((plain(now), Seq::empty()))
+                Ok((plain(now), Seq::empty(), now))
             } else {
                 match by_rank(f, keys, now) {
                     Err(stop) => Err(stop),
-                    Ok(all) => {
-                        let left = if left <= all.len() {
-                            left as int
-                        } else {
-                            all.len() as int
-                        };
-                        let kept = plain(all.take(left));
-                        let rest = all.skip(left);
-                        Ok(
-                            match taken(f.env, cap.past) {
-                                PastCap::Drop => (kept, Seq::empty()),
-                                PastCap::Fold => (kept, rest),
-                                PastCap::Rest => (kept.push((rest.flatten(), true)), Seq::empty()),
-                                PastCap::All => (kept.push((all.flatten(), true)), Seq::empty()),
-                            },
-                        )
-                    },
+                    Ok(all) => Ok(cut(all, left, taken(f.env, cap.past))),
                 }
             }
         }),
@@ -523,6 +515,106 @@ fn left_of(w: &Here<'_>, cap: &Cap, past: &Past) -> Result<u64, Ended> {
     Ok(n.saturating_sub(had))
 }
 
+verus! {
+
+/// What becomes of alerts in their order, past so many of them.
+pub open(crate) spec fn cut(all: Seq<Table>, left: nat, past: PastCap) -> (
+    Seq<(Table, bool)>,
+    Seq<Table>,
+    Seq<Table>,
+) {
+    let left = if left <= all.len() {
+        left as int
+    } else {
+        all.len() as int
+    };
+    let kept = plain(all.take(left));
+    let rest = all.skip(left);
+    match past {
+        PastCap::Drop => (kept, Seq::empty(), all.take(left)),
+        PastCap::Fold => (kept, rest, all.take(left)),
+        PastCap::Rest => (kept.push((rest.flatten(), true)), Seq::empty(), all),
+        PastCap::All => (kept.push((all.flatten(), true)), Seq::empty(), all),
+    }
+}
+
+} // verus!
+
+/// What becomes of alerts in their order, past so many of them, by their
+/// numbers.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    with
+        Ghost(all): Ghost<Seq<Table>>,
+        Ghost(many): Ghost<int>,
+    requires
+        all_below(ranks@, many),
+    ensures
+        capped_of(all, r) == cut(chosen_of(all, ranks@), left as nat, past_it),
+        capped_below(r, many),
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "it is no more than a length"
+)]
+fn shared_out(ranks: Vec<usize>, left: u64, past_it: PastCap) -> Capped {
+    proof_decl! { let ghost was = ranks@; }
+    let n = if left <= ranks.len() as u64 {
+        left as usize
+    } else {
+        ranks.len()
+    };
+    let kept = part(&ranks, 0, n);
+    let r = match past_it {
+        PastCap::Drop => Capped {
+            kept,
+            more: None,
+            waits: Vec::new(),
+            known: part(&ranks, 0, n),
+        },
+        PastCap::Fold => Capped {
+            kept,
+            more: None,
+            waits: part(&ranks, n, ranks.len()),
+            known: part(&ranks, 0, n),
+        },
+        PastCap::Rest => Capped {
+            kept,
+            more: Some(part(&ranks, n, ranks.len())),
+            waits: Vec::new(),
+            known: ranks,
+        },
+        PastCap::All => Capped {
+            kept,
+            more: Some(part(&ranks, 0, ranks.len())),
+            waits: Vec::new(),
+            known: ranks,
+        },
+    };
+    proof! {
+        let all_ranks = chosen_of(all, was);
+        assert(chosen_of(all, r.kept@) =~= all_ranks.take(n as int));
+        assert(chosen_of(all, Seq::<usize>::empty()) =~= Seq::empty());
+        assert(r.waits@.len() == 0 ==> r.waits@ =~= Seq::<usize>::empty());
+        match past_it {
+            PastCap::Drop => {
+                assert(chosen_of(all, r.known@) =~= all_ranks.take(n as int));
+            }
+            PastCap::Fold => {
+                assert(chosen_of(all, r.known@) =~= all_ranks.take(n as int));
+                assert(chosen_of(all, r.waits@) =~= all_ranks.skip(n as int));
+            }
+            PastCap::Rest => {
+                assert(chosen_of(all, r.more->0@) =~= all_ranks.skip(n as int));
+            }
+            PastCap::All => {
+                assert(r.more->0@ =~= r.known@);
+            }
+        }
+    }
+    r
+}
+
 /// The alerts a cap raises, and those that wait.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -539,11 +631,6 @@ fn left_of(w: &Here<'_>, cap: &Cap, past: &Past) -> Result<u64, Ended> {
         ),
         r matches Ok(r) ==> capped_below(r, all@.len() as int),
 )]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "it is no more than a length"
-)]
-#[expect(clippy::too_many_lines, reason = "most of it is proof")]
 pub(crate) fn capped(
     w: &Here<'_>,
     cap: &Cap,
@@ -576,9 +663,11 @@ pub(crate) fn capped(
             kept: part(of, 0, of.len()),
             more: None,
             waits: Vec::new(),
+            known: part(of, 0, of.len()),
         };
         proof! {
             assert(r.kept@ =~= of@);
+            assert(r.known@ =~= of@);
             assert(chosen_of(tables, r.waits@) =~= Seq::empty());
             assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies formal::capped(
                 f, rule, h, now) == Ok::<_, opentide_semantics::env::Stop>(capped_of(tables, r)) by {
@@ -604,48 +693,9 @@ pub(crate) fn capped(
     }
     let ranks = ranks?;
     let past_it = word(w.env, &cap.past)?;
-    let n = if left <= ranks.len() as u64 {
-        left as usize
-    } else {
-        ranks.len()
-    };
-    let kept = part(&ranks, 0, n);
-    let r = match past_it {
-        PastCap::Drop => Capped {
-            kept,
-            more: None,
-            waits: Vec::new(),
-        },
-        PastCap::Fold => Capped {
-            kept,
-            more: None,
-            waits: part(&ranks, n, ranks.len()),
-        },
-        PastCap::Rest => Capped {
-            kept,
-            more: Some(part(&ranks, n, ranks.len())),
-            waits: Vec::new(),
-        },
-        PastCap::All => Capped {
-            kept,
-            more: Some(ranks),
-            waits: Vec::new(),
-        },
-    };
+    proof_with! { Ghost(tables), Ghost(all@.len() as int) }
+    let r = shared_out(ranks, left, past_it);
     proof! {
-        let all_ranks = given->Ok_0;
-        assert(chosen_of(tables, r.kept@) =~= all_ranks.take(n as int));
-        assert(chosen_of(tables, Seq::<usize>::empty()) =~= Seq::empty());
-        assert(r.waits@.len() == 0 ==> r.waits@ =~= Seq::<usize>::empty());
-        match past_it {
-            PastCap::Fold => {
-                assert(chosen_of(tables, r.waits@) =~= all_ranks.skip(n as int));
-            }
-            PastCap::Rest => {
-                assert(chosen_of(tables, r.more->0@) =~= all_ranks.skip(n as int));
-            }
-            _ => {}
-        }
         assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies formal::capped(
             f, rule, h, now) == Ok::<_, opentide_semantics::env::Stop>(capped_of(tables, r)) by {
             lemma_capped(f, rule, h, now, order_of(*keys));

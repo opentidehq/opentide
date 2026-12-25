@@ -402,24 +402,30 @@ const CROWDSTRIKE: &[Field] = &[
 ];
 
 const SENTINEL_ONE: &[Field] = &[
-    text_field(
-        "query",
-        "sentinel_one::condition_fields",
-        &["s1ql"],
-        &["data.s1ql", "[].body.data.s1ql", "body.data.s1ql"],
-        &["condition", "single_event", "query"],
-    ),
-    text_field(
-        "sub_query",
-        "sentinel_one::condition_fields",
-        &["correlationParams.subQueries[].subQuery"],
-        &[
-            "data.correlationParams.subQueries[@].subQuery",
-            "[].body.data.correlationParams.subQueries[@].subQuery",
-            "body.data.correlationParams.subQueries[@].subQuery",
-        ],
-        &["condition", "correlation", "sub_queries", "[]", "query"],
-    ),
+    Field {
+        parts: &[&["exclusions"]],
+        ..text_field(
+            "query",
+            "sentinel_one::condition_fields",
+            &["s1ql"],
+            &["data.s1ql", "[].body.data.s1ql", "body.data.s1ql"],
+            &["condition", "single_event", "query"],
+        )
+    },
+    Field {
+        parts: &[&["exclusions"]],
+        ..text_field(
+            "sub_query",
+            "sentinel_one::condition_fields",
+            &["correlationParams.subQueries[].subQuery"],
+            &[
+                "data.correlationParams.subQueries[@].subQuery",
+                "[].body.data.correlationParams.subQueries[@].subQuery",
+                "body.data.correlationParams.subQueries[@].subQuery",
+            ],
+            &["condition", "correlation", "sub_queries", "[]", "query"],
+        )
+    },
     Field {
         shared: Some(SHARED_SEVERITY),
         shape: Shape::Name(&["Low", "Medium", "High", "Critical"]),

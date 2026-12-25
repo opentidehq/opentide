@@ -1,0 +1,20 @@
+{
+  "about": "each row is an alert, and the trigger counts all rows of the run",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "expand", "input": {"node": "source", "name": "events"}, "columns": [["l", "x"]], "missing": "keep", "empty": "drop"}
+    },
+    "alert": {"schedule": {"every": "5m", "lookback": "10m"}, "unit": "row", "trigger": {"op": "ge", "count": 3}}
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:51:00Z", "fields": {"l": [1, 2]}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:52:00Z", "fields": {"l": [3]}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["a"]}, {"events": ["b"]}], "alerts": [{"events": ["a"]}, {"events": ["a"]}, {"events": ["b"]}]}]
+}

@@ -5,6 +5,7 @@ use opentide_schema::objects::platform::sentinel_one::{
     ConditionType, SentinelOneCondition, SentinelOneConfig, SentinelOneDetails,
     SentinelOneResponse, TreatAsThreat,
 };
+use opentide_schema::platforms::PlatformId;
 
 use crate::Context;
 use crate::config::Tenant;
@@ -16,7 +17,7 @@ use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 
 /// The platform's key under `configurations`.
-pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::SentinelOne.as_str();
+pub const PLATFORM: &str = PlatformId::SentinelOne.as_str();
 
 /// The platform's display name, in messages.
 pub const DISPLAY: &str = "SentinelOne";
@@ -97,12 +98,22 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
         severity: Json::Str(severity(rule.alert_severity())?.to_owned()),
         expiration: Json::Null,
     };
-    let rule_status =
-        if deploy::strategy(cx, DISPLAY, &block.status)? == StatusStrategy::Disablement {
-            "Disabled"
-        } else {
-            "Active"
-        };
+    let strategy = deploy::strategy(cx, DISPLAY, &block.status)?;
+    let rule_status = if strategy == StatusStrategy::Disablement {
+        "Disabled"
+    } else {
+        "Active"
+    };
+    // Each query with the exclusions that apply to the tenant. A rule to
+    // delete is not sent, so no entry holds it back.
+    let sent = |query: &str| {
+        if strategy == StatusStrategy::Deletion {
+            return Ok(query.to_owned());
+        }
+        let tenant = deploy::tenant_name(tenant);
+        crate::exclusions::compile_block(cx, rule, query, PlatformId::SentinelOne, tenant)
+            .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))
+    };
     if let Some(details) = &block.details {
         basics.apply(details);
     }
@@ -121,7 +132,7 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
         "description".into(),
         Json::Str(marked_description(&basics.description, &rule.uuid)),
     );
-    let (s1ql, correlation_params) = condition_fields(condition, &mut data)?;
+    let (s1ql, correlation_params) = condition_fields(condition, &sent, &mut data)?;
     data.insert("severity".into(), basics.severity);
     data.insert("status".into(), rule_status.into());
     data.insert("networkQuarantine".into(), network_quarantine);
@@ -225,6 +236,7 @@ fn response_settings(response: Option<&SentinelOneResponse>) -> (Json, Json) {
 /// correlation condition: `s1ql` and `correlationParams`.
 fn condition_fields(
     condition: &SentinelOneCondition,
+    sent: &dyn Fn(&str) -> Result<String, CompileError>,
     data: &mut Object,
 ) -> Result<(Json, Json), CompileError> {
     match condition.r#type {
@@ -233,7 +245,7 @@ fn condition_fields(
                 return Err(bare());
             };
             data.insert("queryType".into(), "events".into());
-            Ok((single.query.as_str().into(), Json::Null))
+            Ok((sent(&single.query)?.into(), Json::Null))
         }
         ConditionType::Correlation => {
             let Some(correlation) = &condition.correlation else {
@@ -245,10 +257,10 @@ fn condition_fields(
                 .map(|item| {
                     let mut sub = Object::new();
                     sub.insert("matchesRequired".into(), Json::Int(item.matches_required));
-                    sub.insert("subQuery".into(), item.query.as_str().into());
-                    Json::Object(sub)
+                    sub.insert("subQuery".into(), sent(&item.query)?.into());
+                    Ok(Json::Object(sub))
                 })
-                .collect();
+                .collect::<Result<Vec<_>, CompileError>>()?;
             let mut window = Json::Null;
             if let Some(span) = set(Some(&correlation.time_window)) {
                 let mut settings = Object::new();

@@ -18,6 +18,7 @@ opentide-dataset. Used by opentide-analysis.
 | Path | What |
 |------|------|
 | `src/lexer.rs`, `parser.rs`, `sigma.ungram`, `syntax.rs` | YAML's tokens, the grammar, the tree's shape and its kinds |
+| `src/expression.rs`, `grammar.rs` | The condition's grammar, and the specification it is proved equal to |
 | `src/generated/ast.rs` | The typed AST: `cargo xtask codegen` writes it, never a hand |
 | `src/model.rs`, `resolve.rs` | A value's type and text, as PyYAML reads them |
 | `src/check.rs` | The one walk of the tree; it feeds the checks and the highlight |

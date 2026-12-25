@@ -1735,7 +1735,10 @@ impl Client<'_> {
         self.take_landed();
         (self.policy_written).store(false, std::sync::atomic::Ordering::SeqCst);
         self.joins().clear();
-        let ran = run(self, rule, stance, &mut outcome).await;
+        let ran = match check_exclusions(self, rule).await {
+            Ok(()) => run(self, rule, stance, &mut outcome).await,
+            Err(failure) => Err(failure),
+        };
         outcome.landed = self.take_landed();
         // A run that keeps the old rule can come back to it (a rename taken
         // back): a rule replaces nothing of its own id.
@@ -2195,6 +2198,25 @@ async fn check_name(
         &rules,
         &rule.name,
         bound,
+        client.tenant(),
+    )?)
+}
+
+/// The preflight of a tuning whose exclusions compare with `glob`: the rule it
+/// tunes is no `windows` one on the tenant, where such a pattern matches
+/// nothing and the exclusion would hide nothing without a word. Its source at
+/// compile is the snapshot's, which may be older than the rule
+/// ([`preflight::check_exclusions`]).
+async fn check_exclusions(client: &Client<'_>, rule: &RuleDeploy) -> Result<(), Failure> {
+    let written = matches!(rule.action, Action::Create | Action::Update(_));
+    if !rule.tuning || rule.disable || !written || !preflight::globs_exclusions(&rule.body) {
+        return Ok(());
+    }
+    let answer = named_answer(client, &rule.name).await?;
+    let rules = preflight::rules_of(&answer).ok_or_else(|| unidentified(&rule.name))?;
+    Ok(preflight::check_exclusions(
+        &rules,
+        &rule.name,
         client.tenant(),
     )?)
 }

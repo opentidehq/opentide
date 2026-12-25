@@ -161,13 +161,13 @@ parse_external = 288697
 parse_external_allocations = 601
 
 [sigma]
-analyze_corpus = 3106749
-analyze_corpus_allocations = 10022
-analyze_external = 40213579
+analyze_corpus = 3085492
+analyze_corpus_allocations = 10020
+analyze_external = 39974205
 analyze_external_allocations = 79858
-parse_corpus = 1707213
-parse_corpus_allocations = 3858
-parse_external = 17421096
+parse_corpus = 1686201
+parse_corpus_allocations = 3856
+parse_external = 17181363
 parse_external_allocations = 12675
 
 [spl]

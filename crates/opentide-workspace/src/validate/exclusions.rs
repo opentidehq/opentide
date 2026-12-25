@@ -47,6 +47,8 @@ pub struct Context {
     pub tenants: BTreeMap<String, Vec<String>>,
     /// `exclusions.toml`, with its `[settings]`.
     pub file: Arc<WorkspaceExclusions>,
+    /// The event source of each rule in the Sysdig tenants' snapshots.
+    pub sysdig_rule_sources: Arc<opentide_core::sysdig::RuleSources>,
 }
 
 impl Default for Context {
@@ -57,6 +59,7 @@ impl Default for Context {
             reference: today,
             tenants: BTreeMap::new(),
             file: Arc::default(),
+            sysdig_rule_sources: Arc::default(),
         }
     }
 }
@@ -352,6 +355,8 @@ pub(super) struct Unsent {
     /// compile on the block as sent.
     pub code: &'static str,
     pub message: String,
+    /// The tenants it is refused for, with this message.
+    pub tenants: Vec<String>,
 }
 
 /// The entries the `platform` block takes as written, and no more once a
@@ -373,23 +378,30 @@ pub(super) fn modified_adds_alerts(
         return Vec::new();
     }
     let rule = label(root, uuid);
-    let before = compiler::Target::of(id, Some(&written), rule.clone());
-    let after = compiler::Target::of(id, Some(&sent), rule);
-    let reaches = |entry: &Exclusion| {
-        tenants
-            .iter()
-            .any(|tenant| compiler::applies(entry, tenant, context.today))
+    let target = |block: &Json| {
+        compiler::Target::of(id, Some(block), rule.clone())
+            .with_rule_sources(&context.sysdig_rule_sources)
     };
-    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool| {
+    let (before, after) = (target(&written), target(&sent));
+    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool, tenant: &str| {
         target
             .adds_alerts(entry, file)
             .map(|message| (codes::EXCLUSION_ADDS_ALERTS, message))
-            .or_else(|| target.cannot_compile(entry))
+            .or_else(|| target.cannot_compile(entry, tenant))
     };
+    // A Sysdig tenant's snapshot can refuse what another's takes: each reason
+    // is one finding, with its tenants.
     let judged = |entry: &Exclusion, file: bool| {
-        (reaches(entry) && judge(&before, entry, file).is_none())
-            .then(|| judge(&after, entry, file))
-            .flatten()
+        let mut refused: IndexMap<(&'static str, String), Vec<String>> = IndexMap::new();
+        for tenant in tenants {
+            if compiler::applies(entry, tenant, context.today)
+                && judge(&before, entry, file, tenant).is_none()
+                && let Some(why) = judge(&after, entry, file, tenant)
+            {
+                refused.entry(why).or_default().push((*tenant).to_owned());
+            }
+        }
+        refused
     };
     let mut found = Vec::new();
     // A faulty list or file has its own findings.
@@ -397,7 +409,7 @@ pub(super) fn modified_adds_alerts(
         .get("exclusions")
         .filter(|written| !written.is_null());
     for (index, entry) in compiler::read(own, id).iter().flatten().enumerate() {
-        if let Some((code, message)) = judged(entry, false) {
+        for ((code, message), tenants) in judged(entry, false) {
             let key = if entry.raw.is_some() { "raw" } else { "match" };
             let path = ["exclusions".to_owned(), index.to_string(), key.to_owned()];
             found.push(Unsent {
@@ -405,14 +417,12 @@ pub(super) fn modified_adds_alerts(
                 path: path.to_vec(),
                 code,
                 message,
+                tenants,
             });
         }
     }
     let shared = compiler::targeting(&context.file, uuid, Some(&sent), platform);
     for entry in shared.iter().flatten() {
-        let Some((code, message)) = judged(&entry.exclusion, true) else {
-            continue;
-        };
         // On the entry of its file, as `file_issues` places one: the block
         // may hold no `exclusions` key at all.
         let name = &entry.exclusion.name;
@@ -421,12 +431,15 @@ pub(super) fn modified_adds_alerts(
             continue;
         };
         let path = ["exclusions", &index.to_string(), "match", platform];
-        found.push(Unsent {
-            file: context.file.files.get(layer).map(|path| shown_file(path)),
-            path: path.map(str::to_owned).to_vec(),
-            code,
-            message,
-        });
+        for ((code, message), tenants) in judged(&entry.exclusion, true) {
+            found.push(Unsent {
+                file: context.file.files.get(layer).map(|path| shown_file(path)),
+                path: path.map(str::to_owned).to_vec(),
+                code,
+                message,
+                tenants,
+            });
+        }
     }
     found
 }
@@ -706,8 +719,10 @@ pub struct CompiledBlock {
     pub entries: Vec<Entry>,
     /// The queries it is deployed as.
     pub variants: Vec<Variant>,
-    /// The line of the block's `query` key, from 0.
+    /// The line of the key at `query_path`, from 0.
     pub query_line: Option<usize>,
+    /// Where the block writes its query, or the list of its queries.
+    pub query_path: &'static [&'static str],
 }
 
 /// What [`compiled_block`] compiles in place of the block's own.
@@ -800,7 +815,9 @@ pub fn compiled_block(
         },
         |tenant| vec![tenant.to_owned()],
     );
-    let target = compiler::Target::of(platform, Some(&block), label(root, uuid));
+    let target = compiler::Target::of(platform, Some(&block), label(root, uuid))
+        .with_rule_sources(&context.sysdig_rule_sources);
+    let query_path = query_path(&block, platform);
     let variants = bases
         .iter()
         .map(|base| compiler::variants(base, &own, &shared, &target, &tenants, context.today))
@@ -811,19 +828,34 @@ pub fn compiled_block(
         variants,
         query_line: super::nearest_key_line(
             Some(root),
-            &["configurations", name, query_key(platform)].map(str::to_owned),
+            &["configurations", name]
+                .into_iter()
+                .chain(query_path.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
         ),
+        query_path,
     })
 }
 
-/// The key a `platform` block writes its query, or queries, at.
-fn query_key(platform: PlatformId) -> &'static str {
+/// Where a `platform` block writes its query, or the list of its queries.
+fn query_path(block: &Json, platform: PlatformId) -> &'static [&'static str] {
     match platform {
-        PlatformId::Datadog => "queries",
-        PlatformId::Exabeam => "sequences",
-        PlatformId::GoogleSecops => "events",
-        PlatformId::Sysdig => "condition",
-        _ => "query",
+        PlatformId::Datadog => &["queries"],
+        PlatformId::Exabeam => &["sequences"],
+        PlatformId::GoogleSecops => &["events"],
+        PlatformId::SentinelOne => {
+            let kind = block
+                .get("condition")
+                .and_then(|condition| condition.get("type")?.as_str());
+            if kind == Some("Correlation") {
+                &["condition", "correlation", "sub_queries"]
+            } else {
+                &["condition", "single_event", "query"]
+            }
+        }
+        PlatformId::Sysdig => &["condition"],
+        _ => &["query"],
     }
 }
 
@@ -835,7 +867,10 @@ fn block_queries(block: &Json, platform: PlatformId) -> Vec<String> {
             .and_then(Json::as_str)
             .map(str::to_owned)
     };
-    match block.get(query_key(platform)) {
+    let written = query_path(block, platform)
+        .iter()
+        .try_fold(block, |holder, key| holder.get(key));
+    match written {
         Some(Json::Array(queries)) => queries.iter().filter_map(text).collect(),
         Some(Json::Str(written)) if !written.trim().is_empty() => vec![written.clone()],
         // A tuning may add exceptions only, and takes entries all the same.
@@ -928,7 +963,7 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
                 Culprit::Together if reserved => field_path.push("exceptions".to_owned()),
                 Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
                 Culprit::Workspace(_) | Culprit::Together => {
-                    field_path.push(query_key_of(platform).to_owned());
+                    field_path.extend(block.query_path.iter().map(|key| (*key).to_owned()));
                 }
             }
             faults
@@ -945,11 +980,6 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
         }
     }
     faults.into_values().collect()
-}
-
-/// [`query_key`] of the platform named `platform`.
-fn query_key_of(platform: &str) -> &'static str {
-    PlatformId::parse(platform).map_or("query", query_key)
 }
 
 /// The key of entry `index` a finding about its filter is on: `match`, or
