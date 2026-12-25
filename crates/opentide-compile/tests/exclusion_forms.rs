@@ -73,7 +73,7 @@ fn mismatch(case: &serde_json::Value) -> Option<String> {
     let target = Target::of(platform, Some(&block), "\"R\"");
     let written = Json::from(&serde_json::json!([{
         "name": "e", "reason": "r", "owner": "o",
-        "match": [{"field": case["field"], "is": 7}],
+        "match": [{"field": case["field"], "is": probe(case["field"].as_str().unwrap_or_default())}],
     }]));
     let base = case["block"]["query"]
         .as_str()
@@ -138,7 +138,18 @@ fn refused(platform: PlatformId, block: &serde_json::Value, entry: &str) -> Opti
 
 /// The field-`is` entry of each case below.
 fn on(field: &str) -> String {
-    format!(r#"{{"match":[{{"field":"{field}","is":7}}]}}"#)
+    let value = probe(field);
+    format!(r#"{{"match":[{{"field":"{field}","is":{value}}}]}}"#)
+}
+
+/// A value the field's type can hold, so that only the rule's form decides:
+/// an address on an ECS `ip` field, which refuses a number, else a number.
+fn probe(field: &str) -> serde_json::Value {
+    if matches!(field, "source.ip" | "host.ip") {
+        "10.0.0.7".into()
+    } else {
+        7.into()
+    }
 }
 
 /// A platform, a block, an entry, and the text the entry's refusal holds, or
