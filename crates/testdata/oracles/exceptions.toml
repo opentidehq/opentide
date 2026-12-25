@@ -622,21 +622,22 @@ short = [
 
 [[spl]]
 id = "spl-short-where-words"
-reason = "Kept on purpose. Splunk's `where` takes a dangling `NOT` or `AND` for a field (`a = NOT`), and an empty list, which no value is in."
+reason = "Kept on purpose. Splunk's `where` takes a dangling `NOT` or `AND` for a field (`a = NOT`, `a IN ( AND )`)."
 ours = "rejects"
 short = [
   '\| where .*= (NOT|AND)\b',
   '\| where ((NOT )?(NOT|AND) =|AND IN)',
-  '\| where .*IN \( (AND )?\)',
+  '\| where .*IN \( AND \)',
 ]
 
-# The first part of a pattern steps over strings, comments and escaped characters.
+# The first part of a pattern steps over strings, comments and escaped characters. Both sides take
+# the empty list of a `where`'s `IN`.
 [[spl]]
 id = "spl-short-search-nothing"
 reason = "Kept on purpose. Splunk's search skips what asks nothing: empty brackets and lists, a `NOT` with no term, and a comma or an `=` where a term or a value should be."
 ours = "rejects"
 short = [
-  '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(\( +\)|(?<!a)\((``````)?\))',
+  '^(?!.*\| where .*IN \( \))([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(\( +\)|(?<!a)\((``````)?\))',
   '\\a\(\)',
   'NOT NOT( [,)]|$| OR)',
   '^(.* )?(NOT|OR|=|\() ,',
