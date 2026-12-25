@@ -14,7 +14,7 @@ use opentide_lower::form::{
     Limit, Op, Order, Plan, Predicate, Reach, Sequence, Step, Term, Via, Why, copy, int, object,
 };
 use opentide_lower::profile::{Given, Lowers, Profile, Status, asks, fill};
-use opentide_lower::seal::{Broken, Connective, Outline, Shape, seal};
+use opentide_lower::seal::{self, Broken, Connective, Guide, Hint, Outline, Shape};
 use opentide_lower::session::Session;
 use opentide_lower::words::*;
 use opentide_mir::{Kind as Is, read_text};
@@ -441,6 +441,12 @@ fn chain() -> (Json, Outline) {
     (draft, outline)
 }
 
+/// The check of a draft, with the guide that every lowering gives it.
+fn seal(draft: Json, outline: &Outline, len: usize) -> Result<opentide_mir::Checked, Broken> {
+    let guide = Guide::of(&draft, outline);
+    seal::seal(draft, outline, &guide, len)
+}
+
 trait Again {
     fn again(&self) -> Json;
 }
@@ -498,6 +504,82 @@ fn a_stage_that_is_lost_is_refused() {
         seal(draft, &outline, 7),
         Err(Broken::Stage((2, 5)))
     ));
+}
+
+/// A guide only says where to look: none makes a module of a draft that has
+/// lost something, and one that points elsewhere has a good draft refused.
+#[test]
+fn no_guide_lets_a_loss_through() {
+    let mut hints: Vec<Hint> = (0..8)
+        .chain([usize::MAX])
+        .flat_map(|n| [Hint::Part(n), Hint::Aside(n)])
+        .collect();
+    hints.push(Hint::Nowhere);
+    let mut kept = 0;
+    for &shape in &hints {
+        for &stage in &hints {
+            let guide = Guide {
+                shapes: vec![shape],
+                stages: vec![stage],
+            };
+            let (draft, outline) = chain();
+            kept += usize::from(seal::seal(draft, &outline, &guide, 7).is_ok());
+            let (draft, mut outline) = chain();
+            outline.shapes[0].what = Connective::Any;
+            outline.aside.push((1, 7));
+            assert!(
+                matches!(
+                    seal::seal(draft, &outline, &guide, 7),
+                    Err(Broken::Shape(_))
+                ),
+                "{guide:?}"
+            );
+            let (draft, mut outline) = chain();
+            outline.stages[0] = (2, 5);
+            assert!(seal::seal(draft, &outline, &guide, 7).is_err(), "{guide:?}");
+        }
+    }
+    // The connective is one part. The stage is another, or that same place.
+    assert_eq!(kept, 2);
+    let (draft, outline) = chain();
+    assert!(matches!(
+        seal::seal(draft, &outline, &Guide::default(), 7),
+        Err(Broken::Shape(_))
+    ));
+}
+
+/// Each connective and stage is looked up, not looked for (#4979): with 40,000
+/// of each, a search through all parts takes minutes.
+#[test]
+fn a_long_query_is_checked_in_step_with_its_length() {
+    const MANY: usize = 40_000;
+    let mut text = s("T");
+    let mut session = Vec::new();
+    let mut tests = Vec::new();
+    for _ in 0..MANY {
+        let from = text.len() + 1;
+        text.push_str(" (a or b)");
+        let (a, b) = (at(from + 1, from + 2), at(from + 6, from + 7));
+        let whole = at(from + 1, from + 7);
+        session.push((whole, [a, b]));
+        tests.push(
+            Predicate::some_of(vec![eq("a", n(1)).at(a, &[]), eq("b", n(1)).at(b, &[])])
+                .at(whole, &[]),
+        );
+    }
+    let mut lowering = Session::new(&PROFILE, &text);
+    for (whole, of) in &session {
+        lowering.connective(*whole, Connective::Any, of);
+        lowering.stage(*whole);
+    }
+    let done = lowering
+        .finish(Plan::source(&[s("T")]).filter(Predicate::all(tests)))
+        .unwrap();
+    assert_eq!(done.gave_up, None);
+}
+
+fn at(from: usize, to: usize) -> ByteSpan {
+    ByteSpan::new(from, to)
 }
 
 #[test]

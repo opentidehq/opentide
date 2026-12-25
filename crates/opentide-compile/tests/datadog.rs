@@ -1090,3 +1090,28 @@ fn exclusions_are_in_every_query_a_rule_sends() {
     let body = sent(&refused, StatusStrategy::Deletion).unwrap();
     assert_eq!(body["queries"][0]["query"], "source:a");
 }
+
+/// A named rule's inflight id record that does not read stops a run that
+/// records; a run that does not record never reads it.
+#[test]
+fn a_named_rules_unreadable_record_is_the_states_error_where_the_run_records() {
+    let text = fixture("rule-datadog-signal-correlation-1.2.yaml");
+    let fs = MemoryFs::new();
+    fs.create_dir("/ws/.opentide/inflight/deployment");
+    fs.write(
+        "/ws/.opentide/inflight/deployment/00000000-0000-4000-8003-000000000141.json",
+        "{ not json",
+    );
+    let error = |records: bool| {
+        with_rule(&text, |_, rule| {
+            datadog::unreadable_record(&fs, Path::new("/ws"), "datadog-eu", rule, records)
+        })
+        .map(|error| error.to_string())
+    };
+    let refused = error(true).unwrap();
+    assert!(
+        refused.contains("00000000-0000-4000-8003-000000000141"),
+        "{refused}"
+    );
+    assert_eq!(error(false), None);
+}

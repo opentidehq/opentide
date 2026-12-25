@@ -108,20 +108,10 @@ pub(crate) fn name<'s>(source: &'s str, name_ref: &SyntaxNode) -> &'s str {
     }
 }
 
-/// The expression under a node that only wraps it, or the node itself; `None`
-/// when it has an operator (`a + 1`, `-a`, `(a)`): what tree-sitter's
-/// one-child wrappers reduced to.
+/// The node, or the expression a sort item only wraps: `None` for one with an
+/// order (`a asc`). What tree-sitter's one-child wrappers reduced to.
 pub(crate) fn simple_primary(node: &SyntaxNode) -> Option<SyntaxNode> {
     match node.kind() {
-        K::OR_EXPR
-        | K::AND_EXPR
-        | K::COMPARISON_EXPR
-        | K::IN_EXPR
-        | K::BETWEEN_EXPR
-        | K::ADDITIVE_EXPR
-        | K::MULTIPLICATIVE_EXPR
-        | K::UNARY_EXPR
-        | K::PAREN_EXPR => None,
         K::SORT_ITEM => {
             let only = tokens(node).next().is_none() && node.children().count() == 1;
             only.then(|| node.first_child())

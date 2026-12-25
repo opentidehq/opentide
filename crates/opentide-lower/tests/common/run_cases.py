@@ -13,6 +13,7 @@ has checked each module by then, and is proved to accept only a well-formed one.
 
 import importlib.util
 import json
+import math
 import sys
 
 
@@ -33,8 +34,25 @@ def without_order(rows, names):
     return [{name: sorted(v, key=key) if name in names and isinstance(v, list) else v for name, v in row.items()} for row in rows]
 
 
+def alike(gives, says):
+    """Whether two values are the same but for the last digits of their fractions."""
+    if isinstance(gives, dict) and isinstance(says, dict):
+        return gives.keys() == says.keys() and all(alike(gives[name], says[name]) for name in gives)
+    if isinstance(gives, list) and isinstance(says, list):
+        return len(gives) == len(says) and all(map(alike, gives, says))
+    if isinstance(gives, float) and isinstance(says, float):
+        return math.isclose(gives, says, rel_tol=1e-15)
+    return key(gives) == key(says)
+
+
 def wrong(mir, case):
     module, trace, environment = case["module"], case["trace"], case["environment"]
+    # Each system's C library rounds the last digit of these its own way. The cases hold what Linux
+    # gives, which is compared digit for digit there.
+    rounded = mir.TRIGONOMETRY | {"log", "pow"}
+    by_library = sys.platform != "linux" and any(
+        part.get("call") in rounded for part in mir.nodes(module)
+    )
     unknown = set(environment) - {"references", "boxes", "open", "pick"}
     ids = {part["id"] for part in mir.nodes(module) if "open" in part and "id" in part}
     unknown |= set(environment.get("open", {})) - ids
@@ -68,7 +86,7 @@ def wrong(mir, case):
                 yield f"it lets the order of {', '.join(idle)} go, where no row has a list"
             gives, says = without_order(gives, names), without_order(says, names)
         gives, says = sorted(gives, key=key), sorted(says, key=key)
-        if key(gives) != key(says):
+        if key(gives) != key(says) and not (by_library and alike(gives, says)):
             yield f"{said}gives {key(gives)}, and the case says {key(says)}"
     if not ran:
         yield "it ran in no environment: an open value has no candidate, so the case has to answer it"

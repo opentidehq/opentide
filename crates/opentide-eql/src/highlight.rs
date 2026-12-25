@@ -810,6 +810,31 @@ mod tests {
         out
     }
 
+    /// Each kind of leaf has its capture by what it is and where it stands.
+    #[test]
+    fn a_leaf_is_captured_by_its_kind_and_place() {
+        let source = "sequence by ?user.name [process where length(`a b`) > 1 and c == \"x\"] \
+                      ![file where true]";
+        let root = SyntaxNode::new_root(crate::parser::parse(source).green);
+        let found: Vec<(&str, &str)> = captures(&root)
+            .into_iter()
+            .filter_map(|(span, capture)| Some((source.get(span.start..span.end)?, capture)))
+            .filter(|(text, _)| ["?", "user", "length", "`a b`", "c", "\"x\"", "!["].contains(text))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("?", "operator"),
+                ("user", "property"),
+                ("length", "function"),
+                ("`a b`", "property"),
+                ("c", "property"),
+                ("\"x\"", "string"),
+                ("![", "operator"),
+            ]
+        );
+    }
+
     /// What the pre-scan makes of each kind of token: `(`, `)`, `not`, `-` and `+` count, a
     /// comment moves nothing, and any other token is only another token.
     #[test]

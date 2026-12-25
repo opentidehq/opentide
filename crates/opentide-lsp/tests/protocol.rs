@@ -1813,8 +1813,14 @@ fn a_folder_two_roots_read_is_followed_by_both() {
         let params = json!({ "capabilities": pulling_and_watching(), "workspaceFolders": folders });
         let (mut lsp, _) = start(params.clone());
         let before = reported_codes(&mut lsp);
+        // The folder is named as it resolves: the temporary folder is a link on macOS, and can be a
+        // short name on Windows (`RUNNER~1`).
+        let resolved = <opentide_workspace::OsFs as opentide_workspace::FileSystem>::resolve(
+            &opentide_workspace::OsFs,
+            &objective,
+        );
         assert!(
-            before.contains_key(&file_uri(&objective)),
+            before.contains_key(&file_uri(&resolved)),
             "{case}: {before:?}"
         );
 

@@ -1307,6 +1307,10 @@ mod tests {
         let parse = build(&input, p.finish());
         assert_eq!(parse.errors.len(), 1, "{:?}", parse.errors);
         assert_eq!(parse.errors[0].kind, ErrorKind::Stalled);
+        assert_eq!(
+            parse.errors[0].message,
+            "the parser stopped making progress here (an engine bug: please report this query)"
+        );
         assert_eq!(parse.errors[0].gap, range(1, 1));
         let tree = rowan::SyntaxNode::<crate::tests::Raw>::new_root(parse.green);
         assert_eq!(tree.to_string(), source, "lossless");
