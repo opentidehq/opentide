@@ -2826,11 +2826,11 @@ fn sysdig_a_rename_leaves_the_record_to_the_change_that_holds_it() {
     }
 }
 
-/// sysdig-1.1 1.39 (#4943): while no shard binds the rule, a rename of the one
-/// the record binds to a name the tenant holds with the marker would list it
-/// for the cleanup: when another open change uses it too, nothing is written.
-/// Alone, or beside the shard's rule, the change makes the rename, and one to
-/// a new name keeps the rule as its `replaces`.
+/// sysdig-1.1 1.39 (#4943): while no shard binds the rule, a change whose block
+/// has another name than the one rule the open changes share writes nothing,
+/// whether the tenant holds the name or not: the record has one binding, and
+/// would no longer list one of them. Alone, or beside the shard's rule, it
+/// makes the rename.
 #[test]
 fn sysdig_a_rename_beside_no_shard_leaves_the_rule_another_change_uses() {
     const UUID: &str = "00000000-0000-4000-8099-000000000061";
@@ -2841,7 +2841,8 @@ fn sysdig_a_rename_beside_no_shard_leaves_the_rule_another_change_uses() {
         (Operation::Disable, OLD, true, true, true),
         (Operation::Update, OLD, false, true, false),
         (Operation::Update, OLD, true, false, false),
-        (Operation::Update, "Rule 9", true, true, false),
+        (Operation::Update, "Rule 9", true, true, true),
+        (Operation::Update, "Rule 9", false, true, false),
         (Operation::Update, NEW, true, true, false),
     ] {
         let stand = Stand::new(&[OLD, NEW], &[]);

@@ -1975,6 +1975,10 @@ async fn run(
     // A rule another open change also lists is neither joined to this block's
     // policies nor replaced.
     let old = Replaced::new(rule_id.as_str(), held.as_str()).with_tuning(held_tuning);
+    if shared_unwritten(client, rule, &old) {
+        outcome.warnings.push(left_shared(client, rule, &old));
+        return Ok(());
+    }
     if let Some(kept) = shared_replacement(client, rule, &old, outcome.replaces.as_ref()).cloned() {
         // Back under the shard rule's name, the shard's rule is taken again,
         // unless it is gone: another would then be made in its place (but for
@@ -2682,10 +2686,6 @@ async fn replace(
         outcome.warnings.push(record_shared(client, rule, &old.id));
         return Ok(());
     }
-    if lists_shared(client, rule, &old.id, copy.is_some()) {
-        outcome.warnings.push(left_shared(client, rule, &old));
-        return Ok(());
-    }
     // Asked before the first write: a rule that cannot be retired is not
     // replaced, rather than left beside its replacement.
     if client.kept.is_none() {
@@ -3056,18 +3056,17 @@ fn shared_replacement<'r>(
     })
 }
 
-/// Whether the rule *found* by its marker would take the place of *old*, which
-/// another open change uses too, while no shard binds the rule
-/// ([`Client::unwritten`]). Either may be production's, so [`leave_pending`]
-/// claims neither and lists *old* for the cleanup, which would delete it when
-/// this change closes (#4943). A rule created keeps *old* as its `replaces`,
-/// and so does a tuning.
-fn lists_shared(client: &Client<'_>, rule: &RuleDeploy, old: &str, found: bool) -> bool {
-    found
-        && !rule.tuning
-        && client.unwritten()
+/// Whether the block has another name or kind than *old*, the one rule the
+/// open changes share while no shard binds it ([`Client::unwritten`]). Nothing
+/// says then which rule is production's, and the record holds one binding a
+/// tenant: a change that took another rule, by a rename or by coming back to
+/// the one *old* replaced, would leave the list of the rule the others use, or
+/// they that of theirs, and the cleanup of one would delete it (#4943).
+fn shared_unwritten(client: &Client<'_>, rule: &RuleDeploy, old: &Replaced) -> bool {
+    client.unwritten()
         && !client.shared_with.is_empty()
-        && client.record_bound.as_deref() == Some(old)
+        && client.record_bound.as_deref() == Some(old.id.as_str())
+        && (old.name != rule.name || old.tuning != rule.tuning)
 }
 
 /// Whether a new rule for *old*, the one the shard binds (renamed, or gone

@@ -634,7 +634,8 @@ impl World {
         let state = self.state_of(tenant, letter);
         // Production's state may be lost, or not written yet (#4943).
         let bound = state.iter().any(|(kind, ..)| *kind == "shard");
-        let production = bound || self.main.contains_key(&letter);
+        let unwritten = tenant.takes_releases() && self.main.contains_key(&letter);
+        let production = bound || unwritten;
         skipped && shared && production && self.pipeline.platform.keeps_names
     }
 
