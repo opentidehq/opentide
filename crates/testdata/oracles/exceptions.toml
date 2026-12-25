@@ -131,7 +131,7 @@ short = [
 
 [[kql]]
 id = "kql-short-given-twice"
-reason = "Kept on purpose. Kusto.Language parses an option given twice, and its semantic check then refuses it (KS180)."
+reason = "Kept on purpose. Kusto.Language parses an option given twice. Its semantic check then refuses it for most operators (KS180), and says nothing for `as`, `consume` and `serialize`. No query means the same option twice."
 ours = "rejects"
 short = [
   '\b(kind|hint\.\w+|bagexpansion|with_\w+|decodeblocks|threshold|cycles) = \S+ ([^|,]* )?\1 = ',
@@ -168,7 +168,7 @@ short = ['datatable \(a:int\) \[.*\] (-|:)', "externaldata \\(a:int\\) \\['u'\\]
 
 [[kql]]
 id = "kql-short-no-condition"
-reason = "Kept on purpose. Kusto.Language parses a `join` with no `on`, a rename of nothing (`project-rename a`) and a `render ... with` with no parentheses. Kusto runs none of them."
+reason = "Kept on purpose. Kusto.Language parses a `join` with no `on`, a rename of nothing (`project-rename a`) and a `render ... with` with no parentheses. They name no columns to join on, no new name and no property."
 ours = "rejects"
 short = [
   '\| (join|lookup) \(U\) ([|+.])',

@@ -27,8 +27,8 @@ pub use removed::removing_operator;
 
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken, name_text};
 use crate::syntax_util::{
-    legacy_kind, literal_kind, name, simple_call, simple_ident, span, string_value, text,
-    token_span,
+    legacy_kind, literal_kind, name, simple_call, simple_ident, span, string_token_value,
+    string_value, text, token_span, tokens,
 };
 use crate::{Catalog, ColumnName};
 use crate::{ast, catalog};
@@ -891,7 +891,18 @@ impl<'a> Pass<'a> {
             if let Some(option) = ast::OperatorOption::cast(child.clone()) {
                 let name = option.name().map(|t| t.text().to_ascii_lowercase());
                 if matches!(name.as_deref(), Some("withsource" | "source")) {
-                    withsource = option.value().map(|v| self.text(v.syntax()).to_string());
+                    withsource = option.value().map(|v| {
+                        // `withsource="T"` names `T`, and a run of strings is one.
+                        let strings: Vec<String> = tokens(v.syntax())
+                            .filter(|t| t.kind() == K::STRING)
+                            .map(|t| string_token_value(t.text()))
+                            .collect();
+                        if strings.is_empty() {
+                            self.text(v.syntax()).to_string()
+                        } else {
+                            strings.concat()
+                        }
+                    });
                 }
                 continue;
             }

@@ -58,7 +58,7 @@ pub(super) fn at_expr_start(p: &P<'_>) -> bool {
 
 /// The number of tokens of the literal that starts here, if one does: a run
 /// of strings, a number and the sign that touches it, `datetime(...)`,
-/// `true`, `dynamic(...)`, `typeof(...)`.
+/// `true`.
 fn literal_tokens(p: &P<'_>) -> Option<usize> {
     match p.current() {
         K::STRING => {
@@ -74,7 +74,6 @@ fn literal_tokens(p: &P<'_>) -> Option<usize> {
         {
             Some(2)
         }
-        K::DYNAMIC_KW | K::TYPEOF_KW if p.nth(1) == K::L_PAREN => Some(p.after_group(1)),
         _ => None,
     }
 }
@@ -83,6 +82,19 @@ fn literal_tokens(p: &P<'_>) -> Option<usize> {
 /// row of `datatable` is an error. What stands there is read as an expression
 /// either way.
 pub(super) fn literal(p: &mut P<'_>, place: &str) {
+    // `dynamic(...)` alone is read, so an operator after it is the caller's
+    // error: a look past the group would cost a scan for each one.
+    match p.current() {
+        K::DYNAMIC_KW if p.nth(1) == K::L_PAREN => {
+            dynamic_literal(p);
+            return;
+        }
+        K::TYPEOF_KW if p.nth(1) == K::L_PAREN => {
+            call(p, true);
+            return;
+        }
+        _ => {}
+    }
     let literal = literal_tokens(p).is_some_and(|n| !p.value_goes_on(n));
     if !literal && (at_expr_start(p) || p.current() == K::STAR) {
         p.error(&format!(

@@ -223,3 +223,18 @@ fn count_as_names_its_column() {
     );
     assert!(column_errors("SigninLogs | count | where Count > 1").is_empty());
 }
+
+/// `union withsource="TN"` names the column `TN`, and a run of strings is one
+/// name (#5222).
+#[test]
+fn a_string_names_the_source_column_of_a_union() {
+    for (option, name) in [("\"TN\"", "TN"), ("'a' 'b'", "ab"), ("TN", "TN")] {
+        let query = |column: &str| {
+            format!(
+                "union withsource={option} (SecurityEvent | project Account) | where {column} == 'x'"
+            )
+        };
+        assert!(column_errors(&query(name)).is_empty(), "{option}");
+        assert_eq!(column_errors(&query("Other")).len(), 1, "{option}");
+    }
+}
