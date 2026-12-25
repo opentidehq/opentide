@@ -486,7 +486,9 @@ impl Walk<'_, '_> {
             .iter()
             .any(|p| matches!(p.node.kind(), K::ERROR | K::MACRO_CALL | K::SUBSEARCH));
         match node.kind() {
-            K::NUMBER => Kind::Number,
+            // One that is none is `crate::operands`'s to report, and has no type.
+            K::NUMBER if crate::operands::is_number(node) => Kind::Number,
+            K::NUMBER => Kind::Unknown,
             K::BOOLEAN => Kind::Value,
             K::STR => {
                 if node.text().char_at(0.into()) == Some('"') {

@@ -149,26 +149,55 @@ fn no_number(text: &str) -> String {
     format!("`{text}` is no number: Splunk refuses the search (\"The number {text} is invalid\")")
 }
 
-/// What is wrong with a number (`NUMBER`: its digits, with a point before or after them).
+/// How a `NUMBER` is written: its digits, and whether a point is before or after them.
+struct Written {
+    digits: String,
+    leading: bool,
+    trailing: bool,
+    plain: bool,
+    last: SyntaxToken,
+}
+
 // unproved(pending #5394)
-fn number(node: &SyntaxNode) -> Option<(String, TextRange)> {
+fn written(node: &SyntaxNode) -> Option<Written> {
     let tokens: Vec<SyntaxToken> = node
         .children_with_tokens()
         .filter_map(NodeOrToken::into_token)
         .collect();
     let digits = tokens.iter().find(|t| t.kind() == K::NUMBER_TOKEN)?;
-    let digits = digits.text();
-    let last = tokens.last()?;
-    let leading = tokens.first()?.kind() == K::DOT;
-    let trailing = tokens.len() > 1 && last.kind() == K::DOT;
-    let plain = digits.bytes().all(|b| b.is_ascii_digit());
+    let digits = digits.text().to_owned();
+    let last = tokens.last()?.clone();
+    Some(Written {
+        leading: tokens.first()?.kind() == K::DOT,
+        trailing: tokens.len() > 1 && last.kind() == K::DOT,
+        plain: digits.bytes().all(|b| b.is_ascii_digit()),
+        digits,
+        last,
+    })
+}
+
+/// Whether the digits and points make a number: `.5.5` and `1e5.` are none either, since a
+/// number has one point, before the exponent.
+// unproved(pending #5394)
+fn is_formed(number: &Written) -> bool {
+    number_end(&number.digits, 0) == (number.digits.len(), true)
+        && !(number.leading && (number.digits.contains('.') || number.trailing))
+        && (!number.trailing || number.plain)
+}
+
+/// Whether a `NUMBER` is one, so that an expression may take its type from it.
+// unproved(pending #5394)
+pub(crate) fn is_number(node: &SyntaxNode) -> bool {
+    written(node).is_some_and(|n| is_formed(&n) && is_finite(&node.text().to_string()))
+}
+
+/// What is wrong with a number (`NUMBER`: its digits, with a point before or after them).
+// unproved(pending #5394)
+fn number(node: &SyntaxNode) -> Option<(String, TextRange)> {
+    let number = written(node)?;
     let text = node.text().to_string();
     let range = node.text_range();
-    // `.5.5` and `1e5.` are none either: a number has one point, before the exponent.
-    let formed = number_end(digits, 0) == (digits.len(), true)
-        && !(leading && (digits.contains('.') || trailing))
-        && (!trailing || plain);
-    if !formed {
+    if !is_formed(&number) {
         return Some((no_number(&text), range));
     }
     if !is_finite(&text) {
@@ -178,8 +207,9 @@ fn number(node: &SyntaxNode) -> Option<(String, TextRange)> {
         );
         return Some((message, range));
     }
-    let next = joined_to(last)?;
-    let message = if plain && !leading && !trailing {
+    let next = joined_to(&number.last)?;
+    let digits = &number.digits;
+    let message = if number.plain && !number.leading && !number.trailing {
         format!(
             "Splunk reads `{digits}.` as a number and refuses `{next}` right after it: write `{digits} . {next}` to join them"
         )
