@@ -671,6 +671,8 @@ fn explain(mut asked: Asked) -> Explained {
     let lowered = {
         let given = Given {
             platform: asked.platform.map_or("", PlatformId::as_str),
+            // No file of a workspace holds a saved search: a call of one is not computed.
+            cql: opentide_lower::cql::Definitions::default(),
             runs: if level.is_some() || asked.label.is_some() {
                 Runs::Rule
             } else {

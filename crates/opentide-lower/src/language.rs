@@ -29,6 +29,8 @@ pub struct Given<'a> {
     pub reads: Vec<&'a str>,
     /// What a Falco condition's names are.
     pub falco: falco::Definitions,
+    /// The saved searches that a CQL query can call.
+    pub cql: cql::Definitions,
     /// What is known of the Splunk tenant.
     pub splunk: spl::Context<'a>,
 }
@@ -82,7 +84,7 @@ pub fn lower(language: &str, query: &str, given: &Given<'_>) -> Result<Lowered, 
             };
             kql::lower_for(query, dialect, &given.reads)
         }
-        "cql" => cql::lower(query),
+        "cql" => cql::lower(query, &given.cql),
         "s1ql" => s1ql::lower(query),
         "powerquery" => s1ql::lower_search(query),
         "exabeam" => exabeam::lower(
