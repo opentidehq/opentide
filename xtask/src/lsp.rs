@@ -36,6 +36,7 @@ use crate::corpus::faults::{self, Kind};
 use crate::corpus::generate;
 use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
+use opentide_schema::configuration::lints::CATALOGUE;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -269,6 +270,7 @@ fn expected(text: &str, finding: &opentide_workspace::Diagnostic) -> Key {
     let severity = match finding.severity {
         opentide_workspace::Severity::Error => "error",
         opentide_workspace::Severity::Warning => "warning",
+        opentide_workspace::Severity::Info => "hint",
         _ => "information",
     };
     let range = match finding.line.filter(|line| *line > 0) {
@@ -337,6 +339,8 @@ fn lsp_shape(d: &opentide_core::Diagnostic) -> Value {
     let severity = match d.severity {
         opentide_core::Severity::Error => 1,
         opentide_core::Severity::Warning => 2,
+        // A lint's note is a Hint (specs/linting.md, "Levels").
+        opentide_core::Severity::Information if CATALOGUE.lint(&d.code).is_some() => 4,
         opentide_core::Severity::Information => 3,
         opentide_core::Severity::Hint => 4,
     };

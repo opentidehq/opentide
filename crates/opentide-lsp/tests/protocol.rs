@@ -909,7 +909,7 @@ fn defender_output_findings_have_quick_fixes() {
     );
     let unprojected = find("microsoft_defender_unprojected_output");
     // A note: it never fails `lint --strict`.
-    assert_eq!(unprojected["severity"], 3, "{unprojected}");
+    assert_eq!(unprojected["severity"], 4, "{unprojected}");
     assert_eq!(
         unprojected["range"]["start"],
         json!({ "line": 5, "character": 8 })
@@ -1267,7 +1267,7 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
     );
     // No author, no organisation: lint's `info`.
     let metadata = found("metadata_recommended");
-    assert_eq!(metadata["severity"], 3, "{metadata}");
+    assert_eq!(metadata["severity"], 4, "{metadata}");
     let actions = lsp.request(
         "textDocument/codeAction",
         json!({ "textDocument": { "uri": uri },
@@ -1326,7 +1326,7 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
 /// not a warning), at the top of the file; `[recommended] enabled = false` leaves
 /// it out, and a rule with both fields has none.
 #[test]
-fn a_missing_recommended_field_is_information() {
+fn a_missing_recommended_field_is_a_hint() {
     let scratch = workspace("recommended-field", true);
     let root = &scratch.0;
     let path = root.join("objects/rules/rule-1.0.yaml");
@@ -1344,7 +1344,7 @@ fn a_missing_recommended_field_is_information() {
         .filter(|d| d["code"] == "recommended_field_missing")
         .collect();
     assert_eq!(found.len(), 1, "{published:#?}");
-    assert_eq!(found[0]["severity"], 3, "{}", found[0]);
+    assert_eq!(found[0]["severity"], 4, "{}", found[0]);
     assert_eq!(found[0]["range"]["start"]["line"], 0, "{}", found[0]);
     assert!(
         found[0]["message"]
@@ -5472,7 +5472,7 @@ fn elastic_tenants_changes_reach_an_open_elastic_rule_under_the_engine_cache() {
     );
     let undeclared = esql_unavailable(&mut lsp, &rule_uri);
     assert_eq!(undeclared.len(), 1, "{undeclared:?}");
-    assert_eq!(undeclared[0].0, 3, "information: {undeclared:?}");
+    assert_eq!(undeclared[0].0, 4, "hint: {undeclared:?}");
     assert!(
         !undeclared[0].1.contains("Elasticsearch 8.19 rejects it"),
         "{undeclared:?}"

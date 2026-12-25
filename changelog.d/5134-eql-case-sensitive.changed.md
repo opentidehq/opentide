@@ -1,0 +1,1 @@
+- **`eql_case_sensitive` is a note** ([#5134](https://github.com/opentidehq/opentide/issues/5134)). It was a warning, and few of its findings were worth a change, so it no longer fails `opentide lint --strict`. `eql_case_sensitive = "warning"` under `[codes]` in `lint.toml` brings the warning back.
