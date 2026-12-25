@@ -239,7 +239,8 @@ pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused
                 "{}: it has a schedule",
                 case.name
             );
-            module["alert"] = json!({"unit": "row", "schedule": {"every": window, "lookback": window}});
+            module["alert"] =
+                json!({"unit": "row", "schedule": {"every": window, "lookback": window}});
         }
         run_on.push((case, module));
     }

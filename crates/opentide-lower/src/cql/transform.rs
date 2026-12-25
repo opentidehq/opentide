@@ -94,7 +94,8 @@ impl Lowerer<'_> {
         };
         for (old, new) in pairs {
             if old == new {
-                self.s.leave_out(at, "a field renamed to its own name stays as it is");
+                self.s
+                    .leave_out(at, "a field renamed to its own name stays as it is");
                 continue;
             }
             let (value, numeric) = self.read(&old, &flow.cols, at);
