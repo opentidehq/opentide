@@ -292,9 +292,26 @@ pub enum Cut {
     TransformerName,
 }
 
-/// The kinds the post-pass asks about. Trusted to return; the proof holds
-/// whatever they answer.
+verus! {
+
+/// Whether `l` is of a kind that `kind` asks about: what [`kind_is`] answers. The proof knows no
+/// kinds, only that the answer is a function of the two.
+uninterp spec fn asked(l: Lexeme, kind: Asked) -> bool;
+
+/// Whether the last of `out` is a `<` or `>` that stands as an operator: it is the first lexeme, or
+/// follows blank, a field, a `]` or a `)`.
+spec fn operator_last(b: Seq<u8>, out: Seq<Lexeme>) -> bool {
+    &&& out.len() > 0
+    &&& angle(b, lexeme_span(out.last()))
+    &&& out.len() == 1 || asked(out[out.len() - 2], Asked::BeforeNumberOperator)
+}
+
+} // verus!
+
+/// The kinds the post-pass asks about. Trusted to answer [`asked`], which the proof knows nothing
+/// of: it holds whatever the answers are.
 #[verus_verify(external_body)]
+#[verus_spec(r => ensures r == asked(*l, kind))]
 fn kind_is(l: &Lexeme, kind: Asked) -> bool {
     let kinds: &[K] = match kind {
         Asked::TransformerName => &[K::TransformerName],
@@ -635,8 +652,7 @@ fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
         pos <= b@.len(),
         is_char_boundary(b@, 0),
     ensures
-        r ==> out@.len() > 0 && angle(b@, lexeme_span(out@.last())),
-        out@.len() == 1 && angle(b@, lexeme_span(out@.last())) ==> r,
+        r == operator_last(b@, out@),
         old(read)@ <= final(read)@ <= old(read)@ + 1,
 )]
 fn after_operator(b: &[u8], out: &[Lexeme]) -> bool {
