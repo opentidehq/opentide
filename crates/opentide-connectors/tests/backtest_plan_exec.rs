@@ -171,6 +171,7 @@ fn measure(plan: &Plan, extracted: &Extracted, fake: &Fake) -> Measurement {
     let window = window();
     let rig = Rig::new("plan-exec");
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted,
         window: &window,
         budget: None,
@@ -277,6 +278,7 @@ fn measure_known(plan: &Plan, extracted: &Extracted, fake: &Fake, kept: Duration
     let window = window();
     let rig = Rig::new("plan-exec-known");
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted,
         window: &window,
         budget: None,

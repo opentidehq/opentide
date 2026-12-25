@@ -1,4 +1,4 @@
-//! Verus: out of scope (rule 3): a three-way merge of records held as maps and lists, checked by unit and property tests.
+//! Verus: out of scope (rule 4): a three-way merge of records held as JSON maps and lists; which run's id a slot keeps is `super::slot`'s `pick`, proved there (#4597).
 //!
 //! The replay of one run's inflight-record delta onto the records the
 //! default branch holds (deployment-state "Concurrency": publishing merges
@@ -47,6 +47,7 @@ use super::inflight::{
 };
 use super::retire::{lists_name, replaced};
 use super::shard::StateError;
+use super::slot::{Picked, Sides, lists_aside, pick};
 use super::sysdig;
 use crate::sysdig_falco::Key;
 
@@ -146,24 +147,22 @@ pub fn merge_slot<V: Clone + PartialEq>(
     }
     let changes = merge_changes(list(base), list(ours), list(tip));
     let (before, after, held) = (base.map(|s| s.0), ours.map(|s| s.0), tip.map(|s| s.0));
-    let rebound = match (before, after) {
-        (Some(before), Some(after)) => !same(before, after),
-        (None, Some(_)) => true,
-        (_, None) => false,
-    };
-    let (value, aside) = match (after, held) {
-        (Some(after), Some(held)) if rebound => {
-            let third = !same(held, after) && before.is_none_or(|before| !same(held, before));
-            (Some(after.clone()), third.then(|| held.clone()))
-        }
-        // The same object on every side: what this run set beside it wins.
-        (Some(after), Some(held)) if before != Some(after) && same(held, after) => {
-            (Some(after.clone()), None)
-        }
-        (Some(after), None) => (Some(after.clone()), None),
-        (_, Some(held)) => (Some(held.clone()), None),
-        (None, None) => (None, None),
-    };
+    let alike = |a: Option<&V>, b: Option<&V>| a.zip(b).is_some_and(|(a, b)| same(a, b));
+    let Picked {
+        rebound,
+        ours: takes_ours,
+        aside,
+    } = pick(Sides {
+        base: before.is_some(),
+        ours: after.is_some(),
+        tip: held.is_some(),
+        base_ours: alike(before, after),
+        tip_ours: alike(held, after),
+        tip_base: alike(held, before),
+        changed: before != after,
+    });
+    let value = if takes_ours { after } else { held }.cloned();
+    let aside = held.filter(|_| aside).cloned();
     // The tip bound another object since base (another run's rebind) while
     // this run did not: a change the tip's run renewed there (held unlike
     // base) is that run's, of the new object, and a removal this run made
@@ -579,7 +578,7 @@ pub fn replay_deployment(
                         &aside.id,
                     ));
                 }
-                if !listed(&duplicates, &aside.id) {
+                if lists_aside(false, false, listed(&duplicates, &aside.id)) {
                     duplicates.push(aside.duplicate());
                 }
             }
@@ -590,9 +589,11 @@ pub fn replay_deployment(
             // binding is it or still replaces it.
             let kept = merged.slot.as_ref().map(|(value, _)| value);
             if let Some((id, object)) = aside.object.as_ref().and_then(replaced)
-                && !kept.is_some_and(|kept| kept.holds(&id))
-                && !retired(&id)
-                && !listed(&duplicates, &id)
+                && lists_aside(
+                    retired(&id),
+                    kept.is_some_and(|kept| kept.holds(&id)),
+                    listed(&duplicates, &id),
+                )
             {
                 duplicates.push(object);
             }

@@ -25,6 +25,7 @@ pub mod replay;
 pub mod retire;
 pub mod retire_named;
 pub mod shard;
+mod slot;
 pub mod sysdig;
 mod write;
 

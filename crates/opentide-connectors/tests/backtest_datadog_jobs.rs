@@ -2209,6 +2209,7 @@ async fn executed(
     let extracted = extracted();
     let window = exec_window();
     let input = ExecInput {
+        now: jiff::Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget,

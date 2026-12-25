@@ -1944,20 +1944,14 @@ async fn the_retention_is_the_age_of_the_oldest_ingestion_time() {
     let stand = Stand::new().await;
     stand.job("oldest").await;
     let oldest = at("2026-09-21T14:13:20Z");
-    let before = Timestamp::now();
+    // Its age at the instant given, not at the clock's.
+    let now = oldest + Duration::from_hours(5 * 24);
     let age = stand
         .backtester()
-        .retention(stand.cx(), &[])
+        .retention(stand.cx(), now, &[])
         .await
-        .unwrap()
         .unwrap();
-    let after = Timestamp::now();
-    let low = Duration::try_from(before.duration_since(oldest)).unwrap();
-    let high = Duration::try_from(after.duration_since(oldest)).unwrap();
-    assert!(
-        low <= age && age <= high,
-        "{age:?} not in {low:?}..{high:?}"
-    );
+    assert_eq!(age, Some(Duration::from_hours(5 * 24)));
     let starts = stand.starts().await;
     assert_eq!(
         starts[0]["queryString"],
@@ -1974,7 +1968,11 @@ async fn no_oldest_event_has_no_retention_to_report() {
         let stand = Stand::new().await;
         stand.job(name).await;
         assert_eq!(
-            stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+            stand
+                .backtester()
+                .retention(stand.cx(), Timestamp::now(), &[])
+                .await
+                .unwrap(),
             None,
             "{name}"
         );
@@ -1987,7 +1985,7 @@ async fn an_unreadable_oldest_is_refused() {
     stand.job("oldest_unreadable").await;
     let error = stand
         .backtester()
-        .retention(stand.cx(), &[])
+        .retention(stand.cx(), Timestamp::now(), &[])
         .await
         .unwrap_err();
     assert_eq!(
@@ -2006,19 +2004,31 @@ async fn a_partial_or_cut_oldest_is_not_a_retention() {
         )
         .await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
     let stand = Stand::new().await;
     stand.job("cancelled").await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
     let stand = Stand::new().await;
     stand.start_with(504, &vendor_body()).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
 }
@@ -2042,7 +2052,7 @@ async fn a_429_on_a_source_count_and_on_the_retention_is_inconclusive() {
     );
     let error = stand
         .backtester()
-        .retention(stand.cx(), &[])
+        .retention(stand.cx(), Timestamp::now(), &[])
         .await
         .unwrap_err();
     assert!(
