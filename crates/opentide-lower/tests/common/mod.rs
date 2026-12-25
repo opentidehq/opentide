@@ -268,6 +268,12 @@ fn lower_all<'a>(
                 case.name,
                 lowered.mended
             );
+            // A plan that nests too deep is pulled out with nothing in `mended`.
+            assert!(
+                lowered.as_drafted,
+                "{}: not as drafted: {}",
+                case.name, case.query
+            );
             (case, value(&lowered.module))
         })
         .collect()
@@ -474,6 +480,9 @@ pub fn corpus_as(
             Ok(Lowered { mended, .. }) if !mended.is_empty() => {
                 wrong.push(format!("{name}: a module can't say it: {mended:?}"));
             }
+            Ok(Lowered {
+                as_drafted: false, ..
+            }) => wrong.push(format!("{name}: not as drafted")),
             Ok(lowered) => {
                 let mut found = BTreeSet::new();
                 unknowns(&value(&lowered.module), &mut found);
