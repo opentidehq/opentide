@@ -276,4 +276,20 @@ mod tests {
         ));
         assert_eq!(bad_mode["error"]["code"], "usage_invalid_choice");
     }
+
+    #[test]
+    fn a_check_by_its_name_is_the_only_one_run() {
+        let repo = std::env::temp_dir().join(format!("opentide-embed-{}", std::process::id()));
+        std::fs::create_dir_all(&repo).unwrap();
+        let request = ValidateRequest {
+            repo: repo.to_string_lossy().into_owned().into(),
+            check: Some("schema".to_owned()),
+            ..ValidateRequest::default()
+        };
+        let answer: serde_json::Value =
+            serde_json::from_str(&validate_json(&request, &Env::default(), &repo)).unwrap();
+        std::fs::remove_dir_all(&repo).unwrap();
+        let checks: Vec<&String> = answer["checks"].as_object().unwrap().keys().collect();
+        assert_eq!(checks, ["schema"], "{answer}");
+    }
 }
