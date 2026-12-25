@@ -1736,6 +1736,80 @@ fn a_function_takes_a_piped_table_in_parentheses() {
     }
 }
 
+/// How many tables `source` reads inside its first one, and where its first
+/// error starts, with its message.
+fn tables_and_error(source: &str) -> (usize, Option<(usize, String)>) {
+    let parsed = parse(source);
+    let tree = SyntaxNode::new_root(parsed.green);
+    let tables = tree
+        .descendants()
+        .filter(|n| n.kind() == K::TABULAR_EXPRESSION)
+        .count();
+    let error = parsed
+        .errors
+        .first()
+        .map(|e| (usize::from(e.gap.start()), e.message.clone()));
+    (tables.saturating_sub(1), error)
+}
+
+/// `g::table_group` and `g::query_group` on their corner cases (#5185). The
+/// proof says that the parser reads them; this says what they are.
+#[test]
+fn a_group_is_a_table_or_a_value() {
+    let ok = None::<(usize, &str)>;
+    let paren = |at| Some((at, "expected `)`"));
+    let name = |at| Some((at, "expected a name"));
+    for (source, tables, error) in [
+        // A `|` of the group's own, and only its own.
+        ("T | where a in (b | take 1)", 1, ok),
+        ("T | where a in (a + 1) | take 1", 0, ok),
+        ("T | where a in (f(a | b))", 1, paren(19)),
+        // Never closed: a list of values before the first `|` misses its `)`,
+        // though the last token closes an inner group.
+        ("T | where a in (1 | f(x)", 0, paren(17)),
+        ("T | where a in (1 | take 1", 0, paren(17)),
+        // Brackets of other kinds close a group too, so this one is closed.
+        ("T | where a in (1 | take 1]", 1, paren(26)),
+        // A `,` of the group's own before the first `|` makes a list; one
+        // after it, or in an inner group, does not.
+        ("T | where a in (b, c | project d", 0, paren(20)),
+        ("T | where a in (b | project c, d", 1, paren(32)),
+        ("T | where a in (f(x, y) | take 1", 1, paren(32)),
+        // A source operator or a group at the start is no list, `,` or not.
+        ("T | where a in (range, b | take 1", 1, name(21)),
+        ("T | where a in ((S), b | take 1", 2, paren(19)),
+        // `((`: the inner group is all of the outer one, and a table itself.
+        ("T | where a in ((T))", 2, ok),
+        ("T | where a in (((T)))", 3, ok),
+        ("T | where a in ((T) | take 1)", 2, ok),
+        ("T | where a in ((T), 1)", 0, ok),
+        ("T | where a in ((T) (U))", 0, paren(19)),
+        ("T | where a in ((1))", 0, ok),
+        // One source: a lone name or call that ends at the `)`.
+        ("T | where a in (b]", 1, paren(17)),
+        ("T | where a in (b, c]", 0, paren(20)),
+        ("T | where a in (f(1))", 1, ok),
+        ("T | where a in (f(1) + 1)", 0, ok),
+        ("T | where a in (range)", 1, ok),
+        ("T | where a in (range + 1)", 0, ok),
+        ("T | where a in (print 1)", 1, ok),
+        ("T | where a in (dynamic([1]))", 0, ok),
+        ("T | where a in (true)", 0, ok),
+        // `toscalar(T)` is a value that holds a table.
+        ("T | where a in (toscalar(T))", 1, ok),
+        // As a function's argument, a group that can be a value is one.
+        ("f((T))", 0, ok),
+        ("f(((T)))", 0, ok),
+        ("f((g(1)))", 0, ok),
+        ("f((T | count))", 1, ok),
+        ("f((print 1))", 1, ok),
+    ] {
+        let (found, first) = tables_and_error(source);
+        let first = first.as_ref().map(|(at, message)| (*at, message.as_str()));
+        assert_eq!((found, first), (tables, error), "{source}");
+    }
+}
+
 /// Kusto's three levels of comparisons, each used once, and the `*` of each
 /// (#5346). Verdicts are Microsoft's own parser's.
 #[test]
