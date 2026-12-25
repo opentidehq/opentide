@@ -513,7 +513,9 @@ jobs:
         run: |
           rustup component add llvm-tools
           mkdir "${RUNNER_TEMP}/profiles"
-          echo "LLVM_PROFILE_FILE=${RUNNER_TEMP}/profiles/%4m.profraw" >> "$GITHUB_ENV"
+          # %b, the program's build id: two programs that link the same counted crates can have one
+          # signature (%m), and LLVM then loses the second's counts and says so on its stderr.
+          echo "LLVM_PROFILE_FILE=${RUNNER_TEMP}/profiles/%b-%4m.profraw" >> "$GITHUB_ENV"
 
       # With the binaries their tests run (CARGO_BIN_EXE_*).
       - name: Build the Rust tests

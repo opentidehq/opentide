@@ -57,7 +57,7 @@ def test_a_shard_that_ran_no_counted_code_writes_an_empty_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "deps").mkdir()
-    monkeypatch.setenv("LLVM_PROFILE_FILE", str(tmp_path / "%4m.profraw"))
+    monkeypatch.setenv("LLVM_PROFILE_FILE", str(tmp_path / "%b-%4m.profraw"))
     monkeypatch.setattr(coverage_counts, "folders", lambda crates: [])
     out = tmp_path / "counts.lcov"
     code = coverage_counts.main(["--crates", "a", "--out", str(out), "--target", str(tmp_path)])
@@ -98,3 +98,9 @@ def test_the_wrapper_instruments_the_counted_crates_alone(
         text=True,
     )
     assert json.loads(ran.stdout) == ["rustc", *crate, *extra]
+
+
+def test_each_program_has_its_own_profiles() -> None:
+    # Two test programs that link the same counted crates can share LLVM's %m.
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "LLVM_PROFILE_FILE=${RUNNER_TEMP}/profiles/%b-%4m.profraw" in workflow
