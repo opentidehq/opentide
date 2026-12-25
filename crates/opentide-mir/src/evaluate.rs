@@ -222,6 +222,7 @@ proof fn lemma_few(one: formal::Alert)
 /// What a query without a rule means: its rows are those of one alert.
 #[verus_spec(r =>
     requires
+        well_formed(module_of(*m)),
         m.alert is None,
         m.plans@.len() == module_of(*m).plans.dom().len(),
         all_started(*t, turns@),
