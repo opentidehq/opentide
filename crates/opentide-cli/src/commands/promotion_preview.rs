@@ -425,4 +425,15 @@ mod tests {
         let agree = github("refs/heads/main", &[("GITHUB_EVENT_PATH", path)]);
         assert!(warnings(&release, true, &agree, true).is_empty());
     }
+
+    #[test]
+    fn a_file_the_overlay_does_not_hold_has_the_disks_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("other.yaml");
+        std::fs::write(&file, "status: STAGING\n").unwrap();
+        let overlay = Overlay::new([(dir.path().join("held.yaml"), Vec::new())]);
+        assert_eq!(overlay.stamp(&file).unwrap(), OsFs.stamp(&file).unwrap());
+        let missing = overlay.stamp(&dir.path().join("none.yaml")).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+    }
 }

@@ -638,19 +638,6 @@ async fn a_rule_the_run_created_that_is_listed_after_an_answer_stays() {
     assert_eq!(anew(&listings, &["a"]).await, ["a", "new"]);
 }
 
-/// A not-found answer that arrives while a tenant is listed for the first time
-/// finds no listing that could hold the rule, so the one that then arrives
-/// serves the run.
-#[tokio::test]
-async fn an_answer_during_the_first_load_leaves_its_listing_to_serve() {
-    let listings = Arc::new(Rules::default());
-    let (answer, task) = running(&listings).await;
-    listings.doubt("t", "a");
-    answer.send(Ok(listed(&["a"]))).unwrap();
-    task.await.unwrap().unwrap();
-    assert_eq!(kept(&listings, "t").await, ["a"]);
-}
-
 #[test]
 fn with_no_listing_no_doubted_rule_is_held() {
     let kept: Kept<Vec<Rule>, ()> = Kept::new();
@@ -673,4 +660,42 @@ fn a_listing_no_longer_kept_contradicts_nothing() {
     let verdict = kept.judge((second, &listed(&["a"])), holds, answered);
     assert_eq!(verdict, Verdict::Listed);
     assert!(kept.contradicts());
+}
+
+/// The answer came while the tenant's first listing was read, so that listing
+/// may predate it: the next lookup lists the tenant again, as it does when a
+/// listing was already kept.
+#[tokio::test]
+async fn an_answer_during_the_first_load_is_not_settled_by_it() {
+    for before in [None, Some(&["b"])] {
+        let listings = Rules::default();
+        if let Some(before) = before {
+            load(&listings, "t", before).await;
+        }
+        let read: Result<_, String> = listings
+            .after("t", listings.now(), || async {
+                listings.doubt("t", "a");
+                Ok(listed(&["a", "b"]))
+            })
+            .await;
+        assert_eq!(ids(&read.unwrap()), ["a", "b"]);
+        assert_eq!(load(&listings, "t", &["b"]).await, ["b"], "{before:?}");
+        assert_eq!(kept(&listings, "t").await, ["b"]);
+    }
+}
+
+/// A rule the run creates under an id answered not found while the tenant was
+/// listed is there: the answer before it is no reason to list again.
+#[tokio::test]
+async fn a_rule_created_after_an_answer_in_the_same_load_is_not_doubted() {
+    let listings = Rules::default();
+    let read: Result<_, String> = listings
+        .get("t", || async {
+            listings.doubt("t", "a");
+            listings.record("t", "a", Rule("a", "created"));
+            Ok(listed(&["b"]))
+        })
+        .await;
+    assert_eq!(ids(&read.unwrap()), ["b", "a"]);
+    assert_eq!(kept(&listings, "t").await, ["b", "a"]);
 }

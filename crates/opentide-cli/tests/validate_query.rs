@@ -1536,6 +1536,36 @@ fn changed_in_a_repository_with_no_commit_warns() {
     );
 }
 
+/// #5396: a change of another workspace's rule selects none of this one's,
+/// though both have a file of that name.
+#[test]
+fn changed_reads_no_rule_file_of_another_workspace() {
+    let scratch = tempfile::tempdir().unwrap();
+    let top = std::fs::canonicalize(scratch.path()).unwrap();
+    for name in ["a", "b"] {
+        replay::fixture("tide-corpus", &top.join(name));
+    }
+    git(&top, &["init", "-q", "-b", "main"]);
+    git(&top, &["add", "-A"]);
+    git(&top, &["commit", "-q", "-m", "base"]);
+    let rules = std::fs::read_dir(top.join("b/objects/rules")).unwrap();
+    for entry in rules
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_file())
+    {
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        std::fs::write(entry.path(), format!("{text}# edited\n")).unwrap();
+    }
+    git(&top, &["commit", "-q", "-a", "-m", "edit"]);
+    let validated = |name: &str| {
+        let words = ["--json", "validate", "query", "--changed"];
+        let ran = opentide(&top.join(name), &words, &[]);
+        ran.json()["queries_validated"].as_u64().unwrap()
+    };
+    assert_eq!(validated("a"), 0);
+    assert!(validated("b") > 0);
+}
+
 #[test]
 fn file_strict_and_queries_typed_before_query_are_handed_down() {
     let (_scratch, ws) = corpus();

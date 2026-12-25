@@ -1049,4 +1049,30 @@ mod tests {
             serde_json::json!(["caf\u{e9}", 1])
         );
     }
+
+    #[test]
+    fn a_merge_writes_every_kind_of_value_as_json() {
+        let template = Json::Object(crate::json::Object::from([
+            ("none".to_owned(), Json::Null),
+            ("big".to_owned(), Json::UInt(u64::MAX)),
+            ("half".to_owned(), Json::Float(0.5)),
+        ]));
+        let merged = merge("{}", &template).unwrap();
+        assert_eq!(
+            parse(&merged).unwrap(),
+            serde_json::json!({"none": null, "big": u64::MAX, "half": 0.5})
+        );
+        // A template that is no object has no member to add.
+        assert_eq!(
+            merge("{ \"a\": 1 }", &Json::Array(Vec::new())).unwrap(),
+            "{ \"a\": 1 }"
+        );
+    }
+
+    /// An escaped quote does not end the string it is in.
+    #[test]
+    fn slashes_inside_a_string_with_escapes_are_no_comment() {
+        assert!(!has_comments(r#"{"a": "x\"// y"}"#));
+        assert!(has_comments(r#"{"a": "x\\"} // y"#));
+    }
 }

@@ -811,3 +811,157 @@ fn deploy_reports_an_unreachable_token_endpoint_as_unreachable() {
             .is_empty()
     );
 }
+
+/// `tracing` caches in each callsite whether any subscriber wants it, and the
+/// tests of this file run in one process under `cargo test`: a callsite first
+/// hit with no subscriber can be cached as "never", and the capturing test then
+/// misses that event. A global subscriber that takes everything and discards it
+/// prevents that.
+fn keep_callsites_enabled() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let sink: Sink = Arc::new(Mutex::new(std::io::sink()));
+        let layer = LogLayer::new(
+            Config {
+                debug: false,
+                quiet: true,
+                json_lines: true,
+                colour: Colour::None,
+            },
+            sink,
+            Redactor::new(Vec::new(), Vec::new()),
+            String::new,
+        );
+        // An `Err` means a global subscriber is already installed.
+        tracing::subscriber::set_global_default(subscriber(layer)).ok();
+    });
+}
+
+/// What `work` returns, and the events it logs.
+fn logged<T>(work: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    keep_callsites_enabled();
+    let buffer = Buffer::default();
+    let sink: Sink = Arc::new(Mutex::new(buffer.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: true,
+            quiet: false,
+            json_lines: true,
+            colour: Colour::None,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        String::new,
+    );
+    let out = tracing::subscriber::with_default(subscriber(layer), work);
+    let events = buffer
+        .text()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (out, events)
+}
+
+/// A tenant that refuses the token on a rule's check is not sent the next.
+#[test]
+fn the_live_check_stops_at_a_tenant_that_refuses_the_token() {
+    let runtime = runtime();
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        mount_token(&server).await;
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/{}:verifyRuleText", resource())))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    });
+    let (ws, env) = workspace(&server.uri(), "STAGING");
+    let second = process_rule("STAGING")
+        .replace(UUID, "00000000-0000-4000-8099-000000000221")
+        .replacen("name: ", "name: Second ", 1);
+    std::fs::write(ws.path().join("objects/rules/second.yaml"), second).unwrap();
+    let (found, events) = logged(|| live(ws.path(), &env));
+    runtime.block_on(server.verify());
+    assert_eq!(found.result.exit, ExitCode::Failure);
+    assert_eq!(
+        found.result.failure.code.as_deref(),
+        Some("authentication_failed"),
+        "{:?}",
+        found.result
+    );
+    let report = found.result.clone().report("validate query");
+    let message = report.outcome.message;
+    assert!(
+        message.starts_with("google_secops tenant 'secops-eu'"),
+        "{message}"
+    );
+    assert!(found.result.data.get("rejected").is_none());
+    let sending: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|event| event["event"] == "validating_query")
+        .collect();
+    assert_eq!(sending.len(), 1, "{events:?}");
+    assert_eq!(
+        sending[0]["rule_name"],
+        "Office application spawns encoded PowerShell"
+    );
+    assert_eq!(sending[0]["uuid"], UUID);
+    assert_eq!(sending[0]["tenant"], "secops-eu");
+}
+
+/// A rule whose YARA-L cannot be written is rejected with the reason and
+/// never sent; the rule after it is still checked.
+#[test]
+fn a_rule_that_cannot_be_assembled_is_rejected_and_the_rest_are_checked() {
+    let runtime = runtime();
+    let server = runtime.block_on(async {
+        let server = MockServer::start().await;
+        mount_token(&server).await;
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/{}:verifyRuleText", resource())))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"success": true, "allowedRunFrequencies": ["LIVE"]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        server
+    });
+    let (ws, env) = workspace(&server.uri(), "STAGING");
+    let text = process_rule("STAGING");
+    let (before, rest) = text.split_once("    events: |\n").unwrap();
+    let (_, after) = rest.split_once("    outcome: |\n").unwrap();
+    let broken = format!("{before}    outcome: |\n{after}")
+        .replace(UUID, "00000000-0000-4000-8099-000000000222")
+        .replacen("name: ", "name: Second ", 1);
+    std::fs::write(ws.path().join("objects/rules/broken.yaml"), broken).unwrap();
+    let found = live(ws.path(), &env);
+    runtime.block_on(server.verify());
+    assert_eq!(found.result.exit, ExitCode::Failure);
+    assert_eq!(
+        found.result.failure.code.as_deref(),
+        Some("query_rejected"),
+        "{:?}",
+        found.result
+    );
+    let Json::Array(rejected) = value(&found.result.data, "rejected") else {
+        panic!("{:?}", found.result)
+    };
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(
+        rejected[0].get("name").and_then(Json::as_str),
+        Some("Second Office application spawns encoded PowerShell")
+    );
+    assert_eq!(
+        rejected[0].get("tenant").and_then(Json::as_str),
+        Some("secops-eu")
+    );
+    let reason = rejected[0].get("message").and_then(Json::as_str).unwrap();
+    assert!(reason.contains("events"), "{reason}");
+}

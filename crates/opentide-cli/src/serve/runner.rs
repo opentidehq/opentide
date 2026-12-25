@@ -669,4 +669,26 @@ mod tests {
             vec!["{\"event\":\"progress\",\"done\":1}".to_owned()]
         );
     }
+
+    #[test]
+    fn a_working_directory_keeps_its_folders_and_loses_its_dots() {
+        assert_eq!(normalised("./a/./b"), PathBuf::from("a/b"));
+        assert_eq!(normalised("."), PathBuf::from("."));
+        assert_eq!(normalised("./."), PathBuf::from("."));
+    }
+
+    #[test]
+    fn a_run_that_printed_no_document_says_why_from_its_exit_code() {
+        let interrupted = document(&words("validate"), "", INTERRUPTED_EXIT_CODE).document();
+        assert_eq!(interrupted.get("message"), Some(&Json::str("Interrupted")));
+        assert_eq!(
+            interrupted
+                .get("failure")
+                .and_then(|failure| failure.get("code")),
+            Some(&Json::str("interrupted"))
+        );
+        let failed = document(&words("validate"), "error: it broke\n", 1).document();
+        assert_eq!(failed.get("ok"), Some(&Json::Bool(false)));
+        assert_eq!(failed.get("error"), Some(&Json::str("error: it broke")));
+    }
 }

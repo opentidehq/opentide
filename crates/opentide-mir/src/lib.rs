@@ -73,6 +73,7 @@ mod apply;
 mod arithmetic;
 mod as_text;
 mod asked;
+mod behind;
 mod big;
 mod boxed;
 mod budget;
@@ -241,6 +242,7 @@ pub use dates::{date_diff, date_part, fixed_zone};
 pub use decoded::{base64_decoded, hex_decoded, url_decoded};
 pub use digest::hash;
 
+pub use behind::Behind;
 pub use budget::{DEFAULT_BUDGET, MOST_NESTED};
 pub use called::call;
 pub use captures::{Sought, Spans, find_matches};
@@ -248,9 +250,9 @@ pub use evaluate::{AlertRow, RaisedAlert, evaluate};
 pub use given::{Answer, Answers, Ended, Environment, Kernel, Lacks, Picks, Row};
 pub use going::Read;
 // For the crates that prove what they make of a value (opentide-lower's `seal`).
-#[cfg(verus_keep_ghost)]
-pub use json::json;
 pub use json::{Json, Kind};
+#[cfg(verus_keep_ghost)]
+pub use json::{json, sized};
 pub use keyed::keys_of;
 pub use lists::{extreme, list_distinct, list_sort, present, slice};
 pub use members::{coalesce, entries, get, list_concat, list_zip, most, to_json, type_name};
@@ -258,6 +260,7 @@ pub use missing::{InPlace, missing_in_place};
 pub use module::*;
 pub use moment::{duration, time};
 pub use part::{Own, Part, parts, parts_of_alert};
+pub use pattern::is_pattern_read;
 pub use position::{MOST_POSITIONS, TooMany, position};
 pub use printed::{Layout, format_number};
 pub use provenance::{Origin, provenance};

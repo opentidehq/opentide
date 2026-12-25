@@ -1129,4 +1129,156 @@ mod tests {
         assert_eq!(hook_workspaces(&written), ["", "kept"]);
         assert!(stage.is_executable(&hook));
     }
+
+    /// `.pre-commit-config.yaml` after `ensure_pre_commit_config` on `text`:
+    /// whether it changed, the file (as staged) and the warnings.
+    fn configured(text: &str) -> (bool, String, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(PRE_COMMIT_CONFIG_PATH);
+        std::fs::write(&file, text).unwrap();
+        let mut stage = Stage::new();
+        let mut warnings = Vec::new();
+        let changed = ensure_pre_commit_config(&mut stage, dir.path(), &mut warnings, "").unwrap();
+        let after = String::from_utf8(stage.read(&file).unwrap().unwrap()).unwrap();
+        (changed, after, warnings)
+    }
+
+    #[test]
+    fn a_config_with_nothing_in_it_gets_the_hook() {
+        // Blank: the file is opentide's to write.
+        assert_eq!(
+            configured("  \n\n"),
+            (true, pre_commit_config(""), Vec::new())
+        );
+        // Comments only, or a null `repos`: they take the hook.
+        for (text, kept) in [("# mine\n", "# mine\nrepos:\n"), ("repos: ~\n", "repos:\n")] {
+            let (changed, after, warnings) = configured(text);
+            assert!(changed && warnings.is_empty(), "{text:?}: {warnings:?}");
+            assert_eq!(after, format!("{kept}{}", local_hook_block("")), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_config_the_hook_cannot_join_is_left_as_it_is_and_named() {
+        let unchanged = "Could not add the opentide-validate hook to .pre-commit-config.yaml without changing the rest of it; left unchanged. Add a local opentide-validate hook to its repos manually.";
+        let cases = [
+            (
+                "repos: [\n",
+                ".pre-commit-config.yaml is not valid YAML; left unchanged. Add a local opentide-validate hook manually.",
+            ),
+            (
+                "- repos\n",
+                ".pre-commit-config.yaml is not a mapping; left unchanged. Add a local opentide-validate hook manually.",
+            ),
+            ("repos: 5\n", unchanged),
+            // Ending the block scalar's line would change its value.
+            ("note: |\n  x", unchanged),
+        ];
+        for (text, warning) in cases {
+            assert_eq!(
+                configured(text),
+                (false, text.to_owned(), vec![warning.to_owned()]),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_not_opentides_is_never_rewritten() {
+        for entry in [
+            "opentide validate --strict --allow-empty",
+            "bash -c 'opentide validate --strict'",
+            "sh -c 'opentide validate --strict'",
+        ] {
+            assert_eq!(entry_pin(entry), None, "{entry}");
+        }
+        // Nor one that is not text; the entries after it are still refreshed.
+        let text = "- entry: {a: 1}\n- entry: opentide validate --strict\n";
+        let (refreshed, kept) = refresh_hook_entry(text, "", None);
+        assert_eq!(
+            refreshed.unwrap(),
+            format!(
+                "- entry: {{a: 1}}\n- entry: {}\n",
+                yaml_value(&hook_entry(""))
+            )
+        );
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn no_workspace_means_the_git_root() {
+        assert_eq!(pre_commit_script(&[]), pre_commit_script(&[String::new()]));
+    }
+
+    #[test]
+    fn a_hook_an_earlier_release_wrote_still_names_its_workspace() {
+        let cases: [(&str, &[&str]); 3] = [
+            (
+                "#!/bin/sh\nOPENTIDE_HOOK_REPO=\"$OPENTIDE_HOOK_REPO\"/'sous dossier'\nopentide validate --strict\n",
+                &["sous dossier"],
+            ),
+            ("#!/bin/sh\nopentide validate --strict\n", &[""]),
+            ("#!/bin/sh\necho\n", &[]),
+        ];
+        for (script, workspaces) in cases {
+            assert_eq!(hook_workspaces(script), workspaces, "{script:?}");
+        }
+    }
+
+    #[test]
+    fn a_git_hook_that_is_not_opentides_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let env = git_repository(&root);
+        let root = soft_canonicalize::soft_canonicalize(&root).unwrap();
+        let hook = root.join(".git/hooks/pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\necho theirs\n").unwrap();
+        let mut stage = Stage::new();
+        let result = hooks(&mut stage, &env, &root, true).unwrap();
+        assert_eq!(
+            result.strings("warnings"),
+            [
+                ".git/hooks/pre-commit already exists and is not an opentide hook; left unchanged. Use pre-commit or install the versioned hook manually."
+            ]
+        );
+        assert_eq!(result.strings("skipped"), [".git/hooks/pre-commit"]);
+        assert_eq!(result.get("installed"), Some(&Json::Bool(false)));
+        stage.commit().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&hook).unwrap(),
+            "#!/bin/sh\necho theirs\n"
+        );
+    }
+
+    #[test]
+    fn a_nested_workspace_repoints_the_roots_stale_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let env = git_repository(&root);
+        let root = soft_canonicalize::soft_canonicalize(&root).unwrap();
+        let config = root.join(PRE_COMMIT_CONFIG_PATH);
+        std::fs::write(
+            &config,
+            "repos:\n  - repo: local\n    hooks:\n      - id: opentide-validate\n        entry: opentide validate --strict\n",
+        )
+        .unwrap();
+        let mut stage = Stage::new();
+        let result = hooks(&mut stage, &env, &root.join("sub"), false).unwrap();
+        assert_eq!(
+            result.strings("files"),
+            [
+                ".pre-commit-config.yaml",
+                ".opentide/hooks/pre-commit",
+                "../.pre-commit-config.yaml"
+            ]
+        );
+        stage.commit().unwrap();
+        let written = std::fs::read_to_string(&config).unwrap();
+        assert!(
+            written.ends_with(&format!("entry: {}\n", yaml_value(&hook_entry("sub")))),
+            "{written}"
+        );
+    }
 }
