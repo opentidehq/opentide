@@ -245,6 +245,7 @@
     "opentide-workspace": 0.4,
     "opentide-yara": 0.05,
     "opentide-yaral": 0.15,
+    "opentide-zones": 0.0,
     "xtask": 0.67,
     "xtask-verus": 0.04
   },
@@ -290,6 +291,7 @@
     "opentide-workspace": 0.86,
     "opentide-yara": 0.05,
     "opentide-yaral": 0.92,
+    "opentide-zones": 0.0,
     "xtask": 0.67,
     "xtask-verus": 0.04
   }

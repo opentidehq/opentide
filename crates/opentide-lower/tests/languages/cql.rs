@@ -275,6 +275,14 @@ fn what_would_be_ignored_is_a_box() {
             "parseTimestamp",
         ),
         (
+            r#"parseTimestamp("MMM dyyyy HH:mm:ss", field=t, timezone=UTC)"#.to_owned(),
+            "parseTimestamp",
+        ),
+        (
+            r#"parseTimestamp("yyyy MMM dHH:mm:ss", field=t, timezone=UTC)"#.to_owned(),
+            "parseTimestamp",
+        ),
+        (
             r#"parseTimestamp("MM/dd HH:mm:ss", field=t, timezone=UTC)"#.to_owned(),
             "parseTimestamp",
         ),
