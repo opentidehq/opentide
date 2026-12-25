@@ -73,10 +73,11 @@ def convert(path: str) -> dict:
         conditions = [
             c.parsed for rule in collection.rules for c in rule.detection.parsed_condition
         ]
-        out["events"] = events(conditions)
     except Exception as error:
         out["skipped"] = f"{type(error).__name__}: {error}"
         return out
+    # Outside the `try`: a fault of logs.py ends the run, and is not a rule that pySigma refuses.
+    out["events"] = events(conditions)
     for name, backend in BACKENDS.items():
         try:
             out["queries"][name] = [
