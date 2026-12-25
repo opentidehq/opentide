@@ -7,6 +7,7 @@ exit: 0
 
 ━━━ stdout · json, 1 lines
 {
+  "allowed": [],
   "checks": [
     "filenames",
     "metadata",
@@ -36,6 +37,7 @@ exit: 0
   "status": "completed",
   "summary": {
     "advisories": 0,
+    "allowed": 0,
     "errors": 0,
     "files": 0,
     "findings": 0,

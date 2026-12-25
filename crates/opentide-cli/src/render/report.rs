@@ -357,15 +357,7 @@ pub fn sarif_report(
                 )]),
             ),
         ];
-        let also: Vec<Json> = diagnostic
-            .also
-            .iter()
-            .filter_map(|place| Some(physical_location(place, &path_for(place)?)))
-            .map(|location| Json::object([location]))
-            .collect();
-        if !also.is_empty() {
-            result.push(("relatedLocations", Json::Array(also)));
-        }
+        result.extend(related_locations(diagnostic, path_for));
         if let Some(fixes) = sarif_fixes(diagnostic, &path) {
             result.push(("fixes", fixes));
         }
@@ -411,6 +403,21 @@ pub fn sarif_report(
             ])]),
         ),
     ])
+}
+
+/// The other places of a finding on the workspace, where it has any.
+// unproved(pending #5285)
+fn related_locations(
+    diagnostic: &Diagnostic,
+    path_for: PathFor<'_>,
+) -> Option<(&'static str, Json)> {
+    let also: Vec<Json> = diagnostic
+        .also
+        .iter()
+        .filter_map(|place| Some(physical_location(place, &path_for(place)?)))
+        .map(|location| Json::object([location]))
+        .collect();
+    (!also.is_empty()).then(|| ("relatedLocations", Json::Array(also)))
 }
 
 /// Where a finding is, in the file at `path`.

@@ -454,7 +454,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`kql_unknown_column`](#kql_unknown_column) | The column is not in the documented schema of the table or ASIM parser it comes from, or in the columns visibility.toml declares for the table. |
 | [`kql_unknown_function`](#kql_unknown_function) | The KQL function is not in the Kusto function catalog. |
 | [`kql_unknown_operator`](#kql_unknown_operator) | The KQL tabular operator is not one Kusto knows. |
-| [`kql_unknown_table`](#kql_unknown_table) | The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known. |
+| [`kql_unknown_table`](#kql_unknown_table) | The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: under Sentinel, whose workspaces hold tables no catalog lists, a note until the workspace has a visibility.toml and then a warning; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known. |
 | [`kql_unknown_value`](#kql_unknown_value) | A string compared with an ASIM column that has enumerated values is not one of them. |
 | [`kql_unscoped_search`](#kql_unscoped_search) | search without a table scans every table in the workspace. |
 | [`kql_unscoped_union`](#kql_unscoped_union) | union * or an unscoped union reads every table. |
@@ -9123,7 +9123,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## kql_unknown_table
 
-The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known.
+The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: under Sentinel, whose workspaces hold tables no catalog lists, a note until the workspace has a visibility.toml and then a warning; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known.
 
 Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11041,12 +11041,13 @@ Give the copy its own query, or keep one of the two rules:
       | where Finding == "LargeGroupsGenericAll"
 ```
 
-If the rules differ in schedule on purpose, say so above the block of one of them:
+If the rules differ in schedule on purpose, say so at the query of one of them:
 
 ```yaml
 configurations:
-  # opentide:allow query_copied -- the scheduled rule covers late events
   sentinel:
+    # opentide:allow query_copied -- the scheduled rule covers late events
+    query: |
 ```
 
 ## query_folded_comment

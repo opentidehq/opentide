@@ -227,7 +227,7 @@ pub const LINT_CODES: [&str; 14] = [
 ];
 
 /// The codes of [`LINT_CODES`] that the editor shows ([`lint_file`]).
-const EDITOR_CODES: [&str; 6] = [
+pub const EDITOR_CODES: [&str; 6] = [
     codes::FILENAME,
     codes::METADATA,
     codes::REVIEWED_BEFORE_MODIFIED,
@@ -1065,16 +1065,16 @@ fn lint_with(
             .is_none_or(|files| crate::paths::any_is(files, path))
     };
     let nested: Vec<&PathBuf> = nested.iter().filter(|p| in_scope(p)).collect();
-    let every = reported.is_none() || selected.contains(&LintCheck::Filenames);
+    let naming = selected.contains(&LintCheck::Filenames);
     let query_check = options
         .query_check
         .filter(|_| selected.contains(&LintCheck::Queries));
     let reported_files: Vec<&PathBuf> = object_files.iter().filter(|p| in_scope(p)).collect();
     let kept_stems = usable_stems(
-        cache.filter(|_| reported.is_some() && selected.contains(&LintCheck::Filenames)),
+        cache.filter(|_| reported.is_some() && naming),
         &reported_files,
     );
-    let candidates = if every && kept_stems.is_none() {
+    let candidates = if kept_stems.is_none() && (reported.is_none() || naming) {
         object_files.iter().collect()
     } else {
         reported_files
@@ -1113,31 +1113,20 @@ fn lint_with(
     judge.drafts(&mut findings, &objects);
     let fixer = writer.filter(|_| options.fix);
     let mut engine = match engine_findings(checked, &target, &selected, config) {
-        Ok(engine) => engine,
+        Ok(engine) => judge.engine(engine, &objects),
         Err(report) => return *report,
     };
-    judge.engine(&mut engine, &objects);
-    // What a selected file shares with the workspace is judged at every place:
-    // the other files are read for it, and only then.
-    let files = reported
-        .map(|_| object_files.as_slice())
-        .unwrap_or_default();
-    let others = match loading.others(files, &mut engine, blocks, &objects, (&selected, config)) {
-        Ok(others) => others,
-        Err(report) => return *report,
-    };
+    let (copied, elsewhere) = loading.copies(blocks, reported.map(|_| object_files), &objects);
+    engine.extend(copied);
     let engine_at = findings.len();
-    if selected.contains(&LintCheck::Filenames) {
+    if naming {
         let naming = Naming {
             stems: kept_stems.unwrap_or_else(|| made_stems(&records, config, cache)),
             filenames: &config.filenames,
         };
         let mut named = filename_findings(fs, fixer, &judge, &target, &records, &naming, reported);
-        named.extend(
-            nested
-                .iter()
-                .map(|path| nested_finding(&target, folders, path)),
-        );
+        let nested = nested.iter();
+        named.extend(nested.map(|path| nested_finding(&target, folders, path)));
         judge.drafts(&mut named, &objects);
         findings.extend(named);
         rewrite_renamed_paths(&mut findings, &mut engine, &target);
@@ -1148,7 +1137,10 @@ fn lint_with(
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
     let mut all = allow::settle(fs, &target, all, (&records, &shown), &selected, &judge);
     write_fixes(fs, fixer, &mut all.findings);
-    all.findings = places::fold(all.findings, others.settle(fs, &target, &judge));
+    all.findings = match loading.whole(all.findings, object_files, elsewhere, &selected, config) {
+        Ok(findings) => findings,
+        Err(report) => return *report,
+    };
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
     result.skipped = unjudged(config);
@@ -1346,77 +1338,53 @@ type Loaded = (
     FieldFindings,
 );
 
-/// What a narrowed run reads of the files it does not report on.
-#[derive(Default)]
-struct Others {
-    records: Vec<Record>,
-    /// Their findings on the workspace.
-    findings: Vec<LintFinding>,
-}
-
-impl Others {
-    /// The findings that are on and that no comment allows.
-    // unproved(library): the levels are the proved resolver's and the comments' effect the
-    // proved `split`'s
-    fn settle(mut self, fs: &dyn FileSystem, target: &Path, judge: &Judge<'_>) -> Vec<LintFinding> {
-        let every: Vec<usize> = (0..self.records.len()).collect();
-        judge.engine(&mut self.findings, &facts_of(&self.records, &every));
-        // No check: what is wrong with a comment there is not this run's to say.
-        allow::settle(
-            fs,
-            target,
-            self.findings,
-            (&self.records, &every),
-            &[],
-            judge,
-        )
-        .findings
-    }
-}
-
 impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
-    /// Adds the findings of `blocks` that have a copy to `engine`, those of the
-    /// files the run reports on, and gives what the others of `files` share with
-    /// them. Those are read only for that: their queries are checked where a
-    /// finding is on the workspace, and their blocks compared where the run has
-    /// a block to compare them with.
+    /// The findings of `blocks` that have a copy: those of the files the run
+    /// reports on, and those of the other ones of `files`, without the ones that
+    /// are off or, in the others, that a comment allows. The others are read
+    /// where the run is narrowed (`files` is `None` for one that is not) and
+    /// has a block to compare them with; their queries are not checked for it.
     // unproved(library): reads the files
-    fn others(
+    fn copies(
         &self,
-        files: &[PathBuf],
-        engine: &mut Vec<LintFinding>,
         mut blocks: Vec<copies::Candidate>,
+        files: Option<&Vec<PathBuf>>,
         objects: &Objects<'_>,
-        (selected, config): (&[LintCheck], &LintConfig),
-    ) -> Result<Others, Box<LintReport>> {
-        let shares = engine.iter().any(|finding| finding.subject.is_some());
-        let mut others = Others::default();
-        if !files.is_empty() && (shares || !blocks.is_empty()) {
+    ) -> (Vec<LintFinding>, Vec<LintFinding>) {
+        let mut records = Vec::new();
+        if let Some(files) = files.filter(|_| !blocks.is_empty()) {
+            let others = files.iter().filter(|path| !(self.in_scope)(path));
             let loading = Loading {
-                fs: self.fs,
-                target: self.target,
-                folders: self.folders,
-                parses: self.parses,
-                cache: None,
-                query_check: self.query_check.filter(|_| shares),
-                compare: self.compare.filter(|_| !blocks.is_empty()),
-                recommended: false,
-                rules: false,
-                in_scope: &|_: &Path| true,
-                judge: self.judge,
+                query_check: None,
+                compare: self.compare,
+                ..self.of_others()
             };
-            let files: Vec<&PathBuf> = files.iter().filter(|p| !(self.in_scope)(p)).collect();
-            let (records, checked, fields) = loading.load(&files);
-            blocks.extend(fields.copies.into_iter().map(copies::Candidate::elsewhere));
-            others.records = records;
-            others.findings = engine_findings(checked, self.target, selected, config)?;
-            others.findings.retain(|finding| finding.subject.is_some());
+            let read = loading.load(&others.collect::<Vec<_>>());
+            records = read.0;
+            blocks.extend(read.2.copies.into_iter().map(copies::Candidate::elsewhere));
         }
-        let (mut copied, elsewhere) = copies::findings(blocks);
-        self.judge.engine(&mut copied, objects);
-        engine.extend(copied);
-        others.findings.extend(elsewhere);
-        Ok(others)
+        let (copied, elsewhere) = copies::findings(blocks);
+        let copied = self.judge.engine(copied, objects);
+        (copied, self.settled(&records, elsewhere))
+    }
+
+    /// What reads the files the run does not report on, for what they share
+    /// with the ones it does: no check yet.
+    // unproved(no-decision): the settings of the run, but the checks
+    fn of_others(&self) -> Loading<'_, '_, impl Fn(&Path) -> bool + Sync + use<F>> {
+        Loading {
+            fs: self.fs,
+            target: self.target,
+            folders: self.folders,
+            parses: self.parses,
+            cache: None,
+            query_check: None,
+            compare: None,
+            recommended: false,
+            rules: false,
+            in_scope: &|_: &Path| true,
+            judge: self.judge,
+        }
     }
 
     /// The records of `candidates`, the queries check's results in the order
@@ -1506,6 +1474,66 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
             }
         }
         (records, checked, fields)
+    }
+
+    /// `findings` with one for each thing the workspace shares. What a file
+    /// the run reports on shares is judged at every place: the other ones of
+    /// `files` are read for it, and only then. `copied` are the copies in them,
+    /// which [`copies`](Self::copies) has found.
+    // unproved(pending #5360)
+    fn whole(
+        &self,
+        findings: Vec<LintFinding>,
+        files: &[PathBuf],
+        copied: Vec<LintFinding>,
+        selected: &[LintCheck],
+        config: &LintConfig,
+    ) -> Result<Vec<LintFinding>, Box<LintReport>> {
+        let shares = findings
+            .iter()
+            .any(|finding| finding.subject.is_some() && finding.code() != codes::QUERY_COPIED);
+        let others = files.iter().filter(|path| shares && !(self.in_scope)(path));
+        let mut elsewhere = self.elsewhere(&others.collect::<Vec<_>>(), selected, config)?;
+        elsewhere.extend(copied);
+        Ok(places::fold(findings, elsewhere))
+    }
+
+    /// The findings on the workspace in `others`, the files the run does not
+    /// report on, without those that are off or that a comment allows.
+    // unproved(pending #5360)
+    fn elsewhere(
+        &self,
+        others: &[&PathBuf],
+        selected: &[LintCheck],
+        config: &LintConfig,
+    ) -> Result<Vec<LintFinding>, Box<LintReport>> {
+        let loading = Loading {
+            query_check: self.query_check,
+            ..self.of_others()
+        };
+        let (records, checked, _) = loading.load(others);
+        let mut found = engine_findings(checked, self.target, selected, config)?;
+        found.retain(|finding| finding.subject.is_some());
+        Ok(self.settled(&records, found))
+    }
+
+    /// `found` in `records`, files the run does not report on, without what is
+    /// off or what a comment allows.
+    // unproved(library): the levels are the proved resolver's and the comments' effect the
+    // proved `split`'s
+    fn settled(&self, records: &[Record], found: Vec<LintFinding>) -> Vec<LintFinding> {
+        let every: Vec<usize> = (0..records.len()).collect();
+        let found = self.judge.engine(found, &facts_of(records, &every));
+        // No check: what is wrong with a comment there is not this run's to say.
+        allow::settle(
+            self.fs,
+            self.target,
+            found,
+            (records, &every),
+            &[],
+            self.judge,
+        )
+        .findings
     }
 }
 
@@ -1655,7 +1683,7 @@ impl<'a> Judge<'a> {
     /// The level of each finding of the queries check, the ones that are off
     /// dropped. The severity it comes with says whether it is a note.
     // unproved(pending #5360)
-    fn engine(&self, findings: &mut Vec<LintFinding>, objects: &Objects<'_>) {
+    fn engine(&self, mut findings: Vec<LintFinding>, objects: &Objects<'_>) -> Vec<LintFinding> {
         let nowhere = Object::default();
         findings.retain_mut(|finding| {
             let object = objects
@@ -1679,6 +1707,7 @@ impl<'a> Judge<'a> {
             finding.allow = found.allow;
             true
         });
+        findings
     }
 }
 

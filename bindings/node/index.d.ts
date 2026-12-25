@@ -139,7 +139,7 @@ export declare class Workspace {
    * without fixing anything: `findings` and `summary` as `lint --json`
    * writes them, the status, the message and the exit code.
    */
-  lint(options?: LintOptions | undefined | null): { path: string; checks: string[]; findings: any[]; status: 'completed' | 'issues' | 'failed'; message: string; exitCode: number; failureCode: string | null; summary: any | null; outcome: string | null; unmatched: string[]; warnings: string[]; nextActions: Array<{ command: string; reason: string }> }
+  lint(options?: LintOptions | undefined | null): { path: string; checks: string[]; findings: any[]; allowed: any[]; status: 'completed' | 'issues' | 'failed'; message: string; exitCode: number; failureCode: string | null; summary: any | null; outcome: string | null; unmatched: string[]; warnings: string[]; nextActions: Array<{ command: string; reason: string }> }
   /**
    * What `opentide info` reports: the object counts, the files that did
    * not load and each platform with its tenants (the environment
@@ -587,7 +587,7 @@ export interface DeployWarning {
  */
 export interface LintOptions {
   /** `--check`; empty runs the checks `lint.toml` enables. */
-  checks?: Array<'filenames' | 'metadata' | 'recommended' | 'placeholders' | 'queries'>
+  checks?: Array<'filenames' | 'metadata' | 'recommended' | 'placeholders' | 'queries' | 'rules'>
   /** `--strict`: any finding fails the run. */
   strict?: boolean
   /** `--file`: object files, by path or by name. */

@@ -49,7 +49,7 @@ All six run by default, unless [`lint.toml`](#configuration) turns one off.
 | `recommended` | A missing recommended field: a rule's `configurations` and `response` (note) | |
 | `placeholders` | A value [`opentide new`](./new.md) filled in and you have not replaced | |
 | `queries` | Slow or deprecated query styles, a KQL name nothing reads, two rules that [run the same query](./diagnostics.md#query_copied), and risky Elastic settings | |
-| `rules` | A [technique ATT&CK removed](#techniques-attck-removed) (advisory), or a rule that [names no false positive](./diagnostics.md#false_positives_empty) (note) | techniques |
+| `rules` | A [technique ATT&CK removed](#techniques-attck-removed) (advisory), a rule that [names no false positive](./diagnostics.md#false_positives_empty) (note), or an [allow comment](#allow-one-finding) that gives no reason, names an unknown code, or covers nothing | techniques |
 
 The editor reports the same `recommended_field_missing` finding. `reviewed_before_modified` applies to `rule::1.1` only.
 
@@ -88,7 +88,7 @@ When nothing changed, the run passes with `No changed object file to lint`. With
 
 `--file` matches paths as [`validate --file`](./validate.md#selecting-a-file) does. A target that selects no object file fails with exit `1`, and `--json` lists it under `unmatched`.
 
-A narrowed run reports the same findings on a file as a full run would. `--fix` changes only the selected files. The JSON result has `scope` (`changed` or `selected`).
+A narrowed run reports the same findings on a file as a full run would. For an [undeclared table](#undeclared-tables), it lists the other rules that read it too. `--fix` renames only the selected files. The JSON result has `scope` (`changed` or `selected`).
 
 ### Query files
 
@@ -130,7 +130,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 
 ### JSON findings
 
-`--json` returns `findings`, `count` and `fixed`. `summary` counts `files`, `findings` and `fixed`.
+`--json` returns `findings`, `count`, `fixed` and `allowed`. `summary` counts `files`, `findings`, `fixed` and `allowed`.
 
 | Key | Value |
 |-----|-------|
@@ -148,6 +148,9 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | `fix` | The edits `--fix` would make in the file, or `null`. A rename is not an edit: see `expected` |
 | `explain` | The `opentide explain` command |
 | `assumes` | What the finding takes for granted, if anything |
+| `places` | Only on an [undeclared table](#undeclared-tables): every place that reads it, each with `path`, `uuid`, `platform`, `field_path` and its span |
+
+`allowed` lists the findings that [a comment allows](#allow-one-finding). Each has the keys above, its `reason`, and `comment_line`, the one-based line of the comment.
 
 `skipped` lists what the run could not judge, such as an override whose condition it cannot read yet, with the reason. In text, `--verbose` prints it.
 
@@ -169,10 +172,45 @@ A filename mismatch adds `expected`, the path the file should have. Under `--fix
 | Query note, `name_unused` included | `info` |
 | `technique_removed` | `advisory` |
 | `false_positives_empty` | `info` |
+| `allow_reason_missing`, `allow_code_unknown` | `warning` |
+| `allow_unused` | `info` |
 
 To fail CI on a missing author, raise `metadata`'s `severity` to `warning` or `error`.
 
 </details>
+
+## Allow one finding
+
+When a finding is right in general and wrong for one rule, accept it in the file, with the reason:
+
+```yaml illustrative
+configurations:
+  sentinel:
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042"
+      | where TimeGenerated > ago(1h)
+```
+
+The finding leaves the report and the editor, and no longer fails `--strict`. The run counts it (`✓ 1 file clean · 1 allowed`). `--verbose` and `--json` list it with its reason, and SARIF has it as a suppressed result.
+
+Write the comment in one of three places:
+
+| Place | It covers |
+|-------|-----------|
+| At the end of a line | That line |
+| Alone on a line | The next line that is neither blank nor a comment |
+| On the key that holds a query | The whole query |
+
+- Name several codes with commas: `# opentide:allow kql_wildcard_table, kql_leading_wildcard -- <reason>`. A [group](#groups) is not accepted.
+- A comment without a reason allows nothing, and is `allow_reason_missing`. A misspelt code is `allow_code_unknown`.
+- `allow_unused` tells you when the finding is gone, so you can delete the comment. It is not reported when the lint did not run.
+- A finding about something absent is at the nearest key: `metadata` for a missing author, the first line for a missing `response`. One about the file's name is at `name`, and `--fix` does not rename a file whose comment allows it.
+- Only a comment of the YAML file counts. A `#` inside the query is part of the query, so an allow comment is never deployed.
+- An error of [`validate`](./validate.md) cannot be allowed.
+
+In the editor, the quick fix **Allow `<code>` with a comment** writes it, and leaves the reason to you.
+
+To silence a code everywhere, or for some objects, set its [level](#level-per-code) instead. To forbid comments on a code, set `allow = false` in an [override](#levels-for-some-objects).
 
 ## Configuration
 
@@ -298,7 +336,7 @@ codes = { evasion = "error" }
 - When several entries match, the last one that sets the code decides.
 - An entry in your file replaces the one of the same `name` in a shared configuration folder.
 - `uses` matches nothing yet: opentide does not read what a query does. `lint --verbose` says so.
-- `allow = false` marks a level nobody may lift in the object's own file.
+- `allow = false` marks a level nobody may lift in the object's own file: an [allow comment](#allow-one-finding) does nothing there.
 
 ### See what applies
 
@@ -410,6 +448,26 @@ warning[kql_where_not_first]: `where` is not the first operator after the table 
    │
    ╰─ help: the KQL reference: https://learn.microsoft.com/kusto/query/
 ```
+
+#### Undeclared tables
+
+A table nobody declared needs one fix, however many rules read it. So `lint` reports it once, with the rules that read it. This sample is illustrative:
+
+```text illustrative
+warning[kql_unknown_table]: 'Firewall_CL' is not a table opentide knows; if the workspace holds it, declare it in visibility.toml
+   ╭─▶ objects/rules/blocked-egress.yaml:18:9
+   │
+18 │         Firewall_CL
+   │         ━━━━━━━━━━━
+   │
+   ├─ also: objects/rules/port-scan.yaml:21:9
+   ╰─ help: declare it once: a [[logsources]] entry with name = "Firewall_CL" and system = "sentinel" in visibility.toml
+```
+
+- This covers `kql_unknown_table`, `kql_table_not_declared`, `spl_dataset_not_declared` and `elastic_dataset_not_declared`.
+- `kql_unknown_table` is a note until the workspace has a [`visibility.toml`](../usage/configuration.md#the-datasets-a-log-source-fills), then a warning. An empty file counts.
+- Each rule keeps its own level. The finding takes the highest one, and leaves out a rule where the lint is `off` or a comment allows it.
+- The editor and the MCP server look at one rule, so they show the table in each rule, at that rule's level.
 
 A placeholder query is left to the `placeholders` check. If the query checker cannot load, `lint` exits `1` with `engine_unavailable`.
 

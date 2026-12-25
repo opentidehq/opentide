@@ -292,7 +292,7 @@ opentide-cli = 8
 opentide-core = 5
 opentide-esql = 3
 opentide-kql = 6
-opentide-lsp = 6
+opentide-lsp = 7
 opentide-schema = 14
 opentide-workspace = 19
 

@@ -1,0 +1,1 @@
+- **A finding about a file's name has a line** ([#5135](https://github.com/opentidehq/opentide/issues/5135)). `filename_mismatch` and `filename_pattern` point at the object's `name`, where `line` and `yaml_line` were `null` in `opentide lint --json`. A finding about a missing `name` or `metadata` points at the file's first key.

@@ -24,7 +24,9 @@ use napi::{Env, JSON};
 use napi_derive::napi;
 use serde::Serialize;
 
-use opentide::lint::{LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction};
+use opentide::lint::{
+    AllowedFinding, LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction,
+};
 use opentide::validate::{Check, QueriesMode, Report, Summary};
 
 mod backtest;
@@ -164,7 +166,7 @@ pub struct ValidateOptions {
 pub struct LintOptions {
     /// `--check`; empty runs the checks `lint.toml` enables.
     #[napi(
-        ts_type = "Array<'filenames' | 'metadata' | 'recommended' | 'placeholders' | 'queries'>"
+        ts_type = "Array<'filenames' | 'metadata' | 'recommended' | 'placeholders' | 'queries' | 'rules'>"
     )]
     pub checks: Option<Vec<String>>,
     /// `--strict`: any finding fails the run.
@@ -261,7 +263,7 @@ impl Workspace {
     /// writes them, the status, the message and the exit code.
     #[napi(
         catch_unwind,
-        ts_return_type = "{ path: string; checks: string[]; findings: any[]; status: 'completed' | 'issues' | 'failed'; message: string; exitCode: number; failureCode: string | null; summary: any | null; outcome: string | null; unmatched: string[]; warnings: string[]; nextActions: Array<{ command: string; reason: string }> }"
+        ts_return_type = "{ path: string; checks: string[]; findings: any[]; allowed: any[]; status: 'completed' | 'issues' | 'failed'; message: string; exitCode: number; failureCode: string | null; summary: any | null; outcome: string | null; unmatched: string[]; warnings: string[]; nextActions: Array<{ command: string; reason: string }> }"
     )]
     pub fn lint<'env>(
         &self,
@@ -513,6 +515,7 @@ struct LintJs<'a> {
     path: String,
     checks: Vec<&'static str>,
     findings: &'a [LintFinding],
+    allowed: &'a [AllowedFinding],
     status: LintStatus,
     message: &'a str,
     exit_code: i32,
@@ -530,6 +533,7 @@ impl<'a> LintJs<'a> {
             path: report.path.to_string_lossy().into_owned(),
             checks: report.checks.iter().map(|check| check.name()).collect(),
             findings: &report.findings,
+            allowed: &report.allowed,
             status: report.status,
             message: &report.message,
             exit_code: report.exit_code,
@@ -1086,6 +1090,7 @@ mod tests {
         assert_eq!(js["exitCode"], report.exit_code);
         assert_eq!(js["message"], report.message.as_str());
         assert!(js["nextActions"].is_array());
+        assert!(js["allowed"].is_array());
         assert!(js.get("failureCode").is_some());
 
         assert!(serde_json::to_value(ws.inner.info()).unwrap().is_object());

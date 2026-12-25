@@ -7,7 +7,10 @@ exit: 0
 
 ━━━ stdout
 warning[filename_mismatch]: Filename "objective-0001-credential-access.yaml" does not match slugify(name)="credential-access-objective"
-  ╭─▶ objects/objectives/objective-0001-credential-access.yaml
+  ╭─▶ objects/objectives/objective-0001-credential-access.yaml:1
+  │
+1 │ name: Credential Access Objective
+  │
   ╰─ help: rename it to objects/objectives/credential-access-objective.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -19,7 +22,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "rule-0001-sentinel-kql.yaml" does not match slugify(name)="sentinel-kql-rule"
-  ╭─▶ objects/rules/rule-0001-sentinel-kql.yaml
+  ╭─▶ objects/rules/rule-0001-sentinel-kql.yaml:1
+  │
+1 │ name: Sentinel KQL Rule
+  │
   ╰─ help: rename it to objects/rules/sentinel-kql-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -31,7 +37,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "rule-0002-defender-kql.yaml" does not match slugify(name)="defender-kql-rule"
-  ╭─▶ objects/rules/rule-0002-defender-kql.yaml
+  ╭─▶ objects/rules/rule-0002-defender-kql.yaml:1
+  │
+1 │ name: Defender KQL Rule
+  │
   ╰─ help: rename it to objects/rules/defender-kql-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -43,7 +52,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "rule-0003-splunk-spl.yaml" does not match slugify(name)="splunk-spl-rule"
-  ╭─▶ objects/rules/rule-0003-splunk-spl.yaml
+  ╭─▶ objects/rules/rule-0003-splunk-spl.yaml:1
+  │
+1 │ name: Splunk SPL Rule
+  │
   ╰─ help: rename it to objects/rules/splunk-spl-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -55,7 +67,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "rule-0004-sentinel-one-s1ql.yaml" does not match slugify(name)="sentinelone-s1ql-rule"
-  ╭─▶ objects/rules/rule-0004-sentinel-one-s1ql.yaml
+  ╭─▶ objects/rules/rule-0004-sentinel-one-s1ql.yaml:1
+  │
+1 │ name: SentinelOne S1QL Rule
+  │
   ╰─ help: rename it to objects/rules/sentinelone-s1ql-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -67,7 +82,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "rule-0005-carbon-black-lucene.yaml" does not match slugify(name)="carbon-black-lucene-rule"
-  ╭─▶ objects/rules/rule-0005-carbon-black-lucene.yaml
+  ╭─▶ objects/rules/rule-0005-carbon-black-lucene.yaml:1
+  │
+1 │ name: Carbon Black Lucene Rule
+  │
   ╰─ help: rename it to objects/rules/carbon-black-lucene-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -79,7 +97,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "rule-0006-crowdstrike-deploy-only.yaml" does not match slugify(name)="crowdstrike-deploy-rule"
-  ╭─▶ objects/rules/rule-0006-crowdstrike-deploy-only.yaml
+  ╭─▶ objects/rules/rule-0006-crowdstrike-deploy-only.yaml:1
+  │
+1 │ name: CrowdStrike Deploy Rule
+  │
   ╰─ help: rename it to objects/rules/crowdstrike-deploy-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -91,7 +112,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "rule-0007-harfanglab-deploy-only.yaml" does not match slugify(name)="harfanglab-deploy-rule"
-  ╭─▶ objects/rules/rule-0007-harfanglab-deploy-only.yaml
+  ╭─▶ objects/rules/rule-0007-harfanglab-deploy-only.yaml:1
+  │
+1 │ name: HarfangLab Deploy Rule
+  │
   ╰─ help: rename it to objects/rules/harfanglab-deploy-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -112,7 +136,10 @@ note[false_positives_empty]: The rule names no harmless cause of its alerts: who
    ╰─ help: name one harmless cause in `false_positives`, and how to recognise it
 
 warning[filename_mismatch]: Filename "rule-0008-staging-promote.yaml" does not match slugify(name)="staging-promote-rule"
-  ╭─▶ objects/rules/rule-0008-staging-promote.yaml
+  ╭─▶ objects/rules/rule-0008-staging-promote.yaml:1
+  │
+1 │ name: Staging Promote Rule
+  │
   ╰─ help: rename it to objects/rules/staging-promote-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -124,7 +151,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "rule-0009-elastic-kql.yaml" does not match slugify(name)="elastic-kql-rule"
-  ╭─▶ objects/rules/rule-0009-elastic-kql.yaml
+  ╭─▶ objects/rules/rule-0009-elastic-kql.yaml:1
+  │
+1 │ name: Elastic KQL Rule
+  │
   ╰─ help: rename it to objects/rules/elastic-kql-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -145,7 +175,10 @@ note[false_positives_empty]: The rule names no harmless cause of its alerts: who
    ╰─ help: name one harmless cause in `false_positives`, and how to recognise it
 
 warning[filename_mismatch]: Filename "rule-0013-sysdig-falco.yaml" does not match slugify(name)="sysdig-falco-rule"
-  ╭─▶ objects/rules/rule-0013-sysdig-falco.yaml
+  ╭─▶ objects/rules/rule-0013-sysdig-falco.yaml:1
+  │
+1 │ name: Sysdig Falco Rule
+  │
   ╰─ help: rename it to objects/rules/sysdig-falco-rule.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
@@ -157,7 +190,10 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 warning[filename_mismatch]: Filename "threat-0001-simulated-actor.yaml" does not match slugify(name)="simulated-actor"
-  ╭─▶ objects/threats/threat-0001-simulated-actor.yaml
+  ╭─▶ objects/threats/threat-0001-simulated-actor.yaml:1
+  │
+1 │ name: Simulated Actor
+  │
   ╰─ help: rename it to objects/threats/simulated-actor.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
