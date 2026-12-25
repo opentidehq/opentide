@@ -41,6 +41,7 @@ use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_more_rows, lemma_no_rows, rows_give};
 use crate::scope::{Here, Scope};
+use crate::size::hold_ways;
 use crate::stand::same_row;
 use crate::standing::Way;
 use crate::table::{Line, same_line};
@@ -520,6 +521,7 @@ fn entered_row(
         }
     }
     let values = found?;
+    hold_ways(w.budget, &values, how.1)?;
     let keys = keys_of(&values, how.0, how.1);
     let stands = place(w, order, ways, on)?;
     let time = first_value(w, order, on)?;

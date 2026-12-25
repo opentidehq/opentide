@@ -55,6 +55,7 @@ use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::{Here, Scope};
+use crate::size::hold_line;
 #[cfg(verus_keep_ghost)]
 use crate::some_groups::plain_of;
 use crate::standing::Way;
@@ -801,6 +802,7 @@ fn one_row(
     let r = match found {
         Err(why) => Err(why),
         Ok(values) => {
+            hold_line(w.budget, &table[part[i].row], 1)?;
             let mut line = same_line(&table[part[i].row]);
             lay(&mut line.row, names, &values);
             let mut out: Vec<Line> = Vec::new();

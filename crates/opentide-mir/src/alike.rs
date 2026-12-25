@@ -41,6 +41,7 @@ use crate::module::{Alert, Dedup, Keyed, Term};
 use crate::scope::{Bound, Here, Scope, Sides};
 #[cfg(verus_keep_ghost)]
 use crate::scope::{bound_of, scope_is, sides_of, suits};
+use crate::size::hold_ways;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
@@ -286,7 +287,10 @@ pub(crate) fn suppression_of(
     let found = staying(w, &by.terms, at);
     proof_decl! { let ghost given = to_values(found); }
     let r = match found {
-        Ok(values) => Ok(keys_of(&values, how.0, how.1)),
+        Ok(values) => match hold_ways(w.budget, &values, how.1) {
+            Ok(()) => Ok(keys_of(&values, how.0, how.1)),
+            Err(why) => Err(why),
+        },
         Err(why) => Err(why),
     };
     proof! {
@@ -312,7 +316,7 @@ pub(crate) fn suppression_of(
             assert(terms.len() == by.terms@.len());
             assert(agrees(*w, given, each(by.terms@.len(), of_staying(terms)(f, s))));
             let stay = KeyedBy { terms: all_stay(whole.terms), ..whole };
-            if given is Ok {
+            if given is Ok && r is Ok {
                 assert(to_keys(r)->Ok_0 == formal_keys_of(stay, given->Ok_0));
             }
         }

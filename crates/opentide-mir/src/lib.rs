@@ -169,6 +169,7 @@ mod shape;
 mod shown;
 mod sides;
 mod simple;
+mod size;
 mod sized;
 mod some_groups;
 mod source;
