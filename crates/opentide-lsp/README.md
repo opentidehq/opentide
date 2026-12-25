@@ -89,7 +89,7 @@ With none of these, it says so on stderr and exits `2`. `opentide lsp start`, in
 | `opentide-core` | Shared types, diagnostic codes |
 | `opentide-highlight` | Frozen HighlightSpec, semantic tokens, tm/monaco/helix maps |
 | `opentide-parse` | The parsing toolkit of the pure-Rust query parsers (logos, rowan): every language but YARA, which reads `yara-x-parser` |
-| `opentide-kql` | Catalog, HIR, Sentinel/Defender profiles, `compile_kql_query` |
+| `opentide-kql` | Catalog, HIR, Sentinel/Defender profiles |
 | `opentide-spl` | searchbnf-informed catalog, `spl_unknown_command` |
 | `opentide-esql` | ES\|QL catalog with stack-version lifecycle, `esql_*` diagnostics |
 | `opentide-eql` | EQL catalog, sequence/sample/pipe rules, `eql_*` diagnostics |

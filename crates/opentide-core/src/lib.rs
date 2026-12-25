@@ -5016,6 +5016,41 @@ pub mod codes {
         SENTINEL_CUSTOM_DETAILS_LIMIT = "sentinel_custom_details_limit"
             => "`alert.custom_details` has more than 20 details.";
 
+        // --- Exclusions, `configurations.<platform>.exclusions` (RFC 0025).
+        EXCLUSION_INVALID = "exclusion_invalid"
+            => "An exclusion's shape is wrong: a missing or unknown key, a bad `name`, a condition with no operator or two, an empty list or string, a network with host bits or a `/0`, both or neither of `match` and `raw`, `let` without `raw` or outside KQL, or the form before exclusions 1.0 (`query`, `tenant`).";
+        EXCLUSION_FIELD = "exclusion_field"
+            => "A condition's `field` is not a field name of the block's language.";
+        EXCLUSION_DUPLICATE = "exclusion_duplicate"
+            => "Two exclusions have the same `name`: twice in a rule block or in `exclusions.toml`, or in both for one rule and platform.";
+        EXCLUSION_TARGETS = "exclusion_targets"
+            => "An entry of `exclusions.toml` names no rule: `conditions` needs `rules` or `flags`.";
+        EXCLUSION_UNUSED = "exclusion_unused"
+            => "An entry of `exclusions.toml` targets no rule block, so it removes nothing.";
+        EXCLUSION_UNKNOWN_TENANT = "exclusion_unknown_tenant"
+            => "An exclusion names a tenant that is not configured for the block's platform, or, in `exclusions.toml`, for any platform of its `match`.";
+        EXCLUSION_ADDS_ALERTS = "exclusion_adds_alerts"
+            => "An applicable exclusion could make its rule alert where it did not: the rule alerts because something is missing, too few or not seen before, or has a form that cannot be judged.";
+        EXCLUSION_UNSUPPORTED = "exclusion_unsupported"
+            => "An applicable exclusion is on a platform that does not compile exclusions, so it would be dropped.";
+        EXCLUSION_NOT_A_FILTER = "exclusion_not_a_filter"
+            => "An exclusion's `raw` does more than remove rows: only `where`, `filter`, `search` and `join kind=leftanti` stages are filters.";
+        EXCLUSION_OPERATOR_UNSUPPORTED = "exclusion_operator_unsupported"
+            => "An applicable exclusion has an operator, a value or a `raw` that its platform cannot compile, or cannot compare without case.";
+        EXCLUSION_LET = "exclusion_let"
+            => "A `let` of an exclusion has a name that is no identifier or is bound to different values, a value that is not a string, number or boolean, or shadows one the query declares.";
+        EXCLUSION_QUERY = "exclusion_query"
+            => "The query compiled with an exclusion fails the language check, and the query without it does not.";
+        EXCLUSION_MISSING_EXPIRY = "exclusion_missing_expiry"
+            => "A tenant-scoped exclusion, or an entry of `exclusions.toml`, has no `expires`.";
+        EXCLUSION_LIFETIME = "exclusion_lifetime"
+            => "An exclusion's `expires` is more than `max_lifetime` (365 days) after the reference date (the HEAD commit's, else today).";
+        EXCLUSION_EXPIRING = "exclusion_expiring"
+            => "An exclusion expires within `warn_before` (14 days).";
+        EXCLUSION_EXPIRED = "exclusion_expired"
+            => "An exclusion's `expires` is past, so deploy no longer applies it.";
+        EXCLUSION_STATE_UNREADABLE = "exclusion_state_unreadable"
+            => "A record of applied exclusions, `.opentide/states/exclusions/<uuid>.json`, does not read; a deploy replaces it.";
         // --- Splunk rule blocks.
         // The frequencies of splunk-1.0 (#4689).
         SPLUNK_FREQUENCY = "splunk_frequency"

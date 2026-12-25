@@ -80,15 +80,20 @@ configurations:
           - identifier: HostName
             column: Computer
     exclusions:
-      - query: "| where Account !in (allowed)"
+      - name: service-accounts
+        owner: soc-platform
+        expires: 2999-01-01
+        raw: "| where Account !in (allowed)"
         reason: Tenant one's service accounts
-        tenant: one
+        tenants: [one]
         let:
           allowed: "svc\\one\t\"x\""
-          limit: 5
+          limit: 7
           ratio: 0.5
           strict: true
-      - query: "| where Computer != \"lab\""
+      - name: lab-computers
+        owner: soc-platform
+        raw: "| where Computer != \"lab\""
         reason: Everywhere
         let:
           limit: 7

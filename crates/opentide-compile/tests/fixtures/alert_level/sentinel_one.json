@@ -1,0 +1,133 @@
+{
+  "cool_off_in_hours": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "suppression": {
+        "by": [],
+        "for": {
+          "from": "rule",
+          "value": "2h"
+        },
+        "what": "alert"
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "correlation_cool_off_is_per_entity": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "host"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "missing_key": {
+          "id": "sentinel_one::suppression_missing_key",
+          "open": "any",
+          "reason": "SentinelOne does not say whether alerts without a value in a suppression's fields are suppressed together."
+        },
+        "what": "alert"
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "correlation_in_order": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "correlation_unordered_with_equal_counts": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "empty_cool_off_is_none": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "multi_byte_entity_is_kept_whole": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "hôte-東京"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "30m"
+        },
+        "missing_key": {
+          "id": "sentinel_one::suppression_missing_key",
+          "open": "any",
+          "reason": "SentinelOne does not say whether alerts without a value in a suppression's fields are suppressed together."
+        },
+        "what": "alert"
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "single_event_is_one_alert_per_match": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "single_event_with_cool_off": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "suppression": {
+        "by": [],
+        "for": {
+          "from": "rule",
+          "value": "30m"
+        },
+        "what": "alert"
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "the_vendors_cool_off_member_is_not_read": {
+    "alert": {
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  }
+}

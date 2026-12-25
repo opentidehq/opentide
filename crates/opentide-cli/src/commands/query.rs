@@ -22,6 +22,7 @@ use opentide_connectors::connector::{
 };
 use opentide_connectors::credentials::{self, Mode as Resolve};
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Tenant};
+use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use tokio_util::sync::CancellationToken;
 
@@ -512,6 +513,18 @@ pub(crate) fn configured_in(
     Ok((tenants, shown))
 }
 
+/// The workspace's `exclusions.toml`, whose entries a rule's query holds; a
+/// workspace that does not open has refused the command already.
+fn file_exclusions(cx: &Context<'_>) -> std::sync::Arc<WorkspaceExclusions> {
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let Ok(workspace) = super::open(options) else {
+        return std::sync::Arc::default();
+    };
+    let found = std::sync::Arc::clone(&workspace.configuration().resolved.exclusions);
+    crate::app::release(workspace);
+    found
+}
+
 /// Why `--tenant` selects nothing: the message, the value at fault and the
 /// configured names.
 pub(crate) type Refusal = (String, Option<String>, Vec<String>);
@@ -923,7 +936,22 @@ fn run_tenants(
             if (cx.interrupted)() {
                 break 'tenants;
             }
-            let text = item.text_for(&tenant.name);
+            let today = opentide_compile::exclusions::day(cx.now);
+            let text = match item.text_for(&tenant.name, today) {
+                Ok(text) => text,
+                Err(findings) => {
+                    outcomes.push(TenantResult {
+                        tenant: tenant.name.clone(),
+                        label: item.label.clone(),
+                        warnings: Vec::new(),
+                        result: None,
+                        error: Some(opentide_compile::exclusions::described(&findings)),
+                        detail: None,
+                        elapsed_ms: 0,
+                    });
+                    continue;
+                }
+            };
             let language = item.language.as_deref().unwrap_or(default_language);
             let mut request = QueryRequest::new(text.clone(), language, window);
             request.limit = usize::try_from(args.limit).unwrap_or(1);
@@ -987,9 +1015,18 @@ fn queries_of(
     rule: Option<&opentide_compile::rule::Rule>,
     stripped: &str,
     languages: &[&str],
+    cx: &Context<'_>,
 ) -> Result<Vec<RuleQuery>, Box<Report>> {
     match rule {
         Some(rule) => rule_queries(rule, platform, args)
+            .map(|mut queries| {
+                // Each rule query also holds the file's entries for the rule.
+                let exclusions = file_exclusions(cx);
+                for query in &mut queries {
+                    query.share(&exclusions, rule, platform);
+                }
+                queries
+            })
             .map_err(|message| Box::new(usage(platform, &message, "--rule", &[]))),
         None => {
             if stripped.is_empty() {
@@ -1077,7 +1114,7 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     };
     let query = text.unwrap_or_default();
     let stripped = query.trim();
-    let queries = match queries_of(args, platform, rule.as_ref(), stripped, languages) {
+    let queries = match queries_of(args, platform, rule.as_ref(), stripped, languages, cx) {
         Ok(queries) => queries,
         Err(refused) => return *refused,
     };

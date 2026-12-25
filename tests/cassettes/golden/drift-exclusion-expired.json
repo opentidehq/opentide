@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "scenario": "golden/drift-exclusion-expired",
+  "recorded_from": [
+    "{oracle}/opentide",
+    "--repo",
+    "tests/golden/fixtures/drift-exclusion",
+    "--json",
+    "drift"
+  ],
+  "digest": "sha256:a43cca834051521ceaa5bd54f7be664eb54dcb1f747ed00e87d458a72aed0ac6",
+  "interactions": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://login.microsoftonline.com/contoso-tenant-id/oauth2/v2.0/token",
+        "headers": [
+          [
+            "content-type",
+            "application/x-www-form-urlencoded"
+          ]
+        ],
+        "body": "grant_type=client_credentials&client_id=opentide-app-id&client_secret=REDACTED&scope=https%3A%2F%2Fmanagement.azure.com%2F.default"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sentinel-tenant"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "body": "{\"token_type\": \"REDACTED\", \"expires_in\": 3599, \"ext_expires_in\": 3599, \"access_token\": \"REDACTED\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://management.azure.com/subscriptions/sub-0001/resourceGroups/soc-rg/providers/Microsoft.OperationalInsights/workspaces/soc/providers/Microsoft.SecurityInsights/alertRules/00000000-0000-4000-8047-0000000000e1?api-version=2025-10-01-preview",
+        "headers": [
+          [
+            "accept",
+            "application/json"
+          ],
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "sentinel-tenant"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "body": "{\"kind\": \"Scheduled\", \"properties\": {\"enabled\": true, \"query\": \"SecurityEvent\\n| where EventID == 4688\\n| where not((Computer =~ \\\"build-01\\\"))\", \"suppressionEnabled\": false, \"suppressionDuration\": \"PT01H00M00S\", \"queryFrequency\": \"PT01H00M00S\", \"queryPeriod\": \"PT02H00M00S\", \"alertDetailsOverride\": {\"alertDisplayNameFormat\": \"Encoded PowerShell\"}, \"eventGroupingSettings\": {\"aggregationKind\": \"SingleAlert\"}, \"incidentConfiguration\": {\"createIncident\": true, \"groupingConfiguration\": {\"enabled\": false, \"lookbackDuration\": \"PT01H00M00S\", \"reopenClosedIncident\": false, \"matchingMethod\": \"AllEntities\"}}, \"severity\": \"High\", \"displayName\": \"Encoded PowerShell\", \"description\": \"A released rule the tenant still runs with an exclusion that has expired since.\"}, \"name\": \"00000000-0000-4000-8047-0000000000e1\", \"etag\": \"\\\"0300bf09-0000-0000-0000-5c37296e0000\\\"\", \"id\": \"/subscriptions/sub-0001/resourceGroups/soc-rg/providers/Microsoft.OperationalInsights/workspaces/soc/providers/Microsoft.SecurityInsights/alertRules/00000000-0000-4000-8047-0000000000e1\"}"
+      }
+    }
+  ]
+}

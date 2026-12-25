@@ -4,8 +4,9 @@ use super::Run;
 use super::dispatch::Line;
 use crate::mode::Mode;
 use crate::tree::{
-    BacktestArgs, DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, DriftScope, MigrateArgs,
-    MigrateCommand, RootCommand, SyncArgs, SyncCommand,
+    BacktestArgs, DoctorArgs, DriftArgs, DriftCommand, DriftFixArgs, DriftScope, ExclusionsArgs,
+    ExclusionsCommand, ExclusionsHygieneArgs, MigrateArgs, MigrateCommand, RootCommand, SyncArgs,
+    SyncCommand,
 };
 use std::io::Write;
 
@@ -25,7 +26,32 @@ fn compare_args(scope: &DriftScope, allow_drift: bool) -> crate::commands::drift
         output: scope.output.clone(),
         allow_drift,
         inflight_max_age: None,
+        only: Vec::new(),
     }
+}
+
+/// The refusal of an option given to `opentide migrate` before a subcommand.
+fn misplaced_migrate_option(args: &MigrateArgs) -> crate::commands::Report {
+    let option = if args.apply {
+        "--apply"
+    } else if args.exclusions_owner.is_some() {
+        "--exclusions-owner"
+    } else {
+        "--exclusions-expire-in"
+    };
+    let advice = if args.apply {
+        "put it after the command"
+    } else {
+        "run opentide migrate without a command to rewrite exclusions"
+    };
+    crate::commands::Report::usage(
+        crate::commands::migrate_exclusions::COMMAND,
+        format!("{option} belongs to opentide migrate without a command: {advice}"),
+        crate::envelope::code::USAGE_ERROR,
+        option,
+        None,
+        &[],
+    )
 }
 
 /// The first option given to `opentide drift` itself while its subcommand
@@ -61,9 +87,35 @@ impl Run<'_> {
             RootCommand::Setup(args) => self.setup(args, &line.matches),
             RootCommand::Doctor(args) => self.doctor(args),
             RootCommand::Drift(args) => self.drift(args),
+            RootCommand::Exclusions(ExclusionsArgs {
+                command: Some(ExclusionsCommand::Hygiene(args)),
+            }) => self.exclusions_hygiene(args),
+            RootCommand::Exclusions(ExclusionsArgs {
+                command: Some(ExclusionsCommand::List(args)),
+            }) => crate::commands::exclusions::list(
+                &crate::commands::exclusions::Filters {
+                    expiring: args.expiring,
+                    expired: args.expired,
+                    tenant: args.tenant.clone(),
+                    rule: args.rule.clone(),
+                    owner: args.owner.clone(),
+                },
+                &self.exclusions_context(),
+            ),
+            RootCommand::Exclusions(ExclusionsArgs {
+                command: Some(ExclusionsCommand::Explain(args)),
+            }) => crate::commands::exclusions::explain(
+                &args.rule,
+                &args.tenant,
+                args.platform.as_deref(),
+                &self.exclusions_context(),
+            ),
             RootCommand::Backtest(args) => self.backtest(args),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::VocabScope(args)),
+                apply: false,
+                exclusions_owner: None,
+                exclusions_expire_in: None,
             }) => crate::commands::migrate::run(
                 &crate::commands::migrate::Args::from(args),
                 self.globals.repo.as_deref(),
@@ -72,12 +124,26 @@ impl Run<'_> {
             ),
             RootCommand::Migrate(MigrateArgs {
                 command: Some(MigrateCommand::CarbonBlackReport(args)),
+                apply: false,
+                exclusions_owner: None,
+                exclusions_expire_in: None,
             }) => crate::commands::migrate_carbon_black::run(
                 args.into(),
                 self.globals.repo.as_deref(),
                 self.env,
                 &self.cwd,
             ),
+            RootCommand::Migrate(args) if args.command.is_none() => {
+                crate::commands::migrate_exclusions::run(
+                    &args.into(),
+                    self.globals.repo.as_deref(),
+                    self.env,
+                    &self.cwd,
+                )
+            }
+            // What is left named a subcommand after an option of `migrate`
+            // itself, which the subcommand does not read.
+            RootCommand::Migrate(args) => misplaced_migrate_option(args),
             RootCommand::Sync(SyncArgs {
                 command: Some(SyncCommand::Sysdig(args)),
             }) => self.sync_sysdig(args),
@@ -88,6 +154,44 @@ impl Run<'_> {
             _ => return Ok(None),
         };
         self.emit_report(&report, out, err).map(Some)
+    }
+
+    /// What `opentide exclusions list` and `explain` read.
+    fn exclusions_context(&self) -> crate::commands::exclusions::Context<'_> {
+        crate::commands::exclusions::Context {
+            repo: self.globals.repo.as_deref(),
+            env: self.env,
+            cwd: &self.cwd,
+            now: jiff::Timestamp::now(),
+        }
+    }
+
+    /// `opentide exclusions hygiene`, from its parsed arguments.
+    fn exclusions_hygiene(&self, args: &ExclusionsHygieneArgs) -> crate::commands::Report {
+        use crate::commands::exclusions_hygiene::{Args, Context, run};
+        let interrupt = self.host.interrupt.clone();
+        let interrupted = || interrupt.requested();
+        run(
+            &Args {
+                rearm: args.rearm,
+                allow_bulk: args.allow_bulk,
+                remove_expired: args.remove_expired,
+                forget: args.forget.clone(),
+                format: args.format.clone(),
+                output: args.output.clone(),
+            },
+            &Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                proxy: self.globals.proxy.as_deref(),
+                version: &self.host.version,
+                interrupted: &interrupted,
+                now: jiff::Timestamp::now(),
+                lines: self.send_lines(),
+                debug: self.globals.debug,
+            },
+        )
     }
 
     /// `opentide sync sysdig`, from its parsed arguments (#3452).
@@ -197,6 +301,7 @@ impl Run<'_> {
                 proxy: self.globals.proxy.as_deref(),
                 version: &self.host.version,
                 interrupted: &interrupted,
+                now: jiff::Timestamp::now(),
             },
         )
     }

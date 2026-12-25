@@ -144,6 +144,17 @@ pub fn parses(source: &str) -> bool {
     parser::accepts(source)
 }
 
+/// [`parses`] as `dialect` reads `source`: Carbon Black writes an IPv4 network
+/// with a bare `/`. For the exclusions compiler. Not part of the API.
+#[doc(hidden)]
+#[must_use]
+pub fn parses_dialect(source: &str, dialect: Dialect) -> bool {
+    match dialect {
+        Dialect::CarbonBlack => parses(&carbon_black::mask_networks(source.into())),
+        _ => parses(source),
+    }
+}
+
 /// The tree of `source` when it parses without a syntax error, `None` otherwise: a broken tree's
 /// parts are not certain. For `opentide-analysis`'s backtest classification, which reads the tree
 /// and never the text. Not part of the API.

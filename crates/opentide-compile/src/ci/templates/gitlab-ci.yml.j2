@@ -16,8 +16,9 @@
     with OPENTIDE_STAGING_CLEANUP set runs `staging_cleanup` alone: every
     other job is never part of one (either would otherwise deploy). Without
     --drift, another schedule of the user's still runs the pipeline. -#}
-{% set scheduled = drift or staging %}
-{% set never_when = (['$CI_PIPELINE_SOURCE == "schedule"', '$OPENTIDE_DRIFT == "true"'] if drift else []) + (['$OPENTIDE_STAGING_CLEANUP == "true"'] if staging else []) %}
+{#- --exclusions is as --drift, with OPENTIDE_EXCLUSIONS. -#}
+{% set scheduled = drift or staging or ex.on %}
+{% set never_when = (['$CI_PIPELINE_SOURCE == "schedule"'] if drift or ex.on else []) + (['$OPENTIDE_DRIFT == "true"'] if drift else []) + (['$OPENTIDE_EXCLUSIONS == "true"'] if ex.on else []) + (['$OPENTIDE_STAGING_CLEANUP == "true"'] if staging else []) %}
 {% macro not_scheduled() %}
     - if: [[ never_when | join(" || ") ]]
       when: never
@@ -60,12 +61,17 @@ workflow:
     # run by hand for drift on the default branch.
     - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_DRIFT == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 {% endif %}
+{% if ex.on %}
+    # The nightly exclusions schedule sets OPENTIDE_EXCLUSIONS, and so does a
+    # pipeline run by hand for it on the default branch.
+    - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_EXCLUSIONS == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+{% endif %}
 {% if staging %}
     # The staging cleanup's schedule sets OPENTIDE_STAGING_CLEANUP, and so
     # does a pipeline run by hand for it on the default branch.
     - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_STAGING_CLEANUP == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 {% endif %}
-{% if drift %}
+{% if drift or ex.on %}
     # Any other schedule starts nothing.
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
@@ -79,6 +85,10 @@ variables:
 {% if drift %}
   # Set to "true" by the drift schedule, or when running a pipeline by hand.
   OPENTIDE_DRIFT: "false"
+{% endif %}
+{% if ex.on %}
+  # Set to "true" by the exclusions schedule, or when running a pipeline by hand.
+  OPENTIDE_EXCLUSIONS: "false"
 {% endif %}
 {% if staging %}
   # Set to "true" by the staging cleanup's schedule, or when running a
@@ -98,6 +108,9 @@ stages:
 {% endif %}
 {% if drift %}
   - drift
+{% endif %}
+{% if ex.on %}
+  - exclusions
 {% endif %}
 {% if staging %}
   - cleanup
@@ -387,6 +400,43 @@ drift:
 [[ install(git=drift_fix_pr) ]]
   script:
 [[ ([gitlab_drift_script]) | items(4) ]]
+{% endif %}
+{% if ex.on %}
+
+opentide-exclusions:
+  stage: exclusions
+  image: [[ image | scalar(4) ]]
+  # The default branch only, by a schedule or by hand (a pipeline run from the
+  # web with OPENTIDE_EXCLUSIONS set).
+  rules:
+    - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $OPENTIDE_EXCLUSIONS == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []
+  variables:
+    GIT_DEPTH: "0"
+{% if ex.rearm %}
+  # The production deploy's resource group: the two never write a tenant at once.
+  resource_group: [[ production_resource_group ]]
+  environment:
+    name: production
+    deployment_tier: production
+{% endif %}
+  artifacts:
+    when: always
+    expose_as: opentide exclusions
+    paths:
+      - [[ ex.markdown ]]
+      - opentide-reports/exclusions.json
+[[ install(git=true, reset=ex.rearm) ]]
+  script:
+{% if ex.rearm %}
+{# The write-back ends with `exit`: a subshell keeps the job going. #}
+{% set writeback = "set +e\n(\nset -e\n" ~ sh.writeback(rules, push, fetch, side_push) ~ "\n)\nwriteback_exit=$?\ntouch \"$(git rev-parse --git-path opentide-writeback-done)\"\nset -e\n" %}
+[[ (preamble + [sh.overlay(fetch) ~ "\n", sh.ask_forge(reader="release") ~ "\n", sh.deploy_started(), ex.gitlab_run ~ "\n", writeback, ex.gitlab_end]) | items(4) ]]
+  after_script:
+[[ ([sh.writeback_after_cancel(rules, push, fetch, side_push) ~ "\n"]) | items(4) ]]
+{% else %}
+[[ ([ex.gitlab_run ~ "\n", ex.gitlab_end]) | items(4) ]]
+{% endif %}
 {% endif %}
 
 [[ user_region ]]

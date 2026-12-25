@@ -839,7 +839,7 @@ pub ghost enum Function {
     /// The texts one after the other.
     Concat {
         /// The text a missing argument prints. `spread` makes the result missing.
-        missing: Option<Text>,
+        missing: Choice<Text>,
     },
     /// The text without some characters at its ends.
     Trim {

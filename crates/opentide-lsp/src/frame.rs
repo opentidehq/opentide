@@ -1169,6 +1169,7 @@ proof fn lemma_header_line(n: nat)
 
 /// A frame as `lsp-server` writes it is read as one whole frame whose body
 /// is the body, whatever follows it: nothing of the next frame is taken.
+#[verifier::spinoff_prover]
 pub proof fn lemma_frame_scan(body: Seq<u8>, rest: Seq<u8>)
     requires
         body.len() <= usize::MAX as nat,

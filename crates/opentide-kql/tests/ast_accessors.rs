@@ -434,3 +434,47 @@ fn the_list_names_every_accessor() {
         "regenerate the list from src/generated/ast.rs"
     );
 }
+
+/// Tokens of one kind in one node are told apart by what stands between them
+/// (#4970: the second one's accessor returned the first).
+#[test]
+fn accessors_tell_tokens_of_one_kind_apart() {
+    fn first<N: AstNode<Language = opentide_kql::Lang>>(source: &str) -> Option<N> {
+        tree(source).descendants().find_map(N::cast)
+    }
+    let text = |token: Option<SyntaxToken>| token.map(|t| t.text().to_owned());
+    let at = |token: Option<SyntaxToken>| token.map(|t| u32::from(t.text_range().start()));
+
+    let forward = "E | make-graph a --> b with N on id | graph-match (x)-[e]->(y) project x.id";
+    let edge: Option<GraphEdge> = first(forward);
+    assert!(edge.is_some(), "{forward}");
+    let edge = edge.as_ref();
+    assert_eq!(text(edge.and_then(GraphEdge::backward)), None);
+    assert_eq!(
+        text(edge.and_then(GraphEdge::forward)).as_deref(),
+        Some(">")
+    );
+    assert!(at(edge.and_then(GraphEdge::open)) < at(edge.and_then(GraphEdge::close)));
+
+    let backward = "E | make-graph a --> b with N on id | graph-match (x)<-[e]-(y) project x.id";
+    let edge: Option<GraphEdge> = first(backward);
+    assert!(edge.is_some(), "{backward}");
+    let edge = edge.as_ref();
+    assert_eq!(
+        text(edge.and_then(GraphEdge::backward)).as_deref(),
+        Some("<")
+    );
+    assert_eq!(text(edge.and_then(GraphEdge::forward)), None);
+
+    let strings = "print 'a' 'b'";
+    let literal: Option<Literal> = first(strings);
+    let literal = literal.as_ref();
+    assert_eq!(
+        text(literal.and_then(Literal::value)).as_deref(),
+        Some("'a'")
+    );
+    assert_eq!(
+        text(literal.and_then(Literal::more)).as_deref(),
+        Some("'b'")
+    );
+}

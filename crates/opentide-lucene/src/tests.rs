@@ -3385,6 +3385,39 @@ fn a_quoted_run_inside_a_regexp_hides_its_pcre_habits_and_shows_its_capitals() {
     assert_eq!(cb("[a\\D]"), Vec::<String>::new());
 }
 
+#[test]
+fn a_regexp_that_matches_every_text_is_told_from_one_that_does_not() {
+    use crate::regexp::matches_everything;
+    for every in [".*", "(.*)", ".*(foo)?.*", ".{0,}", "(.*|a)", "@", ".*.*"] {
+        assert_eq!(matches_everything(every), Some(true), "{every}");
+    }
+    for some in ["", ".+", "a.*", ".*a", "(a|b)*", "[^a]*", "#"] {
+        assert_eq!(matches_everything(some), Some(false), "{some}");
+    }
+    assert_eq!(matches_everything("(a"), None);
+}
+
+#[test]
+fn a_regexp_of_one_text_is_that_text() {
+    use crate::regexp::the_one_text;
+    for (body, text) in [
+        ("", ""),
+        ("abc", "abc"),
+        (r"a\.c", "a.c"),
+        ("^a$", "^a$"),
+        ("a[b]c", "abc"),
+        ("(abc)", "abc"),
+        ("(a|a)", "a"),
+        ("a{2}", "aa"),
+        ("\"a*b\"", "a*b"),
+    ] {
+        assert_eq!(the_one_text(body).as_deref(), Some(text), "{body}");
+    }
+    for several in ["a.", "a|b", "[ab]", "a*", "a?", "#", "(a"] {
+        assert_eq!(the_one_text(several), None, "{several}");
+    }
+}
+
 /// #4790: Elasticsearch 9.5.5 and Lucene 10.5.2 fail an empty group wherever it is.
 #[test]
 fn an_empty_group_is_an_error() {
@@ -3436,4 +3469,53 @@ fn fuzziness_after_a_regexp_is_a_warning() {
         codes_of("/r/~1~1"),
         [codes::LUCENE_PARSE_ERROR, codes::LUCENE_FUZZY]
     );
+}
+
+/// Carbon Black Cloud writes a network with a bare `/` on a netconn IPv4 field;
+/// Lucene's grammar would read a regular expression there.
+#[test]
+fn a_carbon_black_network_is_a_value() {
+    for query in [
+        "netconn_ipv4:10.20.0.0/24",
+        "a:b AND NOT ((netconn_ipv4:10.20.0.0/24 OR netconn_ipv4:192.0.2.16/28))",
+        "-netconn_remote_ipv4:10.0.0.0/8 netconn_local_ipv4:192.168.0.0/16^2",
+        "netconn_proxy_ipv4:0.0.0.0/32",
+        "a:b\n  netconn_ipv4:10.0.0.0/8",
+    ] {
+        let found = analyze_with(query, Dialect::CarbonBlack).diagnostics;
+        assert!(found.is_empty(), "{query:?}: {found:?}");
+        assert!(parses_dialect(query, Dialect::CarbonBlack), "{query:?}");
+    }
+    // Only that form, on that dialect: every other `/` is still Lucene's.
+    for query in [
+        "netconn_ipv4:10.20.0.0/33",
+        "netconn_ipv4:10.20.0.0/+4",
+        "netconn_ipv4:10.20.0/24",
+        "xnetconn_ipv4:10.20.0.0/24",
+        "device_internal_ip:10.20.0.0/24",
+    ] {
+        let found = analyze_with(query, Dialect::CarbonBlack).diagnostics;
+        assert!(
+            found
+                .iter()
+                .any(|d| d.severity == opentide_core::Severity::Error),
+            "{query:?}: {found:?}"
+        );
+        assert!(!parses_dialect(query, Dialect::CarbonBlack), "{query:?}");
+    }
+    let elastic = analyze_with("netconn_ipv4:10.20.0.0/24", Dialect::Elastic);
+    assert!(!elastic.diagnostics.is_empty());
+    assert!(!parses_dialect(
+        "netconn_ipv4:10.20.0.0/24",
+        Dialect::Elastic
+    ));
+    // The highlight reads the network as the checks do, on one line or two.
+    for query in [
+        "netconn_ipv4:10.0.0.0/8 a:b",
+        "netconn_ipv4:10.0.0.0/8\na:b",
+    ] {
+        let found = analyze_with(query, Dialect::CarbonBlack);
+        let plain = analyze_with("netconn_ipv4:10.0.0.0_8 a:b", Dialect::CarbonBlack);
+        assert_eq!(found.tokens.len(), plain.tokens.len(), "{query:?}");
+    }
 }

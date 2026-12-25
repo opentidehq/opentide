@@ -48,6 +48,7 @@ impl Run<'_> {
                 cwd: &self.cwd,
                 debug: self.globals.debug || self.env.opentide_debug(),
                 proxy: self.globals.proxy.as_deref(),
+                now: jiff::Timestamp::now(),
             },
         )
     }

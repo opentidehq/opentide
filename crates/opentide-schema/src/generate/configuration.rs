@@ -85,13 +85,18 @@ fn router_entry(file_key: &str) -> Value {
     // `backtest.toml`'s `[[overrides]]` and `[[exceptions]]` merge by `name`
     // too, but whole: an entry of an earlier layer is replaced, not merged
     // key by key (`specs/backtest.md`, Layers and trust).
-    let by_name = sharing || file_key == "backtest.toml";
+    // `exclusions.toml`'s `[[exclusions]]` as `backtest.toml`'s arrays.
+    let by_name = sharing || matches!(file_key, "backtest.toml" | "exclusions.toml");
     entry.insert(
         "merge".to_owned(),
         if by_name { "by-name" } else { "deep" }.into(),
     );
     if file_key == "backtest.toml" {
         entry.insert("by_name".to_owned(), json!(["overrides", "exceptions"]));
+        entry.insert("by_name_replaces".to_owned(), "whole".into());
+    }
+    if file_key == "exclusions.toml" {
+        entry.insert("by_name".to_owned(), json!(["exclusions"]));
         entry.insert("by_name_replaces".to_owned(), "whole".into());
     }
     if file_key == "visibility.toml" {
@@ -181,6 +186,11 @@ mod tests {
         let files = router["files"].as_object().unwrap();
         assert_eq!(files.len(), FILE_MODELS.len() + PLATFORMS.len() + 1);
         assert_eq!(files["sharing.toml"]["merge"], "by-name");
+        // `[[exclusions]]` merges by `name`, a later layer's entry whole.
+        let exclusions = &files["exclusions.toml"];
+        assert_eq!(exclusions["merge"], "by-name");
+        assert_eq!(exclusions["by_name"], json!(["exclusions"]));
+        assert_eq!(exclusions["by_name_replaces"], "whole");
         assert_eq!(files["sharing.toml"]["connectors"]["misp"], MISP_SCHEMA_ID);
         assert_eq!(files["visibility.toml"]["schema_id"], VISIBILITY_SCHEMA_ID);
         assert_eq!(files["deployment.toml"]["merge"], "deep");

@@ -158,6 +158,9 @@ pub struct Context<'a> {
     /// `--proxy`: the reads of a dry run with credentials go through it
     /// (`deploy_read`).
     pub proxy: Option<&'a str>,
+    /// The current time: the run's date, which the exclusions' `expires` are
+    /// compared with.
+    pub now: jiff::Timestamp,
 }
 
 /// The names the snapshots give policies, by tenant and policy id
@@ -312,15 +315,43 @@ fn deprecated_note(
 
 /// The dry run of `request`, with the note on what `--all` leaves out. The
 /// note plans the rule files again, so both read each file once (#3489).
+/// A run that reads the changes also reads `also_read`, the files a
+/// whole-folder promotion rewrote.
 fn planned(
     workspace: &opentide_workspace::Workspace,
     owned: &opentide_compile::Owned,
     request: &Request,
     args: &Args,
-    (changed, is_set): (dry_run::ChangedScope<'_>, &dyn Fn(&str) -> bool),
+    cx: &Context<'_>,
+    also_read: &[std::path::PathBuf],
 ) -> DryRun {
+    let env = |name: &str| cx.env.get(name).map(str::to_owned);
+    let root_dir = workspace.root().to_path_buf();
+    let changed =
+        |rules: &Path, folder: &str| -> Result<(Scope, Option<String>), dry_run::ScopeError> {
+            let (mut scope, warning) =
+                dry_run::git_scope_also(&root_dir, cx.cwd, &env, rules, folder, also_read)?;
+            for file in also_read {
+                if !scope.files.contains(file) {
+                    scope.files.push(file.clone());
+                }
+            }
+            Ok((scope, warning))
+        };
+    let reselect = || {
+        opentide_compile::exclusions::select::reselected(workspace, owned, cx.cwd, &env)
+            .map_err(dry_run::ScopeError::from)
+    };
+    let is_set = |name: &str| cx.env.get(name).is_some();
     let reads = opentide_compile::plan::ReadCache::default();
-    let outcome = dry_run::run_cached(workspace, owned, request, changed, is_set, &reads);
+    let outcome = dry_run::run_cached(
+        workspace,
+        owned,
+        request,
+        (&changed, &reselect),
+        &is_set,
+        &reads,
+    );
     let at_root = root::is_workspace_root(&OsFs, workspace.root());
     deprecated_note(
         from_outcome(outcome, at_root),
@@ -381,7 +412,8 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         }
     };
     let owned = match owned_of(&workspace) {
-        Ok(owned) => owned,
+        // The date is read once, as the deploy's run reads it.
+        Ok(owned) => owned.with_today(opentide_compile::exclusions::day(cx.now)),
         Err(refused) => return *refused,
     };
     if let Some(refusal) = prune_refused(args, &owned) {
@@ -415,26 +447,12 @@ pub fn run(args: &Args, cx: &Context<'_>) -> DryRun {
         Err(message) => return stopped(message, &folds),
     };
     let request = request_of(args, cx, &workspace, &folds);
-    let env = |name: &str| cx.env.get(name).map(str::to_owned);
-    let root_dir = workspace.root().to_path_buf();
     // The push's deploy also sends what a whole-folder promotion rewrote.
     let promoted_files: Vec<std::path::PathBuf> = promoted
         .as_ref()
         .map(|(files, _, _)| files.clone())
         .unwrap_or_default();
-    let changed =
-        |rules: &Path, folder: &str| -> Result<(Scope, Option<String>), dry_run::ScopeError> {
-            let (mut scope, warning) =
-                dry_run::git_scope_also(&root_dir, cx.cwd, &env, rules, folder, &promoted_files)?;
-            for file in &promoted_files {
-                if !scope.files.contains(file) {
-                    scope.files.push(file.clone());
-                }
-            }
-            Ok((scope, warning))
-        };
-    let is_set = |name: &str| cx.env.get(name).is_some();
-    let mut result = planned(&workspace, &owned, &request, args, (&changed, &is_set));
+    let mut result = planned(&workspace, &owned, &request, args, cx, &promoted_files);
     if let Some(message) = stops {
         result.warnings.insert(
             0,
@@ -1740,12 +1758,44 @@ fn plan_row(row: &Json, payloads: Option<&Json>, names: &Names) -> Vec<Text> {
         }
         status.push_str(&bound);
     }
+    // The exclusions the row's rule carries on its tenant (exclusions 1.0).
+    for excluded in exclusions_shown(row) {
+        if !status.is_empty() {
+            status.push_str(&format!(" {} ", glyphs::SEPARATOR));
+        }
+        status.push_str(&excluded);
+    }
     vec![
         Text::styled(&format!("{glyph} {label}"), &style),
         Text::styled(&name, &bold),
         Text::styled(&short_uuid(&uuid), &dim),
         Text::styled(&status, &dim),
     ]
+}
+
+/// What a row says of each of its `exclusions`: the entry, the home it is
+/// from, and until when it applies, or why it does not.
+fn exclusions_shown(row: &Json) -> Vec<String> {
+    let Some(Json::Array(entries)) = row.get("exclusions") else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            let name = json_text(entry.get("name"));
+            let source = json_text(entry.get("source"));
+            let expires = match entry.get("expires") {
+                Some(Json::Str(date)) => Some(date.as_str()),
+                _ => None,
+            };
+            match (json_text(entry.get("status")).as_str(), expires) {
+                ("applied", Some(date)) => format!("excludes {name} ({source}, until {date})"),
+                ("applied", None) => format!("excludes {name} ({source})"),
+                ("expired", Some(date)) => format!("{name} expired {date} ({source})"),
+                (other, _) => format!("{name} {other} ({source})"),
+            }
+        })
+        .collect()
 }
 
 /// One platform's lines: its title, then its rows under each tenant.
@@ -2060,6 +2110,23 @@ mod tests {
         assert!(
             kept.contains("status PRODUCTION") && !kept.contains("deleted"),
             "{kept}"
+        );
+    }
+
+    #[test]
+    fn a_row_names_each_exclusion_its_home_and_until_when() {
+        let cells = row_cells(
+            r#"{"action":"update","name":"Rule","platform":"sentinel","status":"PRODUCTION","tenant":"lab","uuid":"00000000-0000-4000-8047-000000000001","exclusions":[
+                {"name":"a","source":"rule","status":"applied","expires":"2027-06-30"},
+                {"name":"b","source":"rule","status":"applied","expires":null},
+                {"name":"c","source":"rule","status":"expired","expires":"2027-06-29"},
+                {"name":"d","source":"rule","status":"disabled","expires":"2027-07-01"}]}"#,
+            None,
+        );
+        assert_eq!(
+            cells[3],
+            "status PRODUCTION · excludes a (rule, until 2027-06-30) · excludes b (rule) · \
+             c expired 2027-06-29 (rule) · d disabled (rule)"
         );
     }
 

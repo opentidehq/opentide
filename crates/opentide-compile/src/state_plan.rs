@@ -242,6 +242,7 @@ impl Settings<'_> {
     /// `--persist-state-externally`. Such a run reads the name-keyed inflight
     /// records for ownership on a tenant that accepts `RELEASE`
     /// (deployment-state 1.33).
+    /// Only such a run records the exclusions it applied.
     #[must_use]
     pub fn persists(&self) -> bool {
         self.cannot_persist().is_none()

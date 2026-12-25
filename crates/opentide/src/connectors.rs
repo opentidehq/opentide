@@ -136,6 +136,8 @@ pub struct TenantConfig {
     /// The platform's `[[modifiers]]` of the workspace: a backtest measures
     /// the rule as a deploy sends it to this tenant, as the command does.
     modifiers: opentide_compile::modifiers::Modifiers,
+    /// The workspace's `exclusions.toml`, which a backtest compiles in.
+    exclusions: std::sync::Arc<opentide_schema::configuration::exclusions::WorkspaceExclusions>,
 }
 
 impl TenantConfig {
@@ -164,6 +166,7 @@ impl TenantConfig {
                 .collect(),
             backtest: None,
             modifiers: opentide_compile::modifiers::Modifiers::empty(),
+            exclusions: std::sync::Arc::default(),
         }
     }
 
@@ -322,6 +325,7 @@ impl Workspace {
                 setup,
                 backtest: listed.backtest.as_object().cloned(),
                 modifiers: config.modifiers(platform).clone(),
+                exclusions: std::sync::Arc::clone(&config.exclusions),
             })
             .collect())
     }
@@ -445,6 +449,8 @@ struct BacktestSource {
     table: Option<opentide_compile::json::Object>,
     /// The platform's `[[modifiers]]`, as the workspace lists them.
     modifiers: opentide_compile::modifiers::Modifiers,
+    /// The workspace's `exclusions.toml`.
+    exclusions: std::sync::Arc<opentide_schema::configuration::exclusions::WorkspaceExclusions>,
     /// The tenant's own `setup` was opened without its credential, because
     /// the `[tenants.backtest]` table supplies the backtest's: a query, a
     /// check or a deploy fails until it is set.
@@ -548,6 +554,7 @@ impl Connection {
                 setup: opentide_compile::Json::Object(tenant.setup.clone()),
                 table: tenant.backtest.clone(),
                 modifiers: tenant.modifiers.clone(),
+                exclusions: tenant.exclusions.clone(),
                 setup_unset,
                 configured: tenant.clone(),
             },
@@ -625,6 +632,12 @@ impl Connection {
 
     pub(crate) fn modifiers(&self) -> &opentide_compile::modifiers::Modifiers {
         &self.backtest.modifiers
+    }
+
+    pub(crate) fn exclusions(
+        &self,
+    ) -> &opentide_schema::configuration::exclusions::WorkspaceExclusions {
+        &self.backtest.exclusions
     }
 
     pub(crate) fn setup_json(&self) -> &opentide_compile::Json {

@@ -1,0 +1,34 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: migrate/json/vscode-legacy-exclusions/exclusions
+---
+args: opentide --json migrate --exclusions-owner soc
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "applied": false,
+  "changed_files": [
+    "detections/rules/custom-folder-rule.yaml"
+  ],
+  "command": "migrate",
+  "duration_ms": 0,
+  "entries": 2,
+  "exit_code": 0,
+  "failed_files": {},
+  "failure": null,
+  "message": "Would rewrite 1 file · 2 scanned",
+  "missing_options": [],
+  "next_actions": [],
+  "ok": true,
+  "scanned": 2,
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {
+    "files": 1,
+    "scanned": 2
+  },
+  "waiting_files": []
+}
+
+━━━ stderr · empty

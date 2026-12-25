@@ -1,0 +1,626 @@
+{
+  "building_block_is_not_counted": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "defaults": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "eql_dedup_by_document": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "esql_with_id_dedup_by_document": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "esql_without_id_is_not_deduplicated": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "interval_plus_lookback": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h10m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "max_alerts": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "rule",
+          "value": 250
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "new_terms_dedup_by_document": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "source_is_the_index_list": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "source_is_the_tenants_index": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "suppression_do_not_suppress_is_said": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "group_by": [
+        {
+          "field": "host.name"
+        }
+      ],
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "host.name"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "30m"
+        },
+        "missing_key": "alone",
+        "what": "alert"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "suppression_per_execution": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "group_by": [
+        {
+          "field": "host.name"
+        },
+        {
+          "field": "user.name"
+        }
+      ],
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "suppression_with_duration": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "group_by": [
+        {
+          "field": "host.name"
+        }
+      ],
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "host.name"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "missing_key": "same",
+        "what": "alert"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "tenant_turns_suppression_off": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "threshold_cardinality_is_said": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "group_by": [
+        {
+          "field": "host.name"
+        }
+      ],
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "ge"
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "threshold.cardinality, the distinct values a group has to have",
+      "how a threshold rule's group repeats when its runs overlap"
+    ]
+  },
+  "threshold_per_group": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "group_by": [
+        {
+          "field": "host.name"
+        },
+        {
+          "field": "user.name"
+        }
+      ],
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "ge"
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "how a threshold rule's group repeats when its runs overlap"
+    ]
+  },
+  "threshold_per_run": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 100
+        },
+        "op": "ge"
+      },
+      "unit": "run"
+    },
+    "missing": [
+      "how a threshold rule's group repeats when its runs overlap"
+    ]
+  },
+  "threshold_suppression_duration_only": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "group_by": [
+        {
+          "field": "host.name"
+        }
+      ],
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "host.name"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "30m"
+        },
+        "missing_key": "same",
+        "what": "alert"
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 5
+        },
+        "op": "ge"
+      },
+      "unit": "group"
+    },
+    "missing": [
+      "how a threshold rule's group repeats when its runs overlap"
+    ]
+  },
+  "timestamp_override": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "dedup": {
+        "by": "events",
+        "for": null
+      },
+      "schedule": {
+        "edges": "[]",
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "6m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  }
+}

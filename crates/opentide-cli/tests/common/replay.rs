@@ -111,6 +111,24 @@ pub const FIXTURES: &[&str] = &[
     "tide-corpus-bad-values",
     "tide-corpus-defender-entity-identifier",
     "tide-corpus-defender-limits",
+    "tide-corpus-exclusions",
+    "tide-corpus-exclusions-dated",
+    "tide-corpus-exclusions-filter",
+    "tide-corpus-exclusions-adds-alerts",
+    "tide-corpus-exclusions-file",
+    "tide-corpus-exclusions-file-invalid",
+    "deploy-exclusions",
+    "deploy-exclusions-released",
+    "deploy-exclusions-bad-record",
+    "deploy-exclusions-file",
+    "deploy-exclusions-push",
+    "deploy-exclusions-unsupported",
+    "deploy-exclusions-splunk",
+    "deploy-exclusions-carbon-black",
+    "deploy-exclusions-elastic",
+    "deploy-exclusions-google-secops",
+    "deploy-exclusions-graylog",
+    "deploy-exclusions-datadog",
     "tide-corpus-harfanglab-sigma",
     "tide-corpus-lint-code-note",
     "tide-corpus-lint-unknown-code",
@@ -140,6 +158,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-tenants",
     "deploy-bodies",
     "deploy-bodies-bad-config",
+    "drift-exclusion",
     "drift-unbound",
     "drift-inflight",
     "drift-not-compiled",
@@ -253,6 +272,7 @@ pub fn fixture(name: &str, ws: &Path) {
         "defender-output" => copy_tree(&repo().join("tests/golden/fixtures/defender-output"), ws),
         "deploy-tenants" => copy_tree(&repo().join("tests/golden/fixtures/deploy-tenants"), ws),
         "deploy-bodies" => copy_tree(&repo().join("tests/golden/fixtures/deploy-bodies"), ws),
+        "drift-exclusion" => copy_tree(&repo().join("tests/golden/fixtures/drift-exclusion"), ws),
         "drift-unbound" => copy_tree(&repo().join("tests/golden/fixtures/drift-unbound"), ws),
         "drift-inflight" => copy_tree(&repo().join("tests/golden/fixtures/drift-inflight"), ws),
         // #3647: `backtest`'s workspace, and as a push and with a bad file.
@@ -263,6 +283,10 @@ pub fn fixture(name: &str, ws: &Path) {
         ),
         "backtest-plan-bad-config" => {
             copy_tree(&repo().join("tests/golden/fixtures/backtest-plan"), ws);
+            apply_edits(name, ws);
+        }
+        "deploy-exclusions-datadog" => {
+            fixture("deploy-bodies", ws);
             apply_edits(name, ws);
         }
         "deploy-bodies-bad-config" => {
@@ -303,6 +327,22 @@ pub fn fixture(name: &str, ws: &Path) {
     }
 }
 
+/// `vscode` with its documentation folder moved.
+fn vscode_docs_folder(ws: &Path) {
+    fixture("vscode", ws);
+    let path = ws.join(".opentide/configurations/paths.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("[paths.objects]\n").count(), 1);
+    std::fs::write(
+        &path,
+        text.replace(
+            "[paths.objects]\n",
+            "[paths.core]\ndocs_folder = \"site\"\n\n[paths.objects]\n",
+        ),
+    )
+    .unwrap();
+}
+
 /// The fixtures that are pushed checkouts or another fixture with the edits
 /// `cases.toml` declares.
 fn fixture_edited(name: &str, ws: &Path) {
@@ -330,10 +370,21 @@ fn fixture_edited(name: &str, ws: &Path) {
         // #2494: `deploy-tenants` with a configuration key of the wrong type.
         // #3437: `deploy-tenants` with a Defender rule the tenant refuses to read.
         // #3509: `deploy-tenants` whose Sysdig bindings record earlier names.
+        // #4453: `deploy-tenants` with exclusions on a Defender rule.
         "deploy-bad-config"
         | "deploy-bad-disabled"
         | "deploy-orphan"
         | "deploy-defender-read-refused"
+        | "deploy-exclusions"
+        | "deploy-exclusions-released"
+        | "deploy-exclusions-bad-record"
+        | "deploy-exclusions-file"
+        | "deploy-exclusions-unsupported"
+        | "deploy-exclusions-splunk"
+        | "deploy-exclusions-carbon-black"
+        | "deploy-exclusions-elastic"
+        | "deploy-exclusions-google-secops"
+        | "deploy-exclusions-graylog"
         | "deploy-sysdig-renamed"
         | "drift-not-compiled" => {
             fixture("deploy-tenants", ws);
@@ -355,10 +406,12 @@ fn fixture_edited(name: &str, ws: &Path) {
         "share-misp-push" | "share-misp-push-config" => pushed_from_cases(name, ws),
         // #1662: a checkout of one commit, a new repository's first push.
         "deploy-first-commit" | "share-misp-first-commit" => pushed_from_cases(name, ws),
-        // #3647: `backtest-plan` as a checkout whose last commit is a push.
-        "backtest-plan-push" => pushed_from_cases(name, ws),
-        // #3765: a rule on two platforms whose last commit drops one block.
-        "backtest-retired-tenants" => pushed_from_cases(name, ws),
+        // Checkouts whose last commit is a push: `backtest-plan` (#3647), a
+        // rule whose last commit drops one block (#3765), and a push that
+        // changed `exclusions.toml` alone (exclusions 1.0).
+        "backtest-plan-push" | "backtest-retired-tenants" | "deploy-exclusions-push" => {
+            pushed_from_cases(name, ws);
+        }
         // UC-6.2e: pushes the status promotion fails the run on; #2877: one it promotes.
         "deploy-push-no-target" | "deploy-push-key" | "deploy-push-flow-target" => {
             pushed_from_cases(name, ws);
@@ -369,24 +422,12 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "vscode-folded-comment"
         | "vscode-config-parse"
         | "vscode-own-pipeline"
-        | "vscode-long-query" => {
+        | "vscode-long-query"
+        | "vscode-legacy-exclusions" => {
             fixture("vscode", ws);
             apply_edits(name, ws);
         }
-        "vscode-docs-folder" => {
-            fixture("vscode", ws);
-            let path = ws.join(".opentide/configurations/paths.toml");
-            let text = std::fs::read_to_string(&path).unwrap();
-            assert_eq!(text.matches("[paths.objects]\n").count(), 1);
-            std::fs::write(
-                &path,
-                text.replace(
-                    "[paths.objects]\n",
-                    "[paths.core]\ndocs_folder = \"site\"\n\n[paths.objects]\n",
-                ),
-            )
-            .unwrap();
-        }
+        "vscode-docs-folder" => vscode_docs_folder(ws),
         // UC-4.4 (#834), UC-2.2 (#817): tide-corpus with the edits
         // cases.toml declares.
         "tide-corpus-cve"
@@ -407,6 +448,12 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-bad-values"
         | "tide-corpus-defender-entity-identifier"
         | "tide-corpus-defender-limits"
+        | "tide-corpus-exclusions"
+        | "tide-corpus-exclusions-dated"
+        | "tide-corpus-exclusions-filter"
+        | "tide-corpus-exclusions-file"
+        | "tide-corpus-exclusions-file-invalid"
+        | "tide-corpus-exclusions-adds-alerts"
         | "tide-corpus-harfanglab-sigma"
         | "tide-corpus-sysdig-upstream-source"
         | "tide-corpus-splunk-macros"

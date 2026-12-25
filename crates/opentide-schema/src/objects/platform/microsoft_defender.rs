@@ -27,7 +27,6 @@ use serde::{Deserialize, Serialize};
 use crate::FromNode;
 use crate::error::ErrorKind;
 use crate::from_node::Context;
-use crate::objects::any::Any;
 use crate::objects::platform::window::positive_count;
 #[cfg(verus_keep_ghost)]
 use crate::objects::platform::window::{decimal, positive_digits};
@@ -1320,28 +1319,6 @@ pub struct DefenderIncident {
     pub exclude_from_correlation: bool,
 }
 
-/// A per-tenant KQL fragment (`DefenderExclusion`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
-#[serde(deny_unknown_fields)]
-#[garde(context(Pins))]
-#[garde(allow_unvalidated)]
-#[schemars(rename = "DefenderExclusion", description = "")]
-#[from_node(model = "DefenderExclusion")]
-pub struct DefenderExclusion {
-    /// KQL fragment appended after the base query. The key is required. An empty string is
-    /// accepted.
-    #[schemars(extend("tide.template.multiline" = true))]
-    pub query: String,
-    /// Why the exclusion exists. Not sent to Defender.
-    pub reason: String,
-    /// Limit the exclusion to one tenant name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tenant: Option<String>,
-    /// KQL `let` bindings. String, number, or boolean.
-    #[serde(rename = "let", default, skip_serializing_if = "Option::is_none")]
-    pub r#let: Option<IndexMap<String, Any>>,
-}
-
 /// The before-validator: a block with a `status` is judged as authored, and
 /// each finding is one error at its own path, typed by its code. With any
 /// finding, the block's fields are not converted.
@@ -1400,7 +1377,7 @@ platform_block! {
     #[schemars(rename = "MicrosoftDefenderConfig", description = "")]
     #[from_node(model = "MicrosoftDefenderConfig", before = "raw_block")]
     pub struct MicrosoftDefenderConfig ["platform::microsoft_defender::1.0"] {
-        /// KQL. Multiline. Compiled with matching `exclusions` before deploy.
+        /// KQL. Multiline. Compiled with the applicable `exclusions` before deploy.
         #[schemars(extend("tide.template.multiline" = true, "tide.template.spacer" = true))]
         #[from_node(with = "crate::objects::platform::query_text")]
         #[garde(custom(crate::objects::platform::garde_query_text))]
@@ -1422,9 +1399,6 @@ platform_block! {
         /// **Beta-only.** Incident correlation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub incident: Option<DefenderIncident>,
-        /// Per-tenant KQL fragments appended to `query`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub exclusions: Option<Vec<DefenderExclusion>>,
     }
 }
 

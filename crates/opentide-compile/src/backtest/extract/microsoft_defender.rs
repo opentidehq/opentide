@@ -16,15 +16,23 @@
 
 use std::time::Duration;
 
+use opentide_lower::alert::{Alert, Cap, Schedule as Timing, Setting, Unit as Of, When};
+use opentide_lower::form::Unknown;
+use opentide_lower::words::PastCap;
 use opentide_schema::objects::platform::microsoft_defender::{
     Duration as DefenderDuration,
     required_columns::{DEFENDER_XDR_LOOKBACKS, reads_defender_xdr},
 };
 
-use super::{Extracted, Unsupported};
+use super::{Extracted, Read, Unsupported};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Unit};
-use crate::backtest::schedule::{Clock, Schedule};
+use crate::backtest::level::Level;
+use crate::backtest::schedule::Clock;
+#[cfg(test)]
+use crate::backtest::{
+    alert_model::{AlertModel, Unit},
+    schedule::Schedule,
+};
 
 /// What Defender keeps of the data a rule over Defender XDR tables reads (RFC
 /// 0023 A.2: 30 days, 90 with an eligible licence).
@@ -33,7 +41,7 @@ const XDR_RETENTION: Duration = Duration::from_hours(30 * 24);
 /// The schedule and alert model of `block`, a Microsoft Defender rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (not read: Defender's schedule is the block's).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     let _ = tenant_setup;
     let schedule = block.get("schedule");
     let frequency = text(schedule, "frequency")
@@ -49,14 +57,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     let reads_xdr = query.is_some_and(reads_defender_xdr);
     let mut unverified = Vec::new();
 
-    let (schedule, retention) = if frequency_read == DefenderDuration::NearRealTime {
-        (
-            Schedule::Streaming {
-                delay: Duration::ZERO,
-                clock: Clock::Ingest,
-            },
-            reads_xdr.then_some(XDR_RETENTION),
-        )
+    let timing = if frequency_read == DefenderDuration::NearRealTime {
+        Timing::new(When::Stream, None)
     } else {
         let every = span(frequency_read, "schedule.frequency", frequency)?;
         let lookback = if let Some(lookback) = text(schedule_of(block), "lookback") {
@@ -67,11 +69,11 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
                         "schedule.lookback {lookback:?} is not <n>H or <n>D"
                     ))
                 })?;
-            span(read, "schedule.lookback", lookback)?
+            Setting::rule(span(read, "schedule.lookback", lookback)?)
         } else if reads_xdr
             && let Some(hours) = frequency_read.hours().and_then(fixed_lookback_hours)
         {
-            Duration::from_hours(hours)
+            Setting::engine(Duration::from_hours(hours))
         } else {
             if shape.is_none() {
                 unverified.push(
@@ -80,12 +82,9 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
                         .to_owned(),
                 );
             }
-            every
+            Setting::default(every)
         };
-        (
-            Schedule::interval(every, lookback, Duration::ZERO, Clock::Ingest),
-            reads_xdr.then_some(XDR_RETENTION),
-        )
+        Timing::new(When::Every(Setting::rule(every)), Some(lookback))
     };
 
     let single = block
@@ -93,15 +92,27 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .and_then(|alert| alert.get("grouping"))
         .and_then(Json::as_str);
     let unit = match single {
-        None | Some("alert_per_event") => Unit::PerResult,
-        Some("single_alert") => Unit::PerRun,
+        None | Some("alert_per_event") => Of::Row,
+        Some("single_alert") => Of::Run,
         Some(other) => {
             return Err(Unsupported::Kind(format!(
                 "alert.grouping {other:?} is neither alert_per_event nor single_alert"
             )));
         }
     };
-    if unit == Unit::PerResult {
+    let mut alert = Alert::new(timing, unit);
+    if alert.unit == Of::Row {
+        alert.cap = Some(Cap {
+            n: Setting::Open(
+                Unknown::new(
+                    "microsoft_defender::alerts_per_run",
+                    "Microsoft documents a cap of 150 alerts for a run, and what becomes of the \
+                     results past it is not confirmed on a tenant.",
+                ),
+                None,
+            ),
+            past: PastCap::Drop,
+        });
         unverified.push(
             "a run is modelled as raising an alert for every result: a cap of 150 alerts per run \
              is not modelled (unverified, RFC 0023 question 13)"
@@ -114,16 +125,20 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             .to_owned(),
     );
 
-    Ok(Extracted {
-        schedule,
-        model: AlertModel::new(unit),
-        retention,
-        source_note: shape.and_then(|shape| tables_note(&shape.tables)),
-        unverified,
-        not_counted: None,
-        append_search: None,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+    let level = Level::new(alert, Clock::Ingest);
+    Ok(Read {
+        extracted: Extracted {
+            schedule: level.schedule(),
+            model: level.model(),
+            retention: reads_xdr.then_some(XDR_RETENTION),
+            source_note: shape.and_then(|shape| tables_note(&shape.tables)),
+            unverified,
+            not_counted: None,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
+        },
+        level,
     })
 }
 
@@ -172,6 +187,10 @@ fn tables_note<T>(tables: &[(String, T)]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
 
     const HOUR: Duration = Duration::from_hours(1);
     const DAY: Duration = Duration::from_hours(24);

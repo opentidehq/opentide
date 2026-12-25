@@ -20,7 +20,7 @@ use crate::form::{
 use crate::profile::{Given, Lowers, asks};
 use crate::seal::Connective;
 use crate::words::{
-    Case, Dialect as Regexes, Elements, OnEmpty, Quantor, Span as Whole, Truth, WordPart,
+    As, Case, Dialect as Regexes, Elements, OnEmpty, Quantor, Span as Whole, Truth, WordPart,
 };
 
 /// What an expression is.
@@ -963,7 +963,7 @@ impl Kql<'_> {
             .matching(matching)
             .written(written);
         Some(found(match or_empty {
-            _ if whole_row => ends(test.elements(Elements::Any)),
+            _ if whole_row => ends(test.converted(As::Str).elements(Elements::Any)),
             Some(empty) if negated => Predicate::all(vec![ends(test), ends(empty)]),
             Some(empty) => Predicate::some_of(vec![test, empty]),
             None => ends(test),

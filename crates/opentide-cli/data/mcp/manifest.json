@@ -422,6 +422,83 @@
         "title": "deployment_statusArguments",
         "type": "object"
       }
+    },
+    {
+      "name": "list_exclusions",
+      "title": "List exclusions",
+      "description": "Every exclusion written in the rules and exclusions.toml, and what it targets.\n\nReturns {exclusions: [{name, source, status, owner, reason, ticket, expires,\ntenants, targets: [{uuid, rule, platform, mode, compiles, reason, tenants:\n[{tenant, applies, record}]}]}], warnings}. status is active, expired or\ndisabled today; record is what deploy recorded the tenant holds: applied,\nchanged or none. Filters: rule (uuid or name), tenant, owner, expiring (days)\nor expired. Reads the repository only.\n",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "properties": {
+          "rule": {
+            "default": "",
+            "title": "Rule",
+            "type": "string"
+          },
+          "tenant": {
+            "default": "",
+            "title": "Tenant",
+            "type": "string"
+          },
+          "owner": {
+            "default": "",
+            "title": "Owner",
+            "type": "string"
+          },
+          "expiring": {
+            "title": "Expiring",
+            "type": "integer",
+            "minimum": 0
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "title": "list_exclusionsArguments",
+        "type": "object"
+      }
+    },
+    {
+      "name": "explain_exclusions",
+      "title": "Explain exclusions",
+      "description": "One rule's exclusions on one tenant, and the query deploy would send.\n\nReturns {uuid, rule, tenant, platforms: [{platform, mode, compiles, entries:\n[{name, source, status, expires, reason, owner, filter}], queries: [{label,\nbase, compiled}], note, error}]}. error says why an entry that applies cannot\nbe compiled. To leave expected matches out of a rule, add an exclusion rather\nthan editing its query. Reads the repository only.\n",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "properties": {
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "tenant": {
+            "title": "Tenant",
+            "type": "string"
+          },
+          "platform": {
+            "default": "",
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "tenant"
+        ],
+        "title": "explain_exclusionsArguments",
+        "type": "object"
+      }
     }
   ],
   "resources": [

@@ -199,6 +199,7 @@ fn comparison() -> Comparison {
         proxy: None,
         version: "9.9.9",
         interrupted: &never,
+        now: jiff::Timestamp::now(),
     };
     compare(&args, &cx, &Registry::new())
         .map_err(|report| format!("{:?}", report.outcome))

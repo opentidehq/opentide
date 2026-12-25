@@ -1,0 +1,213 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/tide-corpus-exclusions-file/exclusions-file
+---
+args: opentide --json validate
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "passed"
+    },
+    "id-uniqueness": {
+      "check": "id-uniqueness",
+      "status": "passed"
+    },
+    "queries": {
+      "check": "queries",
+      "status": "passed"
+    },
+    "schema": {
+      "check": "schema",
+      "status": "failed"
+    },
+    "uuid-format": {
+      "check": "uuid-format",
+      "status": "passed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "error": "Validation failed",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Validation failed",
+    "suggestion": null
+  },
+  "message": "Validation failed",
+  "next_actions": [
+    {
+      "command": "opentide --json explain exclusion_unknown_tenant",
+      "reason": "how to fix it"
+    },
+    {
+      "command": "opentide --json validate",
+      "reason": "check again"
+    }
+  ],
+  "ok": false,
+  "report": {
+    "issues": [
+      {
+        "code": "exclusion_unknown_tenant",
+        "column": 1,
+        "context": {},
+        "end_column": 8,
+        "end_line": 33,
+        "explain": "opentide explain exclusion_unknown_tenant",
+        "field_path": [
+          "exclusions",
+          "2",
+          "conditions",
+          "tenants"
+        ],
+        "file_path": "<WS>/.opentide/configurations/exclusions.toml",
+        "fix": null,
+        "help": null,
+        "line": 33,
+        "message": "exclusion `nowhere` names tenant \"nowhere\", which no platform of its `match` has (sentinel)",
+        "object_type": "",
+        "object_uuid": "",
+        "path": ".opentide/configurations/exclusions.toml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": null
+      },
+      {
+        "code": "exclusion_unsupported",
+        "column": 20,
+        "context": {},
+        "end_column": 31,
+        "end_line": 45,
+        "explain": "opentide explain exclusion_unsupported",
+        "field_path": [
+          "exclusions",
+          "3",
+          "match",
+          "crowdstrike"
+        ],
+        "file_path": "<WS>/.opentide/configurations/exclusions.toml",
+        "fix": null,
+        "help": null,
+        "line": 45,
+        "message": "exclusion `on-crowdstrike`: this opentide does not compile the exclusions of crowdstrike yet, so it would not apply to 00000000-0000-4000-8003-000000000006",
+        "object_type": "",
+        "object_uuid": "",
+        "path": ".opentide/configurations/exclusions.toml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": null
+      },
+      {
+        "code": "exclusion_duplicate",
+        "column": 15,
+        "context": {},
+        "end_column": 22,
+        "end_line": 32,
+        "explain": "opentide explain exclusion_duplicate",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "0",
+          "name"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 32,
+        "message": "exclusion `applies` is also an entry of exclusions.toml that targets this rule",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 31
+      }
+    ],
+    "ok": false,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 12,
+      "parallel": "<CORES>",
+      "queries_checked": 10,
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": [
+      {
+        "code": "exclusion_expired",
+        "column": 11,
+        "context": {},
+        "end_column": 21,
+        "end_line": 19,
+        "explain": "opentide explain exclusion_expired",
+        "field_path": [
+          "exclusions",
+          "1",
+          "expires"
+        ],
+        "file_path": "<WS>/.opentide/configurations/exclusions.toml",
+        "fix": null,
+        "help": null,
+        "line": 19,
+        "message": "exclusion `gone` expired after 2020-01-01: deploy no longer applies it; renew `expires` or delete the entry",
+        "object_type": "",
+        "object_uuid": "",
+        "path": ".opentide/configurations/exclusions.toml",
+        "severity": "warning",
+        "suggestion": null,
+        "yaml_line": null
+      },
+      {
+        "code": "exclusion_unused",
+        "column": 13,
+        "context": {},
+        "end_column": 23,
+        "end_line": 54,
+        "explain": "opentide explain exclusion_unused",
+        "field_path": [
+          "exclusions",
+          "4",
+          "conditions"
+        ],
+        "file_path": "<WS>/.opentide/configurations/exclusions.toml",
+        "fix": null,
+        "help": null,
+        "line": 54,
+        "message": "exclusion `unused` targets no rule block, so it removes nothing",
+        "object_type": "",
+        "object_uuid": "",
+        "path": ".opentide/configurations/exclusions.toml",
+        "severity": "warning",
+        "suggestion": null,
+        "yaml_line": null
+      }
+    ]
+  },
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "errors": 3,
+    "files": 2,
+    "fixable": 0,
+    "objects": 12,
+    "queries": 10,
+    "warning_files": 1,
+    "warnings": 2
+  },
+  "warnings": [
+    "Validation reported warnings",
+    "<WS>/.opentide/configurations/exclusions.toml: exclusions.1.expires: exclusion `gone` expired after 2020-01-01: deploy no longer applies it; renew `expires` or delete the entry"
+  ],
+  "workspace": "<WS>"
+}
+
+━━━ stderr · empty

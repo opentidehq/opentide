@@ -275,9 +275,13 @@ impl ControlCommand {
     pub fn name(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![ident])
     }
-    /// The token child.
+    /// The token child, after `name`.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![ident])
+        support::token_between(
+            &self.syntax,
+            support::after(self.name())..support::END,
+            &[T![ident]],
+        )
     }
 }
 
@@ -8114,9 +8118,13 @@ impl MakeGraphArrow {
     pub fn open(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![-])
     }
-    /// The token child.
+    /// The token child, after `open`.
     pub fn close(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![-])
+        support::token_between(
+            &self.syntax,
+            support::after(self.open())..support::END,
+            &[T![-]],
+        )
     }
     /// The token child.
     pub fn head(&self) -> Option<SyntaxToken> {
@@ -8212,9 +8220,13 @@ impl MakeGraphPartition {
     pub fn by_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![by])
     }
-    /// The token child.
+    /// The token child, after `by_token`.
     pub fn column(&self) -> Option<SyntaxToken> {
-        support::token_in(&self.syntax, &[T![ident], T![quoted_ident]])
+        support::token_between(
+            &self.syntax,
+            support::after(self.by_token())..support::END,
+            &[T![ident], T![quoted_ident]],
+        )
     }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
@@ -8498,9 +8510,13 @@ impl GraphEdge {
         probe.token("close", self.close(), &[T![-] as u16]);
         probe.token("forward", self.forward(), &[T![cmp_op] as u16]);
     }
-    /// The token child.
+    /// The token child, before `open`.
     pub fn backward(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![cmp_op])
+        support::token_between(
+            &self.syntax,
+            support::START..support::before(self.open()),
+            &[T![cmp_op]],
+        )
     }
     /// The token child.
     pub fn open(&self) -> Option<SyntaxToken> {
@@ -8522,13 +8538,21 @@ impl GraphEdge {
     pub fn r_brack_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![']'])
     }
-    /// The token child.
+    /// The token child, after `open`.
     pub fn close(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![-])
+        support::token_between(
+            &self.syntax,
+            support::after(self.open())..support::END,
+            &[T![-]],
+        )
     }
-    /// The token child.
+    /// The token child, after `close`.
     pub fn forward(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![cmp_op])
+        support::token_between(
+            &self.syntax,
+            support::after(self.close())..support::END,
+            &[T![cmp_op]],
+        )
     }
 }
 
@@ -8664,9 +8688,13 @@ impl GraphToTableItem {
     pub fn as_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![as])
     }
-    /// The token child.
+    /// The token child, after `as_token`.
     pub fn alias(&self) -> Option<SyntaxToken> {
-        support::token_in(&self.syntax, &[T![ident], T![quoted_ident]])
+        support::token_between(
+            &self.syntax,
+            support::after(self.as_token())..support::END,
+            &[T![ident], T![quoted_ident]],
+        )
     }
     /// The `OperatorOption` children.
     pub fn operator_options(&self) -> AstChildren<OperatorOption> {
@@ -9559,9 +9587,13 @@ impl Literal {
             ],
         )
     }
-    /// The token child.
+    /// The token child, after `value`.
     pub fn more(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![string])
+        support::token_between(
+            &self.syntax,
+            support::after(self.value())..support::END,
+            &[T![string]],
+        )
     }
 }
 

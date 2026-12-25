@@ -1,0 +1,384 @@
+{
+  "aggregation_raises_one_event_per_group_bucket": {
+    "alert": {
+      "group_by": [
+        {
+          "field": "src_ip"
+        },
+        {
+          "field": "user"
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 10
+        },
+        "op": "gt"
+      },
+      "unit": "group"
+    },
+    "missing": []
+  },
+  "aggregation_without_group_by_is_one_event_per_run": {
+    "alert": {
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "trigger": {
+        "count": {
+          "from": "rule",
+          "value": 10
+        },
+        "op": "gt"
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "alert_false_is_not_counted": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "block_streams_win_over_the_tenants": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "cron_with_timezone": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "times": [
+          {
+            "in": "quartz",
+            "text": "0 0 9 ? * MON-FRI",
+            "zone": "Europe/Paris"
+          }
+        ]
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "cron_without_timezone_is_utc": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "lookback": {
+          "from": "rule",
+          "value": "5m"
+        },
+        "times": [
+          {
+            "in": "quartz",
+            "text": "0 */5 * * * ?",
+            "zone": "UTC"
+          }
+        ]
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "defaults_to_every_five_minutes": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "filter_event_limit_at_the_top_of_its_range": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "rule",
+          "value": 1000
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "filter_event_limit_caps_events_per_run": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "rule",
+          "value": 25
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "hopping_window_raises_an_event_per_hop": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "10m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "30m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "no_streams_anywhere_has_no_note": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "streams_default_to_the_tenants": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "streams_stay_aliases_in_the_plan_note": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "5m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "tumbling_window": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "10m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "10m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "window_alone_keeps_the_default_interval": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "default",
+          "value": "5m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "window_shorter_than_every_leaves_a_gap": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "default",
+          "value": 100
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "10m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "9m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  }
+}

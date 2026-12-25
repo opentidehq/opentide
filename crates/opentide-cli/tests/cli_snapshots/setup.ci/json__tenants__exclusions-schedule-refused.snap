@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: setup.ci/json/tenants/exclusions-schedule-refused
+---
+args: opentide --json setup ci github --exclusions --exclusions-schedule '0 25 * * *' --yes
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "setup ci",
+  "duration_ms": 0,
+  "error": "--exclusions-schedule: \"0 25 * * *\" is not a schedule: the hour field has `25`, outside 0 to 23",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--exclusions-schedule",
+    "code": "usage_invalid_value",
+    "crash_log": null,
+    "message": "--exclusions-schedule: \"0 25 * * *\" is not a schedule: the hour field has `25`, outside 0 to 23",
+    "suggestion": null
+  },
+  "message": "--exclusions-schedule: \"0 25 * * *\" is not a schedule: the hour field has `25`, outside 0 to 23",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {}
+}
+
+━━━ stderr · empty

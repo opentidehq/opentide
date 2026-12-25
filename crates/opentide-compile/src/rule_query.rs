@@ -9,8 +9,11 @@
 //! sub-query on its own, labelled; an Elastic rule names its language, its
 //! indices or data view, and says what its rows are not.
 
+use opentide_schema::configuration::exclusions::WorkspaceExclusions;
+use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::platforms::PlatformId;
 
+use crate::exclusions::Target;
 use crate::json::Json;
 use crate::rule::Rule;
 
@@ -109,20 +112,136 @@ pub struct RuleQuery {
     pub label: Option<String>,
     /// What the rows are not (a filter or a threshold the query omits).
     pub note: Option<String>,
-    /// The KQL exclusions deploy compiles into the query per tenant
-    /// (Sentinel, Microsoft Defender).
+    /// The block's `exclusions`, which deploy compiles into the query per
+    /// tenant where the platform's compile ([`crate::exclusions::compiles`]).
     pub exclusions: Option<Json>,
+    /// What `exclusions` compile into.
+    pub target: Option<Target>,
+    /// The entries of `exclusions.toml` that target the block
+    /// ([`RuleQuery::share`]).
+    pub shared: Vec<Exclusion>,
+    /// Why the query cannot be written: `exclusions.toml` is faulty, or an
+    /// entry applies on a platform that compiles none.
+    pub faults: Vec<crate::exclusions::Finding>,
+    /// Why the block's exclusions do not compile
+    /// ([`crate::exclusions::refusal`]), when they do not.
+    pub uncompiled: Option<String>,
 }
 
 impl RuleQuery {
-    /// The query as deploy sends it to `tenant`: with that tenant's
-    /// exclusions.
-    pub fn text_for(&self, tenant: &str) -> String {
-        match &self.exclusions {
-            Some(Json::Array(items)) if !items.is_empty() => {
-                crate::kql::compile_query(&self.text, self.exclusions.as_ref(), tenant)
+    /// Says that a search does not apply the exclusions of a rule that takes
+    /// them in its `filters`.
+    fn note_filters(&mut self) {
+        const BOTH: &str = "the rule's filters and exclusions are not applied";
+        const ONE: &str = "the rule's exclusions are not applied";
+        if !self.target.as_ref().is_some_and(Target::is_filters) {
+            return;
+        }
+        self.note = Some(match self.note.take() {
+            None => ONE.to_owned(),
+            Some(note) if note.contains("exclusions are not applied") => note,
+            Some(note) if note.contains("the rule's filters are not applied") => {
+                note.replace("the rule's filters are not applied", BOTH)
             }
-            _ => self.text.clone(),
+            Some(note) => format!("{note}; {ONE}"),
+        });
+    }
+
+    /// Adds the entries of `file` (`exclusions.toml`) that target `rule`'s
+    /// block of `platform`, which [`RuleQuery::text_for`] then writes.
+    pub fn share(&mut self, file: &WorkspaceExclusions, rule: &Rule, platform: &str) {
+        match crate::exclusions::targeting(file, &rule.uuid, rule.block(platform), platform) {
+            Ok(found) => {
+                self.shared = found.into_iter().map(|entry| entry.exclusion).collect();
+                if let Some(id) = PlatformId::parse(platform).filter(|_| !self.shared.is_empty()) {
+                    self.on(rule, id);
+                    self.note_filters();
+                }
+            }
+            Err(faults) => self.faults = faults,
+        }
+    }
+
+    /// The query is `rule`'s for `platform`, whose exclusions it then writes,
+    /// or refuses with the reason they do not compile.
+    fn on(&mut self, rule: &Rule, platform: PlatformId) {
+        self.target = Some(crate::exclusions::target(rule, platform));
+        self.uncompiled =
+            crate::exclusions::refusal(platform.as_str(), rule.block(platform.as_str()));
+    }
+
+    /// The query as a search runs it on `tenant` on `date`: with the
+    /// exclusions that apply there. An Elastic rule whose entries go into its
+    /// `filters` runs as written, as its filters are not applied either.
+    ///
+    /// # Errors
+    ///
+    /// What the exclusions cannot be compiled for
+    /// ([`crate::exclusions::compile_with`]): the query is then not sent
+    /// without them.
+    pub fn text_for(
+        &self,
+        tenant: &str,
+        date: jiff::civil::Date,
+    ) -> Result<String, Vec<crate::exclusions::Finding>> {
+        let compiled = self.compiled_for(tenant, date)?;
+        Ok(if self.target.as_ref().is_some_and(Target::is_filters) {
+            self.text.clone()
+        } else {
+            compiled
+        })
+    }
+
+    /// What deploy compiles of the query for `tenant` on `date`: the query
+    /// with the entries in it, or, for an Elastic rule that takes `filters`,
+    /// the filter the entries add to them (the query as it is with none).
+    ///
+    /// # Errors
+    ///
+    /// [`RuleQuery::text_for`]'s.
+    pub fn compiled_for(
+        &self,
+        tenant: &str,
+        date: jiff::civil::Date,
+    ) -> Result<String, Vec<crate::exclusions::Finding>> {
+        if !self.faults.is_empty() {
+            return Err(self.faults.clone());
+        }
+        let own =
+            |platform: PlatformId| crate::exclusions::read(self.exclusions.as_ref(), platform);
+        match (&self.uncompiled, self.target.as_ref()) {
+            (None, Some(target)) => crate::exclusions::compile_with(
+                &self.text,
+                &own(target.platform())?,
+                &self.shared,
+                target,
+                tenant,
+                date,
+            ),
+            (None, None) => Ok(self.text.clone()),
+            // A query whose exclusions do not compile is not sent without an
+            // entry that applies.
+            (Some(why), target) => {
+                let own = target
+                    .map(|target| own(target.platform()))
+                    .transpose()?
+                    .unwrap_or_default();
+                match own
+                    .iter()
+                    .chain(&self.shared)
+                    .find(|entry| crate::exclusions::applies(entry, tenant, date))
+                {
+                    Some(entry) => Err(vec![crate::exclusions::Finding {
+                        code: opentide_core::codes::EXCLUSION_UNSUPPORTED,
+                        index: None,
+                        message: format!(
+                            "{why}, so exclusion `{}` would not apply on tenant {tenant}",
+                            entry.name
+                        ),
+                    }]),
+                    None => Ok(self.text.clone()),
+                }
+            }
         }
     }
 }
@@ -158,6 +277,28 @@ fn required(text: Option<&Json>, rule: &Rule, platform: &str) -> Result<String, 
 /// The rule has no block for `platform`, or the block holds nothing a search
 /// can run; the error's text is the message the command line prints.
 pub fn rule_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQueryError> {
+    let mut queries = block_queries(rule, platform)?;
+    // What `text_for` needs: nothing for a platform that compiles none unless
+    // the block writes entries, which `share` adds to.
+    let exclusions = rule
+        .block(platform)
+        .and_then(|block| field(block, "exclusions"));
+    let id = PlatformId::parse(platform)
+        .filter(|id| crate::exclusions::compiles(*id) || exclusions.is_some());
+    if let Some(id) = id {
+        for query in &mut queries {
+            query.exclusions = exclusions.cloned();
+            query.on(rule, id);
+            if exclusions.is_some() {
+                query.note_filters();
+            }
+        }
+    }
+    Ok(queries)
+}
+
+/// [`rule_queries`], without what the block's exclusions add.
+fn block_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQueryError> {
     let name = || rule.name.clone();
     let Some(block) = rule.block(platform) else {
         return Err(RuleQueryError::NoBlock {
@@ -173,11 +314,9 @@ pub fn rule_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQ
         return Err(cannot_be_queried(platform));
     };
     match platform_id {
-        PlatformId::Sentinel | PlatformId::MicrosoftDefender => Ok(vec![RuleQuery {
-            exclusions: field(block, "exclusions").cloned(),
-            ..plain(required(block.get("query"), rule, platform)?)
-        }]),
-        PlatformId::Crowdstrike => Ok(vec![plain(required(block.get("query"), rule, platform)?)]),
+        PlatformId::Sentinel | PlatformId::MicrosoftDefender | PlatformId::Crowdstrike => {
+            Ok(vec![plain(required(block.get("query"), rule, platform)?)])
+        }
         // Deploy joins the lines of a multiline Lucene query with spaces.
         PlatformId::CarbonBlackCloud => Ok(vec![plain(
             required(block.get("query"), rule, platform)?
@@ -408,6 +547,86 @@ mod tests {
         Rule::new(document.root_node().unwrap(), None)
     }
 
+    /// The query a command runs holds the entries of `exclusions.toml` that
+    /// target the block, and is not written where one applies and cannot be.
+    #[test]
+    fn a_rule_query_holds_the_files_entries_or_is_refused() {
+        let file = opentide_schema::configuration::exclusions::read_layers([(
+            "exclusions.toml",
+            "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2999-01-01\n[exclusions.conditions]\nrules = \
+             [\"00000000-0000-4000-8000-00000000000a\"]\n\
+             [[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"a\"\n\
+             [[exclusions.match.splunk]]\nfield = \"host\"\nis = \"a\"\n\
+             [[exclusions.match.crowdstrike]]\nfield = \"aid\"\nis = \"a\"\n",
+        )]);
+        let day = jiff::civil::date(2026, 1, 1);
+        let shared = |platform: &str| {
+            let rule = rule(&format!(
+                "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8000-00000000000a\n\
+                 configurations:\n  {platform}:\n    status: STAGING\n    query: T\n"
+            ));
+            let mut query = rule_queries(&rule, platform).unwrap().remove(0);
+            query.share(&file, &rule, platform);
+            query.text_for("lab", day)
+        };
+        assert_eq!(
+            shared("microsoft_defender").unwrap(),
+            "T\n| where not((DeviceName =~ \"a\"))"
+        );
+        assert_eq!(shared("splunk").unwrap(), "T\n| search NOT ((host=\"a\"))");
+        assert_eq!(
+            shared("crowdstrike").unwrap_err()[0].code,
+            opentide_core::codes::EXCLUSION_UNSUPPORTED
+        );
+    }
+
+    /// An Elastic rule whose entries go into its `filters` is searched as
+    /// written, which the note says; an `esql` rule's query holds them.
+    #[test]
+    fn an_elastic_search_says_what_it_leaves_out() {
+        let day = jiff::civil::date(2026, 1, 1);
+        let found = |body: &str| {
+            let rule = rule(&format!(
+                "{HEAD}configurations:\n  elastic:\n{body}    exclusions:\n      - name: a\n        \
+                 reason: r\n        owner: o\n        match: [{{field: host.name, is: b}}]\n"
+            ));
+            rule_queries(&rule, "elastic").unwrap().remove(0)
+        };
+        let kuery = found("    type: query\n    query: a:1\n");
+        assert_eq!(kuery.text_for("lab", day).unwrap(), "a:1");
+        assert!(
+            kuery
+                .compiled_for("lab", day)
+                .unwrap()
+                .contains("opentide exclusions")
+        );
+        assert_eq!(
+            kuery.note.as_deref(),
+            Some("the rule's exclusions are not applied")
+        );
+        let filtered =
+            found("    type: query\n    query: a:1\n    filters: [{field: f, value: v}]\n");
+        assert_eq!(
+            filtered.note.as_deref(),
+            Some("the rule's filters and exclusions are not applied")
+        );
+        let threshold = found("    type: threshold\n    query: a:1\n");
+        assert_eq!(
+            threshold.note.as_deref(),
+            Some(
+                "the threshold rule's event query only: the threshold logic is not applied; \
+                 the rule's exclusions are not applied"
+            )
+        );
+        let esql = found("    type: esql\n    query: FROM logs\n");
+        assert_eq!(esql.note, None);
+        assert_eq!(
+            esql.text_for("lab", day).unwrap(),
+            "FROM logs\n| WHERE NOT COALESCE((TO_LOWER(TO_STRING(host.name)) == \"b\"), false)"
+        );
+    }
+
     fn texts(rule: &Rule, platform: &str) -> Vec<String> {
         rule_queries(rule, platform)
             .unwrap()
@@ -438,6 +657,7 @@ mod tests {
                 text: "EventID:1".into(),
                 language: Some("lucene".into()),
                 index: vec!["sysmon".into(), "endpoint".into()],
+                target: Some(crate::exclusions::target(&listed, PlatformId::Graylog)),
                 ..RuleQuery::default()
             }]
         );
@@ -492,18 +712,24 @@ mod tests {
     fn kql_takes_each_tenants_exclusions() {
         let sentinel = rule(&format!(
             "{HEAD}configurations:\n  sentinel:\n    query: |\n      SecurityEvent\n    \
-             exclusions:\n      - query: Account == 'svc'\n        tenant: lab\n"
+             exclusions:\n      - name: svc\n        reason: r\n        owner: o\n        \
+             raw: \"| where Account != 'svc'\"\n        tenants: [lab]\n"
         ));
         let queries = rule_queries(&sentinel, "sentinel").unwrap();
         assert_eq!(queries[0].text, "SecurityEvent");
-        assert_ne!(queries[0].text_for("lab"), "SecurityEvent");
-        assert!(queries[0].text_for("lab").contains("svc"));
-        assert_eq!(queries[0].text_for("prod"), queries[0].text_for("prod"));
+        let day = jiff::civil::date(2026, 1, 1);
+        assert_eq!(
+            queries[0].text_for("lab", day).unwrap(),
+            "SecurityEvent\n| where Account != 'svc'"
+        );
+        assert_eq!(queries[0].text_for("prod", day).unwrap(), "SecurityEvent");
         let bare = rule(&format!(
             "{HEAD}configurations:\n  microsoft_defender:\n    query: DeviceEvents\n"
         ));
         assert_eq!(
-            rule_queries(&bare, "microsoft_defender").unwrap()[0].text_for("lab"),
+            rule_queries(&bare, "microsoft_defender").unwrap()[0]
+                .text_for("lab", day)
+                .unwrap(),
             "DeviceEvents"
         );
     }

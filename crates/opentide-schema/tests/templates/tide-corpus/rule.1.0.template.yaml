@@ -54,6 +54,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: AccountName
+            #is: svc-scanner
 
     #query: |
       #...
@@ -78,13 +88,6 @@ configurations:
       #dynamic_properties:
         #- property: 
           #column: 
-    #exclusions:
-      #- query: |
-          #...
-        #reason: 
-        #tenant: 
-        #let:
-          #key: 
     #template:
       #uuid: 
       #version: 
@@ -120,6 +123,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: AccountName
+            #is: svc-scanner
 
     #query: |
       #...
@@ -247,13 +260,6 @@ configurations:
         #- 
     #incident:
       #exclude_from_correlation: false
-    #exclusions:
-      #- query: |
-          #...
-        #reason: 
-        #tenant: 
-        #let:
-          #key: 
   #splunk:
     #enabled: false
     #name: 
@@ -265,6 +271,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: user
+            #is: svc-scanner
 
     #query: |
       #...
@@ -450,6 +466,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: netconn_port
+            #is: 443
 
     #query: |
       #...
@@ -469,6 +495,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: user.name
+            #is: svc-scanner
     #type: query
     #query: |
       #...
@@ -670,6 +706,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: source
+            #is: scanner-01
 
     #query: |
       #...
@@ -763,6 +809,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: $e.principal.hostname
+            #is: scanner-01
     #setup: |
       #...
     #events: |
@@ -803,6 +859,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: "@network.client.ip"
+            #cidr: 10.20.0.0/24
     #queries:
       #- query: |
           #...

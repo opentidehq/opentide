@@ -1,0 +1,4 @@
+#### `opentide-lsp`
+- **The editor checks each query as deployed, with its exclusions** ([#4455](https://github.com/opentidehq/opentide/issues/4455)). New request `opentide/compiledExclusions` (`{ uri, platform, tenant? }` → `{ variants: [{ tenants, exclusions, compiled }] }`); `opentide/compiledKql` takes an optional `uri`, a rule whose Sentinel exclusions for `tenant` the query then holds. New code lenses over a query (client command `opentide.showCompiledExclusions`, arguments `[uri, platform]`) and on each `exclusions.toml` entry. `exclusion_query` carries related information, and `exclusion_expired` the `Unnecessary` tag.
+#### `opentide-workspace`
+- **API: `opentide_workspace::exclusions`** is the KQL exclusion compiler, which `opentide_compile::exclusions` re-exports; `Workspace::compiled_exclusions` and `Workspace::exclusion_file_report` answer what an editor shows.

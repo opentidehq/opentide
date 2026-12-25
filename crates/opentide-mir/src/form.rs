@@ -910,6 +910,16 @@ fn utc() -> Choice<String> {
     Choice::Set("UTC".to_string())
 }
 
+/// What a missing argument of a `concat` does where nothing says it.
+#[verus_spec(r =>
+    ensures
+        option_of(r) == opentide_semantics::module::Choice::Set("spread"@),
+)]
+fn spreads() -> Choice<String> {
+    proof! { reveal_strlit("spread"); }
+    Choice::Set("spread".to_string())
+}
+
 /// Says whether a member is one word.
 #[verus_spec(r =>
     ensures
@@ -1216,10 +1226,7 @@ part! {
     concat_form(j, deep, 20) -> Function, form::concat_form(readers(deep as nat), json(*j)), it => function_of(it), {
         proof! { reveal(form::concat_form); }
         keys_of!(called, j, "missing");
-        let missing = match find(j, "missing") {
-            Some(v) if !says(v, "spread") => Some(text(v)?),
-            _ => None,
-        };
+        let missing = or!(j, "missing", v => text_option(v)?, spreads());
         Ok(Function::Concat { missing })
     }
 }

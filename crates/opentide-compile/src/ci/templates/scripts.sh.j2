@@ -3,7 +3,7 @@
     final newline. The provider templates place them with `indent`. -#}
 
 {% set record_dirs = ".opentide/inflight/deployment .opentide/inflight/sysdig-falco .opentide/inflight/splunk-macros" %}
-{% set state_dirs = ".opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros" %}
+{% set state_dirs = ".opentide/states/deployment .opentide/states/sysdig-falco .opentide/states/splunk-macros .opentide/states/exclusions" %}
 
 {#- Replace the checkout's deployment state and inflight records with the
     default branch's (CI requirement 2: the fold reads the tip's records,
@@ -27,7 +27,8 @@ echo "$state_base" > "$(git rev-parse --git-path opentide-state-base)"
 {%- endmacro %}
 
 {#- Stage the deployment state folders (the shards, the Sysdig Falco
-    definitions' state files and the Splunk search macros' state files) and
+    definitions' state files, the Splunk search macros' state files and the
+    applied exclusions) and
     the inflight records the fold edited (CI requirement 4), deletions
     included. A record folder Git ignores never blocks the state commit:
     the records it already tracks are staged, the job fails after the push

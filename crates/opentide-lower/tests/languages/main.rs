@@ -5,6 +5,8 @@ mod common;
 
 mod cql;
 mod datadog;
+mod eql;
+mod esql;
 mod exabeam;
 mod falco;
 mod kql;
@@ -33,6 +35,50 @@ fn queries(directory: &str, wanted: impl Fn(&str) -> bool) -> Vec<(String, Strin
             (name, text)
         })
         .collect()
+}
+
+/// The queries of a language's corpus that parse, by the name of their file.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
+fn corpus_of(language: &str, parses: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let folder = common::root().join("crates/testdata/corpus").join(language);
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read_to_string(path).unwrap())
+        })
+        .filter(|(_, query)| parses(query))
+        .collect()
+}
+
+/// Lowers the rules of one language in the file that `OPENTIDE_ELASTIC_RULES`
+/// names.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
+fn elastic_rules(
+    language: &str,
+    profile: &opentide_lower::profile::Profile,
+    lower: impl Fn(&str) -> Result<opentide_lower::session::Lowered, opentide_lower::session::Refused>,
+) {
+    #[derive(serde::Deserialize)]
+    struct Rule {
+        id: String,
+        lang: String,
+        query: String,
+    }
+    let path = std::env::var("OPENTIDE_ELASTIC_RULES").unwrap();
+    let queries: Vec<(String, String)> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Rule>(line).unwrap())
+        .filter(|rule| rule.lang == language)
+        .map(|rule| (rule.id, rule.query))
+        .collect();
+    common::corpus_as(profile, "rules", &queries, lower);
 }
 
 /// The runner itself: a case that is wrong is found, so that one that passes

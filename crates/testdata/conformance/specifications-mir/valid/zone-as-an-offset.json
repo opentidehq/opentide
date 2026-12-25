@@ -1,0 +1,101 @@
+{
+  "about": "a zone may be a fixed offset from UTC",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "hour",
+            {
+              "call": "date_part",
+              "args": [
+                {
+                  "field": "$time"
+                }
+              ],
+              "part": "hour",
+              "zone": "-12:00"
+            }
+          ],
+          [
+            "day",
+            {
+              "call": "date_part",
+              "args": [
+                {
+                  "field": "$time"
+                }
+              ],
+              "part": "day",
+              "zone": "-12:00"
+            }
+          ],
+          [
+            "minute",
+            {
+              "call": "date_part",
+              "args": [
+                {
+                  "field": "$time"
+                }
+              ],
+              "part": "minute",
+              "zone": "+05:45"
+            }
+          ],
+          [
+            "read",
+            {
+              "call": "parse_time",
+              "args": [
+                {
+                  "const": "01/02/2026 03:04"
+                }
+              ],
+              "format": "%d/%m/%Y %H:%M",
+              "zone": "-12:00"
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:30:00Z",
+        "fields": {}
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "hour": 23,
+            "day": 31,
+            "minute": 15,
+            "read": "2026-02-01T15:04:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

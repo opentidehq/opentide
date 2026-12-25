@@ -35,6 +35,16 @@ const COMPILED: [StatusStrategy; 4] = [
     StatusStrategy::Disablement,
 ];
 
+/// git's own variables (`GIT_DIR`, `safe.directory` through `GIT_CONFIG_*`), which place the
+/// checkout [`CompileCheck::reference_date`] reads: the trait is given no environment of the run.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "git places the checkout by the process's variables, as `RootOptions::from_env` does the workspace"
+)]
+fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
 /// The platforms' offline compilers, as `validate`'s compile check.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Compilers;
@@ -87,6 +97,10 @@ impl CompileCheck for Compilers {
             }
         }
         found
+    }
+
+    fn reference_date(&self, ws: &Workspace) -> Option<jiff::civil::Date> {
+        crate::git::head_date(ws.root(), &process_env)
     }
 
     fn backtest(
