@@ -129,6 +129,8 @@ pub const FIXTURES: &[&str] = &[
     "deploy-exclusions-google-secops",
     "deploy-exclusions-graylog",
     "deploy-exclusions-exabeam",
+    "deploy-exclusions-crowdstrike",
+    "deploy-exclusions-sentinel-one",
     "deploy-exclusions-datadog",
     "tide-corpus-harfanglab-sigma",
     "tide-corpus-lint-code-note",

@@ -245,6 +245,21 @@ fn converted(ty: Ty) -> Option<As> {
     }
 }
 
+/// What the values of a field are read as for a test. Falco refuses a rule that
+/// asks an operator on texts of a field of numbers, so a field of no known type
+/// holds texts where one is asked, also where the log has a number for it.
+fn read_as(ty: Ty, test: Test) -> Option<As> {
+    let texts = matches!(
+        test,
+        Test::Contains(_) | Test::Prefix | Test::Suffix | Test::Glob(_) | Test::Regex(..)
+    );
+    if ty == Ty::Unknown && texts {
+        Some(As::Str)
+    } else {
+        converted(ty)
+    }
+}
+
 /// Whether a text that is no number may be the name of a service.
 fn names_a_service(value: &str) -> bool {
     value.chars().all(|c| c.is_ascii_graphic()) && value.contains(|c: char| c.is_ascii_alphabetic())
@@ -367,7 +382,7 @@ fn how(left: &Operand, base: &str, join: Join, modifier: Option<Join>, test: Tes
             Many::Ancestors if negated => Some(Elements::All),
             _ => Some(Elements::Any),
         },
-        converted: converted(left.ty),
+        converted: read_as(left.ty, test),
     }
 }
 
@@ -752,7 +767,7 @@ impl Work<'_> {
                 Many::List => Some(Elements::Any),
                 _ => None,
             },
-            converted: converted(left.ty),
+            converted: read_as(left.ty, test),
         };
         self.placed(how.of(left.term, vec![right.term]), at)
     }

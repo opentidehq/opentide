@@ -548,3 +548,15 @@ x.f = true
 ## in of a field that may be a list
 x.f in (a, b)
 {"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"at":[0,13],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,13],"elements":"all","missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"a"},{"const":"b"}]}}},"profile":"falco/1"}
+
+## contains over a field of no known type reads a number as its text
+my.port contains 62
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"name":"my_plugin","node":"source"},"node":"filter","where":{"as":"string","at":[0,19],"case":"exact","missing":false,"op":"contains","test":{"field":"my.port"},"values":[{"const":"62"}]}}},"profile":"falco/1"}
+
+## startswith over a field of no known type reads a number as its text
+my.port startswith 46
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"at":[0,21],"name":"my_plugin","node":"source"},"node":"filter","where":{"as":"string","at":[0,21],"case":"exact","missing":false,"op":"prefix","test":{"field":"my.port"},"values":[{"const":"46"}]}}},"profile":"falco/1"}
+
+## glob over a field of no known type reads a number as its text
+my.port glob "46*"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"name":"my_plugin","node":"source"},"node":"filter","where":{"as":"string","at":[0,18],"case":"exact","missing":false,"op":"glob","test":{"field":"my.port"},"values":[{"const":"46*"}],"wildcards":"*?"}}},"profile":"falco/1"}

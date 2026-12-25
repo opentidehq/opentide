@@ -440,12 +440,13 @@ fn searched_fault(text: &str, head: &str, args: &str, only: Option<&[usize]>) ->
 /// `CASE(x)`, `PREFIX(x)`, and the operators (`x IN(a)`).
 const SEARCH_FORMS: [&str; 7] = ["TERM", "CASE", "PREFIX", "IN", "NOT", "AND", "OR"];
 
-/// The offsets in `args` of the names of its calls (`now()`: a name, then `(`), but the
-/// search's own forms ([`SEARCH_FORMS`]).
+/// The offsets in `args` of the names of its calls with nothing in them, not even a blank (`now()`), but the
+/// search's own forms ([`SEARCH_FORMS`]). A search reads those as one word. `f(x)` is a call to
+/// an unknown command, and to a search the word `f` and a group (#5054).
 fn calls(args: &str) -> Vec<usize> {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut out = Vec::new();
-    for (open, _) in args.match_indices('(') {
+    for (open, _) in args.match_indices("()") {
         let before = args.get(..open).unwrap_or_default();
         let from = before.trim_end_matches(word).len();
         let name = before.get(from..).unwrap_or_default();
@@ -966,7 +967,12 @@ mod tests {
         }
         assert!(syntax_error(&analysis("index=a | foo now() x==1").0));
         assert_eq!(calls("now() x"), [0]);
-        assert_eq!(calls("a b(c) d_1 (e) f(g(h))"), [2, 15, 17]);
+        assert_eq!(
+            calls("a b() d_1 () f(g())"),
+            [2, 15],
+            "a call holds nothing"
+        );
+        assert_eq!(calls("b(c) f(g(h))"), Vec::<usize>::new());
         assert_eq!(
             calls("TERM(x) case(x) Prefix(x) x IN(a) NOT(b) AND(c) or(d)"),
             Vec::<usize>::new(),

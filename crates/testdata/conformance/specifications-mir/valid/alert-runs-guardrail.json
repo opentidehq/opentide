@@ -1,0 +1,25 @@
+{
+  "about": "more alerts than a guardrail allows turn the rule off: the run that crosses it still raises its own",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m"},
+      "unit": "event",
+      "guardrails": [{"n": 2, "per": "20m"}]
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:30:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z", "2026-01-01T00:30:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:01:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:02:00Z", "fields": {}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:11:00Z", "fields": {}},
+      {"id": "d", "source": "events", "time": "2026-01-01T00:21:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}, {"at": "2026-01-01T00:10:00Z", "events": ["b"]}, {"at": "2026-01-01T00:20:00Z", "events": ["c"]}]}]
+}

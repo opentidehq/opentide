@@ -1,0 +1,24 @@
+{
+  "about": "after `for` an alert with the same values is raised again",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m"},
+      "unit": "event",
+      "dedup": {"by": [{"field": "u"}], "for": "20m"}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:30:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z", "2026-01-01T00:30:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {"u": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:15:00Z", "fields": {"u": 1}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:25:00Z", "fields": {"u": 1}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}, {"at": "2026-01-01T00:30:00Z", "events": ["c"]}]}]
+}

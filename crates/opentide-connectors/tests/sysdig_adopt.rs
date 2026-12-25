@@ -842,6 +842,53 @@ fn a_tuning_is_never_adopted_and_is_created_when_no_custom_tuning_holds_the_name
     );
 }
 
+/// #5070: the snapshot said another source than the tenant has. A `glob` hides
+/// nothing on a windows rule, so nothing is written, on a create or an update.
+#[test]
+fn a_glob_exclusion_on_a_tuned_windows_rule_writes_nothing() {
+    let with = |operation: Operation, id: &str, name: &str, comp: &str| {
+        let mut body: Value = serde_json::from_slice(&body(NAME, true)).unwrap();
+        body["details"]["exceptions"] = json!([
+            {"name": name, "fields": ["proc.name"], "comps": [comp], "values": [["x"]]}
+        ]);
+        DeployRequest::new(id, operation, serde_json::to_vec(&body).unwrap())
+            .with_policies(Some(vec!["7".into()]))
+            .marked(UUID, vec!["5".into()])
+            .with_tunings_bound(vec!["5".into()])
+    };
+    let stand = |source: &str| {
+        let stand = Stand::new();
+        stand.hold(1, NAME, &[], json!({"details": {"source": source}}));
+        stand.hold_tuning(5, NAME, &[]);
+        stand
+    };
+    for (operation, id) in [(Operation::Create, UUID), (Operation::Update, "5")] {
+        let ran = run(&stand("windows"), with(operation, id, "opentide_a", "glob"));
+        let failure = ran.failure();
+        assert_eq!(failure.code, "exclusion_operator_unsupported");
+        assert!(
+            failure.message.contains("sync sysdig"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(ran.writes().len(), 0, "{:?}", ran.calls);
+        for (source, name, comp) in [
+            ("syscall", "opentide_a", "glob"),
+            ("windows", "opentide_a", "icontains"),
+            // The block's own exception is the author's to judge.
+            ("windows", "mine", "glob"),
+        ] {
+            let ran = run(&stand(source), with(operation, id, name, comp));
+            assert_eq!(
+                ran.writes().len(),
+                1,
+                "{source} {name} {comp}: {:?}",
+                ran.calls
+            );
+        }
+    }
+}
+
 #[test]
 fn a_tuning_with_a_custom_tuning_of_its_name_fails_name_taken_unless_a_binding_names_it() {
     // Bound by other rules' bindings, as tunings (sysdig-1.1, line 591).

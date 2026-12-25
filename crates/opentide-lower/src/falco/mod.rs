@@ -102,13 +102,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         let at = query.floor_char_boundary(error.offset);
         Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
     })?;
-    let mut work = Work {
-        session: Session::new(profile, query),
-        definitions,
-        catalog: Catalog::cached(),
-        expanding: Vec::new(),
-        expansions: 0,
-    };
+    let mut work = Work::new(Session::new(profile, query), definitions);
     let text = Text { text: query, shift };
     let all = ByteSpan::new(0, query.len());
     let condition = if shift > 0 && !work.stands_alone(query) {
@@ -147,6 +141,23 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         plan = plan.filter(not).with("from", From::Rule).at(all, &[]);
     }
     work.session.finish(plan)
+}
+
+/// Whether each of some exceptions holds for an event of a rule. They are not of its
+/// text, so what this makes has a place in none.
+///
+/// # Errors
+///
+/// The profile's.
+pub(crate) fn excepted(
+    exceptions: &[&Exception],
+    definitions: &Definitions,
+) -> Result<Vec<Option<Predicate>>, String> {
+    let profile = profile().map_err(|wrong| wrong.0.clone())?;
+    let mut work = Work::new(Session::new(profile, ""), definitions);
+    let nowhere = ByteSpan::new(0, 0);
+    let mut one = |exception: &&Exception| work.exception(exception, nowhere);
+    Ok(exceptions.iter().map(&mut one).collect())
 }
 
 /// A text that spans are into, and how far on the spans are.
@@ -279,6 +290,16 @@ fn chain<'e>(of: &'e Expr, text: Text<'_>) -> Vec<Written<'e>> {
 }
 
 impl<'q> Work<'q> {
+    fn new(session: Session<'q>, definitions: &'q Definitions) -> Self {
+        Self {
+            session,
+            definitions,
+            catalog: Catalog::cached(),
+            expanding: Vec::new(),
+            expansions: 0,
+        }
+    }
+
     /// Says to the session which connectives the query writes.
     fn outline(&mut self, part: &Written<'_>, text: Text<'_>) {
         for (n, not) in part.nots.iter().enumerate() {
@@ -440,15 +461,22 @@ impl<'q> Work<'q> {
         let definitions: &'q Definitions = self.definitions;
         let mut made = Vec::new();
         for exception in &definitions.exceptions {
-            let written = match written(exception) {
-                Ok(None) => continue,
-                Ok(Some(written)) => Ok(written),
-                Err(why) => Err(why),
-            };
             self.session.enter(&exception.name, all, "rule");
             let at = self.session.place(all);
-            let inner = match written.map(|w| (opentide_falco::condition(&w), w)) {
-                Ok((Ok((ast, 0)), written)) => {
+            if let Some(inner) = self.exception(exception, all) {
+                let inner = inner.at(at, self.session.via());
+                made.push(Predicate::not(inner).at(at, self.session.via()));
+            }
+            self.session.leave();
+        }
+        made
+    }
+
+    /// Whether an exception holds for an event; `None` for one that says nothing.
+    fn exception(&mut self, exception: &Exception, all: ByteSpan) -> Option<Predicate> {
+        let inner = match written(exception).transpose()? {
+            Ok(written) => match opentide_falco::condition(&written) {
+                Ok((ast, 0)) => {
                     let text = Text {
                         text: &written,
                         shift: 0,
@@ -456,17 +484,14 @@ impl<'q> Work<'q> {
                     self.predicate(&Written::of(&ast, text, 0), text, 3)
                 }
                 // Falco refuses the rule.
-                Ok((_, written)) => {
+                _ => {
                     let part = vec![Argument::Of(Term::text(&written))];
                     self.boxed("exceptions", Why::Closed, part, None, all)
                 }
-                Err(why) => self.boxed("exceptions", why, vec![Argument::Row], None, all),
-            };
-            let inner = Predicate::settle(inner).at(at, self.session.via());
-            made.push(Predicate::not(inner).at(at, self.session.via()));
-            self.session.leave();
-        }
-        made
+            },
+            Err(why) => self.boxed("exceptions", why, vec![Argument::Row], None, all),
+        };
+        Some(Predicate::settle(inner))
     }
 
     fn truth_of_nothing(&mut self, at: ByteSpan) -> Predicate {

@@ -349,3 +349,33 @@ fn a_block_the_model_refuses_fails_at_its_field() {
         );
     }
 }
+
+/// The exclusions are in the single event's query and in every sub-query of
+/// a correlation; one that cannot be written fails the rule, unless the
+/// rule's status deletes it.
+#[test]
+fn exclusions_are_in_every_query_a_rule_sends() {
+    let entries = "    exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+                   match: [{field: h, is: x}]\n";
+    let single = compiled(&rule("", &format!("{SINGLE}{entries}")), SITE).unwrap();
+    let query = single.get("data").unwrap().get("s1ql").unwrap();
+    assert_eq!(
+        query.as_str().unwrap(),
+        "(EventType = \"Login\"\n) AND !((h = * AND h in:anycase ('x')))"
+    );
+    let correlation = "    condition:\n      type: Correlation\n      correlation:\n        \
+                       entity: Endpoint\n        match_in_order: true\n        time_window: 2h\n        \
+                       sub_queries:\n          - query: A = 1\n            matches_required: 5\n          \
+                       - query: B = 2\n            matches_required: 1\n";
+    let text = rule("", &format!("{correlation}{entries}"));
+    let body = compact(&text, SITE);
+    for sub_query in ["A = 1", "B = 2"] {
+        let sent = format!("({sub_query}\\n) AND !((h = * AND h in:anycase ('x')))");
+        assert!(body.contains(&sent), "{body}");
+    }
+    let ipv6 = text.replace("is: x", "cidr: '2001:db8::/32'");
+    let error = compiled(&ipv6, SITE).unwrap_err();
+    assert!(error.to_string().contains("IPv6"), "{error}");
+    let removed = ipv6.replace("STAGING", "REMOVED");
+    assert!(compact(&removed, SITE).contains(r#""subQuery":"A = 1""#));
+}

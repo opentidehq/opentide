@@ -17,7 +17,9 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use opentide_compile::exclusions::{Target, Written, filtered, named, read, written_with};
+use opentide_compile::exclusions::{
+    Target, Written, excepted, filtered, named, read, written_with,
+};
 use opentide_compile::json::Json;
 use opentide_core::stitched::{Piece, Stitched, Whose};
 use opentide_lower::exclusions::Named;
@@ -25,7 +27,15 @@ use opentide_lower::session::Lowered;
 use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 
-const FILES: [(PlatformId, &str); 9] = [
+const FILES: [(PlatformId, &str); 11] = [
+    (
+        PlatformId::Crowdstrike,
+        include_str!("fixtures/exclusions/crowdstrike.yaml"),
+    ),
+    (
+        PlatformId::SentinelOne,
+        include_str!("fixtures/exclusions/sentinel_one.yaml"),
+    ),
     (
         PlatformId::Graylog,
         include_str!("fixtures/exclusions/graylog.yaml"),
@@ -94,6 +104,10 @@ fn lower(platform: PlatformId, query: &str) -> Lowered {
         PlatformId::Elastic => {
             opentide_lower::esql::lower(query, opentide_lower::esql::Context::default())
         }
+        PlatformId::Crowdstrike => {
+            opentide_lower::cql::lower(query, &opentide_lower::cql::Definitions::default())
+        }
+        PlatformId::SentinelOne => opentide_lower::s1ql::lower(query),
         PlatformId::GoogleSecops => opentide_lower::yaral::lower(query),
         other => panic!("{} has no lowering here", other.as_str()),
     }
@@ -199,15 +213,11 @@ fn cases() -> Vec<Case> {
         let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
         let before = all.len();
         for case in goldens["cases"].as_array().unwrap() {
-            let base = if platform == PlatformId::Elastic {
-                if case["part"] != "esql" {
-                    continue;
-                }
-                &case["base"]
-            } else {
-                &goldens["base"]
-            };
-            let base = base.as_str().unwrap();
+            if platform == PlatformId::Elastic && case["part"] != "esql" {
+                continue;
+            }
+            let own = case["base"].as_str();
+            let base = own.or_else(|| goldens["base"].as_str()).unwrap();
             for last_is_shared in [false, true] {
                 // An entry of the file has a `match`, never a `raw`.
                 let last = case["exclusions"].as_array().unwrap().last().unwrap();
@@ -358,7 +368,7 @@ fn every_exclusion_is_named() {
             }
             if members.get("node") == Some(&json!("filter")) {
                 // The engine's own: a context table without rows gives no alert at all.
-                let engine = case.name == LOOKUP && members["from"] == "engine";
+                let engine = LOOKUPS.contains(&case.name.as_str()) && members["from"] == "engine";
                 assert!(engine || members["from"] == "rule", "{}", case.name);
                 on_filters.extend(of);
                 objects(&members["where"], &mut |inner| {
@@ -368,7 +378,15 @@ fn every_exclusion_is_named() {
                 on_tests.extend(of);
             }
         });
-        for found in [&mut on_filters, &mut on_tests] {
+        // The lookup, the last entry, keeps every entry's test in the query's filter: only
+        // the engine's filter on its table is one of an exclusion.
+        let looks_up = LOOKUPS.contains(&case.name.as_str());
+        let expected_there = if looks_up {
+            expected.last().cloned().into_iter().collect()
+        } else {
+            expected.clone()
+        };
+        for (found, expected) in [(&mut on_filters, expected_there), (&mut on_tests, expected)] {
             found.sort();
             found.dedup();
             assert_eq!(*found, expected, "{}\n{module}", case.name);
@@ -377,9 +395,13 @@ fn every_exclusion_is_named() {
     }
 }
 
-/// An entry that looks a value up in a context table. Nobody gave the table's key
-/// column, a box that may fail the run, so its test stays in the query's filter.
-const LOOKUP: &str = "exabeam/\"raw\"";
+/// The cases with an entry that looks a value up in a context table. Nobody gave the
+/// table's key column, a box that may fail the run, so its test stays in the query's
+/// filter.
+const LOOKUPS: [&str; 2] = [
+    "exabeam/\"raw\"",
+    "exabeam/\"raw-context-table-beside-another\"",
+];
 
 /// The module without the filters that name an exclusion.
 fn without_exclusions(part: &Value) -> Value {
@@ -426,7 +448,10 @@ fn without_defaults(part: &Value) -> Value {
 /// same places.
 #[test]
 fn the_rest_is_the_author_s_query() {
-    for case in cases().into_iter().filter(|case| case.name != LOOKUP) {
+    for case in cases()
+        .into_iter()
+        .filter(|case| !LOOKUPS.contains(&case.name.as_str()))
+    {
         let own = lower(case.platform, &case.base);
         let expected: Vec<_> = own.left_out.iter().map(|one| one.at).collect();
         let found: Vec<_> = case
@@ -883,6 +908,72 @@ fn a_filter_takes_away_its_events() {
         ),
     ];
     let wrong = evaluate(&cases);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The exclusions of a Sysdig rule are a filter of the rule around its condition's
+/// module, each by its name, and take away what Falco's exceptions do.
+#[test]
+fn an_exception_is_a_filter_of_the_rule() {
+    use opentide_lower::falco;
+    let definitions = falco::Definitions::default();
+    let query = "evt.type = execve and not container.name startswith a";
+    let lower = || falco::lower(query, &definitions).unwrap();
+    let own = value(&lower());
+    let file = include_str!("fixtures/exclusions/sysdig.yaml");
+    let document = opentide_schema::node::load(file).unwrap();
+    let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
+    let block = Json::object([("condition", Json::str(query))]);
+    let filter = |entries: &Value| written_in(PlatformId::Sysdig, &block, "", entries, false);
+    let mut ran = 0;
+    for case in goldens["cases"].as_array().unwrap() {
+        if case.get("block").is_some() {
+            continue;
+        }
+        let Some(written) = filter(&case["exclusions"]) else {
+            continue;
+        };
+        let found = value(&excepted(lower(), &written, &definitions).unwrap());
+        let main = &found["plans"]["main"];
+        assert_eq!(main["input"], own["plans"]["main"], "{}", case["name"]);
+        assert_eq!(main["from"], "rule", "{}", case["name"]);
+        let expected: Vec<(String, String)> = written
+            .entries
+            .iter()
+            .map(|(_, name)| (name.clone(), "rule".to_owned()))
+            .collect();
+        assert_eq!(names(main.as_object().unwrap()), expected);
+        let mut on_tests = Vec::new();
+        objects(&main["where"], &mut |members| {
+            assert_eq!(members.get("at"), None, "{}", case["name"]);
+            on_tests.extend(names(members));
+        });
+        assert_eq!(on_tests, expected, "{}", case["name"]);
+        ran += 1;
+    }
+    assert!(ran > 8, "{ran}");
+
+    let entries = json!([
+        { "name": "x", "match": [{ "field": "container.name", "is": "build-01" }] },
+        { "name": "y", "match": [
+            { "field": "container.name", "starts_with": "scan-" },
+            { "field": "proc.name", "contains": "NMAP" },
+        ] },
+    ]);
+    let lowered = excepted(lower(), &filter(&entries).unwrap(), &definitions).unwrap();
+    let event = |name: &str, process: &str| json!({ "evt.type": "execve", "container.name": name, "proc.name": process });
+    let events = json!([
+        event("BUILD-01", "x"),
+        event("build-02", "x"),
+        event("Scan-7", "nmap"),
+        event("Scan-7", "sh"),
+        event("app", "nmap"),
+    ]);
+    let mut case = run("falco", &lowered, &events, ("ids", json!(["1", "3"])));
+    for event in case["trace"]["events"].as_array_mut().unwrap() {
+        event["source"] = "syscall".into();
+    }
+    let wrong = evaluate(&[case]);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

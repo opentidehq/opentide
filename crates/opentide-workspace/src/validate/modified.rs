@@ -174,8 +174,9 @@ fn adds_alerts(
         tenants,
         exclusions,
     );
-    let named = named(platform, held, tenants);
     let diagnostic = |unsent: super::exclusions::Unsent| {
+        let refused: Vec<&str> = unsent.tenants.iter().map(String::as_str).collect();
+        let named = named(platform, held, &refused);
         let (file, field) = match unsent.file {
             Some(file) => (file, unsent.path),
             None => {

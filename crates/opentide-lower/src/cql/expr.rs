@@ -86,6 +86,26 @@ impl Lowerer<'_> {
         (self.at(term, at), numeric)
     }
 
+    /// A column as a key that puts rows together, or as a value that is told
+    /// from others. A field of LogScale holds a text, so 5 and "5" are one key;
+    /// what the query itself made as a number stays one.
+    pub(super) fn key(&self, name: &str, cols: &Columns, at: ByteSpan) -> Term {
+        match self.read(name, cols, at) {
+            (number, true) => number,
+            (read, false) => self.text_of(read, at),
+        }
+    }
+
+    /// A column as a key that is compared with one of other rows, where the same
+    /// field may hold something else: always its text.
+    pub(super) fn text_key(&self, name: &str, cols: &Columns, at: ByteSpan) -> Term {
+        self.text_of(self.read(name, cols, at).0, at)
+    }
+
+    pub(super) fn text_of(&self, of: Term, at: ByteSpan) -> Term {
+        self.at(Term::call("cast", vec![of]).with("to", "string"), at)
+    }
+
     /// An expression of which only the text is known.
     pub(super) fn boxed_term(&self, at: ByteSpan, name: &str, why: Why) -> Term {
         let text = self.query.get(at.start..at.end).unwrap_or_default();

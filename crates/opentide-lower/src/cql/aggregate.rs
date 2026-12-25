@@ -82,6 +82,16 @@ impl Lowerer<'_> {
         Some(())
     }
 
+    /// The elements of a list as texts: 5 and "5" are one value.
+    fn texts_of(&self, list: Term, at: ByteSpan) -> Term {
+        let element = self.at(Term::element("value"), at);
+        let text = self.text_of(element, at);
+        let texts = Term::call("list_map", vec![list])
+            .with("as", "value")
+            .with("do", text);
+        self.at(texts, at)
+    }
+
     /// `array:union()`: the values of the array over all the rows.
     pub(super) fn array_union(
         &mut self,
@@ -92,6 +102,7 @@ impl Lowerer<'_> {
         let (of, out) = self.set_of(call)?;
         let at = call.at;
         let of = self.elements(&of, from.cols, (0, None), at);
+        let of = self.texts_of(of, at);
         let aggregate = Aggregate::new(&out, Agg::Set(of))
             .with("elements", "each")
             .with("empty", "missing");
@@ -110,6 +121,7 @@ impl Lowerer<'_> {
             return self.box_call(call, flow, at);
         };
         let list = self.elements(&of, &flow.cols, (0, None), at);
+        let list = self.texts_of(list, at);
         let list = self.at(Term::call("list_distinct", vec![list]), at);
         self.node(flow, at, |plan| plan.map(vec![(EACH.to_owned(), list)]));
         let each = |of: &Self| of.at(Term::field(EACH, None), at);

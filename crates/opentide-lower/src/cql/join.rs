@@ -150,9 +150,8 @@ impl Lowerer<'_> {
         let mut per = Vec::new();
         for (i, (field, key)) in fields.iter().zip(&keys).enumerate() {
             let column = format!("$k{i}");
-            let read = self.read(key, &sub.cols, at).0;
-            set.push((column.clone(), read));
-            let main = self.read(field, &flow.cols, at).0;
+            set.push((column.clone(), self.text_key(key, &sub.cols, at)));
+            let main = self.text_key(field, &flow.cols, at);
             on.push((main, self.at(Term::field(&column, None), at)));
             per.push(self.at(Term::field(&column, None), at));
         }
@@ -351,7 +350,7 @@ impl Lowerer<'_> {
             let mut set = Vec::new();
             let mut on = Vec::new();
             for (i, field) in fields.iter().enumerate() {
-                let read = self.read(field, &flow.cols, at).0;
+                let read = self.key(field, &flow.cols, at);
                 set.push((format!("$k{i}"), read.again()));
                 on.push((read, self.at(Term::field(&format!("$k{i}"), None), at)));
             }

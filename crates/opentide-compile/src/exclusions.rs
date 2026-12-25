@@ -474,6 +474,31 @@ pub fn filtered(
     written: &Written,
     indices: &[&str],
 ) -> Result<opentide_lower::session::Lowered, String> {
+    let clauses = beside(written)?;
+    opentide_lower::exclusions::filtered(lowered, &clauses, indices)
+}
+
+/// The module `lowered` of a Falco condition with the exclusions of `written`, the
+/// exceptions that deploy adds to the rule's own. `definitions` are the rule's.
+///
+/// # Errors
+///
+/// [`opentide_lower::exclusions::excepted`]'s: a bug, never the query's.
+pub fn excepted(
+    lowered: opentide_lower::session::Lowered,
+    written: &Written,
+    definitions: &opentide_lower::falco::Definitions,
+) -> Result<opentide_lower::session::Lowered, String> {
+    let exceptions: Vec<_> = beside(written)?
+        .into_iter()
+        .map(|(entry, of)| (entry, crate::sysdig::exception(&of)))
+        .collect();
+    opentide_lower::exclusions::excepted(lowered, &exceptions, definitions)
+}
+
+/// Each exclusion of `written`, which deploy sends beside the query, and the JSON it
+/// sends for it.
+fn beside(written: &Written) -> Result<Vec<(opentide_lower::exclusions::Entry, Json)>, String> {
     let mut clauses = Vec::new();
     for (number, entry) in entries_of(written).into_iter().enumerate() {
         let is = |piece: &&Piece| piece.of == Whose::Entry(number);
@@ -482,11 +507,11 @@ pub fn filtered(
             .iter()
             .find(is)
             .and_then(|piece| written.query.get(piece.start..piece.end))
-            .ok_or_else(|| format!("the filter has nothing of the exclusion {}", entry.name))?;
+            .ok_or_else(|| format!("deploy writes nothing for the exclusion {}", entry.name))?;
         let clause = Json::parse(clause).map_err(|error| error.to_string())?;
         clauses.push((entry, clause));
     }
-    opentide_lower::exclusions::filtered(lowered, &clauses, indices)
+    Ok(clauses)
 }
 
 /// [`written_block`]'s query.
@@ -514,7 +539,7 @@ pub(crate) fn written_block(
         .into_iter()
         .map(|entry| entry.exclusion)
         .collect();
-    let target = target(rule, platform);
+    let target = target(rule, platform).with_rule_sources(&cx.config.sysdig_rule_sources);
     written_with(base, &entries, &shared, &target, tenant, cx.today)
 }
 

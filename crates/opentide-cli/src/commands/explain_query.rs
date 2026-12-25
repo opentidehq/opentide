@@ -20,8 +20,8 @@ use opentide_compile::{harfanglab, modifiers};
 use opentide_core::splunk_macros::{MacroWorkspace, Tenant, calls};
 use opentide_core::sysdig::{DefinitionKind, FalcoWorkspace};
 use opentide_lower::explain::{self, Notes};
-use opentide_lower::falco::{Definitions, Exception, Item, Strs};
-use opentide_lower::language::{self, Given, Runs};
+use opentide_lower::falco::Definitions;
+use opentide_lower::language::{self, Elastic, Given, Runs};
 use opentide_lower::session::Lowered;
 use opentide_lower::spl;
 use opentide_schema::objects::platform::harfanglab::document::sigma;
@@ -108,9 +108,14 @@ struct Asked {
     text: String,
     /// The text that deploy sends, when exclusions were compiled into the query.
     sent: Option<Written>,
+    /// The exclusions that deploy sends beside the query: a Sysdig rule's exceptions,
+    /// or one of an Elastic rule's `filters`.
+    beside: Option<Written>,
     falco: Definitions,
     /// The macros of the Splunk tenant it runs on.
     macros: Option<(Arc<MacroWorkspace>, Tenant)>,
+    /// What an Elastic rule says of its query.
+    elastic: Elastic,
     /// The rule around it, where the module can say it.
     level: Option<extract::Level>,
     /// What of the rule its module does not say.
@@ -412,13 +417,7 @@ impl Of<'_> {
         };
         self.exclusions(&sent, &mut missing)?;
         let mut all = self.texts(&sent, &mut missing)?;
-        let setup = self
-            .owned
-            .config
-            .tenants(name)
-            .iter()
-            .find(|tenant| Some(tenant.name.as_str()) == self.tenant)
-            .map_or(Json::Null, |tenant| tenant.setup.clone());
+        let setup = self.setup();
         let block = sent.block(name).cloned().unwrap_or(Json::Null);
         let level = extract::level(self.platform, &sent.uuid, &block, &setup);
         match (level, all.as_mut_slice()) {
@@ -517,13 +516,34 @@ impl Of<'_> {
                         .map_err(|findings| exclusions::described(&findings))?;
                     let language = query.language.as_deref().unwrap_or(default);
                     let mut of = one(language, query.text.clone());
-                    // Else they are in the rule's `filters`, which `note` says.
-                    if !query.target.as_ref().is_some_and(Target::is_filters) {
+                    if query.target.as_ref().is_some_and(Target::is_filters) {
+                        of.beside = Some(written).filter(|written| !written.entries.is_empty());
+                    } else {
                         of = excluded(of, written);
                     }
-                    of.missing.extend(query.note);
+                    // The note is of a search of the query alone: a threshold is in
+                    // the module's alert level, and the exclusions are in the module.
+                    let notes = query.note.iter().flat_map(|note| note.split("; "));
+                    of.missing.extend(
+                        notes
+                            .filter(|note| {
+                                !note.contains("the threshold logic is not applied")
+                                    && *note != "the rule's exclusions are not applied"
+                            })
+                            .map(|note| note.replace("filters and exclusions", "filters")),
+                    );
                     of.label = query.label;
                     all.push(of);
+                }
+                match self.platform {
+                    PlatformId::Elastic => {
+                        let elastic = self.elastic(sent, missing);
+                        for of in &mut all {
+                            of.elastic.clone_from(&elastic);
+                        }
+                    }
+                    PlatformId::Graylog => missing.extend(self.streams(sent)),
+                    _ => {}
                 }
                 let macros = self.macros(sent, &all, missing);
                 for of in &mut all {
@@ -532,6 +552,97 @@ impl Of<'_> {
                 Ok(all)
             }
         }
+    }
+
+    /// The tenant's `setup`, `null` without a tenant.
+    fn setup(&self) -> Json {
+        self.owned
+            .config
+            .tenants(self.platform.as_str())
+            .iter()
+            .find(|tenant| Some(tenant.name.as_str()) == self.tenant)
+            .map_or(Json::Null, |tenant| tenant.setup.clone())
+    }
+
+    /// What an Elastic rule says beside its query, as deploy sends it.
+    fn elastic(&self, sent: &Rule, missing: &mut Vec<String>) -> Elastic {
+        let null = Json::Null;
+        let block = sent.block(self.platform.as_str()).unwrap_or(&null);
+        let kind = block.get("type").and_then(Json::as_str).unwrap_or_default();
+        let names = |of: Option<&Json>| -> Vec<String> {
+            match of {
+                Some(Json::Array(all)) => all.iter().map(Json::to_text).collect(),
+                Some(Json::Str(one)) if !one.is_empty() => vec![one.clone()],
+                _ => Vec::new(),
+            }
+        };
+        let mut indices = Vec::new();
+        // An ES|QL query names its own in `FROM`.
+        if kind != "esql" {
+            let view = block
+                .get("data_view_id")
+                .and_then(Json::as_str)
+                .filter(|view| !view.is_empty());
+            if let Some(view) = view {
+                missing.push(format!("the indices of its data view {view:?}"));
+            } else {
+                indices = names(block.get("index"));
+                if indices.is_empty() {
+                    indices = names(self.setup().get("index"));
+                }
+                if indices.is_empty() {
+                    missing.push(if self.tenant.is_some() {
+                        "its indices, which neither the rule nor the tenant names".to_owned()
+                    } else {
+                        "its indices, which are the tenant's: pass --tenant".to_owned()
+                    });
+                }
+            }
+        }
+        let lists = block.get("exceptions").is_some_and(|of| {
+            of.get("endpoint").and_then(Json::as_bool) == Some(true)
+                || of
+                    .get("lists")
+                    .and_then(Json::as_array)
+                    .is_some_and(|all| !all.is_empty())
+        });
+        if lists {
+            missing.push("its exception lists, whose entries are in Kibana".to_owned());
+        }
+        let eql = |key: &str| {
+            block
+                .get("eql")
+                .and_then(|eql| eql.get(key))
+                .and_then(Json::as_str)
+                .filter(|field| !field.is_empty())
+                .map(str::to_owned)
+        };
+        let most = match block.get("scheduling").and_then(|of| of.get("max_alerts")) {
+            Some(Json::Int(most)) => u32::try_from(*most).unwrap_or(u32::MAX),
+            _ => extract::ELASTIC_MAX_ALERTS,
+        };
+        Elastic {
+            indices,
+            category: eql("event_category_override"),
+            timestamp: eql("timestamp_field"),
+            tiebreaker: eql("tiebreaker_field"),
+            // Kibana reads a page of one more than it raises, also after a
+            // `LIMIT` of the query's own.
+            limit: Some(most.saturating_add(1)),
+        }
+    }
+
+    /// What a Graylog rule reads, which its query does not say.
+    fn streams(&self, sent: &Rule) -> Option<String> {
+        let filled = |of: Option<&Json>| match of {
+            Some(Json::Array(all)) => !all.is_empty(),
+            Some(Json::Str(one)) => !one.is_empty(),
+            _ => false,
+        };
+        let block = sent.block(self.platform.as_str());
+        let of = |key: &str| filled(block.and_then(|block| block.get(key)));
+        (of("streams") || of("stream_categories") || filled(self.setup().get("streams")))
+            .then(|| "the streams it reads".to_owned())
     }
 
     /// The macros of the Splunk tenant the rule runs on: the one asked for, or the
@@ -589,7 +700,11 @@ impl Of<'_> {
         }
         let mut falco = Definitions {
             source: rule.source,
-            exceptions: rule.exceptions.iter().map(exception).collect(),
+            exceptions: rule
+                .exceptions
+                .iter()
+                .map(opentide_compile::sysdig::exception)
+                .collect(),
             ..Definitions::default()
         };
         let profiles = crate::queries::Profiles::install(
@@ -599,7 +714,10 @@ impl Of<'_> {
         if let Some(workspace) = &profiles.falco_definitions {
             define(&mut falco, workspace, self.tenant, missing);
         }
+        let written = opentide_compile::sysdig::written_exclusions(&cx, sent, self.tenant())
+            .map_err(|error| error.reason)?;
         Ok(Asked {
+            beside: Some(written).filter(|written| !written.entries.is_empty()),
             platform: Some(self.platform),
             language: "falco".to_owned(),
             text: rule.condition.unwrap_or_default(),
@@ -656,36 +774,6 @@ fn define(
     }
 }
 
-/// An exception as deploy writes it.
-fn exception(of: &Json) -> Exception {
-    fn item(of: &Json) -> Item {
-        match of {
-            Json::Array(all) => Item::List(all.iter().map(item).collect()),
-            other => Item::Scalar(other.to_text()),
-        }
-    }
-    let texts = |key: &str| {
-        of.get(key)
-            .filter(|value| !value.is_null())
-            .map(|value| match value {
-                Json::Array(all) => Strs::Many(all.iter().map(Json::to_text).collect()),
-                other => Strs::One(other.to_text()),
-            })
-    };
-    Exception {
-        name: of.get("name").map(Json::to_text).unwrap_or_default(),
-        fields: texts("fields"),
-        comps: texts("comps"),
-        values: of
-            .get("values")
-            .and_then(Json::as_array)
-            .into_iter()
-            .flatten()
-            .map(item)
-            .collect(),
-    }
-}
-
 /// `of`, with the exclusions that `written` has in the query.
 fn excluded(of: Asked, written: Written) -> Asked {
     Asked {
@@ -722,6 +810,7 @@ fn explain(mut asked: Asked) -> Explained {
                 .map(|level| level.alert.columns())
                 .unwrap_or_default(),
             falco: asked.falco.clone(),
+            elastic: asked.elastic.clone(),
             splunk: spl::Context {
                 macros: asked
                     .macros
@@ -746,6 +835,21 @@ fn explain(mut asked: Asked) -> Explained {
             Ok(named) => (named.lowered, named.left_out),
             Err(why) => return none(asked, format!("its exclusions: {why}")),
         },
+    };
+    let lowered = match &asked.beside {
+        None => lowered,
+        Some(beside) => {
+            let made = if asked.platform == Some(PlatformId::Elastic) {
+                let indices: Vec<&str> = asked.elastic.indices.iter().map(String::as_str).collect();
+                exclusions::filtered(lowered, beside, &indices)
+            } else {
+                exclusions::excepted(lowered, beside, &asked.falco)
+            };
+            match made {
+                Ok(lowered) => lowered,
+                Err(why) => return none(asked, format!("its exclusions: {why}")),
+            }
+        }
     };
     if let Some(why) = &lowered.gave_up {
         asked
@@ -908,9 +1012,10 @@ impl Explained {
         ])
     }
 
-    /// The exclusions that are in the query that deploy sends.
+    /// The exclusions that deploy adds to the query or sends beside it.
     fn exclusions(&self) -> Json {
-        let entries = self.asked.sent.iter().flat_map(|sent| &sent.entries);
+        let written = self.asked.sent.iter().chain(&self.asked.beside);
+        let entries = written.flat_map(|written| &written.entries);
         Json::Array(
             entries
                 .map(|(home, name)| {

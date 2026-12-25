@@ -74,7 +74,8 @@ pub struct Context<'c> {
     /// The macros. Without them each call is a box.
     pub macros: Option<Macros<'c>>,
     /// The time zone of the user the search runs as (`Europe/Paris`), which
-    /// says where a day begins. Without it that is open.
+    /// says where a day begins. Without it that is open, as it is with a text
+    /// that is no name of the IANA database.
     pub zone: Option<&'c str>,
 }
 
@@ -115,13 +116,14 @@ fn whole(
             session.used(format!("macro::{name}"));
         }
     }
-    if let Some(zone) = context.zone {
+    let zone = context.zone.filter(|zone| crate::zone::is_name(zone));
+    if let Some(zone) = zone {
         session.used(format!("zone::{zone}"));
     }
     let mut lowering = Lowering {
         session,
         places,
-        zone: context.zone.map(str::to_owned),
+        zone: zone.map(str::to_owned),
         plans: 0,
         element: None,
         noted: Vec::new(),

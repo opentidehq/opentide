@@ -1916,6 +1916,7 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
         graph.exclusions.today = today;
     }
     graph.exclusions.file = std::sync::Arc::clone(&resolved.exclusions);
+    graph.exclusions.sysdig_rule_sources = std::sync::Arc::clone(&resolved.sysdig_rule_sources);
     graph.exclusions.reference = options
         .compile_check
         .and_then(|compile| compile.reference_date(ws))
@@ -3458,6 +3459,7 @@ impl Workspace {
             reference: self.reference_date(today),
             tenants: exclusions::configured_tenants(resolved.get("platforms"), &enabled),
             file: std::sync::Arc::clone(&resolved.exclusions),
+            sysdig_rule_sources: std::sync::Arc::clone(&resolved.sysdig_rule_sources),
         }
     }
 

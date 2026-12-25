@@ -27,6 +27,7 @@ pub use reach::{Reach, Row, Unsafe, rule_label};
 
 pub mod reach;
 
+mod cql;
 mod datadog;
 mod elastic;
 mod esql;
@@ -34,6 +35,7 @@ mod exabeam;
 mod falco;
 mod kql;
 mod lucene;
+mod s1ql;
 mod spl;
 mod yaral;
 
@@ -125,6 +127,9 @@ pub struct Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Query,
+    /// The query of each sub-query of a SentinelOne correlation, which has a
+    /// length limit of its own.
+    SubQueries,
     Filters,
     /// The exceptions of a Falco rule.
     Exceptions,
@@ -137,8 +142,15 @@ impl Target {
     /// takes its entries in. A block that cannot be read takes none, where
     /// the platform's rules differ by their form.
     pub fn of(platform: PlatformId, block: Option<&Json>, rule: impl Into<String>) -> Self {
-        let kind = block.and_then(|block| block.get("type")?.as_str());
+        let kind = block.and_then(|block| {
+            let holder = match platform {
+                PlatformId::SentinelOne => block.get("condition")?,
+                _ => block,
+            };
+            holder.get("type")?.as_str()
+        });
         let part = match (platform, kind) {
+            (PlatformId::SentinelOne, Some("Correlation")) => Part::SubQueries,
             (PlatformId::Elastic, Some("esql")) => Part::Query,
             (PlatformId::Elastic, Some("machine_learning")) => Part::Nothing,
             (PlatformId::Elastic, _) => Part::Filters,
@@ -158,10 +170,42 @@ impl Target {
         }
     }
 
+    /// The same, with the event source a tuning's rule has on each Sysdig
+    /// tenant, as the tenants' snapshots give it (`sources`).
+    #[must_use]
+    pub fn with_rule_sources(mut self, sources: &opentide_core::sysdig::RuleSources) -> Self {
+        self.falco.learn(sources);
+        self
+    }
+
+    /// The event source a Sysdig block's entries compile by on `tenant`;
+    /// `None` where it is not known, and for the other platforms.
+    #[must_use]
+    pub fn rule_source(&self, tenant: &str) -> Option<&str> {
+        self.falco.source_on(tenant)
+    }
+
+    /// What `tenant` takes the entries in: the target, with the source the
+    /// tenant's snapshot gives the rule a Sysdig block tunes.
+    fn on(&self, tenant: &str) -> std::borrow::Cow<'_, Self> {
+        match self.falco.on(tenant) {
+            Some(falco) => std::borrow::Cow::Owned(Self {
+                falco,
+                ..self.clone()
+            }),
+            None => std::borrow::Cow::Borrowed(self),
+        }
+    }
+
     /// The code and the message of what the platform cannot compile of
-    /// `entry` on this block; `None` when it compiles.
-    pub(crate) fn cannot_compile(&self, entry: &Exclusion) -> Option<(&'static str, String)> {
-        let (_, refused) = Language::of(self)?.term(entry).err()?;
+    /// `entry` on this block for `tenant`; `None` when it compiles.
+    pub(crate) fn cannot_compile(
+        &self,
+        entry: &Exclusion,
+        tenant: &str,
+    ) -> Option<(&'static str, String)> {
+        let target = self.on(tenant);
+        let (_, refused) = Language::of(&target)?.term(entry).err()?;
         Some((refused.code, refused.message(self.platform, entry)))
     }
 
@@ -507,6 +551,7 @@ fn assembled(
             faults: Vec::new(),
         };
     }
+    let target = &*target.on(tenant);
     let platform = target.platform;
     let Some(language) = Language::of(target) else {
         return uncompiled(target);
@@ -628,6 +673,8 @@ fn culprit(index: Option<usize>, entry: &Exclusion) -> Culprit {
 enum Term<'e> {
     /// Its `match`, one bracketed conjunction.
     Matched(String),
+    /// Its `match`, a stage of its own, without its `|`: a CQL network.
+    Stage(String),
     /// Its `raw`, as written.
     Raw(&'e str),
     /// Its `match`, one clause of an Elastic filter or one Falco exception.
@@ -670,6 +717,8 @@ enum Language<'t> {
     ElasticFilters,
     Yaral,
     Exabeam,
+    Cql,
+    S1ql(opentide_s1ql::Context),
     Falco(&'t falco::Rule),
 }
 
@@ -687,6 +736,11 @@ impl<'t> Language<'t> {
             PlatformId::Datadog => Some(Self::Datadog),
             PlatformId::GoogleSecops => Some(Self::Yaral),
             PlatformId::Exabeam => Some(Self::Exabeam),
+            PlatformId::Crowdstrike => Some(Self::Cql),
+            PlatformId::SentinelOne if target.part == Part::SubQueries => {
+                Some(Self::S1ql(opentide_s1ql::Context::SUB_QUERY))
+            }
+            PlatformId::SentinelOne => Some(Self::S1ql(opentide_s1ql::Context::RULE)),
             PlatformId::Sysdig => Some(Self::Falco(&target.falco)),
             _ => None,
         }
@@ -702,6 +756,8 @@ impl<'t> Language<'t> {
             Self::ElasticFilters => "Elastic filter",
             Self::Yaral => "YARA-L",
             Self::Exabeam => "Exabeam Query Language",
+            Self::Cql => "CQL",
+            Self::S1ql(_) => "S1QL",
             Self::Falco(_) => "Falco",
         }
     }
@@ -717,6 +773,11 @@ impl<'t> Language<'t> {
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Some(Term::Clause(elastic::entry(clauses))));
         }
+        if let (Self::Cql, Some(stage)) =
+            (self, entry.r#match.as_deref().and_then(cql::network_stage))
+        {
+            return Ok(Some(Term::Stage(stage)));
+        }
         if let (Self::Falco(rule), Some(_)) = (self, &entry.r#match) {
             return rule.exception(entry).map(Term::Clause).map(Some);
         }
@@ -727,13 +788,14 @@ impl<'t> Language<'t> {
                 .map(|(at, condition)| self.predicate(condition).map_err(|why| (at, why)))
                 .collect::<Result<Vec<_>, _>>()?;
             let and = match self {
-                Self::Kql(_) | Self::Yaral => " and ",
+                Self::Kql(_) | Self::Yaral | Self::Cql => " and ",
                 Self::Spl
                 | Self::Lucene(_)
                 | Self::Datadog
                 | Self::Esql
                 | Self::ElasticFilters
                 | Self::Exabeam
+                | Self::S1ql(_)
                 | Self::Falco(_) => " AND ",
             };
             return Ok(Some(Term::Matched(format!("({})", written.join(and)))));
@@ -749,6 +811,8 @@ impl<'t> Language<'t> {
             Self::Datadog => datadog::predicate(condition),
             Self::Yaral => yaral::predicate(condition),
             Self::Exabeam => exabeam::predicate(condition),
+            Self::Cql => cql::predicate(condition),
+            Self::S1ql(_) => s1ql::predicate(condition),
             Self::Esql => esql::predicate(condition),
             // `term` builds theirs itself.
             Self::ElasticFilters | Self::Falco(_) => Ok(String::new()),
@@ -805,6 +869,8 @@ impl<'t> Language<'t> {
             Self::Datadog => datadog::assemble(base, terms),
             Self::Yaral => yaral::assemble(base, terms),
             Self::Exabeam => exabeam::assemble(base, terms),
+            Self::Cql => cql::assemble(base, terms),
+            Self::S1ql(_) => s1ql::assemble(base, terms),
             Self::Esql => esql::assemble(base, terms),
             Self::ElasticFilters => elastic::assemble(base, terms),
             Self::Falco(_) => falco::assemble(base, terms),
@@ -822,6 +888,8 @@ impl<'t> Language<'t> {
             Self::Datadog => datadog::raw_fault(raw),
             Self::Yaral => yaral::raw_fault(raw),
             Self::Exabeam => exabeam::raw_fault(raw),
+            Self::Cql => cql::raw_fault(raw),
+            Self::S1ql(_) => s1ql::raw_fault(raw),
             Self::Esql => esql::raw_fault(raw),
             Self::ElasticFilters => Some((
                 codes::EXCLUSION_OPERATOR_UNSUPPORTED,
@@ -845,6 +913,8 @@ impl<'t> Language<'t> {
             Self::Datadog => datadog::errors(query),
             Self::Yaral => yaral::errors(query),
             Self::Exabeam => exabeam::errors(query),
+            Self::Cql => cql::errors(query),
+            Self::S1ql(context) => s1ql::errors(query, context),
             Self::Esql => esql::errors(query),
             // Built as a structure, which has no query text to check; Falco's
             // reading of an exception is `term`'s.
@@ -867,7 +937,7 @@ fn stages<'q>(
         .enumerate()
         .filter_map(|(at, term)| match term {
             Term::Matched(text) => Some((at, text)),
-            Term::Raw(_) | Term::Clause(_) => None,
+            Term::Stage(_) | Term::Raw(_) | Term::Clause(_) => None,
         });
     let mut joined = false;
     for (at, text) in matched {
@@ -903,7 +973,7 @@ fn expression<'q>(base: &'q str, negation: &str, terms: &[Term<'_>]) -> Stitched
             query = query.glue(" OR ");
         }
         query = match term {
-            Term::Matched(text) => query.entry(at, text),
+            Term::Matched(text) | Term::Stage(text) => query.entry(at, text),
             Term::Raw(raw) => query.entry(at, &format!("({})", raw.trim())),
             Term::Clause(clause) => query.entry(at, &clause.to_compact()),
         };
@@ -1022,9 +1092,13 @@ pub struct Variant {
     pub faults: Vec<Fault>,
 }
 
+/// What the tenants of one variant share: the rule's entries by index, the
+/// file's by name, and the source of the rule a Sysdig block tunes.
+type Shared<'s> = (Vec<usize>, Vec<String>, Option<&'s str>);
+
 /// The queries of a block for `tenants`, one for each distinct set of entries
 /// that apply on `date` (exclusions 1.0, "The language server"): tenants with
-/// one set share one compile. With no tenant, the query of the entries that
+/// one set, and one source of the rule a Sysdig block tunes, share one compile. With no tenant, the query of the entries that
 /// name none.
 pub fn variants(
     base: &str,
@@ -1040,12 +1114,13 @@ pub fn variants(
     } else {
         tenants
     };
-    let mut sets: IndexMap<(Vec<usize>, Vec<String>), Vec<&String>> = IndexMap::new();
+    let mut sets: IndexMap<Shared<'_>, Vec<&String>> = IndexMap::new();
     for tenant in tenants {
         let (own, file) = applicable(exclusions, shared, tenant, date);
         let key = (
             own.iter().map(|(index, _)| *index).collect(),
             file.iter().map(|entry| entry.name.clone()).collect(),
+            target.falco.source_on(tenant),
         );
         sets.entry(key).or_default().push(tenant);
     }

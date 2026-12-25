@@ -224,8 +224,11 @@ pub ghost struct Opened {
 
 /// What a run leaves for the next.
 pub ghost struct History {
-    /// The alerts raised.
+    /// The alerts raised, as a consumer gets them.
     pub raised: Seq<Raised>,
+    /// Each alert that was raised, "on its own or inside the one more alert of
+    /// a `cap`": what counts as an earlier one.
+    pub known: Seq<Raised>,
     /// Those that "wait for a later run".
     pub waiting: Seq<Raised>,
     /// Those that are open.
@@ -296,7 +299,7 @@ pub open spec fn consumed(
     raised: Seq<Raised>,
     v: Event,
 ) -> bool {
-    exists|i: int, j: int|
+    is_read(w.module, v.source) && exists|i: int, j: int|
         0 <= i < raised.len() && 0 <= j < w.run.events.len() && {
             let last = #[trigger] w.run.events[j];
             &&& is_read(w.module, last.source)
@@ -367,10 +370,10 @@ pub open spec fn with_events(of: Seq<Table>, row: Tuple) -> Seq<Table>
 {
     if of.len() == 0 {
         seq![seq![row]]
-    } else if of.last()[0].behind == row.behind {
-        of.drop_last().push(of.last().push(row))
+    } else if of[0][0].behind == row.behind {
+        seq![of[0].push(row)] + of.drop_first()
     } else {
-        with_events(of.drop_last(), row).push(of.last())
+        seq![of[0]] + with_events(of.drop_first(), row)
     }
 }
 
@@ -461,14 +464,22 @@ pub open spec fn all_keyed(w: World, rule: Rule, all: Seq<Table>) -> Fate<Seq<()
 }
 
 /// The alerts that are none again: "an alert with the same events, or values,
-/// as an earlier one, of this run or another, is not raised again".
-pub open spec fn fresh(w: World, dedup: Dedup, raised: Seq<Raised>, now: Seq<Table>) -> Seq<Table>
+/// as an earlier one, of this run or another, is not raised again". One that
+/// waits, `waited`, "has not been raised, but one of a later run that is the
+/// same for `dedup` is not raised beside it".
+pub open spec fn fresh(
+    w: World,
+    dedup: Dedup,
+    raised: Seq<Raised>,
+    waited: Seq<Table>,
+    now: Seq<Table>,
+) -> Seq<Table>
     decreases now.len(),
 {
     if now.len() == 0 {
         now
     } else {
-        let (before, last) = (fresh(w, dedup, raised, now.drop_last()), now.last());
+        let (before, last) = (fresh(w, dedup, raised, waited, now.drop_last()), now.last());
         let limit = match dedup {
             Dedup::SameEvents(limit) | Dedup::SameValues(_, limit) => taken_if(w.env, limit),
             Dedup::Joins(..) => None,
@@ -476,6 +487,8 @@ pub open spec fn fresh(w: World, dedup: Dedup, raised: Seq<Raised>, now: Seq<Tab
         let again = {
             ||| exists|i: int|
                 0 <= i < before.len() && same_alert(w, w, dedup, #[trigger] before[i], last)
+            ||| exists|i: int|
+                0 <= i < waited.len() && same_alert(w, w, dedup, #[trigger] waited[i], last)
             ||| !(dedup is Joins) && exists|i: int|
                 0 <= i < raised.len() && same_alert(
                     found_in(w, #[trigger] raised[i]),
@@ -483,8 +496,7 @@ pub open spec fn fresh(w: World, dedup: Dedup, raised: Seq<Raised>, now: Seq<Tab
                     dedup,
                     raised[i].rows,
                     last,
-                ) && !raised[i].more && (limit matches Some(limit) ==> w.run.now < raised[i].at
-                    + limit)
+                ) && (limit matches Some(limit) ==> w.run.now < raised[i].at + limit)
         };
         if again {
             before
@@ -506,7 +518,8 @@ pub open spec fn takes(e: Env, dedup: Dedup, o: Opened, now: int) -> bool {
     }
 }
 
-/// The open alerts after one match, and whether it joined one.
+/// The open alerts that still take matches after one match, and whether it
+/// joined one. A match opens none: only an alert that is raised does.
 pub open spec fn joined_to(e: Env, dedup: Dedup, open: Seq<Opened>, key: Seq<Key>, now: int) -> (
     Seq<Opened>,
     bool,
@@ -526,20 +539,37 @@ pub open spec fn joined_to(e: Env, dedup: Dedup, open: Seq<Opened>, key: Seq<Key
             true,
         )
     } else {
-        (still.push(Opened { key, since: now, last: now }), false)
+        (still, false)
     }
 }
 
-/// The matches that join no open alert, and those that are open then.
-pub open spec fn opening(w: World, dedup: Dedup, open: Seq<Opened>, now: Seq<Table>) -> Fate<
-    (Seq<Opened>, Seq<Table>),
->
+/// Whether an alert is the same as one that waits, or as one found before it.
+pub open spec fn beside(
+    w: World,
+    dedup: Dedup,
+    waited: Seq<Table>,
+    before: Seq<Table>,
+    last: Table,
+) -> bool {
+    ||| exists|i: int| 0 <= i < before.len() && same_alert(w, w, dedup, #[trigger] before[i], last)
+    ||| exists|i: int| 0 <= i < waited.len() && same_alert(w, w, dedup, #[trigger] waited[i], last)
+}
+
+/// The matches that join no open alert and are beside no other, and the alerts
+/// that are open still.
+pub open spec fn opening(
+    w: World,
+    dedup: Dedup,
+    open: Seq<Opened>,
+    waited: Seq<Table>,
+    now: Seq<Table>,
+) -> Fate<(Seq<Opened>, Seq<Table>)>
     decreases now.len(),
 {
     if now.len() == 0 {
         Ok((open, now))
     } else {
-        match (opening(w, dedup, open, now.drop_last()), dedup) {
+        match (opening(w, dedup, open, waited, now.drop_last()), dedup) {
             (Ok((open, before)), Dedup::Joins(_, _, of)) => match alert_key(w, of, now.last()) {
                 Err(stop) => Err(stop),
                 Ok(key) => {
@@ -547,7 +577,7 @@ pub open spec fn opening(w: World, dedup: Dedup, open: Seq<Opened>, now: Seq<Tab
                     Ok(
                         (
                             open,
-                            if joins {
+                            if joins || beside(w, dedup, waited, before, now.last()) {
                                 before
                             } else {
                                 before.push(now.last())
@@ -561,6 +591,32 @@ pub open spec fn opening(w: World, dedup: Dedup, open: Seq<Opened>, now: Seq<Tab
     }
 }
 
+/// The alerts that are open once some are raised: "only then does it open an
+/// alert for `open_for`".
+pub open spec fn opened_by(w: World, rule: Rule, open: Seq<Opened>, raised: Seq<Table>) -> Seq<
+    Opened,
+> {
+    match rule.dedup {
+        Some(Dedup::Joins(_, _, of)) => open + raised.map_values(
+            |rows: Table|
+                Opened {
+                    key: match alert_key(w, of, rows) {
+                        Ok(key) => key,
+                        Err(_) => Seq::empty(),
+                    },
+                    since: w.run.now,
+                    last: w.run.now,
+                },
+        ),
+        _ => open,
+    }
+}
+
+/// The rows of the alerts that wait.
+pub open spec fn waiting(h: History) -> Seq<Table> {
+    h.waiting.map_values(|r: Raised| r.rows)
+}
+
 /// `dedup`: the alerts it leaves, and the open ones.
 pub open spec fn deduplicated(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fate<
     (Seq<Opened>, Seq<Table>),
@@ -568,9 +624,9 @@ pub open spec fn deduplicated(w: World, rule: Rule, h: History, now: Seq<Table>)
     match rule.dedup {
         None => Ok((h.open, now)),
         Some(dedup) => if dedup is Joins {
-            opening(w, dedup, h.open, now)
+            opening(w, dedup, h.open, waiting(h), now)
         } else {
-            Ok((h.open, fresh(w, dedup, h.raised, now)))
+            Ok((h.open, fresh(w, dedup, h.known, waiting(h), now)))
         },
     }
 }
@@ -631,7 +687,7 @@ pub open spec fn unsuppressed(
 /// The same for a rule: `notification` holds back no alert.
 pub open spec fn let_through(w: World, rule: Rule, h: History, now: Seq<Table>) -> Seq<Table> {
     match rule.suppression {
-        Some((length, by, false)) => unsuppressed(w, by, taken(w.env, length), h.raised, now),
+        Some((length, by, false)) => unsuppressed(w, by, taken(w.env, length), h.known, now),
         _ => now,
     }
 }
@@ -647,13 +703,14 @@ pub open spec fn counted(e: Env, cap: crate::module::Cap, raised: Seq<Raised>, n
 
 /// `cap`: the alerts raised, and those that wait. "Past it, the others are
 /// lost (`drop`), wait for a later run (`fold`), or are raised as one more
-/// alert, which holds the rest (`rest`) or the whole result (`all`)."
+/// alert, which holds the rest (`rest`) or the whole result (`all`)." Last,
+/// each alert that is in one of those raised.
 pub open spec fn capped(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fate<
-    (Seq<(Table, bool)>, Seq<Table>),
+    (Seq<(Table, bool)>, Seq<Table>, Seq<Table>),
 > {
     let plain = |of: Seq<Table>| of.map_values(|t: Table| (t, false));
     match rule.cap {
-        None => Ok((plain(now), Seq::empty())),
+        None => Ok((plain(now), Seq::empty(), now)),
         Some(cap) => {
             let (n, had) = (taken(w.env, cap.n), counted(w.env, cap, h.raised, w.run.now));
             let left = if had < n {
@@ -662,7 +719,7 @@ pub open spec fn capped(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fa
                 0
             };
             if now.len() <= left {
-                Ok((plain(now), Seq::empty()))
+                Ok((plain(now), Seq::empty(), now))
             } else {
                 let heads = now.map_values(
                     |t: Table| Tuple { row: first_row(t), behind: Set::empty() },
@@ -691,10 +748,18 @@ pub open spec fn capped(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fa
                         let rest = all.skip(left);
                         Ok(
                             match taken(w.env, cap.past) {
-                                PastCap::Drop => (kept, Seq::empty()),
-                                PastCap::Fold => (kept, rest),
-                                PastCap::Rest => (kept.push((rest.flatten(), true)), Seq::empty()),
-                                PastCap::All => (kept.push((all.flatten(), true)), Seq::empty()),
+                                PastCap::Drop => (kept, Seq::empty(), all.take(left)),
+                                PastCap::Fold => (kept, rest, all.take(left)),
+                                PastCap::Rest => (
+                                    kept.push((rest.flatten(), true)),
+                                    Seq::empty(),
+                                    all,
+                                ),
+                                PastCap::All => (
+                                    kept.push((all.flatten(), true)),
+                                    Seq::empty(),
+                                    all,
+                                ),
                             },
                         )
                     },
@@ -794,14 +859,15 @@ pub open spec fn left_after(
     w: World,
     rule: Rule,
     h: History,
-    capped: (Seq<(Table, bool)>, Seq<Table>),
+    capped: (Seq<(Table, bool)>, Seq<Table>, Seq<Table>),
     open: Seq<Opened>,
 ) -> History {
     let raised = |rows: Table, more: bool| Raised { run: w.run, at: w.run.now, rows, more };
     let after = History {
         raised: h.raised + capped.0.map_values(|o: (Table, bool)| raised(o.0, o.1)),
+        known: h.known + capped.2.map_values(|rows: Table| raised(rows, false)),
         waiting: capped.1.map_values(|rows: Table| raised(rows, false)),
-        open,
+        open: opened_by(w, rule, open, capped.2),
         counts: h.counts.push((w.run.now, guarded(w, rule))),
         off: false,
     };
@@ -811,30 +877,75 @@ pub open spec fn left_after(
 /// What one run adds: "the parts act in this order: `consumes`, `unit` and
 /// `trigger`, `dedup`, `suppression`, `cap`, `guardrails`".
 pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
-    match event_keys(w, rule, h.raised) {
+    match event_keys(w, rule, h.known) {
         Err(stop) => Err(stop),
-        Ok(_) => ran_on(unconsumed(w, rule, h.raised), rule, h),
+        Ok(_) => ran_on(unconsumed(w, rule, h.known), rule, h),
     }
 }
 
-/// The same, on the events that are not consumed.
+/// Whether a part of a rule reads a row of an alert.
+pub open spec fn reads_a_row(rule: Rule) -> bool {
+    let by_dedup = match rule.dedup {
+        Some(Dedup::SameValues(..)) | Some(Dedup::Joins(..)) => true,
+        _ => false,
+    };
+    let by_suppression = match rule.suppression {
+        Some((_, _, false)) => true,
+        _ => false,
+    };
+    let by_cap = match rule.cap {
+        Some(cap) => cap.order is Some,
+        None => false,
+    };
+    rule.consumes is Some || by_dedup || by_suppression || by_cap
+}
+
+/// The alerts of a run, each with the row it is known by first: "an alert of
+/// several rows is known by one of them, which the engine picks once".
+pub open spec fn led(w: World, rule: Rule, now: Seq<Table>) -> Seq<Table> {
+    if reads_a_row(rule) {
+        let site = alert_scope(w.run.id, 6, Seq::empty()).site;
+        now.map(|i: int, rows: Table| shuffled(w.env, site.at(Crumb::Row(i as nat)), rows))
+    } else {
+        now
+    }
+}
+
+/// The alerts of a run in the order they are looked at. "A table has no order",
+/// so where only one of several alike is raised, "the engine picks" which.
+pub open spec fn in_turn(w: World, rule: Rule, now: Seq<Table>) -> Seq<Table> {
+    if rule.dedup is Some || rule.suppression matches Some((_, _, false)) {
+        shuffled(w.env, alert_scope(w.run.id, 5, Seq::empty()).site, now)
+    } else {
+        now
+    }
+}
+
+/// The same, on the events that are not consumed. Outside its hours a rule
+/// raises none, and an alert that waits goes on waiting.
 pub open spec fn ran_on(w: World, rule: Rule, h: History) -> Fate<History> {
     match rows_of(w.module, entry(), w.env, w.run) {
         Err(stop) => Err(stop),
-        Ok(rows) => match if is_active(rule, w.run.now) {
-            found(w, rule, rows)
+        Ok(rows) => if is_active(rule, w.run.now) {
+            match found(w, rule, rows) {
+                Err(stop) => Err(stop),
+                Ok(now) => raising(w, rule, h, in_turn(w, rule, led(w, rule, now))),
+            }
         } else {
-            Ok(Seq::empty())
-        } {
-            Err(stop) => Err(stop),
-            Ok(now) => raising(w, rule, h, now),
+            Ok(idle(w, rule, h))
         },
     }
 }
 
+/// What a run outside the rule's hours leaves: it only counts.
+pub open spec fn idle(w: World, rule: Rule, h: History) -> History {
+    let after = History { counts: h.counts.push((w.run.now, guarded(w, rule))), off: false, ..h };
+    History { off: broken(w, rule, after), ..after }
+}
+
 /// What the parts make of the alerts a run finds.
 pub open spec fn raising(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fate<History> {
-    let waited = h.waiting.map_values(|r: Raised| r.rows);
+    let waited = waiting(h);
     match all_keyed(w, rule, waited + now) {
         Err(stop) => Err(stop),
         Ok(_) => match deduplicated(w, rule, h, now) {
@@ -858,6 +969,7 @@ pub open spec fn history(m: Module, rule: Rule, e: Env, all: Seq<Run>, n: nat) -
     if n == 0 {
         History {
             raised: Seq::empty(),
+            known: Seq::empty(),
             waiting: Seq::empty(),
             open: Seq::empty(),
             counts: Seq::empty(),

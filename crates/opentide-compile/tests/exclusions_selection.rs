@@ -180,6 +180,57 @@ fn the_files_change_selects_the_rules_it_reaches_on_their_tenants() {
     assert_eq!(planned(root), on(RULE_A, &["lab"]));
 }
 
+/// #5070: a sync that gives a tuned rule another source changes what its
+/// entries compile to, so it selects the tuning, on that tenant alone.
+#[test]
+fn a_snapshots_change_of_source_selects_the_tunings_with_entries() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    write(
+        root,
+        ".opentide/configurations/platforms/sysdig.toml",
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\nstrategies = [\"RELEASE\"]\n\n\
+         [[tenants]]\nname = \"prod\"\nstrategies = [\"RELEASE\"]\n",
+    );
+    let entry = "    exclusions:\n    - name: a\n      reason: r\n      owner: o\n      \
+                 match: [{field: proc.name, contains: nc}]\n";
+    for (uuid, exclusions) in [(RULE_A, entry), (RULE_B, "")] {
+        write(
+            root,
+            &format!("objects/rules/{uuid}.yaml"),
+            &format!(
+                "name: Rule {uuid}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n\
+                 description: d\nconfigurations:\n  sysdig:\n    status: PRODUCTION\n    \
+                 append_to_rule: Mine\n    condition: and proc.name = x\n{exclusions}"
+            ),
+        );
+    }
+    commit(root);
+    let sync = |tenant: &str, id: i64, source: &str| {
+        let folder = format!(".opentide/catalogs/sysdig/{tenant}");
+        write(root, &format!("{folder}/meta.json"), "{}");
+        write(
+            root,
+            &format!("{folder}/rules.json"),
+            &format!(r#"[{{"ids": [{id}], "name": "Mine", "source": "{source}", "tunings": []}}]"#),
+        );
+        commit(root);
+    };
+    // The first sync: the source was not known.
+    sync("prod", 1, "windows");
+    assert_eq!(planned(root), on(RULE_A, &["prod"]));
+    sync("prod", 1, "syscall");
+    assert_eq!(planned(root), on(RULE_A, &["prod"]));
+    // Another id changes nothing that is compiled.
+    sync("prod", 2, "syscall");
+    assert_eq!(planned(root), []);
+    // The snapshot goes, and the source with it.
+    std::fs::remove_dir_all(root.join(".opentide/catalogs")).unwrap();
+    commit(root);
+    assert_eq!(planned(root), on(RULE_A, &["prod"]));
+}
+
 #[test]
 fn a_rule_whose_own_file_changed_goes_to_every_tenant() {
     let folder = repository();
@@ -200,7 +251,7 @@ fn an_entry_on_a_platform_that_compiles_none_fails_all_but_a_deletion() {
     let root = folder.path();
     write(
         root,
-        ".opentide/configurations/platforms/crowdstrike.toml",
+        ".opentide/configurations/platforms/harfanglab.toml",
         "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\ndescription = \"d\"\n\
          strategies = [\"RELEASE\"]\n",
     );
@@ -210,7 +261,7 @@ fn an_entry_on_a_platform_that_compiles_none_fails_all_but_a_deletion() {
         &format!(
             "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\n\
              expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{RULE_A}\"]\n\
-             [[exclusions.match.crowdstrike]]\nfield = \"aid\"\nis = \"a\"\n"
+             [[exclusions.match.harfanglab]]\nfield = \"Image\"\nis = \"a\"\n"
         ),
     );
     let diagnostics = |status: &str| {
@@ -219,7 +270,7 @@ fn an_entry_on_a_platform_that_compiles_none_fails_all_but_a_deletion() {
             &format!("objects/rules/{RULE_A}.yaml"),
             &format!(
                 "name: R\nmetadata:\n  uuid: {RULE_A}\n  schema: rule::1.0\ndescription: d\n\
-                 configurations:\n  crowdstrike:\n    status: {status}\n    query: T\n"
+                 configurations:\n  harfanglab:\n    status: {status}\n    sigma: {{}}\n"
             ),
         );
         commit(root);

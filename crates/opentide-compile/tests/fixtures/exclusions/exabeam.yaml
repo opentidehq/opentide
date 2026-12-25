@@ -120,3 +120,33 @@ cases:
   - name: scanner-group
     raw: src_ip IN "Scanners"
   compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((src_ip IN "Scanners"))
+- name: raw-context-table-beside-another
+  exclusions:
+  - name: build-agent
+    match:
+    - field: src_host
+      is: BUILD-01
+  - name: scanner-group
+    raw: src_ip IN "Scanners"
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((src_host:RGXi("^BUILD-01$"))) AND NOT ((src_ip IN "Scanners"))
+- name: number-on-a-text-field
+  exclusions:
+  - name: service-account
+    match:
+    - field: user
+      is: 4625
+  refused: exclusion_operator_unsupported
+- name: text-on-a-number-field
+  exclusions:
+  - name: tls-port
+    match:
+    - field: dest_port
+      is: '443'
+  refused: exclusion_operator_unsupported
+- name: cidr-on-a-text-field
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: user
+      cidr: 10.20.0.0/24
+  refused: exclusion_operator_unsupported

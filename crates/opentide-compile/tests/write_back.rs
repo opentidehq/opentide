@@ -2426,6 +2426,9 @@ fn no_platform_writes_a_query_with_compiled_exclusions_back() {
         ("graylog", "config.query"),
         ("datadog", "queries[0].query"),
         ("elastic", "query"),
+        ("crowdstrike", "search.filter"),
+        ("sentinel_one", "s1ql"),
+        ("sentinel_one", "correlationParams.subQueries[0].subQuery"),
         ("exabeam", "sequencesConfig.sequences[0].query"),
     ];
     for platform in PlatformId::ALL {
@@ -2442,15 +2445,16 @@ fn no_platform_writes_a_query_with_compiled_exclusions_back() {
             assert!(!expressible(Kind::Rule, "sysdig", "details.exceptions"));
             continue;
         }
-        let (_, path) = held
+        let name = platform.as_str();
+        let paths: Vec<&str> = held
             .iter()
-            .find(|(name, _)| *name == platform.as_str())
-            .unwrap_or_else(|| panic!("{}: its held query is not listed", platform.as_str()));
-        assert!(
-            compiles_exclusions(platform.as_str(), path),
-            "{}: {path}",
-            platform.as_str()
-        );
+            .filter(|(held, _)| *held == name)
+            .map(|(_, path)| *path)
+            .collect();
+        assert!(!paths.is_empty(), "{name}: its held query is not listed");
+        for path in paths {
+            assert!(compiles_exclusions(name, path), "{name}: {path}");
+        }
     }
 }
 

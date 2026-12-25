@@ -1,0 +1,23 @@
+{
+  "about": "an event that raised an alert raises none again in the next run, which reads it too",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "20m"},
+      "unit": "event",
+      "dedup": {"by": "events", "for": null}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:20:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:12:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}, {"at": "2026-01-01T00:20:00Z", "events": ["b"]}]}]
+}

@@ -491,13 +491,10 @@ impl Lowerer<'_> {
     }
 
     /// The time zone a function computes in.
-    pub(super) fn zone(&self, call: &Call) -> Option<Choice<&'static str>> {
+    pub(super) fn zone(&self, call: &Call) -> Option<Choice<String>> {
         match call.get("timezone") {
             None => Some(Choice::any(&self.profile.unknown("time_zone"))),
-            Some(zone) => match zone.literal(self.query)?.as_str() {
-                "UTC" | "Z" => Some("UTC".into()),
-                _ => None,
-            },
+            Some(zone) => Some(zone_of(&zone.literal(self.query)?)?.into()),
         }
     }
 
@@ -571,8 +568,8 @@ impl Lowerer<'_> {
             }
             _ => {
                 // Without a zone in the text or the call there is no time.
-                let zone = call.literal(self.query, "timezone")?;
-                let zone = if zone == "Z" { "UTC" } else { zone.as_str() };
+                let zone = zone_of(&call.literal(self.query, "timezone")?)?;
+                let zone = zone.as_str();
                 match strftime(&format) {
                     Some(format) => Term::call("parse_time", vec![value])
                         .with("format", format.as_str())
@@ -605,6 +602,64 @@ impl Lowerer<'_> {
         let index = self.at(Term::constant(Constant::Int(index)), call.at);
         Some((Term::call("get", vec![parts, index]), Ty::Str))
     }
+}
+
+/// The abbreviations LogScale has, and what it takes each for.
+const ABBREVIATIONS: [(&str, &str); 28] = [
+    ("ACT", "Australia/Darwin"),
+    ("AET", "Australia/Sydney"),
+    ("AGT", "America/Argentina/Buenos_Aires"),
+    ("ART", "Africa/Cairo"),
+    ("AST", "America/Anchorage"),
+    ("BET", "America/Sao_Paulo"),
+    ("BST", "Asia/Dhaka"),
+    ("CAT", "Africa/Harare"),
+    ("CNT", "America/St_Johns"),
+    ("CST", "America/Chicago"),
+    ("CTT", "Asia/Shanghai"),
+    ("EAT", "Africa/Addis_Ababa"),
+    ("ECT", "Europe/Paris"),
+    ("EST", "-05:00"),
+    ("HST", "-10:00"),
+    ("IET", "America/Indiana/Indianapolis"),
+    ("IST", "Asia/Kolkata"),
+    ("JST", "Asia/Tokyo"),
+    ("MIT", "Pacific/Apia"),
+    ("MST", "-07:00"),
+    ("NET", "Asia/Yerevan"),
+    ("NST", "Pacific/Auckland"),
+    ("PLT", "Asia/Karachi"),
+    ("PNT", "America/Phoenix"),
+    ("PRT", "America/Puerto_Rico"),
+    ("PST", "America/Los_Angeles"),
+    ("SST", "Pacific/Guadalcanal"),
+    ("VST", "Asia/Ho_Chi_Minh"),
+];
+
+/// A time zone of LogScale as the MIR writes it: an offset from UTC, alone or
+/// after `UTC` or `GMT`, one of its abbreviations, or a name of the IANA
+/// database. `None` for what it does not have, as `CDT`
+/// (<https://library.humio.com/crowdstrike-query-language/syntax-time-timezones.html>).
+pub(super) fn zone_of(written: &str) -> Option<String> {
+    if matches!(written, "Z" | "UTC" | "GMT") {
+        return Some("UTC".to_owned());
+    }
+    if let Some((_, zone)) = ABBREVIATIONS.iter().find(|(name, _)| *name == written) {
+        return Some((*zone).to_owned());
+    }
+    let offset = ["UTC", "GMT"]
+        .iter()
+        .find_map(|name| written.strip_prefix(name))
+        .unwrap_or(written);
+    // Java, whose zones these are, reads `+2`, `+02` and `+02:00`, up to 18 hours.
+    if matches!(offset.len(), 2 | 3 | 6)
+        && let Some(zone) = crate::zone::offset(offset)
+    {
+        return crate::zone::ahead(&zone)
+            .is_some_and(|ahead| ahead.abs() <= 18 * 3600)
+            .then_some(zone);
+    }
+    crate::zone::is_name(written).then(|| written.to_owned())
 }
 
 /// Whether an argument is a field or a literal, which may be written twice:
@@ -679,4 +734,31 @@ fn strftime(java: &str) -> Option<String> {
         rest = rest.get(run..)?;
     }
     year.then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::zone_of;
+
+    #[test]
+    fn a_zone_is_written_as_the_mir_has_it() {
+        for (of, made) in [
+            ("Z", "UTC"),
+            ("GMT", "UTC"),
+            ("EST", "-05:00"),
+            ("PST", "America/Los_Angeles"),
+            ("UTC+02:00", "+02:00"),
+            ("GMT-8", "-08:00"),
+            ("-8", "-08:00"),
+            ("+18:00", "+18:00"),
+            ("Europe/Copenhagen", "Europe/Copenhagen"),
+        ] {
+            assert_eq!(zone_of(of).as_deref(), Some(made), "{of}");
+        }
+        for of in [
+            "CDT", "UTC+19", "+18:01", "UTC+2:30", "UTC+", "utc", "", "+x",
+        ] {
+            assert_eq!(zone_of(of), None, "{of}");
+        }
+    }
 }

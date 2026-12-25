@@ -1,0 +1,1 @@
+- **YARA-L: a comment inside a function's name is no part of the name.** `strings. /* c */ concat(…)` was reported as an unknown function ([#5055](https://github.com/opentidehq/opentide/issues/5055)).

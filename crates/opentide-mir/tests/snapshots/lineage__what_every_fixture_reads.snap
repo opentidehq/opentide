@@ -38,6 +38,9 @@ alert-cap-summary
 alert-dedup-fails
   reads events: every column
   decides events: n
+alert-dedup-picks-the-last
+  reads events: every column
+  decides events: u
 alert-dedup-within-a-run
   reads events: every column
   decides events: u
@@ -53,6 +56,57 @@ alert-payload-fails
 alert-payload-of-many-rows
   reads events: every column
   decides events: no column
+alert-runs-cap-drops
+  reads events: every column
+  decides events: n
+alert-runs-cap-folds
+  reads events: every column
+  decides events: n
+alert-runs-cap-per
+  reads events: every column
+  decides events: n
+alert-runs-cap-rest
+  reads events: every column
+  decides events: n
+alert-runs-consumes
+  reads events: every column
+  decides events: u
+alert-runs-dedup
+  reads events: every column
+  decides events: no column
+alert-runs-dedup-ends
+  reads events: every column
+  decides events: u
+alert-runs-failed
+  reads events: every column
+  decides events: n
+alert-runs-guardrail
+  reads events: every column
+  decides events: no column
+alert-runs-guardrail-of-a-plan
+  reads events: every column
+  decides events: n
+alert-runs-guardrail-passes
+  reads events: every column
+  decides events: no column
+alert-runs-known-by-the-first
+  reads events: every column
+  decides events: u
+alert-runs-known-by-the-last
+  reads events: every column
+  decides events: u
+alert-runs-open-for
+  reads events: every column
+  decides events: u
+alert-runs-open-for-not-raised
+  reads events: every column
+  decides events: n u
+alert-runs-suppression
+  reads events: every column
+  decides events: u
+alert-runs-suppression-of-the-rule
+  reads events: every column
+  decides events: no column
 alert-stream
   reads events: u
   decides events: u
@@ -65,6 +119,12 @@ alert-suppression-fails
 alert-trigger
   reads events: every column
   decides events: no column
+alert-unit-event
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+alert-unit-row
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 alert-window
   reads events: every column
   decides events: no column
@@ -407,6 +467,9 @@ sequence-until-closed
 sequence-until-open
   reads events: every column, the whole row
   decides events: every column, the whole row
+session-counted-from-the-last
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 session-ends
   reads events: every column, the whole row
   decides events: every column, the whole row
@@ -419,6 +482,9 @@ session-gap-splits
 session-gap-stays
   reads events: every column, the whole row
   decides events: every column, the whole row
+set-keeps-the-first
+  reads events: $time u
+  decides events: $time u
 source-pattern
   reads logs-dns-*|-*-test: every column
   decides logs-dns-*|-*-test: no column
@@ -455,6 +521,9 @@ union-tag
 values-as-a-list
   reads events: team user
   decides events: user
+values-in-the-engines-order
+  reads events: u
+  decides events: u
 window-all
   reads events: every column but mean
   decides events: n
