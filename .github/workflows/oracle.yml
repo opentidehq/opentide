@@ -122,6 +122,7 @@ jobs:
         run: |
           eval "$(bash scripts/engine/oracles/splunk/start.sh)"
           bash scripts/engine/ci-oracle.sh spl
+          python3 scripts/engine/oracles/short.py spl
 
   falco:
     # Every case of crates/testdata/oracles/falco/cases.yaml and every Falco default
