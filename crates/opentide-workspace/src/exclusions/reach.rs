@@ -169,6 +169,11 @@ impl Unsafe {
         self
     }
 
+    /// What in the rule makes it unsafe, and what would go wrong.
+    fn reason(&self) -> String {
+        format!("{}. {}", self.has, self.row.wrong())
+    }
+
     /// The finding's message for the entry `name` on the rule `rule`
     /// ([`rule_label`]), in the spec's four parts: the entry and the rule, the
     /// rule's own text, what would go wrong, and what to do instead. `file`
@@ -274,7 +279,7 @@ impl Reach {
     /// Which entries the form takes, as a whole: what
     /// [`judge`](Self::judge) holds each one to.
     pub fn takes(&self) -> Takes {
-        let why = |why: &Unsafe| Takes::None(format!("{}. {}", why.has, why.row.wrong()));
+        let why = |why: &Unsafe| Takes::None(why.reason());
         match self {
             Self::Every => Takes::Every,
             Self::No(refused) => why(refused),
@@ -283,9 +288,20 @@ impl Reach {
             Self::Keys(_, refused) => Takes::Keys(refused.offers.clone()),
             Self::Yaral(rule) => match rule.takes_on() {
                 Ok(None) => Takes::Every,
-                Ok(Some(variables)) => Takes::Keys(variables),
+                Ok(Some((variables, _))) => Takes::Keys(variables),
                 Err(refused) => why(&refused),
             },
+        }
+    }
+
+    /// Why the form takes only some entries: what in the rule makes the
+    /// others unsafe and what would go wrong. `None` unless
+    /// [`takes`](Self::takes) is [`Takes::Keys`].
+    pub fn limit(&self) -> Option<String> {
+        match self {
+            Self::Keys(_, why) if !why.offers.is_empty() => Some(why.reason()),
+            Self::Yaral(rule) => rule.takes_on().ok()?.map(|(_, why)| why.reason()),
+            Self::Every | Self::No(_) | Self::Keys(..) => None,
         }
     }
 

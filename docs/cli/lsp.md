@@ -71,6 +71,13 @@ A sync that changes a snapshot reaches open rules at once when the editor watche
 
 The server checks each query of a platform that compiles exclusions (the registry's `exclusions`) as it is deployed: once per distinct set of exclusions that apply to the block's tenants today, compiled as [`opentide deploy`](./deploy.md#exclusions) compiles them. A fault an exclusion causes is on that exclusion (on the block's query, linked to the entry, for one of `exclusions.toml`), an open `exclusions.toml` is checked against the rules it reaches, and the findings are the ones [`opentide validate`](./validate.md#exclusions) reports. An expired entry is greyed out. A code lens over the query counts the exclusions and variants, and `opentide/compiledExclusions` returns each variant.
 
+The server also helps before an entry is refused ([`exclusion_adds_alerts`](./diagnostics.md#exclusion_adds_alerts)), in a rule:
+
+- **Hover** over a block's `exclusions` key says whether the rule takes every entry, only one on its keys (which it lists), or none, why, and whether the filter lands on rows or on events, as [`opentide exclusions explain`](./exclusions.md) does.
+- **Completion** of an entry's `field` offers only the keys on a rule that takes an entry on them alone: the `new_terms.fields` of an Elastic `new_terms` rule or the keys of an `eql` sequence with a missing event or `until`, and the safe event variables of a Google SecOps rule. On a rule that takes no entry it offers nothing.
+
+Both read the rule as written, without a tenant's modifiers.
+
 ### Splunk search macros
 
 In a Splunk rule's `configurations.splunk.query`, the server reads the `[[macros]]` of `.opentide/configurations/platforms/splunk.toml` and the tenants' snapshots under `.opentide/catalogs/splunk/<tenant>/`, as [`opentide validate`](./validate.md) does ([Splunk's search macros](../usage/concepts/platforms.md#splunks-search-macros)). Without an entry or a snapshot, nothing below is offered or reported.
