@@ -134,8 +134,10 @@ pub fn analyze_with(source: &str, ctx: &Context) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     let (root, parse) = parser::parse(source);
     let lines = LineIndex::new(source);
-    // A published query has a token about every five bytes: room for them at once.
-    let mut spans: Vec<(ByteSpan, &'static str)> = Vec::with_capacity(source.len() / 4);
+    // Room at once for a token every four bytes, more than a published query has; a long
+    // source makes its own.
+    let capacity = (source.len() / 4).min(1024);
+    let mut spans: Vec<(ByteSpan, &'static str)> = Vec::with_capacity(capacity);
     // One walk for the checks and the highlight (ADR 0014 §5a).
     let findings = check::walk(&root, source, ctx.profile, |span, capture| {
         spans.push((span, capture.name()));

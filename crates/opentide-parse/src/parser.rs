@@ -132,12 +132,23 @@ fn nodes_message() -> (u32, String) {
     (limit, message)
 }
 
-/// How many events a parse of `tokens` tokens usually records: each token, and
-/// the start and the end of a node for about each. Room for them is made at
-/// once; a parse that records more makes more room.
-#[verus_verify(external_body)]
+/// The most tokens [`usual_events`] makes room for: a parse of more grows its
+/// list, which then costs little a token, and a huge input reserves no memory
+/// it may not use.
+#[verus_verify]
+const ROOMY: usize = 4096;
+
+/// Room for the events of a parse of `tokens` tokens. Four a token hold the
+/// parse of about half of Datadog's published queries, and one doubling the
+/// others: each token, the nodes around it, and the markers abandoned where a
+/// grammar tried a node.
+#[verus_verify]
 fn usual_events(tokens: usize) -> usize {
-    tokens.saturating_mul(3)
+    if tokens < ROOMY {
+        4 * tokens
+    } else {
+        4 * ROOMY
+    }
 }
 
 /// "expected *what*", in one allocation of its size.
