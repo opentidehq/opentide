@@ -37,6 +37,9 @@ fn by(of: &Node) -> Option<Vec<String>> {
         match part.kind() {
             K::IDENTIFIER | K::STR => {
                 let name = tree::name(&part);
+                if name.is_empty() {
+                    return None;
+                }
                 if !names.contains(&name) {
                     names.push(name);
                 }

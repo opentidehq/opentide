@@ -608,6 +608,11 @@ impl Kql<'_> {
     /// A call that gives a table.
     /// `workspace("w").T`: a table of another place, by the whole name.
     fn qualified(&mut self, of: &QualifiedTable, env: &Scope) -> Table {
+        let mut parts = of.syntax().descendants().filter_map(Expr::cast);
+        if parts.any(|part| super::outline::connective(&part).is_some()) {
+            // A place that a condition names is no name.
+            return self.no_table("a table", of.syntax());
+        }
         let name = self.text(of.syntax()).to_owned();
         if let Some(last) = of.table_ref().and_then(|t| t.table()) {
             return self.events(&name, &name_of(&last));
