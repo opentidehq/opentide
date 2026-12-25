@@ -1475,41 +1475,84 @@ def test_the_wheel_is_built_from_the_commit_the_python_tests_check_out() -> None
     )
 
 
+EXTENSION_ACTION = "./.github/actions/vscode-extension"
+
+
 def test_every_release_build_runs_the_extension_tests_on_its_assets() -> None:
     """1.4.0's browser engine trapped on workspace/diagnostic and only vscode-extension's
     browser tests, run after the release, caught it (#4099); 1.5.0's language server hung under
     one of the extension's two WASI hosts, and again only its tests did (#4885). Every release
-    build runs them on its own assets, under every host, before anything publishes, against the
-    extension's main."""
+    build runs them on its own assets and wheel, under every host and system, before anything
+    publishes, against the extension's main (#4907)."""
     pipeline = load(WORKFLOWS / "release-pipeline.yml")["jobs"]
     job = pipeline["vscode-extension"]
     assert set(job["needs"]) == {"plan", "assemble"}
     assert "if" not in job
-    checkouts = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
-    extension = next(
-        s for s in checkouts if s["with"].get("repository") == "opentidehq/vscode-extension"
+    prepare = next(i for i, s in enumerate(job["steps"]) if s.get("uses") == EXTENSION_ACTION)
+    tests = next(
+        i for i, s in enumerate(job["steps"]) if 'npm run "${SUITE}"' in str(s.get("run", ""))
     )
-    assert extension["with"]["ref"] == "main"
-    assert all(s["with"]["persist-credentials"] is False for s in checkouts)
-    runs = [str(s.get("run", "")) for s in job["steps"]]
-    prepare = next(i for i, r in enumerate(runs) if "check-vscode-extension.mjs" in r)
-    install = next(i for i, r in enumerate(runs) if r.strip() == "npm ci")
-    tests = next(i for i, r in enumerate(runs) if 'npm run "${SUITE}"' in r)
-    assert install < prepare < tests
-    assert job["strategy"]["matrix"]["suite"] == [
-        "test:web",
-        "test:wasi",
-        "test:wasi-launcher",
-        "test:engine",
-    ]
+    assert prepare < tests
+    assert "needs.plan.outputs.tag" in job["steps"][prepare]["with"]["tag"]
     assert job["steps"][tests]["env"] == {"OPENTIDE_PERF": "1", "SUITE": "${{ matrix.suite }}"}
+
+    matrix = job["strategy"]["matrix"]
+    cells = {(suite, platform) for suite in matrix["suite"] for platform in matrix["platform"]}
+    cells |= {(c["suite"], c["platform"]) for c in matrix["include"] if "suite" in c}
+    everywhere = {"linux-x64", "macos-arm64", "windows-x64"}
+    systems = {suite: {p for s, p in cells if s == suite} for suite, _ in cells}
+    assert systems == {
+        "test:web": {"linux-x64"},
+        "test:opentide": {"linux-x64", "windows-x64"},
+        "test:wasi": everywhere,
+        "test:wasi-launcher": everywhere,
+        "test:engine": everywhere,
+        "test:integration": everywhere,
+        "test:restricted": everywhere,
+    }
     # A server that hangs fails the job: neither it nor its tests may be let through.
-    assert job["timeout-minutes"] <= 20
+    assert job["timeout-minutes"] <= 30
     assert "continue-on-error" not in job
     assert all("continue-on-error" not in step for step in job["steps"])
-    assert "needs.plan.outputs.tag" in str(job["steps"][prepare].get("env", {}))
     # publish.yml publishes only after the whole pipeline passed: this job gates it.
     publish = load(WORKFLOWS / "publish.yml")["jobs"]
     assert publish["build"]["uses"] == "./.github/workflows/release-pipeline.yml"
     # The nightly's copy, pinned to a stale extension commit, is gone.
     assert "engine-release-consumers" not in load(WORKFLOWS / "nightly.yml")["jobs"]
+
+
+def test_the_extension_is_its_main_on_this_runs_assets_and_wheel() -> None:
+    steps = load(ROOT / EXTENSION_ACTION / "action.yml")["runs"]["steps"]
+    extension = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
+    assert extension["with"]["repository"] == "opentidehq/vscode-extension"
+    assert extension["with"]["ref"] == "main"
+    assert extension["with"]["persist-credentials"] is False
+    runs = [str(s.get("run", "")) for s in steps]
+    install = next(i for i, r in enumerate(runs) if r.strip() == "npm ci")
+    prepare = next(i for i, r in enumerate(runs) if "check-vscode-extension.mjs" in r)
+    assert install < prepare
+    # The extension skips its tests of the command line without this variable.
+    assert any("OPENTIDE_TEST_BIN=" in r and "GITHUB_ENV" in r for r in runs)
+
+
+def test_what_the_extension_owes_is_reported_and_holds_no_release() -> None:
+    """A new command's class or a grammar is the extension's to add, not a defect here (#4907)."""
+    job = load(WORKFLOWS / "release-pipeline.yml")["jobs"]["vscode-extension-owed"]
+    assert job["continue-on-error"] is True
+    assert any(s.get("uses") == EXTENSION_ACTION for s in job["steps"])
+    assert any(s.get("run") == "npm run test:owed" for s in job["steps"])
+
+
+def test_the_nightly_runs_the_companion_repositories_on_its_own_build() -> None:
+    """Their own checks start at the published release, too late to stop it (#4908)."""
+    jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
+    job = jobs["companions"]
+    assert job["needs"] == "packages"
+    assert job["if"] == "${{ !cancelled() }}"
+    assert "companions" in jobs["report"]["needs"]
+    repositories = job["strategy"]["matrix"]["repository"]
+    assert repositories == ["skills", "library", "explorer"]
+    # The issue names the failed job, so the name has to say which repository.
+    assert "matrix.repository" in job["name"]
+    script = (ROOT / "scripts/ci/companion.sh").read_text(encoding="utf-8")
+    assert all(f"\n  {name})\n" in script for name in repositories)

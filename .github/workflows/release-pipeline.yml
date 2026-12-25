@@ -10,7 +10,7 @@
 #
 #   plan ─┬─ native (12 legs) ────┐
 #         ├─ wasm ────────────────┼─ assemble ─┬─ smoke (6 platforms)
-#         └─ sources ─────────────┘            ├─ vscode-extension
+#         └─ sources ─────────────┘            ├─ vscode-extension, -owed
 #               │                              └─ av-scan, av-defender
 #               └─ smoke-sources (sdist, cargo install)
 #
@@ -30,10 +30,12 @@
 #     npm packages on that platform (scripts/build/smoke_release.sh platform);
 #     `smoke-sources` builds from the sdist and the crate packages as soon as
 #     they exist; `vscode-extension` builds opentidehq/vscode-extension's main
-#     on this run's engine assets and runs its tests of what it bundles, under
-#     every host it has (VS Code for the Web; VS Code with the WASI module under
-#     each `opentide.wasi.host`, and with the browser engine), which drive them
-#     the way an editor does; the antivirus gate (#1743: markers, sizes, PE imports,
+#     on this run's engine assets and wheel and runs its tests, on Linux, macOS
+#     and Windows, under every host it has (VS Code for the Web; VS Code with the
+#     command line, with the WASI module under each `opentide.wasi.host`, and
+#     with the browser engine), which drive them the way an editor does;
+#     `vscode-extension-owed` reports what the extension has to change to take
+#     them, and holds nothing; the antivirus gate (#1743: markers, sizes, PE imports,
 #     entropy, ClamAV and YARA in `av-scan`, Microsoft Defender in
 #     `av-defender`) scans every artifact, when `av-gate` is set (the release
 #     pull request and publish.yml).
@@ -804,10 +806,11 @@ jobs:
         run: bash scripts/build/smoke_release.sh platform
 
   # opentidehq/vscode-extension pins this release's highlights zip, browser
-  # engine (opentide-wasm-web), WASI module and their licences (pins.json).
-  # Its main takes this run's assets as it would the release's (the
-  # extension's own scripts, scripts/engine/check-vscode-extension.mjs), then
-  # runs its tests of what it bundles, one job for each host it runs it under:
+  # engine (opentide-wasm-web), WASI module and their licences (pins.json), and
+  # runs the user's own opentide. Its main takes this run's assets as it would
+  # the release's (the extension's own scripts,
+  # scripts/engine/check-vscode-extension.mjs) and this run's wheel, then runs
+  # its tests, one job for each host and system it runs them under:
   #   test:web            VS Code for the Web in Chromium, the engine in a Web
   #                       Worker. 1.4.0 shipped an engine that trapped there
   #                       on workspace/diagnostic (no system clock, #4099)
@@ -817,21 +820,90 @@ jobs:
   #                       server that hung under the second (#4885)
   #   test:wasi-launcher  the same without that extension installed
   #   test:engine         VS Code, the module off: the browser engine
-  # Only these tests, then run after each release, caught either. They take a
-  # few minutes; a hang fails the job by its own timeout. They gate
-  # publish.yml like every other job here. Main, not
-  # a pinned commit: a pinned commit went stale and failed for its own
-  # reasons (docs/internal/ci-review-2026-11.md, #1786). It runs the
-  # extension's npm scripts with no token: nothing here publishes.
+  #   test:opentide       the extension's own code on the command line: its JSON,
+  #                       its MCP server, `serve`
+  #   test:integration    VS Code, the command line and its language server
+  #   test:restricted     the same in a folder the user has not trusted
+  # They take a few minutes; a hang fails the job by its own timeout. They gate
+  # publish.yml like every other job here. Main, not a pinned commit: a pinned
+  # commit went stale and failed for its own reasons
+  # (docs/internal/ci-review-2026-11.md, #1786). It runs the extension's npm
+  # scripts with no token: nothing here publishes.
   vscode-extension:
-    name: vscode-extension (${{ matrix.suite }})
+    name: vscode-extension (${{ matrix.suite }}, ${{ matrix.platform }})
     needs: [plan, assemble]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        suite: ["test:web", "test:wasi", "test:wasi-launcher", "test:engine"]
+        platform: [linux-x64, macos-arm64, windows-x64]
+        suite: ["test:wasi", "test:wasi-launcher", "test:engine", "test:integration", "test:restricted"]
+        include:
+          - { platform: linux-x64, os: ubuntu-latest }
+          - { platform: macos-arm64, os: macos-latest }
+          - { platform: windows-x64, os: windows-latest }
+          - { platform: linux-x64, os: ubuntu-latest, suite: "test:web" }
+          - { platform: linux-x64, os: ubuntu-latest, suite: "test:opentide" }
+          - { platform: windows-x64, os: windows-latest, suite: "test:opentide" }
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.revision }}
+      - name: The extension on this run's build
+        uses: ./.github/actions/vscode-extension
+        with:
+          tag: ${{ needs.plan.outputs.tag }}
+          platform: ${{ matrix.platform }}
+          browser: ${{ matrix.suite == 'test:web' }}
+      # OPENTIDE_PERF: the WASI suites also restart the language server eight
+      # times under each host and wait for a document's diagnostics, the only
+      # test that saw #4885. The command line is on PATH for the two suites of a
+      # user who installed it; the WASI and engine suites are for one who has
+      # none. xvfb: VS Code needs a display.
+      - name: The extension's tests on them
+        working-directory: vscode-extension
+        env:
+          OPENTIDE_PERF: "1"
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          case "${SUITE}" in
+            test:integration | test:restricted) export PATH="${OPENTIDE_TEST_PATH}:${PATH}" ;;
+          esac
+          if [[ "${RUNNER_OS}" == Linux ]]; then
+            xvfb-run -a npm run "${SUITE}"
+          else
+            npm run "${SUITE}"
+          fi
+      # A native crash of the extension host prints an exit code and nothing else.
+      - name: The crash dumps, when VS Code crashed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vscode-crash-${{ matrix.platform }}-${{ strategy.job-index }}
+          path: vscode-extension/.vscode-test/user-data/Crashpad/**/*.dmp
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # What the extension has to change to take this build: a class for each new
+  # command, its manifest for new grammars, its package's size budget. Not a
+  # defect of opentide, so it holds no release (`continue-on-error`); the job is
+  # still red, the nightly's issue names it, and its summary lists the changes.
+  # They go into the extension before the release (release-management, Step 0).
+  vscode-extension-owed:
+    name: What vscode-extension owes this build
+    needs: [plan, assemble]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
     permissions:
       contents: read
     steps:
@@ -839,44 +911,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.revision }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The extension on this run's build
+        uses: ./.github/actions/vscode-extension
         with:
-          repository: opentidehq/vscode-extension
-          ref: main
-          path: vscode-extension
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-          package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-assets
-          path: release-assets
-      - name: The extension's revision
+          tag: ${{ needs.plan.outputs.tag }}
+          platform: linux-x64
+      - name: What it has to change
         working-directory: vscode-extension
-        run: echo "opentidehq/vscode-extension main at $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
-      # The extension's dependencies, with @vscode/test-web's Playwright Chromium.
-      - name: npm ci
-        working-directory: vscode-extension
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "0"
-        run: npm ci
-      # Writes pins.json for this run's tag and prepares the engine and the
-      # WASI module in the checkout's .cache/, where its build finds them.
-      - name: The extension takes this run's assets
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: node scripts/engine/check-vscode-extension.mjs vscode-extension release-assets "${TAG}"
-      # OPENTIDE_PERF: the WASI suites also restart the language server eight
-      # times under each host and wait for a document's diagnostics, the only
-      # test that saw #4885. xvfb: VS Code needs a display.
-      - name: The extension's tests on them
-        working-directory: vscode-extension
-        env:
-          OPENTIDE_PERF: "1"
-          SUITE: ${{ matrix.suite }}
-        run: xvfb-run -a npm run "${SUITE}"
+        run: npm run test:owed
 
   # The builds from source, as on a platform without a wheel or from
   # crates.io: `pip install` from the sdist with the runner's own Rust, and

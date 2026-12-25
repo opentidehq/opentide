@@ -160,6 +160,11 @@ To run it: in a checkout of the website, put this tree at `vendor/opentide` and 
 package on every OS, installs each as a user would, and scans them for antivirus findings. Then it runs
 the suite on Python 3.11 to 3.15 and the full E2E set.
 
+- **The VS Code extension's tests run on the build**, its `main` on Linux, macOS and Windows: the
+  `vscode-extension` jobs. One that fails is a defect here, and holds the release.
+- **`What vscode-extension owes this build`** is red when the extension has to change first: a new command
+  to classify, a grammar, its package's size. It holds nothing. The change goes into the extension before
+  the release ([`release-management`](../.agents/skills/release-management/SKILL.md), Step 0).
 - It publishes nothing, holds no token and restores no compiler cache: it builds as a release does.
 - It is not a required check. Whoever merges a release pull request reads it.
 - [Testing a build without publishing](../docs/internal/publishing.md#testing-a-build-without-publishing)
@@ -290,6 +295,7 @@ pull request runs its release check before it is queued.
 | `verusdoc` | The verified crates' rustdoc with every contract shown |
 | `packages` | The release check without the antivirus gate |
 | `cli-windows-smoke` | The console launcher and Ctrl-C, on the Windows wheel |
+| `companions` | opentidehq/skills, library and explorer, each `main` on this run's wheel or language server ([`companion.sh`](../scripts/ci/companion.sh)). The job's name says which repository |
 
 ### Mutation testing and fuzzing
 
