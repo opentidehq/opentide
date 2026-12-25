@@ -121,7 +121,7 @@ Subsearch = '[' Pipeline ']'
 
 WhereCommand = 'where' predicate:Expr?
 
-EvalCommand = 'eval' (Assignment | ',')*
+EvalCommand = 'eval' (Assignment | Expr | ',')*
 
 // A name may carry a leading `-` glued to it (`-time = _time`), which Splunk
 // reads as part of the field's name.

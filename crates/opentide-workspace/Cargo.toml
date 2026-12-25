@@ -24,6 +24,7 @@ opentide-kql.workspace = true
 opentide-spl.workspace = true
 opentide-lucene.workspace = true
 opentide-datadog.workspace = true
+opentide-falco.workspace = true
 opentide-ecs.workspace = true
 opentide-eql.workspace = true
 opentide-cql.workspace = true

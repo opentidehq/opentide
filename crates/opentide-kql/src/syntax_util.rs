@@ -108,20 +108,10 @@ pub(crate) fn name<'s>(source: &'s str, name_ref: &SyntaxNode) -> &'s str {
     }
 }
 
-/// The expression under a node that only wraps it, or the node itself; `None`
-/// when it has an operator (`a + 1`, `-a`, `(a)`): what tree-sitter's
-/// one-child wrappers reduced to.
+/// The node, or the expression a sort item only wraps: `None` for one with an
+/// order (`a asc`). What tree-sitter's one-child wrappers reduced to.
 pub(crate) fn simple_primary(node: &SyntaxNode) -> Option<SyntaxNode> {
     match node.kind() {
-        K::OR_EXPR
-        | K::AND_EXPR
-        | K::COMPARISON_EXPR
-        | K::IN_EXPR
-        | K::BETWEEN_EXPR
-        | K::ADDITIVE_EXPR
-        | K::MULTIPLICATIVE_EXPR
-        | K::UNARY_EXPR
-        | K::PAREN_EXPR => None,
         K::SORT_ITEM => {
             let only = tokens(node).next().is_none() && node.children().count() == 1;
             only.then(|| node.first_child())
@@ -166,8 +156,9 @@ pub(crate) fn string_value(node: &SyntaxNode) -> Option<String> {
 
 /// One string token's value: `h`/`H` and `@` prefixes, the quotes or fences,
 /// the doubled quote of a verbatim string and the backslash escapes of a
-/// plain one.
-pub(crate) fn string_token_value(text: &str) -> String {
+/// plain one ([`crate::literal`]).
+#[must_use]
+pub fn string_token_value(text: &str) -> String {
     let text = text.strip_prefix(['h', 'H']).unwrap_or(text);
     for fence in ["```", "~~~"] {
         if let Some(inner) = text.strip_prefix(fence).and_then(|t| t.strip_suffix(fence)) {

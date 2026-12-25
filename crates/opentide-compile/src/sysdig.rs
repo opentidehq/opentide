@@ -23,13 +23,14 @@ use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::set;
 use crate::{Context, attack, typed};
+use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, Value};
 
 /// The platform's display name, in a failure's message.
 pub const DISPLAY: &str = "Sysdig";
 
 /// The platform's key under `configurations`.
-const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
+const PLATFORM: &str = PlatformId::Sysdig.as_str();
 
 /// The keys Falco reads as the file writes them ([`falco_block`]): the
 /// compile reads them from the rule's node, not from the model, which reads
@@ -687,7 +688,26 @@ fn body_of(
 ) -> Result<Json, CompileError> {
     let tags = tenant.map(tenant_tags).unwrap_or_default();
     let strategy = status_strategy(cx, config)?;
-    api_body(&compile_config(cx, rule, config, strategy, &tags)?)
+    let mut compiled = compile_config(cx, rule, config, strategy, &tags)?;
+    let name = tenant.map(deploy::tenant_name).unwrap_or_default();
+    compiled.exceptions.extend(exclusions(cx, rule, name)?);
+    api_body(&compiled)
+}
+
+/// The exceptions of the entries that apply on `tenant` (sysdig-1.1,
+/// "Exclusions"), which go after the block's own.
+fn exclusions(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Vec<Json>, CompileError> {
+    let written = crate::exclusions::compile_block(cx, rule, "", PlatformId::Sysdig, tenant)
+        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?;
+    // With no entry that applies, the text comes back as it was.
+    if written.is_empty() {
+        return Ok(Vec::new());
+    }
+    match Json::parse(&written) {
+        Ok(Json::Array(exceptions)) => Ok(exceptions),
+        Ok(_) => Ok(Vec::new()),
+        Err(error) => Err(CompileError::failed(DISPLAY, &error.to_string())),
+    }
 }
 
 /// What a deploy sends for `rule` on `tenant` (none for a dry run): the body

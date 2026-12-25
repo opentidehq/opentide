@@ -151,7 +151,7 @@ accessors! {
         BareSearch => [search_items],
         SearchCommand => [search_token, search_expression],
         WhereCommand => [where_token, predicate],
-        EvalCommand => [eval_token, assignments, comma_token],
+        EvalCommand => [eval_token, assignments, exprs, comma_token],
         StatsCommand => [stats_token, chart_token, geostats_token, command_options, stats_items, comma_token, over_clause, by_clause, chart_where],
         RexCommand => [rex_token, command_options, field_token, comma_token, strs],
         TableCommand => [table_token, field_names, comma_token],

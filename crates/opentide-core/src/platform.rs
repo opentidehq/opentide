@@ -282,6 +282,12 @@ mod tests {
             assert_eq!(json, format!("\"{text}\""));
             assert_eq!(serde_json::from_str::<PlatformId>(&json).unwrap(), platform);
         }
+        assert_eq!(
+            serde_json::from_str::<PlatformId>("3")
+                .unwrap_err()
+                .to_string(),
+            "invalid type: integer `3`, expected a built-in platform identifier at line 1 column 1"
+        );
         for unknown in [
             "",
             "my_plugin",

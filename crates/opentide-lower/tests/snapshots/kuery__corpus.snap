@@ -1,0 +1,5 @@
+---
+source: crates/opentide-lower/tests/languages/../common/mod.rs
+---
+1 queries: 0 with neither, 0 with a box, 1 with an open value
+     1  open kuery:mapping

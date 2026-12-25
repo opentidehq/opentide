@@ -348,6 +348,9 @@ pub(super) struct Unsent {
     pub file: Option<std::path::PathBuf>,
     /// The field path: from the root of that file, else below the block.
     pub path: Vec<String>,
+    /// `exclusion_adds_alerts`, or the code of what the platform cannot
+    /// compile on the block as sent.
+    pub code: &'static str,
     pub message: String,
 }
 
@@ -377,9 +380,15 @@ pub(super) fn modified_adds_alerts(
             .iter()
             .any(|tenant| compiler::applies(entry, tenant, context.today))
     };
+    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool| {
+        target
+            .adds_alerts(entry, file)
+            .map(|message| (codes::EXCLUSION_ADDS_ALERTS, message))
+            .or_else(|| target.cannot_compile(entry))
+    };
     let judged = |entry: &Exclusion, file: bool| {
-        (reaches(entry) && before.adds_alerts(entry, file).is_none())
-            .then(|| after.adds_alerts(entry, file))
+        (reaches(entry) && judge(&before, entry, file).is_none())
+            .then(|| judge(&after, entry, file))
             .flatten()
     };
     let mut found = Vec::new();
@@ -388,19 +397,20 @@ pub(super) fn modified_adds_alerts(
         .get("exclusions")
         .filter(|written| !written.is_null());
     for (index, entry) in compiler::read(own, id).iter().flatten().enumerate() {
-        if let Some(message) = judged(entry, false) {
+        if let Some((code, message)) = judged(entry, false) {
             let key = if entry.raw.is_some() { "raw" } else { "match" };
             let path = ["exclusions".to_owned(), index.to_string(), key.to_owned()];
             found.push(Unsent {
                 file: None,
                 path: path.to_vec(),
+                code,
                 message,
             });
         }
     }
     let shared = compiler::targeting(&context.file, uuid, Some(&sent), platform);
     for entry in shared.iter().flatten() {
-        let Some(message) = judged(&entry.exclusion, true) else {
+        let Some((code, message)) = judged(&entry.exclusion, true) else {
             continue;
         };
         // On the entry of its file, as `file_issues` places one: the block
@@ -414,6 +424,7 @@ pub(super) fn modified_adds_alerts(
         found.push(Unsent {
             file: context.file.files.get(layer).map(|path| shown_file(path)),
             path: path.map(str::to_owned).to_vec(),
+            code,
             message,
         });
     }
@@ -811,6 +822,7 @@ fn query_key(platform: PlatformId) -> &'static str {
         PlatformId::Datadog => "queries",
         PlatformId::Exabeam => "sequences",
         PlatformId::GoogleSecops => "events",
+        PlatformId::Sysdig => "condition",
         _ => "query",
     }
 }
@@ -826,6 +838,8 @@ fn block_queries(block: &Json, platform: PlatformId) -> Vec<String> {
     match block.get(query_key(platform)) {
         Some(Json::Array(queries)) => queries.iter().filter_map(text).collect(),
         Some(Json::Str(written)) if !written.trim().is_empty() => vec![written.clone()],
+        // A tuning may add exceptions only, and takes entries all the same.
+        _ if platform == PlatformId::Sysdig => vec![String::new()],
         _ => text(block).into_iter().collect(),
     }
 }
@@ -851,8 +865,8 @@ fn joined(mut all: Vec<Variant>, next: Vec<Variant>) -> Vec<Variant> {
 
 /// What only a compiled query shows of an entry.
 struct QueryFault {
-    /// `exclusion_query`, `exclusion_operator_unsupported` or
-    /// `exclusion_field`.
+    /// `exclusion_query`, `exclusion_operator_unsupported`,
+    /// `exclusion_field` or `exclusion_duplicate`.
     code: &'static str,
     message: String,
     culprit: Culprit,
@@ -877,12 +891,17 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
     let mut faults: IndexMap<(Vec<String>, String), QueryFault> = IndexMap::new();
     for variant in &block.variants {
         for fault in &variant.faults {
-            if !matches!(
-                fault.finding.code,
-                codes::EXCLUSION_QUERY
-                    | codes::EXCLUSION_OPERATOR_UNSUPPORTED
-                    | codes::EXCLUSION_FIELD
-            ) {
+            // Two entries of one name are the `schema` check's finding.
+            let reserved = fault.finding.code == codes::EXCLUSION_DUPLICATE
+                && fault.culprit == Culprit::Together;
+            if !reserved
+                && !matches!(
+                    fault.finding.code,
+                    codes::EXCLUSION_QUERY
+                        | codes::EXCLUSION_OPERATOR_UNSUPPORTED
+                        | codes::EXCLUSION_FIELD
+                )
+            {
                 continue;
             }
             let mut field_path = vec!["configurations".to_owned(), platform.to_owned()];
@@ -905,6 +924,8 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
                         field_path.push(condition.to_string());
                     }
                 }
+                // A Sysdig block's own exception with a name opentide writes.
+                Culprit::Together if reserved => field_path.push("exceptions".to_owned()),
                 Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
                 Culprit::Workspace(_) | Culprit::Together => {
                     field_path.push(query_key_of(platform).to_owned());

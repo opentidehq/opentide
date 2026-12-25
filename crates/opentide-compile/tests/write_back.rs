@@ -2438,6 +2438,11 @@ fn no_platform_writes_a_query_with_compiled_exclusions_back() {
             assert!(!expressible(Kind::Rule, "google_secops", "text"));
             continue;
         }
+        // Sysdig's are exceptions of the rule, which no write-back writes.
+        if platform == PlatformId::Sysdig {
+            assert!(!expressible(Kind::Rule, "sysdig", "details.exceptions"));
+            continue;
+        }
         let (_, path) = held
             .iter()
             .find(|(name, _)| *name == platform.as_str())

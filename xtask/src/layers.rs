@@ -1240,6 +1240,7 @@ mod tests {
                 ("opentide-exabeam", None),
                 ("opentide-falco", None),
                 ("opentide-kql", None),
+                ("opentide-kuery", None),
                 ("opentide-lucene", None),
                 ("opentide-mir", None),
                 ("opentide-parse", None),

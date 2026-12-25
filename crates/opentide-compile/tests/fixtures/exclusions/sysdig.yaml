@@ -1,0 +1,867 @@
+platform: sysdig
+base:
+- name: known_shells
+  fields:
+  - proc.pname
+  comps:
+  - '='
+  values:
+  - - cron
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: container.name
+      is: BUILD-01
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_build_agent
+    fields:
+    - container.name
+    comps:
+    - glob
+    values:
+    - - '[bB][uU][iI][lL][dD]-01'
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: container.name
+      is:
+      - BUILD-01
+      - build-02
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_build_agents
+    fields:
+    - container.name
+    comps:
+    - glob
+    values:
+    - - '[bB][uU][iI][lL][dD]-01'
+    - - '[bB][uU][iI][lL][dD]-02'
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: fd.sport
+      is: 443
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_tls_port
+    fields:
+    - fd.sport
+    comps:
+    - '='
+    values:
+    - - '443'
+- name: is-number-list
+  exclusions:
+  - name: tls-ports
+    match:
+    - field: fd.sport
+      is:
+      - 443
+      - 8443
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_tls_ports
+    fields:
+    - fd.sport
+    comps:
+    - '='
+    values:
+    - - '443'
+    - - '8443'
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: proc.cmdline
+      contains: Qualys
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_qualys_agent
+    fields:
+    - proc.cmdline
+    comps:
+    - glob
+    values:
+    - - '*[qQ][uU][aA][lL][yY][sS]*'
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: container.name
+      starts_with: svc_
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_service_accounts
+    fields:
+    - container.name
+    comps:
+    - glob
+    values:
+    - - '[sS][vV][cC]_*'
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: container.name
+      ends_with: .lab.example
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_lab_hosts
+    fields:
+    - container.name
+    comps:
+    - glob
+    values:
+    - - '*.[lL][aA][bB].[eE][xX][aA][mM][pP][lL][eE]'
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: fd.snet
+      cidr: 10.20.0.0/24
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_scanner_range
+    fields:
+    - fd.snet
+    comps:
+    - '='
+    values:
+    - - 10.20.0.0/24
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: fd.snet
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_scanner_ranges
+    fields:
+    - fd.snet
+    comps:
+    - '='
+    values:
+    - - 10.20.0.0/24
+    - - 192.0.2.16/28
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: fd.snet
+      cidr: 2001:db8::/32
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_scanner_v6
+    fields:
+    - fd.snet
+    comps:
+    - '='
+    values:
+    - - 2001:db8::/32
+- name: number-and-network
+  exclusions:
+  - name: scanner-ports
+    match:
+    - field: fd.snet
+      cidr: 10.20.0.0/24
+    - field: fd.sport
+      is:
+      - 443
+      - 8443
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_scanner_ports
+    fields:
+    - fd.snet
+    - fd.sport
+    comps:
+    - '='
+    - '='
+    values:
+    - - 10.20.0.0/24
+      - '443'
+    - - 10.20.0.0/24
+      - '8443'
+- name: two-numeric-exclusions
+  exclusions:
+  - name: build-users
+    match:
+    - field: user.uid
+      is: 2001
+  - name: scanner-range
+    match:
+    - field: fd.snet
+      cidr: 10.20.0.0/24
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_build_users
+    fields:
+    - user.uid
+    comps:
+    - '='
+    values:
+    - - '2001'
+  - name: opentide_scanner_range
+    fields:
+    - fd.snet
+    comps:
+    - '='
+    values:
+    - - 10.20.0.0/24
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: container.name
+      is:
+      - BUILD-01
+      - build-02
+    - field: proc.cmdline
+      contains: -EncodedCommand
+    - field: fd.sport
+      is: 443
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_build_agents_encoded_ps
+    fields:
+    - container.name
+    - proc.cmdline
+    - fd.sport
+    comps:
+    - glob
+    - glob
+    - '='
+    values:
+    - - '[bB][uU][iI][lL][dD]-01'
+      - '*-[eE][nN][cC][oO][dD][eE][dD][cC][oO][mM][mM][aA][nN][dD]*'
+      - '443'
+    - - '[bB][uU][iI][lL][dD]-02'
+      - '*-[eE][nN][cC][oO][dD][eE][dD][cC][oO][mM][mM][aA][nN][dD]*'
+      - '443'
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: container.name
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: proc.cmdline
+      contains: Qualys
+    - field: container.name
+      starts_with: scan-
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_build_agent
+    fields:
+    - container.name
+    comps:
+    - glob
+    values:
+    - - '[bB][uU][iI][lL][dD]-01'
+  - name: opentide_qualys_agent
+    fields:
+    - proc.cmdline
+    - container.name
+    comps:
+    - glob
+    - glob
+    values:
+    - - '*[qQ][uU][aA][lL][yY][sS]*'
+      - '[sS][cC][aA][nN]-*'
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: proc.cmdline
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_odd_path
+    fields:
+    - proc.cmdline
+    comps:
+    - glob
+    values:
+    - - '"[cC]:\\\\[tT][oO][oO][lL][sS]\\\\\"[sS][cC][aA][nN]\" ([xX]64)/[aA]+[bB].[eE][xX][eE]"'
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: proc.cmdline
+      contains: 50%*?
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_stars
+    fields:
+    - proc.cmdline
+    comps:
+    - glob
+    values:
+    - - '"*50%[*][?]*"'
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: container.name) or (1==1
+      is: x
+  refused: exclusion_field
+- name: number-contains
+  exclusions:
+  - name: x
+    match:
+    - field: fd.sport
+      contains: '44'
+  refused: exclusion_operator_unsupported
+- name: cidr-on-an-address
+  exclusions:
+  - name: x
+    match:
+    - field: fd.sip
+      cidr: 10.0.0.0/8
+  refused: exclusion_operator_unsupported
+- name: raw
+  exclusions:
+  - name: r
+    raw: proc.name = x
+  refused: exclusion_operator_unsupported
+- name: is-text-without-letters
+  exclusions:
+  - name: numbered
+    match:
+    - field: container.name
+      is:
+      - 10-2
+      - 7 7
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_numbered
+    fields:
+    - container.name
+    comps:
+    - '='
+    values:
+    - - '"10-2"'
+    - - '"7 7"'
+- name: is-a-number-on-a-text
+  exclusions:
+  - name: numbered
+    match:
+    - field: container.name
+      is: 443
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_numbered
+    fields:
+    - container.name
+    comps:
+    - '='
+    values:
+    - - '"443"'
+- name: is-boolean
+  exclusions:
+  - name: privileged
+    match:
+    - field: container.privileged
+      is: true
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_privileged
+    fields:
+    - container.privileged
+    comps:
+    - '='
+    values:
+    - - 'true'
+- name: is-address
+  exclusions:
+  - name: scanner
+    match:
+    - field: fd.sip
+      is:
+      - 10.20.0.7
+      - 2001:db8::7
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_scanner
+    fields:
+    - fd.sip
+    comps:
+    - '='
+    values:
+    - - 10.20.0.7
+    - - 2001:db8::7
+- name: caseless-script
+  exclusions:
+  - name: host
+    match:
+    - field: container.name
+      is: 構築-Host
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_host
+    fields:
+    - container.name
+    comps:
+    - glob
+    values:
+    - - '"構築-[hH][oO][sS][tT]"'
+- name: letter-outside-ascii
+  exclusions:
+  - name: host
+    match:
+    - field: container.name
+      is: zürich
+  refused: exclusion_operator_unsupported
+- name: starts-with-a-dash
+  exclusions:
+  - name: flag
+    match:
+    - field: proc.cmdline
+      starts_with: '-1'
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_flag
+    fields:
+    - proc.cmdline
+    comps:
+    - glob
+    values:
+    - - '"-1*"'
+- name: a-list-name-is-a-text
+  exclusions:
+  - name: listed
+    match:
+    - field: proc.cmdline
+      contains: run shell_binaries
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_listed
+    fields:
+    - proc.cmdline
+    comps:
+    - glob
+    values:
+    - - '"*[rR][uU][nN] [sS][hH][eE][lL][lL]_[bB][iI][nN][aA][rR][iI][eE][sS]*"'
+- name: number-too-large
+  exclusions:
+  - name: x
+    match:
+    - field: fd.sport
+      is: 65979
+  refused: exclusion_operator_unsupported
+- name: text-on-a-number
+  exclusions:
+  - name: x
+    match:
+    - field: fd.sport
+      is: https
+  refused: exclusion_operator_unsupported
+- name: is-on-a-network
+  exclusions:
+  - name: x
+    match:
+    - field: fd.snet
+      is: 10.20.0.7
+  refused: exclusion_operator_unsupported
+- name: list-field
+  exclusions:
+  - name: x
+    match:
+    - field: fd.types
+      is: ipv4
+  refused: exclusion_operator_unsupported
+- name: unknown-field
+  exclusions:
+  - name: x
+    match:
+    - field: proc.nmae
+      is: nc
+  refused: exclusion_field
+- name: reserved-exception-name
+  base:
+  - name: opentide_mine
+    fields:
+    - proc.pname
+    values:
+    - - cron
+  exclusions:
+  - name: x
+    match:
+    - field: fd.sport
+      is: 443
+  refused: exclusion_duplicate
+- name: windows-contains
+  part: windows
+  exclusions:
+  - name: sysmon
+    match:
+    - field: proc.cmdline
+      contains: Program Files\Sysmon
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_sysmon
+    fields:
+    - proc.cmdline
+    comps:
+    - icontains
+    values:
+    - - '"PROGRAM FILES\\SYSMON"'
+- name: windows-contains-a-path
+  part: windows
+  exclusions:
+  - name: sysmon
+    match:
+    - field: proc.cmdline
+      contains: Windows\Sysmon
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_sysmon
+    fields:
+    - proc.cmdline
+    comps:
+    - icontains
+    values:
+    - - '"WINDOWS\\SYSMON"'
+- name: windows-is
+  part: windows
+  exclusions:
+  - name: x
+    match:
+    - field: proc.cmdline
+      is: cmd.exe
+  refused: exclusion_operator_unsupported
+- name: windows-list-name
+  part: windows
+  exclusions:
+  - name: x
+    match:
+    - field: proc.cmdline
+      contains: run shell_binaries now
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - proc.cmdline
+    comps:
+    - icontains
+    values:
+    - - '"RUN SHELL_BINARIES NOW"'
+- name: tuning-of-an-unknown-rule-contains
+  part: tuning
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: proc.cmdline
+      contains: Qualys
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_qualys_agent
+    fields:
+    - proc.cmdline
+    comps:
+    - icontains
+    values:
+    - - '"QUALYS"'
+- name: tuning-of-an-unknown-rule-is
+  part: tuning
+  exclusions:
+  - name: x
+    match:
+    - field: container.name
+      is: build-01
+  refused: exclusion_operator_unsupported
+- name: cloud-source
+  part: awscloudtrail
+  exclusions:
+  - name: deployer
+    match:
+    - field: ct.user
+      ends_with: -Deploy
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_deployer
+    fields:
+    - ct.user
+    comps:
+    - glob
+    values:
+    - - '*-[dD][eE][pP][lL][oO][yY]'
+- name: event-type
+  exclusions:
+  - name: x
+    match:
+    - field: evt.type
+      is:
+      - execve
+      - OpenAt
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - evt.type
+    comps:
+    - '='
+    values:
+    - - execve
+    - - openat
+- name: event-type-contains
+  exclusions:
+  - name: x
+    match:
+    - field: evt.type
+      contains: exec
+  refused: exclusion_operator_unsupported
+- name: event-type-unknown
+  exclusions:
+  - name: x
+    match:
+    - field: evt.type
+      is: opne
+  refused: exclusion_operator_unsupported
+- name: fraction-on-a-text
+  exclusions:
+  - name: x
+    match:
+    - field: container.image.tag
+      is: 1.1
+  refused: exclusion_operator_unsupported
+- name: version-in-quotes
+  exclusions:
+  - name: x
+    match:
+    - field: container.image.tag
+      is: '1.10'
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - container.image.tag
+    comps:
+    - '='
+    values:
+    - - '"1.10"'
+- name: byte-buffer
+  exclusions:
+  - name: x
+    match:
+    - field: evt.buffer
+      is: 5
+  refused: exclusion_operator_unsupported
+- name: negative-number
+  exclusions:
+  - name: x
+    match:
+    - field: proc.pid
+      is: -1
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - proc.pid
+    comps:
+    - '='
+    values:
+    - - '-1'
+- name: mapped-address
+  exclusions:
+  - name: x
+    match:
+    - field: fd.sip
+      is: ::ffff:10.20.0.7
+  refused: exclusion_operator_unsupported

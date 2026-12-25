@@ -119,7 +119,7 @@ fn command_words_glue_like_tree_sitter() {
         ("| fiel-ds", true),
         ("| st*ats", true),
         ("| head-x", false),
-        ("| table-a b", false),
+        ("| table-a b", true),
         ("| a.b c", true),
         ("| a:b", true),
     ]);
@@ -223,4 +223,163 @@ fn second_review_a_dedup_option_takes_a_name_or_a_boolean() {
         ("| dedup keepevents=true a", true),
         ("| dedup keepevents=x a", true),
     ]);
+}
+
+/// Whether the engine reports a syntax error.
+fn reports(query: &str, code: &str) -> bool {
+    opentide_spl::analyze(query)
+        .diagnostics
+        .iter()
+        .any(|d| d.code == code)
+}
+
+fn refused(query: &str) -> bool {
+    reports(query, "spl_parse_error")
+}
+
+fn unknown_command(query: &str) -> bool {
+    reports(query, "spl_unknown_command")
+}
+
+/// What Splunk 10.6.1's parser takes and refuses, asked of `/services/search/parser` (#5018), with
+/// the macros `m` (`x=1`) and `f(1)` defined.
+#[test]
+fn macros_strings_comments_and_blanks_are_read_as_splunk_reads_them() {
+    for query in [
+        // A macro may stand for an assignment of `eval`.
+        "| makeresults | eval `m`",
+        "| makeresults | eval y=2, `m`",
+        "| makeresults | eval `m`, y=2",
+        "| makeresults | eval `m`, `m`",
+        "| makeresults | eval `m` + 1",
+        "| makeresults | eval `f(\n1\n)`",
+        // Spaces and tabs inside a macro's backticks.
+        "| makeresults | eval ` m `",
+        "| makeresults | where ` m `",
+        "| makeresults | eval `f(1) `",
+        "index=a `\tm`",
+        "index=a ` m`",
+        // A backslash takes a line feed.
+        "| makeresults | eval x=\"a\\\nb\"",
+        "| makeresults | eval x=\"a\\\n\"",
+        "| makeresults | eval x='a\\\nb'",
+        "index=a \"a\\\nb\"",
+        // A comment ends at the first three backticks.
+        "index=a ```x``````y``` b",
+        "index=a ```x````m` b",
+        "| makeresults ```x``````y``` | eval x=1",
+        // No-break space and the like are text, in a search and in a string.
+        "index=a foo\u{a0}bar",
+        "| makeresults | eval x=\"a\u{a0}b\"",
+    ] {
+        assert!(!refused(query), "{query:?}");
+    }
+    for query in [
+        "| makeresults | eval `m` y=2",
+        "| makeresults | eval x=1 `m`",
+        "index=a `m\n`",
+        "index=a `\nm`",
+        "index=a `f (1)`",
+        "index=a `f(1) b`",
+        "index=a ` `",
+        "index=a `(1)`",
+        "index=a ```x````` b",
+        "index=a ```x````m``` b",
+        "| makeresults | eval x=1\u{a0}+\u{a0}1",
+        "| makeresults | where x=1\u{3000}AND\u{3000}y=2",
+        "| makeresults |\u{a0}eval x=1",
+    ] {
+        assert!(refused(query), "{query:?}");
+    }
+}
+
+/// A backslash keeps a backtick as text in a search and in a macro's arguments, and a second
+/// backslash gives it back its meaning (#5020). Each verdict is Splunk 10.6's.
+#[test]
+fn an_escaped_backtick_is_read_as_splunk_reads_it() {
+    for query in [
+        "index=a b\\`c",
+        "index=a \\` b",
+        "index=\\`a",
+        "index=a a\\`b=c",
+        "index=a (b\\`)",
+        "index=a NOT \\`b",
+        "index=a [search b\\`c]",
+        "index=a \\`b | stats count",
+        "index=a \\``m`",
+        "index=a `f(\\`)` b",
+        "index=a `f(1\\`,2)`",
+        "index=a `f(\"\\`\")`",
+        // Three backticks are a comment's, whatever stands before them.
+        "index=a \\```c``` b",
+        "index=a x\\```c``` b",
+        "index=a \\\\```c``` b",
+    ] {
+        assert!(!refused(query), "{query:?}");
+    }
+    for query in [
+        "index=a \\\\`b",
+        "index=a \\``",
+        "index=a \\```",
+        "index=a \\````m`",
+        "index=a `f(\\\\`)`",
+        "index=a `f(\\``)`",
+        "index=a `m\\`",
+        "index=a `\\`m`",
+        "| makeresults | eval x=\\`m`",
+        "| makeresults | where \\`f(1)`",
+    ] {
+        assert!(refused(query), "{query:?}");
+    }
+}
+
+/// The text scans of the lints read an escaped quote or backtick as the lexer does: it hides
+/// nothing after it (#5020).
+#[test]
+fn an_escaped_quote_or_backtick_hides_no_command() {
+    for query in [
+        "index=a \\\"b | nosuchcommand c\\\"",
+        "index=a \\`f(1) | nosuchcommand x\\`",
+        "index=a \\'b | nosuchcommand c\\'",
+    ] {
+        assert!(unknown_command(query), "{query:?}");
+    }
+    assert!(!unknown_command("index=a \"b | nosuchcommand c\""));
+}
+
+/// Splunk takes every word of a command's arguments for a field name, whatever its characters
+/// (#5043). Asked of Splunk 10.6 for each command and each word.
+#[test]
+fn a_field_name_may_hold_any_character_of_a_word() {
+    let words = [
+        "größe", "é", "a字b", "a\\b", "\\a", "a\\`b", "a%b", "a;b", "a#b", "a&b", "a?b", "a^b",
+        "a~b", "#a", "$a", ".a", "/a", ":a", "}a", "a\u{a0}b", "user's", "'a", ".1a",
+    ];
+    for word in words {
+        for query in [
+            format!("fields {word}"),
+            format!("fields - {word}"),
+            format!("table {word}, x"),
+            format!("stats count by {word}"),
+            format!("stats sum({word}) as {word}"),
+            format!("eventstats count by x {word}"),
+            format!("chart count over {word} by x"),
+            format!("rename {word} as x, x as {word}"),
+            format!("sort {word}"),
+            format!("sort - {word}"),
+            format!("dedup {word}"),
+            format!("rex field={word} \"(?<x>.)\""),
+            format!("mvexpand {word}"),
+            format!("fillnull value=0 {word}"),
+            format!("lookup t {word} OUTPUT x"),
+        ] {
+            let query = format!("| makeresults | {query}");
+            assert!(!refused(&query), "{query:?}");
+        }
+    }
+    // A sign is a name's own where the command reads none.
+    for word in ["-a.b", "-a-b", "-", "+a"] {
+        let query = format!("| makeresults | stats sum({word}) by {word}");
+        assert!(!refused(&query), "{query:?}");
+    }
 }

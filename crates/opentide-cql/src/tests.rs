@@ -1458,3 +1458,24 @@ fn a_comment_before_an_assignment_reads_as_a_blank() {
         }
     }
 }
+
+/// Where a filter stops short (here at a stray comma), `:=` starts an assignment
+/// only after a plain name: a quoted or an indexed one is more free text.
+#[test]
+fn an_assignment_after_a_filter_needs_a_plain_field() {
+    let assigns = |query: &str| {
+        parser::parse(query)
+            .0
+            .descendants()
+            .any(|node| node.kind() == syntax::SyntaxKind::ASSIGNMENT)
+    };
+    for (query, assignment) in [
+        ("x=1 , b := 1", true),
+        ("x=1 , \"b\" := 1", false),
+        ("x=1 , b[0] := 1", false),
+        ("\"b\" := 1", true),
+        ("404 := 1", true),
+    ] {
+        assert_eq!(assigns(query), assignment, "{query}");
+    }
+}

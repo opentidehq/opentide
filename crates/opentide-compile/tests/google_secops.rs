@@ -15,6 +15,7 @@ use opentide_compile::google_secops::{
     tenant_instance, verify_request,
 };
 use opentide_compile::{Json, Owned, Rule, preview};
+use opentide_core::stitched::Whose;
 use opentide_schema::objects::platform::GoogleSecopsConfig;
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
@@ -496,7 +497,9 @@ fn each_tenants_exclusions_end_its_events() {
             &Vocabularies::bundled(),
             &workspace.configuration().resolved,
         )
-        .unwrap();
+        .unwrap()
+        // Before the exclusion expires, whatever the date.
+        .with_today(jiff::civil::date(2027, 1, 1));
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let object = index.get("rule", uuid).unwrap();
@@ -510,6 +513,25 @@ fn each_tenants_exclusions_end_its_events() {
             let line = "    not ($e.principal.hostname = \"build-01\" nocase)\n";
             assert!(lab.contains(line), "{lab}");
             assert_eq!(lab.replace(line, ""), soc);
+            // Whose each part is, of the whole rule: the author's text is the rule of a
+            // tenant that no entry is for.
+            let written = google_secops::assemble_written(cx, rule, "lab").unwrap();
+            assert_eq!(written.query, lab);
+            assert_eq!(written.entries.len(), 1);
+            let at = lab.find(line).unwrap();
+            for piece in &written.pieces {
+                let part = lab.get(piece.start..piece.end).unwrap();
+                match piece.of {
+                    Whose::Query(from) => assert_eq!(Some(part), soc.get(from..from + part.len())),
+                    Whose::Entry(entry) => {
+                        assert_eq!((entry, part), (0, line.trim_end()));
+                        assert_eq!(piece.start, at);
+                    }
+                }
+            }
+            assert_eq!(written.pieces.len(), 3);
+            let alone = google_secops::assemble_written(cx, rule, "soc").unwrap();
+            assert_eq!((alone.query, alone.entries), (soc, Vec::new()));
         },
     );
     run(&with("{field: $e.target.port, is: 0}"), &|cx, rule| {

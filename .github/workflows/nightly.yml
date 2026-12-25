@@ -99,6 +99,74 @@ jobs:
           path: target/nextest/ci/junit.xml
           retention-days: 14
 
+  # The Rust, Python and Node tests with the wall clock 400 days ahead (scripts/ci/ahead.sh), so a
+  # test with a date in it that expires fails here, not one day on every pull request (#5025). Only
+  # the test programs see that clock: the compiler, and so its cache, do not.
+  tests-ahead:
+    name: Tests 400 days ahead
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      INSTA_UPDATE: "no"
+      OPENTIDE_PYTHON: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.COVERAGE_PYTHON }}
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0,cargo-nextest@0.9.154
+          cache: full-set-${{ runner.os }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: bindings/node/package-lock.json
+      # The features a push's `build` tests with (scripts/ci/changes.py).
+      - name: The workspace's test features
+        id: features
+        run: python scripts/ci/changes.py --features
+      - name: Rust
+        env:
+          FEATURES: ${{ steps.features.outputs.features }}
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/scripts/ci/ahead.sh
+        run: |
+          read -ra feature_args <<< "${FEATURES}"
+          cargo nextest run --locked --profile ci --workspace "${feature_args[@]}"
+      # The wheel tests install from PyPI, whose certificate has expired by then.
+      - name: Python
+        if: ${{ !cancelled() }}
+        run: |
+          uv sync --group dev
+          scripts/ci/ahead.sh uv run --no-sync pytest tests/ --ignore=tests/test_ci \
+            --ignore=tests/test_cli/e2e/test_wheel_install_regression.py \
+            -m "not full_set and not gitlab_ci_lint" -n 6 --no-cov
+      - name: Node
+        if: ${{ !cancelled() }}
+        working-directory: bindings/node
+        run: |
+          npm ci
+          node build.mjs --profile develop
+          ../../scripts/ci/ahead.sh node --test test/*.test.mjs
+
   # The cross-SDK conformance suite (UC-5.4, #839): every operation of
   # tests/conformance/manifest.json on the tide corpus, the heavy workspace,
   # the fault workspace and each configuration fault, through the Rust, Python
@@ -663,6 +731,7 @@ jobs:
     name: Report
     needs:
       - engine-test-os
+      - tests-ahead
       - conformance
       - elastic-sweep
       - lsp-parity

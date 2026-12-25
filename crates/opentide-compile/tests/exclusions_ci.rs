@@ -178,6 +178,7 @@ fn the_header_records_each_option_that_is_not_the_default() {
         job.rearm = false;
         job.pr = false;
         job.issue = false;
+        job.unused = Some("30d".into());
     });
     assert_eq!(
         exclusions_options(&file(&changed)),
@@ -619,4 +620,94 @@ fn an_amended_clean_up_commit_is_a_persons_and_a_jobs_own_is_refreshed() {
     assert_eq!(status, 0, "{calls}");
     assert!(calls.contains("holds commits"), "{calls}");
     assert_eq!(workspace.remote(&["rev-parse", BRANCH]), theirs);
+}
+
+/// `--exclusions-unused`: each provider's job backtests over the window with
+/// the tenants' backtest credentials, and no other pipeline changes.
+#[test]
+fn the_window_of_unused_reaches_the_run_with_the_backtest_credentials() {
+    for provider in [Provider::GitHub, Provider::GitLab, Provider::Azure] {
+        let text = |unused: Option<&str>| {
+            let mut options = with(provider, |job| job.unused = unused.map(str::to_owned));
+            options
+                .backtest_credentials
+                .insert("sentinel".into(), vec!["AZURE_READER_SECRET".into()]);
+            if provider == Provider::GitLab {
+                render(&options).unwrap()
+            } else {
+                file(&options)
+            }
+        };
+        let on = text(Some("30d"));
+        assert!(
+            on.contains(
+                "opentide --json exclusions hygiene --rearm --unused 30d --format markdown"
+            ),
+            "{on}"
+        );
+        assert!(on.contains("AZURE_READER_SECRET"), "{on}");
+        assert!(on.contains("AZURE_CLIENT_SECRET"), "{on}");
+        data(&on);
+        let off = text(None);
+        assert!(
+            !off.contains("--unused") && !off.contains("AZURE_READER_SECRET"),
+            "{off}"
+        );
+    }
+}
+
+/// Azure has no issue: an exclusion that removed nothing is a warning there,
+/// and what needs a person still fails the run.
+#[test]
+fn an_azure_run_warns_of_an_unused_exclusion_and_does_not_fail_for_it() {
+    let text = file(&with(Provider::Azure, |job| {
+        job.unused = Some("30d".into());
+    }));
+    let script = data(&text)
+        .get("jobs")
+        .and_then(Json::as_array)
+        .and_then(|jobs| {
+            jobs[0]
+                .get("strategy")?
+                .get("runOnce")?
+                .get("deploy")?
+                .get("steps")?
+                .as_array()?
+                .last()?
+                .get("script")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .unwrap()
+        .replace("$(OPENTIDE_HYGIENE)", "$HYGIENE");
+    let workspace = Workspace::new();
+    let reports = workspace.work().join("opentide-reports");
+    std::fs::create_dir_all(&reports).unwrap();
+    let unused = r#""unused":{"window":"30d","owners":[{"owner":"soc"}],"not_judged":0}"#;
+    let nothing = r#""expiring":[],"over_lifetime":[]"#;
+    for (report, hygiene, fails) in [
+        (format!("{{{nothing},\"targets\":[],{unused}}}"), "0", 0),
+        // The backtest did not run.
+        (format!("{{{nothing},\"targets\":[]}}"), "0", 0),
+        (
+            format!("{{{nothing},\"targets\":[{{\"result\":\"rearmed\"}}],{unused}}}"),
+            "0",
+            0,
+        ),
+        (
+            format!("{{{nothing},\"targets\":[{{\"result\":\"left\"}}]}}"),
+            "0",
+            1,
+        ),
+        (
+            format!(r#"{{"expiring":[1],"over_lifetime":[],"targets":[],{unused}}}"#),
+            "0",
+            1,
+        ),
+        (format!("{{{nothing},\"targets\":[]}}"), "1", 1),
+    ] {
+        std::fs::write(reports.join("exclusions.json"), &report).unwrap();
+        let (status, _, _) = workspace.run(&script, &[("HYGIENE", hygiene)]);
+        assert_eq!(status, fails, "{report}");
+    }
 }

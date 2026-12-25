@@ -1,0 +1,1 @@
+- **`opentide setup ci --exclusions-unused 30d` has the nightly job list the exclusions that removed no alert** ([#4467](https://github.com/opentidehq/opentide/issues/4467)). The job backtests the deployed rules over the window, and its issue lists the candidates by owner. On Azure they are a warning in the run.

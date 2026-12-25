@@ -8,6 +8,8 @@
 //! (`specs/mir.md`, M10). A draft that fails it is not given out; the whole
 //! query is then one box, which says that much and no more.
 
+mod guide;
+
 use opentide_mir::{Checked, DEEPEST, Json, Kind, Problem};
 use vstd::prelude::*;
 
@@ -52,6 +54,31 @@ pub struct Outline {
     pub stages: Vec<Place>,
     /// What the lowering says it left out, or took apart.
     pub aside: Vec<Place>,
+}
+
+/// Where a draft keeps a connective or a stage.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hint {
+    /// In the part with this number, of those that say where they are: it is
+    /// that part, or in the box that part is.
+    Part(usize),
+    /// In what the lowering left out: the place with this number.
+    Aside(usize),
+    /// Nowhere that was found.
+    Nowhere,
+}
+
+/// Where a draft keeps each connective and each stage ([`Guide::of`]). It is
+/// only where [`seal`] looks: one that is wrong has the draft refused, and
+/// never lets a loss through.
+#[verus_verify]
+#[derive(Debug, Default)]
+pub struct Guide {
+    /// Of each of [`Outline::shapes`].
+    pub shapes: Vec<Hint>,
+    /// Of each of [`Outline::stages`].
+    pub stages: Vec<Hint>,
 }
 
 /// Why a draft is not given out.
@@ -203,7 +230,7 @@ pub open spec fn keeps(j: Json, o: Outline) -> bool {
 
 /// The module a draft is, if it is well formed, every place in it is inside the
 /// text, every connective is there as written, and every stage is there, in a
-/// box, or said to be left out.
+/// box, or said to be left out: whatever the guide says.
 ///
 /// # Errors
 ///
@@ -215,11 +242,11 @@ pub open spec fn keeps(j: Json, o: Outline) -> bool {
             *outline,
         ),
 )]
-pub fn seal(draft: Json, outline: &Outline, len: usize) -> Result<Checked, Broken> {
+pub fn seal(draft: Json, outline: &Outline, guide: &Guide, len: usize) -> Result<Checked, Broken> {
     if !inside(&draft, len, DEEPEST) {
         return Err(Broken::Span);
     }
-    if let Some(broken) = lost(&draft, outline) {
+    if let Some(broken) = lost(&draft, outline, guide) {
         return Err(broken);
     }
     match Checked::of(draft) {
@@ -233,7 +260,7 @@ pub fn seal(draft: Json, outline: &Outline, len: usize) -> Result<Checked, Broke
     ensures
         r is None ==> keeps(*draft, *o),
 )]
-fn lost(draft: &Json, o: &Outline) -> Option<Broken> {
+fn lost(draft: &Json, o: &Outline, guide: &Guide) -> Option<Broken> {
     let mut parts: Vec<&Json> = Vec::new();
     gather(draft, &mut parts, DEEPEST);
     let mut k: usize = 0;
@@ -247,8 +274,9 @@ fn lost(draft: &Json, o: &Outline) -> Option<Broken> {
     ))]
     while k < o.shapes.len() {
         let shape = &o.shapes[k];
-        if !connected(draft, parts.as_slice(), shape)
-            && !excused(draft, parts.as_slice(), shape.at, o.aside.as_slice())
+        let hint = hint_at(guide.shapes.as_slice(), k);
+        if !connected(draft, parts.as_slice(), shape, hint)
+            && !excused(draft, parts.as_slice(), shape.at, o.aside.as_slice(), hint)
         {
             return Some(Broken::Shape(shape.at));
         }
@@ -265,8 +293,9 @@ fn lost(draft: &Json, o: &Outline) -> Option<Broken> {
     ))]
     while k < o.stages.len() {
         let at = o.stages[k];
-        if !placed(draft, parts.as_slice(), at)
-            && !excused(draft, parts.as_slice(), at, o.aside.as_slice())
+        let hint = hint_at(guide.stages.as_slice(), k);
+        if !placed(draft, parts.as_slice(), at, hint)
+            && !excused(draft, parts.as_slice(), at, o.aside.as_slice(), hint)
         {
             return Some(Broken::Stage(at));
         }
@@ -275,7 +304,17 @@ fn lost(draft: &Json, o: &Outline) -> Option<Broken> {
     None
 }
 
-/// Whether one of a draft's parts is a connective of the query.
+/// The hint of one of them, which a guide may not have.
+#[verus_verify]
+fn hint_at(hints: &[Hint], k: usize) -> Hint {
+    if k < hints.len() {
+        hints[k]
+    } else {
+        Hint::Nowhere
+    }
+}
+
+/// Whether the part a hint names is a connective of the query.
 #[verus_spec(r =>
     requires
         forall|i: int| 0 <= i < parts@.len() ==> within(*#[trigger] parts@[i], *draft),
@@ -286,26 +325,20 @@ fn lost(draft: &Json, o: &Outline) -> Option<Broken> {
     not(verus_keep_ghost),
     expect(unused_variables, reason = "the proof names the draft")
 )]
-fn connected(draft: &Json, parts: &[&Json], shape: &Shape) -> bool {
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= parts@.len(),
-            forall|i: int| 0 <= i < parts@.len() ==> within(*#[trigger] parts@[i], *draft),
-        decreases parts@.len() - i,
-    ))]
-    while i < parts.len() {
-        let part = parts[i];
-        if is_at(part, shape.at) && joins(part, shape) {
-            proof! { assert(within(*part, *draft) && connects(*part, *shape)); }
-            return true;
-        }
-        i += 1;
+fn connected(draft: &Json, parts: &[&Json], shape: &Shape, hint: Hint) -> bool {
+    let Hint::Part(n) = hint else {
+        return false;
+    };
+    if n >= parts.len() {
+        return false;
     }
-    false
+    let part = parts[n];
+    let r = is_at(part, shape.at) && joins(part, shape);
+    proof! { assert(within(*part, *draft) && (r ==> connects(*part, *shape))); }
+    r
 }
 
-/// Whether one of them is at a place.
+/// Whether the part a hint names is at a place.
 #[verus_spec(r =>
     requires
         forall|i: int| 0 <= i < parts@.len() ==> within(*#[trigger] parts@[i], *draft),
@@ -316,25 +349,19 @@ fn connected(draft: &Json, parts: &[&Json], shape: &Shape) -> bool {
     not(verus_keep_ghost),
     expect(unused_variables, reason = "the proof names the draft")
 )]
-fn placed(draft: &Json, parts: &[&Json], at: Place) -> bool {
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= parts@.len(),
-            forall|i: int| 0 <= i < parts@.len() ==> within(*#[trigger] parts@[i], *draft),
-        decreases parts@.len() - i,
-    ))]
-    while i < parts.len() {
-        if is_at(parts[i], at) {
-            proof! { assert(within(*parts@[i as int], *draft)); }
-            return true;
-        }
-        i += 1;
+fn placed(draft: &Json, parts: &[&Json], at: Place, hint: Hint) -> bool {
+    let Hint::Part(n) = hint else {
+        return false;
+    };
+    if n >= parts.len() {
+        return false;
     }
-    false
+    let r = is_at(parts[n], at);
+    proof! { assert(within(*parts@[n as int], *draft)); }
+    r
 }
 
-/// Whether a place is in what was left out, or in a box.
+/// Whether what a hint names was left out, or is a box, and holds a place.
 #[verus_spec(r =>
     requires
         forall|i: int| 0 <= i < parts@.len() ==> within(*#[trigger] parts@[i], *draft),
@@ -345,37 +372,28 @@ fn placed(draft: &Json, parts: &[&Json], at: Place) -> bool {
     not(verus_keep_ghost),
     expect(unused_variables, reason = "the proof names the draft")
 )]
-fn excused(draft: &Json, parts: &[&Json], at: Place, aside: &[Place]) -> bool {
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= aside@.len(),
-        decreases aside@.len() - i,
-    ))]
-    while i < aside.len() {
-        let around = aside[i];
-        if around.0 <= at.0 && at.1 <= around.1 {
-            proof! { assert(holds(aside@[i as int], at)); }
-            return true;
+fn excused(draft: &Json, parts: &[&Json], at: Place, aside: &[Place], hint: Hint) -> bool {
+    match hint {
+        Hint::Aside(n) => {
+            if n >= aside.len() {
+                return false;
+            }
+            let around = aside[n];
+            let r = around.0 <= at.0 && at.1 <= around.1;
+            proof! { assert(r ==> holds(aside@[n as int], at)); }
+            r
         }
-        i += 1;
-    }
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= parts@.len(),
-            forall|i: int| 0 <= i < parts@.len() ==> within(*#[trigger] parts@[i], *draft),
-        decreases parts@.len() - i,
-    ))]
-    while i < parts.len() {
-        let part = parts[i];
-        if holds_in_box(part, at) {
-            proof! { assert(within(*part, *draft) && boxes(*part, at)); }
-            return true;
+        Hint::Part(n) => {
+            if n >= parts.len() {
+                return false;
+            }
+            let part = parts[n];
+            let r = holds_in_box(part, at);
+            proof! { assert(within(*part, *draft) && (r ==> boxes(*part, at))); }
+            r
         }
-        i += 1;
+        Hint::Nowhere => false,
     }
-    false
 }
 
 /// Whether a part is a box around a place.

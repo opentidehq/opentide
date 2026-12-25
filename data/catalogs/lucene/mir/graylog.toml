@@ -1,0 +1,78 @@
+# What a search of Graylog means, as the detection MIR needs to know it
+# (specs/mir.md, "Profiles"; #4520): the ten answers, and the values nobody
+# states. The operators are operators.toml.
+#
+# "Graylog 7.0" in a `source` is what a server of that release, on OpenSearch
+# 2.19.1, answered to the query, on six messages sent as GELF. Those answers are
+# cases in crates/opentide-lower/tests/cases/lucene.json.
+
+profile = "lucene_graylog/1"
+language = "lucene"
+
+[[answer]]
+to = "letter case"
+says = "Exact for every field but three, patterns and regular expressions too. `source` is kept in lower case and asked in lower case; a regular expression of it is lowered whole, so its `\\D` is `\\d`. `message` and `full_message` are cut into words, whose case is ignored. `AND`, `OR`, `NOT` and `TO` are operators in upper case only."
+status = "measured"
+source = "https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html and Graylog 7.0 with OpenSearch 2.19.1: `source:WEB*` finds `Web-01`"
+
+[[answer]]
+to = "missing"
+says = "Every clause is true or false. One of a field without a value is false, and `NOT` turns that to true. `f:*` and `_exists_:f` ask whether there is a value."
+status = "measured"
+source = "https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html and Graylog 7.0 with OpenSearch 2.19.1: `NOT nope:x` finds every message"
+
+[[answer]]
+to = "lists"
+says = "A clause holds when one of the values meets it, and two clauses may be met by two values. A range with two ends asks both of one value."
+status = "measured"
+source = "Graylog 7.0 with OpenSearch 2.19.1: for n = [1, 2], `n:(>1 AND <7)` holds"
+
+[[answer]]
+to = "conversion"
+says = "A field has the type of the first value its index took: a text, a number, or a date for a text that is one in ISO 8601. A text the field cannot read finds nothing, and the search goes on. A number with a fraction is kept with the 24 bits of a `float`, which a module does not follow."
+status = "measured"
+source = "Graylog 7.0 with OpenSearch 2.19.1: `n:abc` finds nothing and `NOT n:abc` everything; `ts:2024-03-06` finds each time of that day"
+
+[[answer]]
+to = "order"
+says = "Texts are in the order of their code points, also addresses, which are texts here; numbers and dates in their own. The query itself orders no result."
+status = "measured"
+source = "Graylog 7.0 with OpenSearch 2.19.1: `ip:>10.0.0.1` finds `::1`"
+
+[[answer]]
+to = "limits"
+says = "None. The event definition says when it raises an event."
+status = "documented"
+source = "https://go2docs.graylog.org/current/interacting_with_your_log_data/event_definitions.html"
+
+[[answer]]
+to = "time"
+says = "`timestamp` is asked in its one format, `2024-03-06 10:17:36.123`, or from `now`; any other text finds nothing. The definition's window is a filter beside the query."
+status = "measured"
+source = "Graylog 7.0 with OpenSearch 2.19.1: `timestamp:2024-03-06` finds nothing"
+
+[[answer]]
+to = "empty input"
+says = "No message gives no row."
+status = "measured"
+source = "Graylog 7.0 with OpenSearch 2.19.1"
+
+[[answer]]
+to = "fields"
+says = "`timestamp` is $time. `streams`, `gl2_*` and names that begin with `_` are of the server and not of the message, and are boxes, as is a name with a `*`. A name of the Graylog Schema that Illuminate keeps in lower case, or cuts into words, may be kept so or as any other: which is open. A server refuses a pattern that begins with a wildcard unless `allow_leading_wildcard_searches` is set, and runs nothing: a module says what the query asks."
+status = "measured"
+source = "https://schema.graylog.org and Graylog 7.0 with OpenSearch 2.19.1"
+
+[[answer]]
+to = "words"
+says = "As the standard analyzer cuts them: letters, digits and `_`, joined by `.`, `'` and `:` between letters and by `.`, `'`, `,` and `;` between digits; `_` alone is none. A text finds any of its words, a phrase all of them in a row. A text without a word is no clause: `message:\"-\" AND n:1` is `n:1`. A pattern is of one word, and finds none where it has a character that no word has. A word past 255 characters, a symbol, and a script without spaces are not followed."
+status = "measured"
+source = "Graylog 7.0 with OpenSearch 2.19.1: `message:brown-f*` does not find `Brown-fox`"
+
+[[open]]
+name = "schema"
+reason = "The index template says whether the field is lower-cased, or cut into words, as the Graylog Schema has it, or kept as it is, and nobody gave it."
+
+[[open]]
+name = "version"
+reason = "A template of the site may make the field a version, whose parts are compared as numbers, and nobody gave it."

@@ -61,7 +61,7 @@ syntax, lexer, parser, `.ungram` or their tests: they are YARA-X's). "File or di
 | checks | `src/check.rs` | file or directory | always: the one walk, each token handed to the highlight |
 | highlight | `src/highlight.rs` | file or directory | always: a token's capture from its kind and parent |
 | assists | `src/assist.rs` | file or directory | always: hover, completion, signature help |
-| catalog | `src/catalog.rs`, `src/catalog_model.rs` | file or directory, file | when `data/catalogs/<id>/` exists |
+| catalog | `src/catalog.rs`, `src/catalog_model.rs` | file or directory, file | when `data/catalogs/<id>/` holds more than `mir/` |
 | unit tests | `src/tests.rs` | file | optional |
 | lexer corpus | `tests/lexer_corpus.rs` | file | always |
 | parser corpus | `tests/parser_corpus.rs` | file | always |

@@ -4979,6 +4979,206 @@ configurations:
         );
     }
 
+    /// Validation of a Sysdig block with one entry, whose filter is `filter`.
+    fn on_sysdig(block: &str, filter: &str) -> Validation {
+        let fs = excluding("sysdig", &entry("a", ""));
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sysdig:\n    status: X\n{block}    exclusions:\n      \
+                     - name: a\n        reason: r\n        owner: o\n        {filter}\n",
+                rule(U1, "A")
+            ),
+        );
+        on_pinned_day(&fs)
+    }
+
+    const SYSCALL: &str = "    condition: evt.type = execve\n";
+    const WINDOWS: &str = "    source: windows\n    condition: evt.type = 1\n";
+
+    /// sysdig-1.1, "Exclusions": what a Falco exception cannot hold is found
+    /// on the entry, with what to write instead where there is something.
+    #[test]
+    fn what_falco_cannot_compile_is_found_where_it_is_written() {
+        const AT: &str = "configurations.sysdig.exclusions.0";
+        let operator = "exclusion_operator_unsupported";
+        for (block, filter, code, key, says) in [
+            (
+                SYSCALL,
+                "match: [{field: proc.name, is: b}, {field: fd.sip, cidr: 10.0.0.0/8}]",
+                operator,
+                "match.1",
+                "write `fd.snet`",
+            ),
+            (
+                SYSCALL,
+                "match: [{field: fd.snet, is: 10.0.0.1}]",
+                operator,
+                "match.0",
+                "write `cidr`",
+            ),
+            (
+                SYSCALL,
+                "match: [{field: fd.sport, is: 65979}]",
+                operator,
+                "match.0",
+                "from 0 to 65535",
+            ),
+            (
+                SYSCALL,
+                "match: [{field: fd.sip, is: 10.0.0}]",
+                operator,
+                "match.0",
+                "an IP address",
+            ),
+            (
+                SYSCALL,
+                "match: [{field: proc.name, contains: É}]",
+                operator,
+                "match.0",
+                "a to z only",
+            ),
+            (
+                WINDOWS,
+                "match: [{field: proc.name, ends_with: b}]",
+                operator,
+                "match.0",
+                "`contains` compiles",
+            ),
+            (
+                SYSCALL,
+                "match: [{field: proc.nmae, is: b}]",
+                "exclusion_field",
+                "match.0",
+                "the event source `syscall`",
+            ),
+            (
+                SYSCALL,
+                "match: [{field: name, is: b}]",
+                "exclusion_field",
+                "match.0.field",
+                "not a Falco field",
+            ),
+            (
+                SYSCALL,
+                "raw: 'proc.name = b'",
+                operator,
+                "raw",
+                "write `match`",
+            ),
+        ] {
+            let validation = on_sysdig(block, filter);
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{filter}"
+            );
+            let found = all(&validation);
+            let message = &found.iter().find(|d| d.code == code).unwrap().message;
+            assert!(message.contains(says), "{filter}: {message}");
+        }
+    }
+
+    /// What Falco reads otherwise than the entry says it, each with what to
+    /// write instead.
+    #[test]
+    fn a_value_falco_reads_otherwise_is_refused() {
+        for (filter, says) in [
+            ("{field: evt.type, contains: exec}", "write `is`"),
+            ("{field: evt.type, is: opne}", "no event Falco knows"),
+            (
+                "{field: container.image.tag, is: 1.10}",
+                "write it in quotes",
+            ),
+            ("{field: evt.buffer, is: 5}", "no text and no number"),
+            ("{field: evt.rawarg.data, is: 5}", "no text and no number"),
+            ("{field: thread.cpu, is: 0.5}", "0.5 on `thread.cpu`"),
+            ("{field: fd.sip, is: '::ffff:10.0.0.1'}", "write `10.0.0.1`"),
+        ] {
+            let validation = on_sysdig(SYSCALL, &format!("match: [{filter}]"));
+            let found = all(&validation);
+            let refused: Vec<_> = found
+                .iter()
+                .filter(|d| d.code.starts_with("exclusion_"))
+                .collect();
+            assert_eq!(refused.len(), 1, "{filter}");
+            assert_eq!(
+                refused[0].code, "exclusion_operator_unsupported",
+                "{filter}"
+            );
+            assert!(refused[0].message.contains(says), "{}", refused[0].message);
+        }
+    }
+
+    /// The other side of the test above, and the one name a block's own
+    /// exception cannot have beside an entry.
+    #[test]
+    fn what_falco_compiles_is_no_finding() {
+        for (block, filter) in [
+            (SYSCALL, "match: [{field: 'proc.aname[2]', starts_with: b}]"),
+            (SYSCALL, "match: [{field: fd.sip, is: '::1'}]"),
+            (WINDOWS, "match: [{field: proc.name, contains: b}]"),
+            (SYSCALL, "match: [{field: evt.type, is: [open, Execve]}]"),
+            (SYSCALL, "match: [{field: user.loginuid, is: -1}]"),
+            (
+                "    append_to_rule: Mine\n",
+                "match: [{field: fd.sport, is: 1}]",
+            ),
+        ] {
+            assert_eq!(exclusion_codes(&on_sysdig(block, filter)), [], "{filter}");
+        }
+        let taken = "    condition: evt.type = execve\n    exceptions:\n    - name: opentide_x\n      \
+                     fields: [proc.name]\n      comps: ['=']\n      values: [[b]]\n";
+        let codes = on_sysdig(taken, "match: [{field: proc.name, is: b}]");
+        assert_eq!(
+            exclusion_codes(&codes),
+            [(
+                "exclusion_duplicate",
+                Severity::Error,
+                "configurations.sysdig.exceptions".to_owned()
+            )]
+        );
+    }
+
+    /// A modifier that makes the rule a `windows` one on a tenant leaves an
+    /// entry the deploy there refuses: `validate` says so on the entry.
+    #[test]
+    fn a_modifier_can_leave_an_entry_that_does_not_compile() {
+        let on_a_modified_tenant = |filter: &str| {
+            let fs = excluding("sysdig", &entry("a", ""));
+            fs.write(
+                "/ws/.opentide/configurations/platforms/sysdig.toml",
+                "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n\n[[modifiers]]\nname = \
+                 \"win\"\n[modifiers.conditions]\ntenants = [\"prod\"]\n[modifiers.set]\nsource = \
+                 \"windows\"\n",
+            );
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  sysdig:\n    status: X\n{SYSCALL}    exclusions:\n      \
+                     - name: a\n        reason: r\n        owner: o\n        match: [{filter}]\n",
+                    rule(U1, "A")
+                ),
+            );
+            on_pinned_day(&fs)
+        };
+        let refused = on_a_modified_tenant("{field: proc.name, is: b}");
+        let code = "exclusion_operator_unsupported";
+        assert_eq!(
+            exclusion_codes(&refused),
+            [(
+                code,
+                Severity::Error,
+                "configurations.sysdig.exclusions.0.match".to_owned()
+            )]
+        );
+        let found = all(&refused);
+        let message = &found.iter().find(|d| d.code == code).unwrap().message;
+        assert!(message.contains("after modifier \"win\""), "{message}");
+        let taken = on_a_modified_tenant("{field: proc.name, contains: b}");
+        assert_eq!(exclusion_codes(&taken), []);
+    }
+
     /// google-secops-1.0, "Exclusions": an entry is a line of `events`, so it
     /// reads one of its event variables, and the compiled section passes the
     /// YARA-L check.
