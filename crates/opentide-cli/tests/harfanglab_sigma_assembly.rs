@@ -888,10 +888,33 @@ fn generated() -> Vec<String> {
     all
 }
 
+/// How many tests share the scalars: together they are too slow for a pull request (#5329).
+const PARTS: usize = 4;
+
 #[test]
-fn every_scalar_is_written_in_the_style_deploy_writes_it() {
+fn every_scalar_is_written_in_the_style_deploy_writes_it_part_0() {
+    scalars_are_written_in_the_style_deploy_writes_them(0);
+}
+
+#[test]
+fn every_scalar_is_written_in_the_style_deploy_writes_it_part_1() {
+    scalars_are_written_in_the_style_deploy_writes_them(1);
+}
+
+#[test]
+fn every_scalar_is_written_in_the_style_deploy_writes_it_part_2() {
+    scalars_are_written_in_the_style_deploy_writes_them(2);
+}
+
+#[test]
+fn every_scalar_is_written_in_the_style_deploy_writes_it_part_3() {
+    scalars_are_written_in_the_style_deploy_writes_them(PARTS - 1);
+}
+
+fn scalars_are_written_in_the_style_deploy_writes_them(part: usize) {
     let mut failures = Vec::new();
-    for text in TRICKY.iter().map(|s| (*s).to_owned()).chain(generated()) {
+    let texts = TRICKY.iter().map(|s| (*s).to_owned()).chain(generated());
+    for text in texts.skip(part).step_by(PARTS) {
         for (place, deployed, tide) in places(&text) {
             let analysed = analysed_or_none(&tide);
             if analysed.as_deref() != Some(deployed.as_str()) {
