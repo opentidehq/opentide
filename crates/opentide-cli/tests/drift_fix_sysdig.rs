@@ -484,3 +484,48 @@ fn a_dry_run_plans_the_deploys_on_the_workspace_the_write_back_leaves() {
         "{requests:?}"
     );
 }
+
+#[test]
+fn a_definition_left_on_the_tenant_names_the_full_run_that_deletes_it() {
+    use wiremock::matchers::{method, path};
+    let (rt, server) = tenant_holding(&["gitlab-runner"], "Managed detections");
+    let ws = drift_workspace(&server.uri());
+    // The state records an append that `sysdig.toml` no longer holds, and the
+    // tenant still has it.
+    record(
+        ws.path(),
+        &[
+            json!({"append": false, "id": LIST_ID.to_string(), "kind": "list", "name": "ci_runners", "version": 3}),
+            json!({"append": true, "id": "5121", "kind": "list", "name": "shell_binaries", "version": 1}),
+        ],
+    );
+    rt.block_on(
+        Mock::given(method("GET"))
+            .and(path("/api/secure/falco/lists/5121"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": 5121, "name": "shell_binaries", "append": true, "origin": "Secure UI",
+                "version": 1, "items": {"items": ["zsh"]}
+            })))
+            .mount(&server),
+    );
+    let (_, document, err) = run_fix(
+        ws.path(),
+        &["--to", "tenant", "--kind", "sysdig_falco_definition"],
+    );
+    let rows = fix_rows(&document);
+    let row = list_row(&rows, "shell_binaries");
+    assert_eq!(text(row, "result"), "reported", "{row:?}\n{err}");
+    assert_eq!(text(row, "reason_code"), "full_run_needed");
+    let next: Vec<&str> = document
+        .get("next_actions")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|action| action.get("command").and_then(Json::as_str))
+        .collect();
+    // The command keeps the run's `--json`.
+    assert_eq!(
+        next,
+        ["opentide --json deploy --strategy RELEASE --dry-run"]
+    );
+}

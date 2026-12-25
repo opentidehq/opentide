@@ -2769,3 +2769,518 @@ fn explain_query_answers_a_query_and_a_rule() {
     };
     assert_eq!(stdin["isError"], true, "{stdin}");
 }
+
+/// The index says which object files it could not take, and why: one that
+/// does not parse, one that repeats a UUID, one inside another's folder.
+#[test]
+fn the_index_lists_the_files_it_did_not_take() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let rules = ws.join("objects/rules");
+    std::fs::write(rules.join("broken.yaml"), "name: [unclosed\n").unwrap();
+    let copy = rules.join("zz-copy.yaml");
+    std::fs::copy(rules.join("rule-0001-sentinel-kql.yaml"), &copy).unwrap();
+    std::fs::create_dir_all(rules.join("folder")).unwrap();
+    std::fs::write(
+        rules.join("folder.yaml"),
+        "name: F\nmetadata: {uuid: 00000000-0000-4000-8003-0000000000f1, schema: rule::1.0}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        rules.join("folder/inner.yaml"),
+        "name: I\nmetadata: {uuid: 00000000-0000-4000-8003-0000000000f2, schema: rule::1.0}\n",
+    )
+    .unwrap();
+    let index = read(&server(&ws), "opentide://index");
+    let ends = |value: &Value, end: &str| Path::new(value.as_str().unwrap()).ends_with(end);
+
+    let parse = &index["parse_errors"][0];
+    assert!(ends(&parse["path"], "objects/rules/broken.yaml"), "{parse}");
+    assert_eq!(parse["object_type"], "rule");
+    assert_eq!(parse["code"], "yaml_parse");
+    assert!(!parse["error"].as_str().unwrap().is_empty());
+
+    let duplicate = &index["duplicate_files"][0];
+    assert!(
+        ends(&duplicate["path"], "rule-0001-sentinel-kql.yaml"),
+        "{duplicate}"
+    );
+    assert_eq!(duplicate["object_type"], "rule");
+    assert_eq!(duplicate["uuid"], SENTINEL_RULE);
+    assert_eq!(
+        duplicate["message"],
+        format!("UUID {SENTINEL_RULE} is also used by objects/rules/zz-copy.yaml")
+    );
+
+    let nested = &index["nested_object_files"][0];
+    assert!(ends(&nested["path"], "folder/inner.yaml"), "{nested}");
+    assert!(ends(&nested["folder"], "objects/rules"), "{nested}");
+    assert_eq!(nested["object_type"], "rule");
+}
+
+/// A schema `paths.toml` names under its own file is served by the key it is
+/// listed under; a platform file without its `[platform]` table adds no
+/// block template.
+#[test]
+fn configured_schema_files_and_platform_templates_are_served() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    std::fs::write(
+        ws.join(".opentide/configurations/paths.toml"),
+        "[artifacts.schemas]\nthreat = \"house-style.json\"\n\
+         [paths.exports]\nroot = \"out\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join(".opentide/configurations/platforms/datadog.toml"),
+        "platform = \"off\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(ws.join(".opentide/schemas")).unwrap();
+    std::fs::write(
+        ws.join(".opentide/schemas/house-style.json"),
+        r#"{"title": "House"}"#,
+    )
+    .unwrap();
+    let server = server(&ws);
+    assert_eq!(
+        read(&server, "opentide://schemas/threat"),
+        json!({"title": "House"})
+    );
+    let systems = read(&server, "opentide://templates/systems");
+    assert!(systems["sentinel"].is_string(), "{systems}");
+    assert!(systems.get("datadog").is_none(), "{systems}");
+    let exports = read(&server, "opentide://index")["paths"]["tide"]["exports"].clone();
+    assert!(
+        Path::new(exports.as_str().unwrap()).ends_with("ws/out"),
+        "{exports}"
+    );
+}
+
+/// The object vocabularies hold each named object, with its values as they
+/// are written, and each complete signal of an objective.
+#[test]
+fn an_object_vocabulary_keeps_named_objects_and_complete_signals() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    std::fs::write(
+        ws.join("objects/threats/odd.yaml"),
+        "name: Odd\nmetadata: {uuid: 00000000-0000-4000-8001-0000000000aa, schema: threat::1.0, \
+         tlp: 3}\nactor:\n  aliases: [Fox, Owl]\nthreat: none\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("objects/threats/nameless.yaml"),
+        "metadata: {uuid: 00000000-0000-4000-8001-0000000000ab, schema: threat::1.0}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("objects/objectives/signals.yaml"),
+        "name: Signals\nmetadata: {uuid: 00000000-0000-4000-8002-0000000000aa, schema: \
+         objective::1.0}\nobjective:\n  priority: 2\n  signals:\n    - {name: no uuid}\n    \
+         - {uuid: 00000000-0000-4000-8099-0000000000a1, name: ''}\n    \
+         - {uuid: '', name: no id}\n    \
+         - {uuid: 00000000-0000-4000-8099-0000000000a2, name: Whole}\n",
+    )
+    .unwrap();
+    let server = server(&ws);
+    let threats = read(&server, "opentide://vocabularies/threat")["entries"].clone();
+    let odd = &threats["00000000-0000-4000-8001-0000000000aa"];
+    assert_eq!(odd["extra"]["tlp"], 3, "{odd}");
+    assert_eq!(odd["extra"]["aliases"], json!(["Fox", "Owl"]), "{odd}");
+    assert_eq!(odd["description"], "", "{odd}");
+    // The index lists the vocabulary's entry itself, before it is typed.
+    let listed = &read(&server, "opentide://index")["vocabs"]["threat"]["entries"]["00000000-0000-4000-8001-0000000000aa"];
+    assert_eq!(listed["description"], "", "{listed}");
+    assert!(
+        threats
+            .get("00000000-0000-4000-8001-0000000000ab")
+            .is_none(),
+        "{threats}"
+    );
+    let entries = read(&server, "opentide://vocabularies/objective")["entries"].clone();
+    let mut signals: Vec<&str> = entries
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|entry| entry["name"].as_str())
+        .filter(|name| name.starts_with("Signals::"))
+        .collect();
+    signals.sort_unstable();
+    assert_eq!(signals, ["Signals::Whole"]);
+    assert_eq!(
+        entries["00000000-0000-4000-8002-0000000000aa"]["extra"]["priority"], 2,
+        "{entries}"
+    );
+}
+
+/// `deployment_status` gives what the state file records per platform, the
+/// block's tenants, and a note where a platform keeps no state.
+#[test]
+fn deployment_status_reports_recorded_ids_tenants_and_platforms_without_state() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let path = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replacen(
+        "configurations:\n  sentinel:\n",
+        "configurations:\n  harfanglab:\n    sigma: {condition: x}\n  graylog:\n    \
+         tenants: [lab]\n  sentinel:\n",
+        1,
+    );
+    std::fs::write(&path, text).unwrap();
+    let states = ws.join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    let shard = states.join(format!("{SENTINEL_RULE}.json"));
+    std::fs::write(
+        &shard,
+        format!(
+            r#"{{"object_uuid": "{SENTINEL_RULE}", "platforms": {{"graylog": {{"lab": "65f0c0ffee0123456789abcd"}},
+                "sentinel_one": {{"a": "1111111111111111111", "b": "2222222222222222222"}}}}, "schema": "deployment.state::1.0"}}"#
+        ),
+    )
+    .unwrap();
+    let server = server(&ws);
+    let report = call(&server, "deployment_status", json!({"uuid": SENTINEL_RULE}));
+    assert_eq!(
+        report["platforms"]["graylog"],
+        json!({"deployed": true, "rule_id": "65f0c0ffee0123456789abcd", "external_ids": {"lab": "65f0c0ffee0123456789abcd"},
+               "tenants": ["lab"]}),
+        "{report}"
+    );
+    // Recorded for a platform the rule has no block for: two tenants, so no
+    // one rule id.
+    assert_eq!(
+        report["platforms"]["sentinel_one"],
+        json!({"deployed": true, "rule_id": null, "external_ids": {"a": "1111111111111111111", "b": "2222222222222222222"},
+               "tenants": []}),
+        "{report}"
+    );
+    let sigma = &report["platforms"]["harfanglab"];
+    assert_eq!(sigma["deployed"], false, "{sigma}");
+    assert!(
+        sigma["note"]
+            .as_str()
+            .unwrap()
+            .starts_with("opentide records no deployment state for harfanglab: "),
+        "{sigma}"
+    );
+    assert!(report.get("state_error").is_none(), "{report}");
+
+    // A state file that cannot be read is reported beside the blocks.
+    std::fs::write(&shard, "{not json").unwrap();
+    let broken = call(&server, "deployment_status", json!({"uuid": SENTINEL_RULE}));
+    assert_eq!(
+        broken["state_error"]["code"], "deployment_state_shape",
+        "{broken}"
+    );
+    assert!(
+        broken["state_error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(SENTINEL_RULE),
+        "{broken}"
+    );
+    assert_eq!(broken["platforms"]["graylog"]["rule_id"], Value::Null);
+
+    let unknown = call(
+        &server,
+        "deployment_status",
+        json!({"uuid": "00000000-0000-4000-8003-00000000ffff"}),
+    );
+    assert_eq!(
+        unknown,
+        json!({"platforms": {}, "uuid": "00000000-0000-4000-8003-00000000ffff",
+               "found": false})
+    );
+}
+
+/// A valid rule's next steps preview a deploy only for a block that some
+/// strategy deploys.
+#[test]
+fn a_valid_rule_offers_no_deploy_preview_for_a_block_nothing_deploys() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let path = ws.join("objects/rules/rule-0001-sentinel-kql.yaml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let block = "    name: Sentinel KQL Rule\n    status: STAGING\n";
+    assert!(text.contains(block), "{text}");
+    let server = server(&ws);
+    let previews = |server: &Server| {
+        let report = call(server, "validate_rule", json!({"uuid": SENTINEL_RULE}));
+        assert_eq!(report["valid"], true, "{report}");
+        report["next_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|action| action["tool"] == "deploy_rule")
+            .count()
+    };
+    assert_eq!(previews(&server), 1);
+    std::fs::write(
+        &path,
+        text.replace(block, "    name: Sentinel KQL Rule\n    status: DESIGN\n"),
+    )
+    .unwrap();
+    assert_eq!(previews(&server), 0);
+    // A rule with no platform block at all is valid, and has none to preview.
+    let (bare, _) = text.split_once("configurations:\n").unwrap();
+    std::fs::write(&path, bare).unwrap();
+    assert_eq!(previews(&server), 0);
+}
+
+/// The context of a tool call made directly, in `cwd`.
+fn tool_context<'a>(
+    env: &'a Env,
+    cwd: Option<&'a Path>,
+    repo: Option<&'a str>,
+) -> super::tools::Context<'a> {
+    super::tools::Context {
+        env,
+        cwd,
+        repo,
+        version: "1.0.0",
+        workspace_problem: None,
+        interrupt: None,
+    }
+}
+
+#[test]
+fn a_deploy_of_no_rule_or_of_a_rule_without_a_block_says_so() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    std::fs::write(
+        ws.join("objects/rules/bare.yaml"),
+        "name: Bare\nmetadata: {uuid: 00000000-0000-4000-8003-0000000000ba, schema: rule::1.0}\n",
+    )
+    .unwrap();
+    let server = server(&ws);
+    let missing = "00000000-0000-4000-8003-00000000ffff";
+    let refused = failed_call(&server, "deploy_rule", json!({"uuid": missing}));
+    assert_eq!(
+        refused,
+        json!({"action": "error", "tenant": null, "rule_id": missing, "status": "not_found",
+               "dry_run": true})
+    );
+    let bare = failed_call(
+        &server,
+        "deploy_rule",
+        json!({"uuid": "00000000-0000-4000-8003-0000000000ba"}),
+    );
+    assert_eq!(
+        bare["message"], "The rule has no platform block to deploy; pass platform",
+        "{bare}"
+    );
+    assert_eq!(bare["platforms"], json!([]), "{bare}");
+}
+
+/// The dry run runs `deploy --dry-run` on the repository `--repo` names,
+/// whatever the working directory; one that stops before its plan is a
+/// failure that says so.
+#[test]
+fn a_dry_run_reads_the_named_repository_and_one_without_a_plan_fails() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let repo = ws.to_string_lossy().into_owned();
+    let env = Env::default();
+    let context = tool_context(&env, None, Some(&repo));
+    let preview =
+        super::deploy::deploy_rule(SENTINEL_RULE, Some("sentinel"), true, &context).unwrap();
+    assert_eq!(
+        preview.get("would_deploy"),
+        Some(&crate::json::Json::Bool(true))
+    );
+
+    let interrupt = crate::app::Interrupt::default();
+    interrupt.request();
+    let stopped = super::tools::Context {
+        interrupt: Some(&interrupt),
+        ..context
+    };
+    let answer =
+        super::deploy::deploy_rule(SENTINEL_RULE, Some("sentinel"), true, &stopped).unwrap();
+    assert_eq!(
+        answer.to_compact(),
+        format!(
+            r#"{{"action":"error","tenant":null,"rule_id":"{SENTINEL_RULE}","status":"failed","dry_run":true,"platform":"sentinel","message":"The dry run produced no plan (exit code 130)","error":"dry_run_failed"}}"#
+        )
+    );
+}
+
+/// A real deploy that ran to its end answers `deploy` with the command's own
+/// message: here the removal of a rule the tenant no longer holds.
+#[test]
+fn a_real_deploy_that_succeeds_answers_with_its_message() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let tenant = runtime.block_on(wiremock::MockServer::start());
+    for (method, status) in [("DELETE", 200), ("GET", 404)] {
+        runtime.block_on(
+            wiremock::Mock::given(wiremock::matchers::method(method))
+                .respond_with(wiremock::ResponseTemplate::new(status).set_body_json(json!({})))
+                .mount(&tenant),
+        );
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let config = ws.join(".opentide/configurations/platforms/elastic.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    let url = tenant.uri();
+    text.push_str(&format!(
+        "\n[[tenants]]\nname = \"lab\"\n[tenants.setup]\nurl = \"{url}\"\n\
+         elasticsearch_url = \"{url}\"\napi_key = \"k\"\n"
+    ));
+    std::fs::write(&config, text).unwrap();
+    let path = ws.join("objects/rules/rule-0009-elastic-kql.yaml");
+    let rule = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        rule.replace("    status: STAGING", "    status: REMOVED"),
+    )
+    .unwrap();
+    let uuid = "00000000-0000-4000-8003-000000000009";
+    let done = call(
+        &server(&ws),
+        "deploy_rule",
+        json!({"uuid": uuid, "platform": "elastic", "dry_run": false}),
+    );
+    let message = done["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.starts_with("Applied 1 rule to 1 tenant · 1 deleted · 0 failed"),
+        "{done}"
+    );
+    assert_eq!(
+        done,
+        json!({"action": "deploy", "tenant": null, "rule_id": uuid, "status": "REMOVED",
+               "dry_run": false, "platform": "elastic", "message": message})
+    );
+}
+
+/// Without `live`, `run_query` sends nothing and shows the call that would,
+/// with every choice the agent made.
+#[test]
+fn run_query_without_live_keeps_every_choice_in_the_call_it_shows() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let refused = failed_call(
+        &server(&ws),
+        "run_query",
+        json!({"query": "", "platform": "elastic", "rule": "r-1",
+               "language": "kuery", "index": "logs-a, logs-b"}),
+    );
+    let step = &refused["next_actions"][0];
+    assert_eq!(
+        step["arguments"],
+        json!({"query": "", "platform": "elastic", "live": true,
+               "rule": "r-1", "language": "kuery", "index": "logs-a, logs-b"}),
+        "{refused}"
+    );
+    // The rule names the query: no text is added after the options.
+    assert_eq!(
+        step["command"],
+        "opentide --json query --platform elastic --rule r-1 --language kuery \
+         --index logs-a --index logs-b",
+        "{refused}"
+    );
+}
+
+/// A live call runs on the repository `--repo` names, not on the folder the
+/// server started in.
+#[test]
+fn a_live_query_reads_the_named_repository() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let elsewhere = scratch.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let server = Server::new(
+        Env::from_pairs(Vec::<(String, String)>::new()),
+        Some(elsewhere),
+        Some(ws.to_string_lossy().into_owned()),
+        "1.0.0",
+        None,
+    );
+    let answer = failed_call(
+        &server,
+        "run_query",
+        json!({"query": "host.name: pc", "platform": "elastic", "live": true}),
+    );
+    assert_eq!(answer["tenants"], json!(["staging"]), "{answer}");
+}
+
+/// The offline check needs no workspace: none found, or one whose
+/// configuration is refused for another reason than a parse error, still has
+/// the query checked. A hint is a note.
+#[test]
+fn a_query_is_checked_offline_without_a_usable_workspace() {
+    let scratch = tempfile::tempdir().unwrap();
+    let empty = scratch.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let retired = corpus(scratch.path());
+    std::fs::write(retired.join(".opentide/configurations/global.toml"), "").unwrap();
+    for folder in [&empty, &retired] {
+        let checked = call(
+            &server(folder),
+            "validate_query",
+            json!({"query": "powershell", "platform": "elastic", "language": "kuery"}),
+        );
+        assert_eq!(checked["valid"], true, "{folder:?}: {checked}");
+        assert_eq!(
+            checked["diagnostics"][0]["severity"], "note",
+            "{folder:?}: {checked}"
+        );
+        assert_eq!(
+            checked["diagnostics"][0]["code"], "kuery_free_text",
+            "{folder:?}: {checked}"
+        );
+    }
+}
+
+/// The exclusion tools answer with why nothing can be said: an
+/// `exclusions.toml` at fault, or a record of applied exclusions that does not
+/// read.
+#[test]
+fn the_exclusion_tools_say_why_exclusions_cannot_be_judged() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    with_exclusion(&ws);
+    let server = server(&ws);
+    let records = ws.join(".opentide/states/exclusions");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(records.join(format!("{SENTINEL_RULE}.json")), "{").unwrap();
+    let document = |tool: &str, args: Value| {
+        let Answer::Result(result) = server.call(tool, &arguments(args)) else {
+            panic!("{tool}: not a result");
+        };
+        serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let unread = document("list_exclusions", json!({}));
+    assert_eq!(unread["code"], "exclusion_state_unreadable", "{unread}");
+    let error = unread["error"].as_str().unwrap();
+    assert!(
+        error.starts_with(&format!(
+            ".opentide/states/exclusions/{SENTINEL_RULE}.json does not read: "
+        )),
+        "{error}"
+    );
+    std::fs::write(
+        ws.join(".opentide/configurations/exclusions.toml"),
+        "[[exclusions]]\nname = \"no reason\"\n",
+    )
+    .unwrap();
+    for (tool, args) in [
+        ("list_exclusions", json!({})),
+        (
+            "explain_exclusions",
+            json!({"rule": SENTINEL_RULE, "tenant": "lab"}),
+        ),
+    ] {
+        let refused = document(tool, args);
+        assert_eq!(refused["code"], "exclusion_invalid", "{tool}: {refused}");
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("exclusions.toml"),
+            "{tool}: {refused}"
+        );
+    }
+}

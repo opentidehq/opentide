@@ -313,3 +313,13 @@ pub enum Plan {
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_within_its_limit_is_kept_whole() {
+        assert!(matches!(plan(&[b"abc"], 3, 3, 1), Plan::Whole));
+    }
+}

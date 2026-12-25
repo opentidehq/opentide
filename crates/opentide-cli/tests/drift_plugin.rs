@@ -295,3 +295,74 @@ fn a_fix_is_sent_to_the_platform_whose_tenant_drifted_not_its_namesake() {
     assert_eq!(fixes[0].get("platform"), Some(&Json::str("acme")));
     assert_eq!(fixes[0].get("result"), Some(&Json::str("applied")));
 }
+
+/// A plugin's platform compiles no exclusions, so the hygiene job judges none of
+/// its targets and still warns about the workspace's own entries.
+#[test]
+fn a_plugin_platform_gives_the_hygiene_job_no_target() {
+    use opentide_cli::commands::exclusions_hygiene;
+
+    opentide_cli::plugins::set_host(Box::new(Plugins));
+    let ws = workspace(&["acme"]);
+    let entry = |name: &str, expires: &str| {
+        format!(
+            "[[exclusions]]\nname = \"{name}\"\nreason = \"r\"\nowner = \"soc\"\n\
+             expires = {expires}\n[exclusions.conditions]\nrules = [\"{RULE}\"]\n\
+             [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"a\"\n"
+        )
+    };
+    write(
+        ws.path(),
+        ".opentide/configurations/exclusions.toml",
+        &format!(
+            "{}{}",
+            entry("live", "2027-01-01"),
+            entry("over", "2026-01-01")
+        ),
+    );
+    let env = Env::from_pairs(Vec::<(String, String)>::new());
+    let never = || false;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let report = exclusions_hygiene::run_with(
+        &exclusions_hygiene::Args::default(),
+        &exclusions_hygiene::Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+            now: "2026-12-23T00:30:00Z".parse().unwrap(),
+            lines: Lines {
+                sink: Arc::new(Mutex::new(std::io::sink())),
+                console: Console {
+                    colour: Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: true,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            debug: false,
+        },
+        &registry(&[&Plugin::new("acme", false)]),
+    );
+    assert_eq!(
+        report.outcome.status,
+        Status::Passed,
+        "{:?}",
+        report.outcome
+    );
+    assert_eq!(report.outcome.data["targets"], Json::Array(Vec::new()));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let expired = report.outcome.data["expired"].as_array().unwrap()[0]
+        .get("entries")
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .map(|entry| entry.get("name").and_then(Json::as_str).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(expired, ["over"]);
+}

@@ -14,10 +14,13 @@ has checked each module by then, and is proved to accept only a well-formed one.
 import importlib.util
 import json
 import math
+import pathlib
 import sys
 
 
 def load(path):
+    # `-I` leaves its directory out, and it reads `mir_regex.py` beside it.
+    sys.path.append(str(pathlib.Path(path).resolve().parent))
     spec = importlib.util.spec_from_file_location("mir_reference", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules["mir_reference"] = module

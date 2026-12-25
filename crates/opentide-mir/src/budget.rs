@@ -54,12 +54,13 @@ impl AtomicInvariantPredicate<(), u64, ()> for Anything {
 pub(crate) struct Budget {
     left: AtomicU64<(), (), Anything>,
     held: AtomicU64<(), (), Anything>,
+    stays: AtomicU64<(), (), Anything>,
 }
 
 impl Budget {
     #[verifier::type_invariant]
     spec fn wf(self) -> bool {
-        self.left.well_formed() && self.held.well_formed()
+        self.left.well_formed() && self.held.well_formed() && self.stays.well_formed()
     }
 
     /// This many steps.
@@ -67,6 +68,7 @@ impl Budget {
         Budget {
             left: AtomicU64::new(Ghost(()), steps, Tracked(())),
             held: AtomicU64::new(Ghost(()), 0, Tracked(())),
+            stays: AtomicU64::new(Ghost(()), 0, Tracked(())),
         }
     }
 
@@ -102,7 +104,7 @@ impl Budget {
         proof {
             use_type_invariant(self);
         }
-        if bytes > MOST_HELD {
+        if bytes > MOST_HELD || self.stays.load() > MOST_HELD - bytes {
             return Err(Ended::Lacks(Lacks::Budget));
         }
         atomic_with_ghost!(&self.held => store(bytes); ghost _g => {});
@@ -116,6 +118,20 @@ impl Budget {
     {
         self.leave(self.held().saturating_add(bytes))?;
         self.spend(bytes / 1024)
+    }
+
+    /// Holds this many bytes until the evaluation ends. They are shared, so
+    /// nobody can say when the last that has them is gone.
+    pub(crate) fn hold_to_the_end(&self, bytes: u64) -> (r: Result<(), Ended>)
+        ensures
+            r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let all = self.stays.load().saturating_add(bytes);
+        atomic_with_ghost!(&self.stays => store(all); ghost _g => {});
+        self.leave(self.held())
     }
 
     /// Takes the steps of making this many rows, which take memory too.

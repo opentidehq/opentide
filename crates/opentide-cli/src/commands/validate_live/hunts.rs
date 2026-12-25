@@ -211,6 +211,11 @@ fn outcome(
 
 #[cfg(test)]
 mod tests {
+    use opentide_connectors::connector::{Completeness, QueryOutcome};
+    use serde_json::{Value, json};
+
+    use super::super::Streak;
+    use super::super::outcome_tests::logged;
     use super::*;
 
     fn rule(text: &str) -> opentide_compile::Rule {
@@ -258,5 +263,198 @@ mod tests {
         ] {
             assert!(of(&rule(none)).is_empty(), "{none}");
         }
+    }
+
+    /// One hunt's answer on tenant `lab`: what is done next, the checks,
+    /// the refusals and the log.
+    struct Answered {
+        next: Result<Next, Early>,
+        report: CheckReport,
+        refused: Vec<String>,
+        events: Vec<Value>,
+        streak: (usize, bool),
+    }
+
+    fn answered(found: Result<LiveCheck, ConnectorError>, timeouts_before: usize) -> Answered {
+        let rule = rule("name: R\nmetadata:\n  uuid: u-1\n");
+        let hunt = Hunt {
+            position: 2,
+            query: "service:web".to_owned(),
+            line: 9,
+        };
+        let refusals = super::super::Refusals::default();
+        let mut run = TenantRun {
+            platform: PLATFORM,
+            tenant: "lab",
+            host: "https://h.invalid",
+            timeout: 5.0,
+            refusals: &refusals,
+            streak: Streak::new(PLATFORM, "lab", "https://h.invalid", 5.0),
+        };
+        run.streak.count = timeouts_before;
+        let mut report = CheckReport::default();
+        let (next, events) = logged(|| outcome(&mut run, &rule, &hunt, found, &mut report));
+        let streak = (run.streak.count, run.streak.ever_answered);
+        let refused = refusals
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|refused| refused.message.clone())
+            .collect();
+        Answered {
+            next,
+            report,
+            refused,
+            events,
+            streak,
+        }
+    }
+
+    /// The hunt's one check: its label and `query` line, else these.
+    fn hunt_check(answered: &Answered) -> Value {
+        assert_eq!(answered.report.checks.len(), 1);
+        let check = &answered.report.checks[0];
+        assert_eq!(
+            (
+                check.rule.as_str(),
+                check.name.as_str(),
+                check.tenant.as_str()
+            ),
+            ("u-1", "R", "lab")
+        );
+        assert_eq!(check.label.as_deref(), Some("hunt 2"));
+        assert_eq!(check.place.file.as_deref(), Some("objects/rules/r.yaml"));
+        assert_eq!(check.place.line, Some(9));
+        json!({"errors": check.errors, "warnings": check.warnings, "code": check.code})
+    }
+
+    fn partial(why: &str) -> LiveCheck {
+        LiveCheck {
+            result: Some(QueryOutcome {
+                columns: Vec::new(),
+                rows: Vec::new(),
+                truncated: false,
+                completeness: Completeness::Partial(why.to_owned()),
+                warnings: Vec::new(),
+                vendor_query_id: None,
+                sent: None,
+                language: None,
+            }),
+            ..LiveCheck::default()
+        }
+    }
+
+    #[test]
+    fn a_hunt_that_runs_passes_with_what_the_search_left_out() {
+        let clean = answered(Ok(LiveCheck::default()), 2);
+        assert!(matches!(clean.next, Ok(Next::Rule)));
+        assert_eq!(clean.streak, (0, true));
+        assert_eq!(
+            hunt_check(&clean),
+            json!({"errors": [], "warnings": [], "code": null})
+        );
+        assert_eq!(
+            clean.events,
+            [json!({
+                "rule_name": "R", "hunt": 2, "tenant": "lab",
+                "event": "valid_query", "level": "info",
+            })]
+        );
+        let warned = answered(Ok(partial("a shard timed out")), 0);
+        assert_eq!(
+            hunt_check(&warned),
+            json!({"errors": [], "warnings": ["a shard timed out"], "code": null})
+        );
+        assert_eq!(
+            warned.events,
+            [json!({
+                "detail": "R (u-1) on lab", "warning": "a shard timed out",
+                "event": "query_validation_warning", "level": "warning",
+            })]
+        );
+    }
+
+    #[test]
+    fn a_hunt_datadog_refuses_is_rejected_and_one_it_cannot_judge_is_unverified() {
+        let refused = ConnectorError::refused(PLATFORM, "lab", Some(400), "bad range on lab", None);
+        let text = refused.text();
+        let rejected = answered(Err(refused), 2);
+        assert!(matches!(rejected.next, Ok(Next::Rule)));
+        assert_eq!(rejected.streak, (0, true));
+        assert_eq!(
+            hunt_check(&rejected),
+            json!({"errors": [text], "warnings": [], "code": null})
+        );
+        assert_eq!(
+            rejected.events,
+            [json!({
+                "detail": "R (u-1) on datadog tenant lab", "reason": text,
+                "event": "query_rejected", "level": "critical",
+            })]
+        );
+        let answer = ConnectorError::inconclusive(PLATFORM, "lab", 500, "HTTP 500 on lab", None);
+        let text = answer.text();
+        let unverified = answered(Err(answer), 2);
+        assert!(matches!(unverified.next, Ok(Next::Rule)));
+        assert_eq!(unverified.streak, (0, true));
+        assert_eq!(
+            hunt_check(&unverified),
+            json!({"errors": [text], "warnings": [], "code": "query_unverified"})
+        );
+        assert_eq!(unverified.events[0]["event"], "query_unverified");
+    }
+
+    #[test]
+    fn a_refused_key_on_a_hunt_fails_the_tenant() {
+        let refused = ConnectorError::authentication(PLATFORM, "lab", Some(403), "key refused");
+        let text = refused.text();
+        let answered = answered(Err(refused), 2);
+        assert!(matches!(answered.next, Ok(Next::Tenant)));
+        assert!(answered.report.checks.is_empty());
+        assert_eq!(answered.streak, (0, true));
+        let message = format!("datadog tenant 'lab': {text}");
+        assert_eq!(answered.refused, std::slice::from_ref(&message));
+        assert_eq!(
+            answered.events,
+            [json!({
+                "platform": "datadog", "tenant": "lab", "error": message,
+                "event": "tenant_check_refused", "level": "critical",
+            })]
+        );
+    }
+
+    #[test]
+    fn a_hunt_with_no_answer_counts_toward_the_tenants_timeouts() {
+        let timeout = || ConnectorError::Timeout {
+            platform: PLATFORM.into(),
+            tenant: "lab".into(),
+            address: "https://h.invalid".into(),
+            seconds: 5,
+        };
+        let first = answered(Err(timeout()), 0);
+        assert!(matches!(first.next, Ok(Next::Rule)));
+        // No answer at all: the tenant has not yet been heard from.
+        assert_eq!(first.streak, (1, false));
+        assert_eq!(
+            hunt_check(&first),
+            json!({
+                "errors": ["no answer within the 5s check timeout (no complete answer from \
+                            https://h.invalid within 5s). Raise it with --check-timeout or \
+                            OPENTIDE_QUERY_CHECK_TIMEOUT, or make the query cheaper"],
+                "warnings": [], "code": "query_check_timeout",
+            })
+        );
+        let third = answered(Err(timeout()), 2);
+        assert!(matches!(
+            third.next,
+            Err(Early::Unreachable(unreachable)) if unreachable.timeouts == 3
+        ));
+        assert!(third.report.checks.is_empty());
+        let cancelled = answered(Err(ConnectorError::Cancelled), 0);
+        assert!(matches!(
+            cancelled.next,
+            Err(Early::Failed(message, None)) if message == "interrupted"
+        ));
+        assert!(cancelled.report.checks.is_empty());
     }
 }

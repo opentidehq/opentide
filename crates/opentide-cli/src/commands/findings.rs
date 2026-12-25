@@ -195,4 +195,15 @@ mod tests {
         assert_eq!(kind_name("issues", true), "warning");
         assert_eq!(kind_name("skipped", true), "skipped");
     }
+
+    #[test]
+    fn a_report_given_an_absolute_path_is_written_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("reports/out.sarif");
+        let elsewhere = dir.path().join("elsewhere");
+        let written = write_report(&output, &elsewhere, "report\n").unwrap();
+        assert_eq!(written, output);
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "report\n");
+        assert!(!elsewhere.exists());
+    }
 }

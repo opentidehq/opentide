@@ -3,8 +3,11 @@
 //!
 //! Verus: out of scope (rule 1): tests
 
-use opentide_mir::{Comparison, Operator, Tokenizer, Value, all_words, change_case, compare, trim};
+use opentide_mir::{
+    Comparison, Cut, Operator, Tokenizer, Value, all_words, change_case, compare, trim,
+};
 use opentide_semantics::truth::Truth;
+use opentide_semantics::unicode::{Mapping, Property};
 use opentide_semantics::words::{Case, TextSide, WordPart};
 use proptest::prelude::*;
 
@@ -47,7 +50,7 @@ fn has(op: Operator, case: Case, s: &str, v: &str) -> bool {
         case,
         convert: None,
     };
-    matches!(compare(by, &text(s), &text(v)), Truth::True)
+    matches!(compare(by, &text(s), &text(v)), Ok(Truth::True))
 }
 
 fn only(mut of: impl Iterator<Item = char>) -> Option<char> {
@@ -177,7 +180,7 @@ fn words_are_cut_as_unicodes_own_test_says() {
 
 #[test]
 fn a_word_test_asks_for_a_part() {
-    let word = |by, part| Operator::Word(by, part);
+    let word = |by, part| Operator::Word(Cut::By(by), part);
     let plain = Tokenizer::LettersDigits;
     for (part, s, v, is) in [
         (WordPart::Whole, "a bc d", "bc", true),
@@ -239,8 +242,43 @@ proptest! {
         s in "[ab1.,'_ ]{0,12}", v in "[ab1.,'_ ]{0,4}",
     ) {
         for by in TOKENIZERS {
-            let given = has(Operator::Word(by, WordPart::Whole), Case::Exact, &s, &v);
+            let given = has(Operator::Word(Cut::By(by), WordPart::Whole), Case::Exact, &s, &v);
             prop_assert_eq!(given, whole(by, &s, &v));
         }
     }
+}
+
+#[test]
+fn the_tables_that_patterns_read_are_the_standard_library_s_too() {
+    let tables = opentide_unicode::categories();
+    assert!(tables.windows(2).all(|two| two[0].1 < two[1].0));
+    let mut spans = tables.iter().peekable();
+    let alphabetic = opentide_unicode::spans(Property::Alphabetic);
+    for c in '\0'..=char::MAX {
+        while spans.peek().is_some_and(|span| span.1 < c) {
+            spans.next();
+        }
+        let category = match spans.peek() {
+            Some(&&(from, _, category)) if from <= c => category,
+            _ => ('C', 'n'),
+        };
+        assert_eq!(category.0 == 'N', c.is_numeric(), "{c:?}");
+        assert_eq!(category == ('C', 'c'), c.is_control(), "{c:?}");
+        // Each letter is alphabetic, and so are some marks and symbols.
+        let is_letter = category.0 == 'L' || category == ('N', 'l');
+        assert!(!is_letter || c.is_alphabetic(), "{c:?}");
+        let at = alphabetic.partition_point(|span| span.1 < c);
+        let held = alphabetic.get(at).is_some_and(|span| span.0 <= c);
+        assert_eq!(held, c.is_alphabetic(), "{c:?}");
+    }
+}
+
+#[test]
+fn what_folds_to_a_character_is_the_folding_turned_round() {
+    let mut folds: Vec<(char, char)> = opentide_unicode::singles(Mapping::Fold)
+        .iter()
+        .map(|&(from, to)| (to, from))
+        .collect();
+    folds.sort_unstable();
+    assert_eq!(opentide_unicode::unfolded(), folds);
 }

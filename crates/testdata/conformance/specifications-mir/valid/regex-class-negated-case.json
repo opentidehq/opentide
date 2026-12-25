@@ -1,0 +1,33 @@
+{
+  "about": "a negated class without regard to letter case",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "f"},
+          "op": "regex",
+          "values": [{"const": "^[^a-c]$"}],
+          "dialect": "pcre",
+          "span": "part",
+          "case": "simple",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "b"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "B"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "d"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["c"]}]}]
+}

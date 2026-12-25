@@ -224,3 +224,110 @@ fn twelve_migrated_entries_compile_to_the_text_they_compiled_to_before() {
     .unwrap();
     assert_eq!(after, before);
 }
+
+#[test]
+fn a_configuration_that_does_not_parse_is_the_runs_error() {
+    let dir = workspace(&[
+        (FILE, RULE),
+        (".opentide/configurations/paths.toml", "[paths\n"),
+    ]);
+    let report = run_in(dir.path(), &args(true));
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    let message = &report.outcome.message;
+    let file = message
+        .strip_suffix(": unclosed table, expected `]`")
+        .unwrap_or_else(|| panic!("{message}"));
+    assert!(
+        std::path::Path::new(file).ends_with(".opentide/configurations/paths.toml"),
+        "{message}"
+    );
+    assert_eq!(text(dir.path(), FILE), RULE);
+}
+
+/// A lifetime the workspace allows can still end past the last date there is.
+#[test]
+fn an_expiry_past_the_last_date_is_refused() {
+    let dir = workspace(&[
+        (FILE, RULE),
+        (
+            ".opentide/configurations/exclusions.toml",
+            "[settings]\nmax_lifetime = \"10000000d\"\n",
+        ),
+    ]);
+    let report = run_in(
+        dir.path(),
+        &Args {
+            expire_in: Some(5_000_000),
+            ..args(true)
+        },
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    // The reason after the flag is the date library's.
+    assert!(
+        report
+            .outcome
+            .message
+            .starts_with("--exclusions-expire-in: "),
+        "{}",
+        report.outcome.message
+    );
+    assert_eq!(text(dir.path(), FILE), RULE);
+}
+
+#[test]
+fn a_workspace_with_no_rule_folder_set_is_migrated_in_objects_rules() {
+    let dir = workspace(&[
+        (FILE, RULE),
+        (
+            ".opentide/configurations/paths.toml",
+            "[paths.objects]\nrule = \"\"\n",
+        ),
+    ]);
+    let report = run_in(dir.path(), &args(true));
+    assert_eq!(
+        data(&report, "changed_files"),
+        &Json::Array(vec![Json::str(FILE)])
+    );
+    assert!(text(dir.path(), FILE).contains("name: legacy-1\n"));
+}
+
+#[test]
+fn a_rule_that_is_not_utf8_is_named_and_the_others_are_rewritten() {
+    let dir = workspace(&[(FILE, RULE)]);
+    std::fs::write(
+        dir.path().join("objects/rules/a.yaml"),
+        b"exclusions: \xff\n",
+    )
+    .unwrap();
+    let report = run_in(dir.path(), &args(true));
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(
+        report.warnings,
+        ["objects/rules/a.yaml: unreadable: not UTF-8"]
+    );
+    assert_eq!(data(&report, "scanned"), &Json::Int(1));
+    assert!(text(dir.path(), FILE).contains("name: legacy-1\n"));
+}
+
+/// A rule whose path fits and whose temporary file's does not.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rule_that_cannot_be_written_ends_the_run_with_its_path() {
+    let dir = workspace(&[]);
+    let top = std::fs::canonicalize(dir.path()).unwrap();
+    let end = 4089 - "a.yaml".len();
+    let mut folder = top.join("objects/rules");
+    while folder.as_os_str().len() < end {
+        let left = end - folder.as_os_str().len() - 1;
+        folder.push("d".repeat(if left > 200 { 100 } else { left }));
+    }
+    std::fs::create_dir_all(&folder).unwrap();
+    let rule = folder.join("a.yaml");
+    std::fs::write(&rule, RULE).unwrap();
+    let report = run_in(&top, &args(true));
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    let message = &report.outcome.message;
+    assert!(message.starts_with(&top.display().to_string()), "not named");
+    assert!(message.contains("/a.yaml: File name too long"), "no reason");
+    assert_eq!(std::fs::read_to_string(&rule).unwrap(), RULE);
+}

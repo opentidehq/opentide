@@ -835,4 +835,58 @@ objective:
         let written = std::fs::read_to_string(dir.path().join("objects/t.yaml")).unwrap();
         assert_eq!(written, text.replace("- Windows", "- OS::Windows"));
     }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_named_as_unreadable() {
+        let dir = workspace(&[("objects/objectives/o.yaml", OBJECTIVE)]);
+        std::fs::write(
+            dir.path().join("objects/objectives/a.yaml"),
+            b"name: \xff\n",
+        )
+        .unwrap();
+        let report = run_in(dir.path(), &Args::default());
+        let Json::Object(failed) = data(&report, "failed_files") else {
+            panic!("{report:?}")
+        };
+        assert_eq!(
+            failed
+                .get("objects/objectives/a.yaml")
+                .and_then(Json::as_str),
+            Some("unreadable: not UTF-8 at byte offset 6")
+        );
+        assert_eq!(data(&report, "scanned"), &Json::Int(1));
+    }
+
+    /// `name` below `top`, so deep that the file's path still fits and that of
+    /// the temporary file written beside it does not.
+    #[cfg(target_os = "linux")]
+    fn too_deep(top: &Path, name: &str) -> PathBuf {
+        let end = 4089 - name.len();
+        let mut folder = top.to_path_buf();
+        while folder.as_os_str().len() < end {
+            let left = end - folder.as_os_str().len() - 1;
+            folder.push("d".repeat(if left > 200 { 100 } else { left }));
+        }
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.join(name)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_object_that_cannot_be_rewritten_ends_the_run_with_its_path() {
+        let dir = workspace(&[]);
+        let top = std::fs::canonicalize(dir.path()).unwrap();
+        let object = too_deep(&top.join("objects/objectives"), "o.yaml");
+        std::fs::write(&object, OBJECTIVE).unwrap();
+        let args = Args {
+            apply: true,
+            ..Args::default()
+        };
+        let report = run_in(&top, &args);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        let message = &report.outcome.message;
+        assert!(message.starts_with(&top.display().to_string()), "not named");
+        assert!(message.contains("/o.yaml: File name too long"), "no reason");
+        assert_eq!(std::fs::read_to_string(&object).unwrap(), OBJECTIVE);
+    }
 }

@@ -61,6 +61,8 @@ const CODES: &[(&str, &str)] = &[
     ),
     ("or_then_and.datadog", "datadog_mixed_boolean"),
     ("lowercase_and.datadog", "datadog_lowercase_operator"),
+    ("lowercase_not.datadog", "datadog_lowercase_operator"),
+    ("lowercase_or.datadog", "datadog_lowercase_operator"),
     // The never-matches #3417 added findings for.
     ("duration_unit_s.datadog", "datadog_duration_in_rule"),
     ("duration_unit_ms.datadog", "datadog_duration_in_rule"),

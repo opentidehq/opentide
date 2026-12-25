@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use opentide_core::ByteSpan;
+use vstd::prelude::*;
 
 use crate::check::{field_value, text};
 use crate::ecs::{quote_body, unescape, unescape_quoted};
@@ -13,6 +14,8 @@ use crate::syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode};
 use crate::{elasticsearch, parser};
 
 /// Whose grammar reads a query.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reader {
     /// Kibana's, which a rule of Elastic Security goes through.
@@ -23,6 +26,8 @@ pub enum Reader {
 }
 
 /// A clause, and where it is: without the parentheses around it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
     /// Where the query writes it.
@@ -32,6 +37,8 @@ pub struct Part {
 }
 
 /// What a clause says.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Says {
     /// `a or b`, also in a list of values.
@@ -49,6 +56,8 @@ pub enum Says {
 }
 
 /// An operator of a range.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
     /// `<`.
@@ -62,6 +71,8 @@ pub enum Order {
 }
 
 /// A field's name or a value.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Literal {
     /// Where the query writes it.

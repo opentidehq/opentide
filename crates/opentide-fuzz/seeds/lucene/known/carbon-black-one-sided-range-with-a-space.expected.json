@@ -18,7 +18,7 @@
         "code": "lucene_elasticsearch_only",
         "severity": "warning",
         "range": "0:12-0:14",
-        "message": "`process_pid:>=` is Elasticsearch's one-sided range; Carbon Black searches `>=` as text. Use `[a TO *]`"
+        "message": "`process_pid:>=` is Elasticsearch's one-sided range; Carbon Black searches `>=` as text. Use `[value TO *]`"
       }
     ],
     "tokens": [
