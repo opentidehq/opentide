@@ -16,6 +16,7 @@ use rowan::NodeOrToken;
 const PARENT_RULES: &[(K, K, &str)] = &[
     (K::LET_STATEMENT, K::LET_KW, "keyword"),
     (K::COUNT_OPERATOR, K::COUNT_KW, "keyword"),
+    (K::COUNT_OPERATOR, K::AS_KW, "keyword"),
     (K::WHERE_OPERATOR, K::WHERE_KW, "keyword"),
     (K::FILTER_OPERATOR, K::FILTER_KW, "keyword"),
     (K::PROJECT_OPERATOR, K::PROJECT_KW, "keyword"),
@@ -295,6 +296,12 @@ mod tests {
             got.iter().find(|(text, _)| *text == "view"),
             Some(&("view", "keyword"))
         );
+    }
+
+    #[test]
+    fn the_as_of_a_count_is_a_keyword() {
+        let got = captures("T | count as Total");
+        assert!(got.contains(&("as", "keyword")), "{got:?}");
     }
 
     /// #1374: every literal of a run of adjacent strings is a string.
