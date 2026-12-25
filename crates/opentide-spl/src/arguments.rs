@@ -60,7 +60,10 @@ pub(crate) fn collect(
         let before = broken.partition_point(|(from, _)| *from <= usize::from(range.end()));
         before > 0 && usize::from(range.start()) <= broken[before - 1].1
     };
+<<<<<<< HEAD
     let mut term = None;
+=======
+>>>>>>> origin/development
     for node in nodes {
         let found = match node.kind() {
             K::STATS_COMMAND | K::TSTATS_COMMAND => stats(node),
@@ -69,11 +72,14 @@ pub(crate) fn collect(
             K::SORT_COMMAND => sort(node),
             K::HEAD_COMMAND | K::TAIL_COMMAND => head(node),
             K::CATALOG_COMMAND => catalog(node),
+<<<<<<< HEAD
             K::REX_COMMAND => rex(node),
             K::FIELD_VALUE | K::IN_CLAUSE => {
                 let before = term.replace(node);
                 before.and_then(|before| joined_by_a_blank(before, node))
             }
+=======
+>>>>>>> origin/development
             _ => None,
         };
         if let Some(found) = found
@@ -1349,6 +1355,7 @@ fn is_step(value: &str, ranges: bool) -> bool {
     }
 }
 
+<<<<<<< HEAD
 /// `path=C:\dir\ b=1`: the last backslash takes the blank into the value, so that Splunk has
 /// `path=C:\dir\ b` before the second `=`.
 fn joined_by_a_blank(before: &SyntaxNode, node: &SyntaxNode) -> Option<Finding> {
@@ -1507,6 +1514,8 @@ fn until(text: &str, delimiter: char) -> Option<(&str, &str)> {
     Some((text.get(..at)?, text.get(at + delimiter.len_utf8()..)?))
 }
 
+=======
+>>>>>>> origin/development
 #[cfg(test)]
 mod tests {
     use super::*;

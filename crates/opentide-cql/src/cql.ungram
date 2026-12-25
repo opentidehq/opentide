@@ -106,7 +106,7 @@ SavedQueryArgument = name:ArgumentOperand '=' value:ArgumentOperand
 
 ArgumentOperand = ArgumentName | String | UnquotedPattern | QueryParameter | Array
 
-ArgumentName = 'word'
+ArgumentName = 'word' | 'pattern'
 
 // `?name`, `?"quoted name"`, `?{name=default}`.
 QueryParameter =

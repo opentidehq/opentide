@@ -441,6 +441,7 @@ fn an_expression_is_an_argument_of_head_and_chart() {
     assert!(refused("| stats count(eval(len(1))) as x"));
     assert!(!refused("| geostats sum(eval(\"s\" - 1)) as x"));
 }
+<<<<<<< HEAD
 
 /// `rex`: a pattern with no named group, and a `sed` expression that is none.
 #[test]
@@ -531,3 +532,5 @@ fn a_backslash_before_a_space_joins_the_next_comparison() {
         assert!(found(taken).is_empty(), "{taken}: {:?}", found(taken));
     }
 }
+=======
+>>>>>>> origin/development

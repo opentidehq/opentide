@@ -879,6 +879,7 @@
 - | tstats values() as y where index=i by count
 + | tstats values(a.b) avg(x)
 + | tstats values(c), c('a')
+<<<<<<< HEAD
 - index=i [search path=C:\d\ b=1]
 - index=i path = C:\d\ b=1
 - index=i path IN (C:\d\ b=1)
@@ -1199,3 +1200,5 @@
 - | makeresults | rex mode=sed "|a"
 - | search path=C:\d\ b=1
 - | tstats count where path=C:\d\ b=1
+=======
+>>>>>>> origin/development

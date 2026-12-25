@@ -238,7 +238,7 @@ impl Walker<'_> {
         match kind {
             K::QUERY | K::SUBQUERY | K::BRANCH => {
                 if kind == K::SUBQUERY {
-                    self.subquery(node, above);
+                    self.subquery(node);
                 }
                 self.enter_pipeline(node, depth);
             }
@@ -593,8 +593,15 @@ impl Walker<'_> {
     }
 
     /// The checks of a query in parentheses: one that is named, one that comes too late.
-    fn subquery(&mut self, node: &SyntaxNode, above: &[Frame]) {
-        if above.last().is_none_or(|f| f.kind != K::COMPARISON) {
+    fn subquery(&mut self, node: &SyntaxNode) {
+        let member = node
+            .parent()
+            .and_then(ast::Comparison::cast)
+            .is_some_and(|n| {
+                n.operator().is_some_and(|op| op.kind() == K::IN_KW)
+                    && n.rhs().is_some_and(|rhs| rhs.syntax() == node)
+            });
+        if !member {
             self.error(
                 codes::S1QL_NAMED_SUBQUERY,
                 "a query in parentheses cannot be given a name: SentinelOne does not support it; \

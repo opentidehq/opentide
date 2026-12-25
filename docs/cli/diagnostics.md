@@ -571,7 +571,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`s1ql_indexed_array`](#s1ql_indexed_array) | An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor. |
 | [`s1ql_legacy_operator`](#s1ql_legacy_operator) | An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning). |
 | [`s1ql_literal_backslash`](#s1ql_literal_backslash) | A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`. |
-| [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
+| [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
 | [`s1ql_nolimit_subquery`](#s1ql_nolimit_subquery) | A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together. |
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
 | [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
@@ -11251,7 +11251,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## s1ql_named_subquery
 
-A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support.
+A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support.
 
 Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
 
@@ -12301,7 +12301,10 @@ These commands are checked:
 - `dedup`, `rename` and `sort`: a field twice, wildcards that do not match, two numbers of results, an option value that is no boolean.
 - `head` and `tail`: a number of results below 1, a condition split by a space outside parentheses.
 - `accum`, `delta`, `autoregress` and `reverse`: more arguments than they take.
+<<<<<<< HEAD
 - `rex`: a pattern with no named group, and with `mode=sed` an expression that is not `s/from/to/` or `y/abc/xyz/`.
+=======
+>>>>>>> origin/development
 
 Nothing is reported about an argument that comes from a macro or a `$token$`.
 

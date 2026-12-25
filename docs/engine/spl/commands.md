@@ -200,14 +200,20 @@ Splunk checks a command's arguments before a search runs, and opentide reports t
 - **`stats` takes options that Splunk does not document**: `force_prestats`, `partition_fields`, `prestats_as_events` and `reset_after_preview`. Any other unknown option is refused.
 - **The options that cut an axis** (`span`, `bins`, `start`, `end`, `minspan`, `aligntime`) stand after the field of `by` in `chart` (`chart count by delay span=10`). With `over` they stand anywhere, as in `timechart`.
 - **`head`** takes a number from 1, or a condition without a space outside parentheses: `head count>5`, `head (count > 5)`.
+<<<<<<< HEAD
 - **`rex`** takes a pattern with a named group (`(?<name>...)`, `(?P<name>...)`, `(?'name'...)`). A pattern that does not compile is not reported.
 - **`rex mode=sed`** takes `s/from/to/` with `g` or a number from 1 after it, and `y/abc/xyz/` with two texts of one length. A space stands between two commands, and any character may be the delimiter. Only `sed` in lower case is a mode; Splunk reads `mode=SED` as no mode.
+=======
+>>>>>>> origin/development
 - **A boolean** is `t`, `f`, `true`, `false`, `1`, `0`, `yes` or `no`, in any case.
 
 Splunk also takes `sort a*`, `sort 'a'` and `stats count by a*`, but does not do what they say: `sort` leaves the order as it is, and `stats` returns nothing. opentide refuses them.
 
+<<<<<<< HEAD
 In a search, a backslash at the end of a value takes one space into it: `path=C:\dir\ b=1` is `path` with the value `C:\dir\ b` and then a second `=`, which Splunk refuses. opentide reports it as `spl_parse_error`. With two spaces, `\\` or quotes the value ends there.
 
+=======
+>>>>>>> origin/development
 ---
 
 ## Aliases (same command, second name)
