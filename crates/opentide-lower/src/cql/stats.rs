@@ -31,7 +31,7 @@ const COLLECTED: u32 = 2_000;
 const TOP: u32 = 10;
 
 /// The aggregate functions that give several rows.
-pub(super) const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
+const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
 
 /// The aggregates of one grouping.
 #[derive(Default)]

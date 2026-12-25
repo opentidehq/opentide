@@ -365,7 +365,8 @@ impl Kql<'_> {
         env
     }
 
-    /// The call, or the value, that a table is only by the grammar.
+    /// The call that a `let`'s table is only by the grammar. A value in brackets
+    /// parses as a value: no `let` is read as a table of one.
     fn alone(&self, of: &TabularExpression, env: &Scope) -> Option<Expr> {
         if of.tabular_operators().next().is_some() {
             return None;
@@ -374,7 +375,6 @@ impl Kql<'_> {
             TabularPrimary::FunctionCall(call) if !self.may_be_table(&call, env) => {
                 Some(Expr::from(call))
             }
-            TabularPrimary::ScalarSource(of) => of.expr(),
             TabularPrimary::ParenTabular(of) => self.alone(&of.tabular_expression()?, env),
             _ => None,
         }
@@ -397,7 +397,7 @@ impl Kql<'_> {
     /// Whether one more expansion fits.
     fn may_expand(&mut self) -> bool {
         self.calls += 1;
-        self.calls < MOST_CALLS && self.s.expansions() < MOST_EXPANSIONS
+        has_room(self.calls, self.s.expansions())
     }
 
     /// A number for a plan that has no name.
@@ -416,6 +416,13 @@ impl Kql<'_> {
     fn nowhere(plan: Plan) -> Table {
         Table::new(plan, Vec::new(), true)
     }
+}
+
+/// Whether an expansion fits that is one of so many `calls` and stands in so
+/// many others. The levels of the tree stop every chain the grammar can write
+/// today before the second number does: it holds whatever the grammar becomes.
+const fn has_room(calls: usize, expansions: usize) -> bool {
+    calls < MOST_CALLS && expansions < MOST_EXPANSIONS
 }
 
 /// Where a node is, without the white space and the comments at its ends.
@@ -459,4 +466,39 @@ fn bare(of: &Expr) -> Expr {
         }
     }
     of
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bound, Env, MOST_CALLS, MOST_EXPANSIONS, deeper, has_room};
+
+    #[test]
+    fn an_expansion_has_room_below_both_limits_only() {
+        assert!(has_room(MOST_CALLS - 1, MOST_EXPANSIONS - 1));
+        assert!(!has_room(MOST_CALLS, MOST_EXPANSIONS - 1));
+        assert!(!has_room(MOST_CALLS - 1, MOST_EXPANSIONS));
+    }
+
+    #[test]
+    fn a_tree_is_too_deep_only_past_the_most_levels() {
+        let tree = opentide_kql::inspect::syntax_tree("T | where a == 1").unwrap();
+        let levels = tree.descendants().map(|node| node.ancestors().count());
+        let levels = levels.max().unwrap();
+        assert!(deeper(&tree, levels - 1));
+        assert!(!deeper(&tree, levels));
+        assert!(!deeper(&tree, levels + 1));
+    }
+
+    /// A chain that is dropped by recursion would overflow this stack.
+    #[test]
+    fn a_long_chain_of_lets_is_dropped_on_a_small_stack() {
+        let thread = std::thread::Builder::new().stack_size(128 * 1024);
+        let done = thread.spawn(|| {
+            let mut env = Env::root();
+            for _ in 0..100_000 {
+                env = Env::with("a", Bound::Root, &env);
+            }
+        });
+        done.unwrap().join().unwrap();
+    }
 }

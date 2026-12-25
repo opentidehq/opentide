@@ -82,8 +82,8 @@ fn corpus() {
     });
 }
 
-/// The first window a source of the module has, without the places.
-fn window(query: &str) -> Option<Value> {
+/// The module of a query without the places.
+fn placeless(query: &str) -> Option<Value> {
     fn bare(of: &mut Value) {
         match of {
             Value::Object(all) => {
@@ -94,6 +94,14 @@ fn window(query: &str) -> Option<Value> {
             _ => {}
         }
     }
+    let module = lower(query, &Definitions::default()).ok()?.module.write();
+    let mut module: Value = serde_json::from_str(&module).ok()?;
+    bare(&mut module);
+    Some(module)
+}
+
+/// The first window a source of the module has.
+fn window(query: &str) -> Option<Value> {
     fn find(of: &Value) -> Option<Value> {
         match of {
             Value::Object(all) => all
@@ -104,10 +112,7 @@ fn window(query: &str) -> Option<Value> {
             _ => None,
         }
     }
-    let module = lower(query, &Definitions::default()).ok()?.module.write();
-    let mut module: Value = serde_json::from_str(&module).ok()?;
-    bare(&mut module);
-    find(&module)
+    find(&placeless(query)?)
 }
 
 /// A case has no run with a window, so this reads the module.
@@ -307,4 +312,249 @@ fn what_would_be_ignored_is_a_box() {
         let boxed = format!("\"box\":\"{name}\"");
         assert!(module.unwrap_or_default().contains(&boxed), "{query}");
     }
+}
+
+/// The module of a query as text, which is lowered without giving up.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a query that does not lower fails the test"
+)]
+fn module(query: &str) -> String {
+    let lowered = lower(query, &Definitions::default()).unwrap();
+    assert_eq!(lowered.gave_up, None, "{query}");
+    lowered.module.write()
+}
+
+/// Whether each query has a box of that name, as the second of its pair says.
+fn boxes(name: &str, queries: &[(&str, bool)]) {
+    let boxed = format!("\"box\":\"{name}\"");
+    for (query, expected) in queries {
+        assert_eq!(module(query).contains(&boxed), *expected, "{query}");
+    }
+}
+
+#[test]
+fn append_aggregation_is_a_box_where_the_two_sides_cannot_be_one() {
+    let union = "groupBy(u, function=array:union(v))";
+    boxes(
+        "appendAggregation",
+        &[
+            ("appendAggregation(count())", false),
+            ("appendAggregation([count(as=a), sum(n)])", false),
+            // No aggregate, so nothing to add.
+            ("appendAggregation({ x := 1 })", true),
+            // After a union, `@id` is no longer the event's own.
+            ("appendAggregation(count()) | @id=*", true),
+            ("appendAggregation(count()) | @ingesttimestamp=*", true),
+            ("groupBy(@id) | appendAggregation(count()) | @id=*", false),
+            // A column of the vendor's that only the added rows have.
+            ("appendAggregation(sum(n, as=@x))", true),
+            ("@x := 1 | appendAggregation(groupBy(@x))", false),
+            // A list on one side and not on the other.
+            ("appendAggregation(array:union(v))", true),
+            (&format!("{union} | appendAggregation(count())"), false),
+            (
+                &format!("{union} | appendAggregation(count(as=_union))"),
+                true,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn append_aggregation_nests_to_the_depth_read_and_no_deeper() {
+    let nested = |n| {
+        let open = "appendAggregation({ ".repeat(n);
+        format!("{open}count(){}", " })".repeat(n))
+    };
+    let chain = vec!["appendAggregation(count())"; 20].join(" | ");
+    boxes(
+        "appendAggregation",
+        &[(&nested(16), false), (&nested(17), true), (&chain, false)],
+    );
+}
+
+#[test]
+fn group_by_keeps_the_events_of_head_only_where_every_parameter_is_read() {
+    boxes(
+        "groupBy",
+        &[
+            ("groupBy(u, function=head(limit=1))", false),
+            ("groupBy(u, function=head(limit=1, other=2))", true),
+            ("groupBy(u, function=head(limit=1), other=2)", true),
+        ],
+    );
+}
+
+#[test]
+fn top_gives_no_row_for_the_rest_where_no_page_says_what_it_holds() {
+    boxes(
+        "top",
+        &[
+            ("top(u, limit=1, rest=others)", false),
+            ("top(u, limit=1, rest=true)", true),
+            ("top(u, sum=n, limit=1, rest=others)", true),
+        ],
+    );
+}
+
+#[test]
+fn group_by_beside_an_aggregate_is_read_to_a_depth() {
+    let beside = "groupBy(o, function=[count(), groupBy(f)])";
+    let nested = |n| {
+        let open = "appendAggregation({ ".repeat(n);
+        format!("{open}{beside}{}", " })".repeat(n))
+    };
+    let chain = [beside; 9].join(" | ");
+    boxes(
+        "groupBy",
+        &[
+            (beside, false),
+            (
+                "groupBy(o, function=[count(as=a), max(n), groupBy(f)])",
+                false,
+            ),
+            (&nested(7), false),
+            (&nested(8), true),
+            (&chain, false),
+            ("groupBy(o, function=[count(), groupBy(f)], other=2)", true),
+            // `stats()` can give several rows, which have no one place here.
+            ("groupBy(o, function=[stats([count()]), groupBy(f)])", false),
+            ("groupBy(o, function=[table([a]), groupBy(f)])", true),
+            ("groupBy(o, function=[top(a), groupBy(f)])", true),
+            ("groupBy(o, function=[head(1), groupBy(f)])", true),
+            ("groupBy(o, function=[sort(a), groupBy(f)])", true),
+            ("groupBy(o, function=[groupBy(a), groupBy(f)])", true),
+        ],
+    );
+}
+
+#[test]
+fn after_sankey_the_rows_are_no_longer_events() {
+    let after = |stage: &str| module(&format!("sankey(source=m, target=p) | {stage}"));
+    // Neither the event's id nor its time is left to read.
+    assert!(!after("x := @id").contains("\"$id\""));
+    assert!(!after("x := @timestamp").contains("\"$time\""));
+    boxes(
+        "free text",
+        &[("sankey(source=m, target=p) | \"foo\"", true)],
+    );
+    boxes(
+        "appendAggregation",
+        &[(
+            "sankey(source=m, target=p) | appendAggregation(count()) | @id=*",
+            false,
+        )],
+    );
+}
+
+/// Two queries of a `correlate()`, and what follows them in the call.
+fn correlate(rest: &str) -> String {
+    format!("correlate(A: {{a=1}}, B: {{b=1 | k <=> A.k}}, within=2s{rest})")
+}
+
+#[test]
+fn jitter_tolerance_is_at_most_within_and_of_a_sequence_only() {
+    let jitter = |of: &str| correlate(&format!(", sequence=true, jitterTolerance={of}"));
+    boxes(
+        "correlate",
+        &[
+            (&jitter("1s"), false),
+            (&jitter("2s"), false),
+            (&jitter("3s"), true),
+            (&correlate(", jitterTolerance=1s"), true),
+        ],
+    );
+}
+
+#[test]
+fn a_sequence_by_the_ingest_time_runs_on_the_arrival_clock() {
+    let start_of_the_window = |field: &str| {
+        let query = correlate(&format!(
+            ", sequence=true, sequenceBy={field}, aggregation=[v: {{count()}} after: \"A\"]"
+        ));
+        let module = placeless(&query).map(|m| m.to_string()).unwrap_or_default();
+        ["$time", "$arrived"].map(|clock| {
+            let test = format!(r#"{{"field":"{clock}"}},"values":[{{"param":"from"}}]"#);
+            module.contains(&test)
+        })
+    };
+    assert_eq!(start_of_the_window("@ingesttimestamp"), [false, true]);
+    assert_eq!(start_of_the_window("@timestamp"), [true, false]);
+}
+
+#[test]
+fn correlate_takes_eight_aggregations_of_their_own_names() {
+    let with = |names: &[&str]| {
+        let all: Vec<String> = names.iter().map(|n| format!("{n}: {{count()}}")).collect();
+        correlate(&format!(", aggregation=[{}]", all.join(", ")))
+    };
+    let names = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"];
+    boxes(
+        "correlate",
+        &[
+            (&with(&names[..8]), false),
+            (&with(&names), true),
+            (&with(&["v", "v"]), true),
+            (&with(&["A"]), true),
+        ],
+    );
+    // The stages after it are as deep as those before it.
+    let beside = "groupBy(o, function=[count(), groupBy(f)])";
+    let after = format!("{} | {beside}", with(&names[..8]));
+    boxes("groupBy", &[(&after, false)]);
+    // An aggregation that no link or window narrows has no filter.
+    let free = module("correlate(A: {a=1}, B: {b=1 | k <=> A.k}, aggregation=[v: {count()}])");
+    assert!(!free.contains("\"all\":[]"), "{free}");
+}
+
+#[test]
+fn an_aggregation_of_correlate_takes_only_what_gives_one_row() {
+    let with = |aggregation: &str| correlate(&format!(", aggregation=[{aggregation}]"));
+    boxes(
+        "correlate",
+        &[
+            (&with("v: {[count(), max(n)]}"), false),
+            (&with("v: {[top(n)]}"), true),
+            // An offset from an open end has to leave time within `within`.
+            (&with("v: {count()} after: \"A +1s\""), false),
+            (&with("v: {count()} after: \"A +2s\""), true),
+            (
+                &with("v: {count()} after: \"A +2s\" before: \"B +2s\""),
+                false,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_bucket_that_two_parameters_size_or_a_named_zone_cuts_is_a_box() {
+    boxes(
+        "bucket",
+        &[
+            ("bucket(span=1h)", false),
+            ("bucket(span=1h, buckets=5)", true),
+            ("bucket(span=1h, minSpan=1s)", true),
+            ("bucket(span=1h, timezone=\"Europe/Paris\")", true),
+        ],
+    );
+    // Spans that no whole day holds start where no page says.
+    let zoned = |span: &str| module(&format!("bucket(span={span}, timezone=\"+02:00\")"));
+    assert!(zoned("7h").contains("cql:bucket_origin"));
+    assert!(!zoned("6h").contains("cql:bucket_origin"));
+}
+
+#[test]
+fn a_file_without_include_needs_all_its_columns_known() {
+    let file = "match(\"m.csv\", field=k, column=c)";
+    boxes(
+        "match",
+        &[
+            (&format!("{file} | groupBy([k, owner])"), false),
+            // Nothing closes the columns.
+            (&format!("{file} | owner=x"), true),
+            // A stage that is not read may read every column of a row.
+            (&format!("{file} | head(bogus=1) | groupBy(k)"), true),
+        ],
+    );
 }

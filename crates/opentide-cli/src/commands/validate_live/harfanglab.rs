@@ -139,3 +139,25 @@ pub(super) async fn check(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A run of YARA rules alone says why nothing was checked, in the shape of a live check.
+    #[test]
+    fn a_run_of_yara_rules_alone_says_why_in_the_shape_of_a_live_check() {
+        let result = only_yara(&Vec::new(), 2);
+        assert_eq!(
+            result.message.as_deref(),
+            Some(
+                "2 YARA rules not checked on the tenant: HarfangLab has no dry run of a YARA \
+                 file. Check them without --live"
+            )
+        );
+        assert_eq!(
+            Json::Object(result.data).to_compact(),
+            r#"{"platform":"harfanglab","mode":"live","supported":false,"strategies":[],"queries_validated":0,"queries_per_tenant":{},"rules_not_checked":2}"#
+        );
+    }
+}

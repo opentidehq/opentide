@@ -1617,6 +1617,20 @@ Actor_s = { type = "string" }
     }
 
     #[test]
+    fn a_union_holds_each_field_declaration_once() {
+        let fields = |name: &str| {
+            DeclaredDatasets::from_visibility(&format!(
+                "[[logsources]]\nname = \"{name}\"\nsystem = \"graylog\"\n\
+                 [logsources.columns.{name}_field]\ntype = \"keyword\"\n"
+            ))
+            .unwrap()
+        };
+        let both = fields("a").union(&fields("b")).union(&fields("a"));
+        let names: Vec<&str> = both.field_sources.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
     fn a_byte_order_mark_is_skipped() {
         let d = DeclaredDatasets::from_visibility(
             "\u{feff}[[logsources]]\nname = \"SigninLogs\"\ndescription = \"x\"\nsystem = \"sentinel\"\n",
