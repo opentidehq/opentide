@@ -24,6 +24,7 @@ mod like;
 pub mod meaning;
 pub mod modifier;
 mod search;
+mod sort;
 mod test;
 mod value;
 mod what;

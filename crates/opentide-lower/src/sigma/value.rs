@@ -126,7 +126,27 @@ pub(super) open spec fn tidy(of: Seq<Part>) -> bool {
     &&& forall|i: int| 0 < i < of.len() ==> !((#[trigger] of[i]) is Text && of[i - 1] is Text)
 }
 
+/// How parts are compared.
+pub(super) open spec fn shape_of(of: Seq<Part>) -> Shape {
+    if of.len() == 0 || of.len() == 1 && of[0] is Text {
+        Shape::Whole
+    } else if of.len() == 2 && of[0] is Text && of[1] is Any {
+        Shape::Prefix
+    } else if of.len() == 2 && of[0] is Any && of[1] is Text {
+        Shape::Suffix
+    } else if of.len() == 3 && of[0] is Any && of[1] is Text && of[2] is Any {
+        Shape::Contains
+    } else {
+        Shape::Glob
+    }
+}
+
 impl Pattern {
+    /// How it is compared.
+    pub(super) open spec fn shape_is(self) -> Shape {
+        shape_of(self.0@)
+    }
+
     /// The value it is.
     pub(super) open spec fn syms(self) -> Seq<Sym> {
         syms(self.0@)
@@ -641,6 +661,7 @@ impl Pattern {
         requires
             self.wf(),
         ensures
+            r.0 == self.shape_is(),
             !(r.0 is Glob) ==> self.syms() == shaped(r.0, r.1@),
             !(r.0 is Whole) ==> exists|i: int| 0 <= i < self.syms().len() && !((#[trigger] self.syms()[i]) is Is),
     )]

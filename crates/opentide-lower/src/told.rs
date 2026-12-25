@@ -1233,6 +1233,25 @@ proof fn lemma_typed(of: formal::Json, kind: Text)
     assert("time"@[0] != "real"@[0]);
 }
 
+/// A constant is read as its value.
+pub proof fn lemma_constant_is(of: Constant, v: Value)
+    requires
+        value_in(of) is Some,
+        constant_says(of.says(), v),
+    ensures
+        Some(v) == value_in(of),
+{
+    match of {
+        Constant::Time(n) => lemma_time(n as int),
+        Constant::Duration(d) => lemma_length(d.0 as int),
+        _ => {},
+    }
+    if let Some(kind) = of.says().1 {
+        lemma_typed(of.says().0, kind);
+    }
+    reveal(form::constant);
+}
+
 /// A constant is worth its value.
 pub proof fn lemma_constant_worth(w: World, of: Constant, term: Term, at: Scope)
     requires
@@ -1246,22 +1265,13 @@ pub proof fn lemma_constant_worth(w: World, of: Constant, term: Term, at: Scope)
         worth(w, term, at, value_in(of)->0),
 {
     let v = value_in(of)->0;
-    match of {
-        Constant::Time(n) => lemma_time(n as int),
-        Constant::Duration(d) => lemma_length(d.0 as int),
-        _ => {},
-    }
-    if let Some(kind) = of.says().1 {
-        lemma_typed(of.says().0, kind);
-    }
     assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies gives(
         w,
         x,
         at,
         v,
     ) by {
-        reveal(form::constant);
-        assert(constant_says(of.says(), x->Const_0));
+        lemma_constant_is(of, x->Const_0);
         lemma_plain_gives(w, x, at, v);
     }
 }
