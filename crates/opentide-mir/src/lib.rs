@@ -126,6 +126,8 @@ mod grouping;
 mod groups;
 mod guard;
 mod heights;
+#[cfg(verus_keep_ghost)]
+mod held;
 mod history;
 mod hours;
 mod hunt;
