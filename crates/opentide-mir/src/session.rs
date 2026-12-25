@@ -2,7 +2,7 @@
 //! the `time` of the session's first row" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -69,7 +69,7 @@ use crate::table::{line_of, lines_of, tag_of};
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{keyed_of, ordering_of, plan_of};
+use crate::view::{keyed_of, module_of, ordering_of, plan_of};
 
 verus! {
 
@@ -292,6 +292,7 @@ fn one_partition(
     let Plan::Session { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = rows_ordered(w, order, how.0, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -523,6 +524,7 @@ fn session_made(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let breaks = breaks(w, p)?;
@@ -611,6 +613,7 @@ pub(crate) fn session(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>
     let Plan::Session { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_session_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,

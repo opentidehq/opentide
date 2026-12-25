@@ -1009,6 +1009,25 @@ pub proof fn lemma_well_formed(m: means::Module, of: Parts)
     reveal(are_parts);
 }
 
+/// A predicate that may be left out, as the one part that it is or none.
+pub proof fn lemma_maybe_predicate(m: means::Module, p: Option<Predicate>)
+    requires
+        well_formed(m),
+        maybe_held(m, p),
+    ensures
+        are_parts(
+            m,
+            maybe_predicate(
+                match p {
+                    Some(p) => Some(predicate_of(p)),
+                    None => None,
+                },
+            ),
+        ),
+{
+    reveal(are_parts);
+}
+
 /// What the evaluator uses of these.
 pub broadcast group held_parts {
     lemma_both,

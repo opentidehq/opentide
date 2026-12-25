@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -65,7 +65,7 @@ use crate::table::{Line, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, keyed_of, limit_of, ordering_of, plan_of};
+use crate::view::{chosen, keyed_of, limit_of, module_of, ordering_of, plan_of};
 use crate::window::last_first;
 
 /// How a `keep` cuts, as every environment takes it.
@@ -412,6 +412,7 @@ fn of_group(
     let Plan::Keep { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = rows_ordered(w, order, ways, table, rows, at);
     proof_decl! { let ghost given = to_stood(found); }
     proof! {
@@ -604,6 +605,7 @@ fn keep_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
     let Plan::Keep { per, order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let how = how_keyed(w, per)?;
     let ways = ways(w, order)?;
     let of = cut(w, p)?;
@@ -685,6 +687,7 @@ pub(crate) fn keep(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Keep { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_keep_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,

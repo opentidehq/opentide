@@ -2,7 +2,7 @@
 //! `keys` in the input has no row for" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -67,7 +67,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{amount_of, columns_of, names_of, plan_of, term_of};
+use crate::view::{amount_of, columns_of, module_of, names_of, plan_of, term_of};
 use crate::work::compare_key;
 
 /// The points of a `fill`.
@@ -623,6 +623,7 @@ fn add_point(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     hold_values(w.budget, own)?;
     let mut row: Row = Vec::new();
     proof! { assert(record_of(row) =~= Seq::empty()); }
@@ -949,6 +950,7 @@ fn fill_made(w: &Here<'_>, p: &Plan, rows: Vec<Line>, at: Scope<'_>) -> Result<V
     let Plan::Fill { from, to, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof_decl! { let ghost table = lines_of(rows@); }
     let (first, last) = (term(w, from, at), term(w, to, at));
     proof_decl! { let ghost (a, b) = (to_value(first), to_value(last)); }
@@ -1006,6 +1008,7 @@ pub(crate) fn fill(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Fill { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_fill_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,
