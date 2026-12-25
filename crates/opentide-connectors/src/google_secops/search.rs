@@ -270,6 +270,10 @@ mod tests {
         assert_eq!(names, ["metadata.eventType", "principal.ip"]);
         let all = UdmSearch::from_json(&answer).into_outcome(5);
         assert!(!all.truncated);
+        // As many events as the limit is the whole answer, not a cut one.
+        let exact = UdmSearch::from_json(&answer).into_outcome(2);
+        assert!(!exact.truncated);
+        assert_eq!(exact.warnings, Vec::<String>::new());
         assert_eq!(all.language.as_deref(), Some("yaral"));
     }
 

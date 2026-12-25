@@ -977,6 +977,8 @@ mod tests {
             format!("{:?}", Unique::<u8>::new()),
             "Unique { items: [], .. }"
         );
+        let (census, _) = Census::new().total(5).item(None);
+        assert_eq!(format!("{census:?}"), "Census { held: 1, expected: 5, .. }");
     }
 
     const FIRST: &str = "https://management.azure.com/rules?api-version=1";
