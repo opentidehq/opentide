@@ -28,7 +28,9 @@ use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 
 /// How much a finding matters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+/// Ordered by weight, the heaviest first: an advisory is between a warning
+/// and a note, wherever it is declared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Severity {
@@ -36,16 +38,38 @@ pub enum Severity {
     Error,
     /// Fails it under `--strict`, unless its code is exempt.
     Warning,
-    /// Worth doing, and the team's to decide: shown wherever a warning is, and
-    /// fails no run.
-    Advisory,
     /// A note: `lint`'s `info` (`metadata_recommended`, the queries check's
     /// advice), which fails no run. Its JSON says `info`; its frame says
     /// `note` ([`Severity::frame_label`]).
     Info,
+    /// Worth doing, and the team's to decide: shown wherever a warning is, and
+    /// fails no run.
+    Advisory,
+}
+
+impl Ord for Severity {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
+    }
+}
+
+impl PartialOrd for Severity {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Severity {
+    /// Its place among the severities, the heaviest first.
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Error => 0,
+            Self::Warning => 1,
+            Self::Advisory => 2,
+            Self::Info => 3,
+        }
+    }
+
     /// `error`, `warning`, `advisory` or `info`: the JSON value.
     pub const fn as_str(self) -> &'static str {
         match self {

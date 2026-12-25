@@ -11,6 +11,7 @@ mod kept;
 use opentide_core::{Diagnostic as EngineDiagnostic, Position, Range, Severity};
 use opentide_workspace::fs::{DirEntry, EntryKind};
 use opentide_workspace::lint;
+use opentide_workspace::lint::TenantReach;
 use opentide_workspace::lint::levels::{Levels, severity_of};
 use opentide_workspace::validate::{
     ObjectMemo, Options as ValidateOptions, QueriesMode, Selection, without_engine_reported_yara,
@@ -442,8 +443,7 @@ impl RootChecks {
         self.workspace
             .as_ref()
             .map_or_else(Levels::default, |held| {
-                let routes = opentide_compile::lint::Routes::new(&held.configuration().resolved);
-                Levels::of(held, files, Some(&routes))
+                with_routes(held, |reach| Levels::of(held, files, reach))
             })
     }
 
@@ -1365,6 +1365,21 @@ fn is_shard_finding_on_an_object(finding: &Diagnostic, file: &Path) -> bool {
         && !is_state_shard(&file.to_string_lossy().replace('\\', "/"))
 }
 
+/// `read`, given where the rules of `workspace` deploy, for the `tenants` of an
+/// `[[overrides]]` entry.
+#[cfg(not(target_family = "wasm"))]
+fn with_routes<T>(workspace: &Workspace, read: impl FnOnce(Option<&dyn TenantReach>) -> T) -> T {
+    let routes = opentide_compile::lint::Routes::new(&workspace.configuration().resolved);
+    read(Some(&routes))
+}
+
+/// `read`, without where the rules deploy: the browser build has no deploy
+/// routing, so an entry with `tenants` applies to nothing there.
+#[cfg(target_family = "wasm")]
+fn with_routes<T>(_: &Workspace, read: impl FnOnce(Option<&dyn TenantReach>) -> T) -> T {
+    read(None)
+}
+
 /// A run's findings by file, resolved, and lint's file name and metadata
 /// findings on the same files (`files`, or every object file for `None`).
 fn by_file(
@@ -1378,8 +1393,7 @@ fn by_file(
     // and `metadata_recommended` (#926), `reviewed_before_modified`, and
     // `recommended_field_missing`
     // as a note (opentide 0.28.1, language-server #250).
-    let routes = opentide_compile::lint::Routes::new(&workspace.configuration().resolved);
-    let lint = workspace.editor_lint(files, Some(&routes));
+    let lint = with_routes(workspace, |reach| workspace.editor_lint(files, reach));
     let lint = lint.into_iter().map(|finding| {
         let mut diagnostic = finding.diagnostic;
         if diagnostic.code == lint::codes::FILENAME {

@@ -1,8 +1,8 @@
 //! `opentide lint --plan <file>`: the level each lint has on one object, and
 //! the setting it came from (`specs/linting.md`, "Which level applies").
 //!
-//! Verus: out of scope, the answers of the proved resolver laid out for a
-//! person.
+//! Verus: out of scope (rule 2): the answers of the proved resolver laid out
+//! for a person.
 
 use std::path::Path;
 

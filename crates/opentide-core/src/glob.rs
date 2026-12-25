@@ -2,7 +2,7 @@
 //! every other part of the pattern takes one.
 //!
 //! [`before`] is the one step of the match, whatever the elements are. The
-//! characters of a text are one kind ([`matches`]); the folders of a path are
+//! characters of a text are one kind ([`matches()`]); the folders of a path are
 //! another (`opentide_schema::configuration::conditions::match_path`). The
 //! step works on a row of answers, one per place in the text, so a match costs
 //! the pattern times the text at most, whatever the pattern.

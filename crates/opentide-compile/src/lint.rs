@@ -2,8 +2,8 @@
 //! routing of a deploy, given to `opentide-workspace`'s lint, which every host
 //! runs with it (`opentide lint`, the language server).
 //!
-//! Verus: out of scope, a block's status and tenants read for the proved
-//! [`reaching`](crate::plan::reaching).
+//! Verus: out of scope (rule 1): a block's status and tenants handed to the
+//! proved [`reaching`](crate::plan::reaching).
 
 use std::sync::OnceLock;
 

@@ -4,8 +4,8 @@
 //!
 //! The decision is [`Resolver`]'s (`opentide_schema::configuration::resolver`).
 //!
-//! Verus: out of scope, an object's fields read into the values that the
-//! proved resolver compares.
+//! Verus: out of scope (rule 1): an object's fields read into the values that
+//! the proved resolver compares.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

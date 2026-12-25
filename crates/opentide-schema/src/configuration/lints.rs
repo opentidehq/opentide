@@ -7,7 +7,7 @@
 //! retired is in exactly one half of it: a test of the command line fails for a
 //! code that is in neither.
 //!
-//! Verus: out of scope, a table read from a file and its lookups.
+//! Verus: out of scope (rule 3): a fixed table, each row held by a test.
 
 use std::sync::LazyLock;
 

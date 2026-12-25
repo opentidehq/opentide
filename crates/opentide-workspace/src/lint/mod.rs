@@ -419,6 +419,12 @@ pub struct LintFinding {
     pub check: LintCheck,
     /// The entry of `findings`.
     pub entry: LintEntry,
+    /// The lint's group (`performance`); empty for a code of no group.
+    pub group: String,
+    /// The setting that decided the level, as `lint --plan` prints it.
+    pub level_from: String,
+    /// What the lint took for granted, as sentences.
+    pub assumes: Vec<String>,
     /// The finding as a diagnostic: what a frame, SARIF and a CI annotation
     /// show (its message may be the parser's, where the JSON keeps lint's).
     pub diagnostic: Diagnostic,
@@ -433,12 +439,6 @@ pub struct LintEntry {
     pub check: LintCheck,
     /// `error`, `warning`, `advisory` or `info`.
     pub severity: String,
-    /// The lint's group (`performance`); empty for a code of no group.
-    pub group: String,
-    /// The setting that decided the level, as `lint --plan` prints it.
-    pub level_from: String,
-    /// What the lint took for granted, as sentences.
-    pub assumes: Vec<String>,
     /// The file, relative to the workspace, `/` separated.
     pub path: String,
     /// The line of the field, from 0.
@@ -507,9 +507,6 @@ impl LintFinding {
         let entry = LintEntry {
             check: LintCheck::Queries,
             severity: diagnostic.severity.as_str().to_owned(),
-            group: group_of(&diagnostic.code),
-            level_from: DEFAULT_LEVEL.to_owned(),
-            assumes: Vec::new(),
             path: relative.to_owned(),
             // The diagnostic's own, where it has one: a block's is the line its
             // value starts on, where its line is the key's (#922).
@@ -533,6 +530,9 @@ impl LintFinding {
         };
         Self {
             check: LintCheck::Queries,
+            group: group_of(&diagnostic.code),
+            level_from: DEFAULT_LEVEL.to_owned(),
+            assumes: Vec::new(),
             entry,
             diagnostic,
         }
@@ -561,7 +561,22 @@ impl LintFinding {
 
 impl Serialize for LintFinding {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.entry.serialize(serializer)
+        /// The entry, then what the run adds to it.
+        #[derive(Serialize)]
+        struct Written<'a> {
+            #[serde(flatten)]
+            entry: &'a LintEntry,
+            group: &'a str,
+            level_from: &'a str,
+            assumes: &'a [String],
+        }
+        Written {
+            entry: &self.entry,
+            group: &self.group,
+            level_from: &self.level_from,
+            assumes: &self.assumes,
+        }
+        .serialize(serializer)
     }
 }
 
@@ -1400,7 +1415,7 @@ impl<'a> Judge<'a> {
             };
             finding.diagnostic.severity = severity;
             severity.as_str().clone_into(&mut finding.entry.severity);
-            finding.entry.level_from = found.from;
+            finding.level_from = found.from;
             true
         });
     }
@@ -2074,9 +2089,6 @@ impl Draft {
         let entry = LintEntry {
             check,
             severity: diagnostic.severity.as_str().to_owned(),
-            group: group_of(self.code),
-            level_from: self.level_from,
-            assumes: Vec::new(),
             path: self.path,
             yaml_line: self.yaml_line,
             uuid: self.uuid,
@@ -2096,6 +2108,9 @@ impl Draft {
         };
         LintFinding {
             check,
+            group: group_of(self.code),
+            level_from: self.level_from,
+            assumes: Vec::new(),
             entry,
             diagnostic,
         }

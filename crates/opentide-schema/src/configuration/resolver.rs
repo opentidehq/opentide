@@ -6,7 +6,8 @@
 //! gives the catalogue's names their numbers, writes a setting on a replaced
 //! code under the code that replaced it, and words where the level came from.
 //!
-//! Verus: out of scope, names mapped to numbers around a proved function.
+//! Verus: out of scope (rule 1): names mapped to numbers for the proved
+//! [`resolve_level`](super::level::resolve_level).
 
 use super::conditions::{Object, Text, text};
 use super::level::{self, CheckLevel, From, Level, Name, Policy, Set};
