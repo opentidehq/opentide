@@ -106,8 +106,13 @@ open(super) spec fn entries(at: Seq<char>, pages: Seq<Exchange>) -> Seq<Entry> {
     listed::listed::<Place>(at, pages)
 }
 
-open(super) spec fn creates(at: Seq<char>, by: Exchange, id: Seq<char>) -> bool {
-    by.sent.verb is Post && by.sent.url == rules_url(at) && names_rule(by, id)
+open(super) spec fn creates(at: Seq<char>, by: Seq<Exchange>, id: Seq<char>) -> bool {
+    ||| by.len() == 1 && by[0].sent.verb is Post && by[0].sent.url == rules_url(at) && names_rule(
+        by[0],
+        id,
+    )
+    // A create that was not confirmed, whose rule the org then lists.
+    ||| all_of::<Place>(at, by) && lists(listed::listed::<Place>(at, by), id)
 }
 
 open(super) spec fn shows_gone(at: Seq<char>, by: Seq<Exchange>, id: Seq<char>) -> bool {

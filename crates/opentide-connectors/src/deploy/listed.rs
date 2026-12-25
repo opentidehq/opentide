@@ -72,8 +72,9 @@ spec fn whole(at: Self::At, pages: Seq<Exchange>) -> bool;
 /// The rules `pages` show, in order.
 spec fn entries(at: Self::At, pages: Seq<Exchange>) -> Seq<Entry>;
 
-/// The tenant at `at` answered the create `by` with the rule `id`.
-spec fn creates(at: Self::At, by: Exchange, id: Seq<char>) -> bool;
+/// `by` show that the tenant at `at` holds the rule `id`, which a create of
+/// this run made: its answer names the rule, say.
+spec fn creates(at: Self::At, by: Seq<Exchange>, id: Seq<char>) -> bool;
 
 /// `by` show that the tenant at `at` does not hold the rule `id`.
 spec fn shows_gone(at: Self::At, by: Seq<Exchange>, id: Seq<char>) -> bool;
@@ -207,7 +208,7 @@ pub(crate) struct Made<P: Place> {
     rule: Marked,
     /// The create, and its answer.
     #[cfg(verus_keep_ghost_body)]
-    by: Ghost<Exchange>,
+    by: Ghost<Seq<Exchange>>,
 }
 
 /// A rule the tenant does not hold any more.
@@ -479,7 +480,7 @@ impl<P: Place> Made<P> {
     /// a create with.
     #[verus_spec(r =>
         with
-            Ghost(by): Ghost<Exchange>,
+            Ghost(by): Ghost<Seq<Exchange>>,
         requires
             P::creates(at.at(), by, id@),
         ensures
@@ -1046,7 +1047,7 @@ proof fn lemma_totals<P: Paging>(at: P::At, pages: Seq<Exchange>, least: nat, co
 #[cfg(verus_keep_ghost)]
 pub(crate) ghost enum Change {
     /// It created the rule.
-    Made { by: Exchange, rule: Entry },
+    Made { by: Seq<Exchange>, rule: Entry },
     /// The tenant holds the rule `id` no more.
     Gone { from: Seq<Exchange>, id: Seq<char> },
 }
@@ -1228,6 +1229,60 @@ pub(crate) proof fn lemma_lacks(rules: Seq<Entry>, changes: Seq<Change>, id: Seq
         } else {
             assert(changes[changes.len() - 1] is Gone);
         }
+    }
+}
+
+/// A listing that holds the rule `id` was read with it, or the run made it.
+pub(crate) proof fn lemma_lists(rules: Seq<Entry>, changes: Seq<Change>, id: Seq<char>)
+    requires
+        lists(corrected(rules, changes), id),
+    ensures
+        lists(rules, id) || exists|i: int|
+            0 <= i < changes.len() && (#[trigger] changes[i] matches Change::Made { rule, .. }
+                && rule.id == id),
+    decreases changes.len(),
+{
+    if changes.len() > 0 {
+        let before = corrected(rules, changes.drop_last());
+        let now = corrected(rules, changes);
+        let k = choose|k: int| 0 <= k < now.len() && (#[trigger] now[k]).id == id;
+        let (left, made) = match changes.last() {
+            Change::Made { rule, .. } => (rule.id, Some(rule)),
+            Change::Gone { id, .. } => (id, None),
+        };
+        if made is Some && k == now.len() - 1 {
+            assert(changes[changes.len() - 1] is Made);
+        } else {
+            assert(without(before, left)[k] == now[k]);
+            lemma_kept(before, left, k);
+            lemma_lists(rules, changes.drop_last(), id);
+            if !lists(rules, id) {
+                let i = choose|i: int|
+                    0 <= i < changes.len() - 1 && (
+                    #[trigger] changes.drop_last()[i] matches Change::Made { rule, .. } && rule.id
+                        == id);
+                assert(changes[i] == changes.drop_last()[i]);
+            }
+        }
+    }
+}
+
+/// What is left once the rule `other` is out was there before.
+proof fn lemma_kept(rules: Seq<Entry>, other: Seq<char>, k: int)
+    requires
+        0 <= k < without(rules, other).len(),
+    ensures
+        lists(rules, without(rules, other)[k].id),
+    decreases rules.len(),
+{
+    let left = without(rules.drop_last(), other);
+    if rules.last().id != other && k == left.len() {
+        assert(rules[rules.len() - 1].id == rules.last().id);
+    } else {
+        lemma_kept(rules.drop_last(), other, k);
+        let j = choose|j: int|
+            0 <= j < rules.len() - 1 && (#[trigger] rules.drop_last()[j]).id == left[k].id;
+        assert(rules[j].id == left[k].id);
     }
 }
 
