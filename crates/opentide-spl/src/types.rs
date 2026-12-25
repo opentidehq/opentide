@@ -12,7 +12,7 @@
 //! one.
 //!
 //! Verus: out of scope (rule 4): it reads a `rowan` tree, and a wrong rule is a wrong belief about
-//! Splunk, which the oracle finds
+//! Splunk, which `scripts/engine/oracles/short.py` finds
 
 use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_parse::rowan::{NodeOrToken, TextRange};
