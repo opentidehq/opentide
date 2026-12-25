@@ -1,37 +1,22 @@
 ---
-title: Choosing an interface
-description: When to use the CLI, the Python SDK, or the MCP server — they are three doors to the same engine.
+title: CLI, SDK or MCP
+description: Three ways to run opentide, and when to pick each one.
 ---
 
-# Choosing an interface
+# CLI, SDK or MCP
 
-opentide exposes the **same engine** three ways. They share the object model, validation, and deployment logic — the difference is who is driving.
+All three run the same code on the same files, so they give the same answers. The difference is who is asking.
 
-```mermaid
-flowchart TD
-  engine["opentide engine<br/>objects · validate · generate · deploy · document"]
-  cli["CLI · opentide"] --> engine
-  sdk["SDK · from opentide import Opentide"] --> engine
-  mcp["MCP · opentide mcp start"] --> engine
-```
+| You are | Use |
+|---------|-----|
+| A person, or a pipeline | The [CLI](../cli/index.md) |
+| An AI agent with a shell | The [CLI](../cli/index.md) with `--json` |
+| An AI agent in an editor or a desktop app | The [MCP server](../mcp/index.md) |
+| Writing your own tool, report or test | An [SDK](../sdk/index.md): Python, TypeScript or Rust |
 
-## Decision table
+When in doubt, start with the CLI.
 
-| If you are… | Use | Why |
-|-------------|-----|-----|
-| A person running commands, or a CI pipeline | **[CLI](../cli/index.md)** | Ergonomic, scriptable, sets exit codes for gates |
-| Embedding opentide in a Python app, service, or test | **[SDK](../sdk/index.md)** | A `Workspace` and its documents: validation, lint, the catalogue, the deploy plan |
-| An AI agent in an editor | **[MCP](../mcp/index.md)** | Structured tools/resources with honest capability reporting |
-
-## Rules of thumb
-
-- **Start with the CLI.** For onboarding, daily authoring, and CI, the CLI is the shortest path. Everything in the [tutorial](./tutorial.md) uses it.
-- **Reach for the SDK when you need to compose.** Building a custom report, a bespoke gate, or integrating opentide into another tool? The [SDK](../sdk/index.md) gives you the objects and results as Python.
-- **Use MCP for agents, not automation.** MCP is for interactive AI assistance in an editor. For unattended pipelines, use the CLI — and remember MCP's `validate_query` and `run_query` contact a tenant only with `live: true`, and an offline `validate_query` proves a query parses, not that it matches ([agentic setup](./workflows/agentic-setup.md)).
-
-## The same operation, three ways
-
-Validating a rule:
+## The same check, three ways
 
 <Tabs items={['CLI', 'SDK', 'MCP']}>
 
@@ -64,20 +49,4 @@ validation_report(uuid="00000000-0000-4000-8003-000000000001")
 
 </Tabs>
 
-## Capabilities compared
-
-| Capability | CLI | SDK | MCP |
-|------------|:---:|:---:|:---:|
-| Validate objects | ✅ | ✅ | ✅ |
-| Validate query syntax | ✅ | ✅ | ⚠️ stub |
-| Generate schemas/templates | ✅ | ✅ | — |
-| Deploy (dry-run + real) | ✅ | ✅ | dry-run focus |
-| Document | ✅ | ✅ | — |
-| Search / coverage / chaining | via `info` | via registry | ✅ tools |
-| Best for | humans + CI | Python integration | agents |
-
-## Next
-
-- [CLI reference](../cli/index.md)
-- [SDK reference](../sdk/index.md)
-- [MCP reference](../mcp/index.md)
+An agent never needs to reach a tenant to check a rule. Over MCP, `validate_query` and `run_query` contact one only with `live: true`.

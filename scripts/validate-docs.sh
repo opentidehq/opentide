@@ -132,6 +132,9 @@ if [[ $? -ne 0 ]]; then ERRORS=$((ERRORS + 1)); fi
 # Prose MDX cannot parse (a bare `<=>`, `a < b` or `{`) stops opentide.org's docs sync.
 if ! python3 "$ROOT/scripts/build/check_docs_mdx.py" "$DOCS"; then ERRORS=$((ERRORS + 1)); fi
 
+# Links to a heading, and the `moved:` entries that keep a split page's old addresses.
+if ! python3 "$ROOT/scripts/build/check_docs_anchors.py" "$DOCS"; then ERRORS=$((ERRORS + 1)); fi
+
 if [[ "$ERRORS" -gt 0 ]]; then
   echo "validate-docs: $ERRORS error(s)" >&2
   exit 1

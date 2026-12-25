@@ -139,7 +139,7 @@ DOC_OUTPUTS = documented_outputs()
 #: writing flags, on their own copy of the repository.
 SAMPLE_ROOTS = EXECUTABLE_ROOTS | {"deploy", "tui", "exclusions"}
 
-_TUTORIAL_RULE = Path("objects", "rules", "sentinel-kql-rule.yaml")
+_TUTORIAL_RULE = Path("objects", "rules", "ci-key-used-outside-ci.yaml")
 
 
 def _edit_tutorial_rule(old: str, new: str) -> Callable[[Path], None]:
@@ -150,6 +150,22 @@ def _edit_tutorial_rule(old: str, new: str) -> Callable[[Path], None]:
         rule.write_text(text.replace(old, new, 1), encoding="utf-8")
 
     return edit
+
+
+_QUICKSTART = DOCS / "usage" / "quickstart.md"
+
+
+def _quickstart_rule(old: str = "", new: str = "") -> Callable[[Path], None]:
+    """The quickstart's repository: its one rule, with ``old`` replaced by ``new``."""
+
+    def write(repo: Path) -> None:
+        (text,) = fenced_blocks(_QUICKSTART, "yaml")
+        assert old in text, f"{_QUICKSTART} no longer contains {old!r}; update REPO_STATES"
+        for path in (repo / "objects").rglob("*.yaml"):
+            path.unlink()
+        (repo / _TUTORIAL_RULE).write_text(text.replace(old, new, 1) + "\n", encoding="utf-8")
+
+    return write
 
 
 _EXCLUSIONS_PAGE = DOCS / "usage" / "concepts" / "exclusions.md"
@@ -197,13 +213,15 @@ def _refuse_exclusions_example(repo: Path) -> None:
 #: before the command runs, so a sample can show a failure the finished
 #: tutorial does not produce.
 REPO_STATES: dict[str, Callable[[Path], None]] = {
-    # Tutorial step 7: the rule's objective does not exist.
+    # Tutorial step 6: the rule's objective does not exist.
     "dangling-reference": _edit_tutorial_rule(
         "detection_model: 00000000-0000-4000-8002-000000000001",
         "detection_model: 00000000-0000-4000-8002-DEADBEEF0000",
     ),
     # A vocabulary value in the wrong case: a safe fix (`validate --fix`).
     "vocabulary-case": _edit_tutorial_rule("  tlp: clear\n", "  tlp: Clear\n"),
+    "quickstart": _quickstart_rule(),
+    "quickstart-typo": _quickstart_rule("startswith", "startwith"),
     "exclusions": _write_exclusions_example,
     "exclusions-adds-alerts": _refuse_exclusions_example,
 }
@@ -929,7 +947,7 @@ _PRE_0_5_0_DEPLOY_SAMPLE = "\n".join(
             ' --strategy PREVIEW --all"'
         ),
         "deploy (dry-run): sentinel",
-        "  Sentinel KQL Rule  STAGING  → would create/update",
+        "  CI key used outside CI  STAGING  → would create/update",
         "deploy: 1 rule planned, 0 applied (dry-run)",
         "```",
     ]
@@ -944,7 +962,7 @@ def test_the_sample_issue_299_reported_fails_the_output_check(documented_repo: P
     assert result.exit_code == 0, result.output
     assert _sample_mismatches(stale, result, colour=False) == [
         "deploy (dry-run): sentinel",
-        "Sentinel KQL Rule  STAGING  → would create/update",
+        "CI key used outside CI  STAGING  → would create/update",
         "deploy: 1 rule planned, 0 applied (dry-run)",
     ]
 

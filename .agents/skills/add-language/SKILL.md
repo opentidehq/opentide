@@ -318,7 +318,7 @@ them on one branch and check each crate as you go (`cargo check -p <crate>`). St
   `rust-engine`'s `LanguageId` list, `lsp-host`'s ids and suffixes, the `parser` skill's
   description, the oracles README.
 - [ ] A platform's offline engine changed: the table in the root `AGENTS.md` "Platforms",
-  `docs/cli/validate.md` and `docs/usage/concepts/platforms.md`. `docs/cli/diagnostics.md` comes
+  `docs/cli/validate-query.md` and `docs/usage/concepts/platforms.md`. `docs/cli/diagnostics.md` comes
   from `cargo xtask codegen`.
 - [ ] A changelog fragment in `changelog.d/` ([`release-notes`](../release-notes/SKILL.md)) and one
   in `crates/changelog.d/`, with the **Added** entry for the new `LanguageId` variant

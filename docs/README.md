@@ -91,9 +91,11 @@ error: Metadata deployment is not implemented for splunk
 
 A sample of a failure the finished tutorial does not produce names the edit it needs with `state=NAME`, and the harness makes that edit to its copy of the repository before running the command:
 
-| `state=` | Edit to `objects/rules/sentinel-kql-rule.yaml` |
+| `state=` | Edit to `objects/rules/ci-key-used-outside-ci.yaml` |
 |----------|------------------------------------------------|
-| `dangling-reference` | `detection_model` names an objective that does not exist, as in tutorial step 7 |
+| `dangling-reference` | `detection_model` names an objective that does not exist, as in tutorial step 6 |
+| `quickstart` | none: the repository holds the [quickstart](./usage/quickstart.md)'s one rule |
+| `quickstart-typo` | the same, with `startswith` misspelled `startwith` |
 | `exclusions` | none: adds the rule and `exclusions.toml` printed on [the exclusions page](./usage/concepts/exclusions.md), with a `prod` tenant on Sentinel and Splunk |
 | `exclusions-adds-alerts` | the same, with the Sentinel rule alerting on fewer than three results |
 

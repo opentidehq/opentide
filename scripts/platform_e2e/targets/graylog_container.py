@@ -97,8 +97,8 @@ class GraylogSession(Session):
         }
     )
     #: A dry run never calls Graylog, so it plans a rule with no recorded id as ``adopt`` ("to
-    #: create or adopt", docs/cli/deploy.md, "Rules found by their marker"); the deploy's row says
-    #: what it did.
+    #: create or adopt", docs/cli/deploy-cleanup.md, "Rules found by their marker"); the deploy's
+    #: row says what it did.
     actions: ClassVar[Mapping[str, str]] = {**Session.actions, "plan_create": "adopt"}
     query_for_test = "EventID:1 AND image_lc:/.*mshta\\.exe/"
 

@@ -1,17 +1,11 @@
 ---
 title: Statuses, strategies and tenants
-description: How opentide decides which rules a deploy sends, and to which tenants. A rule's status maps to a strategy; a run deploys one or more strategies; a tenant accepts some strategies.
+description: Predict which rules a deploy sends, and to which tenants.
 ---
 
 # Statuses, strategies and tenants
 
-Three settings decide what `opentide deploy` sends, and where:
-
-1. **The rule's status** says what stage the rule is at. You choose the status names.
-2. **The status's strategy** says what deploy does with a rule at that stage. Each status maps to one strategy, and the strategies are fixed.
-3. **The run's `--strategy`** says which strategy this deploy carries out. **The tenant's `strategies`** say which strategies a tenant accepts.
-
-A rule is deployed to a tenant when its status maps to a strategy the run deploys, and the tenant accepts that strategy. Nothing else is involved: a status *name* never decides anything.
+A rule is deployed to a tenant when its status maps to a strategy that the run deploys, and the tenant accepts that strategy. A tenant is one instance of a platform.
 
 ```mermaid
 flowchart LR
@@ -23,9 +17,9 @@ flowchart LR
   T -->|yes| D["deployed to this tenant"]
 ```
 
-## Statuses are yours, and their names mean nothing to deploy
+## Statuses
 
-A status is a label on a rule's platform block (`status:` in the YAML). A rule's root `status` is informational: deploy and promotion read each platform block's `status`. The set of statuses lives in `deployment.toml` `[[statuses]]`, and each one maps to a strategy. opentide ships a default set:
+A status is the `status:` label on a rule's platform block. You define the statuses in `deployment.toml`, and each maps to a strategy. A rule's root `status` is for information only.
 
 | Default status | Maps to strategy |
 |----------------|------------------|
@@ -38,24 +32,26 @@ A status is a label on a rule's platform block (`status:` in the YAML). A rule's
 | `DISABLED` | `DISABLEMENT` |
 | `REMOVED` | `DELETION` |
 
-These are defaults, not canonical statuses. `STAGING` and `PRODUCTION` are two status names among eight, chosen to read well; they have no special meaning. You can rename them, delete them, or add your own, and deploy behaves exactly as their strategies say:
+**Status names have no special meaning.** Use your own, and deploy follows the strategy. Your list replaces the default one, so include every status your rules use, and name the one that rules get on merge:
 
-```toml
-# .opentide/configurations/deployment.toml
+```toml title=".opentide/configurations/deployment.toml"
 [[statuses]]
 name = "CANARY"
 description = "Limited rollout"
-strategy = "PREVIEW"     # deployed by PREVIEW runs, like DEVELOPMENT
+strategy = "PREVIEW"
 
 [[statuses]]
 name = "LIVE"
 description = "In production"
-strategy = "RELEASE"     # deployed by RELEASE runs, like the default PRODUCTION
+strategy = "RELEASE"
+
+[promotion]
+promotion_target = "LIVE"
 ```
 
-A status called `STAGING` that you map to `RELEASE` is deployed by `RELEASE` runs. opentide never reads a status name as a strategy, or a strategy as a status name.
+## Strategies
 
-## Strategies are fixed
+The strategies are fixed:
 
 | Strategy | What it means | Deployed by |
 |----------|---------------|-------------|
@@ -63,125 +59,180 @@ A status called `STAGING` that you map to `RELEASE` is deployed by `RELEASE` run
 | `PREVIEW` | Deploy for review, from pull or merge requests | `--strategy PREVIEW` |
 | `RELEASE` | Deploy for real, from the default branch | `--strategy RELEASE` |
 | `UNIVERSAL` | Deploy from both | `--strategy PREVIEW` and `--strategy RELEASE` |
-| `DISABLEMENT` | Disable the deployed rule (keep it, inactive) | `--strategy RELEASE` |
-| `DELETION` | Remove the deployed rule | `--strategy RELEASE` |
+| `DISABLEMENT` | Keep the rule on the tenant, turned off | `--strategy RELEASE` |
+| `DELETION` | Remove the rule | `--strategy RELEASE` |
 
-A run deploys `PREVIEW`, `RELEASE`, or both. Those are the only values `--strategy` and a tenant's `strategies` take:
-
-- `UNIVERSAL` is a strategy a status can map to, not one a run asks for. Both kinds of run deploy it.
-- `DISABLEMENT` and `DELETION` are what a `RELEASE` run does to a retired rule. When you move a rule to `DISABLED` or `REMOVED` and merge, the default-branch `RELEASE` run disables or deletes it.
-- `INERT` rules are never deployed.
-
-`opentide deploy --strategy STAGING` fails. The message says `STAGING` is a status name, which strategy it maps to in your configuration, and what to pass instead.
+`--strategy` and a tenant's `strategies` take only `PREVIEW` and `RELEASE`. `--strategy STAGING` fails, and the message says which strategy that status maps to.
 
 ## Which rule files a run reads
 
-A deploy reads the rule files its commits changed, never the whole catalogue unless you ask:
+A deploy reads the rule files your commits changed, not the whole catalogue:
 
 | Where the run is | Rule files read |
 |------------------|-----------------|
 | Pull or merge request pipeline | Those the request changed, from its merge base |
-| Any other CI pipeline (a push) | Those the push changed |
-| Outside CI | Those the checkout's last commit changed. Uncommitted edits are not read |
-| Any of the above, with `--all` | Every rule file |
+| Push pipeline | Those the push changed |
+| Outside CI | Those the last commit changed, as they are on disk now |
+| Any of these, with `--all` | Every rule file |
 
-Only files placed directly in the rules folder are read; a file in a subfolder is never deployed. A deleted rule file is not read: to remove a deployed rule, set it to a status that maps to `DELETION` first.
+- Only files directly in the rules folder are read.
+- A deleted file is not read. To retire it, see [Deleted and renamed rules](../../cli/deploy-cleanup.md).
+- A change to `exclusions.toml` also [selects rules](../../cli/deploy-results.md#exclusions).
+- `--all` leaves out rules mapping to `DISABLEMENT` or `DELETION`. Add `--keep-deprecated` to include them.
 
-`--all` leaves out rules that map to `DISABLEMENT` or `DELETION`, so a full redeploy does not retire your archived rules by accident. Pass `--keep-deprecated` to include them. Without `--all` they are included, and `--drop-deprecated` leaves them out.
+### Which commits a push covers
 
-## Tenants accept strategies
+A push is compared with the commit the branch held before it, so several commits are all covered. GitHub gives it as `before`, GitLab as `CI_COMMIT_BEFORE_SHA`. A push that creates a branch reads every file of the pushed commit.
 
-Each tenant in a platform file lists the strategies it accepts:
+The generated Azure pipeline sets `OPENTIDE_PUSH_BASE` from the last successful build of the branch ([details](../workflows/ci-cd-deploys.md#which-commits-an-azure-push-deploys)).
 
-```toml
-# .opentide/configurations/platforms/splunk.toml
+Sometimes there is no such commit: after a force push, on a manual or scheduled GitLab pipeline, or on Azure with the variable unset. The run then compares with the last commit's parent. It warns `This push's diff starts at its last commit's parent`.
+
+If that push held several commits, pass `--all`, or set `OPENTIDE_PUSH_BASE`. It must be an ancestor of `HEAD` (else exit `2`).
+
+Check out the full history. A shallow checkout that lacks a needed commit fails with `Could not find git commit <sha>: the checkout is shallow`.
+
+## Tenants
+
+Each tenant lists the strategies it accepts:
+
+```toml title=".opentide/configurations/platforms/splunk.toml"
+# Reviewed changes land here first.
 [[tenants]]
 name = "splunk-test"
-strategies = ["PREVIEW"]          # reviewed changes land here first
+strategies = ["PREVIEW"]
 
+# Merged changes, disables and deletes.
 [[tenants]]
 name = "splunk-prod"
-strategies = ["RELEASE"]          # merged changes; also disables and deletes retired rules
+strategies = ["RELEASE"]
 
+# Only rules that name it.
 [[tenants]]
 name = "splunk-lab"
-manual = true                     # only rules that name it
+manual = true
 
+# No `strategies`: accepts both.
 [[tenants]]
-name = "splunk-shared"            # no `strategies`: accepts PREVIEW and RELEASE
+name = "splunk-shared"
 ```
 
-- `strategies` lists `PREVIEW`, `RELEASE`, or both. Omitted, the tenant accepts both.
-- `manual = true` means only the rules whose platform block lists the tenant reach it, still filtered by `strategies`.
-- A rule whose platform block lists `tenants` reaches only those tenants, still filtered by `strategies`.
+- A rule whose platform block lists `tenants` reaches only those tenants.
+- A `manual` tenant receives only the rules that list it.
+- Both are still filtered by `strategies`.
 
-A tenant that accepts `RELEASE` also receives the disables and deletes of a `RELEASE` run. A tenant that only accepts `PREVIEW` keeps its preview copy of a rule you retire. Remove it from that tenant by hand, or give the tenant `RELEASE` too.
+A tenant that accepts only `PREVIEW` keeps its test copy of a rule you retire. Remove it by hand, or give the tenant `RELEASE` too.
 
 ## The two generated jobs
 
-`opentide setup ci` writes these two deploy jobs:
+`opentide setup ci` writes these two deploy jobs. The job names are CI ids, not statuses.
 
-| Job | Runs on | Command | Deploys |
-|-----|---------|---------|---------|
-| `deploy_staging` | Pull or merge request | `opentide deploy --strategy PREVIEW` | The changed rules that map to `PREVIEW` or `UNIVERSAL`, to tenants accepting `PREVIEW` |
-| `deploy_production` | Push to the default branch | `opentide deploy --strategy RELEASE --prune` | The changed rules that map to `RELEASE` or `UNIVERSAL`, to tenants accepting `RELEASE`; disables or deletes changed rules that map to `DISABLEMENT` or `DELETION` there, and retires the rules whose file the push deleted ([Deleted rule files](../../cli/deploy.md#deleted-rule-files)) |
+| Job | Runs on | Command |
+|-----|---------|---------|
+| `deploy_staging` | Pull or merge request | `opentide deploy --strategy PREVIEW` |
+| `deploy_production` | Push to the default branch | `opentide deploy --strategy RELEASE --prune` |
 
-The job names are CI job ids. They are not statuses and not strategies.
+The production job also disables or deletes changed rules that map to `DISABLEMENT` or `DELETION`. It retires rules whose file the push deleted ([Deleted rule files](../../cli/deploy-cleanup.md#deleted-rule-files)).
 
 ## Promotion on merge
 
-The default `deployment.toml` has promotion on (`[promotion] enabled = true`, `promotion_target = "PRODUCTION"`). In a `RELEASE` run on a push **to the default branch**, before deploying, opentide rewrites the status of each changed rule whose status maps to `INERT`, `PREVIEW` or `UNIVERSAL` to the promotion target. With the defaults, merging a rule in `DEVELOPMENT` therefore deploys it as `PRODUCTION`. A rule already at a status that maps to `RELEASE`, `DISABLEMENT` or `DELETION` is left alone. A push to any other branch, a tag push and a pull or merge request never promote. opentide reads the default branch from the CI platform: GitHub's event payload (`repository.default_branch`) and GitLab's `CI_DEFAULT_BRANCH`. Set `OPENTIDE_DEFAULT_BRANCH` to the branch's name to say it yourself on any platform; it takes precedence over the event payload and `CI_DEFAULT_BRANCH`. Azure Pipelines has no such variable of its own, so the pipelines `opentide setup ci` writes for Azure and for GitHub set it to the deploy branch (`--default-branch`); if you rename the default branch, regenerate the pipeline or update the variable (a run warns when it disagrees with GitHub's own). When the default branch cannot be determined, the run does not promote and warns, naming this variable. `--skip-promotion`, `--all`, and runs outside CI never promote, and `--dry-run` only previews it. Turn promotion off with `opentide setup --no-promotion` if merged rules should keep their status ([configuration](../configuration.md#promotion)).
+Promotion is on by default. A `RELEASE` run on a push to the default branch rewrites some statuses before deploying. So merging a `DEVELOPMENT` rule deploys it as `PRODUCTION`.
+
+- Promoted: changed rules whose status maps to `INERT`, `PREVIEW` or `UNIVERSAL`.
+- Left alone: statuses that map to `RELEASE`, `DISABLEMENT` or `DELETION`.
+- Never promotes: other branches, tags, pull requests, `--all`, `--skip-promotion` and runs outside CI.
+- `--dry-run` shows the promoted plan and writes nothing.
+
+The new status is `promotion_target` under `[promotion]`, `PRODUCTION` by default. Turn promotion off with `opentide setup --no-promotion` ([configuration](../configuration.md#promotion)).
+
+<Callout type="warn" title="Debug mode promotes every rule">
+With `--debug` or `OPENTIDE_DEBUG=1`, the run promotes every file in the rules folder, not only changed ones, and deploys them. A plain `DEBUG` variable does not do this.
+</Callout>
+
+### When a run does not promote
+
+The run warns `status promotion skipped` when it cannot tell which branch is which:
+
+- The pushed branch comes from `GITHUB_REF`, `CI_COMMIT_BRANCH` or `BUILD_SOURCEBRANCH`.
+- The default branch comes from `OPENTIDE_DEFAULT_BRANCH`, else GitHub's event file or GitLab's `CI_DEFAULT_BRANCH`.
+
+On another CI system, set `CI_COMMIT_BRANCH` and `OPENTIDE_DEFAULT_BRANCH`. Azure has no default-branch variable, so the generated pipelines set it. If you rename your default branch, regenerate the pipeline. A run warns when the variable disagrees with GitHub.
+
+### What happens to your files
+
+Each `status` is replaced in place, keeping line endings and permissions. A rule that reaches no tenant is put back as it was, so no status is committed that was never deployed (`rule_promotion_undone`).
+
+A rule that reached one tenant and failed on another stays promoted. Fix the tenant, then send it again:
+
+```bash
+opentide deploy --uuid <uuid> --strategy RELEASE
+```
+
+A status written as an anchor, an alias, under a merge key, or with some block-scalar comments is not rewritten (`rule_not_promoted`).
+
+<details>
+<summary>Failures and interrupted runs</summary>
+
+- A rewrite that cannot be done, such as a file that is not YAML, fails before anything is written (exit `1`). `--skip-promotion` deploys without it.
+- A file edited during the run is left as it is, and the run exits `1`. A file deleted during the run stays deleted.
+- A file that cannot be put back fails the run. `failures` gives its `path`: set the status back by hand before you commit.
+- Ctrl-C puts the files back. A killed process (`SIGKILL`, or a lost CI runner) puts nothing back.
+- `SIGTERM` puts them back with the `opentide` binary on Linux and macOS, and with `pip install` on Linux. It does not with the pip script on macOS, on Windows, or with the npm package. `SIGHUP` does only on Linux.
+- A rule with two platform blocks stays promoted in both when either reached a tenant.
+
+</details>
 
 ## Worked examples
 
-All use the default statuses and the four Splunk tenants above.
+These use the default statuses and the four Splunk tenants above. "Test" is `splunk-test` and `splunk-shared`; "prod" is `splunk-prod` and `splunk-shared`.
 
-| Change in the pull request | `deploy_staging` (`PREVIEW`) | After merge, `deploy_production` (`RELEASE`), promotion off | Promotion on (the default) |
-|----------------------------|------------------------------|---------------------------------------------|----------------------------|
-| New rule, `status: DEVELOPMENT` | `splunk-test`, `splunk-shared` | nothing: `DEVELOPMENT` maps to `PREVIEW` | promoted to `PRODUCTION`: `splunk-prod`, `splunk-shared` |
-| Edit a rule in `STAGING` | `splunk-test`, `splunk-shared` | nothing | promoted: `splunk-prod`, `splunk-shared` |
-| Move a rule from `ACCEPTANCE` to `PRODUCTION` | nothing: `PRODUCTION` maps to `RELEASE` | `splunk-prod`, `splunk-shared` | same |
-| Edit a rule in `PRODUCTION` | nothing | `splunk-prod`, `splunk-shared` | same |
-| Move a rule from `PRODUCTION` to `DISABLED` | nothing | disabled on `splunk-prod`, `splunk-shared` | same |
-| Edit a rule in `DESIGN` | nothing: `INERT` | nothing | promoted: `splunk-prod`, `splunk-shared` |
-| Edit a rule in `PRODUCTION` that lists `tenants: [splunk-lab]` | nothing | `splunk-lab` | same |
+| Change in the pull request | Pull request run | After merge, promotion off | Promotion on (default) |
+|----------------------------|------------------|----------------------------|------------------------|
+| New rule, `DEVELOPMENT` | test | nothing | promoted, prod |
+| Edit a `STAGING` rule | test | nothing | promoted, prod |
+| `ACCEPTANCE` to `PRODUCTION` | nothing | prod | prod |
+| Edit a `PRODUCTION` rule | nothing | prod | prod |
+| `PRODUCTION` to `DISABLED` | nothing | disabled on prod | disabled on prod |
+| Edit a `DESIGN` rule | nothing | nothing | promoted, prod |
+| Edit a `PRODUCTION` rule listing `tenants: [splunk-lab]` | nothing | `splunk-lab` | `splunk-lab` |
 
-To check before merging, run a dry run. It lists, per platform, the tenants each rule would reach:
+## See why a rule was left out
+
+A dry run lists the tenants each rule would reach:
 
 ```bash
 opentide --json deploy --dry-run --strategy PREVIEW
-opentide --json deploy --dry-run --strategy RELEASE --all   # every rule file
+# Every rule file.
+opentide --json deploy --dry-run --strategy RELEASE --all
 ```
 
-`deploy` counts the rules a status kept out of the plan by status and names the statuses that the run's strategies deploy; the JSON document lists each one under `skipped` (`rule`, `uuid`, `platform`, `status`, `strategy`) and counts them in `summary.skipped`. With `--debug`, every selection and every skip is also logged with the rule's status, the strategy it maps to, the run's strategies, and the tenant's strategies (`rule_selected_for_deploy`, `rule_skipped_for_strategy`, `adding_tenant`, `skipping_tenant`).
+A run also counts the rules a status kept out, and names the statuses that would deploy. `--json` lists them under `skipped`. With `--debug`, the log shows each choice (`rule_skipped_for_strategy`, `skipping_tenant`).
 
-## Live query validation follows the same rules
+## Live query checks follow the same rules
 
-`opentide validate query --live` checks each rule's query on the tenants a deploy would send it to. Without `--strategy` it checks both `PREVIEW` and `RELEASE` rules, so every rule is checked wherever it is deployed. `--changed` narrows the check to the files a deploy of the same run reads. Rules that map to `DISABLEMENT` or `DELETION` send no query. See [`validate query`](../../cli/validate.md#which-rules-are-checked).
+`opentide validate query --live` checks each rule on the tenants a deploy would send it to. Without `--strategy` it checks `PREVIEW` and `RELEASE` rules. See [which rules are checked](../../cli/validate-query.md#which-rules-are-checked).
 
 ## Moving from deployment plans (0.16 and earlier)
 
-opentide 0.17.0 removed deployment plans. `--plan`, `DEPLOYMENT_PLAN`, and the tenant `deployment` key now fail with a message naming the replacement.
+Deployment plans are gone. `--plan`, `DEPLOYMENT_PLAN` and the tenant `deployment` key fail with a message naming the replacement.
 
 | Before | Now |
 |--------|-----|
 | `opentide deploy --plan STAGING` | `opentide deploy --strategy PREVIEW` |
 | `opentide deploy --plan PRODUCTION` | `opentide deploy --strategy RELEASE` |
 | `opentide deploy` or `--plan FULL` | `opentide deploy --strategy PREVIEW --strategy RELEASE --all` |
-| `DEPLOYMENT_PLAN=...` | unset it; pass `--strategy` |
+| `DEPLOYMENT_PLAN=...` | unset it, and pass `--strategy` |
 | `validate query --live --changed --plan FULL` | `validate query --live --changed` |
 | tenant `deployment = "STAGING"` | `strategies = ["PREVIEW"]` |
 | tenant `deployment = "PRODUCTION"` | `strategies = ["RELEASE"]` |
 | tenant `deployment = "ALWAYS"` | remove the key |
 | tenant `deployment = "MANUAL"` | `manual = true` |
 
-Regenerate your pipeline with `opentide setup ci <github|gitlab|azure>` to pick up the new commands.
-
-One behaviour changed besides the names. `validate query --live` without a plan used to reach every tenant. It now checks a rule on the tenants a deploy sends it to, so a `PREVIEW` rule is no longer checked on a tenant that only accepts `RELEASE`. It is checked there by the pull request that moves it to a `RELEASE` status, before that change merges.
+Then regenerate your pipeline with `opentide setup ci <github|gitlab|azure>`.
 
 ## Related
 
-- [Configuration](../configuration.md#deployment-statuses-and-strategies): the `deployment.toml` fields.
-- [`deploy`](../../cli/deploy.md): every flag.
-- [CI/CD](../workflows/ci-cd.md): the generated pipelines.
-- [Deployment spec](/docs/specifications/specs/deployment/): the normative status and strategy contract.
+- [Configuration](../configuration.md#deployment-statuses-and-strategies)
+- [`opentide deploy`](../../cli/deploy.md)
+- [CI/CD](../workflows/ci-cd.md)
+- [Deployment specification](/docs/specifications/specs/deployment/)

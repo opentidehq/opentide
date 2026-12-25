@@ -1,6 +1,7 @@
-//! The repository `docs/usage/tutorial.md` builds (one threat, objective
-//! and rule), made by the Rust `opentide setup` and the tutorial's own YAML:
-//! what the Python UI's tests drove it against.
+//! A small repository (one threat, objective and rule), made by
+//! `opentide setup` and the YAML of `tests/fixtures/tutorial.md`. The fixture
+//! is not `docs/usage/tutorial.md`: the tests assert on its lines and columns,
+//! and the published page is free to change.
 //! A test file that includes it includes `common/cli.rs` as `mod cli` too.
 #![allow(dead_code, reason = "each test file uses part of the helpers")]
 #![expect(
@@ -63,11 +64,10 @@ pub fn tutorial() -> (tempfile::TempDir, PathBuf) {
     (base, repo)
 }
 
-/// Writes the tutorial's threat, objective and rule into `repo`, as its
-/// reader does.
+/// Writes the fixture's threat, objective and rule into `repo`.
 pub fn write_objects(repo: &Path) {
     let markdown = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/usage/tutorial.md"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tutorial.md"),
     )
     .unwrap();
     for (path, heading) in FILES {

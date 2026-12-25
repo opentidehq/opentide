@@ -1,34 +1,34 @@
 ---
 title: opentide serve
-description: Run CLI commands in one warm process, for editors, over newline-delimited JSON-RPC on stdio.
+description: Run many commands in one warm process from an editor, over JSON-RPC on stdin and stdout.
 ---
 
 # opentide serve
 
-`opentide serve` runs opentide commands in one long-lived process, for editors. Each command answers as `opentide --json <command>` would, without starting a new process each time; the commands that only read the workspace keep it loaded between runs. The VS Code extension uses it for the commands it runs on every save and click (`validate --file`, `info`, `lint`, `explain`), and spawns `opentide` when the installed version has no `serve`.
+You only need this if you build an editor integration. The VS Code extension uses it for the commands it runs on every save and click.
 
 ```bash
 opentide serve
 ```
 
-The editor starts the process and owns it: it ends on `exit`, or when the editor closes stdin. Either cancels the running command, and no queued one runs. Like [`opentide mcp start`](../mcp/index.md) and [`opentide lsp start`](./lsp.md), it runs in the `mcp` [output mode](./json-output.md#output-modes): stdout carries the protocol and nothing else, logs go to stderr. Root options given to `serve` (`--repo`, `--data`, `--proxy`, `--debug`) are the defaults of every run.
+Each `run` request answers like `opentide --json <command>`, without starting a new process. The workspace stays loaded between read-only runs.
+
+The editor owns the process. It ends on `exit` or when stdin closes, cancelling the running command. stdout carries only the protocol, and logs go to stderr. `--repo`, `--data`, `--proxy` and `--debug` given to `serve` are the defaults of every run.
 
 ## The protocol
 
-JSON-RPC 2.0, one JSON message per line, on stdin and stdout, as MCP's stdio transport is.
+JSON-RPC 2.0, one message per line.
 
 | Message | Kind | Params | Result |
 |---------|------|--------|--------|
-| `initialize` | request | `{}` | `{protocol: 1, version, commands_digest}` |
-| `run` | request | `{argv: string[], cwd?: string, env?: {name: string}}` | `{document: object, exit_code: number}` |
-| `invalidate` | notification | `{paths: string[]}`, absolute | — |
-| `progress` | notification, server to client | `{id: <run request id>, event: <progress event>}` | — |
-| `$/cancelRequest` | notification | `{id}` | the cancelled `run` answers with exit code `130` |
-| `shutdown` | request | — | `null` |
-| `exit` | notification | — | the running `run` is cancelled, each queued one answers `130` without running, and the process exits `0` |
-| `opentide/fetch` | request, server to client, after `initialize` asked for it | one tenant request (below) | the tenant's answer, or an error naming why there is none |
-
-`version` is the opentide version. `commands_digest` is the sha256 of the document `opentide --json commands` prints, without `duration_ms`, with sorted keys and no spaces: a client that keeps a copy of the command tree reads it again only when the digest changes.
+| `initialize` | Request | `{}` | `{protocol: 1, version, commands_digest}` |
+| `run` | Request | `{argv: string[], cwd?: string, env?: {name: string}}` | `{document: object, exit_code: number}` |
+| `invalidate` | Notification | `{paths: string[]}`, absolute | None |
+| `progress` | Notification to the client | `{id, event}` | None |
+| `$/cancelRequest` | Notification | `{id}` | The cancelled `run` answers with exit code `130` |
+| `shutdown` | Request | None | `null` |
+| `exit` | Notification | None | Running and queued runs answer `130`, then the process exits `0` |
+| `opentide/fetch` | Request to the client, [if asked for](#tenant-requests-the-client-makes-opentidefetch) | One tenant request | The tenant's answer, or an error |
 
 ```json illustrative
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
@@ -38,104 +38,115 @@ JSON-RPC 2.0, one JSON message per line, on stdin and stdout, as MCP's stdio tra
 {"jsonrpc":"2.0","id":2,"result":{"document":{"ok":true,"command":"validate","exit_code":0,"…":"…"},"exit_code":0}}
 ```
 
-## run
+`commands_digest` changes when the command tree does, so you can cache `opentide --json commands`. It is the SHA-256 of that document without `duration_ms`, with sorted keys and no spaces.
 
-`argv` is what follows `opentide` on a command line, without `--json`: `["validate", "--file", "objects/rules/x.yaml"]`. Every run behaves as under `--json`, and `--repo` may appear in `argv`.
+## Run a command
 
-- **The document.** `document` is the JSON document `opentide --json <argv>` prints, the [envelope](./json-output.md#the-envelope) included, and `exit_code` the exit code that command would have had. Only timings (`duration_ms`, and a command's own such as `stats.wall_ms`) differ between the two. A command that prints text rather than a document (`--help`) answers `{ok, status, message, text, …}` with the text under `text`.
-- **A failed command is a result.** A run that fails answers its document and its non-zero exit code, as the command would. JSON-RPC errors are only for protocol problems: a line that is not JSON (`-32700`), a message with no `method` (`-32600`), an unknown method (`-32601`), and a `run` without `argv` or with `cwd` or `env` of the wrong type (`-32602`).
-- **Prompts.** A command that would prompt exits `2` with [`usage_needs_input`](./json-output.md#failure-codes), as under `--json`.
-- **A crash.** An exception no command handles answers `failure.code` [`internal`](./diagnostics.md#internal), with `failure.crash_log` naming the redacted crash log, and the server keeps serving.
-- **Stdin.** A run, and any process it starts, reads an empty stdin: the server reads the requests from its own copy of the stream. `query -` exits `2` (`usage_invalid_value`, no query given); pass the query in `argv` or with `--query-file`.
-- **Not here.** `serve`, `mcp start` and `lsp start` would serve a protocol on stdin, and `tui` needs a terminal: a run of one exits `2` with `usage_error`.
+`argv` is what follows `opentide`, without `--json`: `["validate", "--file", "objects/rules/x.yaml"]`.
 
-### The workspace
+- `document` is the [envelope](./json-output.md#the-envelope) and keys the command would print. Only timings differ.
+- A command that prints text, such as `--help`, returns it under `text`.
+- A failed command is still a result, with its document and non-zero `exit_code`.
+- A command that would prompt exits `2` with `usage_needs_input`.
+- `serve`, `mcp start`, `lsp start` and `tui` cannot run here. They exit `2` with `usage_error`.
+- A crash answers `failure.code` [`internal`](./diagnostics.md#internal) with `failure.crash_log`, and the server keeps serving.
+- A run reads an empty stdin. Pass a query in `argv` or `--query-file`, since `query -` exits `2`.
 
-Each run resolves its workspace from, in order:
+### Protocol errors
 
-1. `--repo` in `argv`;
-2. `cwd`;
-3. `OPENTIDE_REPO_ROOT` in `env`;
-4. the server's own: its `--repo`, its `OPENTIDE_REPO_ROOT`, or its working directory.
+| Code | When |
+|------|------|
+| `-32700` | A line is not JSON |
+| `-32600` | A message has no `method` |
+| `-32601` | Unknown method |
+| `-32602` | `run` has no `argv`, or `cwd` or `env` has the wrong type |
 
-So one server serves every folder of a multi-root window. A run starts from the environment the server started with, plus its `env`, and in its `cwd`; both are put back after it.
+`NaN`, a lone surrogate or nesting deeper than 128 levels is a parse error. Request ids are compared as written, so `1.0` is not `1`.
 
-### Order, caching and invalidate
+### Which workspace a run uses
 
-Requests are handled one at a time, in the order they arrive. `$/cancelRequest` is read while a run executes, and acts at once. `invalidate` is queued with the requests: it takes effect after the running command and before the next one.
+The first of these wins:
 
-The server keeps its imports and the command modules it has loaded. For the commands that only read the workspace (`validate`, `lint`, `info`, `explain` and `commands`, without `--fix`) it also keeps the registry it built, per workspace and environment, so a repeat `validate --file` does not parse every object file again. Any other command (`new`, `generate`, `deploy`, `setup`, a `--fix`) builds its own, and drops every registry kept, since it may have written any workspace.
+1. `--repo` in `argv`.
+2. `cwd`.
+3. `OPENTIDE_REPO_ROOT` in `env`.
+4. The server's own `--repo`, `OPENTIDE_REPO_ROOT` or working directory.
 
-Before reusing a kept registry, a run compares the object folders, `.opentide/schemas/`, `.opentide/templates/` and the configuration folders with what they held when it was built (each file's path, modification time and size): a file edited, created or deleted there since makes the run build it again, whether or not an `invalidate` has arrived. `invalidate` is for what that check does not see, such as a file a configuration points at elsewhere: after the client edits, creates or deletes a file, it sends `invalidate` with the file's absolute path, and the next run reads the workspace again. A path inside a workspace, its `.opentide/` or the bundled data drops what was kept for that workspace; a path inside no workspace drops everything.
+So one server serves every folder of a multi-root window. Each run gets the server's environment plus its `env`.
 
-At 500 rules on 4 CPUs, a repeat `validate --file` answers in about 0.3 s, against 1.6 s for `opentide --json validate --file` started afresh. The first run in a workspace, and the first after an `invalidate`, builds the registry, about 1 s.
+## Order, caching and invalidate
 
-### The Rust engine
+Requests run one at a time, in order. `$/cancelRequest` acts at once, even during a run.
 
-Every run runs inside the server, on the Rust core ([the implementation](./json-output.md#the-implementation)), with the run's environment and working directory, and answers with the document it prints, as `opentide --json <argv>` would.
+`validate`, `lint`, `info`, `explain` and `commands` (without `--fix`) keep the workspace loaded. Before reusing it, a run re-reads files that changed in the object, schema, template and configuration folders. Any command that may write drops what was kept.
 
-A read-only Rust run keeps its workspace loaded for the next one, per workspace and environment. Each run brings it up to date first: the object and configuration folders are listed again and compared with what they held when they were last read (each file's path, modification time and size), and only the files edited, created or deleted since are read again; a configuration change resolves the configuration again. `invalidate` reaches it as it reaches the registry: the next run takes the paths into account, and a path inside no workspace loads the workspace again. A command that may write drops every kept workspace. The Rust run's progress events arrive as `progress` notifications when it answers, not while it runs.
+Send `invalidate` after changing a file outside those folders, such as one a configuration points to. It takes effect before the next run.
 
-### The Rust host
+## Cancel
 
-The server is Rust: the protocol, the order, cancel and the signals are as described here, and so is every answer. Where it differs from opentide 0.28.1's Python host: a message that Python's `json` reads but JSON does not allow (`NaN`, a lone surrogate, nesting deeper than 128 levels) is a parse error; request ids are compared as written (`1.0` is not `1`); and a SIGTERM or SIGHUP the server was started ignoring stops it. `opentide serve` runs the host in its own process, so a SIGTERM sent to it reaches the host.
+`$/cancelRequest {id}` stops the run as Ctrl-C would. Its cleanup runs, and it answers exit code `130` with `failure.code` [`interrupted`](./diagnostics.md#interrupted). A run waiting on a tenant stops when that call returns.
 
-### Cancel
+Cancelling a queued run answers `130` without running it. Cancelling a finished or unknown id does nothing.
 
-`$/cancelRequest {id}` stops the run *id* as Ctrl-C would: a Rust run is interrupted and answers `130` with a document whose `failure.code` is `interrupted`; for a Python run `KeyboardInterrupt` is raised in the thread that runs it, so its cleanup runs (a CrowdStrike search is stopped), and it answers `exit_code` `130` with a document whose `failure.code` is [`interrupted`](./diagnostics.md#interrupted). A run blocked in one call (waiting on a tenant's answer) stops when that call returns. A cancel for a queued run answers it with `130` without running it; a cancel for a run that has answered, or for an id no request carries, changes nothing, also for a later request that reuses the id.
+`SIGTERM` and `SIGHUP` cancel everything and exit with 128 plus the signal number (`143` for `SIGTERM`). A second signal ends the process at once. They stop the server even if it was started ignoring them.
 
-SIGTERM and SIGHUP stop the server as the end of input does: the running command is cancelled, its cleanup runs (a `setup --plan` removes its copy of the repository), it answers `130`, queued runs answer `130` unrun, and the server exits `128` plus the signal's number (`143` for SIGTERM). A second signal ends it at once. A signal the server was started ignoring stays ignored.
+## Progress
 
-### Progress
-
-The [progress events](./json-output.md#progress-events) a run emits arrive as `progress` notifications carrying the run's request `id`, whether or not `OPENTIDE_PROGRESS` is set, and never on stderr.
+A run's [progress events](./json-output.md#progress-events) arrive as `progress` notifications with the run's `id`. They are not written to stderr. A run that reuses a loaded workspace sends them when it answers.
 
 ## Tenant requests the client makes: opentide/fetch
 
-A client may make the requests a run sends to tenants, in place of opentide's own HTTP client. The WASI build of opentide reaches tenants only this way: VS Code's WASI host gives the process no sockets. The extension host makes each request with Node's HTTP stack ([`@opentide/wasi-host`](https://github.com/opentidehq/opentide/tree/development/packages/wasi-host)), and VS Code's proxy settings and certificate store apply to it. A native server does the same when asked.
+Your client can send the tenant requests itself, so its proxy settings and certificate store apply. The WASI build of opentide, used in VS Code's WASI host, can only work this way.
 
-The client asks for it at `initialize`, with `{"capabilities": {"fetch": true}}`. The answer then includes `"capabilities": {"fetch": true}`, and every tenant request of every run from then on is a request from the server to the client:
+Ask at `initialize` with `{"capabilities": {"fetch": true}}`. The answer confirms it, and each tenant request then arrives as a request from the server.
 
 ```json illustrative
 {"jsonrpc":"2.0","id":"h1","method":"opentide/fetch","params":{"run":"2","platform":"microsoft_defender","tenant":"lab","method":"POST","url":"https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token","headers":[["content-type","application/x-www-form-urlencoded"]],"body":"Y2xpZW50X2lkPS4uLg==","connect_timeout_ms":30000,"read_timeout_ms":30000,"tls":{"verify":true,"ca_bundles":[]},"proxy":null}}
 {"jsonrpc":"2.0","id":"h1","result":{"status":200,"headers":[["content-type","application/json"]],"url":"https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token","body":"eyJhY2Nlc3NfdG9rZW4iOi4uLn0=","elapsed_ms":182}}
 ```
 
-- **The request.**
-  - **Ids:** the server's ids are strings (`"h1"`, `"h2"`, …), so they never collide with the client's.
-  - **`run`:** the id of the `run` the request belongs to.
-  - **`headers` and `body`:** the headers come in the order the platform wrote them, and a name may repeat. `body` is base64, or `null` for no body.
-  - **Limits:** `connect_timeout_ms` bounds opening the connection (TLS and a proxy tunnel included). `read_timeout_ms` bounds each wait for the answer once connected.
-  - **`tls` and `proxy`:** these are the tenant's settings. `tls.verify` is its `ssl`, and `tls.ca_bundles` holds the PEM text of its CA bundle and of the bundles `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` name. `proxy` is the proxy URL the request goes through (`--proxy`, `OPENTIDE_PROXY`, the proxy variables and `no_proxy`), or `null` to go direct.
-- **The answer.**
-  - **Result:** `status`, the `headers` received, the `url` that answered after redirects, the `body` in base64, and optionally `elapsed_ms`, the time to the answer's headers.
-  - **Failure:** a client that has no answer replies with a JSON-RPC error whose `data.kind` says why. Each kind becomes the failure opentide's own HTTP client reports in that case, with its message, advice and exit code:
+The package [`@opentide/wasi-host`](https://github.com/opentidehq/opentide/tree/development/packages/wasi-host) does this with Node's HTTP stack.
 
-| `data.kind` | When | The tenant's failure |
+| Request field | Meaning |
+|---------------|---------|
+| `id` | A string (`"h1"`, `"h2"`), so it never collides with yours |
+| `run` | The `run` request this belongs to |
+| `headers` | In order. A name may repeat |
+| `body` | Base64, or `null` |
+| `connect_timeout_ms` | Limit to open the connection, TLS and proxy tunnel included |
+| `read_timeout_ms` | Limit for each wait for the answer |
+| `tls` | `verify` is the tenant's `ssl`. `ca_bundles` holds PEM text of its CA bundle and of `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` |
+| `proxy` | The proxy URL to use, or `null` to go direct |
+
+Reply with `status`, `headers`, the final `url` after redirects, `body` in base64 and optionally `elapsed_ms`.
+
+### When you have no answer
+
+Reply with a JSON-RPC error whose `data.kind` says why:
+
+| `data.kind` | When | What the run reports |
 |-------------|------|----------------------|
-| `connect` | the connection could not be made: refused, DNS, TLS, the proxy, or `connect_timeout_ms` | the tenant cannot be reached; sent again as the platform's retry policy says |
-| `timeout` | connected, then no answer within `read_timeout_ms` | the tenant did not answer in time |
-| `aborted` | the server withdrew the request | the run is interrupted (`interrupted`) |
-| `unreachable` | anything else that stopped the request being sent (a URL, header or setting the client refuses) | the tenant cannot be reached |
-| `answer` | the answer could not be read | the tenant's answer could not be read |
+| `connect` | Refused, DNS, TLS, proxy or connect timeout | The tenant cannot be reached. Retried by the platform's retry policy |
+| `timeout` | Connected, but no answer in time | The tenant did not answer in time |
+| `aborted` | The server withdrew the request | The run is interrupted |
+| `unreachable` | The request could not be sent, such as a bad URL or header | The tenant cannot be reached |
+| `answer` | The answer could not be read | The answer could not be read |
 
-- **Withdrawal.** A run cancelled while a request is pending withdraws it with `$/cancelRequest` `{"id": "h1"}`, and stops at once. A late answer to a withdrawn request is ignored. If no answer comes within the two limits plus 5 seconds, the request times out on the server's side.
-- **Without the capability.** A client that does not ask gets the `initialize` answer it always had, and opentide makes the requests itself. The WASI build has no HTTP client of its own, so there a tenant command outside such a server fails with `this command needs the network; run the opentide CLI`.
+A cancelled run withdraws its pending request with `$/cancelRequest`. With no reply, the server times out after both limits plus 5 seconds.
 
-### What goes through the client
+### What goes through your client
 
-In the WASI build, every HTTP request a command makes goes through `opentide/fetch`:
+In the WASI build, every HTTP request goes through `opentide/fetch`:
 
-- **Tenants:** `query`, `validate --live`, `deploy` (other than `--dry-run`), `share` and `extract`.
-- **Other services:** the CVE lookups, `doctor`'s check for a newer release on PyPI, and `skills`, which fetches the agent skills.
+- Tenant calls of `query`, `validate query --live`, `deploy`, `share` and `generate extract`.
+- CVE lookups, `doctor`'s check for a newer release, and `setup skills` downloads.
 
-Two things need more than an HTTP request, so the WASI build does without them, even through a client that makes its requests:
+Without the capability, the WASI build fails such commands with `this command needs the network; run the opentide CLI`.
 
-- **`doctor`'s proxy check.** It opens a TCP connection to the proxy itself, which needs a socket, so the WASI build skips it. Its other checks run.
-- **Platforms from Python plugins.** A plugin runs in a Python process, which the WASI host cannot start. The built-in platforms are unaffected.
+The WASI build also skips `doctor`'s proxy check, and cannot run platforms from Python plugins.
 
 ## Related
 
 - [JSON output](./json-output.md)
-- [opentide lsp](./lsp.md)
+- [Language server](./lsp.md)
 - [MCP server](../mcp/index.md)

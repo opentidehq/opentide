@@ -1,29 +1,21 @@
 ---
 title: opentide explain
-description: What a diagnostic code means, and what a query or a rule does.
+description: Find out what a diagnostic code means, or what a query or a rule really does.
 ---
 
 # opentide explain
 
-`opentide explain` prints the page for one diagnostic code: what it means, an example, and how to fix it. Every finding `opentide validate`, `opentide lint`, `opentide doctor` and the language server report carries a `code`, and so does every failed command (`failure.code`, see [JSON output](./json-output.md#failure-codes)). With no code it lists them all.
+`opentide explain` answers two questions: what does this error code mean, and what does this query do? It reads no workspace for codes and needs no network.
 
-`opentide explain query` says what a query or a rule does ([below](#a-query-or-a-rule)).
+## Explain a code
+
+Every finding from `validate`, `lint`, `doctor` and the language server has a `code`. So does every failed command (`failure.code`, see [failure codes](./json-output.md#failure-codes)).
 
 ```bash
 opentide explain vocab_unknown
 opentide explain
 opentide --json explain vocab_unknown
 ```
-
-| Argument | Meaning |
-|----------|---------|
-| `[code]` | A diagnostic code, such as `vocab_unknown`, in any case. Omit it to list every code. |
-
-The pages are bundled with opentide, its own under `src/opentide/data/diagnostics/` and those of the analysis engine's query codes, so `explain` reads no workspace and needs no network. The [Diagnostic codes](./diagnostics.md) reference is generated from the same pages, and each finding's help links to its section there: a SARIF report's rule help, and the language server's `codeDescription.href` (`https://opentide.org/docs/cli/diagnostics/#<code>`). The MCP server offers the same pages as its [`explain`](../mcp/tools.md) tool. [Shell completion](./global-options.md#shell-completion) completes the codes.
-
-## One code
-
-At a terminal the page is rendered as Markdown. Piped, in CI or under an agent it is the Markdown itself:
 
 ```text output-of="opentide explain vocab_unknown"
 # vocab_unknown
@@ -35,7 +27,9 @@ Severity: error. Reported by `opentide validate` (schema check).
 ## Example
 ```
 
-With `--json`, the document carries the code, its one-line meaning and the whole page:
+The page says what the code means, shows an example, and how to fix it. In a terminal it is rendered as Markdown. Piped, in CI or under an agent, you get the Markdown source.
+
+`code` is matched in any case. With `--json`, you get the code, its meaning and the page:
 
 ```json output-of="opentide --json explain vocab_unknown"
 {
@@ -50,9 +44,11 @@ With `--json`, the document carries the code, its one-line meaning and the whole
 }
 ```
 
-## Every code
+The same pages are in [Diagnostic codes](./diagnostics.md), in the MCP [`explain`](../mcp/tools.md#explain) tool and behind the links of findings in your editor or a SARIF report. [Shell completion](./global-options.md#shell-completion) completes codes.
 
-Without a code, `explain` prints one line per code with its meaning, sorted by code, and ends with the count:
+## List every code
+
+Without a code, `explain` prints one line per code, sorted, then the count:
 
 ```bash
 opentide explain
@@ -63,7 +59,7 @@ analysis_engine                               The analysis engine loads: the Rus
 api_key_literal                               A `sharing.toml` block holds its API key as a literal.
 ```
 
-With `--json` the codes are `codes`, a list of `{code, meaning}` in the same order (elided below), and `summary.codes` counts them:
+With `--json`, `codes` is a list of `{code, meaning}` and `summary.codes` counts them. The list is left out of this sample:
 
 ```bash
 opentide --json explain
@@ -81,7 +77,7 @@ opentide --json explain
 
 ## An unknown code
 
-A code opentide does not know is a usage error: `explain` exits `2` with `failure.code` `usage_invalid_choice`, `failure.argument` `code`, and the closest code in `failure.suggestion` when one is close:
+An unknown code exits `2` with `usage_invalid_choice`. `failure.suggestion` holds the closest code, when one is close:
 
 ```bash
 opentide explain vocab_unknwn
@@ -94,61 +90,79 @@ error: No diagnostic code "vocab_unknwn". Run 'opentide explain' to list them.
 
 ## A query or a rule
 
-A query means more than it says: an operator ignores case, a missing field passes or fails a test, the engine cuts the result at a limit, and the platform waits a few minutes before each run. `opentide explain query` writes all of that out, from the query's module in the [detection MIR](https://github.com/opentidehq/specifications/blob/main/specs/mir.md), a small language that every query language is translated into. It contacts no tenant.
+A query means more than its text says. An operator may ignore case, a platform may cut off results, and rules start a few minutes late. `opentide explain query` writes all of that out, without contacting a tenant.
 
 ```bash
 opentide explain query --platform sentinel "SigninLogs | where ResultType != 0"
 opentide explain query --query-file hunt.cql
-opentide explain query --file objects/rules/sentinel-kql-rule.yaml
+opentide explain query --file objects/rules/ci-key-used-outside-ci.yaml
 opentide --json explain query --rule 00000000-0000-4000-8003-000000000001
 ```
 
-| Option | Meaning |
-|--------|---------|
-| `QUERY` | A query; `-` reads it from stdin |
-| `--query-file` | A file with a query, in the language of its extension |
-| `--rule`, `--file` | A rule, by its UUID or its path. It is explained as deploy sends it, on each platform it configures |
-| `--platform` | The platform of the query, which also says its language; for a rule, only this platform's block |
-| `--language` | The language of a query, on a platform with several |
-| `--tenant` | The tenant whose modifiers, exclusions and Splunk macros the rule gets |
+| Option | What to give |
+|--------|--------------|
+| `QUERY` | A query. `-` reads it from stdin |
+| `--query-file` | A file with a query. Its extension sets the language |
+| `--rule`, `--file` | A rule by UUID or path, explained as deploy sends it on each platform |
+| `--platform` | The query's platform and language. For a rule, explain only this block |
+| `--language` | The query's language, on a platform with several |
+| `--tenant` | The tenant whose modifiers, exclusions and Splunk macros apply |
+
+For a rule:
 
 ```bash
-opentide explain query --file objects/rules/sentinel-kql-rule.yaml
+opentide explain query --file objects/rules/ci-key-used-outside-ci.yaml
 ```
 
-```text output-of="opentide explain query --file objects/rules/sentinel-kql-rule.yaml"
-Sentinel KQL Rule
+```text output-of="opentide explain query --file objects/rules/ci-key-used-outside-ci.yaml"
+CI key used outside CI
 
 sentinel · kql
 
 Limits that the query does not write
   schedule delay: "5m", the engine's, which cannot be changed
+  cap n: 149, the engine's, which cannot be changed
 
 What it does
-  rows of SecurityEvent
+  rows of AWSCloudTrail
   where
-    EventID = 4688
-  keep the first 1, which the engine picks
+    EventName = "GetSecretValue"
+  where
+    UserIdentityUserName starts with "ci-" (any case of a to z)
+  group by UserIdentityUserName, SourceIpAddress
+    Reads = count()
+  where
+    Reads > 3
   alert
-    schedule: {every: 1h, lookback: 2h, delay: 5m by engine}
-    unit: run
+    schedule: {every: 15m, lookback: 1h, delay: 5m by engine}
+    unit: row
 ```
 
-What the query does not show comes first, each part only when it has something to say:
+The sample is shortened: the full answer also shows how empty columns and the address filter are read.
 
-| Part | `--json` | What it lists |
-|------|----------|---------------|
+### Read the answer
+
+What the query does not show comes first. A part appears only when it has something to say:
+
+| Part | `--json` key | What it lists |
+|------|--------------|---------------|
 | Not known | `open` | What the vendor does not document, and the result depends on |
-| Not computed | `not_computed` | Calls whose answer the query alone does not give: a random number, a saved search that is not in the workspace, a function opentide does not translate |
-| Limits that the query does not write | `limits` | Defaults and fixed limits of the platform |
+| Not computed | `not_computed` | Calls the query alone cannot answer, such as random numbers or an unknown saved search |
+| Limits that the query does not write | `limits` | Platform defaults and fixed limits |
 | Left out of the module | `left_out` | Parts of the query that change no result |
-| Not said of the rule | `missing` | What of the rule the module does not say |
+| Not said of the rule | `missing` | What the explanation does not say about the rule |
 
-### Exclusions
+With `--json`, each entry of `queries` also has the `query`, `platform`, `language` and `module`. The `module` is the query translated into the [detection MIR](https://github.com/opentidehq/specifications/blob/main/specs/mir.md), a small common language. A query that cannot be translated has `module: null` and a `reason`. Positions count from 1, in characters of `query`.
 
-A rule's [exclusions](../usage/concepts/platforms.md#exclusions) are filters of what it does, each by its name, those of `exclusions.toml` included. They are the ones that apply today; pass `--tenant` for those of some tenants only.
+It explains KQL, SPL, CQL, S1QL, PowerQuery, ES|QL, EQL, Kibana KQL, Lucene, Exabeam, Datadog, YARA-L, Falco and Sigma. It does not explain YARA rules, which read files rather than events.
 
-```text
+### See the exclusions
+
+A rule's [exclusions](../usage/concepts/exclusions.md) show as filters, each by name, including those in `exclusions.toml`. You see the ones that apply today. Pass `--tenant` for one tenant's.
+
+With an exclusion named `build-agents`, part of the answer looks like this (not captured output):
+
+```text illustrative
 What it does
   rows of SecurityEvent
   set Computer = coalesce(Computer, "")
@@ -158,20 +172,27 @@ What it does
     not (Computer = "BUILD-01" (any case of a to z))
 ```
 
-With `--json`, `exclusions` lists them, each with its `name` and where it is `from` (`rule` or `workspace`). `query` is the query as its author wrote it, and `sent` is the text that deploy sends, with the exclusions in it. The exclusions of a Sysdig rule are exceptions beside its condition, and those of an Elastic rule that is not `esql` are one of its `filters`, so their `sent` is `null`. In the module, an exclusion's filter has `"from": "rule"` and its name in `via`, and no position, since `query` does not hold it. What `open`, `not_computed` and `limits` find in an exclusion has the name in `exclusion`.
+<details>
+<summary>Exclusions in the JSON document</summary>
 
-With `--json`, each entry of `queries` also has the `query`, its `platform` and `language`, and the whole `module`. A query without a module has `module: null` and the `reason`. Positions are 1-based, in characters of `query`.
+- `exclusions` lists each one with its `name` and `from` (`rule` or `workspace`).
+- `query` is as the author wrote it. `sent` is what deploy sends, with exclusions applied.
+- `sent` is `null` for Sysdig, where exclusions are exceptions beside the condition. It is also `null` for Elastic rules that are not `esql`, where they are `filters`.
+- In the module, an exclusion's filter has `"from": "rule"` and its name in `via`, and no position.
+- Findings in `open`, `not_computed` and `limits` that come from an exclusion name it in `exclusion`.
 
-Every query language of opentide's platforms is explained: KQL, SPL, CQL, S1QL, PowerQuery, ES|QL, EQL, Kibana KQL, Lucene, Exabeam, Datadog, YARA-L, Falco and Sigma. YARA rules read a file and not events, so they are not.
+</details>
 
 ## Exit codes
 
 | Code | When |
 |------|------|
-| `0` | The page, the list or the explanation was printed |
-| `1` | No query has a module: it does not parse, or opentide does not explain its language |
-| `2` | The code is not a diagnostic code, or an option of `explain query` is refused |
+| `0` | The page, list or explanation was printed |
+| `1` | No query could be explained: it does not parse, or its language is not supported |
+| `2` | The code does not exist, or an `explain query` option is refused |
 
-## Source
+## Related
 
-`crates/opentide-cli/src/commands/explain.rs`, `crates/opentide-cli/src/commands/explain_query.rs`, `crates/opentide-cli/src/explain.rs`, and the pages in `src/opentide/data/diagnostics/`, from which `cargo xtask codegen` renders [Diagnostic codes](./diagnostics.md).
+- [Diagnostic codes](./diagnostics.md)
+- [`opentide validate`](./validate.md)
+- [JSON output](./json-output.md)

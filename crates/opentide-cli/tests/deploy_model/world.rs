@@ -100,7 +100,7 @@ pub struct World {
     /// The second reports of one Carbon Black Cloud IOC (`<id>#<number>`), by
     /// host and id: a rename that was cut off leaves the old report beside the
     /// new one until the rule's next deploy, which takes the IOC out of every
-    /// other report (docs/cli/deploy.md, "Carbon Black Cloud reports"), or its
+    /// other report (docs/usage/platforms/carbon-black-cloud.md), or its
     /// pull request closes.
     pub second_reports: BTreeSet<(&'static str, String)>,
     /// Copies a change of kind left ([`of_the_other_kind`]), by host and id: a
@@ -232,7 +232,7 @@ impl World {
     /// job that met trouble and a production job that failed run again, the
     /// pull requests still open close, and the daily cleanup runs, twice when
     /// the first leaves a record: it lists there a rule that production might
-    /// have taken, for the next to delete (docs/cli/deploy.md, "deploy
+    /// have taken, for the next to delete (docs/cli/deploy-cleanup.md, "deploy
     /// retire-staging").
     pub fn rest(&mut self) -> Option<Ran> {
         self.pipeline.trouble = None;
@@ -262,7 +262,7 @@ impl World {
     /// The rules that failed *ran*, by host and id: a row of it says that
     /// one has the name of the rule it deploys, and that one is a person's, or
     /// a tuning no state names, which carries nothing to know it by
-    /// (docs/cli/deploy.md, "Rules found by their marker"). A person deletes
+    /// (docs/cli/deploy-cleanup.md, "Rules found by their marker"). A person deletes
     /// it, as the row says.
     pub fn in_the_way(&self, ran: &Ran) -> BTreeSet<(&'static str, String)> {
         let mut found = BTreeSet::new();
@@ -538,7 +538,7 @@ impl World {
     /// Notes what the staging job of the pull request *number* did to
     /// *letter*'s copy on *tenant*. It deploys a rule in `DEVELOPMENT`. A new
     /// name moves a copy another open pull request deployed too. Where only
-    /// previews go, that copy stays as it was (docs/cli/deploy.md, "Splunk's
+    /// previews go, that copy stays as it was (docs/usage/platforms/splunk.md, "Splunk's
     /// renamed rules"). Where releases go too, and where a HarfangLab rule
     /// changes its kind on any tenant, the record lists this pull
     /// request alone on the new name, and a cleanup deletes the old one: the
@@ -620,7 +620,7 @@ impl World {
     /// the one copy the record holds beside production's, and another pull
     /// request uses that one ("A block renamed again, to a third name, while
     /// another open change also lists the binding is not deployed under it",
-    /// docs/cli/deploy.md, "Pull-request runs: the inflight id record").
+    /// docs/cli/deploy-state.md, "Pull-request runs: the inflight id record").
     fn waits_for_another(&self, tenant: Tenant, number: u64, letter: Letter, ran: &Ran) -> bool {
         let mut rows = ran.rows.iter();
         let skipped = rows.any(|row| {
@@ -651,7 +651,7 @@ impl World {
     /// under other names than the pull request *number* gives it, and not as
     /// that pull request's own copy: one the record binds "for this change
     /// alone" of "a rule production does not deploy" moves with the rename
-    /// (docs/cli/deploy.md, "Carbon Black Cloud reports").
+    /// (docs/usage/platforms/carbon-black-cloud.md).
     fn is_kept_under_its_old_name(
         &self,
         tenant: Tenant,
@@ -840,7 +840,7 @@ impl World {
 
     /// The copies the cleanup *ran* left to a production that has lost its
     /// shard. The default branch deploys the rule there, so the record lets go
-    /// of the copy a closed pull request made (docs/cli/deploy.md, "deploy
+    /// of the copy a closed pull request made (docs/cli/deploy-cleanup.md, "deploy
     /// retire-staging", 3), and the rule's next production job finds it by its
     /// marker. With the shard there, such a copy is production's own, or the
     /// cleanup deletes it.

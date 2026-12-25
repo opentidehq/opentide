@@ -1,29 +1,27 @@
 ---
 title: Platforms API
-description: The built-in platforms, and platform plugins (opentide.plugins) that add a detection platform through the opentide.platforms entry point.
+description: "Add a detection platform with a Python plugin, or deploy one compiled rule to a built-in platform."
 ---
 
 # Platforms API
 
-The fourteen built-in platforms are the Rust core's connectors: the command line, the [Workspace](./workspace.md) and its [tenant operations](./workspace.md#tenant-operations) reach them, and `opentide.Connection.capabilities` says what each can do ([capability matrix](#capability-matrix)). Python adds a platform through a **plugin**.
-
-The Python platform registry (`Opentide.Platforms`, `opentide.platforms`, the `declare()` entry points of the built-in platforms) is gone with the Python implementation ([#841](https://github.com/opentidehq/opentide/issues/841)).
+The built-in platforms work from every SDK and the command line, with no extra install. Read this page to add a platform of your own, or to deploy one rule from your own code.
 
 ## Platform plugins
 
-A package can add a detection platform opentide does not ship: a **platform plugin**. It registers an `opentide.platforms` entry point named after the platform, pointing at an `opentide.plugins.PlatformPlugin`. The Rust core (the command line compiled into the package) discovers the entry points through the SDK layer and calls the plugin through PyO3, behind the same traits as the built-in platforms: `deploy` (`Deployer`), `validate_query` (`LiveValidator`), `run_query` (`QueryRunner`), and `check_configuration`, which `opentide validate` runs on each rule's block for the platform. The interpreter lock is held for the plugin call alone.
+A platform plugin is a Python package that adds a detection platform opentide does not ship. It has an `opentide.platforms` entry point named after the platform, pointing at a `PlatformPlugin`.
 
-A plugin's `configuration_model` is a pydantic model, and pydantic is the `plugins` extra of opentide: install `opentide[plugins]` (a plugin package lists it as its dependency), without it, a plugin that imports pydantic fails to load, and the message names the extra.
-
-A runnable sample is in the repository: [`tests/fixtures/plugin_platform/`](https://github.com/opentidehq/opentide/tree/development/tests/fixtures/plugin_platform), the platform `acme`, which `tests/test_platforms/test_plugin_hook.py` deploys, validates and queries against a recorded stand-in tenant.
+A complete sample, the platform `acme`, is in [`tests/fixtures/plugin_platform/`](https://github.com/opentidehq/opentide/tree/development/tests/fixtures/plugin_platform).
 
 <Steps>
 
 <Step>
 
-### Implement the plugin
+### Write the plugin
 
-Subclass `PlatformPlugin` and override what the platform supports. A method you do not override is a capability the platform does not have: `opentide validate query --live` answers `supported: false` for a plugin without `validate_query`, as for the built-in platforms that cannot check a query. Never override one to fake success.
+A plugin's `configuration_model` is a pydantic model, so depend on `opentide[plugins]`. Without pydantic, the plugin fails to load and the message names the extra.
+
+Override only what your platform supports. A method you leave out is a capability it does not have, and opentide answers `supported: false` for it. Never override one to report a success you did not get.
 
 ```python
 from pydantic import BaseModel, ConfigDict, Field
@@ -56,17 +54,21 @@ class AcmePlatform(PlatformPlugin):
     def deploy(self, tenant: Tenant, request: DeployRequest) -> DeployResult:
         block = request.body["configuration"]
         if request.operation == "create":
-            ...  # create the rule from block["query"]; the platform answers its id
+            # create the rule from block["query"]; the platform answers its id
+            ...
             return DeployResult(remote_id="acme-rule-17")
-        ...  # update, disable or delete the rule request.remote_id names
+        # update, disable or delete the rule request.remote_id names
+        ...
         return DeployResult(remote_id=request.remote_id)
 
     def validate_query(self, tenant: Tenant, request: QueryRequest) -> LiveCheck:
-        ...  # ask the tenant whether request.text runs
+        # ask the tenant whether request.text runs
+        ...
         return LiveCheck()
 
     def run_query(self, tenant: Tenant, request: QueryRequest) -> QueryResult:
-        ...  # search request.start to request.end, at most request.limit rows
+        # search request.start to request.end, at most request.limit rows
+        ...
         return QueryResult(rows=[{"host": "ws-1", "process": "cmd.exe"}])
 ```
 
@@ -81,7 +83,9 @@ class AcmePlatform(PlatformPlugin):
 acme = "acme_opentide:AcmePlatform"
 ```
 
-The name is the platform's identifier: lower case letters, digits and `_`, starting with a letter. It is the key of the platform's block under a rule's `configurations` and the name of its configuration file. The entry point may name a `PlatformPlugin` subclass (built with no arguments), an instance, or a function that returns one. A plugin cannot take a built-in platform's name.
+The name is the platform's identifier: lower case letters, digits and `_`, starting with a letter. It keys the platform's block under `configurations` and names its configuration file.
+
+The entry point can name a `PlatformPlugin` subclass (built with no arguments), an instance, or a function that returns one. A plugin cannot take a built-in platform's name.
 
 </Step>
 
@@ -89,9 +93,9 @@ The name is the platform's identifier: lower case letters, digits and `_`, start
 
 ### Configure the workspace
 
-Install the package into the environment opentide runs from, then enable the platform and its tenants in `.opentide/configurations/platforms/acme.toml`, as for a built-in platform:
+Install the package where opentide runs. Then enable the platform and add its tenants (instances of the platform):
 
-```toml
+```toml title=".opentide/configurations/platforms/acme.toml"
 [platform]
 enabled = true
 name = "Acme"
@@ -103,7 +107,7 @@ url = "$ACME_URL"
 token = "$ACME_TOKEN"
 ```
 
-Rules give the platform a block under `configurations.acme`. `opentide validate` checks it with `configuration_model` (or your own `check_configuration`), and reports each problem as a `schema_validation` finding at its line and column in the rule file, its message prefixed with the platform: `acme: expected an integer`.
+Rules configure it under `configurations.acme`. `opentide validate` checks that block with your `configuration_model`, or your own `check_configuration`. A problem shows as `schema_validation`, such as `acme: expected an integer`.
 
 </Step>
 
@@ -111,16 +115,17 @@ Rules give the platform a block under `configurations.acme`. `opentide validate`
 
 ### Run it
 
-Plugin platforms run on the Rust core, with nothing to set: `validate` checks each rule's block for an enabled plugin's platform, and `query`, `validate query` and `deploy` take its name as `--platform`. `<plugin>` is the entry point's name (`acme` in the sample):
+Use the entry point's name as `--platform`:
 
 ```bash
 opentide validate
-opentide deploy --platform <plugin> --strategy PREVIEW --all   # or --uuid, --file; --dry-run sends nothing
+# or --uuid, --file in place of --all; --dry-run sends nothing
+opentide deploy --platform <plugin> --strategy PREVIEW --all
 opentide validate query --live --platform <plugin>
 opentide query --platform <plugin> --since 1h 'process | head'
 ```
 
-`opentide validate` and the SDK's `opentide.Workspace.validate` check each plugin block with the plugin's model. `query --rule` and `--file` read a built-in platform's block: on a plugin's platform, give the query as `QUERY` or `--query-file` (`usage_invalid_value` otherwise).
+`query --rule` and `query --file` read built-in platforms' blocks only. On a plugin's platform, pass the query as `QUERY` or `--query-file`, or the run fails with `usage_invalid_value`.
 
 </Step>
 
@@ -130,50 +135,174 @@ opentide query --platform <plugin> --since 1h 'process | head'
 
 | Type | Fields |
 |------|--------|
-| `Tenant` | `platform`, `name`, `setup` (its `[tenants.setup]` table, every `$NAME` resolved: never log a value), `lists` (its lists of strings), `verify_tls` (its `ssl`), `timeout` (seconds) |
-| `DeployRequest` | `rule_id` (the rule's UUID), `operation` (`create`, `update`, `disable` or `delete`: see [Deployment](#deployment)), `remote_id` (the id an earlier `create` returned, for the other three), `body`: `{"rule": <the rule document>, "configuration": <its block for the platform>}`, the tenant's `[[modifiers]]` applied |
-| `QueryRequest` | `text`, `language` (`--language`, or the block's `language` for a live check), `start` and `end` (UTC, `2026-11-01T00:00:00.000Z`), `limit`, `index`, `data_view`, `timeout` |
+| `Tenant` | `platform`, `name`, `setup`, `lists`, `verify_tls` (its `ssl`), `timeout` (seconds) |
+| `DeployRequest` | `rule_id` (the rule's UUID), `operation`, `remote_id`, `body` |
+| `QueryRequest` | `text`, `language`, `start`, `end`, `limit`, `index`, `data_view`, `timeout` |
+
+- `setup` is the `[tenants.setup]` table with every `$NAME` resolved. Never log its values.
+- `lists` holds the tenant's lists of strings.
+- `operation` is `create`, `update`, `disable` or `delete`. `remote_id` is the id an earlier `create` returned.
+- `body` is `{"rule": <the rule>, "configuration": <its platform block>}`, with the tenant's `[[modifiers]]` applied.
+- `language` is `--language`, or the block's `language` for a live check. `start` and `end` are UTC, such as `2026-11-01T00:00:00.000Z`.
 
 ### What it returns
 
 | Method | Returns | Fails with |
 |--------|---------|------------|
-| `deploy` | `DeployResult(remote_id, operation)`: a `create` returns the platform's id of the rule | `PlatformRefused(message, detail)`: the tenant refused the rule; `PlatformAuthenticationError`: it refused the credentials |
-| `validate_query` | `LiveCheck(errors, warnings, result)`: `errors` fail the query although the tenant ran it | `PlatformRefused` for a query the tenant refuses |
-| `run_query` | `QueryResult(rows, columns, truncated, partial, warnings, ...)`: at most `limit` rows, each a dict in column order | as `deploy` |
-| `check_configuration` | a list of `ConfigurationFinding(path, message, warning)`, `path` inside the block | |
+| `deploy` | `DeployResult(remote_id, operation)` | `PlatformRefused(message, detail)` or `PlatformAuthenticationError` |
+| `validate_query` | `LiveCheck(errors, warnings, result)` | `PlatformRefused` for a refused query |
+| `run_query` | `QueryResult(rows, columns, truncated, partial, warnings, ...)` | As `deploy` |
+| `check_configuration` | A list of `ConfigurationFinding(path, message, warning)` | |
 
-Any other exception fails the call with its type and message. In `query` and `validate query --live` it fails that tenant's run, and the other tenants still run; in `deploy` it stops the run, as a built-in platform's failure does.
+- `errors` in a `LiveCheck` fail the query even though the tenant ran it.
+- `rows` holds at most `limit` rows, each a dict in column order.
+- A finding's `path` is inside the platform block.
+- Any other exception fails the call. In a query it fails that tenant only. In a deploy it stops the run.
 
 `validate query --live` checks each rule's `configurations.<platform>.query`.
 
 ### Deployment
 
-A plugin platform deploys as the built-in platforms that keep the vendor's id of a rule do (SentinelOne, CrowdStrike, HarfangLab, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog):
+A plugin platform deploys like the platforms that keep vendor ids:
 
-- `--strategy` is required, and the block's `status` decides whether a run sends the rule, as for every platform: `PREVIEW` and `RELEASE` runs, tenants' `strategies`, `--wide`, `--keep-deprecated`. `--dry-run` shows the plan and the block each tenant would receive, and sends nothing.
-- Each rule is planned from its [deployment state](../usage/concepts/deployment-state.md) shard, `.opentide/states/deployment/<uuid>.json`, where the plugin's ids sit under `platforms.<plugin>.<tenant>`. Without an id there, the plugin receives `create`, and the `remote_id` it returns is recorded. With one, it receives `update`, `disable` (a status whose strategy is `DISABLEMENT`) or `delete` (`DELETION`), with that id as `remote_id`; after a `delete`, the id is forgotten. A `disable` or `delete` of a rule with no recorded id is skipped with `external_id_missing`, as for the built-in platforms.
-- A `create` that returns no `remote_id` fails the rule: nothing could be recorded, and the next deploy would create the rule again. A platform that addresses rules by the rule's UUID returns `request.rule_id`. An `update` that returns another id than the recorded one replaces it.
-- In CI, a `create` outside the production job is refused before the plugin is called (`deployment_state_unpersisted`), unless `--persist-state-externally` says the pipeline commits the shards itself.
+- `--strategy` is required, and the block's `status` decides whether a run sends the rule.
+- `PREVIEW` and `RELEASE`, tenants' `strategies`, `--wide` and `--keep-deprecated` work as usual.
+- `--dry-run` shows the plan and the block each tenant would receive.
 
-### Where plugins are unavailable
+Ids are stored in the rule's [deployment state](../usage/concepts/deployment-state.md), `.opentide/states/deployment/<uuid>.json`, under `platforms.<plugin>.<tenant>`.
 
-Plugins load only when opentide runs from its Python package. The native binary (`opentide-cli`) and the npm package `@opentide/opentide` cannot import Python: there, `opentide validate` warns about each enabled platform that is not built in, with the way out, and `--platform` takes the built-in platforms only. The warning reads:
+| Stored id | Your plugin receives |
+|-----------|----------------------|
+| None | `create`. The `remote_id` you return is recorded |
+| Yes | `update`, `disable` or `delete`, with that id. After a `delete`, the id is forgotten |
+
+- `create` must return a `remote_id`, or the rule fails. A platform that addresses rules by UUID returns `request.rule_id`.
+- An `update` that returns another id replaces the stored one.
+- A `disable` or `delete` with no stored id is skipped with `external_id_missing`.
+- In CI, only the production job can `create` (`deployment_state_unpersisted` otherwise). `--persist-state-externally` lifts this if your pipeline commits the state itself.
+
+### Where plugins do not load
+
+Plugins load only when opentide runs from its Python package. The native `opentide-cli` binary and the npm package cannot import Python.
+
+There, `--platform` takes built-in platforms only, and `validate` warns about each enabled platform that is not built in:
 
 ```text
 acme is not a built-in platform: if it is a platform plugin (an opentide.platforms entry point), it loads only when opentide runs from its Python package (pip install opentide, then opentide ...); this command line cannot check its configuration or reach its tenants
 ```
 
-Inside the package, `validate` warns instead about an enabled platform no installed plugin provides, and about a plugin that failed to load.
+From the Python package, `validate` also warns about an enabled platform no plugin provides, and about a plugin that failed to load.
 
-### Before 0.24: `declare()`
+## Deploy one rule, per platform
 
-Earlier releases documented a plugin as a `declare()` function returning deployer and validator factories. The Python registry that listed them is gone: write a `PlatformPlugin`.
+`Connection.deploy(rule_id, operation, body)` exists in the [Python](./workspace.md#deploy-one-rule), [Rust](./rust.md#query-check-and-deploy-on-tenants) and [TypeScript](./typescript.md#tenant-operations) SDKs. What you pass is the same in all three.
+
+Take `body` from a [deploy plan](./workspace.md#plan-a-deploy), compiled for the same tenant. `rule_id` is the rule's identifier on the platform, which a deploy keeps in deployment state. To run a whole deploy with plan, state and retirements, run `opentide deploy` instead.
+
+| Platform | What to pass as `body` |
+|----------|------------------------|
+| Microsoft Defender, SentinelOne, CrowdStrike | The `body` of the plan's first request |
+| HarfangLab | `{"kind": ..., "rule": <the first request's body>}` |
+| Splunk | The saved search's settings and `search`. `rule_id` is its name |
+| Carbon Black Cloud | The report's fields |
+| Elastic | `{"payload": <the Kibana rule>, "block": <the rule's elastic block>}` |
+
+For the other platforms, pass the plan's `api_request`. A plan lists each rule under `plan.document["payloads"][platform]`, with its `api_request`.
+
+For Microsoft Defender, SentinelOne, CrowdStrike, HarfangLab, Splunk and Carbon Black Cloud, the plan lists requests as `{"method", "url", "body"}`. Values known only at send time are placeholders.
+
+### Splunk and Carbon Black Cloud
+
+The Carbon Black Cloud report fields are `uuid`, `name`, `description`, `query`, `tags`, `severity`, `watchlist` and `report`. For Splunk and Carbon Black Cloud, the plan shows what the tenant receives, and `deploy` builds that from the body.
+
+### Microsoft Defender
+
+opentide keeps no id. Pass the rule's UUID or `opentide-<uuid>`. Either addresses `opentide-<uuid>`.
+
+### Elastic
+
+The plan compiles the body for its first Elastic tenant, with that tenant's modifiers, `setup`, `tags`, `index` and `suppression`. Another tenant needs its own.
+
+- The rule is checked against Elasticsearch first (the block's sources, else the tenant's `index`).
+- `create` and `update` both create, replace or, if the rule type changed, recreate it.
+- `disable` writes it disabled.
+- The Kibana rule's `rule_id` must match the request's, or nothing is sent.
+- A bare Kibana rule (no `block`) skips those checks and warns `elastic_checks_skipped`.
+
+### HarfangLab
+
+The `kind` is `Sigma` or `YARA`, from the block's `sigma` or `yara` key. It picks the endpoint.
+
+A delete passes the kind alone: `{"kind": "YARA"}`. A body with no kind fails with `harfanglab_request_invalid`, and nothing is sent.
+
+### Google SecOps
+
+A plan payload carries the rule's `text`, `run_state`, `run_frequency` and `sections`, and the deploy sends them.
+
+A PREVIEW rule deploys without alerting. A body with the `text` alone gets RELEASE's run state. A `disable` always disables.
+
+### Graylog
+
+Plan bodies are compiled for Graylog 7.2, with `tags`. The tenant's version is read first:
+
+| Tenant version | What `deploy` does |
+|----------------|--------------------|
+| 7.2 or later | Sends the body |
+| 6.3 to 7.1 | Deletes only. Other operations fail with `graylog_field_unsupported_version` |
+| Below 6.3 | Refuses |
+
+`opentide deploy` compiles for the tenant's version, so use it there. A version that does not revoke access tokens reliably adds the warning `graylog_version_vulnerable`.
+
+### Sysdig
+
+A rule is added to runtime policies, and a disabled or deleted one is taken out of them.
+
+Pass the plan entry's `policies` (Sysdig policy ids, as integers or decimal text). Without them, the tenant's `[tenants.setup.policies]` for the rule's source are used. A policy name fails with `sysdig_policy_id` before any write.
+
+### Splunk's renamed copies
+
+A description that ends with `opentide rule <uuid>` (the plan's does) triggers a cleanup after the write:
+
+- opentide lists the app's saved searches.
+- It deletes others with the same last line, owned by `nobody` or by your token's user.
+- Each deletion warns `splunk_renamed_search_deleted`, with the old name.
+- A failed listing or delete fails the rule with `splunk_renamed_search_not_deleted`.
+
+These steps are not in the plan, since only the tenant knows its saved searches.
+
+<details>
+<summary>Deleting and name clashes on Splunk</summary>
+
+- A delete with the body `{"description": ...}` runs the same cleanup.
+- It leaves the named search, with `splunk_saved_search_not_the_rules`, when that search's description names another rule or none.
+- A delete without a body deletes the named search alone.
+- A write fails with `splunk_saved_search_name_taken` when the named search's description names no rule, since a person made it.
+
+</details>
+
+### Read the outcome
+
+`warnings` lists what went wrong without failing the deploy, such as a rule created again because the tenant lost it. Each has a `code`, `message` and `raised`. `raised` is `false` when it only reports what was done, such as `splunk_alert_deleted`.
+
+`events` lists what was done, each with a `name` and `fields`:
+
+| Platform | Events |
+|----------|--------|
+| Bitdefender | `bitdefender_rule_created`, `bitdefender_rule_deleted` |
+| Sysdig | `sysdig_rule_created` |
+| Google SecOps | `google_secops_rule_created` |
+| Exabeam | `exabeam_rule_created`, `_updated`, `_disabled`, `_deleted` |
+| Graylog | `graylog_definition_created`, `_updated`, `_deleted` |
+| Elastic | `elastic_rule_created`, `_updated`, `_recreated`, `_deleted` |
+
+The events carry the new `rule_id` (Graylog: `definition_id`). Other platforms report none yet.
 
 ## Capability matrix
 
-Human-readable table and the fields each block must contain: [Usage: Platforms](../usage/concepts/platforms.md). The normative field contracts are the [platform specs](/docs/specifications/specs/platforms/) (`platform::<identifier>::1.0`). Python models are listed on [Models](./models.md#platform-configuration-models).
+See [Platforms](../usage/concepts/platforms.md) for what each platform can do and the fields its block needs. The [platform specs](/docs/specifications/specs/platforms/) are the contract, and [Models](./models.md#platform-configuration-models) lists the Python classes.
 
-## Source
+## Related
 
-`src/opentide/plugins.py` (the plugin API), `crates/opentide-connectors/src/plugin.rs` and `bindings/python/src/plugins.rs` (the hook), `crates/opentide-connectors/` (the built-in platforms)
+- [Workspace](./workspace.md)
+- [Models](./models.md)
+- [Platforms](../usage/concepts/platforms.md)

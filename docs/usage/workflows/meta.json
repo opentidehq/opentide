@@ -1,4 +1,11 @@
 {
   "title": "Workflows",
-  "pages": ["detection-as-code", "ci-cd", "agentic-setup"]
+  "pages": [
+    "detection-as-code",
+    "ci-cd",
+    "ci-cd-deploys",
+    "ci-cd-nightly",
+    "ci-cd-options",
+    "agentic-setup"
+  ]
 }

@@ -268,7 +268,7 @@ fn a_live_check_with_no_answer_within_the_check_timeout_fails() {
     // The tenant took the request and answered none: a tenant reached as
     // requests reached it is reported unreachable after its last rule, even
     // with fewer than three timeouts, the check timeout named first in the
-    // advice (docs/cli/validate.md, "Slow queries and timeouts").
+    // advice (docs/cli/validate-query.md, "Slow queries and timeouts").
     let message = document["message"].as_str().unwrap();
     assert!(
         message.starts_with(&format!(

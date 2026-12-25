@@ -54,12 +54,12 @@ pub struct Platform {
     /// Where the default branch's copy of a rule is on a tenant.
     pub address: Address,
     /// Whether a deploy leaves a rule alone that the tenant already holds as
-    /// it would send it (docs/cli/deploy.md, "Unchanged rules").
+    /// it would send it (docs/cli/deploy-results.md, "Unchanged rules").
     pub compares: bool,
     /// Whether a rule keeps its name and its kind on a tenant for good. A new
     /// one is then another rule, which takes the first one's place, and a rule
     /// no state names is looked for under the name its file has
-    /// (docs/cli/deploy.md, "Rules found by their marker").
+    /// (docs/cli/deploy-cleanup.md, "Rules found by their marker").
     pub keeps_names: bool,
     /// Trouble may meet any of this many first requests of a job.
     pub requests: u8,
