@@ -1284,8 +1284,8 @@ pub open spec fn with_one_dash(v: Value) -> Value {
 }
 
 /// Whether a modifier is among some.
-pub open spec fn has(ms: Seq<Modifier>, is: spec_fn(Modifier) -> bool) -> bool {
-    exists|i: int| 0 <= i < ms.len() && is(#[trigger] ms[i])
+pub open spec fn has(ms: Seq<Modifier>, one: Modifier) -> bool {
+    exists|i: int| 0 <= i < ms.len() && #[trigger] ms[i] == one
 }
 
 /// Whether an entry asks for a comparison of size.
@@ -1305,14 +1305,14 @@ pub open spec fn all_readable(f: Field, how: Reading) -> bool {
 /// Whether the two readings of `windash` part in an entry: "one test where the two are the same".
 pub open spec fn two_readings(f: Field) -> bool {
     let ms = modifiers(f.modifiers@);
-    !all_readable(f, Reading::Flags) && has(ms, |m: Modifier| m is Windash) || exists|i: int|
+    !all_readable(f, Reading::Flags) && has(ms, Modifier::Windash) || exists|i: int|
         0 <= i < f.values@.len() && parts((#[trigger] f.values@[i]).of, ms)
 }
 
 /// Whether an entry of a map says something that this language defines.
 pub open spec fn has_meaning(f: Field) -> bool {
     let ms = modifiers(f.modifiers@);
-    if has(ms, |m: Modifier| m is Exists) {
+    if has(ms, Modifier::Exists) {
         f.values@.len() == 1 && f.values@[0].of is Bool && all_readable(f, Reading::Flags)
     } else {
         f.values@.len() > 0 && if two_readings(f) {
@@ -1352,7 +1352,7 @@ pub open spec fn some_values(q: Asked, v: Value, f: Field, how: Reading, from: i
     if asks_size(ms) {
         measured(q, v, of, ms)
     } else {
-        is_one_of(q, v, of, has(ms, |m: Modifier| m is Cased))
+        is_one_of(q, v, of, has(ms, Modifier::Cased))
     }
 }
 
@@ -1369,17 +1369,17 @@ pub open spec fn turned_if(is: bool, of: Truth) -> Truth {
 pub open spec fn entry(q: Asked, name: Text, f: Field) -> Truth {
     let ms = modifiers(f.modifiers@);
     let (v, how, n) = (field_of(q, name), reading(q, f), f.values@.len());
-    let of = if has(ms, |m: Modifier| m is Exists) {
+    let of = if has(ms, Modifier::Exists) {
         // "Checks if a field exists."
         said(is_there(v) == (f.values@[0].of == Scalar::Bool(true)))
-    } else if has(ms, |m: Modifier| m is All) {
+    } else if has(ms, Modifier::All) {
         // "The values are linked with a logical AND."
         all(Seq::new(n, |i: int| some_values(q, v, f, how, i, i + 1)))
     } else {
         some_values(q, v, f, how, 0, n as int)
     };
     // "The field does not have the value": "the condition is negated".
-    turned_if(has(ms, |m: Modifier| m is Neq), of)
+    turned_if(has(ms, Modifier::Neq), of)
 }
 
 } // verus!

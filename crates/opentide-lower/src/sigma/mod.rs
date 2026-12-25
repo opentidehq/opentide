@@ -18,7 +18,9 @@
 mod absent;
 mod column;
 mod correlation;
+mod entry;
 mod field;
+mod given;
 #[cfg(verus_keep_ghost)]
 mod kinds;
 mod like;

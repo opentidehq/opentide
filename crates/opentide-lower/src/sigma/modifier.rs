@@ -236,6 +236,24 @@ fn named(name: &str) -> Modifier {
     }
 }
 
+/// Whether a modifier leaves the dashes of a value to be compared as they are.
+#[verus_spec(r =>
+    ensures
+        r == super::meaning::leaves_dashes(m),
+)]
+pub(super) const fn leaves(m: Modifier) -> bool {
+    matches!(
+        m,
+        Modifier::All
+            | Modifier::Neq
+            | Modifier::Cased
+            | Modifier::Windash
+            | Modifier::Contains
+            | Modifier::StartsWith
+            | Modifier::EndsWith
+    )
+}
+
 /// Reads those of an entry.
 #[verus_spec(r =>
     ensures
