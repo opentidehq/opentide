@@ -92,19 +92,25 @@ fn run_part(cases: &[(&Case, Json)]) -> (Vec<String>, Tally) {
 /// evaluator lacks for it.
 fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> {
     let mut lacked = BTreeSet::new();
-    // A run of a module with an alert gives rows that this does not collect.
-    if !module["alert"].is_null() {
+    // An alert of its own may hold rows back or join them. The one that `cases`
+    // makes of a `window` raises each row as it is.
+    if !module["alert"].is_null() && case.window.is_none() {
         wrong.push("its module has an alert, and the rows of one are not read here".to_owned());
+        return lacked;
+    }
+    let log = trace(case);
+    if past_64_bits(&log) {
+        lacked.insert("a whole number past 64 bits".to_owned());
         return lacked;
     }
     let checked = match read(&module.to_string()) {
         Ok(checked) => checked,
         Err(problems) => {
-            wrong.push(format!("{} problems in its module", problems.len()));
+            wrong.push(format!("its module is none: {problems:?}"));
             return lacked;
         }
     };
-    let trace = traced(&trace(case));
+    let trace = traced(&log);
     let environments = environments(module, &case.environment, wrong);
     if environments.is_empty() {
         wrong.push("it ran in no environment".to_owned());
@@ -203,6 +209,17 @@ fn choices(
             }
         }
         _ => {}
+    }
+}
+
+/// Whether a value holds a whole number that an `int` can't be. The reference
+/// holds any.
+fn past_64_bits(of: &Json) -> bool {
+    match of {
+        Json::Number(n) => n.is_u64() && !n.is_i64(),
+        Json::Array(all) => all.iter().any(past_64_bits),
+        Json::Object(members) => members.values().any(past_64_bits),
+        _ => false,
     }
 }
 
@@ -361,7 +378,15 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
     if case.stops {
         return (!stopped).then(|| "the run was to fail, and did not".to_owned());
     }
-    if stopped {
+    // An alert for each row: a run without rows raises none either, so such a
+    // case has rows to miss.
+    if case.window.is_some() {
+        assert!(
+            case.rows.as_ref().is_some_and(|rows| !rows.is_empty()),
+            "{}: a case with a `window` has rows",
+            case.name
+        );
+    } else if stopped {
         return Some("the run stopped".to_owned());
     }
     let rows = alerts.iter().flat_map(|alert| &alert.rows);

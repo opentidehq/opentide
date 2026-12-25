@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-200 cases: 146 ran on both evaluators, 54 on the reference only
+201 cases: 147 ran on both evaluators, 54 on the reference only
      1  fit yaral:hop_step
      9  function DateFormat
      2  function Decoding
