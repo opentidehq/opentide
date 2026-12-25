@@ -2641,7 +2641,7 @@ fn regexp_habits_from_other_engines_are_literal_text_in_lucene() {
     check_all(REGEXP_HABITS_FROM_OTHER_ENGINES_ARE_LITERAL_TEXT_IN_LUCENE);
 }
 
-const CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_COMMAND_LINE_FIELD: &[Case] = &[
+const CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_TOKENIZED_FIELD: &[Case] = &[
     (
         "process_cmdline:/Ab/",
         Dialect::CarbonBlack,
@@ -2699,7 +2699,14 @@ const CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_COMMAND_LINE_FIELD: &[Case] = &[
             "lucene_regexp Hint 0:20-0:21 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
         ],
     ),
-    ("process_name:/Ab/", Dialect::CarbonBlack, &[]),
+    (
+        "process_name:/Ab/",
+        Dialect::CarbonBlack,
+        &[
+            "lucene_regexp Hint 0:14-0:15 Carbon Black matches regular expressions against lower-cased tokens on tokenized fields, so an upper-case letter never matches there",
+        ],
+    ),
+    ("process_guid:/Ab/", Dialect::CarbonBlack, &[]),
     ("/Ab/", Dialect::CarbonBlack, &[]),
     (
         "process_cmdline:(/Ab/)",
@@ -2716,7 +2723,7 @@ const CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_COMMAND_LINE_FIELD: &[Case] = &[
         ],
     ),
     (
-        "process_cmdline:(a OR process_name:/Ab/)",
+        "process_cmdline:(a OR process_guid:/Ab/)",
         Dialect::CarbonBlack,
         &[],
     ),
@@ -2768,8 +2775,8 @@ const CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_COMMAND_LINE_FIELD: &[Case] = &[
 ];
 
 #[test]
-fn carbon_black_lowercases_the_tokens_of_a_command_line_field() {
-    check_all(CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_COMMAND_LINE_FIELD);
+fn carbon_black_lowercases_the_tokens_of_a_tokenized_field() {
+    check_all(CARBON_BLACK_LOWERCASES_THE_TOKENS_OF_A_TOKENIZED_FIELD);
 }
 
 const A_REGEXP_IN_GRAYLOG_IS_CHECKED_FOR_PCRE_ONLY_SYNTAX: &[Case] = &[
