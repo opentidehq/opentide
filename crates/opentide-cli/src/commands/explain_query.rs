@@ -20,7 +20,7 @@ use opentide_core::splunk_macros::{MacroWorkspace, Tenant, calls};
 use opentide_core::sysdig::{DefinitionKind, FalcoWorkspace};
 use opentide_lower::explain::{self, Notes};
 use opentide_lower::falco::{Definitions, Exception, Item, Strs};
-use opentide_lower::language::{self, Given, Runs};
+use opentide_lower::language::{self, Elastic, Given, Runs};
 use opentide_lower::session::Lowered;
 use opentide_lower::spl;
 use opentide_schema::objects::platform::harfanglab::document::sigma;
@@ -107,6 +107,8 @@ struct Asked {
     falco: Definitions,
     /// The macros of the Splunk tenant it runs on.
     macros: Option<(Arc<MacroWorkspace>, Tenant)>,
+    /// What an Elastic rule says of its query.
+    elastic: Elastic,
     /// The rule around it, where the module can say it.
     level: Option<extract::Level>,
     /// What of the rule its module does not say.
@@ -397,13 +399,7 @@ impl Of<'_> {
         };
         self.exclusions(&sent, &mut missing)?;
         let mut all = self.texts(&sent, &mut missing)?;
-        let setup = self
-            .owned
-            .config
-            .tenants(name)
-            .iter()
-            .find(|tenant| Some(tenant.name.as_str()) == self.tenant)
-            .map_or(Json::Null, |tenant| tenant.setup.clone());
+        let setup = self.setup();
         let block = sent.block(name).cloned().unwrap_or(Json::Null);
         let level = extract::level(self.platform, &sent.uuid, &block, &setup);
         match (level, all.as_mut_slice()) {
@@ -493,9 +489,26 @@ impl Of<'_> {
                         .text_for(self.tenant(), self.owned.today)
                         .map_err(|findings| exclusions::described(&findings))?;
                     let mut of = one(query.language.as_deref().unwrap_or(default), text);
-                    of.missing.extend(query.note);
+                    // The note is of a search of the query alone: a threshold is in
+                    // the module's alert level.
+                    let notes = query.note.iter().flat_map(|note| note.split("; "));
+                    of.missing.extend(
+                        notes
+                            .filter(|note| !note.contains("the threshold logic is not applied"))
+                            .map(str::to_owned),
+                    );
                     of.label = query.label;
                     all.push(of);
+                }
+                match self.platform {
+                    PlatformId::Elastic => {
+                        let elastic = self.elastic(sent, missing);
+                        for of in &mut all {
+                            of.elastic.clone_from(&elastic);
+                        }
+                    }
+                    PlatformId::Graylog => missing.extend(self.streams(sent)),
+                    _ => {}
                 }
                 let macros = self.macros(sent, &all, missing);
                 for of in &mut all {
@@ -504,6 +517,97 @@ impl Of<'_> {
                 Ok(all)
             }
         }
+    }
+
+    /// The tenant's `setup`, `null` without a tenant.
+    fn setup(&self) -> Json {
+        self.owned
+            .config
+            .tenants(self.platform.as_str())
+            .iter()
+            .find(|tenant| Some(tenant.name.as_str()) == self.tenant)
+            .map_or(Json::Null, |tenant| tenant.setup.clone())
+    }
+
+    /// What an Elastic rule says beside its query, as deploy sends it.
+    fn elastic(&self, sent: &Rule, missing: &mut Vec<String>) -> Elastic {
+        let null = Json::Null;
+        let block = sent.block(self.platform.as_str()).unwrap_or(&null);
+        let kind = block.get("type").and_then(Json::as_str).unwrap_or_default();
+        let names = |of: Option<&Json>| -> Vec<String> {
+            match of {
+                Some(Json::Array(all)) => all.iter().map(Json::to_text).collect(),
+                Some(Json::Str(one)) if !one.is_empty() => vec![one.clone()],
+                _ => Vec::new(),
+            }
+        };
+        let mut indices = Vec::new();
+        // An ES|QL query names its own in `FROM`.
+        if kind != "esql" {
+            let view = block
+                .get("data_view_id")
+                .and_then(Json::as_str)
+                .filter(|view| !view.is_empty());
+            if let Some(view) = view {
+                missing.push(format!("the indices of its data view {view:?}"));
+            } else {
+                indices = names(block.get("index"));
+                if indices.is_empty() {
+                    indices = names(self.setup().get("index"));
+                }
+                if indices.is_empty() {
+                    missing.push(if self.tenant.is_some() {
+                        "its indices, which neither the rule nor the tenant names".to_owned()
+                    } else {
+                        "its indices, which are the tenant's: pass --tenant".to_owned()
+                    });
+                }
+            }
+        }
+        let lists = block.get("exceptions").is_some_and(|of| {
+            of.get("endpoint").and_then(Json::as_bool) == Some(true)
+                || of
+                    .get("lists")
+                    .and_then(Json::as_array)
+                    .is_some_and(|all| !all.is_empty())
+        });
+        if lists {
+            missing.push("its exception lists, whose entries are in Kibana".to_owned());
+        }
+        let eql = |key: &str| {
+            block
+                .get("eql")
+                .and_then(|eql| eql.get(key))
+                .and_then(Json::as_str)
+                .filter(|field| !field.is_empty())
+                .map(str::to_owned)
+        };
+        let most = match block.get("scheduling").and_then(|of| of.get("max_alerts")) {
+            Some(Json::Int(most)) => u32::try_from(*most).unwrap_or(u32::MAX),
+            _ => extract::ELASTIC_MAX_ALERTS,
+        };
+        Elastic {
+            indices,
+            category: eql("event_category_override"),
+            timestamp: eql("timestamp_field"),
+            tiebreaker: eql("tiebreaker_field"),
+            // Kibana reads a page of one more than it raises, also after a
+            // `LIMIT` of the query's own.
+            limit: Some(most.saturating_add(1)),
+        }
+    }
+
+    /// What a Graylog rule reads, which its query does not say.
+    fn streams(&self, sent: &Rule) -> Option<String> {
+        let filled = |of: Option<&Json>| match of {
+            Some(Json::Array(all)) => !all.is_empty(),
+            Some(Json::Str(one)) => !one.is_empty(),
+            _ => false,
+        };
+        let block = sent.block(self.platform.as_str());
+        let of = |key: &str| filled(block.and_then(|block| block.get(key)));
+        (of("streams") || of("stream_categories") || filled(self.setup().get("streams")))
+            .then(|| "the streams it reads".to_owned())
     }
 
     /// The macros of the Splunk tenant the rule runs on: the one asked for, or the
@@ -683,6 +787,7 @@ fn explain(mut asked: Asked) -> Explained {
                 .map(|level| level.alert.columns())
                 .unwrap_or_default(),
             falco: asked.falco.clone(),
+            elastic: asked.elastic.clone(),
             splunk: spl::Context {
                 macros: asked
                     .macros

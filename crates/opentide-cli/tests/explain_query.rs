@@ -314,3 +314,110 @@ fn a_code_is_still_explained() {
     assert_eq!(ran.code, 0, "{}", ran.stderr);
     assert!(ran.stdout.contains("vocab_unknown"), "{}", ran.stdout);
 }
+
+/// An Elastic rule is explained with what the block says beside its query, and
+/// what the module cannot say of it is named.
+#[test]
+fn an_elastic_rule_is_explained_with_its_block() {
+    let (_scratch, ws) = corpus();
+    let rule = "objects/rules/rule-0009-elastic-kql.yaml";
+    let written = std::fs::read_to_string(ws.join(rule)).unwrap();
+    let (head, _) = written.split_once("  elastic:\n").unwrap();
+    let common = "    enabled: true\n    schema: platform::elastic::1.0\n    status: STAGING\n    \
+                  name: a\n";
+    for (block, language, module, missing) in [
+        (
+            "    type: query\n    index: [logs-a, logs-b]\n    query: 'process.name: cmd.exe'\n",
+            "kuery",
+            &["logs-a", "logs-b", "cmd.exe"][..],
+            &[][..],
+        ),
+        (
+            "    type: query\n    language: lucene\n    query: 'process.name:cmd.exe'\n    \
+             index: [logs-a]\n    filters:\n      - {field: host.name, value: x, negate: true}\n",
+            "lucene",
+            &["cmd.exe"],
+            &["the rule's filters are not applied"],
+        ),
+        (
+            "    type: esql\n    query: 'FROM logs-* | WHERE a == 1'\n",
+            "esql",
+            &["logs-*", "101"],
+            &[],
+        ),
+        (
+            "    type: esql\n    query: 'FROM logs-* | WHERE a == 1'\n    scheduling: {interval: 5m, \
+             lookback: 1m, max_alerts: 7}\n",
+            "esql",
+            &["\"value\":8"],
+            &[],
+        ),
+        (
+            "    type: eql\n    index: [logs-a]\n    query: 'process where process.name == \
+             \"cmd.exe\"'\n    eql: {event_category_override: kind}\n    exceptions: {endpoint: \
+             true}\n",
+            "eql",
+            &["cmd.exe", "\"kind\""],
+            &["its exception lists"],
+        ),
+        (
+            "    type: threshold\n    index: [logs-a]\n    query: 'process.name: a'\n    \
+             threshold: {field: [host.name], value: 5}\n",
+            "kuery",
+            &["\"trigger\"", "logs-a"],
+            &["runs overlap"],
+        ),
+    ] {
+        write(&ws, rule, &format!("{head}  elastic:\n{common}{block}"));
+        let (document, code) = document(&ws, &["--file", rule]);
+        assert_eq!(code, 0, "{block}: {document}");
+        let one = &document["queries"][0];
+        assert_eq!(one["language"], language, "{one}");
+        let whole = one["module"].to_string();
+        for part in module {
+            assert!(whole.contains(part), "{part}: {whole}");
+        }
+        let said = one["missing"].to_string().replace("\\\"", "\"");
+        for part in missing {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert!(
+            !said.contains("indices") && !said.contains("logic is not applied"),
+            "{block}: {said}"
+        );
+    }
+}
+
+/// Lucene is read as its platform reads it.
+#[test]
+fn a_lucene_query_is_read_in_the_dialect_of_its_platform() {
+    let (_scratch, ws) = corpus();
+    for (platform, query) in [
+        ("graylog", "source:a AND level:3"),
+        ("carbon_black_cloud", "process_name:cmd.exe"),
+    ] {
+        let (document, code) = document(&ws, &["--platform", platform, query]);
+        assert_eq!(code, 0, "{platform}: {document}");
+        assert_eq!(document["queries"][0]["language"], "lucene", "{platform}");
+    }
+}
+
+/// Indices that the rule does not name are said, and not taken as known.
+#[test]
+fn indices_that_a_rule_does_not_name_are_said() {
+    let (_scratch, ws) = corpus();
+    let rule = "objects/rules/rule-0009-elastic-kql.yaml";
+    let written = std::fs::read_to_string(ws.join(rule)).unwrap();
+    let own = "    index:\n      - logs-*\n";
+    assert!(written.contains(own));
+    for (instead, says) in [
+        ("", "pass --tenant"),
+        ("    data_view_id: security\n", "data view"),
+    ] {
+        write(&ws, rule, &written.replace(own, instead));
+        let (document, code) = document(&ws, &["--file", rule]);
+        assert_eq!(code, 0, "{document}");
+        let said = document["queries"][0]["missing"].to_string();
+        assert!(said.contains("indices") && said.contains(says), "{said}");
+    }
+}

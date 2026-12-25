@@ -146,7 +146,7 @@ What the query does not show comes first, each part only when it has something t
 
 With `--json`, each entry of `queries` also has the `query`, its `platform` and `language`, and the whole `module`. A query without a module has `module: null` and the `reason`. Positions are 1-based, in characters of `query`.
 
-KQL, SPL, CQL, S1QL, PowerQuery, Exabeam, Datadog, YARA-L, Falco and Sigma queries are explained. Elastic's languages and Lucene are not yet, and YARA rules read a file and not events, so they never are.
+Every query language of opentide's platforms is explained: KQL, SPL, CQL, S1QL, PowerQuery, ES|QL, EQL, Kibana KQL, Lucene, Exabeam, Datadog, YARA-L, Falco and Sigma. YARA rules read a file and not events, so they are not.
 
 ## Exit codes
 
