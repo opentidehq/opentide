@@ -312,6 +312,18 @@ mod tests {
         }
     }
 
+    /// An item with no name of its own is read for the column's: a `*` in it
+    /// brings every column only under an aggregate that returns many.
+    #[test]
+    fn a_star_brings_the_column_only_under_an_aggregate_that_returns_many() {
+        for query in [
+            "T | summarize count() * 2 by c",
+            "T | summarize arg_max(t, b) by c",
+        ] {
+            assert_eq!(by(query, "a").as_deref(), Some("summarize"), "{query}");
+        }
+    }
+
     #[test]
     fn a_name_kusto_makes_of_an_expression_is_not_removed() {
         for (query, column) in [
