@@ -27,7 +27,15 @@ use opentide_lower::session::Lowered;
 use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 
-const FILES: [(PlatformId, &str); 9] = [
+const FILES: [(PlatformId, &str); 11] = [
+    (
+        PlatformId::Crowdstrike,
+        include_str!("fixtures/exclusions/crowdstrike.yaml"),
+    ),
+    (
+        PlatformId::SentinelOne,
+        include_str!("fixtures/exclusions/sentinel_one.yaml"),
+    ),
     (
         PlatformId::Graylog,
         include_str!("fixtures/exclusions/graylog.yaml"),
@@ -96,6 +104,10 @@ fn lower(platform: PlatformId, query: &str) -> Lowered {
         PlatformId::Elastic => {
             opentide_lower::esql::lower(query, opentide_lower::esql::Context::default())
         }
+        PlatformId::Crowdstrike => {
+            opentide_lower::cql::lower(query, &opentide_lower::cql::Definitions::default())
+        }
+        PlatformId::SentinelOne => opentide_lower::s1ql::lower(query),
         PlatformId::GoogleSecops => opentide_lower::yaral::lower(query),
         other => panic!("{} has no lowering here", other.as_str()),
     }
@@ -201,15 +213,11 @@ fn cases() -> Vec<Case> {
         let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
         let before = all.len();
         for case in goldens["cases"].as_array().unwrap() {
-            let base = if platform == PlatformId::Elastic {
-                if case["part"] != "esql" {
-                    continue;
-                }
-                &case["base"]
-            } else {
-                &goldens["base"]
-            };
-            let base = base.as_str().unwrap();
+            if platform == PlatformId::Elastic && case["part"] != "esql" {
+                continue;
+            }
+            let own = case["base"].as_str();
+            let base = own.or_else(|| goldens["base"].as_str()).unwrap();
             for last_is_shared in [false, true] {
                 // An entry of the file has a `match`, never a `raw`.
                 let last = case["exclusions"].as_array().unwrap().last().unwrap();
