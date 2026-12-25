@@ -1,0 +1,143 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-google-secops/dry-run-exclusions-google-secops
+---
+args: opentide --json deploy --dry-run --platform google_secops --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-0000000000e1
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "adopt",
+      "exclusions": [
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "build-agents",
+          "owner": "soc",
+          "reason": "The build agents",
+          "source": "rule",
+          "status": "applied"
+        },
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "scan-network",
+          "owner": "soc",
+          "reason": "The scan network",
+          "source": "rule",
+          "status": "applied"
+        }
+      ],
+      "name": "SecOps create rule",
+      "platform": "google_secops",
+      "status": "PRODUCTION",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000e1"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "google_secops"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "google_secops": [
+      {
+        "api_request": {
+          "name": "secops_create_rule",
+          "run_state": {
+            "body": {
+              "alerting": true,
+              "enabled": true
+            },
+            "mask": "enabled,alerting"
+          },
+          "sections": [
+            {
+              "dropped": 0,
+              "key": "events",
+              "label_line": 10,
+              "lines": 3
+            },
+            {
+              "dropped": 0,
+              "key": "condition",
+              "label_line": 15,
+              "lines": 1
+            }
+          ],
+          "text": "rule secops_create_rule {\n  meta:\n    author = \"\"\n    description = \"A rule whose exclusions end its events.\"\n    severity = \"High\"\n    priority = \"High\"\n    opentide_uuid = \"00000000-0000-4000-8047-0000000000e1\"\n    opentide_version = \"1\"\n\n  events:\n    $e.metadata.event_type = \"PROCESS_LAUNCH\"\n    not (strings.starts_with(strings.to_lower($e.principal.hostname), \"build-\"))\n    not (net.ip_in_range_cidr(any $e.principal.ip, \"10.20.0.0/24\"))\n\n  condition:\n    $e\n}\n"
+        },
+        "bodies": {
+          "lab": {
+            "name": "secops_create_rule",
+            "run_state": {
+              "body": {
+                "alerting": true,
+                "enabled": true
+              },
+              "mask": "enabled,alerting"
+            },
+            "sections": [
+              {
+                "dropped": 0,
+                "key": "events",
+                "label_line": 10,
+                "lines": 3
+              },
+              {
+                "dropped": 0,
+                "key": "condition",
+                "label_line": 15,
+                "lines": 1
+              }
+            ],
+            "text": "rule secops_create_rule {\n  meta:\n    author = \"\"\n    description = \"A rule whose exclusions end its events.\"\n    severity = \"High\"\n    priority = \"High\"\n    opentide_uuid = \"00000000-0000-4000-8047-0000000000e1\"\n    opentide_version = \"1\"\n\n  events:\n    $e.metadata.event_type = \"PROCESS_LAUNCH\"\n    not (strings.starts_with(strings.to_lower($e.principal.hostname), \"build-\"))\n    not (net.ip_in_range_cidr(any $e.principal.ip, \"10.20.0.0/24\"))\n\n  condition:\n    $e\n}\n"
+          }
+        },
+        "name": "SecOps create rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000e1"
+      }
+    ]
+  },
+  "plan": {
+    "google_secops": [
+      "00000000-0000-4000-8047-0000000000e1"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 1,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 0
+  },
+  "tenants": {
+    "google_secops": {
+      "lab": [
+        "00000000-0000-4000-8047-0000000000e1"
+      ]
+    }
+  }
+}
+
+━━━ stderr · empty

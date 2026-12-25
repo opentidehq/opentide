@@ -30,6 +30,7 @@ Run `opentide --help` for the live command tree.
 | [`rules`](./rules.md) | Review staleness for detection rules |
 | [`deploy`](./deploy.md) | Platform rule deployment |
 | [`drift`](./drift.md) | Compare each tenant's rules with the repository and report drift |
+| [`exclusions`](./exclusions.md) | List and explain exclusions, deploy again what an expiry changed, and remove expired ones |
 | [`share`](./share.md) | Publish objects to a MISP destination |
 | [`info`](./info.md) | Repository and platform statistics |
 | [`tui`](./tui.md) | Terminal UI: catalogue tree, YAML and diagnostics, ATT&CK coverage, validate / generate / deploy dry run |

@@ -21,6 +21,7 @@ use schemars::{JsonSchema, Schema};
 use serde_json::Value;
 
 use crate::configuration::backtest::BacktestConfiguration;
+use crate::configuration::exclusions::ExclusionsConfiguration;
 use crate::configuration::models::{
     BitdefenderConfiguration, CarbonBlackCloudConfiguration, CrowdstrikeConfiguration,
     DatadogConfiguration, DeploymentConfiguration, DocumentationConfiguration,
@@ -43,7 +44,7 @@ pub const FOLDER: &str = "data/catalogs/tide/models";
 
 /// Every schema's name: an object revision's identifier, `configurations` (a rule's platform
 /// blocks), `platform::<id>` (one block), and a configuration file's router key.
-pub const NAMES: [&str; 42] = [
+pub const NAMES: [&str; 43] = [
     "rule::1.0",
     "rule::1.1",
     "threat::1.0",
@@ -71,6 +72,7 @@ pub const NAMES: [&str; 42] = [
     "documentation.toml",
     "sharing.toml",
     "backtest.toml",
+    "exclusions.toml",
     "platforms/sentinel.toml",
     "platforms/microsoft_defender.toml",
     "platforms/splunk.toml",
@@ -176,6 +178,9 @@ fn text(name: &str) -> Option<&'static str> {
         }
         "backtest.toml" => {
             opentide_dataset::text!("data/catalogs/tide/models/configuration.backtest.json")
+        }
+        "exclusions.toml" => {
+            opentide_dataset::text!("data/catalogs/tide/models/configuration.exclusions.json")
         }
         "platforms/sentinel.toml" => opentide_dataset::text!(
             "data/catalogs/tide/models/configuration.platforms.sentinel.json"
@@ -283,6 +288,7 @@ pub fn derived(name: &str) -> Option<Schema> {
         "documentation.toml" => derive::<DocumentationConfiguration>(),
         "sharing.toml" => derive::<SharingConfiguration>(),
         "backtest.toml" => derive::<BacktestConfiguration>(),
+        "exclusions.toml" => derive::<ExclusionsConfiguration>(),
         "platforms/sentinel.toml" => derive::<SentinelConfiguration>(),
         "platforms/microsoft_defender.toml" => derive::<MicrosoftDefenderConfiguration>(),
         "platforms/splunk.toml" => derive::<SplunkConfiguration>(),

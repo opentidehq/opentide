@@ -74,6 +74,10 @@ pub const NOT_DRIVEN: &[(&str, &str)] = &[
         "CompiledSpl",
         "driven as `requests::whole` calls its function",
     ),
+    (
+        "CompiledExclusions",
+        "about a rule of the workspace: #2777's session target",
+    ),
     ("DidOpenTextDocument", "sent first by every session here"),
     ("Initialized", "sent by every session here"),
     ("DidChangeTextDocument", "an edit: #2777's session target"),

@@ -1,0 +1,22 @@
+{
+  "object_uuid": "00000000-0000-4000-8003-000000000010",
+  "platforms": {
+    "sentinel": {
+      "fabrikam": [
+        {
+          "digest": "55866cf58c783bcf9d802ff86137e9d6a626491bd51ffd6360f26a4600140533",
+          "expires": "2027-06-30",
+          "name": "build-agents",
+          "source": "rule"
+        },
+        {
+          "digest": "sha256:5d5ea91d7623779b8c4fcf87c71af3ae816528064834d93c4e62b586b83e3a6c",
+          "expires": "2027-03-31",
+          "name": "fabrikam-qualys-scanner",
+          "source": "workspace"
+        }
+      ]
+    }
+  },
+  "schema": "exclusions.state::1.0"
+}

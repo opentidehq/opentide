@@ -129,6 +129,7 @@ fn run(ws: &Path, args: &Args, registry: &Registry) -> opentide_cli::commands::R
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         registry,
     )

@@ -204,6 +204,7 @@ fn a_plugin_platforms_rule_is_read_back_through_the_plugin() {
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &registry(&[&acme]),
     );

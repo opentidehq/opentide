@@ -439,6 +439,8 @@ impl Sender<'_, '_> {
             Binding::Shard => self.forget(result, platform, tenant),
             Binding::None => {}
         }
+        // A retired rule holds no exclusion on the tenant.
+        self.write_record(result, (platform, tenant), Vec::new());
         Ok(())
     }
 }

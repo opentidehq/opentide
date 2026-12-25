@@ -25,6 +25,7 @@ mod args;
 mod backtest;
 mod catalog;
 mod deploy;
+mod exclusions;
 #[cfg(any(target_os = "wasi", test))]
 pub(crate) mod fetch;
 mod frames;
@@ -95,6 +96,8 @@ pub const TOOLS: &[&str] = &[
     "run_query",
     "deploy_rule",
     "deployment_status",
+    "list_exclusions",
+    "explain_exclusions",
 ];
 
 /// The root options `mcp start` runs with.

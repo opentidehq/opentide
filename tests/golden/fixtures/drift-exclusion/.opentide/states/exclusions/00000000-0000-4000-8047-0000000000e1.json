@@ -1,0 +1,16 @@
+{
+  "object_uuid": "00000000-0000-4000-8047-0000000000e1",
+  "platforms": {
+    "sentinel": {
+      "lab": [
+        {
+          "digest": "sha256:af88d35d78edf93e6afe42b90cd437137360cb0341339278447180b13f02211e",
+          "expires": "2001-01-01",
+          "name": "build-agents",
+          "source": "rule"
+        }
+      ]
+    }
+  },
+  "schema": "exclusions.state::1.0"
+}

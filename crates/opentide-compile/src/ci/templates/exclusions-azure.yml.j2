@@ -1,0 +1,122 @@
+{#- Azure Pipelines: `opentide-exclusions.yml`, the nightly exclusions job
+    (`setup ci azure --exclusions`). A pipeline of its own: create it from
+    this file in Azure DevOps. Azure DevOps has no issue: a run that needs a
+    person fails and keeps its report. -#}
+{% import "scripts.sh.j2" as sh %}
+[[ exclusions_header ]]trigger: none
+pr: none
+
+schedules:
+  - cron: "[[ ex.cron ]]"
+    displayName: opentide exclusions
+    branches:
+      include:
+        - [[ branch | scalar(10) ]]
+    always: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+{% if variable_groups %}
+{% for group in variable_groups %}
+  - group: [[ group | scalar(4) ]]
+{% endfor %}
+  - name: OPENTIDE_REPO_ROOT
+    value: $(Build.SourcesDirectory)
+  - name: OPENTIDE_VERSION
+    value: [[ version_json ]]
+{% else %}
+  OPENTIDE_REPO_ROOT: $(Build.SourcesDirectory)
+  OPENTIDE_VERSION: [[ version_json ]]
+{% endif %}
+
+{% if ex.rearm %}
+# The production environment's exclusive lock (an Exclusive Lock check on
+# `production`, which the deploy's job holds too) makes the run wait for a
+# deploy in progress.
+lockBehavior: sequential
+
+{% endif %}
+jobs:
+  - deployment: exclusions
+    displayName: Exclusions
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], [[ ("'refs/heads/" ~ branch ~ "'") ]]))
+{% if ex.rearm %}
+    environment: production
+{% else %}
+    environment: opentide-exclusions
+{% endif %}
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - checkout: self
+              fetchDepth: 0
+{% if ex.rearm or ex.pr %}
+              persistCredentials: true
+{% endif %}
+            - task: UsePythonVersion@0
+              inputs:
+                versionSpec: '[[ python ]]'
+            - script: [[ pip ]]
+              displayName: Install opentide
+            - script: |
+                set -e
+{% if ex.rearm %}
+                set -- OPENTIDE_FORGE_TOKEN [[ credentials | join(" ") ]]; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                git config user.email "azure-pipelines@opentide.local"
+                git config user.name "azure-pipelines"
+                [[ sh.overlay("git fetch origin " ~ branch) | indent(16) ]]
+                [[ sh.ask_forge(reader="release") | indent(16) ]]
+                echo "##vso[task.setvariable variable=OPENTIDE_DEPLOY_STARTED]true"
+{% endif %}
+                [[ ex.run | indent(16) ]]
+                if [ -f "[[ ex.markdown ]]" ]; then echo "##vso[task.uploadsummary]$(Build.SourcesDirectory)/[[ ex.markdown ]]"; fi
+                if [ "$code" -ge 2 ]; then exit "$code"; fi
+                echo "##vso[task.setvariable variable=OPENTIDE_HYGIENE]$code"
+              displayName: Check the exclusions
+{% if ex.rearm %}
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                OPENTIDE_FORGE_TOKEN: $(OPENTIDE_FORGE_TOKEN)
+{% for name in credentials %}
+                [[ name | scalar(16) ]]: $([[ name ]])
+{% endfor %}
+            - script: |
+                set -e
+                set -- OPENTIDE_PUSH_URL; for name; do if [ "$(printenv "$name")" = "\$($name)" ]; then unset "$name"; fi; done
+                [[ sh.azure_push_setup() | indent(16) ]]
+                git config user.email "azure-pipelines@opentide.local"
+                git config user.name "azure-pipelines"
+                [[ sh.writeback(rules, "opentide_push HEAD:" ~ branch, "git fetch origin " ~ branch, 'opentide_push "$state_commit:refs/opentide/deployment-state/$state_commit"') | indent(16) ]]
+              displayName: Commit deployment write-backs
+              condition: and(always(), eq(variables['OPENTIDE_DEPLOY_STARTED'], 'true'))
+              env:
+                OPENTIDE_PUSH_URL: $(OPENTIDE_PUSH_URL)
+{% endif %}
+{% if ex.pr %}
+            # The build service needs Contribute, Create branch and Contribute
+            # to pull requests on the repository.
+            - script: |
+                set -e
+                [[ ex.azure_pr | indent(16) ]]
+              displayName: Open, update or close the clean-up pull request
+              condition: and(succeededOrFailed(), ne(variables['OPENTIDE_HYGIENE'], ''))
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+{% endif %}
+            - task: PublishBuildArtifacts@1
+              displayName: Keep the reports
+              condition: succeededOrFailed()
+              inputs:
+                PathtoPublish: $(Build.SourcesDirectory)/opentide-reports
+                ArtifactName: opentide-exclusions
+            # There is no issue on Azure DevOps: a run with something left for a
+            # person fails, its report kept.
+            - script: |
+                if [ "$(OPENTIDE_HYGIENE)" = 1 ]{% if ex.issue %} || [ "$(python3 -c 'import json; print(json.load(open("opentide-reports/exclusions.json", encoding="utf-8"))["open_issue"])')" = True ]{% endif %}; then
+                  echo "##vso[task.logissue type=error]opentide exclusions: something needs a person, see the run's summary"
+                  exit 1
+                fi
+              displayName: Fail when something needs a person

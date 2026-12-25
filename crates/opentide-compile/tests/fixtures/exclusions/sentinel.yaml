@@ -1,0 +1,217 @@
+platform: sentinel
+base: |
+  DeviceNetworkEvents
+  | where InitiatingProcessCommandLine has "-EncodedCommand"
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: DeviceName
+      is: BUILD-01
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName =~ "BUILD-01"))
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: DeviceName
+      is:
+      - BUILD-01
+      - build-02
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName in~ ("BUILD-01", "build-02")))
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: RemotePort
+      is: 443
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((coalesce(RemotePort == 443, false)))
+- name: is-number-list
+  exclusions:
+  - name: tls-ports
+    match:
+    - field: RemotePort
+      is:
+      - 443
+      - 8443
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((coalesce(RemotePort in (443, 8443), false)))
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: InitiatingProcessCommandLine
+      contains: Qualys
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((InitiatingProcessCommandLine contains "Qualys"))
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: DeviceName
+      starts_with: svc_
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName startswith "svc_"))
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: DeviceName
+      ends_with: .lab.example
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName endswith ".lab.example"))
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: RemoteIP
+      cidr: 10.20.0.0/24
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((coalesce(ipv4_is_in_any_range(RemoteIP, "10.20.0.0/24"), false)))
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: RemoteIP
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((coalesce(ipv4_is_in_any_range(RemoteIP, "10.20.0.0/24", "192.0.2.16/28"), false)))
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: RemoteIP
+      cidr: 2001:db8::/32
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((coalesce(ipv6_is_in_any_range(RemoteIP, "2001:db8::/32"), false)))
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: DeviceName
+      is:
+      - BUILD-01
+      - build-02
+    - field: InitiatingProcessCommandLine
+      contains: -EncodedCommand
+    - field: RemotePort
+      is: 443
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName in~ ("BUILD-01", "build-02") and InitiatingProcessCommandLine contains "-EncodedCommand" and coalesce(RemotePort == 443, false)))
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: DeviceName
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: InitiatingProcessCommandLine
+      contains: Qualys
+    - field: DeviceName
+      starts_with: scan-
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName =~ "BUILD-01") or (InitiatingProcessCommandLine contains "Qualys" and DeviceName startswith "scan-"))
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: InitiatingProcessCommandLine
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((InitiatingProcessCommandLine =~ "C:\\Tools\\\"scan\" (x64)/a+b.exe"))
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: InitiatingProcessCommandLine
+      contains: 50%*?
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((InitiatingProcessCommandLine contains "50%*?"))
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: DeviceName) or (1==1
+      is: x
+  refused: exclusion_field
+- name: dynamic-field
+  exclusions:
+  - name: scanner-user-agent
+    match:
+    - field: AdditionalFields.user_agent
+      contains: Qualys
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((tostring(AdditionalFields.user_agent) contains "Qualys"))
+- name: raw
+  exclusions:
+  - name: build-agent
+    raw: '| where DeviceName !startswith BuildAgent'
+    let:
+      BuildAgent: build-agent-01
+  compiled: |-
+    let BuildAgent = "build-agent-01";
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where DeviceName !startswith BuildAgent
+- name: raw-after-match
+  exclusions:
+  - name: a-raw
+    raw: '| where RemotePort != 8443'
+  - name: build-agent
+    match:
+    - field: DeviceName
+      is: build-01
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName =~ "build-01"))
+    | where RemotePort != 8443
+- name: raw-reshapes
+  exclusions:
+  - name: r
+    raw: '| summarize count()'
+  refused: exclusion_not_a_filter
+- name: let-list
+  exclusions:
+  - name: r
+    raw: '| where DeviceName !in (x)'
+    let:
+      x:
+      - a
+  refused: exclusion_let

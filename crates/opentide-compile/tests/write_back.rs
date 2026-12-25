@@ -12,8 +12,10 @@ use std::sync::Arc;
 
 use opentide_compile::Json;
 use opentide_compile::write_back::{
-    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, expressible, plan,
+    Finding, GateOptions, Kind, Options, State, apply, apply_to_copy, compiles_exclusions,
+    expressible, plan,
 };
+use opentide_schema::platforms::PlatformId;
 use opentide_workspace::{FileSystem, MemoryFs, Options as WsOptions, RootOptions, Workspace};
 
 const SENTINEL: &str = "/ws/objects/rules/rule-0001-sentinel-kql.yaml";
@@ -259,7 +261,7 @@ fn a_query_compiled_from_parts_is_never_written() {
         &[(
             SENTINEL,
             "    scheduling:\n",
-            "    exclusions:\n      - query: \"| where x == 1\"\n        reason: noise\n    scheduling:\n",
+            "    exclusions:\n      - name: noise\n        owner: soc\n        raw: \"| where x == 1\"\n        reason: noise\n    scheduling:\n",
         )],
         &[],
     );
@@ -2394,7 +2396,7 @@ fn a_defender_query_with_exclusions_is_compiled_from_parts() {
         &[(
             "/ws/objects/rules/rule-0002-defender-kql.yaml",
             "    status: STAGING\n",
-            "    status: STAGING\n    exclusions:\n      - query: \"| where x == 1\"\n        reason: noise\n",
+            "    status: STAGING\n    exclusions:\n      - name: noise\n        owner: soc\n        raw: \"| where x == 1\"\n        reason: noise\n",
         )],
         &[],
     );
@@ -2409,6 +2411,41 @@ fn a_defender_query_with_exclusions_is_compiled_from_parts() {
     let write_back = plan(&ws, &[finding], &options());
     assert_eq!(codes(&write_back), ["compiled_from_parts"]);
     assert!(write_back.files().is_empty());
+}
+
+/// Every platform whose exclusions compile into its query never writes a held
+/// query back over a rule that may have them: the compiled text would become
+/// the rule's.
+#[test]
+fn no_platform_writes_a_query_with_compiled_exclusions_back() {
+    let held = [
+        ("sentinel", "properties.query"),
+        ("microsoft_defender", "queryCondition.queryText"),
+        ("splunk", "search"),
+        ("carbon_black_cloud", "iocs_v2.default.values[0]"),
+        ("graylog", "config.query"),
+        ("datadog", "queries[0].query"),
+        ("elastic", "query"),
+    ];
+    for platform in PlatformId::ALL {
+        if !opentide_compile::exclusions::compiles(platform) {
+            continue;
+        }
+        // Google SecOps holds one assembled text, never written back.
+        if platform == PlatformId::GoogleSecops {
+            assert!(!expressible(Kind::Rule, "google_secops", "text"));
+            continue;
+        }
+        let (_, path) = held
+            .iter()
+            .find(|(name, _)| *name == platform.as_str())
+            .unwrap_or_else(|| panic!("{}: its held query is not listed", platform.as_str()));
+        assert!(
+            compiles_exclusions(platform.as_str(), path),
+            "{}: {path}",
+            platform.as_str()
+        );
+    }
 }
 
 #[test]
@@ -2886,5 +2923,44 @@ fn a_splunk_macro_entry_without_an_app_is_in_the_tenants_app() {
         let write_back = plan(&ws, &[with_key(key)], &options());
         assert!(write_back.files().is_empty(), "{key}");
         assert_eq!(codes(&write_back), ["no_entry"], "{key}");
+    }
+}
+
+#[test]
+fn a_query_that_may_hold_a_compiled_exclusion_is_not_written_back() {
+    let file = format!(
+        "[[exclusions]]\nname = \"noise\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2001-01-01\n\
+         [exclusions.conditions]\nrules = [\"{DEFENDER_UUID}\"]\n\
+         [[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"a\"\n"
+    );
+    let record = format!(
+        "{{\"object_uuid\": \"{DEFENDER_UUID}\", \"platforms\": {{\"microsoft_defender\": \
+         {{\"prod\": [{{\"digest\": \"sha256:{}\", \"expires\": \"2001-01-01\", \
+         \"name\": \"gone\", \"source\": \"rule\"}}]}}}}, \"schema\": \"exclusions.state::1.0\"}}\n",
+        "0".repeat(64)
+    );
+    let record_path = format!("/ws/.opentide/states/exclusions/{DEFENDER_UUID}.json");
+    let held = r#"{"queryCondition":{"queryText":"DeviceProcessEvents | take 2"}}"#;
+    // An entry of the file, expired and so compiled no more; then an entry the
+    // rule no longer has, which only the record says the tenant was sent.
+    for extra in [
+        (
+            "/ws/.opentide/configurations/exclusions.toml",
+            file.as_str(),
+        ),
+        (record_path.as_str(), record.as_str()),
+    ] {
+        let (ws, _) = workspace_with(&[], &[extra]);
+        let mut finding = rule(
+            "microsoft_defender",
+            DEFENDER_UUID,
+            State::Drifted,
+            json(held),
+            &["queryCondition.queryText"],
+        );
+        "prod".clone_into(&mut finding.tenant);
+        let write_back = plan(&ws, &[finding], &options());
+        assert_eq!(codes(&write_back), ["compiled_from_parts"], "{}", extra.0);
+        assert!(write_back.files().is_empty(), "{}", extra.0);
     }
 }

@@ -6,6 +6,7 @@ use crate::check::Cx;
 use crate::tree::Node;
 use opentide_core::{CompletionItem, CompletionKind, Diagnostic, codes};
 use serde::Deserialize;
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 fn fields_toml() -> &'static str {
@@ -72,6 +73,53 @@ pub fn near_miss(name: &str) -> Option<&'static Field> {
         .map(|f| f.name.as_str());
     let best = opentide_core::suggest::best(name, near)?;
     field(best)
+}
+
+/// The fields whose value may be an IPv4 network, written bare.
+const IPV4_FIELDS: [&str; 4] = [
+    "netconn_ipv4:",
+    "netconn_local_ipv4:",
+    "netconn_remote_ipv4:",
+    "netconn_proxy_ipv4:",
+];
+
+/// `text` with the `/` of each IPv4 network on a netconn field written `_`, at
+/// the same byte offsets. Carbon Black Cloud documents
+/// `netconn_ipv4:192.168.0.0/24` (Developer Network, "Search Fields"); read by
+/// Lucene's grammar, that `/` would open a regular expression that never
+/// closes.
+pub(crate) fn mask_networks(text: Cow<'_, str>) -> Cow<'_, str> {
+    let slashes: Vec<usize> = IPV4_FIELDS
+        .iter()
+        .flat_map(|field| text.match_indices(field))
+        .filter_map(|(at, field)| network_slash(&text, at, at + field.len()))
+        .collect();
+    if slashes.is_empty() {
+        return text;
+    }
+    let masked = text
+        .char_indices()
+        .map(|(at, c)| if slashes.contains(&at) { '_' } else { c })
+        .collect();
+    Cow::Owned(masked)
+}
+
+/// Where the `/` stands in the network after the field at `at`, whose value
+/// starts at `value`: `None` when the clause is not `<field>:a.b.c.d/n`, whole.
+fn network_slash(text: &str, at: usize, value: usize) -> Option<usize> {
+    let before = text.get(..at)?.chars().next_back();
+    if before.is_some_and(|c| !(c.is_whitespace() || "(-+!".contains(c))) {
+        return None;
+    }
+    let rest = text.get(value..)?;
+    let end = rest
+        .find(|c: char| c.is_whitespace() || c == ')' || c == '^')
+        .unwrap_or(rest.len());
+    let (address, prefix) = rest.get(..end)?.split_once('/')?;
+    address.parse::<std::net::Ipv4Addr>().ok()?;
+    let digits = !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit());
+    let bits = prefix.parse::<u8>().ok()?;
+    (digits && bits <= 32).then_some(value + address.len())
 }
 
 /// `cbc_unknown_field` on a `field_name` node that misspells a catalog field.

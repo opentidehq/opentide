@@ -115,6 +115,21 @@ Options:
       --drift-fix-pr, --no-drift-fix-pr
           The drift run writes the findings whose drift policy says `repository` back on a branch and opens a pull request (opentide drift fix --only repository --yes), never a commit to the default branch; needs an opentide release that has `drift fix`; with --drift only. Recorded in the pipeline's header, so a regenerate keeps it
 
+      --exclusions, --no-exclusions
+          Add the nightly exclusions job: opentide exclusions hygiene on a schedule, which re-arms what expired, keeps an issue and opens the clean-up pull request (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has
+
+      --exclusions-schedule <CRON>
+          With --exclusions, the cron (five fields, UTC) the nightly job starts on (default: 30 0 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records
+
+      --exclusions-rearm, --no-exclusions-rearm
+          The exclusions job deploys what is stale with the production credentials (the default, unless the existing pipeline records --no-exclusions-rearm); with --exclusions only
+
+      --exclusions-pr, --no-exclusions-pr
+          The exclusions job opens a pull request that removes the expired entries (the default, unless the existing pipeline records --no-exclusions-pr); with --exclusions only
+
+      --exclusions-issue, --no-exclusions-issue
+          The exclusions job keeps one issue while an entry or a target needs a person (the default, unless the existing pipeline records --no-exclusions-issue; Azure Pipelines has no issue); with --exclusions only
+
       --default-branch <DEFAULT_BRANCH>
           Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)
 

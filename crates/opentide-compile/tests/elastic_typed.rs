@@ -70,6 +70,7 @@ fn the_bodies_are_those_the_json_reader_sent() {
             index: Some(vec!["tenant-*".to_owned()]),
             tags: vec!["soc".to_owned()],
             suppression: !name.ends_with("without suppression"),
+            tenant: String::new(),
         };
         let sent = compile(block, &tenant).unwrap();
         assert_eq!(sent, *expected, "{name}");
@@ -160,4 +161,77 @@ fn a_suppression_without_group_by_is_the_compilers_to_refuse() {
         error.field,
         ["configurations", "elastic", "suppression", "group_by"]
     );
+}
+
+/// elastic-1.0, "Exclusions": the entries of the tenant are one negated filter
+/// after the block's own, or ES|QL after an `esql` rule's query; a rule to
+/// delete and a `machine_learning` rule take none from the compiler.
+#[test]
+fn exclusions_are_in_the_filters_or_the_esql_query() {
+    const ENTRIES: &str = "    exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+         match: [{field: host.name, is: b}]\n      - name: scoped\n        reason: r\n        \
+         owner: o\n        tenants: [lab]\n        expires: 2999-01-01\n        \
+         match: [{field: source.ip, cidr: 10.0.0.0/8}]\n";
+    let lab = elastic::Setup {
+        tenant: "lab".to_owned(),
+        ..elastic::Setup::none()
+    };
+    let sent = |block: &str, setup: &elastic::Setup| {
+        let body = compile(block, setup).unwrap();
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()
+    };
+    let kuery = format!(
+        "    status: STAGING\n    type: query\n    query: 'a: b'\n    filters:\n      \
+         - {{field: f, value: v}}\n{ENTRIES}"
+    );
+    let body = sent(&kuery, &lab);
+    assert_eq!(body["query"], "a: b");
+    let filters = body["filters"].as_array().unwrap();
+    assert_eq!(filters.len(), 2);
+    assert_eq!(filters[0]["meta"]["key"], "f");
+    assert_eq!(filters[1]["meta"]["alias"], "opentide exclusions");
+    assert_eq!(filters[1]["meta"]["negate"], true);
+    assert_eq!(
+        filters[1]["query"]["bool"]["should"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // No tenant named: the entry that names one does not apply.
+    let body = sent(&kuery, &elastic::Setup::none());
+    assert_eq!(
+        body["filters"][1]["query"]["bool"]["should"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // With no `filters` of its own the rule gets the list.
+    let eql = format!("    status: STAGING\n    type: eql\n    query: any where true\n{ENTRIES}");
+    assert_eq!(sent(&eql, &lab)["filters"].as_array().unwrap().len(), 1);
+    let piped = format!("    status: STAGING\n    type: esql\n    query: FROM logs-*\n{ENTRIES}");
+    let body = sent(&piped, &lab);
+    assert_eq!(
+        body["query"],
+        "FROM logs-*\n| WHERE NOT COALESCE((TO_LOWER(TO_STRING(host.name)) == \"b\") OR \
+         (CIDR_MATCH(source.ip, \"10.0.0.0/8\")), false)"
+    );
+    assert!(body.get("filters").is_none());
+    // A rule to delete is not sent, so an entry it cannot compile holds
+    // nothing back.
+    let text = |status: &str| {
+        format!(
+            "    status: {status}\n    type: query\n    query: 'a: b'\n    exclusions:\n      \
+             - name: a\n        reason: r\n        owner: o\n        \
+             match: [{{field: message, is: b}}]\n"
+        )
+    };
+    let error = compile(&text("STAGING"), &lab).unwrap_err();
+    assert!(
+        error.reason.contains("exclusion_operator_unsupported")
+            && error.reason.contains("analysed text"),
+        "{error:?}"
+    );
+    assert!(sent(&text("REMOVED"), &lab).get("filters").is_none());
 }

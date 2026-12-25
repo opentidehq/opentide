@@ -11,15 +11,15 @@
 //! | 5 | a text | `mask_query` |
 //! | 6 | a text | `parse_telemetry_query` |
 //! | 7 | bytes a generator turns into a query of one dialect | the dialect's limit rewriter |
-//! | 8 | bytes a generator turns into exclusions | `compile_kql_query` |
-//! | 9 | `query \0 exclusion \0 let name \0 let value` | `compile_kql_query`, with one exclusion that sets one string |
+//! | 8 | bytes a generator turns into exclusions | `exclusions::compile` |
+//! | 9 | `query \0 exclusion \0 let name \0 let value` | `exclusions::compile`, with one exclusion that sets one string |
 //!
 //! What each checks: what a limit rewriter writes parses when the query did, and
 //! gets no second limit when it is written again (the limit appears once); a
 //! mask is a mask (as long as the text, a byte kept or blanked, and masking
 //! more only blanks more); a telemetry query that reads is written again as
 //! the query it was read as; a compiled query holds the query, each let once
-//! and only the exclusions of its tenant, and parses when the pieces do.
+//! and only the exclusions of its tenant, and parses when the query does.
 
 use arbitrary::Unstructured;
 use opentide_analysis::LanguageId;
@@ -30,7 +30,9 @@ use opentide_connectors::harfanglab::{TELEMETRY_SOURCES, parse_telemetry_query};
 use opentide_connectors::sentinel_one::powerquery_with_limit;
 use opentide_connectors::splunk::spl_search;
 use opentide_core::text::foreign_space;
-use opentide_kql::{Exclusion, LetValue, compile_kql_query};
+use opentide_schema::objects::platform::Exclusion;
+use opentide_schema::platforms::PlatformId;
+use serde_json::{Value, json};
 
 use crate::input::text;
 use crate::oracles;
@@ -734,10 +736,16 @@ fn pipeline(u: &mut Unstructured<'_>) -> arbitrary::Result<(String, Kind)> {
     Ok((query, dialect.kind))
 }
 
-// ---- compile_kql_query ----
+// ---- exclusions::compile ----
 
-/// A query's tail, and a let's name and value.
-const EXCLUSIONS: &[&str] = &["| where A != 1", "| where B !in (\"x\", \"y\")", "| take 5"];
+/// An exclusion's `raw` filter, a condition's operator, and a let's name and value.
+const EXCLUSIONS: &[&str] = &[
+    "| where A != 1",
+    "| where B !in (\"x\", \"y\")",
+    "| filter C == 2",
+];
+const OPERATORS: &[&str] = &["is", "contains", "starts_with", "ends_with"];
+const FIELDS: &[&str] = &["A", "B_1", "a.b", "it's"];
 const NAMES: &[&str] = &["a", "limit", "x_1", "b2"];
 const STRINGS: &[&str] = &[
     "plain",
@@ -748,9 +756,9 @@ const STRINGS: &[&str] = &[
     "é",
 ];
 
-/// `compile_kql_query` on a base query and exclusions of some tenants: each
-/// let is written once, with the last value given; an exclusion of another
-/// tenant is not in it; and it parses when the pieces do.
+/// `exclusions::compile` on a base query and exclusions of some tenants: each
+/// let is written once; an exclusion of another tenant is not in it; and it
+/// parses when the query does.
 fn compile(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let (base, tenant, exclusions) = compile_inputs(u)?;
     compiled(base, &exclusions, tenant);
@@ -766,38 +774,50 @@ fn compile_inputs(
     let tenant = *u.choose(&tenants)?;
     let mut exclusions = Vec::new();
     for n in 0..u.int_in_range(0..=3)? {
-        let mut lets = Vec::new();
-        for _ in 0..u.int_in_range(0..=3)? {
-            let value = match u.int_in_range(0..=3)? {
-                0 => LetValue::Bool(u.arbitrary()?),
-                1 => LetValue::Long(u.arbitrary()?),
-                2 => LetValue::Real(u.arbitrary()?),
-                _ => LetValue::String((*u.choose(STRINGS)?).to_owned()),
-            };
-            lets.push(((*u.choose(NAMES)?).to_owned(), value));
-        }
-        // The marker names which exclusion a tail is, for the check below.
-        let query = format!("{} // exclusion {n}", u.choose(EXCLUSIONS)?);
-        let own = if u.ratio(1, 3)? {
-            None
+        let mut entry = json!({"name": format!("e{n}"), "reason": "r", "owner": "o"});
+        if u.ratio(2, 3)? {
+            // The marker names which exclusion a filter is, for the check below.
+            entry["raw"] = json!(format!("{} // exclusion {n}", u.choose(EXCLUSIONS)?));
+            let mut lets = serde_json::Map::new();
+            for _ in 0..u.int_in_range(0..=3)? {
+                let value = match u.int_in_range(0..=3)? {
+                    0 => json!(u.arbitrary::<bool>()?),
+                    1 => json!(u.arbitrary::<i64>()?),
+                    2 => {
+                        let real = u.arbitrary::<f64>()?;
+                        json!(if real.is_finite() { real } else { 0.5 })
+                    }
+                    _ => json!(u.choose(STRINGS)?),
+                };
+                lets.insert((*u.choose(NAMES)?).to_owned(), value);
+            }
+            if !lets.is_empty() {
+                entry["let"] = Value::Object(lets);
+            }
         } else {
-            Some((*u.choose(&tenants)?).to_owned())
-        };
-        exclusions.push(Exclusion {
-            tenant: own,
-            query,
-            lets,
-        });
+            let mut condition = json!({"field": u.choose(FIELDS)?});
+            condition[*u.choose(OPERATORS)?] = json!(u.choose(STRINGS)?);
+            entry["match"] = json!([condition]);
+        }
+        if !u.ratio(1, 3)? {
+            entry["tenants"] = json!([u.choose(&tenants)?]);
+        }
+        exclusions.extend(exclusion(entry));
     }
     Ok((base, tenant, exclusions))
 }
 
+/// The entry `written` reads as, `None` when the reader refuses its shape.
+fn exclusion(written: Value) -> Option<Exclusion> {
+    serde_json::from_value(written).ok()
+}
+
 /// One exclusion that sets one string, from a text: the query, the
-/// exclusion's stage, the let's name and its value, `\0`-separated. Returns whether it took the
+/// exclusion's filter, the let's name and its value, `\0`-separated. Returns whether it took the
 /// text: four parts, a name of letters, digits and `_`, and not over [`MAX_TEXT`].
 fn compile_text(text: &str) -> bool {
     let mut parts = text.split('\0');
-    let (Some(base), Some(query), Some(name), Some(value)) =
+    let (Some(base), Some(raw), Some(name), Some(value)) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
         return false;
@@ -806,67 +826,60 @@ fn compile_text(text: &str) -> bool {
     if text.len() > MAX_TEXT || !is_name {
         return false;
     }
-    let exclusion = Exclusion {
-        tenant: None,
-        query: query.to_owned(),
-        lets: vec![(name.to_owned(), LetValue::String(value.to_owned()))],
-    };
-    compiled(base, &[exclusion], "prod");
+    let written = json!({
+        "name": "e",
+        "reason": "r",
+        "owner": "o",
+        "raw": raw,
+        "let": {name: value},
+    });
+    if let Some(exclusion) = exclusion(written) {
+        compiled(base, &[exclusion], "prod");
+    }
     true
 }
 
-/// Whether the compiled query is held to parse: with no tail there is nothing
-/// to stage, and with one the base must end in a query with no `;` of its own.
-fn is_stageable(tails: bool, tabular: bool, semicolon: bool) -> bool {
-    !tails || (tabular && !semicolon)
-}
-
 /// The compiled query holds the query, each let once, only the exclusions of
-/// its tenant, and parses when the pieces do. Returns the compiled query, `None` when the pieces
-/// do not compile.
+/// its tenant, and parses when the query does. Returns the compiled query,
+/// `None` when the entries are refused.
 fn compiled(base: &str, exclusions: &[Exclusion], tenant: &str) -> Option<String> {
-    // A name that is no identifier (or a keyword) writes nothing.
-    let Ok(out) = compile_kql_query(base, exclusions, tenant) else {
-        return None;
-    };
-    assert!(out.contains(base), "the query is not in the compiled one");
-    let mut last = std::collections::BTreeSet::new();
+    // No entry here has an `expires`, so the date decides nothing.
+    let date = jiff::civil::date(2026, 1, 1);
+    let target = opentide_compile::exclusions::Target::of(
+        PlatformId::Sentinel,
+        Some(&opentide_compile::json::Json::Object(
+            opentide_core::json::Object::default(),
+        )),
+        "r",
+    );
+    let out =
+        opentide_compile::exclusions::compile(base, exclusions, &target, tenant, date).ok()?;
+    assert!(
+        out.contains(base.trim_end()),
+        "the query is not in the compiled one"
+    );
+    let mut names = std::collections::BTreeSet::new();
     for exclusion in exclusions {
-        let applies = exclusion.tenant.as_deref().is_none_or(|t| t == tenant);
-        assert_eq!(
-            out.contains(&exclusion.query),
-            applies,
-            "{exclusion:?} for {tenant}: wrong in\n{out}"
-        );
+        let applies = opentide_compile::exclusions::applies(exclusion, tenant, date);
+        if let Some(raw) = &exclusion.raw {
+            assert_eq!(
+                out.contains(raw.trim()),
+                applies,
+                "{exclusion:?} for {tenant}: wrong in\n{out}"
+            );
+        }
         if applies {
-            for (name, _) in &exclusion.lets {
-                last.insert(name.as_str());
-            }
+            names.extend(exclusion.r#let.iter().flatten().map(|(name, _)| name));
         }
     }
-    for name in &last {
+    for name in &names {
         let lines = out
             .lines()
             .filter(|line| line.starts_with(&format!("let {name} = ")))
             .count();
         assert_eq!(lines, 1, "let {name} is written {lines} times in\n{out}");
     }
-    // The pieces parse alone (an exclusion as a stage of a table), so the
-    // whole does: the lets are values, the query and the tails follow them.
-    let alone = exclusions
-        .iter()
-        .all(|e| oracles::syntax_errors(LanguageId::Kql, &format!("T\n{}", e.query)).is_empty());
-    // A tail is written after the base on a line of its own, so it reads as
-    // the base's stage only where the base ends in a query with no `;` of its
-    // own: not a blank or comment-only base, one that ends in a `let`, or one
-    // that ends in a `;` (#3020: `let E = "";` and a lone `;` is an empty
-    // statement). The same reading `kql_with_limit` goes by.
-    let tails = exclusions
-        .iter()
-        .any(|e| e.tenant.as_deref().is_none_or(|t| t == tenant));
-    let ending = opentide_kql::ending(base);
-    let stageable = is_stageable(tails, ending.tabular, ending.semicolon.is_some());
-    if alone && stageable && oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
+    if oracles::syntax_errors(LanguageId::Kql, base).is_empty() {
         oracles::reparses(LanguageId::Kql, &out);
     }
     Some(out)
@@ -888,25 +901,14 @@ mod tests {
         telemetry("DNS  q=1");
     }
 
-    /// #3020: a tail written after a base that no stage can follow (blank, a
-    /// comment, a `let`, a `;`) is not a stage, so the whole need not parse:
-    /// `let E = "";` and a lone `;` is `expected a name`. The product writes
-    /// what it is given; the check took every base that parses for one a stage
-    /// follows.
+    /// #3020: a filter after a base that no stage can follow (blank, a
+    /// comment, a `let`, a `;`) is not held to parse as a stage of it.
     #[test]
-    fn a_tail_after_a_base_no_stage_can_follow_is_not_read_as_a_stage() {
-        for (base, tail) in [
-            ("", ";"),
-            ("", "| take 1"),
-            ("// c", "| take 1"),
-            ("let x = 1", "| take 1"),
-            ("T;", "| take 1"),
-        ] {
-            let text = format!("{base}\0{tail}\0E\0");
-            compile_text(&text);
+    fn a_filter_after_a_base_no_stage_can_follow_is_taken() {
+        for base in ["", "// c", "let x = 1", "T;"] {
+            assert!(compile_text(&format!("{base}\0| where A == 1\0E\0")));
         }
-        // A base a stage follows is still held to it.
-        compile_text("T\0| take 1\0E\0v");
+        assert!(compile_text("T\0| where A == 1\0E\0v"));
     }
 
     /// #3021: a CQL `//` comment ends at a `\r` as at a `\n`, so the `|` after
@@ -951,7 +953,7 @@ mod tests {
         // Not a telemetry query, so it is taken whatever it holds.
         assert!(telemetry(&"x".repeat(MAX_TEXT)));
         assert!(!telemetry(&"x".repeat(MAX_TEXT + 1)));
-        let head = "T\0| take 1\0E\0";
+        let head = "T\0| where A\0E\0";
         assert!(compile_text(&format!(
             "{head}{}",
             "v".repeat(MAX_TEXT - head.len())
@@ -972,41 +974,6 @@ mod tests {
         // A block comment in KQL is not held to the model; a query without one is.
         assert!(limited("T /* c */ | where A == 1", 10, Kind::Kql));
         assert!(limited("T | where A == 1", 10, Kind::Kql));
-    }
-
-    #[test]
-    fn a_compiled_query_is_held_to_parse_with_no_tail_or_a_base_ending_in_a_query() {
-        // (tails, tabular, semicolon) -> stageable
-        for (tails, tabular, semicolon, want) in [
-            (false, false, false, true),
-            (false, false, true, true),
-            (false, true, false, true),
-            (false, true, true, true),
-            (true, false, false, false),
-            (true, false, true, false),
-            (true, true, false, true),
-            (true, true, true, false),
-        ] {
-            assert_eq!(
-                is_stageable(tails, tabular, semicolon),
-                want,
-                "tails {tails}, tabular {tabular}, semicolon {semicolon}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_exclusion_of_another_tenant_is_no_tail_of_the_compiled_query() {
-        let exclusion = |tenant: Option<&str>| Exclusion {
-            tenant: tenant.map(str::to_owned),
-            query: "| where A == 1".to_owned(),
-            lets: vec![],
-        };
-        // A base that ends in a `let` takes no stage: the same tenant's tail
-        // is not checked to parse after it, another tenant's is no tail.
-        assert!(compiled("let x = 1;", &[exclusion(Some("prod"))], "prod").is_some());
-        assert!(compiled("let x = 1;", &[exclusion(Some("dev"))], "prod").is_some());
-        assert!(compiled("T", &[exclusion(Some("dev"))], "prod").is_some());
     }
 
     #[test]
@@ -1116,37 +1083,40 @@ mod tests {
 
     #[test]
     fn a_compile_text_needs_four_parts_a_name_and_a_size() {
-        assert!(compile_text("T\0| take 1\0E\0v"));
-        assert!(compile_text("T\0| take 1\0a_1\0"));
-        assert!(!compile_text("T\0| take 1\0E"));
-        assert!(!compile_text("T\0| take 1\0\0v"), "no name");
+        assert!(compile_text("T\0| where A\0E\0v"));
+        assert!(compile_text("T\0| where A\0a_1\0"));
+        assert!(!compile_text("T\0| where A\0E"));
+        assert!(!compile_text("T\0| where A\0\0v"), "no name");
         assert!(
-            !compile_text("T\0| take 1\0a-b\0v"),
+            !compile_text("T\0| where A\0a-b\0v"),
             "a name of letters, digits and _"
         );
         assert!(!compile_text(&format!(
-            "T\0| take 1\0E\0{}",
+            "T\0| where A\0E\0{}",
             "v".repeat(MAX_TEXT)
         )));
         assert!(compile_text(&format!(
-            "T\0| take 1\0E\0{}",
-            "v".repeat(MAX_TEXT - 16)
+            "T\0| where A\0E\0{}",
+            "v".repeat(MAX_TEXT - 17)
         )));
     }
 
     #[test]
     fn a_compiled_query_holds_the_base_and_the_exclusions_of_its_tenant() {
-        let exclusion = |tenant: Option<&str>, query: &str| Exclusion {
-            tenant: tenant.map(str::to_owned),
-            query: query.to_owned(),
-            lets: vec![("a".to_owned(), LetValue::Long(5))],
+        let written = |name: &str, tenants: Value, raw: &str| {
+            let mut entry = json!({"name": name, "reason": "r", "owner": "o", "raw": raw});
+            entry["let"] = json!({"a": 5});
+            if !tenants.is_null() {
+                entry["tenants"] = tenants;
+            }
+            exclusion(entry).expect("an entry")
         };
         let out = compiled(
             "T",
             &[
-                exclusion(Some("prod"), "| where A != 1"),
-                exclusion(Some("dev"), "| where B != 2"),
-                exclusion(None, "| where C != 3"),
+                written("p", json!(["prod"]), "| where A != 1"),
+                written("d", json!(["dev"]), "| where B != 2"),
+                written("all", Value::Null, "| where C != 3"),
             ],
             "prod",
         )
@@ -1157,25 +1127,15 @@ mod tests {
         );
         assert!(!out.contains("B != 2"), "{out}");
         assert_eq!(out.matches("let a = ").count(), 1, "{out}");
-        // No tail on a base that ends in a let, no tenant's: it is the base.
-        assert!(compiled("T", &[], "prod").is_some());
-        // A name that is a keyword compiles to nothing.
-        let keyword = Exclusion {
-            tenant: None,
-            query: "| take 1".to_owned(),
-            lets: vec![("let".to_owned(), LetValue::Bool(true))],
-        };
-        assert_eq!(compiled("T", &[keyword], "prod"), None);
+        assert_eq!(compiled("T", &[], "prod").as_deref(), Some("T"));
+        // A `raw` that is no filter is refused.
+        let limit = written("l", Value::Null, "| take 1");
+        assert_eq!(compiled("T", &[limit], "prod"), None);
     }
 
     #[test]
-    fn the_compile_draw_gives_every_kind_of_let_a_tenant_and_a_base() {
-        let (mut kinds, mut tenants, mut bases, mut own) = (
-            std::collections::BTreeSet::new(),
-            std::collections::BTreeSet::new(),
-            std::collections::BTreeSet::new(),
-            std::collections::BTreeSet::new(),
-        );
+    fn the_compile_draw_gives_both_shapes_every_kind_of_let_a_tenant_and_a_base() {
+        let mut seen = std::collections::BTreeSet::new();
         for seed in 0..200u32 {
             let mut state = u64::from(seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
             let data: Vec<u8> = (0..120)
@@ -1190,25 +1150,39 @@ mod tests {
             else {
                 continue;
             };
-            bases.insert(base);
-            tenants.insert(tenant);
+            seen.insert(format!("base {base}"));
+            seen.insert(format!("tenant {tenant}"));
             for exclusion in &exclusions {
-                own.insert(exclusion.tenant.is_some());
-                assert!(exclusion.query.contains("// exclusion "), "{exclusion:?}");
-                for (_, value) in &exclusion.lets {
-                    kinds.insert(match value {
-                        LetValue::Bool(_) => "bool",
-                        LetValue::Long(_) => "long",
-                        LetValue::Real(_) => "real",
-                        LetValue::String(_) => "string",
-                    });
+                seen.insert(format!("own {}", exclusion.tenants.is_some()));
+                seen.insert(format!("raw {}", exclusion.raw.is_some()));
+                for (_, value) in exclusion.r#let.iter().flatten() {
+                    let kind = match value.node().value() {
+                        opentide_schema::tree::Value::Bool(_) => "bool",
+                        opentide_schema::tree::Value::Int(_) => "int",
+                        opentide_schema::tree::Value::Float(_) => "float",
+                        opentide_schema::tree::Value::Str(_) => "string",
+                        _ => "other",
+                    };
+                    seen.insert(format!("let {kind}"));
                 }
             }
         }
-        assert_eq!(kinds, ["bool", "long", "real", "string"].into());
-        assert_eq!(tenants, ["dev", "prod"].into());
-        assert_eq!(bases.len(), 3, "{bases:?}");
-        assert_eq!(own, [false, true].into());
+        let want = [
+            "base Event | where A == 1",
+            "base SecurityEvent\n| project A",
+            "base T",
+            "let bool",
+            "let float",
+            "let int",
+            "let string",
+            "own false",
+            "own true",
+            "raw false",
+            "raw true",
+            "tenant dev",
+            "tenant prod",
+        ];
+        assert_eq!(seen, want.map(str::to_owned).into());
     }
 
     #[test]

@@ -1,0 +1,805 @@
+use opentide_schema::configuration::exclusions::WorkspaceExclusions;
+
+use super::*;
+
+const DAY: jiff::civil::Date = jiff::civil::date(2026, 6, 30);
+
+fn list(yaml: &str) -> Json {
+    let document = opentide_schema::node::load(yaml).unwrap();
+    Json::from_node(document.root_node().unwrap())
+}
+
+/// A block whose form takes every entry: a Sentinel rule with no `trigger`.
+fn sentinel() -> Target {
+    Target::of(
+        PlatformId::Sentinel,
+        Some(&Json::object(Vec::<(String, Json)>::new())),
+        "r",
+    )
+}
+
+fn run(base: &str, yaml: &str, tenant: &str) -> Result<String, Vec<Finding>> {
+    compile_written(base, Some(&list(yaml)), &sentinel(), tenant, DAY)
+}
+
+fn ok(yaml: &str) -> String {
+    run("SecurityEvent", yaml, "lab").unwrap()
+}
+
+/// The `| where not(...)` line of one entry with these conditions.
+fn matched(conditions: &str) -> String {
+    let query = ok(&format!(
+        "- {{name: a, reason: r, owner: o, match: {conditions}}}\n"
+    ));
+    query.strip_prefix("SecurityEvent\n").unwrap().to_owned()
+}
+
+fn codes_of(found: Result<String, Vec<Finding>>) -> Vec<&'static str> {
+    found
+        .unwrap_err()
+        .iter()
+        .map(|finding| finding.code)
+        .collect()
+}
+
+#[test]
+fn each_operator() {
+    for (condition, written) in [
+        ("{field: Computer, is: a}", "Computer =~ \"a\""),
+        (
+            "{field: Computer, is: [a, b]}",
+            "Computer in~ (\"a\", \"b\")",
+        ),
+        (
+            "{field: EventID, is: 4688}",
+            "coalesce(EventID == 4688, false)",
+        ),
+        (
+            "{field: EventID, is: [1, 2]}",
+            "coalesce(EventID in (1, 2), false)",
+        ),
+        (
+            "{field: EventID, is: 1.5}",
+            "coalesce(EventID == 1.5, false)",
+        ),
+        (
+            "{field: EventID, is: true}",
+            "coalesce(EventID == true, false)",
+        ),
+        (
+            "{field: Custom, is: [a, b, 1, 2]}",
+            "(Custom in~ (\"a\", \"b\") or coalesce(Custom in (1, 2), false))",
+        ),
+        (
+            "{field: Custom, is: [a, false]}",
+            "(Custom =~ \"a\" or coalesce(Custom == false, false))",
+        ),
+        (
+            "{field: Account, contains: svc}",
+            "Account contains \"svc\"",
+        ),
+        (
+            "{field: Account, starts_with: svc}",
+            "Account startswith \"svc\"",
+        ),
+        (
+            "{field: Account, ends_with: svc}",
+            "Account endswith \"svc\"",
+        ),
+        (
+            "{field: IpAddress, cidr: 10.0.0.0/24}",
+            "coalesce(ipv4_is_in_any_range(IpAddress, \"10.0.0.0/24\"), false)",
+        ),
+        (
+            "{field: IpAddress, cidr: [10.0.0.0/24, 192.168.0.1]}",
+            "coalesce(ipv4_is_in_any_range(IpAddress, \"10.0.0.0/24\", \"192.168.0.1\"), false)",
+        ),
+        (
+            "{field: IpAddress, cidr: '2001:db8::/32'}",
+            "coalesce(ipv6_is_in_any_range(IpAddress, \"2001:db8::/32\"), false)",
+        ),
+        (
+            "{field: IpAddress, cidr: ['2001:db8::/32', 10.0.0.0/8, 'fe80::1']}",
+            "(coalesce(ipv4_is_in_any_range(IpAddress, \"10.0.0.0/8\"), false) or \
+             coalesce(ipv6_is_in_any_range(IpAddress, \"2001:db8::/32\", \"fe80::1\"), false))",
+        ),
+        ("{field: a.b, is: x}", "tostring(a.b) =~ \"x\""),
+        ("{field: a.b, is: 1}", "coalesce(a.b == 1, false)"),
+        (
+            "{field: a.where.c, contains: x}",
+            "tostring(a['where'].c) contains \"x\"",
+        ),
+        (
+            "{field: a.b, cidr: 10.0.0.0/8}",
+            "coalesce(ipv4_is_in_any_range(tostring(a.b), \"10.0.0.0/8\"), false)",
+        ),
+        ("{field: where, is: x}", "['where'] =~ \"x\""),
+    ] {
+        assert_eq!(
+            matched(&format!("[{condition}]")),
+            format!("| where not(({written}))"),
+            "{condition}"
+        );
+    }
+}
+
+#[test]
+fn conditions_are_anded_and_entries_ored_in_name_order() {
+    let query = ok(
+        "- name: b\n  reason: r\n  owner: o\n  match: [{field: B, is: b}]\n\
+         - name: a\n  reason: r\n  owner: o\n  match:\n    - {field: X, is: x}\n    \
+         - {field: Y, contains: y}\n    - {field: Z, ends_with: z}\n",
+    );
+    assert_eq!(
+        query,
+        "SecurityEvent\n| where not((X =~ \"x\" and Y contains \"y\" and Z endswith \"z\") or (B =~ \"b\"))"
+    );
+}
+
+#[test]
+fn text_is_escaped() {
+    assert_eq!(
+        matched("[{field: C, is: \"q\\\"u\\\\onte\"}]"),
+        "| where not((C =~ \"q\\\"u\\\\onte\"))"
+    );
+}
+
+/// Name order everywhere: the `let`s of the applicable entries, the query,
+/// the one line of the `match` entries, then each `raw` text.
+#[test]
+fn lets_then_query_then_match_then_raw() {
+    let query = run(
+        "SecurityEvent\n",
+        "- {name: m, reason: r, owner: o, match: [{field: A, is: a}]}\n\
+         - {name: z, reason: r, owner: o, raw: \"| where B != x\\n\", let: {x: \"y\"}}\n\
+         - {name: c, reason: r, owner: o, raw: '| where C', let: {x: \"y\", n: 1}}\n",
+        "lab",
+    )
+    .unwrap();
+    assert_eq!(
+        query,
+        "let x = \"y\";\nlet n = 1;\nSecurityEvent\n| where not((A =~ \"a\"))\n| where C\n| where B != x"
+    );
+}
+
+#[test]
+fn the_last_day_applies_and_the_next_does_not() {
+    let yaml = |expires: &str| {
+        format!("- {{name: a, reason: r, owner: o, expires: {expires}, raw: '| where A'}}\n")
+    };
+    assert_eq!(ok(&yaml("2026-06-30")), "SecurityEvent\n| where A");
+    assert_eq!(ok(&yaml("2026-06-29")), "SecurityEvent");
+}
+
+#[test]
+fn tenants_and_enabled_select_entries() {
+    let yaml = "- {name: a, reason: r, owner: o, tenants: [lab, dev], raw: '| where A'}\n\
+                - {name: b, reason: r, owner: o, tenants: [prod], raw: '| where B'}\n\
+                - {name: c, reason: r, owner: o, enabled: false, raw: '| where C'}\n";
+    assert_eq!(ok(yaml), "SecurityEvent\n| where A");
+    assert_eq!(
+        run("SecurityEvent", yaml, "prod").unwrap(),
+        "SecurityEvent\n| where B"
+    );
+    assert_eq!(
+        run("SecurityEvent", yaml, "other").unwrap(),
+        "SecurityEvent"
+    );
+}
+
+/// A string `let` is one escaped literal, whatever it holds (#2799): the
+/// analysis path wrote it unescaped.
+#[test]
+fn a_string_let_cannot_carry_a_statement() {
+    let query = ok(
+        "- name: a\n  reason: r\n  owner: o\n  raw: '| where A != x'\n  let:\n    \
+                    x: '\"; .drop table T; let y = \"'\n",
+    );
+    assert_eq!(
+        query,
+        "let x = \"\\\"; .drop table T; let y = \\\"\";\nSecurityEvent\n| where A != x"
+    );
+}
+
+#[test]
+fn let_faults_are_refused() {
+    for yaml in [
+        "- {name: a, reason: r, owner: o, raw: '| where A', let: {x: [1]}}\n",
+        "- {name: a, reason: r, owner: o, raw: '| where A', let: {x: null}}\n",
+        "- {name: a, reason: r, owner: o, raw: '| where A', let: {'x = 1; let y': 1}}\n",
+        "- {name: a, reason: r, owner: o, raw: '| where A', let: {where: 1}}\n",
+        "- {name: a, reason: r, owner: o, raw: '| where A', let: {x: 1}}\n\
+         - {name: b, reason: r, owner: o, raw: '| where B', let: {x: 2}}\n",
+    ] {
+        assert_eq!(
+            codes_of(run("SecurityEvent", yaml, "lab")),
+            ["exclusion_let"],
+            "{yaml}"
+        );
+    }
+    assert_eq!(
+        codes_of(run(
+            "let x = 1;\nSecurityEvent",
+            "- {name: a, reason: r, owner: o, raw: '| where A', let: {x: 1}}\n",
+            "lab"
+        )),
+        ["exclusion_let"]
+    );
+    // Two tenants' bindings never meet.
+    let apart = "- {name: a, reason: r, owner: o, tenants: [lab], raw: '| where A', let: {x: 1}}\n\
+                 - {name: b, reason: r, owner: o, tenants: [prod], raw: '| where B', let: {x: 2}}\n";
+    assert!(run("SecurityEvent", apart, "lab").is_ok());
+}
+
+#[test]
+fn a_raw_that_is_no_filter_is_refused() {
+    for raw in [
+        "| summarize count()",
+        "| take 0",
+        "| project-away A",
+        "| join (W) on H",
+        "or true",
+    ] {
+        let found = run(
+            "SecurityEvent",
+            &format!("- {{name: a, reason: r, owner: o, raw: '{raw}'}}\n"),
+            "lab",
+        );
+        assert_eq!(codes_of(found), ["exclusion_not_a_filter"], "{raw}");
+    }
+}
+
+#[test]
+fn a_compiled_query_the_check_refuses_names_its_entry() {
+    let found = run(
+        "SecurityEvent",
+        "- {name: fine, reason: r, owner: o, raw: '| where A'}\n\
+         - {name: broken, reason: r, owner: o, raw: '| where ('}\n",
+        "lab",
+    )
+    .unwrap_err();
+    assert_eq!(found[0].code, "exclusion_query");
+    assert_eq!(found[0].index, Some(1));
+    assert!(found[0].message.contains("`broken`"), "{found:?}");
+    // A query that fails alone is not the exclusion's fault.
+    assert!(
+        run(
+            "SecurityEvent | where (",
+            "- {name: a, reason: r, owner: o, raw: '| where A'}\n",
+            "lab"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_shape_fault_compiles_nothing() {
+    let found = run("SecurityEvent", "- {raw: '| where A', reason: r}\n", "lab");
+    assert_eq!(codes_of(found), ["exclusion_invalid", "exclusion_invalid"]);
+}
+
+/// The form before exclusions 1.0 is not read as `raw`, whatever tenant or
+/// date it is compiled for.
+#[test]
+fn the_legacy_form_does_not_compile() {
+    for legacy in [
+        "- {query: '| where A', reason: r, tenant: prod, let: {x: 1}}\n",
+        "- {name: a, reason: r, owner: o, raw: '| where A', tenant: prod}\n",
+    ] {
+        let found = run("SecurityEvent", legacy, "lab").unwrap_err();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, "exclusion_invalid");
+        assert!(found[0].message.contains("opentide migrate"), "{found:?}");
+    }
+}
+
+#[test]
+fn a_field_that_is_no_name_is_refused() {
+    let found = run(
+        "SecurityEvent",
+        "- {name: a, reason: r, owner: o, match: [{field: 'A or 1==1', is: x}]}\n",
+        "lab",
+    );
+    assert_eq!(codes_of(found), ["exclusion_field"]);
+}
+
+/// Three entries for `fabrikam`: one that expires on `DAY`, one the day
+/// before, one disabled; and one for another tenant.
+const DATED: &str = "\
+- {name: z-today, reason: r, owner: o, match: [{field: Computer, is: a}], tenants: [fabrikam], expires: 2026-06-30}
+- {name: yesterday, reason: r, owner: o, match: [{field: Computer, is: b}], tenants: [fabrikam], expires: 2026-06-29}
+- {name: off, reason: r, owner: o, match: [{field: Computer, is: c}], enabled: false, expires: 2020-01-01}
+- {name: elsewhere, reason: r, owner: o, match: [{field: Computer, is: d}], tenants: [contoso], expires: 2026-12-31}
+- {name: always, reason: why, owner: who, match: [{field: Computer, is: e}]}
+";
+
+fn rule(exclusions: &str) -> Json {
+    let indented: String = exclusions
+        .lines()
+        .flat_map(|line| ["      ", line, "\n"])
+        .collect();
+    list(&format!(
+        "configurations:\n  sentinel:\n    exclusions:\n{indented}"
+    ))
+}
+
+#[test]
+fn the_rows_say_what_each_entry_does_on_the_date_by_name() {
+    let rows = listed(
+        &rule(DATED),
+        PlatformId::Sentinel,
+        Some("fabrikam"),
+        DAY,
+        &WorkspaceExclusions::default(),
+    );
+    let said: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| {
+            let text = |key: &str| row.get(key).and_then(Json::as_str).unwrap();
+            (text("name"), text("status"))
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("always", "applied"),
+            ("off", "disabled"),
+            ("yesterday", "expired"),
+            ("z-today", "applied"),
+        ]
+    );
+    assert_eq!(
+        rows[0].to_compact(),
+        r#"{"name":"always","source":"rule","mode":"inline","status":"applied","expires":null,"reason":"why","owner":"who"}"#
+    );
+    // With no tenant, the entries that name none.
+    let rows = listed(
+        &rule(DATED),
+        PlatformId::Sentinel,
+        None,
+        DAY,
+        &WorkspaceExclusions::default(),
+    );
+    let names: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row.get("name").and_then(Json::as_str))
+        .collect();
+    assert_eq!(names, ["always", "off"]);
+    // A platform that compiles none lists none.
+    assert!(
+        listed(
+            &rule(DATED),
+            PlatformId::Splunk,
+            Some("fabrikam"),
+            DAY,
+            &WorkspaceExclusions::default()
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_plan_row_gains_its_entries_unless_it_deletes() {
+    let mut rows = vec![
+        list("{platform: sentinel, tenant: fabrikam, uuid: a, action: update}"),
+        list("{platform: sentinel, tenant: fabrikam, uuid: a, action: delete}"),
+        list("{platform: sentinel, tenant: fabrikam, uuid: none, action: update}"),
+    ];
+    let before = rows.clone();
+    annotate(&mut rows, DAY, &WorkspaceExclusions::default(), &|uuid| {
+        (uuid == "a").then(|| rule(DATED))
+    });
+    assert_eq!(
+        rows[0].get("exclusions"),
+        Some(&Json::Array(listed(
+            &rule(DATED),
+            PlatformId::Sentinel,
+            Some("fabrikam"),
+            DAY,
+            &WorkspaceExclusions::default()
+        )))
+    );
+    assert_eq!(rows[1..], before[1..]);
+}
+
+/// What a digest covers is the entry's `match` as written, keys sorted: these
+/// are the two entries of the specification's record
+/// (`fixtures/exclusions/state/valid/`), whose digests the command line's test
+/// takes of these texts.
+#[test]
+fn the_applied_entries_carry_the_text_their_digest_covers() {
+    let written = list(
+        "\
+- name: fabrikam-qualys-scanner
+  reason: r
+  owner: o
+  expires: 2027-03-31
+  match: [{field: SourceIP, cidr: 10.20.0.0/24}]
+- name: build-agents
+  reason: r
+  owner: o
+  expires: 2027-06-30
+  match:
+    - field: DeviceName
+      is: [build-agent-01, build-agent-02]
+- {name: gone, reason: r, owner: o, raw: '| where true', expires: 2026-01-01}
+- {name: stages, reason: 'é', owner: o, raw: '| where Computer != V', let: {V: é}}
+",
+    );
+    let found = compiled_entries(Some(&written), PlatformId::Sentinel, "fabrikam", DAY).unwrap();
+    let text: Vec<(&str, Option<&str>, &str)> = found
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.as_str(),
+                entry.expires.as_deref(),
+                entry.content.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        text,
+        [
+            (
+                "build-agents",
+                Some("2027-06-30"),
+                r#"{"match":[{"field":"DeviceName","is":["build-agent-01","build-agent-02"]}]}"#,
+            ),
+            (
+                "fabrikam-qualys-scanner",
+                Some("2027-03-31"),
+                r#"{"match":[{"cidr":"10.20.0.0/24","field":"SourceIP"}]}"#,
+            ),
+            (
+                "stages",
+                None,
+                r#"{"let":{"V":"é"},"raw":"| where Computer != V"}"#,
+            ),
+        ]
+    );
+}
+
+#[test]
+fn two_entries_that_apply_under_one_name_are_refused() {
+    let twice = "- {name: a, reason: r, owner: o, match: [{field: Computer, is: a}]}\n";
+    let found = run("SecurityEvent", &format!("{twice}{twice}"), "lab");
+    assert_eq!(codes_of(found), ["exclusion_duplicate"]);
+    // One of them off: one name applies.
+    let off =
+        "- {name: a, reason: r, owner: o, match: [{field: Computer, is: b}], enabled: false}\n";
+    assert!(run("SecurityEvent", &format!("{twice}{off}"), "lab").is_ok());
+}
+
+/// `exclusions.toml`: two entries for Sentinel by flag, one for Splunk only.
+fn file(extra: &str) -> WorkspaceExclusions {
+    let entry = |name: &str, platform: &str, field: &str| {
+        format!(
+            "[[exclusions]]\nname = \"{name}\"\nreason = \"why\"\nowner = \"soc\"\nexpires = \
+             2026-12-31\n[exclusions.conditions]\nflags = [\"scan\"]\n{extra}\n[[exclusions.match.{platform}]]\n\
+             field = \"{field}\"\nis = \"x\"\n"
+        )
+    };
+    let text = [
+        entry("z-file", "sentinel", "Z"),
+        entry("b-file", "sentinel", "B"),
+        entry("splunk-only", "splunk", "src_ip"),
+    ]
+    .join("\n");
+    let read = opentide_schema::configuration::exclusions::read_layers([(
+        "exclusions.toml",
+        text.as_str(),
+    )]);
+    assert_eq!(read.issues, []);
+    read
+}
+
+fn block(exclusions: &str) -> Json {
+    list(&format!(
+        "{{flags: [scan], status: PRODUCTION, exclusions: {exclusions}}}"
+    ))
+}
+
+fn shared(file: &WorkspaceExclusions, block: &Json) -> Vec<Exclusion> {
+    targeting(file, "a", Some(block), "sentinel")
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.exclusion)
+        .collect()
+}
+
+#[test]
+fn the_files_targeting_entries_follow_the_rules_in_name_order() {
+    let own = read(
+        Some(&list(
+            "- {name: y-rule, reason: r, owner: o, match: [{field: Y, is: y}]}",
+        )),
+        PlatformId::Sentinel,
+    )
+    .unwrap();
+    let file = file("");
+    let found = targeting(&file, "a", Some(&block("[]")), "sentinel").unwrap();
+    let names: Vec<(&str, &str)> = found
+        .iter()
+        .map(|entry| (entry.exclusion.name.as_str(), entry.content.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("b-file", r#"{"match":[{"field":"B","is":"x"}]}"#),
+            ("z-file", r#"{"match":[{"field":"Z","is":"x"}]}"#),
+        ]
+    );
+    let compiled = compile_with(
+        "T",
+        &own,
+        &shared(&file, &block("[]")),
+        &sentinel(),
+        "lab",
+        DAY,
+    )
+    .unwrap();
+    assert_eq!(
+        compiled,
+        "T\n| where not((Y =~ \"y\") or (B =~ \"x\") or (Z =~ \"x\"))"
+    );
+    // No block, or a flag the block does not have: nothing.
+    assert_eq!(targeting(&file, "a", None, "sentinel"), Ok(Vec::new()));
+    assert_eq!(
+        targeting(&file, "a", Some(&list("{flags: [other]}")), "sentinel"),
+        Ok(Vec::new())
+    );
+}
+
+#[test]
+fn a_name_in_the_rule_and_in_a_targeting_entry_is_refused() {
+    let own = read(
+        Some(&list(
+            "- {name: b-file, reason: r, owner: o, match: [{field: Y, is: y}], enabled: false}",
+        )),
+        PlatformId::Sentinel,
+    )
+    .unwrap();
+    let found = compile_with(
+        "T",
+        &own,
+        &shared(&file(""), &block("[]")),
+        &sentinel(),
+        "lab",
+        DAY,
+    )
+    .unwrap_err();
+    assert_eq!(found[0].code, "exclusion_duplicate");
+    assert_eq!(found[0].index, Some(0));
+}
+
+#[test]
+fn a_faulty_file_compiles_nothing() {
+    let read = opentide_schema::configuration::exclusions::read_layers([(
+        "exclusions.toml",
+        "[[exclusions]]\nname = \"a\"\n",
+    )]);
+    let found = targeting(&read, "a", None, "sentinel").unwrap_err();
+    assert_eq!(found[0].code, "exclusion_invalid");
+    assert!(found[0].message.starts_with("exclusions.toml: "));
+}
+
+#[test]
+fn a_row_says_an_entry_of_the_file_is_the_workspaces() {
+    let rule = list("{metadata: {uuid: a}, configurations: {sentinel: {flags: [scan]}}}");
+    let rows = listed(
+        &rule,
+        PlatformId::Sentinel,
+        Some("lab"),
+        DAY,
+        &file("tenants = [\"lab\"]"),
+    );
+    assert_eq!(
+        rows[0].to_compact(),
+        r#"{"name":"b-file","source":"workspace","mode":"inline","status":"applied","expires":"2026-12-31","reason":"why","owner":"soc"}"#
+    );
+    assert_eq!(rows.len(), 2);
+    // Another tenant: its `tenants` condition leaves the entry out.
+    assert!(
+        listed(
+            &rule,
+            PlatformId::Sentinel,
+            Some("prod"),
+            DAY,
+            &file("tenants = [\"lab\"]")
+        )
+        .is_empty()
+    );
+}
+
+fn one_entry(
+    platform: PlatformId,
+    kind: &str,
+    base: &str,
+    condition: &str,
+) -> Result<String, Vec<Finding>> {
+    let block = Json::object([("type", Json::str(kind))]);
+    let target = Target::of(platform, Some(&block), "rule");
+    let yaml = format!("- {{name: a, reason: r, owner: o, match: [{condition}]}}");
+    compile_written(base, Some(&list(&yaml)), &target, "lab", DAY)
+}
+
+fn elastic(condition: &str) -> Result<String, Vec<Finding>> {
+    one_entry(PlatformId::Elastic, "query", "", condition)
+}
+
+/// The test of the one clause of the deployed filter.
+fn elastic_test(condition: &str) -> String {
+    let filter = elastic(condition).unwrap();
+    let filter: serde_json::Value = serde_json::from_str(&filter).unwrap();
+    filter["query"]["bool"]["should"][0]["bool"]["filter"][0].to_string()
+}
+
+/// A field that is no keyword takes a plain `term`: Elasticsearch fails the
+/// search on `case_insensitive` there.
+#[test]
+fn elastic_is_on_a_typed_field_is_a_plain_term() {
+    for (condition, written) in [
+        (
+            "{field: source.ip, is: 10.20.0.7}",
+            r#"{"term":{"source.ip":{"value":"10.20.0.7"}}}"#,
+        ),
+        (
+            "{field: source.ip, is: '2001:db8::1'}",
+            r#"{"term":{"source.ip":{"value":"2001:db8::1"}}}"#,
+        ),
+        (
+            "{field: destination.port, is: 443}",
+            r#"{"term":{"destination.port":{"value":443}}}"#,
+        ),
+        (
+            "{field: destination.port, is: '443'}",
+            r#"{"term":{"destination.port":{"value":"443"}}}"#,
+        ),
+        (
+            "{field: event.created, is: '2026-01-31'}",
+            r#"{"term":{"event.created":{"value":"2026-01-31"}}}"#,
+        ),
+        (
+            "{field: dll.code_signature.trusted, is: 'TRUE'}",
+            r#"{"term":{"dll.code_signature.trusted":{"value":"true"}}}"#,
+        ),
+        (
+            "{field: custom.name, is: x}",
+            r#"{"term":{"custom.name":{"case_insensitive":true,"value":"x"}}}"#,
+        ),
+        (
+            "{field: custom.name, contains: x}",
+            r#"{"wildcard":{"custom.name":{"case_insensitive":true,"value":"*x*"}}}"#,
+        ),
+    ] {
+        assert_eq!(elastic_test(condition), written, "{condition}");
+    }
+}
+
+#[test]
+fn elastic_refuses_what_the_field_type_cannot_run() {
+    for (condition, why) in [
+        (
+            r#"{field: source.ip, starts_with: "10.20."}"#,
+            "`starts_with` on `source.ip`, a `ip` field: use `is` or `cidr`",
+        ),
+        ("{field: source.ip, contains: '20'}", "use `is` or `cidr`"),
+        (
+            "{field: destination.port, ends_with: '3'}",
+            "a `long` field: use `is`",
+        ),
+        (
+            "{field: event.created, starts_with: '2026'}",
+            "a `date` field: use `is`",
+        ),
+        (
+            "{field: dll.code_signature.trusted, contains: ru}",
+            "a `boolean` field: use `is`",
+        ),
+        (
+            "{field: host.name, cidr: 10.20.0.0/24}",
+            "only on an `ip` field",
+        ),
+        (
+            "{field: destination.port, cidr: 10.20.0.0/24}",
+            "only on an `ip` field",
+        ),
+        (
+            "{field: custom.address, cidr: 10.20.0.0/24}",
+            "which ECS does not define",
+        ),
+        ("{field: source.ip, is: build-01}", "cannot hold that value"),
+        (
+            "{field: source.ip, is: 10.0.0.0/0}",
+            "cannot hold that value",
+        ),
+        ("{field: destination.port, is: [443, https]}", "`is: https`"),
+        (
+            "{field: destination.port, is: true}",
+            "cannot hold that value",
+        ),
+        (
+            "{field: dll.code_signature.trusted, is: 1}",
+            "cannot hold that value",
+        ),
+        (
+            "{field: event.created, is: build-01}",
+            "cannot hold that value",
+        ),
+        ("{field: labels, is: x}", "a `object` field"),
+    ] {
+        let found = elastic(condition).unwrap_err();
+        assert_eq!(found.len(), 1, "{condition}: {found:?}");
+        assert_eq!(
+            found[0].code, "exclusion_operator_unsupported",
+            "{condition}"
+        );
+        assert!(
+            found[0].message.contains(why),
+            "{condition}: {}",
+            found[0].message
+        );
+    }
+}
+
+/// The filter reads the rows the query returns, so a removed column would fail
+/// the whole query.
+#[test]
+fn esql_refuses_a_column_the_query_removed() {
+    let esql =
+        |base: &str, condition: &str| one_entry(PlatformId::Elastic, "esql", base, condition);
+    let stats = "FROM logs-* | STATS c = COUNT(*) BY source.ip | WHERE c > 10";
+    let found = esql(stats, "{field: user.name, is: svc_scan}").unwrap_err();
+    assert_eq!(codes_of(Err(found.clone())), ["exclusion_field"]);
+    assert_eq!(
+        found[0].message,
+        "exclusion `a`: `user.name` is no column after the query's `STATS`, so ES|QL would fail \
+         with an unknown column: exclude on a column the query still has, one of `c`, \
+         `source.ip`, or filter `user.name` in the query before `STATS`"
+    );
+    for (base, stage) in [
+        ("FROM logs-* | KEEP host.name", "`KEEP`"),
+        ("FROM logs-* | DROP user.* | LIMIT 5", "`DROP`"),
+        ("FROM logs-* | RENAME user.name AS account", "`RENAME`"),
+    ] {
+        let found = esql(base, "{field: user.name, is: x}").unwrap_err();
+        assert_eq!(found[0].code, "exclusion_field", "{base}");
+        assert!(
+            found[0].message.contains(stage),
+            "{base}: {}",
+            found[0].message
+        );
+    }
+    for base in [stats, "FROM logs-* | KEEP source.*", "FROM logs-*"] {
+        assert!(
+            esql(base, "{field: source.ip, cidr: 10.0.0.0/8}").is_ok(),
+            "{base}"
+        );
+    }
+}
+
+#[test]
+fn a_negative_number_is_quoted_in_lucene() {
+    use opentide_lucene::{Dialect, analyze_with};
+    for (platform, dialect) in [
+        (PlatformId::Graylog, Dialect::Graylog),
+        (PlatformId::CarbonBlackCloud, Dialect::CarbonBlack),
+    ] {
+        for (condition, written) in [
+            ("{field: event_code, is: -1}", r#"event_code:"-1""#),
+            (
+                "{field: event_code, is: [-1.5, 2]}",
+                r#"(event_code:"-1.5" OR event_code:2)"#,
+            ),
+        ] {
+            let query = one_entry(platform, "", "a:1", condition).unwrap();
+            assert_eq!(query, format!("(a:1) AND NOT (({written}))"));
+            let errors: Vec<_> = analyze_with(&query, dialect)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .collect();
+            assert!(errors.is_empty(), "{query}: {errors:?}");
+        }
+    }
+}

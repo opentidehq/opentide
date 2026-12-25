@@ -106,6 +106,8 @@ impl Run<'_> {
             prune: pipeline.prune.get(),
             drift: pipeline.drift.get(),
             drift_flags: crate::commands::setup::DriftFlags::from(pipeline),
+            exclusions: pipeline.exclusions.get(),
+            exclusions_flags: crate::commands::setup::ExclusionsFlags::from(pipeline),
             backtest: pipeline.backtest.get(),
             stdout: ci.stdout,
             default_branch: pipeline.default_branch.clone(),

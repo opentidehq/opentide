@@ -1,0 +1,107 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: exclusions.list/json/deploy-exclusions-released/rules
+---
+args: opentide --json exclusions list
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "exclusions list",
+  "duration_ms": 0,
+  "exclusions": [
+    {
+      "expires": "2999-01-01",
+      "name": "lab-scanner",
+      "owner": "soc",
+      "reason": "The vulnerability scanner",
+      "source": "rule",
+      "status": "active",
+      "targets": [
+        {
+          "compiles": true,
+          "mode": "inline",
+          "platform": "microsoft_defender",
+          "reason": null,
+          "rule": "Defender create rule",
+          "tenants": [
+            {
+              "applies": true,
+              "record": "none",
+              "tenant": "lab"
+            }
+          ],
+          "uuid": "00000000-0000-4000-8047-0000000000d1"
+        }
+      ],
+      "tenants": [
+        "lab"
+      ],
+      "ticket": null
+    },
+    {
+      "expires": "2020-01-01",
+      "name": "old-migration",
+      "owner": "soc",
+      "reason": "A migration that ended",
+      "source": "rule",
+      "status": "expired",
+      "targets": [
+        {
+          "compiles": true,
+          "mode": "inline",
+          "platform": "microsoft_defender",
+          "reason": null,
+          "rule": "Defender create rule",
+          "tenants": [
+            {
+              "applies": false,
+              "record": "none",
+              "tenant": "lab"
+            }
+          ],
+          "uuid": "00000000-0000-4000-8047-0000000000d1"
+        }
+      ],
+      "tenants": null,
+      "ticket": null
+    },
+    {
+      "expires": null,
+      "name": "switched-off",
+      "owner": "soc",
+      "reason": "Kept for later",
+      "source": "rule",
+      "status": "disabled",
+      "targets": [
+        {
+          "compiles": true,
+          "mode": "inline",
+          "platform": "microsoft_defender",
+          "reason": null,
+          "rule": "Defender create rule",
+          "tenants": [
+            {
+              "applies": false,
+              "record": "none",
+              "tenant": "lab"
+            }
+          ],
+          "uuid": "00000000-0000-4000-8047-0000000000d1"
+        }
+      ],
+      "tenants": null,
+      "ticket": null
+    }
+  ],
+  "exit_code": 0,
+  "failure": null,
+  "message": "3 exclusions",
+  "next_actions": [],
+  "ok": true,
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {}
+}
+
+━━━ stderr · empty

@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: exclusions.hygiene/json/deploy-tenants/allow-bulk-without-rearm
+---
+args: opentide --json exclusions hygiene --allow-bulk
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "exclusions hygiene",
+  "duration_ms": 0,
+  "error": "--allow-bulk lets a re-arm change many rules: give --rearm with it",
+  "exit_code": 2,
+  "failure": {
+    "argument": "--allow-bulk",
+    "code": "usage_conflicting_options",
+    "crash_log": null,
+    "message": "--allow-bulk lets a re-arm change many rules: give --rearm with it",
+    "suggestion": null
+  },
+  "message": "--allow-bulk lets a re-arm change many rules: give --rearm with it",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "error",
+  "summary": {}
+}
+
+━━━ stderr · empty

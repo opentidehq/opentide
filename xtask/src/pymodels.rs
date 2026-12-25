@@ -175,7 +175,7 @@ fn models_microsoft_defender() -> Vec<Described> {
         opentide_schema::objects::platform::microsoft_defender::DefenderActions,
         opentide_schema::objects::platform::microsoft_defender::DefenderScope,
         opentide_schema::objects::platform::microsoft_defender::DefenderIncident,
-        opentide_schema::objects::platform::microsoft_defender::DefenderExclusion,
+        opentide_schema::objects::platform::exclusion::Exclusion,
         opentide_schema::objects::platform::microsoft_defender::MicrosoftDefenderConfig[Platform],
     ]
 }
@@ -223,7 +223,6 @@ fn models_elastic_to_sentinel_one() -> Vec<Described> {
         opentide_schema::objects::platform::sentinel::SentinelGrouping,
         opentide_schema::objects::platform::sentinel::SentinelMappingEntry,
         opentide_schema::objects::platform::sentinel::SentinelEntityMapping,
-        opentide_schema::objects::platform::sentinel::SentinelExclusion,
         opentide_schema::objects::platform::sentinel::SentinelConfig[Platform],
         opentide_schema::objects::platform::sentinel_one::SentinelOneDetails,
         opentide_schema::objects::platform::sentinel_one::SentinelOneSingleEvent,
@@ -334,6 +333,7 @@ fn leaves() -> Vec<Leaf> {
     opentide_schema::objects::platform::exabeam::ExabeamValue => Some("type_hint_union!(hint::INT, hint::FLOAT, hint::SCALARS)"),
     opentide_schema::objects::platform::exabeam::ExabeamDays => Some("type_hint_union!(hint::STRS, hint::INTS)"),
     opentide_schema::objects::any::Any => None,
+    opentide_schema::objects::platform::exclusion::Condition => Some("hint::DICT"),
     opentide_schema::objects::objective::SignalEntry => None,
     opentide_schema::objects::platform::elastic::SeverityChoice => None,
     opentide_schema::objects::platform::elastic::RiskChoice => None,

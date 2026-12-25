@@ -1,0 +1,64 @@
+platform: microsoft_defender
+base: |
+  DeviceNetworkEvents
+  | where InitiatingProcessCommandLine has "-EncodedCommand"
+cases:
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: DeviceName
+      is:
+      - BUILD-01
+      - build-02
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName in~ ("BUILD-01", "build-02")))
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: RemoteIP
+      cidr: 10.20.0.0/24
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((coalesce(ipv4_is_in_any_range(RemoteIP, "10.20.0.0/24"), false)))
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: DeviceName
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: InitiatingProcessCommandLine
+      contains: Qualys
+    - field: DeviceName
+      starts_with: scan-
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((DeviceName =~ "BUILD-01") or (InitiatingProcessCommandLine contains "Qualys" and DeviceName startswith "scan-"))
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: InitiatingProcessCommandLine
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: |-
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where not((InitiatingProcessCommandLine =~ "C:\\Tools\\\"scan\" (x64)/a+b.exe"))
+- name: raw
+  exclusions:
+  - name: build-agent
+    raw: '| where DeviceName !startswith BuildAgent'
+    let:
+      BuildAgent: build-agent-01
+  compiled: |-
+    let BuildAgent = "build-agent-01";
+    DeviceNetworkEvents
+    | where InitiatingProcessCommandLine has "-EncodedCommand"
+    | where DeviceName !startswith BuildAgent

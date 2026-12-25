@@ -132,6 +132,8 @@ fn models_shared() -> Vec<Model> {
         response::ResponseSearch,
         response::ResponseProcedure,
         response::RuleResponse,
+        platform::exclusion::Exclusion,
+        platform::exclusion::Condition,
         rule::RuleConfigurations,
         rule::RuleV1_0,
         rule::RuleV1_1,
@@ -197,7 +199,6 @@ fn models_defender() -> Vec<Model> {
         microsoft_defender::DefenderActions,
         microsoft_defender::DefenderScope,
         microsoft_defender::DefenderIncident,
-        microsoft_defender::DefenderExclusion,
         microsoft_defender::MicrosoftDefenderConfig,
     ]
 }
@@ -253,7 +254,6 @@ fn models_endpoint() -> Vec<Model> {
         sentinel::SentinelGrouping,
         sentinel::SentinelMappingEntry,
         sentinel::SentinelEntityMapping,
-        sentinel::SentinelExclusion,
         sentinel::SentinelConfig,
         sentinel_one::SentinelOneDetails,
         sentinel_one::SentinelOneSingleEvent,

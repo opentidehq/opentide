@@ -848,3 +848,35 @@ fn a_dry_run_fails_on_an_alias_a_tenant_does_not_define() {
     );
     assert_eq!(entry["api_request"], serde_json::Value::Null);
 }
+
+/// graylog-1.0, "Exclusions": the definition's query holds the entries, and a
+/// rule to delete is not held back by one it cannot compile.
+#[test]
+fn exclusions_are_in_the_definition_s_query() {
+    let rule = |status: &str, operator: &str| {
+        format!(
+            "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8005-0000000006e2\n  \
+             schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  \
+             tlp: clear\ndescription: d\nconfigurations:\n  graylog:\n    status: {status}\n    \
+             query: process_name:a\n    exclusions:\n      - name: a\n        reason: r\n        \
+             owner: o\n        match: [{{field: source, {operator}}}]\n"
+        )
+    };
+    let query = |text: &str| {
+        compiled(text, PREVIEW_VERSION, None)
+            .map(|definition| data(&Json::Object(definition.definition))["config"]["query"].clone())
+    };
+    assert_eq!(
+        query(&rule("STAGING", "is: b")).unwrap(),
+        "(process_name:a) AND NOT ((source:/[bB]/))"
+    );
+    let (_, reason) = query(&rule("STAGING", "cidr: 10.0.0.0/8")).unwrap_err();
+    assert!(
+        reason.contains("exclusion_operator_unsupported"),
+        "{reason}"
+    );
+    assert_eq!(
+        query(&rule("REMOVED", "cidr: 10.0.0.0/8")).unwrap(),
+        "process_name:a"
+    );
+}
