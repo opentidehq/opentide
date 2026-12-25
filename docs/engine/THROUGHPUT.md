@@ -379,4 +379,4 @@ too (kql, spl, cql, datadog, yara). One language's counts rose, ES|QL's, three o
 |---|---|---|---|
 | datadog `analyze_external` | +6.4%, then +2.2% | #3435 (the live tenant's findings), #4138 (the `@ocsf.*` checks) | Intended for what the new checks cost, a regression for the rest: #5198 |
 | datadog `analyze_external` | -5.3% | #5198 (the checks) | Gain. Each word was searched twice for `&&` and `\|\|` by a text search whose set-up costs more than a word's length, and each AND made a cursor for every operand and its tokens to find a lower-case `and`. The findings are the same |
-| `parse_*`/`analyze_*` of every language on `opentide_parse` | PENDING | #5198 (room for a parse's events at once) | Gain: the list of events grew by doubling, copied each time |
+| `parse_*`/`analyze_*` of every language on `opentide_parse` | -0.1% to -2.1% | #5198 (room for a parse's events at once) | Gain: the list of events grew by doubling, copied each time |
