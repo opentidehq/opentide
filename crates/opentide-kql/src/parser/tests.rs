@@ -777,6 +777,141 @@ fn search_star_alone_parses_and_a_bare_star_elsewhere_does_not() {
     }
 }
 
+// #5431, #5432: what ends a function's body.
+snapshots! {
+    error_function_as_body_value: "let f = () { () { 1 } };\nf()";
+    error_function_then_value: "let f = () { view() { T }; U };\nf()";
+    view_call_ends_a_body: "let f = () { view() };\nf()";
+    search_star_ends_a_body: "let f = () { T | search * };\nf()";
+}
+
+/// The message and the offset of each error.
+fn errors_at(source: &str) -> Vec<(String, usize)> {
+    parse(source)
+        .errors
+        .into_iter()
+        .map(|e| (e.message, usize::from(e.gap.start())))
+        .collect()
+}
+
+const FUNCTION_AS_VALUE: &str = "a function's body must end in a table or a value, not a function: \
+                                 name the function first, as in `let g = () { T };`, then call it, \
+                                 as in `g()`";
+
+/// #5431: a body's value is a table or a scalar. A function there is one error,
+/// where it starts, and it is read, so that nothing after it is noise.
+#[test]
+fn a_function_is_no_value_of_a_body() {
+    for (source, function) in [
+        ("let f = () { () { 1 } }; f()", "() { 1"),
+        ("let f = () { view() { T } }; f()", "view()"),
+        ("let f = () { view () { T } }; f()", "view ()"),
+        ("let f = () { (a: int) { a } }; f()", "(a: int)"),
+        ("let f = () { view (s: string) { T } }; f()", "view (s"),
+        // A head that is no function's either: the `{` says what was meant.
+        ("let f = () { (a) { 1 } }; f()", "(a)"),
+        // After a `let`, before a `;`, and before more of the body.
+        ("let f = () { let a = 1; () { a } }; f()", "() { a"),
+        ("let f = () { () { 1 }; }; f()", "() { 1"),
+        ("let f = () { () { 1 }; T }; f()", "() { 1"),
+        ("let f = () { () { 1 }; let a = 1; a }; f()", "() { 1"),
+        ("let f = () { () { 1 }; T; }; f() | take 1", "() { 1"),
+        ("let f = () { () { 1 } | take 1 }; f()", "() { 1"),
+        (
+            "let f = () { view() { T } | where a | take 1; }; f()",
+            "view()",
+        ),
+        // In a function that a `let` in a body binds.
+        ("let f = () { let g = () { () { 1 } }; g }; f()", "() { 1"),
+    ] {
+        // The gap before the function: it starts where the last token ends.
+        let (before, _) = source.split_once(function).expect("in the source");
+        let at = before.trim_end().len();
+        assert_eq!(
+            errors_at(source),
+            [(FUNCTION_AS_VALUE.to_owned(), at)],
+            "{source}"
+        );
+    }
+    // A head that is wrong too is reported after it: the parameter has no type.
+    let found = errors("let f = () { view(a) { T } }; f()");
+    assert_eq!(found, [FUNCTION_AS_VALUE, "expected `:`"]);
+    // A function in it is still a function in the tree.
+    let tree = SyntaxNode::new_root(parse("let f = () { () { 1 } }; f()").green);
+    let functions = tree
+        .descendants()
+        .filter(|n| n.kind() == K::FUNCTION_DEFINITION)
+        .count();
+    assert_eq!(functions, 2);
+}
+
+/// #5431: what stands close to a function as a body's value, and is none.
+#[test]
+fn a_body_ends_in_a_table_or_a_scalar() {
+    for source in [
+        "let f = () { view }; f()",
+        "let f = () { view() }; f()",
+        "let f = () { view () }; f()",
+        "let f = () { view(); }; f()",
+        "let f = () { view() | take 1 }; f()",
+        "let f = () { view() + 1 }; f()",
+        "let f = () { view().x }; f()",
+        "let f = () { view(a) }; f()",
+        "let f = () { (view()) }; f()",
+        "let f = () { (T) }; f()",
+        "let f = () { (a) + 1 }; f()",
+        "let f = () { let g = () { 1 }; g() }; f()",
+        "let f = () { let g = () { 1 }; g }; f()",
+        "let f = () { let g = view() { T }; g }; f()",
+        "let f = () { let g = () { let h = (a: int) { a }; h(1) }; g() }; f()",
+    ] {
+        assert_eq!(errors(source), Vec::<String>::new(), "{source}");
+    }
+    // A `let` still binds a function to `view()`, and a `{` after a call is
+    // still not one.
+    verdicts(
+        &[],
+        &[
+            "let f = view(); f()",
+            "let f = () { let g = view(); g }; f()",
+            "let f = () { g() { T } }; f()",
+            "let f = () { view { T } }; f()",
+            "let f = () { T { 1 } }; f()",
+        ],
+    );
+}
+
+/// #5432: `search *` may end a body, as it may end a query.
+#[test]
+fn search_star_may_stand_before_a_brace() {
+    for source in [
+        "let f = () { search * }; f()",
+        "let f = () { T | search * }; f()",
+        "let f = () { search in (T) * }; f()",
+        "let f = () { search kind = default * }; f()",
+        "let f = () { let a = 1; search * }; f()",
+        "T | partition by a { search * }",
+        "T | partition by a { T | search * }",
+    ] {
+        assert_eq!(errors(source), Vec::<String>::new(), "{source}");
+    }
+    let tree = SyntaxNode::new_root(parse("let f = () { search * }; f()").green);
+    let stars: Vec<String> = tree
+        .descendants()
+        .filter(|n| n.kind() == K::STAR_EXPR)
+        .map(|n| n.text().to_string().trim().to_owned())
+        .collect();
+    assert_eq!(stars, ["*"]);
+    // The star is still the whole predicate, or the left of an `and`.
+    for source in [
+        "let f = () { search * x }; f()",
+        "let f = () { search * ] }; f()",
+        "let f = () { T | where * }; f()",
+    ] {
+        assert!(!errors(source).is_empty(), "{source} parses");
+    }
+}
+
 // The graph operators (#1637): their trees.
 snapshots! {
     graph_make_graph: "T | make-graph a --> b with N on id, (M | take 1) on id2 partitioned-by p (take 1)";

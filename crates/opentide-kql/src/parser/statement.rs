@@ -189,9 +189,7 @@ fn statement_end(p: &mut P<'_>) {
     }
 }
 
-/// What a `let` binds: a function, a tabular expression or a scalar. A lone
-/// name or call (`let x = T;`, `let x = f(1);`) is tabular, as it was in the
-/// tree-sitter grammar; `T + 1` is a scalar.
+/// What a `let` binds: a function, a table or a scalar.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -209,7 +207,56 @@ fn let_value(p: &mut P<'_>) {
     }
     if at_function_definition(p) {
         function_definition(p);
-    } else if names_dynamic(p) {
+    } else {
+        bound(p);
+    }
+    p.exit();
+}
+
+/// What a function's body ends in: a table or a scalar. A function there is an
+/// error, and still read, so that nothing after it is noise.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::body_value(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 2nat,
+)]
+fn body_value(p: &mut P<'_>) {
+    proof! { reveal(g::function); }
+    if !p.enter() {
+        return;
+    }
+    if at_body_opener(p) {
+        p.error(FUNCTION_AS_VALUE);
+        // Looked at again: an error may stop the parse, and the function is
+        // then not read.
+        if at_body_opener(p) {
+            function_definition(p);
+        }
+        // Operators after it are read too, as after `materialize(...)`.
+        if matches!(p.current(), K::PIPE) {
+            tabular::stages(p);
+        }
+    } else {
+        bound(p);
+    }
+    p.exit();
+}
+
+/// A table or a scalar. A lone name or call (`let x = T;`, `let x = f(1);`) is
+/// tabular, as it was in the tree-sitter grammar; `T + 1` is a scalar.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::bound(old(p)@.toks, old(p)@.pos)),
+)]
+fn bound(p: &mut P<'_>) {
+    proof! { reveal(g::bound); }
+    if names_dynamic(p) {
         // `let t = dynamic;`, `let t = (dynamic | take 1);`: a `let` value is
         // no table named `dynamic` or `toscalar`, as in the old grammar (full
         // differential, seed 3); read as the expression it starts, an error.
@@ -223,11 +270,11 @@ fn let_value(p: &mut P<'_>) {
             tabular::pipe_scalar(p, value);
         }
     }
-    p.exit();
 }
 
-/// Whether a function definition starts here: `(...) {`, or `view(...) {`.
-/// `view()` is one whatever follows it, as Kusto reads it.
+/// Whether a function definition starts here, where a `let` binds one:
+/// `(...) {`, or `view(...) {`. `view()` is one whatever follows it, as Kusto
+/// reads it.
 #[verus_spec(r =>
     requires
         ready(*p),
@@ -236,12 +283,37 @@ fn let_value(p: &mut P<'_>) {
         p@.cut() || r == g::function_starts(p@.toks, p@.pos),
 )]
 fn at_function_definition(p: &P<'_>) -> bool {
-    if matches!(p.current(), K::IDENT) && reserved::same(p.nth_text(0), "view") {
-        matches!(p.nth(1), K::L_PAREN)
-            && (matches!(p.nth(2), K::R_PAREN) || matches!(p.nth(p.after_group(1)), K::L_BRACE))
+    at_body_opener(p)
+        || at_view(p) && matches!(p.nth(1), K::L_PAREN) && matches!(p.nth(2), K::R_PAREN)
+}
+
+/// Whether parameters and the `{` of a function's body start here: `() {`,
+/// `(a: int) {`, `view() {`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::opens_body(p@.toks, p@.pos),
+)]
+fn at_body_opener(p: &P<'_>) -> bool {
+    if at_view(p) {
+        matches!(p.nth(1), K::L_PAREN) && matches!(p.nth(p.after_group(1)), K::L_BRACE)
     } else {
         matches!(p.current(), K::L_PAREN) && matches!(p.nth(p.after_group(0)), K::L_BRACE)
     }
+}
+
+/// Whether the word `view` is here.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live() && p@.pos < p@.toks.len(),
+        p@.cut() || r == g::view(p@.toks, p@.pos),
+)]
+fn at_view(p: &P<'_>) -> bool {
+    matches!(p.current(), K::IDENT) && reserved::same(p.nth_text(0), "view")
 }
 
 /// Whether the value starts, past its opening parentheses, with `dynamic` or
@@ -322,12 +394,16 @@ fn is_tabular(p: &P<'_>) -> bool {
     ensures
         p@.cut() || r == g::value_ends(p@.toks, p@.pos + n),
 )]
-fn value_ends(p: &P<'_>, n: usize) -> bool {
+pub(super) fn value_ends(p: &P<'_>, n: usize) -> bool {
     matches!(
         p.nth(n),
         K::SEMICOLON | K::PIPE | K::R_BRACE | K::R_PAREN | K::EOF
     )
 }
+
+/// The message for a function where a body's value stands (#5431).
+#[verus_verify]
+const FUNCTION_AS_VALUE: &str = "a function's body must end in a table or a value, not a function: name the function first, as in `let g = () { T };`, then call it, as in `g()`";
 
 /// `(a: int, t: (*)) { let y = 1; body }`
 #[verus_spec(
@@ -368,24 +444,30 @@ fn function_definition(p: &mut P<'_>) {
 fn body(p: &mut P<'_>) {
     proof_decl! { let ghost whole = g::body(old(p)@.toks, old(p)@.pos); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
+        invariant_except_break
             ready(*p),
             within(p@, old(p)@, whole, g::body(p@.toks, p@.pos)),
             p@.left() <= old(p)@.left(),
         ensures
-            p@.cut() || !g::on(p@.toks, p@.pos, K::LET_KW),
+            ready(*p),
+            within(p@, old(p)@, whole, g::then(p@.toks, Some(p@.pos), K::R_BRACE)),
         decreases p@.left(),
     ))]
     loop {
         proof! { reveal(g::body); reveal(g::let_statement); }
-        if !matches!(p.current(), K::LET_KW) {
-            break;
+        if matches!(p.current(), K::LET_KW) {
+            let_statement(p);
+        } else {
+            let function = at_body_opener(p);
+            body_value(p);
+            let ended = p.eat(K::SEMICOLON);
+            // `() { () { 1 }; T }`: the function stands where a statement
+            // would, and the value is still to come. One error, not two.
+            if !(function && ended) || matches!(p.current(), K::R_BRACE) {
+                break;
+            }
         }
-        let_statement(p);
     }
-    proof! { reveal(g::body); reveal(g::let_value); }
-    let_value(p);
-    p.eat(K::SEMICOLON);
     p.expect(K::R_BRACE);
 }
 

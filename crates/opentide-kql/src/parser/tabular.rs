@@ -138,7 +138,7 @@ pub(super) fn tabular_expression(p: &mut P<'_>) {
         ready(*final(p)),
         within(final(p)@, old(p)@, g::stages(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
 )]
-fn stages(p: &mut P<'_>) {
+pub(super) fn stages(p: &mut P<'_>) {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant_except_break
             ready(*p),
@@ -1868,6 +1868,8 @@ fn search_options(p: &mut P<'_>) {
 
 /// What follows a search's options: its tables, then its predicate, after a
 /// `where` only in a `find`.
+// unproved(pending #5185): an operator's body, which the grammar does not state
+// yet
 fn search_body(p: &mut P<'_>, find: Find) {
     // `in` after `search` starts the table list, as in the old grammar.
     let mut find = find;
@@ -1901,7 +1903,7 @@ fn search_body(p: &mut P<'_>, find: Find) {
     }
     // `search *`: every row, the star standing alone where the predicate is.
     // Elsewhere a bare `*` is no expression (`T | where *` is an error).
-    if !find && p.at(K::STAR) && matches!(p.nth(1), K::EOF | K::PIPE | K::R_PAREN | K::SEMICOLON) {
+    if !find && p.at(K::STAR) && statement::value_ends(p, 1) {
         let m = p.start();
         p.bump();
         p.done(m, K::STAR_EXPR);
