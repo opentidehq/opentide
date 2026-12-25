@@ -43,7 +43,7 @@ use super::Definitions;
 #[cfg(verus_keep_ghost)]
 use super::compare::{Join, Operator, Sign};
 #[cfg(verus_keep_ghost)]
-use super::field::{Many, Ty};
+use super::field::{Many, Transformer, Ty};
 #[cfg(verus_keep_ghost)]
 use crate::called::{after_last, how_many, in_case, over_each, per_text, together};
 #[cfg(verus_keep_ghost)]
@@ -230,6 +230,23 @@ pub open spec fn is_ancestor(base: Text) -> bool {
         == "proc.aexepath"@ || base == "proc.acmdline"@ || base == "proc.aenv"@
 }
 
+/// How many values a field has: "`fd.ip`, `fd.port`, `fd.proto` and `fd.net` are
+/// lists of both ends", and "the other ancestor fields without an index are lists
+/// of the ancestors".
+pub open spec fn many_of(row: Row, indexed: bool) -> Many {
+    if row.base == "fd.ip"@ || row.base == "fd.port"@ || row.base == "fd.proto"@ {
+        Many::Ends
+    } else if row.base == "fd.net"@ {
+        Many::Nets
+    } else if is_ancestor(row.base) && !indexed {
+        Many::Ancestors
+    } else if row.list {
+        Many::List
+    } else {
+        Many::One
+    }
+}
+
 /// A field of the event.
 pub open spec fn field_side(d: Definitions, name: Text, arg: Option<Text>) -> Side {
     let written = written_field(name, arg);
@@ -261,18 +278,7 @@ pub open spec fn field_side(d: Definitions, name: Text, arg: Option<Text>) -> Si
                 Sort {
                     ty: type_of(row.declared),
                     declared: row.declared,
-                    many: if row.base == "fd.ip"@ || row.base == "fd.port"@ || row.base
-                        == "fd.proto"@ {
-                        Many::Ends
-                    } else if row.base == "fd.net"@ {
-                        Many::Nets
-                    } else if is_ancestor(row.base) && arg is None {
-                        Many::Ancestors
-                    } else if row.list {
-                        Many::List
-                    } else {
-                        Many::One
-                    },
+                    many: many_of(row, arg is Some),
                     may_be_empty: row.base == "fd.types"@ && arg is None,
                     no_rhs: row.no_rhs,
                     no_transformer: row.no_transformer,
@@ -375,6 +381,31 @@ pub open spec fn part(within: Text, of: Side) -> Side {
     }
 }
 
+/// A transformer by its name.
+pub open spec fn transformer_in(name: Text) -> Option<Transformer> {
+    if name == "val"@ {
+        Some(Transformer::Val)
+    } else if name == "tolower"@ {
+        Some(Transformer::Lower)
+    } else if name == "toupper"@ {
+        Some(Transformer::Upper)
+    } else if name == "basename"@ {
+        Some(Transformer::Basename)
+    } else if name == "len"@ {
+        Some(Transformer::Len)
+    } else if name == "concat"@ {
+        Some(Transformer::Concat)
+    } else if name == "join"@ {
+        Some(Transformer::Join)
+    } else if name == "b64"@ {
+        Some(Transformer::Base64)
+    } else if name == "getopt"@ {
+        Some(Transformer::GetOpt)
+    } else {
+        None
+    }
+}
+
 /// What a side is.
 pub open spec fn side(d: Definitions, e: Expr) -> Side
     decreases e,
@@ -382,79 +413,104 @@ pub open spec fn side(d: Definitions, e: Expr) -> Side
     match e {
         Expr::Field { name, arg, .. } => field_side(d, name@, text_in(arg)),
         Expr::Value(..) => a_text(),
-        Expr::Transformer { name, values, arg, .. } => {
-            let (name, of) = (name@, values@);
-            if arg is Some || name == "getopt"@ {
-                Side::Beyond(by_event("getopt"@))
-            } else if name == "b64"@ {
-                Side::Beyond(by_event("b64"@))
-            } else if name == "val"@ && of.len() == 1 && of[0] is Field {
-                side(d, of[0])
-            } else if (name == "tolower"@ || name == "toupper"@ || name == "basename"@) && of.len()
-                == 1 {
-                changed(side(d, of[0]))
-            } else if name == "len"@ && of.len() == 1 {
-                match of[0] {
+        // `getopt` is the one that takes an argument in brackets.
+        Expr::Transformer { arg: Some(_), .. } => Side::Beyond(by_event("getopt"@)),
+        Expr::Transformer { name, values, arg: None, .. } => match transformer_in(name@) {
+            None => Side::Refused,
+            Some(Transformer::GetOpt) => Side::Beyond(by_event("getopt"@)),
+            Some(Transformer::Base64) => Side::Beyond(by_event("b64"@)),
+            Some(Transformer::Val) => if values@.len() == 1 && values@[0] is Field {
+                side(d, values@[0])
+            } else {
+                Side::Refused
+            },
+            Some(
+                Transformer::Lower
+                | Transformer::Upper
+                | Transformer::Basename,
+            ) => if values@.len() == 1 {
+                changed(side(d, values@[0]))
+            } else {
+                Side::Refused
+            },
+            Some(Transformer::Len) => if values@.len() != 1 {
+                Side::Refused
+            } else {
+                match values@[0] {
                     Expr::TransformerList(items, _) => if items@.len() == 0 {
                         a_count()
                     } else {
                         Side::Refused
                     },
-                    _ => counted(side(d, of[0])),
+                    _ => counted(side(d, values@[0])),
                 }
-            } else if name == "concat"@ && of.len() >= 2 {
-                if exists|i: int|
-                    0 <= i < of.len() && part(name, side(d, #[trigger] of[i])) is Refused {
-                    Side::Refused
-                } else if exists|i: int|
-                    0 <= i < of.len() && part(name, side(d, #[trigger] of[i])) is Beyond {
-                    Side::Beyond(by_anything(name))
-                } else {
-                    a_text()
-                }
-            } else if name == "join"@ && of.len() == 2 {
-                let by = part("concat"@, side(d, of[0]));
-                match of[1] {
-                    Expr::TransformerList(items, _) => if by is Refused || exists|i: int|
-                        0 <= i < items@.len() && part(
-                            name,
-                            side(d, #[trigger] items@[i]),
-                        ) is Refused {
-                        Side::Refused
-                    } else if by is Beyond || (items@.len() <= 1 && !(of[0] is Value)) || exists|
-                        i: int,
-                    |
-                        0 <= i < items@.len() && part(
-                            name,
-                            side(d, #[trigger] items@[i]),
-                        ) is Beyond {
-                        // Whether a separator that nothing needs has to be there
-                        // is not said.
-                        Side::Beyond(by_anything(name))
-                    } else {
-                        a_text()
-                    },
-                    _ => match argument(side(d, of[1])) {
-                        Side::Known(sort) => if !(sort.many is List) || by is Refused {
+            },
+            Some(Transformer::Concat) => if values@.len() < 2 {
+                Side::Refused
+            } else if exists|i: int|
+                0 <= i < values@.len() && part(
+                    "concat"@,
+                    side(d, #[trigger] values@[i]),
+                ) is Refused {
+                Side::Refused
+            } else if exists|i: int|
+                0 <= i < values@.len() && part(
+                    "concat"@,
+                    side(d, #[trigger] values@[i]),
+                ) is Beyond {
+                Side::Beyond(by_anything("concat"@))
+            } else {
+                a_text()
+            },
+            Some(Transformer::Join) => if values@.len() != 2 {
+                Side::Refused
+            } else {
+                match values@[1] {
+                    Expr::TransformerList(items, _) => {
+                        let by = part("concat"@, side(d, values@[0]));
+                        if by is Refused || exists|i: int|
+                            0 <= i < items@.len() && part(
+                                "join"@,
+                                side(d, #[trigger] items@[i]),
+                            ) is Refused {
                             Side::Refused
-                        } else if by is Beyond {
-                            Side::Beyond(by_anything(name))
+                        } else if by is Beyond || (items@.len() <= 1 && !(values@[0] is Value))
+                            || exists|i: int|
+                            0 <= i < items@.len() && part(
+                                "join"@,
+                                side(d, #[trigger] items@[i]),
+                            ) is Beyond {
+                            // Whether a separator that nothing needs has to be
+                            // there is not said.
+                            Side::Beyond(by_anything("join"@))
                         } else {
                             a_text()
-                        },
-                        Side::Refused => Side::Refused,
-                        Side::Beyond(_) => if by is Refused {
-                            Side::Refused
-                        } else {
-                            Side::Beyond(by_anything(name))
-                        },
+                        }
                     },
+                    _ => join_of(
+                        part("concat"@, side(d, values@[0])),
+                        argument(side(d, values@[1])),
+                    ),
                 }
-            } else {
-                Side::Refused
-            }
+            },
         },
         _ => Side::Refused,
+    }
+}
+
+/// `join` of a list field, with a separator.
+pub open spec fn join_of(by: Side, list: Side) -> Side {
+    let fits = match list {
+        Side::Known(sort) => sort.many is List,
+        Side::Beyond(_) => true,
+        Side::Refused => false,
+    };
+    if by is Refused || !fits {
+        Side::Refused
+    } else if by is Beyond || list is Beyond {
+        Side::Beyond(by_anything("join"@))
+    } else {
+        a_text()
     }
 }
 
@@ -466,87 +522,92 @@ pub open spec fn text_in(of: Option<String>) -> Option<Text> {
     }
 }
 
-/// What a function of one text gives for a text, or for each of a list.
-pub open spec fn over_texts(d: Definitions, e: Expr, v: Value, f: spec_fn(Text) -> Value) -> Value {
-    if side(d, e) matches Side::Known(sort) && sort.many is List {
-        over_each(v, |x: Value| per_text(x, f))
+/// What `tolower`, `toupper` and `basename` make of a text.
+pub open spec fn changing(how: Transformer, s: Text) -> Value {
+    Value::Str(
+        match how {
+            Transformer::Lower => in_case(s, false),
+            Transformer::Upper => in_case(s, true),
+            // "The part after the last /."
+            _ => after_last(s, '/'),
+        },
+    )
+}
+
+/// The same of a value: of each of a list.
+pub open spec fn change_of(how: Transformer, list: bool, v: Value) -> Value {
+    if list {
+        over_each(v, |x: Value| per_text(x, |s: Text| changing(how, s)))
     } else {
-        per_text(v, f)
+        per_text(v, |s: Text| changing(how, s))
     }
+}
+
+/// "Length in bytes of a text, size of a list."
+pub open spec fn length_of(list: bool, v: Value) -> Value {
+    if list {
+        how_many(v)
+    } else {
+        per_text(v, |s: Text| int_value(length(s, TextUnit::Byte) as int))
+    }
+}
+
+/// Whether a side is known to be a list.
+pub open spec fn is_list(of: Side) -> bool {
+    of matches Side::Known(sort) && sort.many is List
+}
+
+/// Some values with another between them: a text, where all of them have one.
+pub open spec fn with_a_separator(values: Seq<Value>, by: Value) -> Value {
+    per_text(by, |by: Text| together(values, by))
 }
 
 /// The value of a side that is known, for an event. "Fields are columns named as
 /// written, with their argument."
 pub open spec fn value(d: Definitions, row: Record, e: Expr) -> Value
-    decreases e,
+    decreases e, 0nat,
 {
     match e {
         Expr::Field { name, arg, .. } => one(
             column(Value::Map(row), written_field(name@, text_in(arg))),
         ),
         Expr::Value(text, _) => Value::Str(text@),
-        Expr::Transformer { name, values, .. } => {
-            let (name, of) = (name@, values@);
-            if name == "val"@ && of.len() == 1 {
-                value(d, row, of[0])
-            } else if name == "tolower"@ && of.len() == 1 {
-                over_texts(d, of[0], value(d, row, of[0]), |s: Text| Value::Str(in_case(s, false)))
-            } else if name == "toupper"@ && of.len() == 1 {
-                over_texts(d, of[0], value(d, row, of[0]), |s: Text| Value::Str(in_case(s, true)))
-            } else if name == "basename"@ && of.len() == 1 {
-                // "The part after the last /."
-                over_texts(d, of[0], value(d, row, of[0]), |s: Text| Value::Str(after_last(s, '/')))
-            } else if name == "len"@ && of.len() == 1 {
-                match of[0] {
-                    Expr::TransformerList(..) => Value::Int(0),
-                    _ => if side(d, of[0]) matches Side::Known(sort) && sort.many is List {
-                        how_many(value(d, row, of[0]))
-                    } else {
-                        per_text(
-                            value(d, row, of[0]),
-                            |s: Text| int_value(length(s, TextUnit::Byte) as int),
-                        )
-                    },
-                }
-            } else if name == "concat"@ {
-                together(
-                    Seq::new(
-                        of.len(),
-                        |i: int|
-                            if 0 <= i < of.len() {
-                                value(d, row, of[i])
-                            } else {
-                                Value::Missing
-                            },
-                    ),
-                    Seq::empty(),
-                )
-            } else if name == "join"@ && of.len() == 2 {
-                let by = value(d, row, of[0]);
-                match of[1] {
-                    Expr::TransformerList(items, _) => per_text(
-                        by,
-                        |by: Text|
-                            together(
-                                Seq::new(
-                                    items@.len(),
-                                    |i: int|
-                                        if 0 <= i < items@.len() {
-                                            value(d, row, items@[i])
-                                        } else {
-                                            Value::Missing
-                                        },
-                                ),
-                                by,
-                            ),
-                    ),
-                    _ => per_text(by, |by: Text| together(listed(value(d, row, of[1])), by)),
-                }
-            } else {
-                Value::Missing
-            }
+        Expr::Transformer { name, values, .. } => match transformer_in(name@) {
+            Some(Transformer::Val) if values@.len() == 1 => value(d, row, values@[0]),
+            Some(Transformer::Len) if values@.len() == 1 => match values@[0] {
+                Expr::TransformerList(..) => Value::Int(0),
+                _ => length_of(is_list(side(d, values@[0])), value(d, row, values@[0])),
+            },
+            Some(Transformer::Concat) => together(
+                values_in(d, row, values, values@.len()),
+                Seq::empty(),
+            ),
+            Some(Transformer::Join) if values@.len() == 2 => match values@[1] {
+                Expr::TransformerList(items, _) => with_a_separator(
+                    values_in(d, row, items, items@.len()),
+                    value(d, row, values@[0]),
+                ),
+                _ => with_a_separator(listed(value(d, row, values@[1])), value(d, row, values@[0])),
+            },
+            Some(how) if values@.len() == 1 => change_of(
+                how,
+                is_list(side(d, values@[0])),
+                value(d, row, values@[0]),
+            ),
+            _ => Value::Missing,
         },
         _ => Value::Missing,
+    }
+}
+
+/// The values of the first so many of some sides.
+pub open spec fn values_in(d: Definitions, row: Record, of: Vec<Expr>, n: nat) -> Seq<Value>
+    decreases of, n,
+{
+    if n == 0 || n > of@.len() {
+        Seq::empty()
+    } else {
+        values_in(d, row, of, (n - 1) as nat).push(value(d, row, of@[n - 1]))
     }
 }
 

@@ -9,12 +9,12 @@ use opentide_core::ByteSpan;
 use opentide_falco::expr::{Expr, Span, unescape_str};
 
 use super::constant::{self, Read};
-use super::field::{Cannot, Many, Operand, Ty};
+use super::field::{Cannot, Kind, Many, Operand, Ty, operand};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Sort, allowed, comparable, is_order, join_in, operator_in, sign_in, takes_list, text_in,
 };
-use super::{Text as Written, Work, pattern};
+use super::{MAX_NEST, Text as Written, Work, pattern};
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_find;
 use crate::form::{Argument, Constant, Op, Predicate, Term, Why};
@@ -567,20 +567,26 @@ impl Work<'_> {
     }
 
     /// The box of a test that cannot be made, over what it reads.
-    fn cannot(&mut self, cannot: Cannot, args: Vec<Term>, at: ByteSpan) -> Predicate {
-        let mut of = cannot.0;
-        of.args = args.into_iter().map(Argument::Of).collect();
+    fn cannot(&mut self, cannot: &Cannot, args: Vec<Term>, at: ByteSpan) -> Predicate {
+        let of = cannot.over(args.into_iter().map(Argument::Of).collect());
         self.boxed_as(of, at)
+    }
+
+    /// The box of a test with a side that is no term: the host has the event, and
+    /// the text of the test.
+    fn beyond(&mut self, cannot: &Cannot, text: Written<'_>, at: ByteSpan) -> Predicate {
+        let mut args = vec![Argument::Of(Term::text(text.part(at)))];
+        if cannot.kind != Kind::Refused {
+            args.insert(0, Argument::Row);
+        }
+        self.boxed_as(cannot.over(args), at)
     }
 
     /// `field exists`.
     pub(super) fn exists(&mut self, left: &Expr, text: Written<'_>, at: ByteSpan) -> Predicate {
-        let left = match self.operand(left, 0) {
+        let left = match operand(self.definitions, left, MAX_NEST) {
             Ok(left) => left,
-            Err(cannot) => {
-                let part = Term::text(text.part(at));
-                return self.cannot(cannot, vec![part], at);
-            }
+            Err(cannot) => return self.beyond(&cannot, text, at),
         };
         // These are asked of the file descriptor, and are true of one that has
         // no address.
@@ -645,7 +651,7 @@ impl Work<'_> {
                 } else if values.len() != 1 {
                     // Falco puts the items in the list's place, and no
                     // parentheses are around them.
-                    return Err(Cannot::new("list", Why::Closed));
+                    return Err(Cannot::new("list", Why::Closed, Kind::Refused));
                 }
             }
             Expr::List(items, _) => {
@@ -655,10 +661,16 @@ impl Work<'_> {
                     }
                 }
             }
-            field => return Ok(Right::Field(Box::new(self.operand(field, 0)?))),
+            field => {
+                return Ok(Right::Field(Box::new(operand(
+                    self.definitions,
+                    field,
+                    MAX_NEST,
+                )?)));
+            }
         }
         if values.len() >= MAX_ITEMS {
-            return Err(Cannot::new("list", Why::Unsupported));
+            return Err(Cannot::new("list", Why::Unsupported, Kind::TooDeep));
         }
         Ok(Right::Values(values))
     }
@@ -674,21 +686,25 @@ impl Work<'_> {
     ) -> Predicate {
         let whole = || Term::text(text.part(at));
         let Some(operator) = Operator::read(op) else {
-            return self.cannot(Cannot::new(op, Why::Closed), vec![whole()], at);
+            return self.cannot(
+                &Cannot::new(op, Why::Closed, Kind::Refused),
+                vec![whole()],
+                at,
+            );
         };
         let base = op.split(' ').next().unwrap_or(op);
-        let left = match self.operand(left, 0) {
+        let left = match operand(self.definitions, left, MAX_NEST) {
             Ok(left) => left,
-            Err(cannot) => return self.cannot(cannot, vec![whole()], at),
+            Err(cannot) => return self.beyond(&cannot, text, at),
         };
         let right = match self.right(right, text, operator.listed()) {
             Ok(right) => right,
-            Err(cannot) => return self.cannot(cannot, vec![whole()], at),
+            Err(cannot) => return self.beyond(&cannot, text, at),
         };
         let values = match right {
             Right::Unresolved(name) => {
-                let cannot = Cannot::new(&name, Why::Unresolved);
-                return self.cannot(cannot, vec![left.term], at);
+                let cannot = Cannot::new(&name, Why::Unresolved, Kind::ByAnything);
+                return self.cannot(&cannot, vec![left.term], at);
             }
             Right::Field(right) => return self.fields(left, base, operator, *right, at, whole()),
             Right::Values(values) => values,
@@ -696,10 +712,10 @@ impl Work<'_> {
         if is_name(&left) {
             // Without the name in the event, the addresses the value has in
             // DNS are asked.
-            let cannot = self.row_box("field", "fd.sip.name");
+            let cannot = Cannot::new("fd.sip.name", Why::Closed, Kind::ByAnything);
             let mut args = vec![left.term];
             args.extend(values.iter().map(|v| Term::text(v)));
-            return self.cannot(cannot, args, at);
+            return self.cannot(&cannot, args, at);
         }
         self.constants(left, base, operator, values, at, whole())
     }
@@ -715,7 +731,11 @@ impl Work<'_> {
         whole: Term,
     ) -> Predicate {
         if !operator.allows(left.ty, left.many) {
-            return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at);
+            return self.cannot(
+                &Cannot::new(base, Why::Closed, Kind::Refused),
+                vec![whole],
+                at,
+            );
         }
         // A modifier over no values is false, also `allof`.
         if operator.modifier.is_some() && values.is_empty() {
@@ -723,20 +743,24 @@ impl Work<'_> {
         }
         // It is asked of a listening socket and of no other.
         if left.many == Many::Nets && operator.sign == Sign::Intersects {
-            let cannot = Cannot::new(base, Why::Unsupported);
-            return self.cannot(cannot, vec![left.term], at);
+            let cannot = Cannot::new(base, Why::Unsupported, Kind::ByAnything);
+            return self.cannot(&cannot, vec![left.term], at);
         }
         let base = match base {
             "bcontains" | "bstartswith" => {
                 match values.iter().map(|v| unhexed(v)).collect() {
                     Ok(texts) => values = texts,
                     Err(Why::Closed) => {
-                        return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at);
+                        return self.cannot(
+                            &Cannot::new(base, Why::Closed, Kind::Refused),
+                            vec![whole],
+                            at,
+                        );
                     }
                     Err(why) => {
                         let mut args = vec![left.term];
                         args.extend(values.iter().map(|v| Term::text(v)));
-                        return self.cannot(Cannot::new(base, why), args, at);
+                        return self.cannot(&Cannot::new(base, why, Kind::ByAnything), args, at);
                     }
                 }
                 base.trim_start_matches('b')
@@ -747,7 +771,16 @@ impl Work<'_> {
             Ok(Made::Test(test)) => test,
             // A `pmatch` prefix with no component is over every path.
             Ok(Made::OfAny) => return self.placed(Predicate::present(left.term), at),
-            Err(why) => return self.cannot(Cannot::new(base, why), vec![whole], at),
+            Err(Why::Closed) => {
+                return self.cannot(
+                    &Cannot::new(base, Why::Closed, Kind::Refused),
+                    vec![whole],
+                    at,
+                );
+            }
+            Err(why) => {
+                return self.cannot(&Cannot::new(base, why, Kind::ByAnything), vec![whole], at);
+            }
         };
         let mut terms = Vec::with_capacity(values.len());
         for value in &values {
@@ -756,13 +789,17 @@ impl Work<'_> {
                     terms.push(term);
                     continue;
                 }
-                Read::AList => Cannot::new(value, Why::Unresolved),
-                Read::TooGreat => Cannot::new(base, Why::Unsupported),
+                Read::AList => Cannot::new(value, Why::Unresolved, Kind::ByAnything),
+                Read::TooGreat => Cannot::new(base, Why::Unsupported, Kind::ByAnything),
                 Read::Refused => {
-                    return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at);
+                    return self.cannot(
+                        &Cannot::new(base, Why::Closed, Kind::Refused),
+                        vec![whole],
+                        at,
+                    );
                 }
             };
-            return self.cannot(cannot, vec![left.term], at);
+            return self.cannot(&cannot, vec![left.term], at);
         }
         let mut modifier = operator.modifier;
         if left.many.ignores_modifiers() && (modifier.is_some() || left.many == Many::Nets) {
@@ -775,11 +812,10 @@ impl Work<'_> {
             .then(|| typed(&how, &values))
             .flatten();
         let tested = left.term.again();
-        let made = self.put_together(left, how, terms, at);
+        let made = self.put_together(left.term, left.may_be_empty, how, terms, at);
         if let Some((how, terms)) = typed {
             let why = self.session.profile.unknown("field_type");
-            let left = Operand::of_no_type(tested);
-            let other = self.put_together(left, how, terms, at);
+            let other = self.put_together(tested, false, how, terms, at);
             return self.placed(Predicate::open(&why, made, other), at);
         }
         if released {
@@ -803,7 +839,8 @@ impl Work<'_> {
     /// The test of a field with its values.
     fn put_together(
         &mut self,
-        left: Operand,
+        left: Term,
+        may_be_empty: bool,
         how: How,
         terms: Vec<Term>,
         at: ByteSpan,
@@ -817,35 +854,29 @@ impl Work<'_> {
                 join: Join::Any,
                 ..how
             };
-            return self.placed(one.of(left.term, terms), at);
+            return self.placed(one.of(left, terms), at);
         }
-        if left.may_be_empty && matches!(how.elements, Some(Elements::All)) {
+        if may_be_empty && matches!(how.elements, Some(Elements::All)) {
             // Every one of no values is in the set.
             let one = How {
                 elements: None,
                 ..how
             };
             let each = self.placed(one.of(Term::element(VALUE), terms), at);
-            let every = self.placed(Predicate::every(left.term, VALUE, each), at);
+            let every = self.placed(Predicate::every(left, VALUE, each), at);
             return self.placed(Predicate::settle(every), at);
         }
-        self.placed(how.of(left.term, terms), at)
+        self.placed(how.of(left, terms), at)
     }
 
     /// `oneof`: the number of values the test holds of is one.
-    fn exactly_one(
-        &mut self,
-        left: Operand,
-        how: How,
-        values: Vec<Term>,
-        at: ByteSpan,
-    ) -> Predicate {
+    fn exactly_one(&mut self, left: Term, how: How, values: Vec<Term>, at: ByteSpan) -> Predicate {
         const VALUE: &str = "value";
         let one = How {
             join: Join::Any,
             ..how
         };
-        let holds = self.placed(one.of(left.term, vec![Term::element(VALUE)]), at);
+        let holds = self.placed(one.of(left, vec![Term::element(VALUE)]), at);
         let held = Term::call("list_filter", vec![Term::call("list", values)])
             .with("as", VALUE)
             .with("where", holds);
@@ -877,7 +908,11 @@ impl Work<'_> {
             && operator.sign.compares(left.ty)
             && (member || (left.many == Many::One && right.many == Many::One));
         if !allowed {
-            return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at);
+            return self.cannot(
+                &Cannot::new(base, Why::Closed, Kind::Refused),
+                vec![whole],
+                at,
+            );
         }
         let test = match base {
             "<" => Test::Lt,
@@ -891,8 +926,8 @@ impl Work<'_> {
             // A pattern from the event may have a bracket, which the MIR's
             // glob does not read.
             "glob" | "iglob" => {
-                let cannot = Cannot::new(base, Why::Unsupported);
-                return self.cannot(cannot, vec![left.term, right.term], at);
+                let cannot = Cannot::new(base, Why::Unsupported, Kind::ByAnything);
+                return self.cannot(&cannot, vec![left.term, right.term], at);
             }
             _ => Test::Eq,
         };

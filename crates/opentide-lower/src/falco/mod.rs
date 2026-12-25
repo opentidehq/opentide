@@ -29,7 +29,7 @@ use crate::form::{Argument, Boxed, From, Plan, Predicate, Term, Why};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{Depends, Truth};
+use crate::words::{Depends, OnFailure, Truth};
 use vstd::prelude::*;
 
 /// How many levels of predicates a condition and the macros in it may make before
@@ -391,7 +391,9 @@ impl<'q> Work<'q> {
         self.boxed_as(of, at)
     }
 
-    fn boxed_as(&mut self, of: Boxed, at: ByteSpan) -> Predicate {
+    fn boxed_as(&mut self, mut of: Boxed, at: ByteSpan) -> Predicate {
+        // A condition is true or false: where the host has no answer it is false.
+        of.on_failure = Some(OnFailure::Missing);
         let place = self.session.place(at);
         let term = Term::boxed(of).at(place, self.session.via());
         Predicate::truth(term).at(place, self.session.via())

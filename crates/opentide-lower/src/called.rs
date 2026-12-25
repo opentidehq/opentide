@@ -1078,6 +1078,206 @@ pub fn concat(parts: Vec<Term>) -> Term {
     r
 }
 
+/// Some texts with another between them; `missing` where one of them is, or the
+/// other, also where it stands between none.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, values: Seq<Value>, b: Value| #[trigger] all_worth(w, parts@, at, values) && #[trigger] worth(w, by, at, b)
+            && (as_text(b) is Some || values.len() > 1) ==> worth(w, r, at, per_text(b, |by: Text| together(values, by))),
+)]
+pub fn with_between(parts: Vec<Term>, by: Term) -> Term {
+    proof_decl! { let ghost given = parts@; }
+    if parts.is_empty() {
+        let r = Term::text("");
+        proof! {
+            reveal_strlit("");
+            assert(""@ =~= Seq::<char>::empty());
+            assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Str(Seq::empty())) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, Value::Str(Seq::empty())) by {
+                    crate::told::lemma_plain_gives(w, x, at, Value::Str(Seq::empty()));
+                }
+            }
+            assert forall|w: World, at: Scope, values: Seq<Value>, b: Value| #[trigger] all_worth(w, given, at, values) && #[trigger] worth(w, by, at, b)
+                && (as_text(b) is Some || values.len() > 1) implies worth(w, r, at, per_text(b, |by: Text| together(values, by))) by {
+                assert(worth(w, r, at, Value::Str(Seq::empty())));
+            }
+        }
+        return r;
+    }
+    let mut all: Vec<Term> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == given,
+            alike_terms(all@, between(given.take(iter.index() as int), by)),
+    ))]
+    for part in parts {
+        proof_decl! { let ghost n = iter.index() as int; }
+        proof! {
+            assert(given.take(n + 1).drop_last() =~= given.take(n));
+            assert(given.take(n + 1).last() == part);
+            lemma_between_len(given.take(n), by);
+        }
+        if !all.is_empty() {
+            all.push(by.again());
+        }
+        all.push(part);
+        proof! { assert(alike_terms(all@, between(given.take(n + 1), by))); }
+    }
+    proof! {
+        assert(given.take(given.len() as int) =~= given);
+        lemma_between_len(given, by);
+    }
+    proof_decl! { let ghost made = all@; }
+    let r = concat(all);
+    proof! {
+        assert forall|w: World, at: Scope, values: Seq<Value>, b: Value| #[trigger] all_worth(w, given, at, values) && #[trigger] worth(w, by, at, b)
+            && (as_text(b) is Some || values.len() > 1) implies worth(w, r, at, per_text(b, |by: Text| together(values, by))) by {
+            lemma_between_worth(w, given, by, at, values, b);
+            lemma_between_texts(values, b);
+            assert forall|i: int| 0 <= i < made.len() implies worth(w, #[trigger] made[i], at, between(values, b)[i]) by {
+                assert(worth(w, between(given, by)[i], at, between(values, b)[i]));
+            }
+            assert(all_worth(w, made, at, between(values, b)));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Whether some terms are written as others are.
+pub open spec fn alike_terms(some: Seq<Term>, others: Seq<Term>) -> bool {
+    &&& some.len() == others.len()
+    &&& forall|i: int| 0 <= i < some.len() ==> (#[trigger] some[i]).formal() == others[i].formal()
+}
+
+/// Some of a kind with another between each two of them.
+pub open spec fn between<T>(of: Seq<T>, by: T) -> Seq<T>
+    decreases of.len(),
+{
+    if of.len() <= 1 {
+        of
+    } else {
+        between(of.drop_last(), by).push(by).push(of.last())
+    }
+}
+
+proof fn lemma_between_len<T>(of: Seq<T>, by: T)
+    ensures
+        between(of, by).len() == if of.len() == 0 {
+            0
+        } else {
+            2 * of.len() - 1
+        },
+    decreases of.len(),
+{
+    if of.len() > 1 {
+        lemma_between_len(of.drop_last(), by);
+    }
+}
+
+/// Terms with another between them have the values with its value between them.
+proof fn lemma_between_worth(
+    w: World,
+    of: Seq<Term>,
+    by: Term,
+    at: Scope,
+    values: Seq<Value>,
+    b: Value,
+)
+    requires
+        all_worth(w, of, at, values),
+        worth(w, by, at, b),
+    ensures
+        all_worth(w, between(of, by), at, between(values, b)),
+    decreases of.len(),
+{
+    if of.len() > 1 {
+        let (rest, some) = (of.drop_last(), values.drop_last());
+        assert forall|i: int| 0 <= i < rest.len() implies worth(
+            w,
+            #[trigger] rest[i],
+            at,
+            some[i],
+        ) by {
+            assert(worth(w, of[i], at, values[i]));
+        }
+        lemma_between_worth(w, rest, by, at, some, b);
+        let (all, all_values) = (between(of, by), between(values, b));
+        let n = between(rest, by).len() as int;
+        assert(worth(w, of[of.len() - 1], at, values[of.len() - 1]));
+        assert forall|i: int| 0 <= i < all.len() implies worth(
+            w,
+            #[trigger] all[i],
+            at,
+            all_values[i],
+        ) by {
+            if i < n {
+                assert(worth(w, between(rest, by)[i], at, between(some, b)[i]));
+            }
+        }
+    }
+}
+
+/// One text of them all, either way.
+proof fn lemma_between_texts(values: Seq<Value>, b: Value)
+    requires
+        as_text(b) is Some || values.len() > 1,
+        values.len() > 0,
+    ensures
+        together(between(values, b), Seq::empty()) == per_text(b, |by: Text| together(values, by)),
+        all_texts(between(values, b)) is Some == (all_texts(values) is Some && as_text(b) is Some),
+        all_texts(values) matches Some(of) ==> of.len() == values.len(),
+        all_texts(between(values, b)) matches Some(of) ==> of.len() > 0,
+    decreases values.len(),
+{
+    let nothing = Seq::<char>::empty();
+    if values.len() == 1 {
+        reveal_with_fuel(all_texts, 2);
+        assert(values.drop_last() =~= Seq::empty());
+        if all_texts(values) is Some {
+            let by = as_text(b)->0;
+            let of = all_texts(values)->0;
+            assert(of.len() == 1);
+            assert(joined(of, by) == of[0] && joined(of, nothing) == of[0]);
+        }
+    } else {
+        let (rest, last) = (values.drop_last(), values.last());
+        let before = between(rest, b);
+        let all = between(values, b);
+        lemma_between_len(rest, b);
+        assert(all.last() == last && before.push(b).last() == b);
+        assert(all.drop_last() =~= before.push(b));
+        assert(before.push(b).drop_last() =~= before);
+        lemma_all_texts(rest);
+        lemma_all_texts(before);
+        assert(all_texts(before.push(b)) is Some ==> as_text(b) is Some);
+        if as_text(b) is None {
+            assert(all_texts(all) is None);
+        } else {
+            lemma_between_texts(rest, b);
+            let by = as_text(b)->0;
+            if all_texts(rest) is Some && as_text(last) is Some {
+                let (some, end) = (all_texts(rest)->0, as_text(last)->0);
+                let these = all_texts(before)->0;
+                assert(some.push(end).drop_last() =~= some);
+                assert(these.push(by).push(end).drop_last() =~= these.push(by));
+                assert(these.push(by).drop_last() =~= these);
+                assert(joined(these, nothing) == joined(some, by));
+                assert(joined(these.push(by), nothing) == joined(these, nothing) + nothing + by);
+                assert(joined(these.push(by).push(end), nothing) == joined(these.push(by), nothing)
+                    + nothing + end);
+                assert(joined(these.push(by).push(end), nothing) =~= joined(these, nothing) + by
+                    + end);
+                assert(joined(some.push(end), by) =~= joined(some, by) + by + end);
+            }
+        }
+    }
+}
+
+} // verus!
+
 /// The texts of a list with another between them.
 #[must_use]
 #[verus_spec(r =>
