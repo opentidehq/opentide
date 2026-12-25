@@ -366,7 +366,7 @@ impl Regex {
     ensures
         r@ == text@,
 )]
-fn characters(text: &str) -> Vec<char> {
+pub(super) fn characters(text: &str) -> Vec<char> {
     let mut out = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant

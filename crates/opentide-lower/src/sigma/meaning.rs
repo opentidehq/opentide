@@ -1871,9 +1871,73 @@ pub open spec fn covers(filter: Logsource, rule: Logsource) -> bool {
     &&& filter.service is Some ==> text_of(filter.service) == text_of(rule.service)
 }
 
-/// Whether a word is the id or the name of a rule.
+/// Whether a character is a brace, which a UUID may stand between.
+pub open spec fn is_brace(c: char) -> bool {
+    c == '{' || c == '}'
+}
+
+/// A text without the braces at its ends.
+pub open spec fn unbraced(text: Text) -> Text
+    decreases text.len(),
+{
+    if text.len() > 0 && is_brace(text[0]) {
+        unbraced(text.skip(1))
+    } else if text.len() > 0 && is_brace(text.last()) {
+        unbraced(text.drop_last())
+    } else {
+        text
+    }
+}
+
+/// A hexadecimal digit in lower case; any other character as it is.
+pub open spec fn lower_hex(c: char) -> char {
+    if 'A' <= c <= 'F' {
+        ((c as u8 + 32) as u8) as char
+    } else {
+        c
+    }
+}
+
+/// A text without its hyphens, its hexadecimal digits in lower case.
+pub open spec fn unhyphened(text: Text) -> Text
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else if text.last() == '-' {
+        unhyphened(text.drop_last())
+    } else {
+        unhyphened(text.drop_last()).push(lower_hex(text.last()))
+    }
+}
+
+/// Whether a character is a hexadecimal digit in lower case.
+pub open spec fn is_hex(c: char) -> bool {
+    '0' <= c <= '9' || 'a' <= c <= 'f'
+}
+
+/// The UUID that a text writes, as its 32 digits in lower case: Python's `uuid.UUID` drops the
+/// braces at the ends and then every `-`, and takes the digits in either case. It drops `urn:` and
+/// `uuid:` too, which are not read here.
+pub open spec fn uuid_of(text: Text) -> Option<Text> {
+    let digits = unhyphened(unbraced(text));
+    if digits.len() == 32 && forall|i: int| 0 <= i < digits.len() ==> is_hex(#[trigger] digits[i]) {
+        Some(digits)
+    } else {
+        None
+    }
+}
+
+/// Whether two texts are the id of one rule: the same text, or the same UUID, which is what
+/// pySigma compares.
+pub open spec fn same_id(one: Text, other: Text) -> bool {
+    one == other || uuid_of(one) is Some && uuid_of(one) == uuid_of(other)
+}
+
+/// Whether a word is the id or the name of a rule. A name is compared as it is written.
 pub open spec fn calls(word: Word, rule: Document) -> bool {
-    text_of(rule.id) == Some(word.text@) || text_of(rule.name) == Some(word.text@)
+    ||| text_of(rule.id) matches Some(id) && same_id(word.text@, id)
+    ||| text_of(rule.name) == Some(word.text@)
 }
 
 /// Whether a filter is for a rule: "the rules that the filter applies to", or `any`.

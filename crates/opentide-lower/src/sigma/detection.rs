@@ -23,10 +23,12 @@ use super::kinds::fits;
 use super::meaning;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, calls, condition, event, filter_condition, filter_says, filters_for, finds, part_named,
-    product_says, source_named, sources, text_of,
+    Asked, calls, condition, event, filter_condition, filter_says, filters_for, finds, is_brace,
+    is_hex, lower_hex, part_named, product_says, same_id, source_named, sources, text_of, unbraced,
+    unhyphened, uuid_of,
 };
 use super::search::conditions;
+use super::what::characters;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Plan, Predicate, Why};
@@ -778,7 +780,7 @@ pub(super) fn is_for(filter: &Filter, document: &Document, logsource: &Logsource
         decreases rules.len() - n,
     ))]
     while n < rules.len() {
-        if is_called(&document.id, &rules[n].text) || is_called(&document.name, &rules[n].text) {
+        if is_id(&document.id, &rules[n].text) || is_called(&document.name, &rules[n].text) {
             proof! {
                 let listed = filter.rules->0;
                 assert(listed@[n as int] == rules@[n as int]);
@@ -789,6 +791,168 @@ pub(super) fn is_for(filter: &Filter, document: &Document, logsource: &Logsource
         n += 1;
     }
     false
+}
+
+/// Whether a text is the id that a rule has.
+#[verus_spec(r =>
+    ensures
+        r == (text_of(*id) matches Some(id) && same_id(text@, id)),
+)]
+#[expect(
+    clippy::ref_option,
+    reason = "the contract is of the rule's own `Option`"
+)]
+fn is_id(id: &Option<Word>, text: &str) -> bool {
+    let Some(id) = id else {
+        return false;
+    };
+    if id.text.as_str() == text {
+        return true;
+    }
+    match (uuid(text), uuid(&id.text)) {
+        (Some(one), Some(other)) => one.as_str() == other.as_str(),
+        _ => false,
+    }
+}
+
+/// The UUID that a text writes, as its 32 digits in lower case.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(digits) => uuid_of(text@) == Some(digits@),
+            None => uuid_of(text@) is None,
+        },
+)]
+pub(super) fn uuid(text: &str) -> Option<String> {
+    let of = characters(text);
+    let (mut from, mut to) = (0, of.len());
+    proof! { assert(of@.subrange(0, of@.len() as int) =~= text@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= to,
+            to == of@.len(),
+            unbraced(text@) == unbraced(of@.subrange(from as int, to as int)),
+        decreases to - from
+    ))]
+    while from < to && is_a_brace(of[from]) {
+        proof! {
+            let now = of@.subrange(from as int, to as int);
+            assert(now.skip(1) =~= of@.subrange(from + 1, to as int));
+        }
+        from += 1;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= to <= of@.len(),
+            from < to ==> !is_brace(of@[from as int]),
+            unbraced(text@) == unbraced(of@.subrange(from as int, to as int)),
+        decreases to - from
+    ))]
+    while from < to && is_a_brace(of[to - 1]) {
+        proof! {
+            let now = of@.subrange(from as int, to as int);
+            assert(now[0] == of@[from as int]);
+            assert(now.drop_last() =~= of@.subrange(from as int, to - 1));
+        }
+        to -= 1;
+    }
+    proof_decl! {
+        let ghost start = from as int;
+        let ghost inner = of@.subrange(from as int, to as int);
+    }
+    proof! {
+        assert(unbraced(inner) == inner) by {
+            if inner.len() > 0 {
+                assert(inner[0] == of@[from as int]);
+                assert(inner.last() == of@[to - 1]);
+            }
+        }
+        assert(inner.take(0) =~= Seq::empty());
+    }
+    let mut digits = String::new();
+    let mut count: usize = 0;
+    let mut hex = true;
+    let mut n = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= start <= n <= to <= of@.len(),
+            inner == of@.subrange(start, to as int),
+            digits@ == unhyphened(inner.take(n - start)),
+            count == digits@.len(),
+            count <= n - start,
+            hex == forall|i: int| 0 <= i < digits@.len() ==> is_hex(#[trigger] digits@[i]),
+        decreases to - n
+    ))]
+    while n < to {
+        proof! {
+            let k = n - start;
+            assert(inner.take(k + 1).drop_last() =~= inner.take(k));
+            assert(inner.take(k + 1).last() == of@[n as int]);
+        }
+        let c = of[n];
+        if c != '-' {
+            let low = lowered(c);
+            proof_decl! { let ghost before = digits@; }
+            let one = is_a_hex(low);
+            digits.push(low);
+            count += 1;
+            proof! {
+                if !one {
+                    assert(digits@[before.len() as int] == low);
+                } else if hex {
+                    assert forall|i: int| 0 <= i < digits@.len() implies is_hex(
+                        #[trigger] digits@[i],
+                    ) by {
+                        if i < before.len() {
+                            assert(digits@[i] == before[i]);
+                        }
+                    }
+                } else {
+                    let i = choose|i: int| 0 <= i < before.len() && !is_hex(#[trigger] before[i]);
+                    assert(digits@[i] == before[i]);
+                }
+            }
+            hex = hex && one;
+        }
+        n += 1;
+    }
+    proof! { assert(inner.take(to - start) =~= inner); }
+    if count == 32 && hex {
+        Some(digits)
+    } else {
+        None
+    }
+}
+
+/// Whether a character is a brace.
+#[verus_spec(r =>
+    ensures
+        r == is_brace(c),
+)]
+const fn is_a_brace(c: char) -> bool {
+    c == '{' || c == '}'
+}
+
+/// A hexadecimal digit in lower case; any other character as it is.
+#[verus_spec(r =>
+    ensures
+        r == lower_hex(c),
+)]
+const fn lowered(c: char) -> char {
+    if 'A' <= c && c <= 'F' {
+        (c as u8 + 32) as char
+    } else {
+        c
+    }
+}
+
+/// Whether a character is a hexadecimal digit in lower case.
+#[verus_spec(r =>
+    ensures
+        r == is_hex(c),
+)]
+const fn is_a_hex(c: char) -> bool {
+    ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
 }
 
 /// Whether a word is this text.

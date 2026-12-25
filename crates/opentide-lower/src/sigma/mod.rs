@@ -175,6 +175,22 @@ fn regexes(of: Dialect) -> Regex {
     }
 }
 
+/// What a rule is looked up by, when a correlation names it: the UUID that a text writes, else the
+/// text. An id and a name are looked up alike.
+#[verus_spec(r =>
+    ensures
+        r@ == match meaning::uuid_of(text@) {
+            Some(digits) => digits,
+            None => text@,
+        },
+)]
+fn key(text: &str) -> String {
+    match detection::uuid(text) {
+        Some(digits) => digits,
+        None => text.to_owned(),
+    }
+}
+
 /// A rule that a document gives, by its place among all.
 type Id = usize;
 
@@ -184,8 +200,8 @@ struct Rules<'r> {
     filters: &'r [Added<'r>],
     /// Each document, and for one of the context the name of its file.
     all: Vec<(&'r Document, Option<&'r str>)>,
-    /// By id and by name: the file's own first.
-    by_name: HashMap<&'r str, Id>,
+    /// By the [`key`] of its id and of its name: the file's own first.
+    by_name: HashMap<String, Id>,
     /// The plan that has the rows of a rule.
     plans: HashMap<Id, String>,
     /// The correlations being lowered, outermost first.
@@ -211,7 +227,7 @@ impl<'r> Rules<'r> {
                 continue;
             }
             for word in [&document.id, &document.name].into_iter().flatten() {
-                by_name.entry(word.text.as_str()).or_insert(n);
+                by_name.entry(key(&word.text)).or_insert(n);
             }
         }
         Self {
@@ -270,7 +286,12 @@ impl<'r> Rules<'r> {
             });
         of.into_iter()
             .flatten()
-            .filter_map(|word| self.by_name.get(word.text.as_str()).copied())
+            .filter_map(|word| self.find(&word.text))
+    }
+
+    /// The rule that a text names.
+    fn find(&self, name: &str) -> Option<Id> {
+        self.by_name.get(&key(name)).copied()
     }
 
     /// The rows a rule of the file raises, with those of the rules it says raise theirs too.
@@ -324,7 +345,7 @@ impl<'r> Rules<'r> {
     /// The rows of a rule that another one names.
     fn reference(&mut self, session: &mut Session<'_>, word: &Word) -> Plan {
         let name = format!("rule::{}", word.text);
-        let found = self.by_name.get(word.text.as_str()).copied();
+        let found = self.find(&word.text);
         let Some(n) = found.filter(|n| !self.open.contains(n) && self.open.len() <= DEEP) else {
             let why = if found.is_some() {
                 Why::Unsupported
@@ -355,15 +376,14 @@ impl<'r> Rules<'r> {
 
     /// Whether what a correlation names is a rule that has rows of single events.
     fn is_correlation(&self, word: &Word) -> bool {
-        self.by_name
-            .get(word.text.as_str())
-            .and_then(|n| self.document(*n))
+        self.find(&word.text)
+            .and_then(|n| self.document(n))
             .is_some_and(|(d, _)| matches!(d.what, What::Correlation(_)))
     }
 
     /// The correlation that a name is of.
     fn correlation(&self, word: &Word) -> Option<&'r rule::Correlation> {
-        let (document, _) = self.document(*self.by_name.get(word.text.as_str())?)?;
+        let (document, _) = self.document(self.find(&word.text)?)?;
         match &document.what {
             What::Correlation(of) => Some(of),
             _ => None,
@@ -372,11 +392,7 @@ impl<'r> Rules<'r> {
 
     /// Whether two names are of one rule.
     fn same(&self, one: &str, other: &str) -> bool {
-        one == other
-            || self
-                .by_name
-                .get(one)
-                .is_some_and(|n| Some(n) == self.by_name.get(other))
+        one == other || self.find(one).is_some_and(|n| Some(n) == self.find(other))
     }
 
     /// Says of each rule of the file that is not in the module why.
