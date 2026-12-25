@@ -3417,10 +3417,10 @@ mod tests {
 
     use super::{
         Loose, Schemed, Taken, begins, has_maths, held, is_wildcard, iso, loose, lowered,
-        near_enough, network, profile, schemed, taken, tell, trimmed, unsuffixed,
+        near_enough, network, parsed, profile, schemed, taken, tell, trimmed, unsuffixed,
     };
     use crate::seal::{Connective, Place};
-    use crate::session::Session;
+    use crate::session::{Refused, Session};
 
     /// What a session was told of a query's connectives.
     fn told(s: &Session<'_>) -> Vec<(Place, Connective, Vec<Place>)> {
@@ -3465,6 +3465,14 @@ mod tests {
         assert!(begins("gl2_source_input", "gl2_"));
         assert!(!begins("source_ip", "_"));
         assert!(!begins("a_gl2_b", "gl2_"));
+    }
+
+    #[test]
+    fn a_text_has_a_tree_none_or_no_clause() {
+        let of = |text| parsed(text, Dialect::Elastic);
+        assert!(matches!(of("a:1"), Ok(Some(_))));
+        assert!(matches!(of(""), Ok(None)));
+        assert!(matches!(of("a:("), Err(Refused::Syntax(Some(_), _))));
     }
 
     /// An expression whose automaton one release builds and the other refuses

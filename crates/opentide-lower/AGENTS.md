@@ -104,9 +104,9 @@ read the modules in them.
   them first. `true_when` takes false and unknown as one: under a bare `not`, in a language with
   three truth values, or with a box that can stop, say which outcomes there may be
   (`told::exact::may_be`). `lemma_settled` is how the two relate.
-- `kuery` is the example to follow: `kuery/meaning.rs` is the meaning, and `alerting` has the
-  theorem of a whole query, down to the events its module gives. Keep nothing but the parser outside
-  that function: what stands around a theorem can be wrong and no proof says so.
+- `kuery` is the example to follow: `kuery/meaning.rs` is the meaning, and `lower` has the
+  theorem of a whole query, from its text down to the events its module gives. Keep nothing but the
+  parser outside that function: what stands around a theorem can be wrong and no proof says so.
 - What cannot be proved is `#[verus_verify(external_body)]`. It claims nothing, or only that its answer is
   the one an `uninterp spec fn` names, which the meaning names too. It has a unit test, and is
   listed in [`docs/internal/proofs.md`](../../docs/internal/proofs.md).

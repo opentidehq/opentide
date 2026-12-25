@@ -89,7 +89,7 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
 });
 
 /// What the language means.
-// unproved(library): std reads the profile when it is first asked for
+// Verus cannot read this: std reads the profile when it is first asked for.
 #[must_use]
 #[verus_verify(external_body)]
 pub fn profile() -> &'static Profile {
@@ -2878,6 +2878,17 @@ mod tests {
         assert!(super::held(&mut s, inner, call, Some(10), false).is_some());
         let of = vec![(10, 13), (18, 21)];
         assert_eq!(told(&s), [((10, 21), Connective::All, of)]);
+    }
+
+    #[test]
+    fn a_text_has_a_tree_none_or_no_clause() {
+        let of = |text| super::parsed(text, super::Reader::Kibana);
+        assert!(matches!(of("a:1"), Ok(Some(_))));
+        assert!(matches!(of(""), Ok(None)));
+        assert!(matches!(
+            of("a:("),
+            Err(crate::session::Refused::Syntax(Some(_), _))
+        ));
     }
 
     /// What a session was told of a query's connectives.
