@@ -2374,7 +2374,7 @@ pub(crate) open spec fn blank_code(b: u8) -> bool {
 
 /// Where the list of a name is: the first, and the only one of the lists that
 /// [`define`] makes.
-pub(crate) open spec fn position(held: Seq<Held>, name: Seq<char>) -> Option<int>
+spec fn position(held: Seq<Held>, name: Seq<char>) -> Option<int>
     decreases held.len(),
 {
     if held.len() == 0 {
@@ -2409,7 +2409,7 @@ proof fn lemma_position_prefix(held: Seq<Held>, name: Seq<char>, n: int)
 
 /// One item: the items of a list whose index is below `visibility`, as they
 /// are written, or itself.
-pub(crate) open spec fn inlined_item(held: Seq<Held>, visibility: usize, item: String) -> Seq<Seq<char>> {
+spec fn inlined_item(held: Seq<Held>, visibility: usize, item: String) -> Seq<Seq<char>> {
     match position(held, item@) {
         Some(k) => if held[k].index < visibility {
             texts(held[k].items@)
@@ -2421,7 +2421,7 @@ pub(crate) open spec fn inlined_item(held: Seq<Held>, visibility: usize, item: S
 }
 
 /// The items of a list as Falco compiles them.
-pub(crate) open spec fn inlined(held: Seq<Held>, visibility: usize, items: Seq<String>) -> Seq<Seq<char>>
+spec fn inlined(held: Seq<Held>, visibility: usize, items: Seq<String>) -> Seq<Seq<char>>
     decreases items.len(),
 {
     if items.len() == 0 {
