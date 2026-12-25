@@ -134,6 +134,35 @@ pub(super) fn tabular_expression(p: &mut P<'_>) {
     p.done(m, K::TABULAR_EXPRESSION);
 }
 
+const MATERIALIZE_OUTSIDE_LET: &str = "`materialize(...)` must be the whole value of a `let`: name it first, as in `let x = materialize(T);`, then use `x`";
+
+/// `materialize(...)`, the whole value of a `let`: the one place Kusto takes it
+/// in (#5370). An operator after it, or `materialize` as any other table, is an
+/// error, and still read, so that nothing after it is noise.
+pub(super) fn materialized(p: &mut P<'_>) {
+    let m = p.start();
+    let s = p.start();
+    materialize_call(p);
+    p.done(s, K::TABULAR_SOURCE);
+    if p.current() == K::PIPE {
+        p.error(MATERIALIZE_OUTSIDE_LET);
+        while p.at(K::PIPE) {
+            p.bump();
+            operator(p);
+        }
+    }
+    p.done(m, K::TABULAR_EXPRESSION);
+}
+
+fn materialize_call(p: &mut P<'_>) {
+    let m = p.start();
+    p.bump();
+    p.expect(K::L_PAREN);
+    tabular_expression(p);
+    p.expect(K::R_PAREN);
+    p.done(m, K::MATERIALIZE_EXPRESSION);
+}
+
 /// A scalar expression already parsed, as the source of the pipeline that
 /// follows it: `a and b | project c` (the current token is the `|`).
 pub(super) fn pipe_scalar(p: &mut P<'_>, value: CompletedMarker) {
@@ -200,12 +229,8 @@ fn source(p: &mut P<'_>) {
             range_operator(p);
         }
         K::MATERIALIZE_KW => {
-            let m = p.start();
-            p.bump();
-            p.expect(K::L_PAREN);
-            tabular_expression(p);
-            p.expect(K::R_PAREN);
-            p.done(m, K::MATERIALIZE_EXPRESSION);
+            p.error(MATERIALIZE_OUTSIDE_LET);
+            materialize_call(p);
         }
         K::SEARCH_KW | K::FIND_KW => search_source(p),
         _ if p.call_at(0) => call_or_qualified_table(p, false),

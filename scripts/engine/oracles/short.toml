@@ -55,6 +55,15 @@ tokens = [
 length = 1
 
 [[kql]]
+name = "materialize"
+frames = [
+  "{}", "let x = {}; x", "let x = ({}); x", "let f = () {{ {} }}; f()", "T | join ({}) on a",
+  "T | where a in ({})", "print toscalar({})", "union ({}), U",
+]
+tokens = ["materialize", "(", ")", "T", "| take 1", ", 1", "materialize(T)"]
+length = 4
+
+[[kql]]
 name = "sorting"
 frames = [
   "T | sort {}",

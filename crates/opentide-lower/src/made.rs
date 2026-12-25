@@ -80,7 +80,7 @@ pub open spec fn one(key: Seq<char>, v: formal::Json) -> formal::Json {
 }
 
 /// What is under its name, and under any other.
-proof fn lemma_one(key: Seq<char>, v: formal::Json)
+pub proof fn lemma_one(key: Seq<char>, v: formal::Json)
     ensures
         get(one(key, v), key) == Some(v),
         forall|k: Seq<char>| k != key ==> #[trigger] get(one(key, v), k) is None,
@@ -867,6 +867,33 @@ pub proof fn lemma_usual(
     letters!["match" "as" "elements" "negated" "both_missing" "test" "op" "values" "missing" "case"
         "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
     lemma_test(j, j, of, op, values, missing, p);
+    lemma_compares(j, of, op, values, missing);
+    lemma_own_options(op, "match"@);
+    lemma_own_options(op, "as"@);
+    lemma_own_options(op, "elements"@);
+    lemma_own_options(op, "negated"@);
+    lemma_own_options(op, "both_missing"@);
+}
+
+/// What is not said of a test is not in it.
+pub proof fn lemma_plain_options(
+    j: formal::Json,
+    of: formal::Json,
+    op: Op,
+    values: formal::Json,
+    missing: formal::Json,
+)
+    requires
+        compares(j, of, op, values, missing),
+    ensures
+        get(j, "match"@) is None,
+        get(j, "as"@) is None,
+        get(j, "elements"@) is None,
+        get(j, "negated"@) is None,
+        get(j, "both_missing"@) is None,
+{
+    letters!["match" "as" "elements" "negated" "both_missing" "test" "op" "values" "missing" "case"
+        "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
     lemma_compares(j, of, op, values, missing);
     lemma_own_options(op, "match"@);
     lemma_own_options(op, "as"@);
