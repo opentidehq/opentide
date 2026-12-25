@@ -38,7 +38,7 @@
 //!   vendor's side), and a later lookup that no longer found it would create
 //!   a second. The tenant is listed again instead.
 //! - **[`Listings::after`]** is [`Listings::get`] for a caller that needs a
-//!   listing begun after a [`Moment`] (a create sent, a `404` answered): the
+//!   listing begun after a [`Moment`] (a create failed, a `404` answered): the
 //!   kept one when it was, else a new one, which replaces it.
 //! - **[`Listings::proving`]** is [`Listings::get`] for the lookup of a rule
 //!   whose recorded id the tenant answered not found (#4507): a kept listing
