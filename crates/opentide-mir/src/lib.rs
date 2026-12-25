@@ -211,6 +211,8 @@ pub use as_text::as_text;
 pub use asked::Asked;
 pub use cast::cast;
 pub use check::{Fault, Where, check};
+#[cfg(verus_keep_ghost)]
+pub use checked::is_form;
 pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
 pub use dates::{date_diff, date_part, fixed_zone};
