@@ -335,7 +335,7 @@ fn all_shown(all: &Vec<Raised>) -> Vec<RaisedAlert> {
         let of = &all[i];
         out.push(RaisedAlert {
             at: of.at,
-            rows: shown(&of.found.rows),
+            rows: shown(&of.rows),
             payload: map_again(&of.payload),
         });
         i += 1;
@@ -349,7 +349,7 @@ verus! {
 spec fn shows(of: Raised) -> formal::Alert {
     formal::Alert {
         at: of.at as int,
-        rows: shown_lines(rows_in(of.found)).to_multiset(),
+        rows: shown_lines(lines_of(of.rows@)).to_multiset(),
         payload: record_of(of.payload),
     }
 }

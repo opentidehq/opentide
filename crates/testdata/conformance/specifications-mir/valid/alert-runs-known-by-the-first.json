@@ -1,0 +1,25 @@
+{
+  "about": "an alert of several rows is known by the one the engine picks: here the first",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m"},
+      "unit": "run",
+      "suppression": {"for": "1h", "by": [{"field": "u"}], "missing_key": "same", "what": "alert"}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:20:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {"u": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:06:00Z", "fields": {"u": 2}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:15:00Z", "fields": {"u": 1}}
+    ]
+  },
+  "environment": {"pick": "first"},
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a", "b"]}]}]
+}

@@ -174,6 +174,9 @@ pub struct Config {
     pub platforms: IndexMap<String, Platform>,
     /// `exclusions.toml` across the configuration layers.
     pub exclusions: std::sync::Arc<opentide_schema::configuration::exclusions::WorkspaceExclusions>,
+    /// The event source of each rule in the Sysdig tenants' snapshots, which a
+    /// tuning's exclusions are compiled with.
+    pub sysdig_rule_sources: std::sync::Arc<opentide_core::sysdig::RuleSources>,
 }
 
 impl Config {
@@ -230,6 +233,7 @@ impl Config {
     ) -> Result<Self, ConfigError> {
         let mut config = Self::from_tree(&Json::from_node(resolved.tree.node()))?;
         config.exclusions = std::sync::Arc::clone(&resolved.exclusions);
+        config.sysdig_rule_sources = std::sync::Arc::clone(&resolved.sysdig_rule_sources);
         Ok(config)
     }
 

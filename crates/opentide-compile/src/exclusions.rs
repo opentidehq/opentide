@@ -539,7 +539,7 @@ pub(crate) fn written_block(
         .into_iter()
         .map(|entry| entry.exclusion)
         .collect();
-    let target = target(rule, platform);
+    let target = target(rule, platform).with_rule_sources(&cx.config.sysdig_rule_sources);
     written_with(base, &entries, &shared, &target, tenant, cx.today)
 }
 

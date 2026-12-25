@@ -38,13 +38,23 @@ pub(crate) struct Found {
     pub(crate) keys: Keys,
 }
 
-/// An alert raised.
+/// An alert that was raised, on its own or inside the one more alert of a
+/// `cap`, as later runs know it.
 #[verus_verify]
-pub(crate) struct Raised {
+pub(crate) struct Known {
     /// When.
     pub(crate) at: i64,
     /// The alert.
     pub(crate) found: Found,
+}
+
+/// An alert as a consumer gets it.
+#[verus_verify]
+pub(crate) struct Raised {
+    /// When.
+    pub(crate) at: i64,
+    /// Its rows.
+    pub(crate) rows: Vec<Line>,
     /// "One more alert, which holds the rest or the whole result."
     pub(crate) more: bool,
     /// What it shows.
@@ -67,6 +77,8 @@ pub(crate) struct Opened {
 pub(crate) struct Past {
     /// The alerts raised.
     pub(crate) raised: Vec<Raised>,
+    /// What counts as an earlier alert.
+    pub(crate) known: Vec<Known>,
     /// The rows of those that wait.
     pub(crate) waiting: Vec<Vec<Line>>,
     /// Those that are open.
@@ -117,8 +129,7 @@ pub open(crate) spec fn raised_is(
     &&& h.at == x.at
     &&& h.run.now == x.at
     &&& h.more == x.more
-    &&& h.rows == rows_in(x.found)
-    &&& is_known(x.found, found_in(f, h), rule)
+    &&& h.rows == lines_of(x.rows@)
     &&& record_of(x.payload) == payload_in(found_in(f, h), rule, h.rows)
 }
 
@@ -131,6 +142,30 @@ pub open(crate) spec fn raised_are(
 ) -> bool {
     &&& x.len() == h.len()
     &&& forall|i: int| 0 <= i < x.len() ==> raised_is(#[trigger] x[i], h[i], f, rule)
+}
+
+/// Whether both are the same earlier alert.
+pub open(crate) spec fn known_is(
+    x: Known,
+    h: formal::Raised,
+    f: World,
+    rule: means::Alert,
+) -> bool {
+    &&& h.at == x.at
+    &&& h.run.now == x.at
+    &&& h.rows == rows_in(x.found)
+    &&& is_known(x.found, found_in(f, h), rule)
+}
+
+/// Whether both are the same earlier alerts.
+pub open(crate) spec fn all_known_are(
+    x: Seq<Known>,
+    h: Seq<formal::Raised>,
+    f: World,
+    rule: means::Alert,
+) -> bool {
+    &&& x.len() == h.len()
+    &&& forall|i: int| 0 <= i < x.len() ==> known_is(#[trigger] x[i], h[i], f, rule)
 }
 
 /// An open alert, to the definition.
@@ -152,6 +187,7 @@ pub open(crate) spec fn counts_of(of: Seq<(i64, Vec<usize>)>) -> Seq<(int, Seq<n
 /// world.
 pub open(crate) spec fn past_is(of: Past, h: History, f: World, rule: means::Alert) -> bool {
     &&& raised_are(of.raised@, h.raised, f, rule)
+    &&& all_known_are(of.known@, h.known, f, rule)
     &&& waiting(h) == crate::plans::tables_of(of.waiting@)
     &&& all_opened(of.open@) == h.open
     &&& counts_of(of.counts@) == h.counts

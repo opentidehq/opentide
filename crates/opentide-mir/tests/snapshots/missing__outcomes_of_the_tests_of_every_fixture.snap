@@ -3,6 +3,8 @@ source: crates/opentide-mir/tests/missing.rs
 expression: told
 ---
 aggregates main[13]: of no filter
+alert-runs-failed main[1]: stays
+alert-runs-guardrail-of-a-plan all[1]: stays
 alert-stream main[1]: goes
 alert-stream-sources main[1]: goes
 any-value-of-the-row main[1]: goes

@@ -459,6 +459,24 @@ pub fn policy_types(fs: &dyn FileSystem, root: &Path) -> opentide_core::sysdig::
         .collect()
 }
 
+/// The event source of every rule in each tenant's committed snapshot in the
+/// workspace at `root` (`rules.json`), by tenant. A snapshot that cannot be
+/// read is left out, as a tenant without one: a tuning's exclusions are then
+/// compiled as those of a rule whose source is not known.
+pub fn rule_sources(fs: &dyn FileSystem, root: &Path) -> opentide_core::sysdig::RuleSources {
+    tenants(fs, root)
+        .into_iter()
+        .filter_map(|tenant| {
+            let rules: Vec<Rule> = read_file(fs, root, &tenant, "rules.json").ok().flatten()?;
+            let sources = rules
+                .into_iter()
+                .map(|rule| (rule.name, rule.source))
+                .collect();
+            Some((tenant, sources))
+        })
+        .collect()
+}
+
 /// Every tenant with a committed snapshot in the workspace at `root`, with
 /// what its snapshot defines ([`Snapshot::names`]). A snapshot that cannot be
 /// read is left out, and given to `unread` with why, for the caller to log:

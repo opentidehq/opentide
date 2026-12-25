@@ -1,0 +1,24 @@
+{
+  "about": "a run that fails leaves nothing: the next one raises what it would have",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"test": {"call": "cast", "args": [{"field": "n"}], "to": "int", "on_fail": "error"}, "op": "eq", "values": [{"const": 1}], "missing": true}}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "20m"},
+      "unit": "event",
+      "dedup": {"by": "events", "for": null}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:30:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z", "2026-01-01T00:30:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:06:00Z", "fields": {"n": "x"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:25:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:30:00Z", "events": ["c"]}]}]
+}

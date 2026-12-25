@@ -600,7 +600,12 @@ fn a_value_only_a_check_refuses_still_compiles() {
 /// A workspace whose rule holds `block` and whose Sysdig configuration has
 /// the tenant `lab` and `modifiers` (TOML: `[[modifiers]]` tables).
 fn workspace_with_modifiers(block: &str, modifiers: &str) -> Workspace {
-    let fs = Arc::new(MemoryFs::new());
+    workspace_on(MemoryFs::new(), block, modifiers)
+}
+
+/// The same, over the files `fs` holds.
+fn workspace_on(fs: MemoryFs, block: &str, modifiers: &str) -> Workspace {
+    let fs = Arc::new(fs);
     fs.create_dir("/ws/.opentide/configurations/platforms");
     fs.create_dir("/ws/objects/rules");
     fs.write(
@@ -635,7 +640,11 @@ fn workspace_with_modifiers(block: &str, modifiers: &str) -> Workspace {
 /// The dry run's entries of the rule for `tenants`, and the same rule's
 /// entry for no tenant (its modifiers do not apply).
 fn entries(block: &str, modifiers: &str, tenants: &[&str]) -> (Json, Json) {
-    let workspace = workspace_with_modifiers(block, modifiers);
+    entries_of(&workspace_with_modifiers(block, modifiers), tenants)
+}
+
+/// [`entries`] of the rule in `workspace`.
+fn entries_of(workspace: &Workspace, tenants: &[&str]) -> (Json, Json) {
     let owned = Owned::new(
         &Vocabularies::bundled(),
         &workspace.configuration().resolved,
@@ -951,6 +960,55 @@ fn a_tuning_takes_exclusions() {
     let (_, why) = tuning("Managed by Sysdig", is).unwrap_err();
     assert!(why.contains("exclusion_operator_unsupported"), "{why}");
     assert!(why.contains("`contains` compiles"), "{why}");
+}
+
+/// #5070: a tuning's entries compile by the source each tenant's snapshot
+/// gives the rule, which a deploy reads with the configuration; a run for no
+/// tenant takes what one of them takes.
+#[test]
+fn a_tunings_exclusions_are_by_each_tenants_snapshot() {
+    let sent = |filter: &str, tenants: &[(&str, &str)]| {
+        let fs = MemoryFs::new();
+        for (tenant, source) in tenants {
+            let folder = format!("/ws/.opentide/catalogs/sysdig/{tenant}");
+            fs.write(format!("{folder}/meta.json"), "{}");
+            fs.write(
+                format!("{folder}/rules.json"),
+                format!(r#"[{{"ids": [1], "name": "Mine", "source": "{source}", "tunings": []}}]"#),
+            );
+        }
+        let block = format!(
+            "    status: STAGING\n    append_to_rule: Mine\n    exclusions:\n{}",
+            exclusion("a", "", filter)
+        );
+        let workspace = workspace_on(fs, &block, "");
+        let (lab, offline) = entries_of(&workspace, &["lab"]);
+        (lab.to_compact(), offline.to_compact())
+    };
+    let glob = "\"comps\":[\"glob\"],\"values\":[[\"[nN][cC]\"]]";
+    let is = "{field: proc.name, is: nc}";
+    let (lab, offline) = sent(is, &[("lab", "syscall")]);
+    assert!(lab.contains(glob), "{lab}");
+    assert!(offline.contains(glob), "{offline}");
+    // Another tenant's snapshot says nothing of `lab`.
+    let refused = "exclusion_operator_unsupported";
+    let (lab, offline) = sent(is, &[("a", "windows"), ("b", "syscall")]);
+    assert!(lab.contains(refused), "{lab}");
+    assert!(offline.contains(glob), "{offline}");
+    let (lab, offline) = sent(is, &[("lab", "windows")]);
+    assert!(lab.contains("on a windows rule"), "{lab}");
+    assert!(offline.contains("on a windows rule"), "{offline}");
+    let contains = "{field: proc.name, contains: nc}";
+    assert!(
+        sent(contains, &[("lab", "syscall")])
+            .0
+            .contains("*[nN][cC]*")
+    );
+    assert!(
+        sent(contains, &[("lab", "windows")])
+            .0
+            .contains("icontains")
+    );
 }
 
 /// A Falco list's name in a value would become its items, inside quotes too:

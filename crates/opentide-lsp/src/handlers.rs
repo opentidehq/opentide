@@ -1237,6 +1237,9 @@ fn snapshot_changed(session: &Session, path: &str, sysdig: bool) {
     if let Some(root) = session.root_for(path).and_then(|i| session.roots.get(i)) {
         if sysdig {
             root.drop_sysdig();
+            // The exclusions of a tuning compile by the source its snapshot
+            // gives the rule.
+            root.checks.borrow_mut().changed([PathBuf::from(path)]);
         }
         root.drop_splunk();
     }
