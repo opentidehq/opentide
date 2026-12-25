@@ -106,9 +106,10 @@ impl Reads {
                     continue;
                 };
                 let kind = <Lang as rowan::Language>::kind_from_raw(token.kind());
-                if matches!(kind, K::IDENT | K::QUOTED_IDENT)
-                    && let Some(places) = reads.names.get_mut(name_of(kind, token.text()))
-                {
+                // After `kind=inner`, a table's `['x']` is a bracket and a string.
+                let names = matches!(kind, K::IDENT | K::QUOTED_IDENT)
+                    || kind == K::STRING && node.kind() == K::TABLE_REF;
+                if names && let Some(places) = reads.names.get_mut(name_of(kind, token.text())) {
                     places.push(usize::from(node.text_range().start()));
                 }
             }
@@ -237,7 +238,7 @@ mod tests {
             "let x = T | take 1; ['x'] | take 1",
             "let x = T | take 1; [\"x\"] | take 1",
             "let ['x'] = 1; T | where a > x",
-            "let x = T | take 1; ['x'] | take 1",
+            "let x = T | take 1; T | join kind=inner ['x'] on a",
             // By another definition, a function's body and a parameter's default.
             "let x = 1; let y = x; T | where a > y",
             "let x = 1; let f = () { x }; T | where a > f()",
