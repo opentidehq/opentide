@@ -512,7 +512,12 @@ impl Lower<'_> {
     fn computed(&mut self, left: Val, operator: K, right: &SyntaxNode) -> Val {
         // A month has no fixed length, and neither has a date plus one.
         let months = matches!(self.span(right), Some(Length::Months(_)));
-        if months || matches!(left.ty, Ty::Other | Ty::Ip | Ty::Version) {
+        if months
+            || matches!(
+                left.ty,
+                Ty::Other | Ty::Ip | Ty::Version | Ty::Vector | Ty::Summary
+            )
+        {
             let sign = if operator == K::PLUS { "+" } else { "-" };
             let of = pure(sign, vec![left.term, Term::text(&self.of(right))]);
             return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
@@ -960,11 +965,16 @@ impl Lower<'_> {
                 let key = self.string(key)?;
                 let field = self.value(field);
                 let column = field.column().filter(|_| !field.one)?;
-                Val {
-                    term: Term::field(&format!("{column}.{key}"), None),
-                    ty: Ty::Text,
-                    one: false,
-                }
+                // The index holds each value of a `flattened` field as a text,
+                // whatever the event had.
+                let text = Term::call("cast", vec![Term::element("v")]).with("to", "string");
+                let all = Term::call(
+                    "list_map",
+                    vec![Term::field(&format!("{column}.{key}"), None)],
+                )
+                .with("as", "v")
+                .with("do", text);
+                some_of_it(all, Ty::Text)
             }
             "mv_union" => {
                 let given = args.iter().map(|n| self.value(n)).collect::<Vec<_>>();
@@ -1905,10 +1915,15 @@ fn equal(of: Val, values: Vec<Val>) -> Predicate {
         ty => ty,
     };
     let of = converted(&of, ty);
-    if ty == Ty::Unknown && values.iter().any(finer) {
+    // A vector is compared whole, where a list of anything else has no answer.
+    let vector = ty == Ty::Vector || values.iter().any(|v| v.ty == Ty::Vector);
+    if vector || (ty == Ty::Unknown && values.iter().any(finer)) {
         let mut args = vec![of.term];
         args.extend(values.into_iter().map(|v| v.term));
-        return Predicate::truth(Term::boxed(pure("==", args)));
+        // A test of what the box gives, so that `!=` can negate it.
+        let same = Term::boxed(pure("==", args));
+        let yes = vec![Term::constant(Constant::Bool(true))];
+        return Predicate::test(same, Op::Eq(None), yes, Truth::Unknown);
     }
     let mut each = Vec::new();
     for value in values {

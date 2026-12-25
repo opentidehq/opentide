@@ -209,6 +209,17 @@ impl Lower<'_> {
                 .of_constant(function, &of, here)
                 .unwrap_or_else(|| self.collected(function, args));
         }
+        // `COUNT` of a vector counts rows, and `SUM` adds them place by place.
+        // Of a summary each counts what the value stands for. No aggregate of
+        // the MIR does either.
+        if matches!(ty, Ty::Vector | Ty::Summary)
+            && !matches!(
+                function,
+                "first" | "last" | "earliest" | "latest" | "present" | "absent"
+            )
+        {
+            return self.collected(function, args);
+        }
         let rank = self.rank(&of);
         match function {
             "count" => Val::one(self.made(Agg::Count(term), each), Ty::Long),
@@ -326,16 +337,18 @@ impl Lower<'_> {
                     }),
                     _ => return self.collected(function, args),
                 };
-                let there = Predicate::present(by.term.again());
                 let newest = matches!(function, "last" | "latest");
                 let by = end(by, newest);
-                let order = Order(vec![(by, Dir::Asc.into(), Place::First.into())]);
+                // A row without `by` is read only where no row has one: it
+                // stands at the end that is not taken.
+                let missing = if newest { Place::First } else { Place::Last };
+                let order = Order(vec![(by, Dir::Asc.into(), missing.into())]);
                 let agg = if newest {
                     Agg::Last(term, order.into())
                 } else {
                     Agg::First(term, order.into())
                 };
-                let how = |of: Aggregate| here(of).only(there).with("skip_missing", false);
+                let how = |of: Aggregate| here(of).with("skip_missing", false);
                 Val {
                     term: self.made(agg, how),
                     ty,
@@ -413,7 +426,16 @@ impl Lower<'_> {
                 value.term
             } else {
                 let place = self.s.place(at(arg));
-                let how = |of: Aggregate| of.with("elements", "each").at(place, &[]);
+                // Each value of a list is one, but a vector is one as a whole.
+                let whole = value.ty == Ty::Vector;
+                let how = |of: Aggregate| {
+                    let of = if whole {
+                        of
+                    } else {
+                        of.with("elements", "each")
+                    };
+                    of.at(place, &[])
+                };
                 self.made(Agg::List(value.term), how)
             }));
         }

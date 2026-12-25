@@ -35,6 +35,11 @@ pub enum Ty {
     Ip,
     /// `version`.
     Version,
+    /// `dense_vector`: numbers that are compared as one value.
+    Vector,
+    /// `aggregate_metric_double`, `exponential_histogram` and `tdigest`: one
+    /// value that stands for many, which the aggregates read.
+    Summary,
     /// Any other.
     Other,
 }
@@ -52,6 +57,8 @@ impl Ty {
             "duration" => Self::Span,
             "ip" => Self::Ip,
             "version" => Self::Version,
+            "dense_vector" => Self::Vector,
+            "summary" => Self::Summary,
             _ => Self::Unknown,
         }
     }
@@ -69,6 +76,8 @@ impl Ty {
             "date_nanos" => Self::Unknown,
             "ip" => Self::Ip,
             "version" => Self::Version,
+            "dense_vector" => Self::Vector,
+            "aggregate_metric_double" | "exponential_histogram" | "tdigest" => Self::Summary,
             _ => Self::Other,
         }
     }

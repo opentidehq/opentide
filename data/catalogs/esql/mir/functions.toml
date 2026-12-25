@@ -445,9 +445,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["field_extract"]
 gives = "keyword*"
-code = "The key of a `flattened` field, as a column `field.key`, where the query writes the key; else a box."
+code = "The key of a `flattened` field, as a column `field.key` whose values are read as texts, where the query writes the key; else a box."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/field_extract and Elasticsearch 9.5.6: the value of a key; null for an object"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/field_extract and Elasticsearch 9.5.6: the value of a key, a number or a boolean as its text; null for an object"
 
 # Dates ----------------------------------------------------------------------
 
@@ -776,10 +776,26 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 
 [[row]]
 of = "function"
-names = ["to_aggregate_metric_double", "to_cartesianpoint", "to_cartesianshape", "to_counter", "to_date_range", "to_dense_vector", "to_exponential_histogram", "to_gauge", "to_geohash", "to_geohex", "to_geopoint", "to_geoshape", "to_geotile", "to_range", "to_tdigest"]
+names = ["to_cartesianpoint", "to_cartesianshape", "to_counter", "to_date_range", "to_gauge", "to_geohash", "to_geohex", "to_geopoint", "to_geoshape", "to_geotile", "to_range"]
 box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
 status = "documented"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions: the MIR has no such type"
+
+[[row]]
+of = "function"
+names = ["to_dense_vector"]
+gives = "dense_vector*"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions/to_dense_vector and Elasticsearch 9.5.6: == and != compare the whole vector, so they are a box too"
+
+[[row]]
+of = "function"
+names = ["to_aggregate_metric_double", "to_exponential_histogram", "to_tdigest"]
+gives = "summary"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/type-conversion-functions and Elasticsearch 9.5.6: COUNT, SUM, MIN, MAX and AVG read the values that one stands for, so they are a box too"
 
 # Full text ------------------------------------------------------------------
 
@@ -913,9 +929,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 [[row]]
 of = "function"
 names = ["first", "last"]
-code = "The value of the first or last row by the second argument, a list whole and null too; rows without that argument are passed over."
+code = "The value of the first or last row by the second argument, a list whole and null too; rows without that argument are passed over, unless none has it."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/first and Elasticsearch 9.5.6"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/first and Elasticsearch 9.5.6: FIRST over rows that all lack the second argument gives the value of one of them"
 
 [[row]]
 of = "function"
