@@ -207,16 +207,19 @@ source = ["src/opentide"]
 relative_files = true
 
 [tool.coverage.report]
-fail_under = 85.0
+# Every statement runs in a test, or says beside it why it cannot (docs/internal/test-strength.md,
+# "The rule"; #5255). A line added without a test fails the `python` job.
+fail_under = 100
 show_missing = true
 skip_covered = true
 precision = 1
+# Replaces coverage's own list, so that `pragma: no cover` excuses nothing: a reason is the only way.
 exclude_lines = [
-    "pragma: no cover",
+    # `# uncovered(<cause>): <reason>`, the comment lines after it and the line it stands above (the
+    # whole block when that line opens one). `cargo xtask coverage reasons` checks the cause.
+    '^[ \t]*# uncovered\([a-z-]+\): .+\n(?:[ \t]*#.*\n)*.*$',
+    # Imports for the type checker, which no run reaches.
     "if TYPE_CHECKING:",
-    "if __name__ == .__main__.:",
-    "raise NotImplementedError",
-    "@abstractmethod",
 ]
 
 [tool.coverage.html]
