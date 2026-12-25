@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use opentide_core::codes;
+use opentide_core::datasets::{self, DeclaredDatasets};
 use opentide_core::json::{Json, Object};
 use opentide_kql::{filters, kql_string};
 use opentide_schema::configuration::exclusions::{
@@ -36,6 +37,7 @@ use super::lifetime::{Base, Written};
 use super::objects::Subject;
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::exclusions::{self as compiler, Culprit, Unsafe, Variant};
+use crate::fs::FileSystem;
 
 /// What the checks read besides the rule.
 #[derive(Debug, Clone)]
@@ -51,6 +53,8 @@ pub struct Context {
     pub file: Arc<WorkspaceExclusions>,
     /// The event source of each rule in the Sysdig tenants' snapshots.
     pub sysdig_rule_sources: Arc<opentide_core::sysdig::RuleSources>,
+    /// The datasets `visibility.toml` declares, whose columns are not unknown.
+    pub declared: Arc<DeclaredDatasets>,
 }
 
 impl Default for Context {
@@ -62,8 +66,21 @@ impl Default for Context {
             tenants: BTreeMap::new(),
             file: Arc::default(),
             sysdig_rule_sources: Arc::default(),
+            declared: Arc::default(),
         }
     }
+}
+
+/// The datasets the workspace's `visibility.toml` declares. A file that does
+/// not read is the `configuration` check's finding, and declares nothing.
+pub fn declared_datasets(fs: &dyn FileSystem, root: &Path) -> Arc<DeclaredDatasets> {
+    let file = root.join(".opentide/configurations/visibility.toml");
+    let declared = fs
+        .read(&file)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| DeclaredDatasets::from_visibility(&text).ok());
+    Arc::new(declared.unwrap_or_default())
 }
 
 /// The `[[tenants]]` names of each of `enabled` in the merged `platforms`
@@ -194,6 +211,37 @@ impl Block<'_> {
     fn warning(&mut self, code: &'static str, index: usize, key: Option<&str>, message: String) {
         let diagnostic = self.placed(Diagnostic::warning(code, message), index, key);
         self.warnings.push(diagnostic);
+    }
+
+    /// `exclusion_field_unknown` for each condition of `entry` on a field the
+    /// platform's catalogue does not have, where the entry compiles.
+    fn unknown_fields(&mut self, entry: &Entry, root: Node<'_>, block: &Json, context: &Context) {
+        let Entry { index, exclusion } = entry;
+        let live = exclusion
+            .expires
+            .as_deref()
+            .and_then(exclusion::date)
+            .is_none_or(|expires| context.today <= expires);
+        let Some(target) = self.target.as_ref() else {
+            return;
+        };
+        if !exclusion.enabled
+            || !live
+            || self.refusal.is_some()
+            || target.adds_alerts(exclusion, false).is_some()
+        {
+            return;
+        }
+        for (condition, why) in unknown_of(context, target, root, block, exclusion) {
+            let message = format!("exclusion `{}`: {why}", exclusion.name);
+            let mut diagnostic = self.placed(
+                Diagnostic::warning(codes::EXCLUSION_FIELD_UNKNOWN, message),
+                *index,
+                Some("match"),
+            );
+            diagnostic.field_path.push(condition.to_string());
+            self.warnings.push(diagnostic);
+        }
     }
 
     /// The tenants `entry` names that the platform does not have, and a tenant
@@ -523,6 +571,45 @@ fn file_adds_alerts(
     target.adds_alerts(&entry.on(platform)?, true)
 }
 
+/// `exclusion_field_unknown` of `entry` of the file in the `platform` blocks
+/// it reaches, `reached`: one for each condition and reason, by condition,
+/// with the rules that meet it.
+fn file_unknown_fields<'a, 'r: 'a>(
+    context: &Context,
+    entry: &WorkspaceExclusion,
+    platform: &str,
+    reached: impl Iterator<Item = &'a (&'r str, Node<'r>)>,
+    rules: impl Iterator<Item = (&'r str, Node<'r>)> + Clone,
+) -> Vec<(usize, String)> {
+    let (Some(id), Some(exclusion)) = (PlatformId::parse(platform), entry.on(platform)) else {
+        return Vec::new();
+    };
+    let mut unknown: IndexMap<(usize, String), Vec<&str>> = IndexMap::new();
+    for &(uuid, block) in reached {
+        let Some((_, root)) = rules.clone().find(|(other, _)| *other == uuid) else {
+            continue;
+        };
+        let block = Json::from_node(block);
+        let target = compiler::Target::of(id, Some(&block), label(root, uuid));
+        if compiler::refusal(platform, Some(&block)).is_some()
+            || target.adds_alerts(&exclusion, true).is_some()
+        {
+            continue;
+        }
+        for found in unknown_of(context, &target, root, &block, &exclusion) {
+            unknown.entry(found).or_default().push(uuid);
+        }
+    }
+    unknown
+        .into_iter()
+        .map(|((condition, why), uuids)| {
+            let (name, uuids) = (&entry.name, uuids.join(", "));
+            let message = format!("exclusion `{name}`: {why}, in rule {uuids}");
+            (condition, message)
+        })
+        .collect()
+}
+
 /// The findings of the entries of `exclusions.toml` against `rules`, each a
 /// rule's uuid and document root: errors, then warnings. `platforms` is the
 /// merged platform configuration, `shown` gives a layer's file as findings
@@ -604,6 +691,14 @@ pub(super) fn file_issues<'r>(
                         placed(found.object(uuid, "rule"), &["match", platform])
                     }),
                 );
+            }
+            let blocks = reached_blocks.iter().filter(|_| live);
+            let unknown = file_unknown_fields(context, entry, platform, blocks, rules.clone());
+            for (condition, message) in unknown {
+                warnings.push(placed(
+                    Diagnostic::warning(codes::EXCLUSION_FIELD_UNKNOWN, message),
+                    &["match", platform, &condition.to_string()],
+                ));
             }
             // One finding per reason: the platform's, or a kind of rule's.
             let mut refused: IndexMap<String, Vec<&str>> = IndexMap::new();
@@ -703,6 +798,7 @@ pub(super) fn issues(
                 .and_then(|entries| entries.get(entry.index))
                 .unwrap_or(&Json::Null);
             found.dates(entry, written, context);
+            found.unknown_fields(entry, root, &json, context);
         }
         let enabled: Vec<(usize, &Exclusion)> = read
             .entries
@@ -792,10 +888,7 @@ pub fn compiled_block(
     let name = platform.as_str();
     let block = Json::from_node(root.get("configurations")?.get(name)?);
     let bases = instead.query.map_or_else(
-        || match platform {
-            PlatformId::Harfanglab => sigma_document(root).into_iter().collect(),
-            _ => block_queries(&block, platform),
-        },
+        || bases(root, &block, platform),
         |query| vec![query.to_owned()],
     );
     if bases.is_empty() {
@@ -851,6 +944,33 @@ pub fn compiled_block(
         ),
         query_path,
     })
+}
+
+/// The queries the entries of a `platform` block are compiled into.
+fn bases(root: Node<'_>, block: &Json, platform: PlatformId) -> Vec<String> {
+    match platform {
+        PlatformId::Harfanglab => sigma_document(root).into_iter().collect(),
+        _ => block_queries(block, platform),
+    }
+}
+
+/// [`compiler::unknown_fields`] of `entry` in each query of the block, a
+/// condition once, with the workspace's declared datasets in use.
+fn unknown_of(
+    context: &Context,
+    target: &compiler::Target,
+    root: Node<'_>,
+    block: &Json,
+    entry: &Exclusion,
+) -> BTreeMap<usize, String> {
+    let _declared = datasets::scope_shared(Arc::clone(&context.declared));
+    let mut found = BTreeMap::new();
+    for base in bases(root, block, target.platform()) {
+        for (condition, why) in compiler::unknown_fields(target, block, &base, entry) {
+            found.entry(condition).or_insert(why);
+        }
+    }
+    found
 }
 
 /// Where a `platform` block writes its query, or the list of its queries.

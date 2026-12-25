@@ -282,6 +282,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exclusion_expired`](#exclusion_expired) | An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it. |
 | [`exclusion_expiring`](#exclusion_expiring) | An exclusion expires within `warn_before` of `exclusions.toml` (14 days by default); from the day after its `expires`, a deploy no longer applies it. |
 | [`exclusion_field`](#exclusion_field) | A condition's `field` is not a field name of the block's language. |
+| [`exclusion_field_unknown`](#exclusion_field_unknown) | An applicable exclusion's condition is on a field that opentide's catalogue of the platform does not have. |
 | [`exclusion_invalid`](#exclusion_invalid) | An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list. |
 | [`exclusion_let`](#exclusion_let) | A `let` of an exclusion cannot be written into the query. |
 | [`exclusion_lifetime`](#exclusion_lifetime) | An exclusion's `expires` is too far ahead to be reviewed. |
@@ -5896,6 +5897,40 @@ exclusions:
 ### How to fix
 
 Name one column or property. A condition on an expression is a `raw` filter.
+
+## exclusion_field_unknown
+
+An applicable exclusion's condition is on a field that opentide's catalogue of the platform does not have.
+
+Severity: warning. Reported by `opentide validate` (check `schema`) and the language server.
+
+A tenant can add fields, so the entry still deploys. If the field does not exist, the entry excludes nothing, or, on Sentinel and Defender, the deployed query fails.
+
+The warning is given only where opentide can tell:
+
+| Platform | What is looked up |
+|----------|-------------------|
+| Sentinel, Defender | The columns of the query's tables, with the columns the query adds and those `visibility.toml` declares. A custom or unknown table, a `_CF` column, a column starting with `_` and the rows of an ASIM parser say nothing |
+| Elastic | A near miss of an ECS field, where every index of the rule holds ECS documents. `labels.*` and other custom fields say nothing |
+| Splunk (data models), Carbon Black Cloud, Graylog, Exabeam, CrowdStrike, SentinelOne, HarfangLab | What the language's own check says of the field |
+
+Google SecOps and Sysdig refuse an unknown field as an error (`exclusion_query`, `exclusion_field`). Datadog attributes are the tenant's own, so nothing is said.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match:
+      - field: ScannerName   # not a column of SigninLogs
+        is: scanner-01
+```
+
+### How to fix
+
+Name a field of the platform, the near one the message offers when that is what you meant. Where your tenant does have the field, declare the column in `visibility.toml` (Sentinel, Defender and Elastic), or keep the entry as it is.
 
 ## exclusion_invalid
 

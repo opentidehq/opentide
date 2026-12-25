@@ -5404,6 +5404,217 @@ configurations:
         assert_eq!(exclusion_codes(&taken), []);
     }
 
+    /// The `exclusion_*` findings of a `platform` rule whose block is `block`
+    /// and holds one entry on `field`.
+    fn on_field(platform: &str, block: &str, field: &str) -> Vec<(String, Severity, String)> {
+        let fs = excluding(platform, "      []\n");
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  {platform}:\n    status: X\n{block}    exclusions:\n      \
+                 - name: a\n        reason: r\n        owner: o\n        \
+                 match: [{{field: '{field}', is: b}}]\n",
+                rule(U1, "A")
+            ),
+        );
+        exclusion_codes(&on_pinned_day(&fs))
+            .into_iter()
+            .map(|(code, severity, path)| (code.to_owned(), severity, path))
+            .collect()
+    }
+
+    fn unknown_at(platform: &str) -> Vec<(String, Severity, String)> {
+        vec![(
+            "exclusion_field_unknown".to_owned(),
+            Severity::Warning,
+            format!("configurations.{platform}.exclusions.0.match.0"),
+        )]
+    }
+
+    /// exclusions 1.0, diagnostics: on KQL a field that is no column of the
+    /// query's tables warns, and whatever opentide has no schema for does not.
+    #[test]
+    fn a_kql_column_no_table_has_warns() {
+        for (query, field) in [
+            ("SigninLogs", "NoSuchColumn"),
+            ("SigninLogs", "NoSuch.property"),
+            ("union SigninLogs, AuditLogs", "NoSuchColumn"),
+        ] {
+            let block = format!("    query: {query}\n");
+            assert_eq!(
+                on_field("sentinel", &block, field),
+                unknown_at("sentinel"),
+                "{query} {field}"
+            );
+        }
+        assert_eq!(
+            on_field(
+                "microsoft_defender",
+                "    query: DeviceProcessEvents\n",
+                "NoSuchColumn"
+            ),
+            unknown_at("microsoft_defender")
+        );
+        for (query, field) in [
+            ("SigninLogs", "UserPrincipalName"),
+            ("SigninLogs", "DeviceDetail.browser"),
+            // Standard and data collection rule columns.
+            ("SigninLogs", "TenantId"),
+            ("SigninLogs", "_ResourceId"),
+            ("SigninLogs", "Extra_CF"),
+            // The query makes it.
+            ("SigninLogs | parse UserAgent with * \"x\" Ver", "Ver"),
+            ("SigninLogs | extend Mine = UserId", "Mine"),
+            // No schema.
+            ("Custom_CL", "NoSuchColumn"),
+            ("SigninLogs | union Custom_CL", "NoSuchColumn"),
+            ("SigninLogs | join (Custom_CL) on UserId", "NoSuchColumn"),
+            ("SigninLogs | evaluate bag_unpack(DeviceDetail)", "browser"),
+            ("MyFunction()", "NoSuchColumn"),
+            ("_Im_Dns", "NoSuchColumn"),
+        ] {
+            let block = format!("    query: '{query}'\n");
+            assert_eq!(on_field("sentinel", &block, field), [], "{query} {field}");
+        }
+        // Refused already, so not warned about too.
+        for (query, field, code) in [
+            (
+                "SigninLogs | project UserId",
+                "NoSuchColumn",
+                "exclusion_field",
+            ),
+            ("SigninLogs", "UserPrincipalNme", "exclusion_query"),
+        ] {
+            let block = format!("    query: {query}\n");
+            let codes: Vec<String> = on_field("sentinel", &block, field)
+                .into_iter()
+                .map(|(code, ..)| code)
+                .collect();
+            assert_eq!(codes, [code], "{query} {field}");
+        }
+    }
+
+    /// A column `visibility.toml` declares on a table is not unknown.
+    #[test]
+    fn a_declared_column_is_not_unknown() {
+        let fs = excluding("sentinel", "      []\n");
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sentinel:\n    status: X\n    query: SigninLogs\n    \
+                 exclusions:\n{}",
+                rule(U1, "A"),
+                entry("a", "        expires: 2026-12-01\n")
+            ),
+        );
+        let codes = |fs: &Arc<MemoryFs>| {
+            exclusion_codes(&on_pinned_day(fs))
+                .into_iter()
+                .map(|(code, ..)| code.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(codes(&fs), ["exclusion_field_unknown"]);
+        fs.write(
+            "/ws/.opentide/configurations/visibility.toml",
+            "[[logsources]]\nname = \"SigninLogs\"\ndescription = \"d\"\n\
+             system = \"sentinel\"\n\n[logsources.columns]\nA = { type = \"string\" }\n",
+        );
+        assert_eq!(codes(&fs), Vec::<String>::new());
+    }
+
+    /// The warning names the entry, the field and the schema, and is on the
+    /// entry of `exclusions.toml` too.
+    #[test]
+    fn an_unknown_column_is_named_with_its_entry_and_schema() {
+        let fs = excluding("sentinel", "      []\n");
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sentinel:\n    status: X\n    query: SigninLogs\n",
+                rule(U1, "A")
+            ),
+        );
+        fs.write(
+            "/ws/.opentide/configurations/exclusions.toml",
+            format!(
+                "[[exclusions]]\nname = \"a\"\nreason = \"r\"\nowner = \"o\"\n\
+                 expires = 2026-12-01\n[exclusions.conditions]\nrules = [\"{U1}\"]\n\
+                 [[exclusions.match.sentinel]]\nfield = \"NoSuchColumn\"\nis = \"b\"\n"
+            ),
+        );
+        let validation = on_pinned_day(&fs);
+        assert_eq!(
+            exclusion_codes(&validation),
+            [(
+                "exclusion_field_unknown",
+                Severity::Warning,
+                "exclusions.0.match.sentinel.0".to_owned()
+            )]
+        );
+        let found = all(&validation);
+        let warning = found
+            .iter()
+            .find(|d| d.code == "exclusion_field_unknown")
+            .unwrap();
+        for part in ["exclusion `a`", "`NoSuchColumn`", "SigninLogs", U1] {
+            assert!(warning.message.contains(part), "{}", warning.message);
+        }
+    }
+
+    /// The other catalogues say what their language's own check says: ECS a
+    /// near miss on ECS indices, Graylog, Exabeam and SentinelOne theirs.
+    /// YARA-L refuses an unknown UDM field already.
+    #[test]
+    fn a_field_a_language_catalogue_lacks_warns() {
+        let elastic =
+            |index: &str| format!("    type: query\n    query: 'a: b'\n    index: [{index}]\n");
+        let esql = |query: &str| format!("    type: esql\n    query: '{query}'\n");
+        let graylog = "    query: 'source_ip:a'\n".to_owned();
+        let exabeam = "    sequences:\n      - name: s\n        \
+                       query: 'activity_type:\"authentication\"'\n"
+            .to_owned();
+        let sentinel_one = "    condition:\n      type: Events\n      single_event:\n        \
+                            query: \"event.type = 'x'\"\n"
+            .to_owned();
+        for (platform, block, field) in [
+            ("elastic", elastic("logs-endpoint.*"), "process.nmae"),
+            ("elastic", esql("FROM logs-endpoint.*"), "process.nmae"),
+            ("graylog", graylog.clone(), "soruce_ip"),
+            ("exabeam", exabeam.clone(), "no_such_field"),
+            ("sentinel_one", sentinel_one.clone(), "event.typ"),
+        ] {
+            assert_eq!(
+                on_field(platform, &block, field),
+                unknown_at(platform),
+                "{platform} {field}"
+            );
+        }
+        for (platform, block, field) in [
+            ("elastic", elastic("logs-endpoint.*"), "process.name"),
+            ("elastic", elastic("logs-endpoint.*"), "labels.nmae"),
+            ("elastic", elastic("logs-endpoint.*"), "vendor.thing"),
+            // Not an ECS index.
+            ("elastic", elastic("winlogbeat-x"), "process.nmae"),
+            (
+                "elastic",
+                esql("FROM logs-endpoint.* | EVAL process.nmae = 1"),
+                "process.nmae",
+            ),
+            ("graylog", graylog, "source_ip"),
+            ("exabeam", exabeam, "c_mine"),
+            ("sentinel_one", sentinel_one, "event.type"),
+        ] {
+            assert_eq!(on_field(platform, &block, field), [], "{platform} {field}");
+        }
+        let udm = "    events: |\n      $e.metadata.event_type = \"USER_LOGIN\"\n    \
+                   condition: $e\n";
+        let codes: Vec<String> = on_field("google_secops", udm, "$e.principal.hostnme")
+            .into_iter()
+            .map(|(code, ..)| code)
+            .collect();
+        assert_eq!(codes, ["exclusion_query"]);
+    }
+
     /// google-secops-1.0, "Exclusions": an entry is a line of `events`, so it
     /// reads one of its event variables, and the compiled section passes the
     /// YARA-L check.
