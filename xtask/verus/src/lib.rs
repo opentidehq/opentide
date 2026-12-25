@@ -26,6 +26,7 @@ pub mod compare;
 pub mod doc;
 pub mod fmt;
 pub mod pin;
+pub mod reasons;
 pub mod scope;
 pub mod timings;
 pub mod unsafe_gate;
