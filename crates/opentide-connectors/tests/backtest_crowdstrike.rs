@@ -1788,6 +1788,11 @@ async fn a_cancelled_run_does_not_wait_for_a_slot_and_starts_nothing() {
 
 // --- through the real `execute` -----------------------------------------------
 
+/// Held by each test that runs the executor: every stand-in is the tenant
+/// `soc`, whose two permits the process shares, and two tests that each hold
+/// one while they wait for a second job would wait for ever.
+static EXECUTOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The executor on a plan of one row query, whose job never finishes, with
 /// `cancel` and `budget`.
 async fn executed(
@@ -1889,6 +1894,7 @@ async fn assert_each_job_stopped_once(stand: &Stand) {
 /// before the run returns.
 #[tokio::test]
 async fn execute_cancelled_during_a_poll_stops_the_job_before_it_returns() {
+    let _alone = EXECUTOR.lock().await;
     let stand = Stand::new().await;
     stand
         .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
@@ -1913,6 +1919,7 @@ async fn execute_cancelled_during_a_poll_stops_the_job_before_it_returns() {
 /// So it does when the run's time is up.
 #[tokio::test]
 async fn execute_past_its_deadline_during_a_poll_stops_the_job_before_it_returns() {
+    let _alone = EXECUTOR.lock().await;
     let stand = Stand::new().await;
     stand
         .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
@@ -1929,6 +1936,7 @@ async fn execute_past_its_deadline_during_a_poll_stops_the_job_before_it_returns
 /// either, though nobody settles the run.
 #[tokio::test]
 async fn a_dropped_execute_stops_its_jobs() {
+    let _alone = EXECUTOR.lock().await;
     let stand = Stand::new().await;
     stand
         .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
@@ -1942,7 +1950,8 @@ async fn a_dropped_execute_stops_its_jobs() {
             }
         } => {}
     }
-    while stand.stops().await < 2 {
+    let given_up = Instant::now() + Duration::from_secs(5);
+    while stand.stops().await < 2 && Instant::now() < given_up {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_each_job_stopped_once(&stand).await;
@@ -1952,6 +1961,7 @@ async fn a_dropped_execute_stops_its_jobs() {
 /// runs out of time leaves no job either.
 #[tokio::test]
 async fn a_retention_read_past_its_deadline_stops_its_job() {
+    let _alone = EXECUTOR.lock().await;
     let stand = Stand::new().await;
     stand
         .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
