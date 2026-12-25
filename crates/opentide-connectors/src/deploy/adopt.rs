@@ -700,7 +700,7 @@ fn settled(
 }
 
 /// [`settle`] on a create the tenant did not confirm: *marked* are the ids a
-/// listing read whole after it was sent holds under its marker.
+/// listing begun after it failed, and read whole, holds under its marker.
 pub(crate) fn settle_unconfirmed(marked: Vec<String>) -> Settled<std::convert::Infallible> {
     let found = Ok(Listing::Complete(marked));
     settle(Operation::Create, None, true, &[], found)

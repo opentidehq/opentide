@@ -1780,3 +1780,84 @@ fn record_bindings_lists_each_bound_and_retiring_id() {
     }
     assert_eq!(unusable, [format!("{OTHER}.json")]);
 }
+
+#[test]
+fn a_record_that_is_not_utf8_cannot_be_read() {
+    let fs = MemoryFs::new();
+    let path = record_dir(Path::new(WS)).join(format!("{UUID}.json"));
+    fs.write(&path, vec![0xff_u8, 0xfe]);
+    let error = DeploymentRecord::from_file(&fs, &path, Some(UUID)).expect_err("not text");
+    assert_eq!(error.code, "deployment_state_shape");
+    assert!(
+        error
+            .message
+            .contains("cannot be read as JSON: invalid utf-8"),
+        "{error}"
+    );
+}
+
+/// The `changes` of a record in memory are held to the rules of the file.
+#[test]
+fn a_change_map_out_of_shape_is_refused_in_memory() {
+    let base = read(&record_text(|_| {})).expect("reads");
+    let refused = |edit: &dyn Fn(&mut DeploymentRecord)| {
+        let mut record = base.clone();
+        edit(&mut record);
+        record.validate().expect_err("refused").message
+    };
+    let message = refused(&|record| {
+        record.changes.insert("splunk".into(), IndexMap::new());
+    });
+    assert!(
+        message.contains("changes.splunk has no tenant"),
+        "{message}"
+    );
+    for (tenant, why) in [
+        (" ", "changes.sentinel_one has an empty tenant name"),
+        (
+            "u ",
+            "changes.sentinel_one tenant \"u \" has surrounding whitespace",
+        ),
+    ] {
+        let message = refused(&|record| {
+            let list = record.changes["sentinel_one"]["t"].clone();
+            record.changes["sentinel_one"].insert(tenant.into(), list);
+        });
+        assert!(message.contains(why), "{message}");
+    }
+}
+
+/// A Sysdig entry not in the form the record keeps (policies out of order) is
+/// refused, both in memory and when it is set.
+#[test]
+fn a_listed_sysdig_entry_not_in_its_kept_form_is_refused() {
+    let entry = json!({"id": "5", "name": "Shell", "policies": [9, 7]});
+    let why = "displaced.sysdig.t is not in the form the record keeps";
+    let mut record = read(&record_text(|_| {})).expect("reads");
+    let before = record.clone();
+    let error = record
+        .set_displaced("sysdig", "t", vec![entry.clone()])
+        .expect_err("refused");
+    assert_eq!(error.code, "deployment_state_shape");
+    assert!(error.message.contains(why), "{error}");
+    assert_eq!(record, before);
+    put_displaced(&mut record, "sysdig", vec![entry]);
+    let error = record.validate().expect_err("refused");
+    assert!(error.message.contains(why), "{error}");
+}
+
+/// A record that writes `platforms` twice cannot be read again in the file's
+/// own order. Every binding it holds is still read, by tenant name.
+#[test]
+fn derived_bindings_are_read_when_the_files_order_is_not() {
+    let platforms = r#""platforms": {"splunk": {"b": "Rule", "a": "Rule"}}"#;
+    let change = r#"[{"platform": "github", "number": 3, "url": "u", "version": 1, "recorded_at": "2026-12-21T10:00:00+00:00"}]"#;
+    let text = format!(
+        r#"{{"schema": "{DEPLOYMENT_SCHEMA}", "object_uuid": "{UUID}", {platforms}, {platforms}, "changes": {{"splunk": {{"a": {change}, "b": {change}}}}}}}"#
+    );
+    let record = read(&text).expect("reads");
+    assert_eq!(
+        record.platforms["splunk"].keys().collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+}

@@ -16,6 +16,7 @@ schemas and definitions are given to it, never fetched.
 | --- | --- |
 | `form` | a builder for every node, term, test and aggregate; a constructor asks for each key the specification requires |
 | `made` | ghost only: what the JSON that `form` writes is read as, in the words a language's proof uses |
+| `told` | ghost only: what a predicate tells of a row, the lemmas a language's proof is made of |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
 | `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
@@ -73,6 +74,17 @@ read the modules in them.
 - A constructor's contract reads one way: *if* the definition reads its JSON as `p`, then `p` is what
   its name says of its parts (`made::says`). That it is read at all is `seal`'s. A change to a
   constructor changes its contract, and a new one has one, but for the plan nodes #5238 still lists.
+- A language's proof (#5237) says that its predicate is true exactly when the query's meaning holds
+  (`told::true_when`), of every row and environment. The meaning is `spec` functions over the
+  language's plain tree, in a file of its own. It is written from the profile's answers and never from
+  the lowering, whose functions it does not name. Each function that makes a predicate or a term has
+  the contract. It is total: a predicate that stops its row or its run meets none, so a language with a
+  box that can stop says in its meaning what then happens. `told` has lemmas for `all`, `any`, `some`,
+  `settle` and `not` of it, `present` and `not` of it, `truth`, an open predicate, the usual test
+  (`lemma_tests_tell`), the function `get`, and a box that fails as `missing` (`lemma_asks_worth`,
+  under `admits`). The others (`every`, `choose`, `type_of`, …) are added by the language that needs
+  them first. `true_when` takes false and unknown as one: under a bare `not`, or in a language with
+  three truth values, say the third apart.
 - What cannot be proved is `#[verus_verify(external_body)]` with no claim beyond its signature, and is
   listed in [`docs/internal/proofs.md`](../../docs/internal/proofs.md).
 - An option the vendor sets is written with who set it (`From::Default`, `From::Engine`).

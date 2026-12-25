@@ -1091,3 +1091,149 @@ fn a_pull_request_rename_leaves_productions_saved_search_on_a_shared_app() {
         );
     }
 }
+
+/// Runs the test *name* of this binary again, on the workspace *ws*, in a
+/// process whose file size limit is zero: it reads every file and can write
+/// none, as root too.
+fn without_writes(name: &str, ws: &Path) {
+    let child = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -S -f 0; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(NO_WRITES, ws)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && said.contains("1 passed"),
+        "{said}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// Takes the process's file size limit back off once it has been tested, so
+/// that a coverage run can write its counts as the process ends. Where there
+/// is no `prlimit` the counts are lost, not the test.
+fn writes_again() {
+    let pid = std::process::id().to_string();
+    let _ = std::process::Command::new("prlimit")
+        .args(["--pid", &pid, "--fsize=unlimited:"])
+        .status();
+}
+
+/// The workspace of a process started by [`without_writes`].
+const NO_WRITES: &str = "OPENTIDE_TEST_NO_WRITES";
+
+/// What a process that can write nothing does with pull request 41's run of
+/// *ws* against a tenant holding *saved*: the rule fails with the record's
+/// write, which *says*, nothing is deleted and the record stays as it was.
+fn unrecorded(ws: &Path, saved: &[(&str, String)], says: &str) {
+    let before = record(ws);
+    let stand = Stand::holding(saved);
+    let (code, document, err) = deploy(&stand, ws, &["PREVIEW", "RELEASE"], &pr_41_on_main());
+    let text = document.to_compact();
+    assert_eq!(code, 1, "{text}\n{err}");
+    assert_eq!(row(&document), "failed", "{text}");
+    assert!(text.contains(says), "{text}");
+    assert!(text.contains("File too large"), "{text}");
+    assert_eq!(stand.deletes(), Vec::<String>::new(), "{err}");
+    assert!(err.contains("deployment_state_write_failed"), "{err}");
+    assert_eq!(record(ws), before);
+}
+
+/// The interim name a pull request's record holds moves to `duplicates` when
+/// the rule is renamed back to production's name; a record that cannot be
+/// written fails the rule.
+#[test]
+fn an_interim_name_that_cannot_be_handed_to_the_cleanup_fails_the_rule() {
+    if let Some(ws) = std::env::var_os(NO_WRITES) {
+        let saved = [(OLD, marked()), (MIDDLE, marked())];
+        unrecorded(Path::new(&ws), &saved, "could not move its former address");
+        writes_again();
+        return;
+    }
+    let ws = workspace_as("[\"PREVIEW\", \"RELEASE\"]", OLD, "PRODUCTION");
+    tip(ws.path());
+    recorded_as(ws.path(), MIDDLE, &[41]);
+    without_writes(
+        "an_interim_name_that_cannot_be_handed_to_the_cleanup_fails_the_rule",
+        ws.path(),
+    );
+}
+
+/// The record binds the name production now deploys, and the change renamed
+/// the rule: the binding is let go first, and a record that cannot be written
+/// fails the rule.
+#[test]
+fn a_binding_to_productions_name_that_cannot_be_let_go_fails_the_rule() {
+    if let Some(ws) = std::env::var_os(NO_WRITES) {
+        let saved = [(OLD, marked())];
+        unrecorded(Path::new(&ws), &saved, "record could not be updated");
+        writes_again();
+        return;
+    }
+    let ws = workspace_as("[\"PREVIEW\", \"RELEASE\"]", OLD, "PRODUCTION");
+    tip(ws.path());
+    rule_file(ws.path(), "renamed.yaml", UUID, NEW, "STAGING");
+    recorded_as(ws.path(), OLD, &[41]);
+    bound_elsewhere_too(ws.path());
+    without_writes(
+        "a_binding_to_productions_name_that_cannot_be_let_go_fails_the_rule",
+        ws.path(),
+    );
+}
+
+/// A new staging name that cannot be recorded fails the rule: the tenant
+/// holds a saved search no record names.
+#[test]
+fn a_staging_name_that_cannot_be_recorded_fails_the_rule() {
+    if let Some(ws) = std::env::var_os(NO_WRITES) {
+        unrecorded(Path::new(&ws), &[], "record could not be written");
+        writes_again();
+        return;
+    }
+    let ws = workspace_as("[\"PREVIEW\", \"RELEASE\"]", OLD, "PRODUCTION");
+    tip(ws.path());
+    rule_file(ws.path(), "renamed.yaml", UUID, NEW, "STAGING");
+    without_writes(
+        "a_staging_name_that_cannot_be_recorded_fails_the_rule",
+        ws.path(),
+    );
+}
+
+/// Another platform's binding in the rule's record, so letting go of Splunk's
+/// rewrites the file rather than removes it.
+fn bound_elsewhere_too(ws: &Path) {
+    let held = concat!(
+        "\"changes\": {\"sentinel_one\": {\"other\": [{\"number\": 41, \"platform\": \"github\", ",
+        "\"recorded_at\": \"2026-12-21T10:15:00+00:00\", ",
+        "\"url\": \"https://github.com/o/r/pull/41\", \"version\": 1}]}, "
+    );
+    let both = record(ws).replace("\"changes\": {", held).replace(
+        "\"platforms\": {",
+        "\"platforms\": {\"sentinel_one\": {\"other\": \"123\"}, ",
+    );
+    let path = ws.join(format!(".opentide/inflight/deployment/{UUID}.json"));
+    std::fs::write(path, both).unwrap();
+}
+
+/// The record binds the very name production deploys and the change still
+/// uses: the binding goes, and a record that cannot be written fails the rule.
+#[test]
+fn a_binding_to_an_unchanged_production_name_that_cannot_be_let_go_fails_the_rule() {
+    if let Some(ws) = std::env::var_os(NO_WRITES) {
+        let saved = [(OLD, marked())];
+        unrecorded(Path::new(&ws), &saved, "record could not be updated");
+        writes_again();
+        return;
+    }
+    let ws = workspace_as("[\"PREVIEW\", \"RELEASE\"]", OLD, "PRODUCTION");
+    tip(ws.path());
+    rule_file(ws.path(), "renamed.yaml", UUID, OLD, "STAGING");
+    recorded_as(ws.path(), OLD, &[41]);
+    bound_elsewhere_too(ws.path());
+    without_writes(
+        "a_binding_to_an_unchanged_production_name_that_cannot_be_let_go_fails_the_rule",
+        ws.path(),
+    );
+}

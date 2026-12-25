@@ -38,6 +38,8 @@ pub use catalog as tables;
 #[path = "generated/ast.rs"]
 pub mod ast;
 mod check;
+#[cfg(verus_keep_ghost)]
+mod grammar;
 mod highlight;
 mod lexer;
 pub mod literal;

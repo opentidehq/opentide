@@ -130,6 +130,38 @@ pub fn read(text: &str, with_code: bool) -> anyhow::Result<File> {
     Ok(file)
 }
 
+/// Code that runs and Verus does not read: a function, a constant or a static.
+#[derive(Debug, Clone)]
+pub struct Plain {
+    /// Its name, as [`Function::name`].
+    pub name: String,
+    /// The line of its `fn`, or of its value.
+    pub line: usize,
+    /// The type of the `impl` around it.
+    pub of: Option<String>,
+    /// Its signature, for a function.
+    pub sig: Option<Signature>,
+    /// Its body.
+    pub body: Expr,
+}
+
+/// What Verus does not read of `text`, tests left out ([`crate::invariants`]).
+pub fn unread(text: &str) -> anyhow::Result<Vec<Plain>> {
+    let parsed = verus_syn::parse_file(text).map_err(unreadable)?;
+    if test_only(&parsed.attrs) {
+        return Ok(Vec::new());
+    }
+    let mut walk = Walk {
+        unread: Some(Vec::new()),
+        ..Walk::default()
+    };
+    walk.visit_file(&parsed);
+    match walk.error {
+        Some(error) => Err(unreadable(error)),
+        None => Ok(walk.unread.unwrap_or_default()),
+    }
+}
+
 /// The `unproved` comments of `text`.
 #[must_use]
 pub fn reasons_of(text: &str) -> Vec<Result<Reason, Unreadable>> {
@@ -141,7 +173,7 @@ pub fn reasons_of(text: &str) -> Vec<Result<Reason, Unreadable>> {
 }
 
 /// Where the syntax crate stops, for a person: rustc takes the file, so it is a word of Verus's.
-fn unreadable(error: verus_syn::Error) -> anyhow::Error {
+pub(crate) fn unreadable(error: verus_syn::Error) -> anyhow::Error {
     let at = error.span().start();
     anyhow::anyhow!(
         "line {}, column {}: {error}: is a name there a word Verus keeps for itself (`tracked`, \
@@ -170,6 +202,10 @@ struct Walk {
     /// The modules, types and functions around.
     path: Vec<String>,
     around: Around,
+    /// The type of the `impl` around.
+    of: Option<String>,
+    /// Whether to keep what Verus does not read, and what was found of it.
+    unread: Option<Vec<Plain>>,
     /// Each function with the first line of its docs and attributes.
     found: Vec<(usize, Function)>,
     test_modules: Vec<String>,
@@ -213,12 +249,28 @@ impl Walk {
             full.push_str("::");
         }
         full.push_str(&name);
+        let state = self.state(attrs, sig);
+        if state == State::Unproved
+            && let Some(unread) = &mut self.unread
+        {
+            unread.push(Plain {
+                name: full.clone(),
+                line: sig.fn_token.span.start().line,
+                of: self.of.clone(),
+                sig: Some(sig.clone()),
+                body: Expr::Block(verus_syn::ExprBlock {
+                    attrs: Vec::new(),
+                    label: None,
+                    block: block.clone(),
+                }),
+            });
+        }
         self.found.push((
             first,
             Function {
                 name: full,
                 line: sig.fn_token.span.start().line,
-                state: self.state(attrs, sig),
+                state,
                 of_trait: self.around.of_trait,
                 decides: Decisions::of(block),
                 code,
@@ -229,6 +281,26 @@ impl Walk {
         let of_trait = std::mem::replace(&mut self.around.of_trait, false);
         self.inside(name, |walk| visit::visit_block(walk, block));
         self.around.of_trait = of_trait;
+    }
+
+    /// Keeps the value of a constant or a static that Verus does not read.
+    fn value(&mut self, attrs: &[Attribute], name: &verus_syn::Ident, value: &Expr) {
+        let marks = Marks::of(attrs);
+        let read = (self.around.verus || marks.reads) && marks.unread.is_none();
+        if read || test_only(attrs) || ghost_only(attrs) {
+            return;
+        }
+        let mut full = self.path.clone();
+        full.push(name.to_string());
+        if let Some(unread) = &mut self.unread {
+            unread.push(Plain {
+                name: full.join("::"),
+                line: name.span().start().line,
+                of: self.of.clone(),
+                sig: None,
+                body: value.clone(),
+            });
+        }
     }
 
     fn state(&self, attrs: &[Attribute], sig: &Signature) -> State {
@@ -278,7 +350,9 @@ impl<'ast> Visit<'ast> for Walk {
             None => type_name(&item.self_ty),
         };
         let trait_around = std::mem::replace(&mut self.around.of_trait, of.is_some());
+        let of = self.of.replace(type_name(&item.self_ty));
         self.marked(&item.attrs, name, |walk| visit::visit_item_impl(walk, item));
+        self.of = of;
         self.around.of_trait = trait_around;
     }
 
@@ -305,6 +379,27 @@ impl<'ast> Visit<'ast> for Walk {
         }
     }
 
+    fn visit_item_const(&mut self, item: &'ast verus_syn::ItemConst) {
+        if let Some(value) = &item.expr {
+            self.value(&item.attrs, &item.ident, value);
+        }
+        visit::visit_item_const(self, item);
+    }
+
+    fn visit_item_static(&mut self, item: &'ast verus_syn::ItemStatic) {
+        if let Some(value) = &item.expr {
+            self.value(&item.attrs, &item.ident, value);
+        }
+        visit::visit_item_static(self, item);
+    }
+
+    fn visit_impl_item_const(&mut self, item: &'ast verus_syn::ImplItemConst) {
+        if let Some(value) = &item.expr {
+            self.value(&item.attrs, &item.ident, value);
+        }
+        visit::visit_impl_item_const(self, item);
+    }
+
     fn visit_macro(&mut self, mac: &'ast Macro) {
         if !mac.path.is_ident("verus") {
             return;
@@ -326,7 +421,7 @@ fn first_line(item: &impl Spanned) -> usize {
 }
 
 /// The name of an `impl`'s type, without its path and arguments.
-fn type_name(of: &Type) -> String {
+pub(crate) fn type_name(of: &Type) -> String {
     match of {
         Type::Path(of) => of
             .path
@@ -419,12 +514,12 @@ fn holds(tokens: proc_macro2::TokenStream, word: &str) -> bool {
 
 /// Whether `attrs` keeps the item out of every build but a test's: `#[cfg(test)]`, or an `all(..)`
 /// with `test` in it.
-fn test_only(attrs: &[Attribute]) -> bool {
+pub(crate) fn test_only(attrs: &[Attribute]) -> bool {
     under(attrs, "test")
 }
 
 /// Whether `attrs` keeps the item out of every build but a proof run.
-fn ghost_only(attrs: &[Attribute]) -> bool {
+pub(crate) fn ghost_only(attrs: &[Attribute]) -> bool {
     under(attrs, "verus_keep_ghost")
 }
 
