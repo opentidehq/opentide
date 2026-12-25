@@ -177,25 +177,19 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
     })?;
     let session = Session::new(profile, query);
-    alerting(session, definitions, query, &ast, shift).map(|made| made.of)
+    alerting(session, definitions, query, &ast, shift).map(|(made, _)| made)
 }
 
-/// The module of a rule, and whether it is past a limit of this lowering.
-#[verus_verify]
-struct Whole {
-    of: Lowered,
-    cut: bool,
-}
-
-/// The module of a rule whose condition is read.
+/// The module of a rule whose condition is read, and whether a part of the rule is
+/// past a limit of this lowering.
 #[verus_spec(r =>
     requires
         condition_in(query@) == Some((*ast, shift as nat)),
         session.named().len() == 0,
     ensures
-        r matches Ok(it) ==> !it.cut && it.of.gave_up is None && it.of.unread@.len() == 0 ==> {
-            &&& it.of.module@.plans.dom().contains("main"@)
-            &&& gives(it.of.module@.plans["main"@], *definitions, query@)
+        r matches Ok((it, cut)) ==> !cut && it.gave_up is None && it.unread@.len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& gives(it.module@.plans["main"@], *definitions, query@)
         },
 )]
 fn alerting(
@@ -204,7 +198,7 @@ fn alerting(
     query: &str,
     ast: &Expr,
     shift: usize,
-) -> Result<Whole, Refused> {
+) -> Result<(Lowered, bool), Refused> {
     let mut work = Work::new(session, definitions);
     proof_decl! { let ghost (new, d) = (work, *definitions); }
     let text = Text { text: query, shift };
@@ -288,7 +282,7 @@ fn alerting(
                     lemma_gives(p, first, second, d, query@);
                 }
             }
-            Ok(Whole { of, cut })
+            Ok((of, cut))
         }
         Err(why) => Err(why),
     }
@@ -420,7 +414,12 @@ spec fn of_tree(page: meaning::Page, e: Expr, nots: nat, within: Seq<Word>) -> P
 }
 
 /// Some parts that are joined.
-spec fn of_join(page: meaning::Page, parts: Seq<Written<'_>>, all: bool, within: Seq<Word>) -> Part {
+spec fn of_join(
+    page: meaning::Page,
+    parts: Seq<Written<'_>>,
+    all: bool,
+    within: Seq<Word>,
+) -> Part {
     |q: Asked, room: Room, b: bool| may_join(q, page, parts, all, b, within, room)
 }
 
@@ -469,14 +468,7 @@ spec fn of_any() -> Part {
 }
 
 /// What comes to less may come to more, also deeper in a condition.
-proof fn lemma_more(
-    r: Predicate,
-    d: Definitions,
-    depth: nat,
-    may: Part,
-    less: nat,
-    more: Part,
-)
+proof fn lemma_more(r: Predicate, d: Definitions, depth: nat, may: Part, less: nat, more: Part)
     requires
         comes_so(r, d, depth, may),
         less <= depth,
@@ -549,13 +541,7 @@ proof fn lemma_negated(
 }
 
 /// `settle` changes nothing of what is true or not.
-proof fn lemma_settled(
-    r: Predicate,
-    of: Predicate,
-    w: World,
-    at: Scope,
-    may: spec_fn(bool) -> bool,
-)
+proof fn lemma_settled(r: Predicate, of: Predicate, w: World, at: Scope, may: spec_fn(bool) -> bool)
     requires
         comes(w, of, at, may),
         forall|p: means::Predicate| #[trigger]
@@ -650,9 +636,11 @@ proof fn lemma_joined(
         };
         assert forall|f: Fate<Said>| #[trigger] had(f) implies out(joined(may, all))(f) by {
             let fates = if all {
-                choose|fates: Seq<Fate<Said>>| #[trigger] drawn(mays, fates) && f == joined_all(fates)
+                choose|fates: Seq<Fate<Said>>| #[trigger]
+                    drawn(mays, fates) && f == joined_all(fates)
             } else {
-                choose|fates: Seq<Fate<Said>>| #[trigger] drawn(mays, fates) && f == joined_any(fates)
+                choose|fates: Seq<Fate<Said>>| #[trigger]
+                    drawn(mays, fates) && f == joined_any(fates)
             };
             lemma_said(may, mays, fates, all, f);
         }
@@ -824,12 +812,7 @@ proof fn lemma_expanded(
 
 /// The predicates of some exceptions, each that it does not hold, come to that
 /// none does. `which` says whose they are; the others say nothing.
-proof fn lemma_no_exception(
-    r: Predicate,
-    of: Seq<Predicate>,
-    which: Seq<int>,
-    d: Definitions,
-)
+proof fn lemma_no_exception(r: Predicate, of: Seq<Predicate>, which: Seq<int>, d: Definitions)
     requires
         are_exceptions(of, which, d, d.exceptions@.len()),
         of.len() == 1 && r == of[0] || forall|p: means::Predicate| #[trigger]
@@ -897,9 +880,7 @@ spec fn are_exceptions(of: Seq<Predicate>, which: Seq<int>, d: Definitions, n: n
             of_exception(d.exceptions@[which[k]], true),
         )
     &&& forall|i: int|
-        0 <= i < n && !which.contains(i) ==> exception_text(
-            #[trigger] d.exceptions@[i],
-        ) is Nothing
+        0 <= i < n && !which.contains(i) ==> exception_text(#[trigger] d.exceptions@[i]) is Nothing
 }
 
 /// How deep the macros and the lists of a rule may nest.
@@ -939,8 +920,7 @@ spec fn reads_all(p: means::Plan, source: Word) -> bool {
 /// rule may alert on, in their order, without those that it may not. It stops
 /// only where the reading of the source does.
 spec fn gives(p: means::Plan, d: Definitions, text: Word) -> bool {
-    forall|w: World, at: Scope| #[trigger]
-        gives_in(w, p, at, d, text)
+    forall|w: World, at: Scope| #[trigger] gives_in(w, p, at, d, text)
 }
 
 /// The same in one run.
@@ -1105,6 +1085,10 @@ impl<'q> Work<'q> {
             final(self).follows(*old(self)),
             !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_tree(page(text), *part.of, part.nots@.len(), views(old(self).expanding@))),
         decreases MAX_NEST + 4 - depth, 2nat,
+    )]
+    #[expect(
+        clippy::manual_div_ceil,
+        reason = "the prover has no meaning for `div_ceil`"
     )]
     fn predicate(&mut self, part: &Written<'_>, text: Text<'_>, depth: usize) -> Predicate {
         proof_decl! {
@@ -1688,15 +1672,7 @@ proof fn lemma_not_excepted(
         |b: bool| has(q, room, b),
     ) by {
         assert(comes(w, of, at, |b: bool| had(q, room, b)));
-        lemma_negated(
-            r,
-            settled,
-            of,
-            w,
-            at,
-            |b: bool| had(q, room, b),
-            |b: bool| has(q, room, b),
-        );
+        lemma_negated(r, settled, of, w, at, |b: bool| had(q, room, b), |b: bool| has(q, room, b));
     }
 }
 

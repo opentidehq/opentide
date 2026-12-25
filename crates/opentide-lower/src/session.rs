@@ -136,7 +136,7 @@ pub struct Expansions {
     outside: Vec<Option<ByteSpan>>,
 }
 
-impl<'q> Session<'q> {
+impl Session<'_> {
     /// What is made from here to [`Self::step_in`] is in the first `depth` of
     /// these expansions only: a definition that several places read is made at
     /// the first of them, and is not that place's.

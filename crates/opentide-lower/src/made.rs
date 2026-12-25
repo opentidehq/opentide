@@ -1307,9 +1307,13 @@ pub proof fn lemma_filter_by_rule(
     input: formal::Json,
     meets: formal::Json,
     from: formal::Json,
-    p: means::Plan)
+    p: means::Plan,
+)
     requires
-        says_plan(node_json("filter"@, seq![("input"@, input), ("where"@, meets), ("from"@, from)]), p),
+        says_plan(
+            node_json("filter"@, seq![("input"@, input), ("where"@, meets), ("from"@, from)]),
+            p,
+        ),
     ensures
         p matches means::Plan::Filter { input: q, condition } && says_plan(input, *q) && says(
             meets,
