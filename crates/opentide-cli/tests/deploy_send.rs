@@ -7266,12 +7266,12 @@ fn dry_run_requests(ws: &Path, platform: &str) -> Vec<(String, Option<String>)> 
 #[test]
 fn a_sentinel_deploy_sends_the_body_its_dry_run_shows() {
     let block = format!(
-        "{SENTINEL_STAGING}    exclusions:\n      - query: '| where Account != \"é😀\"'\n        \
-         reason: Everywhere\n        let:\n          allowed: \"svc é\"\n      - query: '| \
-         where Computer != \"elsewhere\"'\n        reason: Another tenant\n        tenant: \
-         elsewhere\n      - query: '| where Computer != \"soc-only é\"'\n        reason: The \
-         SOC\n        tenant: soc\n      - query: '| where Computer != \"lab-only 😀\"'\n        \
-         reason: The lab\n        tenant: lab\n"
+        "{SENTINEL_STAGING}    exclusions:\n      - name: everywhere\n        owner: soc\n        raw: '| where Account != \"é😀\"'\n        \
+         reason: Everywhere\n        let:\n          allowed: \"svc é\"\n      - name: elsewhere\n        owner: soc\n        raw: '| \
+         where Computer != \"elsewhere\"'\n        reason: Another tenant\n        tenants: \
+         [elsewhere]\n      - name: soc\n        owner: soc\n        raw: '| where Computer != \"soc-only é\"'\n        reason: The \
+         SOC\n        tenants: [soc]\n      - name: lab\n        owner: soc\n        raw: '| where Computer != \"lab-only 😀\"'\n        \
+         reason: The lab\n        tenants: [lab]\n"
     )
     .replace(
         "query: SecurityEvent\n",
@@ -18470,6 +18470,142 @@ fn a_name_keyed_record_that_cannot_be_folded_fails_the_run() {
     );
     assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{}");
     assert!(!record.exists(), "{text}");
+}
+
+/// The record of applied exclusions (exclusions 1.0, "The record"): a
+/// Sentinel rule with entries on a tenant `fabrikam`, sent through a scripted
+/// deployer on 2027-06-30.
+mod applied_exclusions {
+    use super::*;
+
+    const UUID: &str = "00000000-0000-4000-8003-000000000010";
+    /// 2027-06-30T23:59:59Z, the last day of `build-agents`.
+    const LAST_DAY: i64 = 1_814_399_999;
+
+    /// The specification's `build-agents`, an entry that expired the day
+    /// before [`LAST_DAY`] and one that is off.
+    const ENTRIES: &str = "    exclusions:\n      - name: build-agents\n        reason: r\n        \
+         owner: o\n        expires: 2027-06-30\n        tenants: [fabrikam]\n        match:\n          \
+         - field: DeviceName\n            is: [build-agent-01, build-agent-02]\n      - name: gone\n        \
+         reason: r\n        owner: o\n        expires: 2027-06-29\n        match: [{field: DeviceName, \
+         is: a}]\n      - name: off\n        reason: r\n        owner: o\n        enabled: false\n        \
+         match: [{field: DeviceName, is: b}]\n";
+
+    /// The record of `build-agents`, as the specification's valid fixture
+    /// writes it: the digest is its.
+    fn record() -> String {
+        format!(
+            "{{\n  \"object_uuid\": \"{UUID}\",\n  \"platforms\": {{\n    \"sentinel\": {{\n      \
+             \"fabrikam\": [\n        {{\n          \"digest\": \
+             \"sha256:55866cf58c783bcf9d802ff86137e9d6a626491bd51ffd6360f26a4600140533\",\n          \
+             \"expires\": \"2027-06-30\",\n          \"name\": \"build-agents\",\n          \
+             \"source\": \"rule\"\n        }}\n      ]\n    }}\n  }},\n  \"schema\": \
+             \"exclusions.state::1.0\"\n}}\n"
+        )
+    }
+
+    fn ws(status: &str) -> tempfile::TempDir {
+        let block = SENTINEL_STAGING.replacen("STAGING", status, 1).replacen(
+            "SecurityEvent",
+            "DeviceProcessEvents",
+            1,
+        ) + ENTRIES;
+        workspace(
+            "sentinel",
+            "fabrikam",
+            SENTINEL_SETUP,
+            &[("a.yaml", rule("Encoded", UUID, "d.", &block))],
+        )
+    }
+
+    fn path(ws: &Path) -> std::path::PathBuf {
+        ws.join(format!(".opentide/states/exclusions/{UUID}.json"))
+    }
+
+    fn send(
+        ws: &Path,
+        variables: &[(&str, &str)],
+        answer: Result<(), ConnectorError>,
+        now: i64,
+    ) -> Sent {
+        let (registry, deployer) = scripted("sentinel", vec![answer]);
+        let env = Env::from_pairs(
+            std::iter::once(("AZURE_CLIENT_SECRET", SECRET)).chain(variables.iter().copied()),
+        );
+        let (sent, _) = deploy(ws, "sentinel", &env, &registry, now);
+        assert_eq!(deployer.seen.lock().unwrap().len(), 1);
+        sent
+    }
+
+    #[test]
+    fn a_sent_rule_records_what_applied_and_the_next_day_removes_it() {
+        let ws = ws("STAGING");
+        let sent = send(ws.path(), &[], Ok(()), LAST_DAY);
+        assert_eq!(sent.result.status, Status::Completed);
+        assert_eq!(std::fs::read_to_string(path(ws.path())).unwrap(), record());
+        let Some(Json::Array(changes)) = sent.result.data.get("changes") else {
+            panic!("no changes")
+        };
+        let Some(Json::Array(rows)) = changes[0].get("exclusions") else {
+            panic!("no exclusions on the row")
+        };
+        let said: Vec<String> = rows
+            .iter()
+            .map(|row| {
+                format!(
+                    "{} {}",
+                    row.get("name").and_then(Json::as_str).unwrap(),
+                    row.get("status").and_then(Json::as_str).unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            ["build-agents applied", "gone expired", "off disabled"]
+        );
+        send(ws.path(), &[], Ok(()), LAST_DAY + 1);
+        assert!(!path(ws.path()).exists());
+    }
+
+    /// A refused write leaves the record as it was.
+    #[test]
+    fn a_refused_write_keeps_the_record() {
+        let ws = ws("STAGING");
+        send(ws.path(), &[], Ok(()), LAST_DAY);
+        let refused = Err(ConnectorError::Answer {
+            platform: "sentinel".into(),
+            tenant: "fabrikam".into(),
+            address: "https://stand-in.invalid".into(),
+            reason: "no".into(),
+            status: Some(400),
+        });
+        send(ws.path(), &[], refused, LAST_DAY + 1);
+        assert_eq!(std::fs::read_to_string(path(ws.path())).unwrap(), record());
+    }
+
+    /// A pull request run cannot persist state: it records nothing.
+    #[test]
+    fn a_pull_request_run_records_nothing() {
+        let ws = ws("STAGING");
+        let pull = [
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+        ];
+        send(ws.path(), &pull, Ok(()), LAST_DAY);
+        assert!(!path(ws.path()).exists());
+    }
+
+    /// A DELETION removes the tenant's list.
+    #[test]
+    fn a_deletion_removes_the_list() {
+        let ws = ws("STAGING");
+        send(ws.path(), &[], Ok(()), LAST_DAY);
+        let rule_file = ws.path().join("objects/rules/a.yaml");
+        let text = std::fs::read_to_string(&rule_file).unwrap();
+        std::fs::write(&rule_file, text.replacen("STAGING", "REMOVED", 1)).unwrap();
+        send(ws.path(), &[], Ok(()), LAST_DAY);
+        assert!(!path(ws.path()).exists());
+    }
 }
 
 impl SysdigRename {

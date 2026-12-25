@@ -148,6 +148,7 @@ fn drift(ws: &Path, query: Option<&'static str>) -> (Finding, Vec<String>) {
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &registry,
     )

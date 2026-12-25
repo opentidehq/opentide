@@ -1,0 +1,118 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/tide-corpus-exclusions-file-invalid/exclusions-file-invalid
+---
+args: opentide --json validate --check configuration
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "check": "configuration",
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "failed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "error": "Validation failed",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Validation failed",
+    "suggestion": null
+  },
+  "message": "Validation failed",
+  "next_actions": [
+    {
+      "command": "opentide --json explain exclusion_missing_expiry",
+      "reason": "how to fix it"
+    },
+    {
+      "command": "opentide --json validate --check configuration",
+      "reason": "check again"
+    }
+  ],
+  "ok": false,
+  "report": {
+    "issues": [
+      {
+        "code": "exclusion_missing_expiry",
+        "column": 1,
+        "context": {
+          "file": "exclusions.toml"
+        },
+        "end_column": 15,
+        "end_line": 3,
+        "explain": "opentide explain exclusion_missing_expiry",
+        "field_path": [
+          "exclusions",
+          "0"
+        ],
+        "file_path": "<WS>/.opentide/configurations/exclusions.toml",
+        "fix": null,
+        "help": null,
+        "line": 3,
+        "message": "exclusion `no-target`: an entry of the file needs `expires` (YYYY-MM-DD).",
+        "object_type": "configuration",
+        "object_uuid": "",
+        "path": ".opentide/configurations/exclusions.toml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": null
+      },
+      {
+        "code": "exclusion_targets",
+        "column": 1,
+        "context": {
+          "file": "exclusions.toml"
+        },
+        "end_column": 15,
+        "end_line": 3,
+        "explain": "opentide explain exclusion_targets",
+        "field_path": [
+          "exclusions",
+          "0",
+          "conditions"
+        ],
+        "file_path": "<WS>/.opentide/configurations/exclusions.toml",
+        "fix": null,
+        "help": null,
+        "line": 3,
+        "message": "exclusion `no-target`: `conditions` needs `rules` or `flags`: an entry names the rules it is for.",
+        "object_type": "configuration",
+        "object_uuid": "",
+        "path": ".opentide/configurations/exclusions.toml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": null
+      }
+    ],
+    "ok": false,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 0,
+      "parallel": "<CORES>",
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": []
+  },
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "errors": 2,
+    "files": 1,
+    "fixable": 0,
+    "objects": 0,
+    "warning_files": 0,
+    "warnings": 0
+  },
+  "workspace": "<WS>"
+}
+
+━━━ stderr · empty

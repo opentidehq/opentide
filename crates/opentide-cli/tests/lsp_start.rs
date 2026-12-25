@@ -638,3 +638,79 @@ fn a_crowdstrike_query_is_cql_in_an_editor_session() {
     assert_eq!(server.shut_down(), Some(0));
     drop(dir);
 }
+
+/// An exclusion's longest lifetime counts from the HEAD commit, in the editor
+/// as in `opentide validate` (exclusions 1.3, "Expiry").
+#[test]
+fn the_editor_counts_an_exclusions_lifetime_from_the_head_commit() {
+    let (dir, rule) = workspace();
+    let root = rule.ancestors().nth(3).unwrap().to_path_buf();
+    let platforms = root.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("sentinel.toml"),
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"alpha\"\n",
+    )
+    .unwrap();
+    // Within a year of today, and decades after the commit.
+    let expires = opentide_schema::configuration::backtest::today_utc()
+        .checked_add(jiff::Span::new().days(30))
+        .unwrap();
+    let text = RULE.replace(
+        "      | wher EventID == 4688\n",
+        &format!(
+            "      | where EventID == 4688\n    exclusions:\n      - name: scanner\n        \
+             reason: r\n        owner: o\n        tenants: [alpha]\n        \
+             expires: {expires}\n        match: [{{field: Computer, is: a}}]\n"
+        ),
+    );
+    std::fs::write(&rule, &text).unwrap();
+    for args in [
+        &["init", "--quiet"][..],
+        &["add", "."],
+        &["commit", "--quiet", "-m", "rules"],
+    ] {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&root)
+            .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    let mut server = Server::start(&root, &[]);
+    server.initialize(&root);
+    server.send(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
+    server.send(
+        &json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": uri(&rule), "languageId": "opentide-yaml",
+                             "version": 1, "text": text}}}),
+    );
+    let published = server.until_diagnostics(&uri(&rule));
+    let message = published
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["code"] == "exclusion_lifetime")
+        .unwrap_or_else(|| panic!("{published}"))["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.ends_with("days after 2020-01-01"), "{message}");
+    assert_eq!(server.shut_down(), Some(0));
+
+    let validated = Command::new(env!("CARGO_BIN_EXE_opentide-cli"))
+        .args(["validate", "--json"])
+        .current_dir(&root)
+        .env_clear()
+        .envs(isolate::env())
+        .env("HOME", &root)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(validated.stdout).unwrap();
+    assert!(stdout.contains(&message), "{stdout}");
+    drop(dir);
+}

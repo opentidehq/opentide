@@ -1,0 +1,428 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-elastic/dry-run-exclusions-elastic
+---
+args: opentide --json deploy --dry-run --platform elastic --strategy PREVIEW --strategy RELEASE --uuid 6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001 --uuid 6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "upsert",
+      "exclusions": [
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "build-hosts",
+          "owner": "soc",
+          "reason": "The build agents",
+          "source": "rule",
+          "status": "applied"
+        },
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "scan-network",
+          "owner": "soc",
+          "reason": "The scan network",
+          "source": "rule",
+          "status": "applied"
+        }
+      ],
+      "name": "Elastic create rule",
+      "platform": "elastic",
+      "status": "STAGING",
+      "tenant": "soc",
+      "uuid": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001"
+    },
+    {
+      "action": "upsert",
+      "exclusions": [
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "build-hosts",
+          "owner": "soc",
+          "reason": "The build agents",
+          "source": "rule",
+          "status": "applied"
+        }
+      ],
+      "name": "Elastic update rule",
+      "platform": "elastic",
+      "status": "PRODUCTION",
+      "tenant": "soc",
+      "uuid": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "elastic"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 2 to create or update, 0 to disable, 0 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "elastic": [
+      {
+        "api_request": {
+          "block": {
+            "building_block": false,
+            "enabled": false,
+            "exclusions": [
+              {
+                "enabled": true,
+                "match": [
+                  {
+                    "field": "host.name",
+                    "starts_with": "build-"
+                  }
+                ],
+                "name": "build-hosts",
+                "owner": "soc",
+                "reason": "The build agents"
+              },
+              {
+                "enabled": true,
+                "match": [
+                  {
+                    "cidr": "10.20.0.0/24",
+                    "field": "source.ip"
+                  }
+                ],
+                "name": "scan-network",
+                "owner": "soc",
+                "reason": "The scan network"
+              }
+            ],
+            "language": "kuery",
+            "name": "",
+            "query": "process.name: \"powershell.exe\"\n",
+            "scheduling": {
+              "interval": "5m",
+              "lookback": "1m"
+            },
+            "schema": "platform::elastic::1.0",
+            "status": "STAGING",
+            "type": "query"
+          },
+          "payload": {
+            "description": "A rule the elastic stand-in tenant receives in a deploy that sends.",
+            "enabled": true,
+            "filters": [
+              {
+                "meta": {
+                  "alias": "opentide exclusions",
+                  "disabled": false,
+                  "negate": true,
+                  "type": "custom"
+                },
+                "query": {
+                  "bool": {
+                    "minimum_should_match": 1,
+                    "should": [
+                      {
+                        "bool": {
+                          "filter": [
+                            {
+                              "wildcard": {
+                                "host.name": {
+                                  "case_insensitive": true,
+                                  "value": "build-*"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "bool": {
+                          "filter": [
+                            {
+                              "term": {
+                                "source.ip": {
+                                  "value": "10.20.0.0/24"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "from": "now-6m",
+            "index": [
+              "logs-*"
+            ],
+            "interval": "5m",
+            "language": "kuery",
+            "name": "Elastic create rule",
+            "query": "process.name: \"powershell.exe\"",
+            "risk_score": 73,
+            "rule_id": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001",
+            "severity": "high",
+            "tags": [
+              "opentide"
+            ],
+            "to": "now",
+            "type": "query"
+          }
+        },
+        "bodies": {
+          "soc": {
+            "block": {
+              "building_block": false,
+              "enabled": false,
+              "exclusions": [
+                {
+                  "enabled": true,
+                  "match": [
+                    {
+                      "field": "host.name",
+                      "starts_with": "build-"
+                    }
+                  ],
+                  "name": "build-hosts",
+                  "owner": "soc",
+                  "reason": "The build agents"
+                },
+                {
+                  "enabled": true,
+                  "match": [
+                    {
+                      "cidr": "10.20.0.0/24",
+                      "field": "source.ip"
+                    }
+                  ],
+                  "name": "scan-network",
+                  "owner": "soc",
+                  "reason": "The scan network"
+                }
+              ],
+              "language": "kuery",
+              "name": "",
+              "query": "process.name: \"powershell.exe\"\n",
+              "scheduling": {
+                "interval": "5m",
+                "lookback": "1m"
+              },
+              "schema": "platform::elastic::1.0",
+              "status": "STAGING",
+              "type": "query"
+            },
+            "payload": {
+              "description": "A rule the elastic stand-in tenant receives in a deploy that sends.",
+              "enabled": true,
+              "filters": [
+                {
+                  "meta": {
+                    "alias": "opentide exclusions",
+                    "disabled": false,
+                    "negate": true,
+                    "type": "custom"
+                  },
+                  "query": {
+                    "bool": {
+                      "minimum_should_match": 1,
+                      "should": [
+                        {
+                          "bool": {
+                            "filter": [
+                              {
+                                "wildcard": {
+                                  "host.name": {
+                                    "case_insensitive": true,
+                                    "value": "build-*"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "bool": {
+                            "filter": [
+                              {
+                                "term": {
+                                  "source.ip": {
+                                    "value": "10.20.0.0/24"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "from": "now-6m",
+              "index": [
+                "logs-*"
+              ],
+              "interval": "5m",
+              "language": "kuery",
+              "name": "Elastic create rule",
+              "query": "process.name: \"powershell.exe\"",
+              "risk_score": 73,
+              "rule_id": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001",
+              "severity": "high",
+              "tags": [
+                "opentide"
+              ],
+              "to": "now",
+              "type": "query"
+            }
+          }
+        },
+        "name": "Elastic create rule",
+        "tenant": "soc",
+        "uuid": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001"
+      },
+      {
+        "api_request": {
+          "block": {
+            "building_block": false,
+            "enabled": false,
+            "exclusions": [
+              {
+                "enabled": true,
+                "match": [
+                  {
+                    "field": "host.name",
+                    "starts_with": "build-"
+                  }
+                ],
+                "name": "build-hosts",
+                "owner": "soc",
+                "reason": "The build agents"
+              }
+            ],
+            "name": "",
+            "query": "FROM logs-* METADATA _id\n",
+            "scheduling": {
+              "interval": "5m",
+              "lookback": "1m"
+            },
+            "schema": "platform::elastic::1.0",
+            "status": "PRODUCTION",
+            "type": "esql"
+          },
+          "payload": {
+            "description": "A rule the elastic stand-in tenant receives in a deploy that sends.",
+            "enabled": true,
+            "from": "now-6m",
+            "interval": "5m",
+            "language": "esql",
+            "name": "Elastic update rule",
+            "query": "FROM logs-* METADATA _id\n| WHERE NOT COALESCE((STARTS_WITH(TO_LOWER(TO_STRING(host.name)), \"build-\")), false)",
+            "risk_score": 73,
+            "rule_id": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002",
+            "severity": "high",
+            "tags": [
+              "opentide"
+            ],
+            "to": "now",
+            "type": "esql"
+          }
+        },
+        "bodies": {
+          "soc": {
+            "block": {
+              "building_block": false,
+              "enabled": false,
+              "exclusions": [
+                {
+                  "enabled": true,
+                  "match": [
+                    {
+                      "field": "host.name",
+                      "starts_with": "build-"
+                    }
+                  ],
+                  "name": "build-hosts",
+                  "owner": "soc",
+                  "reason": "The build agents"
+                }
+              ],
+              "name": "",
+              "query": "FROM logs-* METADATA _id\n",
+              "scheduling": {
+                "interval": "5m",
+                "lookback": "1m"
+              },
+              "schema": "platform::elastic::1.0",
+              "status": "PRODUCTION",
+              "type": "esql"
+            },
+            "payload": {
+              "description": "A rule the elastic stand-in tenant receives in a deploy that sends.",
+              "enabled": true,
+              "from": "now-6m",
+              "interval": "5m",
+              "language": "esql",
+              "name": "Elastic update rule",
+              "query": "FROM logs-* METADATA _id\n| WHERE NOT COALESCE((STARTS_WITH(TO_LOWER(TO_STRING(host.name)), \"build-\")), false)",
+              "risk_score": 73,
+              "rule_id": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002",
+              "severity": "high",
+              "tags": [
+                "opentide"
+              ],
+              "to": "now",
+              "type": "esql"
+            }
+          }
+        },
+        "name": "Elastic update rule",
+        "tenant": "soc",
+        "uuid": "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002"
+      }
+    ]
+  },
+  "plan": {
+    "elastic": [
+      "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001",
+      "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 0,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 2
+  },
+  "tenants": {
+    "elastic": {
+      "soc": [
+        "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001",
+        "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $ELASTIC_API_KEY, which is unset"
+  ]
+}
+
+━━━ stderr · empty

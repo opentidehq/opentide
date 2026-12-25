@@ -6,6 +6,8 @@
 //! tree; `cargo xtask codegen` generates its typed AST from it, over the
 //! `SyntaxKind`, `Lang` and `T!` of this module.
 
+use vstd::prelude::*;
+
 macro_rules! kinds {
     (
         keywords: [$($text:literal => $kw:ident),* $(,)?],
@@ -16,6 +18,7 @@ macro_rules! kinds {
         /// A token or node kind of the YARA-L tree, spelled as rust-analyzer
         /// spells them. The keywords come first, then the other tokens
         /// (`ERROR` is the first node kind).
+        #[verus_verify]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(u16)]
         #[expect(

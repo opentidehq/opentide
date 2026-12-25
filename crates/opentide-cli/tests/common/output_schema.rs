@@ -56,10 +56,13 @@ pub fn checked_stdout(out: String) -> String {
 pub fn checked(report: Report) -> Report {
     let outcome = &report.outcome;
     let mut document = value(&Json::Object(outcome.data.clone()));
-    let failed = outcome.status == Status::Failed;
+    // `exclusions hygiene` calls a run that could not judge `error`.
+    let error = outcome.status == Status::Other("error".to_owned());
+    let failed = error || outcome.status == Status::Failed;
     let failure = outcome.failure.as_ref();
     let stand_in = serde_json::json!({
-        "ok": !failed, "status": if failed { "failed" } else { "completed" },
+        "ok": !failed,
+        "status": if error { "error" } else if failed { "failed" } else { "completed" },
         "message": outcome.message, "schema_version": 1, "command": outcome.command,
         "duration_ms": 0, "exit_code": i32::from(failure.is_some()), "next_actions": [],
         "summary": value(&Json::Object(outcome.summary.clone())),

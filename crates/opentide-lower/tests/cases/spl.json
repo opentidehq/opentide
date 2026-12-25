@@ -4467,5 +4467,473 @@
       {"fields": {"index": "other"}}
     ],
     "ids": ["a"]
+  },
+  {
+    "name": "a pattern reads a number: search",
+    "query": "index=main p=46*",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: not equal",
+    "query": "index=main p!=46*",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "c"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: in",
+    "query": "index=main p IN (46*, 9)",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: match",
+    "query": "index=main | where match(p,\"^46\")",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: like",
+    "query": "index=main | where like(p,\"46%\")",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: regex, negated",
+    "query": "index=main | regex p!=\"^46\"",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "c",
+      "d"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: a subsearch",
+    "query": "index=main [search index=other | table h st]",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "h": 10,
+          "st": 200
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "h": 10,
+          "st": 404
+        }
+      },
+      {
+        "fields": {
+          "index": "other",
+          "h": 10,
+          "st": 200
+        }
+      }
+    ],
+    "ids": [
+      "a"
+    ]
+  },
+  {
+    "name": "stats: a repeated value counts again",
+    "query": "index=main | stats count sum(v) as s by \"t{}\"",
+    "covers": ["command::search", "command::stats", "aggregate::count", "aggregate::sum", "option::stats:by"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "t{}": ["x", "y", "x"], "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "t{}": ["y"], "v": "1"}},
+      {"fields": {"index": "main", "id": "3", "v": "2"}}
+    ],
+    "rows": [
+      {"count": 2, "s": 10, "t{}": "x"},
+      {"count": 2, "s": 6, "t{}": "y"}
+    ]
+  },
+  {
+    "name": "chart: a repeated value counts again",
+    "query": "index=main | chart count by \"t{}\"",
+    "covers": ["command::search", "command::chart", "aggregate::count", "option::chart:by"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "t{}": ["x", "y", "x"], "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "t{}": ["y"], "v": "1"}},
+      {"fields": {"index": "main", "id": "3", "v": "2"}}
+    ],
+    "rows": [
+      {"count": 2, "t{}": "x"},
+      {"count": 2, "t{}": "y"}
+    ]
+  },
+  {
+    "name": "top: a repeated value counts again",
+    "query": "index=main | top \"t{}\"",
+    "covers": ["command::search", "command::top"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "t{}": ["x", "y", "x"], "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "t{}": ["y"], "v": "1"}},
+      {"fields": {"index": "main", "id": "3", "v": "2"}}
+    ],
+    "rows": [
+      {"count": 2, "percent": 100.0, "t{}": "y"},
+      {"count": 2, "percent": 100.0, "t{}": "x"}
+    ]
+  },
+  {
+    "name": "top: a repeated value in a group",
+    "query": "index=main | top limit=1 \"t{}\" by id",
+    "covers": ["command::search", "command::top"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "t{}": ["x", "y", "x"], "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "t{}": ["y"], "v": "1"}},
+      {"fields": {"index": "main", "id": "3", "v": "2"}}
+    ],
+    "rows": [
+      {"count": 2, "id": "1", "percent": 200.0, "t{}": "x"},
+      {"count": 1, "id": "2", "percent": 100.0, "t{}": "y"}
+    ]
+  },
+  {
+    "name": "words: an empty phrase asks nothing",
+    "query": "index=main | search \"\"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta"}},
+      {"fields": {"index": "main", "id": "2", "_raw": ""}},
+      {"fields": {"index": "main", "id": "3", "_raw": "gamma"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "words: no event lacks an empty phrase",
+    "query": "index=main | search NOT \"\"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta"}},
+      {"fields": {"index": "main", "id": "2", "_raw": ""}},
+      {"fields": {"index": "main", "id": "3", "_raw": "gamma"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "words: an empty TERM asks nothing",
+    "query": "index=main | search TERM()",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta"}},
+      {"fields": {"index": "main", "id": "2", "_raw": ""}},
+      {"fields": {"index": "main", "id": "3", "_raw": "gamma"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "words: a TERM of a space asks nothing",
+    "query": "index=main | search TERM( )",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta"}},
+      {"fields": {"index": "main", "id": "2", "_raw": ""}},
+      {"fields": {"index": "main", "id": "3", "_raw": "gamma"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "words: an empty CASE asks nothing",
+    "query": "index=main | search CASE()",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta"}},
+      {"fields": {"index": "main", "id": "2", "_raw": ""}},
+      {"fields": {"index": "main", "id": "3", "_raw": "gamma"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "words: a phrase of one space",
+    "query": "index=main | search \" \"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "alpha beta"}},
+      {"fields": {"index": "main", "id": "2", "_raw": ""}},
+      {"fields": {"index": "main", "id": "3", "_raw": "gamma"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "search: a wildcard reads a number as its text",
+    "query": "index=main | eval x=v*2 | search x=1*",
+    "covers": ["command::search", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "v": "12"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "search: NOT of a wildcard over a number",
+    "query": "index=main | eval x=v*2 | search x!=1*",
+    "covers": ["command::search", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "v": "12"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "search: IN with a wildcard over a number",
+    "query": "index=main | eval x=v*2 | search x IN (1*, 7)",
+    "covers": ["command::search", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "v": "12"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "where: match reads a number as its text",
+    "query": "index=main | eval x=v*2 | where match(x, \"^1\")",
+    "covers": ["command::search", "command::eval", "command::where", "eval::match", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "v": "12"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "where: like reads a number as its text",
+    "query": "index=main | eval x=v*2 | where like(x, \"1%\")",
+    "covers": ["command::search", "command::eval", "command::where", "eval::like", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "v": "12"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "regex: reads a number as its text",
+    "query": "index=main | eval x=v*2 | regex x=\"^1\"",
+    "covers": ["command::search", "command::eval", "command::regex", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "5"}},
+      {"fields": {"index": "main", "id": "2", "v": "12"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "ids": ["a"]
   }
 ]

@@ -13,6 +13,7 @@ use opentide_schema::objects::any::Any;
 use opentide_schema::objects::platform::elastic::{
     ElasticConfig, ElasticFilter, IntegrationChoice, JobId, RiskChoice, RuleType, SeverityChoice,
 };
+use opentide_schema::platforms::PlatformId;
 use opentide_schema::vocab::technique;
 use serde::Serialize;
 
@@ -264,6 +265,9 @@ pub struct Setup {
     pub tags: Vec<String>,
     /// `suppression`: whether the tenant sends alert suppression.
     pub suppression: bool,
+    /// The tenant's name, which its exclusions are keyed on; empty when no
+    /// tenant is named.
+    pub tenant: String,
 }
 
 impl Setup {
@@ -284,6 +288,7 @@ impl Setup {
             index: list("index"),
             tags: list("tags").unwrap_or_default(),
             suppression: !matches!(tenant.setup.get("suppression"), Some(Json::Bool(false))),
+            tenant: tenant.name.clone(),
         }
     }
 
@@ -293,6 +298,7 @@ impl Setup {
             index: None,
             tags: Vec::new(),
             suppression: true,
+            tenant: String::new(),
         }
     }
 }
@@ -392,6 +398,10 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
     body.insert("to".into(), "now".into());
 
     insert_query_fields(&mut body, &block, setup);
+    // A rule to delete is not sent, so no entry holds it back.
+    if strategy != StatusStrategy::Deletion {
+        exclude(cx, rule, rule_type, &setup.tenant, &mut body)?;
+    }
     insert_rule_type_fields(&mut body, &block)?;
     insert_threat_match_and_ml(&mut body, &block);
     insert_mappings_and_actions(&mut body, &block);
@@ -408,6 +418,44 @@ pub fn compile(cx: &Context<'_>, rule: &Rule, setup: &Setup) -> Result<Json, Com
     }
     body.retain(|key, _| !SERVER_OWNED.contains(&key.as_str()));
     Ok(Json::Object(body))
+}
+
+/// The block's exclusions for `tenant` (elastic-1.0, "Exclusions"): into an
+/// `esql` rule's query, else one negated filter after the block's `filters`.
+/// A `machine_learning` rule takes none, which
+/// [`crate::exclusions::unsupported`] refuses.
+fn exclude(
+    cx: &Context<'_>,
+    rule: &Rule,
+    rule_type: RuleType,
+    tenant: &str,
+    body: &mut Object,
+) -> Result<(), CompileError> {
+    if rule_type == RuleType::MachineLearning {
+        return Ok(());
+    }
+    let query = match body.get("query") {
+        Some(Json::Str(query)) => query.clone(),
+        _ => String::new(),
+    };
+    let compiled = crate::exclusions::compile_block(cx, rule, &query, PlatformId::Elastic, tenant)
+        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?;
+    // With no entry that applies, the query comes back as it was.
+    if compiled == query {
+        return Ok(());
+    }
+    if rule_type == RuleType::Esql {
+        body.insert("query".into(), compiled.into());
+        return Ok(());
+    }
+    let filter = Json::parse(&compiled).map_err(|error| failed(error.to_string()))?;
+    match body.get_mut("filters") {
+        Some(Json::Array(filters)) => filters.push(filter),
+        _ => {
+            body.insert("filters".into(), Json::Array(vec![filter]));
+        }
+    }
+    Ok(())
 }
 
 /// What a Detection Engine rule's block schedules.

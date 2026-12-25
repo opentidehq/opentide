@@ -4517,6 +4517,1008 @@ exit: 0
       "title": "EnvironmentVariable",
       "type": "object"
     },
+    "ExclusionInfo": {
+      "additionalProperties": true,
+      "description": "A platform's exclusions capability. A platform moves from pending to available as opentide compiles its exclusions; the shape does not change",
+      "properties": {
+        "mode": {
+          "description": "inline (in the query or the rule's filters), native (the vendor's per-rule exception) or unsupported",
+          "enum": [
+            "inline",
+            "native",
+            "unsupported"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "state": {
+          "description": "unsupported (the platform takes none), pending (not compiled by this opentide yet) or available",
+          "enum": [
+            "unsupported",
+            "pending",
+            "available"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "state"
+      ],
+      "title": "ExclusionInfo",
+      "type": "object"
+    },
+    "ExclusionsDifference": {
+      "additionalProperties": false,
+      "description": "One entry whose record differs from what applies today.",
+      "properties": {
+        "change": {
+          "enum": [
+            "added",
+            "removed",
+            "changed",
+            "expired"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "change"
+      ],
+      "title": "ExclusionsDifference",
+      "type": "object"
+    },
+    "ExclusionsEntry": {
+      "additionalProperties": false,
+      "description": "An entry that needs a person. `rule` and `platform` are null for an entry of exclusions.toml that targets no rule.",
+      "properties": {
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "platform": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "owner",
+        "rule",
+        "platform"
+      ],
+      "title": "ExclusionsEntry",
+      "type": "object"
+    },
+    "ExclusionsEntryTarget": {
+      "additionalProperties": false,
+      "description": "One rule and platform an entry targets.",
+      "properties": {
+        "compiles": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "inline",
+            "native",
+            "unsupported"
+          ],
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the platform's block compiles no exclusion"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "tenants": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsTenantRow"
+          },
+          "type": "array"
+        },
+        "uuid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uuid",
+        "rule",
+        "platform",
+        "mode",
+        "compiles",
+        "reason",
+        "tenants"
+      ],
+      "title": "ExclusionsEntryTarget",
+      "type": "object"
+    },
+    "ExclusionsExplainResult": {
+      "additionalProperties": true,
+      "description": "``opentide exclusions explain``: one rule's exclusions on one tenant, compiled.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "platforms": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsPlatform"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "passed, stale or rearm_failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "tenant": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": "string"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "next_actions",
+        "failure",
+        "summary",
+        "uuid",
+        "rule",
+        "tenant",
+        "platforms"
+      ],
+      "title": "ExclusionsExplainResult",
+      "type": "object"
+    },
+    "ExclusionsHygieneError": {
+      "additionalProperties": false,
+      "description": "``opentide exclusions hygiene`` could not judge: status `error`, exit 2.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "diagnostics": {
+          "description": "Present when the error has a place in a file: each one's code, message and file, with the line and column or the key when known",
+          "items": {
+            "$ref": "#/$defs/ConfigDiagnostic"
+          },
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "title": "Error",
+          "type": "string"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "$ref": "#/$defs/FailureModel"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "const": false,
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "platform": {
+          "description": "The platform the command was run for, when it names one",
+          "title": "Platform",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "const": "error",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "error",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "ExclusionsHygieneError",
+      "type": "object"
+    },
+    "ExclusionsHygieneResult": {
+      "additionalProperties": true,
+      "description": "``opentide exclusions hygiene``: what each tenant holds compared with the exclusions that apply today.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "expired": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsOwner"
+          },
+          "type": "array"
+        },
+        "expiring": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsOwner"
+          },
+          "type": "array"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "open_issue": {
+          "description": "Whether anything needs a person",
+          "type": "boolean"
+        },
+        "output": {
+          "description": "The file --output wrote",
+          "title": "Output",
+          "type": "string"
+        },
+        "over_lifetime": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsOwner"
+          },
+          "type": "array"
+        },
+        "rearm": {
+          "description": "Whether --rearm was given",
+          "type": "boolean"
+        },
+        "removed": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsRemoved"
+          },
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "passed, stale or rearm_failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsTarget"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "next_actions",
+        "failure",
+        "summary",
+        "rearm",
+        "targets",
+        "expiring",
+        "over_lifetime",
+        "expired",
+        "open_issue"
+      ],
+      "title": "ExclusionsHygieneResult",
+      "type": "object"
+    },
+    "ExclusionsListResult": {
+      "additionalProperties": true,
+      "description": "``opentide exclusions list``: every written exclusion and what it targets.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exclusions": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsListed"
+          },
+          "type": "array"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "passed, stale or rearm_failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "next_actions",
+        "failure",
+        "summary",
+        "exclusions"
+      ],
+      "title": "ExclusionsListResult",
+      "type": "object"
+    },
+    "ExclusionsListed": {
+      "additionalProperties": false,
+      "description": "One written exclusion.",
+      "properties": {
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "rule",
+            "workspace"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "expired",
+            "disabled"
+          ],
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsEntryTarget"
+          },
+          "type": "array"
+        },
+        "tenants": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tenants it names; null for every tenant"
+        },
+        "ticket": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "status",
+        "owner",
+        "reason",
+        "ticket",
+        "expires",
+        "tenants",
+        "targets"
+      ],
+      "title": "ExclusionsListed",
+      "type": "object"
+    },
+    "ExclusionsOwner": {
+      "additionalProperties": false,
+      "description": "The entries of one owner.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsEntry"
+          },
+          "type": "array"
+        },
+        "owner": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "entries"
+      ],
+      "title": "ExclusionsOwner",
+      "type": "object"
+    },
+    "ExclusionsPlatform": {
+      "additionalProperties": false,
+      "description": "The rule on one platform.",
+      "properties": {
+        "compiles": {
+          "type": "boolean"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsReaching"
+          },
+          "type": "array"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the exclusions that apply cannot be compiled"
+        },
+        "mode": {
+          "enum": [
+            "inline",
+            "native",
+            "unsupported"
+          ],
+          "type": "string"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the block shows no query"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "queries": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsQuery"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "platform",
+        "mode",
+        "compiles",
+        "entries",
+        "queries",
+        "note",
+        "error"
+      ],
+      "title": "ExclusionsPlatform",
+      "type": "object"
+    },
+    "ExclusionsQuery": {
+      "additionalProperties": false,
+      "description": "One query of the rule's block.",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "compiled": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The query with the exclusions that apply today; null when it cannot be written"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which of several queries"
+        }
+      },
+      "required": [
+        "label",
+        "base",
+        "compiled"
+      ],
+      "title": "ExclusionsQuery",
+      "type": "object"
+    },
+    "ExclusionsReaching": {
+      "additionalProperties": false,
+      "description": "An entry that reaches the tenant.",
+      "properties": {
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "filter": {
+          "description": "What is compiled: match, or raw and let, as written",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "rule",
+            "workspace"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "applied",
+            "expired",
+            "disabled"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "status",
+        "expires",
+        "reason",
+        "owner",
+        "filter"
+      ],
+      "title": "ExclusionsReaching",
+      "type": "object"
+    },
+    "ExclusionsRemoved": {
+      "additionalProperties": false,
+      "description": "The expired entries removed from one file.",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "file",
+        "names"
+      ],
+      "title": "ExclusionsRemoved",
+      "type": "object"
+    },
+    "ExclusionsTarget": {
+      "additionalProperties": false,
+      "description": "One stale (rule, platform, tenant).",
+      "properties": {
+        "differences": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsDifference"
+          },
+          "type": "array"
+        },
+        "error": {
+          "description": "Why it was not deployed again",
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "result": {
+          "enum": [
+            "stale",
+            "rearmed",
+            "failed",
+            "left"
+          ],
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "tenant": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform",
+        "tenant",
+        "uuid",
+        "rule",
+        "result",
+        "differences"
+      ],
+      "title": "ExclusionsTarget",
+      "type": "object"
+    },
+    "ExclusionsTenantRow": {
+      "additionalProperties": false,
+      "description": "One tenant of an entry's target.",
+      "properties": {
+        "applies": {
+          "description": "The entry applies there today",
+          "type": "boolean"
+        },
+        "record": {
+          "description": "What the record of applied exclusions says the tenant holds: this entry, another text under its name, or nothing",
+          "enum": [
+            "applied",
+            "changed",
+            "none"
+          ],
+          "type": "string"
+        },
+        "tenant": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant",
+        "applies",
+        "record"
+      ],
+      "title": "ExclusionsTenantRow",
+      "type": "object"
+    },
     "ExplainResult": {
       "additionalProperties": true,
       "description": "``opentide explain``: one code's page, or every code with no argument.",
@@ -6505,6 +7507,167 @@ exit: 0
       "title": "MigrateCarbonBlackReportResult",
       "type": "object"
     },
+    "MigrateExclusionsResult": {
+      "additionalProperties": true,
+      "description": "``opentide migrate``: the Sentinel and Defender exclusions written before exclusions 1.0, rewritten.",
+      "properties": {
+        "applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied"
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Files",
+          "type": "array"
+        },
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "entries": {
+          "description": "The old entries found",
+          "title": "Entries",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failed_files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Failed Files",
+          "type": "object"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "missing_options": {
+          "description": "The options an entry needs and the run was not given",
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Options",
+          "type": "array"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "scanned": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scanned"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "waiting_files": {
+          "description": "The files with old entries that nothing was written to for want of those options",
+          "items": {
+            "type": "string"
+          },
+          "title": "Waiting Files",
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure"
+      ],
+      "title": "MigrateExclusionsResult",
+      "type": "object"
+    },
     "MigrateStateError": {
       "additionalProperties": true,
       "properties": {
@@ -7640,6 +8803,10 @@ exit: 0
         "enabled": {
           "title": "Enabled",
           "type": "boolean"
+        },
+        "exclusions": {
+          "$ref": "#/$defs/ExclusionInfo",
+          "description": "The platform's exclusions capability: the mode the specification gives it and whether this opentide compiles it"
         },
         "name": {
           "title": "Name",
@@ -16989,6 +18156,307 @@ exit: 0
     {
       "arguments": [],
       "deprecated": false,
+      "example": "opentide exclusions list",
+      "group": true,
+      "help": "See the rules' exclusions and keep them current on the tenants",
+      "name": "exclusions",
+      "options": [],
+      "output_schema": {
+        "$ref": "#/$defs/CommandError"
+      },
+      "path": "exclusions",
+      "runs_alone": false,
+      "subcommands": [
+        "hygiene",
+        "list",
+        "explain"
+      ],
+      "summary": "See the rules' exclusions and keep them current on the tenants"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide exclusions hygiene",
+      "group": false,
+      "help": "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
+      "name": "hygiene",
+      "options": [
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--rearm"
+          ],
+          "help": "Deploy every rule whose applied exclusions are stale (RELEASE; no create, delete or promotion)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "rearm",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--allow-bulk"
+          ],
+          "help": "Let --rearm change more than max_changed_rules rules on a tenant",
+          "is_flag": true,
+          "multiple": false,
+          "name": "allow_bulk",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--remove-expired"
+          ],
+          "help": "Delete the expired entries from the rule files and exclusions.toml",
+          "is_flag": true,
+          "multiple": false,
+          "name": "remove_expired",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--forget"
+          ],
+          "help": "Drop from the record the expired entries of a target no deploy reaches, once removed on the tenant (<platform>/<tenant>/<rule uuid>; repeatable)",
+          "is_flag": false,
+          "multiple": true,
+          "name": "forget",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--format"
+          ],
+          "help": "Report format: text, markdown (an issue's body) or json (the report alone)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "format",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--output"
+          ],
+          "help": "Write the --format report to this file instead of stdout",
+          "is_flag": false,
+          "multiple": false,
+          "name": "output",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ExclusionsHygieneResult"
+          },
+          {
+            "$ref": "#/$defs/ExclusionsHygieneError"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
+      "path": "exclusions hygiene",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Find expired exclusions, re-arm the tenants and clean up the files"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
+      "example": "opentide exclusions list",
+      "group": false,
+      "help": "List every exclusion, what it targets and whether tenants hold it\n\nEvery entry of the rules' platform blocks and of exclusions.toml: its owner,\ntenants and expires, each rule and platform it targets, and per tenant\nwhether it applies today and what the record of applied exclusions says.\nReads the repository only.",
+      "name": "list",
+      "options": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--expiring"
+          ],
+          "help": "Only live entries whose last day is within this many days, such as 30d",
+          "is_flag": false,
+          "multiple": false,
+          "name": "expiring",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--expired"
+          ],
+          "help": "Only entries past their expires",
+          "is_flag": true,
+          "multiple": false,
+          "name": "expired",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "Only entries that reach this tenant",
+          "is_flag": false,
+          "multiple": false,
+          "name": "tenant",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--rule"
+          ],
+          "help": "Only entries that target this rule (uuid or name)",
+          "is_flag": false,
+          "multiple": false,
+          "name": "rule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--owner"
+          ],
+          "help": "Only entries of this owner",
+          "is_flag": false,
+          "multiple": false,
+          "name": "owner",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ExclusionsListResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
+      "path": "exclusions list",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "List every exclusion, what it targets and whether tenants hold it"
+    },
+    {
+      "arguments": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "help": "The rule's uuid or name",
+          "multiple": false,
+          "name": "RULE",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "deprecated": false,
+      "example": "opentide exclusions explain 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant prod",
+      "group": false,
+      "help": "Show one rule's exclusions on a tenant and the query deploy would send\n\nFor each platform of the rule that has the tenant: the base query, each entry\nthat reaches the tenant, and the query compiled with those that apply today,\nby the compiler deploy uses. Reads the repository only. Exits 1 when an entry\nthat applies cannot be compiled.",
+      "name": "explain",
+      "options": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "The tenant to compile for",
+          "is_flag": false,
+          "multiple": false,
+          "name": "tenant",
+          "required": true,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--platform"
+          ],
+          "help": "Only this platform of the rule",
+          "is_flag": false,
+          "multiple": false,
+          "name": "platform",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ExclusionsExplainResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
+      "path": "exclusions explain",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Show one rule's exclusions on a tenant and the query deploy would send"
+    },
+    {
+      "arguments": [],
+      "deprecated": false,
       "example": "opentide backtest --changed --plan",
       "group": false,
       "help": "Count the alerts a rule would raise over a past window and hold it to its budget\n\nReplays each rule on the tenants its release would deploy it to, over whole UTC days, and counts the alerts it would have raised, not the rows its query returns. Nothing is written to a tenant. --plan prints what would be measured with no tenant. Exits 1 when a result is at error level, and 2 on a usage error or a backtest.toml that fails validation.",
@@ -18513,6 +19981,89 @@ exit: 0
           "default": null,
           "envvars": [],
           "flags": [
+            "--exclusions"
+          ],
+          "help": "Add the nightly exclusions job: opentide exclusions hygiene on a schedule, which re-arms what expired, keeps an issue and opens the clean-up pull request (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-schedule"
+          ],
+          "help": "With --exclusions, the cron (five fields, UTC) the nightly job starts on (default: 30 0 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_schedule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-rearm"
+          ],
+          "help": "The exclusions job deploys what is stale with the production credentials (the default, unless the existing pipeline records --no-exclusions-rearm); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_rearm",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-rearm"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-pr"
+          ],
+          "help": "The exclusions job opens a pull request that removes the expired entries (the default, unless the existing pipeline records --no-exclusions-pr); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_pr",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-pr"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-issue"
+          ],
+          "help": "The exclusions job keeps one issue while an entry or a target needs a person (the default, unless the existing pipeline records --no-exclusions-issue; Azure Pipelines has no issue); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_issue",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-issue"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
             "--default-branch"
           ],
           "help": "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)",
@@ -19456,6 +21007,89 @@ exit: 0
           "required": false,
           "secondary_flags": [
             "--no-drift-fix-pr"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions"
+          ],
+          "help": "Add the nightly exclusions job: opentide exclusions hygiene on a schedule, which re-arms what expired, keeps an issue and opens the clean-up pull request (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-schedule"
+          ],
+          "help": "With --exclusions, the cron (five fields, UTC) the nightly job starts on (default: 30 0 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_schedule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-rearm"
+          ],
+          "help": "The exclusions job deploys what is stale with the production credentials (the default, unless the existing pipeline records --no-exclusions-rearm); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_rearm",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-rearm"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-pr"
+          ],
+          "help": "The exclusions job opens a pull request that removes the expired entries (the default, unless the existing pipeline records --no-exclusions-pr); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_pr",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-pr"
+          ],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-issue"
+          ],
+          "help": "The exclusions job keeps one issue while an entry or a target needs a person (the default, unless the existing pipeline records --no-exclusions-issue; Azure Pipelines has no issue); with --exclusions only",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions_issue",
+          "required": false,
+          "secondary_flags": [
+            "--no-exclusions-issue"
           ],
           "type": "boolean"
         },
@@ -20420,16 +22054,69 @@ exit: 0
     {
       "arguments": [],
       "deprecated": false,
-      "example": "opentide migrate vocab-scope",
+      "example": "opentide migrate --exclusions-owner soc --exclusions-expire-in 90d",
       "group": true,
-      "help": "Rewrite objects for a newer opentide model",
+      "help": "Rewrite objects for a newer opentide model\n\nWithout a command, rewrites the Sentinel and Microsoft Defender exclusions\nwritten as query and tenant into name, owner, expires, raw and tenants. It\nasks for --exclusions-owner and --exclusions-expire-in where an entry needs\nthem, and writes nothing until it has them. A dry run unless --apply.",
       "name": "migrate",
-      "options": [],
+      "options": [
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--apply"
+          ],
+          "help": "Rewrite the old exclusion entries (default: dry-run report)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "apply",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-owner"
+          ],
+          "help": "The owner of each old Sentinel or Defender exclusion that has none",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_owner",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-expire-in"
+          ],
+          "help": "When each old exclusion of a tenant ends: days from today, as <n>d",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_expire_in",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
       "output_schema": {
-        "$ref": "#/$defs/CommandError"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MigrateExclusionsResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
       },
       "path": "migrate",
-      "runs_alone": false,
+      "runs_alone": true,
       "subcommands": [
         "vocab-scope",
         "carbon-black-report"
@@ -20971,15 +22658,15 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "68 commands",
+  "message": "72 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 68,
-    "groups": 17
+    "commands": 72,
+    "groups": 18
   },
   "version": "0.28.1"
 }

@@ -205,6 +205,15 @@ fn rule_section(out: &mut String, finding: &Finding) {
     if finding.notes().contains(&super::NO_FIELD_IDENTIFIED) {
         out.push_str("The next deploy would rewrite it; no differing field was identified.\n\n");
     }
+    if finding
+        .notes()
+        .contains(&opentide_core::codes::EXCLUSION_EXPIRED)
+    {
+        out.push_str(
+            "`exclusion_expired`: an exclusion it was last deployed with no longer applies, and \
+             the tenant may still run it.\n\n",
+        );
+    }
     if let Some(change) = &finding.inflight {
         out.push_str(&format!(
             "Pull request {} ({}), shard written {}.\n\n",
@@ -355,6 +364,7 @@ mod tests {
             info: Vec::new(),
             inflight: None,
             held: None,
+            compiled_exclusions: false,
         }
     }
 

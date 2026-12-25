@@ -8,7 +8,9 @@
 //! `tide.template.spacer` puts a blank line before a field;
 //! a field without a default takes the first of its JSON Schema `examples`;
 //! `tide.template.multiline` (or, when a field does not set it, the names `description`, `query`,
-//! `analysis` and `sighting`) render `key: |` with `...` under it. Placeholders
+//! `analysis` and `sighting`) render `key: |` with `...` under it. A list of
+//! exclusions is `EXCLUSION_EXAMPLE`, on the platforms that compile
+//! exclusions only, and left out on the others. Placeholders
 //! are typed (`YYYY-MM-DD`, `https://`, `3`, `false`), never YAML `null`.
 
 use schemars::Schema;
@@ -22,6 +24,31 @@ use crate::revisions::REVISIONS;
 const MAX_DEPTH: usize = 24;
 
 const MULTILINE_NAMES: &[&str] = &["description", "query", "analysis", "sighting"];
+/// The one entry a block's commented `exclusions` shows, written by hand: an
+/// entry holds `match` or `raw`, never both, which a walk of every field would
+/// not know. The reader accepts it as it stands.
+const EXCLUSION_EXAMPLE: &[&str] = &[
+    "- name: vulnerability-scanner",
+    "  reason: Sign-ins of the authorised scanner are expected.",
+    "  owner: detection-engineering",
+    "  expires: 2027-01-31",
+    "  tenants:",
+    "    - tenant-name",
+    "  match:",
+];
+
+/// The one condition of [`EXCLUSION_EXAMPLE`], as `platform` can compile it.
+fn example_condition(platform: &str) -> [&'static str; 2] {
+    match platform {
+        "splunk" => ["- field: user", "  is: svc-scanner"],
+        "elastic" => ["- field: user.name", "  is: svc-scanner"],
+        "google_secops" => ["- field: $e.principal.hostname", "  is: scanner-01"],
+        "graylog" => ["- field: source", "  is: scanner-01"],
+        "carbon_black_cloud" => ["- field: netconn_port", "  is: 443"],
+        "datadog" => ["- field: \"@network.client.ip\"", "  cidr: 10.20.0.0/24"],
+        _ => ["- field: AccountName", "  is: svc-scanner"],
+    }
+}
 const DATE_NAMES: &[&str] = &["created", "modified", "reviewed"];
 const URI_NAMES: &[&str] = &["link", "url", "uri", "href"];
 const YAML_RESERVED: &[&str] = &[
@@ -93,6 +120,33 @@ pub fn render_schema(root: &Value, name: &str, options: &Options) -> Result<Stri
 struct State {
     schema_id: Option<&'static str>,
     comment_optionals: bool,
+}
+
+impl State {
+    /// The platform of the block being rendered (`platform::<id>::<version>`),
+    /// when its exclusions compile: elsewhere `validate` refuses a live entry
+    /// (`exclusion_unsupported`).
+    fn compiles_exclusions(&self) -> Option<&'static str> {
+        self.schema_id
+            .and_then(|identifier| identifier.split("::").nth(1))
+            .and_then(crate::platforms::get)
+            .filter(|platform| platform.exclusions.is_available())
+            .map(|platform| platform.id)
+    }
+}
+
+/// `key:` with [`EXCLUSION_EXAMPLE`] under it, its condition `platform`'s.
+fn exclusion_example(key: &str, indent: usize, platform: &str) -> Vec<String> {
+    let pad = " ".repeat(indent);
+    let condition = example_condition(platform);
+    std::iter::once(format!("{pad}{key}:"))
+        .chain(
+            EXCLUSION_EXAMPLE
+                .iter()
+                .map(|line| format!("{pad}  {line}"))
+                .chain(condition.iter().map(|line| format!("{pad}      {line}"))),
+        )
+        .collect()
 }
 
 /// A field's type, once optional and `$ref` are seen through.
@@ -301,6 +355,12 @@ impl<'s> Walker<'s> {
         {
             return Ok(Vec::new());
         }
+        let exclusions =
+            matches!(&core, Core::List(Some(items)) if ref_name(items) == Some("Exclusion"));
+        let compiling = exclusions.then(|| state.compiles_exclusions()).flatten();
+        if exclusions && compiling.is_none() {
+            return Ok(Vec::new());
+        }
         let required = promoted
             || match property.get(keys::TEMPLATE_REQUIRED) {
                 Some(Value::Bool(value)) => *value,
@@ -311,7 +371,11 @@ impl<'s> Walker<'s> {
         if comment_now {
             child.comment_optionals = false;
         }
-        let lines = self.value(model, key, property, core, indent, &child, depth)?;
+        let lines = if let Some(platform) = compiling {
+            exclusion_example(key, indent, platform)
+        } else {
+            self.value(model, key, property, core, indent, &child, depth)?
+        };
         Ok(if comment_now { hug(lines) } else { lines })
     }
 

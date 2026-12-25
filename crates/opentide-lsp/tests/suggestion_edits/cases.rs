@@ -73,6 +73,17 @@ const CASES: &[Case] = &[
     words("esql", "esql_metadata_id", "FROM cluster: logs-* | WHERE a == 1"),
     words("esql", "esql_metadata_id", "FROM cluster :logs-* | WHERE a == 1"),
     words("esql", "esql_metadata_id", "FROM logs-* ::failures | WHERE a == 1"),
+    // #4735: the end of the list is behind a mark the readers do not follow.
+    words("esql", "esql_metadata_id", "FROM (FROM a | KEEP `x)y`), b | WHERE a == 1"),
+    words("esql", "esql_metadata_id", "FROM a /* x /*/, b */ */ | WHERE a == 1"),
+    exact("esql", "esql_metadata_id", "FROM a // c\r, b", "FROM a // c\r, b METADATA _id, _version, _index"),
+    words("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: \"FROM a\\n, b\"\n"),
+    words("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: \"FROM a // c\\n, b\"\n"),
+    words("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: \"FROM a, // c\\n b\"\n# tuning\n"),
+    words("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: \"FROM a \\\n      , b\"\n"),
+    edit("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: \"FROM a\\n| WHERE a == 1\"\n"),
+    words("tide", "esql_metadata_id", "  elastic: {type: esql, status: PRODUCTION, query: FROM logs-*}\n"),
+    words("tide", "esql_metadata_id", "  elastic: {type: esql, status: PRODUCTION, query: FROM logs-* }\n"),
     exact("esql", "esql_unavailable", "FROM a[METADATA _id]", "FROM a METADATA _id"),
     exact("tide", "esql_metadata_id", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: 'FROM logs-*'\n", "  elastic:\n    type: esql\n    status: PRODUCTION\n    query: 'FROM logs-* METADATA _id, _version, _index'\n"),
     // A rule's query, with the rest of the file after it.
@@ -95,6 +106,13 @@ const CASES: &[Case] = &[
     edit("eql", "eql_literal_wildcard", "process where process.name==\"*.exe\""),
     edit("eql", "eql_literal_wildcard", "process where process.name == /* any */ \"*.exe\" and true"),
     words("eql", "eql_literal_wildcard", "process where process.name == // a ==\n  \"*.exe\""),
+    // #4735: the last `==` is a comment's, or another comparison's.
+    words("eql", "eql_literal_wildcard", "process where process.name == /* x == /* y */ \"*.exe\""),
+    words("eql", "eql_literal_wildcard", "process where process.name == /* == /* y */ */ \"*.exe\""),
+    words("eql", "eql_literal_wildcard", "process where process.name == /*/ a == /* c */ \"*.exe\""),
+    words("eql", "eql_literal_wildcard", "process where process.name == /* /* */ a == /* c */ \"*.exe\""),
+    words("eql", "eql_literal_wildcard", "process where process.pid == /* c */ 1 and process.name == // x */\n  \"*.exe\""),
+    edit("eql", "eql_literal_wildcard", "process where file.path : \"/tmp/*\" and process.name == \"*.exe\""),
     // Kibana KQL
     edit("kuery", "kuery_parse_error", "process.name: foo not bar"),
     edit("esql", "kuery_parse_error", "FROM a METADATA _id | WHERE KQL(\"\"\"file.path: \"C:\\\\\" and a: \"b\"\"\"\")"),

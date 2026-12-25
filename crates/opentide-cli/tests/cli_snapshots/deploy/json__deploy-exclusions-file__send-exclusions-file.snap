@@ -1,0 +1,126 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-file/send-exclusions-file
+---
+args: opentide --json deploy --no-verify --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-0000000000d1
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "upsert",
+      "exclusions": [
+        {
+          "expires": "2020-01-01",
+          "mode": "inline",
+          "name": "old-migration",
+          "owner": "soc",
+          "reason": "A migration that ended",
+          "source": "rule",
+          "status": "expired"
+        },
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "switched-off",
+          "owner": "soc",
+          "reason": "Kept for later",
+          "source": "rule",
+          "status": "disabled"
+        },
+        {
+          "expires": "2999-01-01",
+          "mode": "inline",
+          "name": "lab-scanner",
+          "owner": "soc",
+          "reason": "The vulnerability scanner",
+          "source": "workspace",
+          "status": "applied"
+        }
+      ],
+      "name": "Defender create rule",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d1"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "microsoft_defender"
+  ],
+  "dry_run": false,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Applied 1 rule to 1 tenant · 1 created · 0 failed, 0 not attempted · <SECONDS>",
+  "next_actions": [],
+  "ok": true,
+  "plan": {
+    "microsoft_defender": [
+      "00000000-0000-4000-8047-0000000000d1"
+    ]
+  },
+  "results": [
+    {
+      "action": "create",
+      "error": null,
+      "id": "00000000-0000-4000-8047-0000000000d1",
+      "name": "Defender create rule",
+      "platform": "microsoft_defender",
+      "reason": null,
+      "seconds": 0.0,
+      "status": "deployed",
+      "tenant": "lab",
+      "verified": null
+    }
+  ],
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "create": 1,
+    "delete": 0,
+    "disable": 0,
+    "failed": 0,
+    "not_attempted": 0,
+    "platforms": 1,
+    "seconds": 0.0,
+    "skipped": 0,
+    "tenants": 1,
+    "unchanged": 0,
+    "update": 0,
+    "upsert": 0
+  }
+}
+
+━━━ stderr · empty
+
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644
+
+━━━ ws/.opentide/states/exclusions/ · created 0755
+
+━━━ ws/.opentide/states/exclusions/00000000-0000-4000-8047-0000000000d1.json · created 0644
+{
+  "object_uuid": "00000000-0000-4000-8047-0000000000d1",
+  "platforms": {
+    "microsoft_defender": {
+      "lab": [
+        {
+          "digest": "sha256:e2296aca13301c84cb7861bc5f21bc6dc01883959da2821949323f1a27750c22",
+          "expires": "2999-01-01",
+          "name": "lab-scanner",
+          "source": "workspace"
+        }
+      ]
+    }
+  },
+  "schema": "exclusions.state::1.0"
+}

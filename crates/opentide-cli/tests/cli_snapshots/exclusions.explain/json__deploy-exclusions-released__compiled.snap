@@ -1,0 +1,91 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: exclusions.explain/json/deploy-exclusions-released/compiled
+---
+args: opentide --json exclusions explain 00000000-0000-4000-8047-0000000000d1 --tenant lab
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "exclusions explain",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Defender create rule on tenant lab",
+  "next_actions": [],
+  "ok": true,
+  "platforms": [
+    {
+      "compiles": true,
+      "entries": [
+        {
+          "expires": "2999-01-01",
+          "filter": {
+            "match": [
+              {
+                "field": "DeviceName",
+                "is": "scanner.lab"
+              }
+            ]
+          },
+          "name": "lab-scanner",
+          "owner": "soc",
+          "reason": "The vulnerability scanner",
+          "source": "rule",
+          "status": "applied"
+        },
+        {
+          "expires": "2020-01-01",
+          "filter": {
+            "match": [
+              {
+                "field": "DeviceName",
+                "is": "migrated.lab"
+              }
+            ]
+          },
+          "name": "old-migration",
+          "owner": "soc",
+          "reason": "A migration that ended",
+          "source": "rule",
+          "status": "expired"
+        },
+        {
+          "expires": null,
+          "filter": {
+            "match": [
+              {
+                "field": "DeviceName",
+                "is": "build.lab"
+              }
+            ]
+          },
+          "name": "switched-off",
+          "owner": "soc",
+          "reason": "Kept for later",
+          "source": "rule",
+          "status": "disabled"
+        }
+      ],
+      "error": null,
+      "mode": "inline",
+      "note": null,
+      "platform": "microsoft_defender",
+      "queries": [
+        {
+          "base": "DeviceProcessEvents\n| take 1",
+          "compiled": "DeviceProcessEvents\n| take 1\n| where not((DeviceName =~ \"scanner.lab\"))",
+          "label": null
+        }
+      ]
+    }
+  ],
+  "rule": "Defender create rule",
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {},
+  "tenant": "lab",
+  "uuid": "00000000-0000-4000-8047-0000000000d1"
+}
+
+━━━ stderr · empty

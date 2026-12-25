@@ -43,6 +43,8 @@ fn options(provider: Provider, platforms: &[&str], available: &[&str]) -> Option
         prune: true,
         drift: false,
         drift_options: opentide_compile::ci::DriftOptions::default(),
+        exclusions: false,
+        exclusions_options: opentide_compile::ci::ExclusionsOptions::default(),
         backtest: true,
         backtest_platforms: available.iter().map(|name| (*name).to_owned()).collect(),
         backtest_credentials: IndexMap::new(),

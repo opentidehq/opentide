@@ -1,0 +1,97 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/tide-corpus-exclusions-dated/exclusions-dated
+---
+args: opentide --json validate --strict
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "passed"
+    },
+    "id-uniqueness": {
+      "check": "id-uniqueness",
+      "status": "passed"
+    },
+    "queries": {
+      "check": "queries",
+      "status": "passed"
+    },
+    "schema": {
+      "check": "schema",
+      "status": "passed"
+    },
+    "uuid-format": {
+      "check": "uuid-format",
+      "status": "passed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Validation passed",
+  "next_actions": [],
+  "ok": true,
+  "report": {
+    "issues": [],
+    "ok": true,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 12,
+      "parallel": "<CORES>",
+      "queries_checked": 10,
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": [
+      {
+        "code": "exclusion_expired",
+        "column": 18,
+        "context": {},
+        "end_column": 28,
+        "end_line": 36,
+        "explain": "opentide explain exclusion_expired",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "0",
+          "expires"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 36,
+        "message": "exclusion `gone` expired after 2020-01-01: deploy no longer applies it; renew `expires` or delete the entry",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "warning",
+        "suggestion": null,
+        "yaml_line": 35
+      }
+    ]
+  },
+  "schema_version": 1,
+  "status": "passed",
+  "summary": {
+    "errors": 0,
+    "files": 0,
+    "fixable": 0,
+    "objects": 12,
+    "queries": 10,
+    "warning_files": 1,
+    "warnings": 1
+  },
+  "warnings": [
+    "<WS>/objects/rules/rule-0001-sentinel-kql.yaml:36: configurations.sentinel.exclusions.0.expires: exclusion `gone` expired after 2020-01-01: deploy no longer applies it; renew `expires` or delete the entry"
+  ],
+  "workspace": "<WS>"
+}
+
+━━━ stderr · empty

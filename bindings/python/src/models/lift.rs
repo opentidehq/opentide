@@ -268,6 +268,7 @@ pub(super) mod hint {
     pub const STR: PyStaticExpr = type_hint_identifier!("builtins", "str");
     pub const INT: PyStaticExpr = type_hint_identifier!("builtins", "int");
     pub const BOOL: PyStaticExpr = type_hint_identifier!("builtins", "bool");
+    pub const DICT: PyStaticExpr = type_hint_identifier!("builtins", "dict");
     pub const FLOAT: PyStaticExpr = type_hint_identifier!("builtins", "float");
     pub const STRS: PyStaticExpr =
         type_hint_subscript!(type_hint_identifier!("builtins", "list"), STR);

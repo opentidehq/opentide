@@ -1,0 +1,60 @@
+{
+  "about": "a fill from a number to a time has no grid and adds no row",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "fill",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keys": [
+          "user"
+        ],
+        "axis": "n",
+        "from": {
+          "const": 1
+        },
+        "to": {
+          "const": "2026-01-01T10:00:00Z",
+          "type": "time"
+        },
+        "step": 1,
+        "set": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "user": "x",
+          "n": 2
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "user": "x",
+            "n": 2
+          }
+        }
+      ]
+    }
+  ]
+}

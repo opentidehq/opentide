@@ -5,13 +5,24 @@
 use clap::ValueEnum;
 use opentide_schema::platforms::PlatformId;
 
-use super::DriftFlags;
 use super::files::RepoOptions;
 use super::run::GroupArgs;
+use super::{DriftFlags, ExclusionsFlags};
 use crate::tree::{
     Ci, CiPlatform, Mcp, SetupArgs, SetupMcpArgs, SetupPipelineFields, SetupPlatformsArgs,
     SetupRepoFields, SetupSkillsArgs, Skills,
 };
+
+impl From<&SetupPipelineFields> for ExclusionsFlags {
+    fn from(pipeline: &SetupPipelineFields) -> Self {
+        ExclusionsFlags {
+            schedule: pipeline.exclusions_schedule.clone(),
+            rearm: pipeline.exclusions_rearm.get(),
+            pr: pipeline.exclusions_pr.get(),
+            issue: pipeline.exclusions_issue.get(),
+        }
+    }
+}
 
 /// The names the command line spells `values` with, each once, in order.
 fn names<T: ValueEnum>(values: &[T]) -> Vec<String> {
@@ -114,6 +125,8 @@ impl From<&SetupArgs> for GroupArgs {
             prune: pipeline.prune.get(),
             drift: pipeline.drift.get(),
             drift_flags: DriftFlags::from(pipeline),
+            exclusions: pipeline.exclusions.get(),
+            exclusions_flags: ExclusionsFlags::from(pipeline),
             backtest: pipeline.backtest.get(),
             promotion: pipeline.promotion.get(),
             promotion_target: pipeline.promotion_target.clone(),

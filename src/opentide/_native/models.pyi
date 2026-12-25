@@ -10,7 +10,7 @@
 
 from typing import Any, Final, SupportsIndex, final
 
-__all__ = ["ValidationError", "BitdefenderActions", "BitdefenderConfig", "BitdefenderCriterion", "BitdefenderDetection", "BitdefenderProcessScope", "BitdefenderTargets", "BitdefenderYara", "CarbonBlackConfig", "CrowdstrikeConfig", "CrowdstrikeDetails", "CrowdstrikeSchedule", "DatadogCalculatedField", "DatadogCase", "DatadogConfig", "DatadogDetection", "DatadogQuery", "DatadogSchedule", "DatadogSignal", "DatadogStep", "DefenderAccountMapping", "DefenderAccountObjectTarget", "DefenderAccountSidTarget", "DefenderActions", "DefenderAlert", "DefenderAmazonResourceMapping", "DefenderAzureResourceMapping", "DefenderCloudApplicationMapping", "DefenderDeviceTarget", "DefenderDnsMapping", "DefenderEmailTarget", "DefenderEntities", "DefenderExclusion", "DefenderFileMapping", "DefenderFileTarget", "DefenderGoogleCloudResourceMapping", "DefenderHostMapping", "DefenderIncident", "DefenderIpMapping", "DefenderIsolationTarget", "DefenderMailClusterMapping", "DefenderMailMessageMapping", "DefenderMailboxMapping", "DefenderOAuthApplicationMapping", "DefenderProcessMapping", "DefenderQuarantineTarget", "DefenderRegistryValueMapping", "DefenderSchedule", "DefenderScope", "DefenderSecurityGroupMapping", "DefenderUrlMapping", "DetectionExample", "DetectionObjective", "DetectionObjective_v1_1", "DetectionRule", "DetectionRule_v1_1", "DetectionSignal", "ElasticActions", "ElasticCardinality", "ElasticConfig", "ElasticEql", "ElasticExceptionList", "ElasticExceptions", "ElasticFilter", "ElasticGuide", "ElasticIntegration", "ElasticMachineLearning", "ElasticNewTerms", "ElasticOverrides", "ElasticRequiredField", "ElasticRisk", "ElasticRiskScoreMapping", "ElasticScheduling", "ElasticSeverity", "ElasticSeverityMapping", "ElasticSuppression", "ElasticThreatEntry", "ElasticThreatGroup", "ElasticThreatMatch", "ElasticThreshold", "ElasticTimeline", "ExabeamConfig", "ExabeamCorrelation", "ExabeamEmail", "ExabeamRecurrence", "ExabeamSequence", "ExabeamSuppression", "ExabeamThreshold", "ExternalDetector", "GoogleSecopsConfig", "GoogleSecopsMatch", "GoogleSecopsOptions", "GoogleSecopsSchedule", "GraylogAggregation", "GraylogConfig", "GraylogEventLookup", "GraylogEventTemplate", "GraylogLookupTable", "GraylogSchedule", "HarfangLabConfig", "HarfangLabSigma", "HarfangLabSigmaLogSource", "HarfangLabSigmaSelection", "HarfangLabYara", "HarfangLabYaraMeta", "MicrosoftDefenderConfig", "ObjectMetadata", "ObjectReferences", "ObjectiveBody", "ObjectiveBody_v1_1", "ObjectiveComposition", "Organisation", "ResponseProcedure", "ResponseSearch", "RuleConfigurations", "RuleMetadata", "RuleResponse", "SentinelAlert", "SentinelAlertGrouping", "SentinelConfig", "SentinelCustomDetails", "SentinelDynamicProperties", "SentinelEntityMapping", "SentinelExclusion", "SentinelGrouping", "SentinelMappingEntry", "SentinelOneCondition", "SentinelOneConfig", "SentinelOneCorrelation", "SentinelOneDetails", "SentinelOneResponse", "SentinelOneSingleEvent", "SentinelOneSubQuery", "SentinelScheduling", "SentinelTemplate", "SentinelTrigger", "SignalBinding", "SignalData", "SplunkActions", "SplunkConfig", "SplunkEmail", "SplunkEmailInclude", "SplunkNotable", "SplunkNotableDrilldown", "SplunkNotableEvent", "SplunkRisk", "SplunkRiskObject", "SplunkSchedule", "SplunkScheduling", "SplunkThreatObject", "SplunkThrottling", "SplunkTimerange", "SplunkTrigger", "SysdigConfig", "SysdigException", "SysdigList", "SysdigMacro", "ThreatActor", "ThreatBody", "ThreatVector", "ThreatVector_v1_1"]
+__all__ = ["ValidationError", "BitdefenderActions", "BitdefenderConfig", "BitdefenderCriterion", "BitdefenderDetection", "BitdefenderProcessScope", "BitdefenderTargets", "BitdefenderYara", "CarbonBlackConfig", "CrowdstrikeConfig", "CrowdstrikeDetails", "CrowdstrikeSchedule", "DatadogCalculatedField", "DatadogCase", "DatadogConfig", "DatadogDetection", "DatadogQuery", "DatadogSchedule", "DatadogSignal", "DatadogStep", "DefenderAccountMapping", "DefenderAccountObjectTarget", "DefenderAccountSidTarget", "DefenderActions", "DefenderAlert", "DefenderAmazonResourceMapping", "DefenderAzureResourceMapping", "DefenderCloudApplicationMapping", "DefenderDeviceTarget", "DefenderDnsMapping", "DefenderEmailTarget", "DefenderEntities", "DefenderFileMapping", "DefenderFileTarget", "DefenderGoogleCloudResourceMapping", "DefenderHostMapping", "DefenderIncident", "DefenderIpMapping", "DefenderIsolationTarget", "DefenderMailClusterMapping", "DefenderMailMessageMapping", "DefenderMailboxMapping", "DefenderOAuthApplicationMapping", "DefenderProcessMapping", "DefenderQuarantineTarget", "DefenderRegistryValueMapping", "DefenderSchedule", "DefenderScope", "DefenderSecurityGroupMapping", "DefenderUrlMapping", "DetectionExample", "DetectionObjective", "DetectionObjective_v1_1", "DetectionRule", "DetectionRule_v1_1", "DetectionSignal", "ElasticActions", "ElasticCardinality", "ElasticConfig", "ElasticEql", "ElasticExceptionList", "ElasticExceptions", "ElasticFilter", "ElasticGuide", "ElasticIntegration", "ElasticMachineLearning", "ElasticNewTerms", "ElasticOverrides", "ElasticRequiredField", "ElasticRisk", "ElasticRiskScoreMapping", "ElasticScheduling", "ElasticSeverity", "ElasticSeverityMapping", "ElasticSuppression", "ElasticThreatEntry", "ElasticThreatGroup", "ElasticThreatMatch", "ElasticThreshold", "ElasticTimeline", "ExabeamConfig", "ExabeamCorrelation", "ExabeamEmail", "ExabeamRecurrence", "ExabeamSequence", "ExabeamSuppression", "ExabeamThreshold", "Exclusion", "ExternalDetector", "GoogleSecopsConfig", "GoogleSecopsMatch", "GoogleSecopsOptions", "GoogleSecopsSchedule", "GraylogAggregation", "GraylogConfig", "GraylogEventLookup", "GraylogEventTemplate", "GraylogLookupTable", "GraylogSchedule", "HarfangLabConfig", "HarfangLabSigma", "HarfangLabSigmaLogSource", "HarfangLabSigmaSelection", "HarfangLabYara", "HarfangLabYaraMeta", "MicrosoftDefenderConfig", "ObjectMetadata", "ObjectReferences", "ObjectiveBody", "ObjectiveBody_v1_1", "ObjectiveComposition", "Organisation", "ResponseProcedure", "ResponseSearch", "RuleConfigurations", "RuleMetadata", "RuleResponse", "SentinelAlert", "SentinelAlertGrouping", "SentinelConfig", "SentinelCustomDetails", "SentinelDynamicProperties", "SentinelEntityMapping", "SentinelGrouping", "SentinelMappingEntry", "SentinelOneCondition", "SentinelOneConfig", "SentinelOneCorrelation", "SentinelOneDetails", "SentinelOneResponse", "SentinelOneSingleEvent", "SentinelOneSubQuery", "SentinelScheduling", "SentinelTemplate", "SentinelTrigger", "SignalBinding", "SignalData", "SplunkActions", "SplunkConfig", "SplunkEmail", "SplunkEmailInclude", "SplunkNotable", "SplunkNotableDrilldown", "SplunkNotableEvent", "SplunkRisk", "SplunkRiskObject", "SplunkSchedule", "SplunkScheduling", "SplunkThreatObject", "SplunkThrottling", "SplunkTimerange", "SplunkTrigger", "SysdigConfig", "SysdigException", "SysdigList", "SysdigMacro", "ThreatActor", "ThreatBody", "ThreatVector", "ThreatVector_v1_1"]
 
 ValidationError: Final[type[ValueError]]
 """
@@ -137,6 +137,11 @@ class BitdefenderConfig:
     def enabled(self, /) -> bool:
         """
         Whether this platform block is active.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:
@@ -570,6 +575,11 @@ class CarbonBlackConfig:
         Whether this platform block is active.
         """
     @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
+        """
+    @property
     def flags(self, /) -> list[str] | None:
         """
         Platform flags.
@@ -691,6 +701,11 @@ class CrowdstrikeConfig:
     def enabled(self, /) -> bool:
         """
         Whether this platform block is active.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:
@@ -1105,6 +1120,11 @@ class DatadogConfig:
     def enabled(self, /) -> bool:
         """
         Whether this platform block is active.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:
@@ -2530,75 +2550,6 @@ class DefenderEntities:
     def urls(self, /) -> list[DefenderUrlMapping] | None:
         """
         URLs (`urls`).
-        """
-
-@final
-class DefenderExclusion:
-    """
-    A per-tenant KQL fragment (`DefenderExclusion`).
-    """
-    __tide_fields__: Final[list[tuple[str, str]]]
-    """
-    Each field's attribute and serialised name, in order.
-    """
-    def __eq__(self, value: object, /) -> bool: ...
-    def __hash__(self, /) -> int: ...
-    def __ne__(self, value: object, /) -> bool: ...
-    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
-    def __repr__(self, /) -> str: ...
-    @property
-    def let(self, /) -> dict[str, Any] | None:
-        """
-        KQL `let` bindings. String, number, or boolean.
-        """
-    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> DefenderExclusion:
-        """
-        A copy, with `update`'s fields replaced; the result is
-        validated. Models are frozen, so `deep` changes nothing.
-        """
-    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
-        """
-        The fields as a dict: attribute names (`by_alias`: the
-        serialised ones), nested models as dicts. `mode` is
-        `"python"` or `"json"`, which give the same values.
-        """
-    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
-        """
-        `model_dump` as JSON text, non-ASCII characters as they are.
-        """
-    @classmethod
-    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
-        """
-        The model's JSON Schema, the fields under their serialised
-        names (`by_alias=True` only); `mode` is `"validation"` or
-        `"serialization"`, which describe the same document.
-        """
-    @classmethod
-    def model_validate(cls, /, obj: Any) -> DefenderExclusion:
-        """
-        Builds the model from a dict (or a model), checked; raises
-        `ValidationError` with every error.
-        """
-    @classmethod
-    def model_validate_json(cls, /, json_data: str) -> DefenderExclusion:
-        """
-        `model_validate` of a JSON document.
-        """
-    @property
-    def query(self, /) -> str:
-        """
-        KQL fragment appended after the base query. The key is required. An empty string is
-        accepted.
-        """
-    @property
-    def reason(self, /) -> str:
-        """
-        Why the exclusion exists. Not sent to Defender.
-        """
-    @property
-    def tenant(self, /) -> str | None:
-        """
-        Limit the exclusion to one tenant name.
         """
 
 @final
@@ -4443,6 +4394,11 @@ class ElasticConfig:
         Exception lists to attach.
         """
     @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
+        """
+    @property
     def false_positives(self, /) -> list[str] | None:
         """
         Known false positives.
@@ -5978,6 +5934,11 @@ class ExabeamConfig:
         Whether this platform block is active.
         """
     @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
+        """
+    @property
     def flags(self, /) -> list[str] | None:
         """
         Platform flags.
@@ -6493,6 +6454,112 @@ class ExabeamThreshold:
         """
 
 @final
+class Exclusion:
+    """
+    One exclusion of a block.
+    """
+    __tide_fields__: Final[list[tuple[str, str]]]
+    """
+    Each field's attribute and serialised name, in order.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def enabled(self, /) -> bool:
+        """
+        `false` keeps the entry without applying it.
+        """
+    @property
+    def expires(self, /) -> str | None:
+        """
+        The last day it applies (`YYYY-MM-DD`, inclusive, UTC). Required when `tenants` is set.
+        """
+    @property
+    def false_positive(self, /) -> str | None:
+        """
+        The `name` of the entry of the rule's `fidelity.false_positives` that explains these
+        matches. A `rule::1.x` has no such list. Never sent to the platform.
+        """
+    @property
+    def let(self, /) -> dict[str, Any] | None:
+        """
+        KQL `let` bindings, with `raw` only. Values are strings, numbers or booleans.
+        """
+    @property
+    def match(self, /) -> list[dict] | None:
+        """
+        The conditions that must all hold. Exactly one of `match` and `raw`.
+        """
+    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> Exclusion:
+        """
+        A copy, with `update`'s fields replaced; the result is
+        validated. Models are frozen, so `deep` changes nothing.
+        """
+    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
+        """
+        The fields as a dict: attribute names (`by_alias`: the
+        serialised ones), nested models as dicts. `mode` is
+        `"python"` or `"json"`, which give the same values.
+        """
+    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
+        """
+        `model_dump` as JSON text, non-ASCII characters as they are.
+        """
+    @classmethod
+    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
+        """
+        The model's JSON Schema, the fields under their serialised
+        names (`by_alias=True` only); `mode` is `"validation"` or
+        `"serialization"`, which describe the same document.
+        """
+    @classmethod
+    def model_validate(cls, /, obj: Any) -> Exclusion:
+        """
+        Builds the model from a dict (or a model), checked; raises
+        `ValidationError` with every error.
+        """
+    @classmethod
+    def model_validate_json(cls, /, json_data: str) -> Exclusion:
+        """
+        `model_validate` of a JSON document.
+        """
+    @property
+    def name(self, /) -> str:
+        """
+        Unique among the block's exclusions: it names the exclusion in plans, findings and
+        deployment records.
+        """
+    @property
+    def owner(self, /) -> str:
+        """
+        The team or person accountable for the exclusion.
+        """
+    @property
+    def raw(self, /) -> str | None:
+        """
+        A filter in the block's language, appended to the query (KQL: `| where`, `filter`,
+        `search` or `join kind=leftanti` stages).
+        """
+    @property
+    def reason(self, /) -> str:
+        """
+        Why the matches are expected. Never sent to the platform.
+        """
+    @property
+    def tenants(self, /) -> list[str] | None:
+        """
+        The tenants it applies to; every tenant the block reaches when left out.
+        """
+    @property
+    def ticket(self, /) -> str | None:
+        """
+        A reference (URL or key) to the decision.
+        """
+
+@final
 class ExternalDetector:
     """
     An external detector reference (`ExternalDetector`).
@@ -6600,6 +6667,11 @@ class GoogleSecopsConfig:
     def events(self, /) -> str:
         """
         YARA-L `events` section text.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def export(self, /) -> str | None:
@@ -7035,6 +7107,11 @@ class GraylogConfig:
         Filters only: the most events one run creates, 1–1,000
         """
     @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
+        """
+    @property
     def flags(self, /) -> list[str] | None:
         """
         Platform flags.
@@ -7422,6 +7499,11 @@ class HarfangLabConfig:
     def enabled(self, /) -> bool:
         """
         Whether this platform block is active.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:
@@ -7922,9 +8004,9 @@ class MicrosoftDefenderConfig:
         Result columns mapped to the alert's entities.
         """
     @property
-    def exclusions(self, /) -> list[DefenderExclusion] | None:
+    def exclusions(self, /) -> list[Exclusion] | None:
         """
-        Per-tenant KQL fragments appended to `query`.
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:
@@ -7982,7 +8064,7 @@ class MicrosoftDefenderConfig:
     @property
     def query(self, /) -> str:
         """
-        KQL. Multiline. Compiled with matching `exclusions` before deploy.
+        KQL. Multiline. Compiled with the applicable `exclusions` before deploy.
         """
     @property
     def schedule(self, /) -> DefenderSchedule:
@@ -9120,9 +9202,9 @@ class SentinelConfig:
         Entity mappings from result columns.
         """
     @property
-    def exclusions(self, /) -> list[SentinelExclusion] | None:
+    def exclusions(self, /) -> list[Exclusion] | None:
         """
-        Per-tenant KQL fragments appended to `query`.
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:
@@ -9180,7 +9262,7 @@ class SentinelConfig:
     @property
     def query(self, /) -> str:
         """
-        KQL. Multiline. Compiled with matching `exclusions` before deploy.
+        KQL. Multiline. Compiled with the applicable `exclusions` before deploy.
         """
     @property
     def scheduling(self, /) -> SentinelScheduling:
@@ -9393,76 +9475,6 @@ class SentinelEntityMapping:
     def model_validate_json(cls, /, json_data: str) -> SentinelEntityMapping:
         """
         `model_validate` of a JSON document.
-        """
-
-@final
-class SentinelExclusion:
-    """
-    A per-tenant KQL fragment (`SentinelExclusion`).
-    """
-    __tide_fields__: Final[list[tuple[str, str]]]
-    """
-    Each field's attribute and serialised name, in order.
-    """
-    def __eq__(self, value: object, /) -> bool: ...
-    def __hash__(self, /) -> int: ...
-    def __ne__(self, value: object, /) -> bool: ...
-    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
-    def __repr__(self, /) -> str: ...
-    @property
-    def let(self, /) -> dict[str, Any] | None:
-        """
-        KQL `let` bindings prepended to the query. Values may be string, number, or boolean. Other
-        types are skipped. The last definition of a name wins.
-        """
-    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> SentinelExclusion:
-        """
-        A copy, with `update`'s fields replaced; the result is
-        validated. Models are frozen, so `deep` changes nothing.
-        """
-    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
-        """
-        The fields as a dict: attribute names (`by_alias`: the
-        serialised ones), nested models as dicts. `mode` is
-        `"python"` or `"json"`, which give the same values.
-        """
-    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
-        """
-        `model_dump` as JSON text, non-ASCII characters as they are.
-        """
-    @classmethod
-    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
-        """
-        The model's JSON Schema, the fields under their serialised
-        names (`by_alias=True` only); `mode` is `"validation"` or
-        `"serialization"`, which describe the same document.
-        """
-    @classmethod
-    def model_validate(cls, /, obj: Any) -> SentinelExclusion:
-        """
-        Builds the model from a dict (or a model), checked; raises
-        `ValidationError` with every error.
-        """
-    @classmethod
-    def model_validate_json(cls, /, json_data: str) -> SentinelExclusion:
-        """
-        `model_validate` of a JSON document.
-        """
-    @property
-    def query(self, /) -> str:
-        """
-        KQL fragment appended after the base query. The key is required. An empty string is accepted
-        (this field is not the non-blank rule `query`).
-        """
-    @property
-    def reason(self, /) -> str:
-        """
-        Why the exclusion exists. Not sent to Sentinel.
-        """
-    @property
-    def tenant(self, /) -> str | None:
-        """
-        Limit the exclusion to one tenant name.
         """
 
 @final
@@ -9685,6 +9697,11 @@ class SentinelOneConfig:
     def enabled(self, /) -> bool:
         """
         Whether this platform block is active.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:
@@ -10485,6 +10502,11 @@ class SplunkConfig:
     def enabled(self, /) -> bool:
         """
         Whether this platform block is active.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:
@@ -11491,6 +11513,11 @@ class SysdigConfig:
     def exceptions(self, /) -> list[SysdigException] | None:
         """
         Falco exceptions.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
         """
     @property
     def flags(self, /) -> list[str] | None:

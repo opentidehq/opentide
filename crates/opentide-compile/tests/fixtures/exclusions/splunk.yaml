@@ -1,0 +1,165 @@
+platform: splunk
+base: |
+  index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+  | table _time dest user CommandLine src_ip dest_port
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: dest
+      is: BUILD-01
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((dest="BUILD-01"))
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: dest
+      is:
+      - BUILD-01
+      - build-02
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((dest IN ("BUILD-01", "build-02")))
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: dest_port
+      is: 443
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((dest_port=443))
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: CommandLine
+      contains: Qualys
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((CommandLine="*Qualys*"))
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: dest
+      starts_with: svc_
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((dest="svc_*"))
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: dest
+      ends_with: .lab.example
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((dest="*.lab.example"))
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: src_ip
+      cidr: 10.20.0.0/24
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((src_ip="10.20.0.0/24"))
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: src_ip
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT (((src_ip="10.20.0.0/24" OR src_ip="192.0.2.16/28")))
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: src_ip
+      cidr: 2001:db8::/32
+  refused: exclusion_operator_unsupported
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: dest
+      is:
+      - BUILD-01
+      - build-02
+    - field: CommandLine
+      contains: -EncodedCommand
+    - field: dest_port
+      is: 443
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((dest IN ("BUILD-01", "build-02") AND CommandLine="*-EncodedCommand*" AND dest_port=443))
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: dest
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: CommandLine
+      contains: Qualys
+    - field: dest
+      starts_with: scan-
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((dest="BUILD-01") OR (CommandLine="*Qualys*" AND dest="scan-*"))
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: CommandLine
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | search NOT ((CommandLine="C:\\Tools\\\"scan\" (x64)/a+b.exe"))
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: CommandLine
+      contains: 50%*?
+  refused: exclusion_operator_unsupported
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: dest) or (1==1
+      is: x
+  refused: exclusion_field
+- name: raw
+  exclusions:
+  - name: vip-lookup
+    raw: '| where NOT cidrmatch("2001:db8::/32", src_ip)'
+  compiled: |-
+    index=endpoint sourcetype=xmlwineventlog CommandLine="*-EncodedCommand*"
+    | table _time dest user CommandLine src_ip dest_port
+    | where NOT cidrmatch("2001:db8::/32", src_ip)
+- name: raw-reshapes
+  exclusions:
+  - name: r
+    raw: '| stats count by dest'
+  refused: exclusion_not_a_filter

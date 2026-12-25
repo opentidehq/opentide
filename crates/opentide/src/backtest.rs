@@ -174,7 +174,8 @@ pub struct BacktestOptions {
     /// The window; `Days(14)` by default (`[backtest] window`).
     pub window: BacktestWindow,
     /// Now, which the window ends before and the retention is counted back
-    /// from; `None` reads the clock. A test sets it.
+    /// from; `None` reads the clock. A test against a stand-in tenant sets it:
+    /// on a real one, data deleted since that instant counts as quiet days.
     pub now: Option<Timestamp>,
     /// `[backtest] max_queries_per_rule`; 200 by default: past it the runs are
     /// sampled.
@@ -441,6 +442,7 @@ pub fn plan(rule: &Rule, platform: &str, options: &BacktestOptions) -> Result<Ba
         tenant: "",
         setup: &Json::Null,
         modifiers: &Modifiers::default(),
+        exclusions: &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
         compiled: &compiled,
         window: &window,
         now,
@@ -659,6 +661,7 @@ pub(crate) async fn measure(
         tenant,
         setup: connection.setup_json(),
         modifiers: connection.modifiers(),
+        exclusions: connection.exclusions(),
         compiled: &compiled,
         window: &window,
         now,

@@ -802,7 +802,7 @@ fn google_secops_preview(
             bodies.push((name.to_owned(), Json::Null));
             continue;
         }
-        match GoogleSecops::compile(cx, &sent, ()) {
+        match GoogleSecops::compile(cx, &sent, name) {
             Ok(payload) => {
                 let id = known(name);
                 let body = GoogleSecops::body(&payload);
@@ -1170,7 +1170,7 @@ pub fn preview(cx: &Context<'_>, platform: &PlatformKey, rule: &Rule) -> Json {
         PlatformId::Datadog => datadog_preview(cx, rule, &[], &none),
         // The `rules.create` body with what the deploy reads beside it,
         // compiled as the deploy compiles it (`compiler::GoogleSecops`), or the failure, named for Google SecOps.
-        PlatformId::GoogleSecops => match GoogleSecops::compile(cx, rule, ()) {
+        PlatformId::GoogleSecops => match GoogleSecops::compile(cx, rule, PREVIEW_TENANT) {
             Ok(payload) => compiled(rule, GoogleSecops::body(&payload)),
             Err(error) => failure(rule, &error),
         },

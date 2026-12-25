@@ -200,6 +200,33 @@ pub enum BacktestSupport {
     Available(Fidelity),
 }
 
+/// How a platform realises an exclusion (exclusions 1.0, "Modes per
+/// platform").
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExclusionMode {
+    /// Compiled into the query or the rule's own filters.
+    Inline,
+    /// The vendor's per-rule exception (Sysdig).
+    Native,
+}
+
+/// A platform's `exclusions` capability: the Exclusions column of the
+/// capability matrix.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExclusionSupport {
+    /// The platform cannot take an exclusion (Bitdefender): an entry that
+    /// applies is `exclusion_unsupported` for good.
+    Unsupported,
+    /// The specification gives the platform this mode, and this opentide does
+    /// not compile it yet: an entry that applies is `exclusion_unsupported`
+    /// until it does.
+    Pending(ExclusionMode),
+    /// Compiled, in this mode.
+    Available(ExclusionMode),
+}
+
 /// One built-in platform.
 #[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +276,11 @@ pub struct Platform {
     /// backtester, recorded answers and semantics fixtures land; `Available`
     /// once they have.
     pub backtest: BacktestSupport,
+    /// How its rules take exclusions, and whether opentide compiles them
+    /// (`specs/exclusions.md`, "Modes per platform"). A platform whose mode
+    /// covers one kind of rule only (HarfangLab's Sigma, not YARA; Elastic's,
+    /// not machine learning) says that mode.
+    pub exclusions: ExclusionSupport,
 }
 
 #[verus_verify]
@@ -365,6 +397,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["kql"],
             query_file_suffixes: &["kql"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "microsoft_defender",
@@ -381,6 +414,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["kql"],
             query_file_suffixes: &["kql"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "splunk",
@@ -397,6 +431,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["spl"],
             query_file_suffixes: &["spl"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "sentinel_one",
@@ -417,6 +452,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["s1ql"],
             query_file_suffixes: &["s1ql"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
+            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
         },
         Platform {
             id: "crowdstrike",
@@ -433,6 +469,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["cql"],
             query_file_suffixes: &["cql"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
+            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
         },
         Platform {
             id: "harfanglab",
@@ -458,6 +495,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["yara", "sigma"],
             query_file_suffixes: &["yar", "yara", "sigma", "yml", "yaml"],
             backtest: BacktestSupport::Unsupported,
+            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
         },
         Platform {
             id: "carbon_black_cloud",
@@ -474,6 +512,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["lucene"],
             query_file_suffixes: &["lucene"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "elastic",
@@ -490,6 +529,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["esql", "eql", "kuery", "lucene"],
             query_file_suffixes: &["esql", "eql", "kuery", "lucene"],
             backtest: BacktestSupport::Available(Fidelity::Native),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "sysdig",
@@ -507,6 +547,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["falco"],
             query_file_suffixes: &["falco"],
             backtest: BacktestSupport::Unsupported,
+            exclusions: ExclusionSupport::Pending(ExclusionMode::Native),
         },
         Platform {
             id: "bitdefender",
@@ -529,6 +570,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["yara"],
             query_file_suffixes: &["yar", "yara"],
             backtest: BacktestSupport::Unsupported,
+            exclusions: ExclusionSupport::Unsupported,
         },
         Platform {
             id: "graylog",
@@ -554,6 +596,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["lucene"],
             query_file_suffixes: &["lucene"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "exabeam",
@@ -583,6 +626,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["exabeam"],
             query_file_suffixes: &["exabeam"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
+            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
         },
         Platform {
             id: "google_secops",
@@ -610,6 +654,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["yaral"],
             query_file_suffixes: &["yaral", "yl2"],
             backtest: BacktestSupport::Available(Fidelity::Native),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "datadog",
@@ -633,6 +678,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["datadog"],
             query_file_suffixes: &["datadog"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
     ]
 }
@@ -723,6 +769,43 @@ impl<'de> serde::Deserialize<'de> for Fidelity {
 impl serde::Serialize for Fidelity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.name())
+    }
+}
+
+impl ExclusionSupport {
+    /// The mode the specification gives the platform; `None` where it takes
+    /// no exclusion.
+    pub const fn mode(self) -> Option<ExclusionMode> {
+        match self {
+            Self::Unsupported => None,
+            Self::Pending(mode) | Self::Available(mode) => Some(mode),
+        }
+    }
+
+    /// Whether this opentide compiles the platform's exclusions: only
+    /// [`ExclusionSupport::Available`].
+    pub const fn is_available(self) -> bool {
+        matches!(self, Self::Available(_))
+    }
+
+    /// The mode as `--json` and the plan spell it: `inline`, `native` or
+    /// `unsupported`.
+    pub const fn mode_name(self) -> &'static str {
+        match self.mode() {
+            Some(ExclusionMode::Inline) => "inline",
+            Some(ExclusionMode::Native) => "native",
+            None => "unsupported",
+        }
+    }
+
+    /// The state as `--json` spells it: `unsupported`, `pending` (a mode this
+    /// opentide does not compile yet) or `available`.
+    pub const fn state(self) -> &'static str {
+        match self {
+            Self::Unsupported => "unsupported",
+            Self::Pending(_) => "pending",
+            Self::Available(_) => "available",
+        }
     }
 }
 

@@ -124,6 +124,64 @@ impl BacktestInfo {
     }
 }
 
+/// Where a platform's `exclusions` capability stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ExclusionState {
+    /// The platform cannot take an exclusion.
+    #[default]
+    Unsupported,
+    /// The platform has a `mode` this opentide does not compile yet.
+    Pending,
+    /// Compiled.
+    Available,
+}
+
+/// How a platform realises an exclusion (`specs/exclusions.md`, Modes per
+/// platform).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ExclusionModeName {
+    /// It takes none.
+    #[default]
+    Unsupported,
+    /// Compiled into the query or the rule's filters.
+    Inline,
+    /// The vendor's per-rule exception.
+    Native,
+}
+
+/// A platform's `exclusions` capability, as the registry has it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct ExclusionInfo {
+    /// The mode the specification gives it.
+    pub mode: ExclusionModeName,
+    /// Whether this opentide compiles it.
+    pub state: ExclusionState,
+}
+
+impl ExclusionInfo {
+    /// The capability `support` says.
+    pub fn of(support: opentide_schema::platforms::ExclusionSupport) -> Self {
+        use opentide_schema::platforms::{ExclusionMode, ExclusionSupport};
+        Self {
+            mode: match support.mode() {
+                Some(ExclusionMode::Inline) => ExclusionModeName::Inline,
+                Some(ExclusionMode::Native) => ExclusionModeName::Native,
+                None => ExclusionModeName::Unsupported,
+            },
+            state: match support {
+                ExclusionSupport::Unsupported => ExclusionState::Unsupported,
+                ExclusionSupport::Pending(_) => ExclusionState::Pending,
+                ExclusionSupport::Available(_) => ExclusionState::Available,
+            },
+        }
+    }
+}
+
 /// One platform's row.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[expect(
@@ -145,6 +203,9 @@ pub struct PlatformInfo {
     /// Its `backtest` capability: the fidelity it targets and whether a
     /// backtester has shipped.
     pub backtest: BacktestInfo,
+    /// Its `exclusions` capability: the mode and whether this opentide
+    /// compiles it.
+    pub exclusions: ExclusionInfo,
     /// The tenants its configuration declares.
     pub tenants: Vec<Tenant>,
 }
@@ -265,6 +326,7 @@ pub fn platforms(
                 can_validate: platform.live_check,
                 can_query: platform.query_runner,
                 backtest: BacktestInfo::of(platform.backtest),
+                exclusions: ExclusionInfo::of(platform.exclusions),
                 tenants: tenants(config.and_then(|c| get(c, "tenants")), is_set),
             }
         })

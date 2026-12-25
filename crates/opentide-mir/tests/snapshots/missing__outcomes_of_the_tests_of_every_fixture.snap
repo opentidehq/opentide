@@ -100,6 +100,21 @@ sequence-until-open main[0, 0, 0, 1]: goes
 sequence-until-open main[0, 1, 0, 1]: goes
 sequence-until-open main[0, 3, 1]: goes
 session-ends main[0, 4]: of no filter
+text-operators-as-auto main[1, 0]: of no filter
+text-operators-as-auto main[2, 0]: of no filter
+text-operators-on-a-number main[1, 0]: of no filter
+text-operators-on-a-number main[2, 0]: of no filter
+text-operators-on-a-number main[3, 0]: of no filter
+text-operators-on-a-number main[4, 0]: of no filter
+text-operators-on-a-number main[5, 0]: of no filter
+text-operators-on-a-number main[6, 0]: of no filter
+text-operators-on-a-number main[7, 0, 0]: of no filter
+text-operators-on-a-number main[7, 0, 1]: of no filter
+text-operators-on-a-number main[7, 0, 2]: of no filter
+text-operators-on-a-number main[7, 0, 3]: of no filter
+text-operators-on-a-number main[7, 0, 4]: of no filter
+text-operators-on-a-number main[7, 0, 5]: of no filter
+text-operators-on-a-number main[8, 0]: of no filter
 types-differ main[1, 0]: depends
 types-differ main[1, 1]: depends
 undecided-does-not-matter main[1]: goes

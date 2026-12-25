@@ -12,10 +12,17 @@
 
 use std::time::Duration;
 
-use super::{Extracted, Unsupported};
+use opentide_lower::alert::{Alert, Dedup as Same, Schedule as Timing, Unit as Of, When};
+
+use super::{Extracted, Read, Unsupported};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Dedup, Unit};
-use crate::backtest::schedule::{Clock, Schedule};
+use crate::backtest::level::Level;
+use crate::backtest::schedule::Clock;
+#[cfg(test)]
+use crate::backtest::{
+    alert_model::{Dedup, Unit},
+    schedule::Schedule,
+};
 use crate::carbon_black::watchlist;
 
 /// How long Carbon Black Cloud keeps the events a process search reads (A.11).
@@ -28,40 +35,45 @@ const GROUP: &str = "threat_id";
 /// report's block as `modifiers::rule_for_tenant` returns it for a tenant, with
 /// that tenant's `setup` (its `watchlist` is the default of a block that names
 /// none, read by the function deploy uses).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
-    let mut model = AlertModel::new(Unit::PerEvent);
-    model.dedup = Dedup::ByColumns(vec![GROUP.to_owned()]);
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
+    let mut alert = Alert::new(Timing::new(When::Stream, None), Of::Event);
+    alert.dedup = Some(Same::Columns(vec![GROUP.to_owned()], None));
+    let level = Level::new(alert, Clock::Event);
     let own = block
         .get("watchlist")
         .and_then(Json::as_str)
         .map(str::to_owned);
     let watchlist = watchlist(own.as_ref(), tenant_setup.get("watchlist"));
-    Ok(Extracted {
-        schedule: Schedule::Streaming {
-            delay: Duration::ZERO,
-            clock: Clock::Event,
-        },
-        model,
-        retention: Some(RETENTION),
-        source_note: (!watchlist.is_empty()).then(|| format!("the watchlist {watchlist:?}")),
-        unverified: vec![
-            "alerts are grouped by threat_id, one per distinct process_guid of a report (not \
+    Ok(Read {
+        extracted: Extracted {
+            schedule: level.schedule(),
+            model: level.model(),
+            retention: Some(RETENTION),
+            source_note: (!watchlist.is_empty()).then(|| format!("the watchlist {watchlist:?}")),
+            unverified: vec![
+                "alerts are grouped by threat_id, one per distinct process_guid of a report (not \
              confirmed for watchlist alerts, RFC 0023 question 14)"
-                .to_owned(),
-            "the watchlist evaluates every 5 minutes over a rolling hour and is not \
+                    .to_owned(),
+                "the watchlist evaluates every 5 minutes over a rolling hour and is not \
              retroactive; the model has one candidate alert per matching event"
-                .to_owned(),
-        ],
-        not_counted: None,
-        append_search: None,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+                    .to_owned(),
+            ],
+            not_counted: None,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
+        },
+        level,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
 
     fn run(block: &Json) -> Extracted {
         extract(block, &Json::Null).unwrap()

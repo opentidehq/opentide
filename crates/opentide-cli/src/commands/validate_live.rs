@@ -1740,7 +1740,16 @@ fn check_batches(
                 } else if platform == harfanglab::PLATFORM {
                     harfanglab::check(batches, timeout, cx, &refusals, &mut report).await
                 } else {
-                    generic(platform, batches, timeout, cx, &refusals, &mut report).await
+                    generic(
+                        platform,
+                        batches,
+                        timeout,
+                        cx,
+                        compile,
+                        &refusals,
+                        &mut report,
+                    )
+                    .await
                 }
             })
         })
@@ -1821,6 +1830,8 @@ struct Asking<'a> {
     validator: &'a dyn opentide_connectors::connector::LiveValidator,
     window: TimeWindow,
     cancel: CancellationToken,
+    /// `exclusions.toml`, whose entries the checked queries hold.
+    exclusions: std::sync::Arc<opentide_schema::configuration::exclusions::WorkspaceExclusions>,
 }
 
 impl Asking<'_> {
@@ -1851,9 +1862,21 @@ impl Asking<'_> {
                     continue;
                 }
             };
-            for item in queries {
+            for mut item in queries {
+                item.share(&self.exclusions, rule, platform);
+                let today = opentide_compile::exclusions::day(self.cx.now);
+                let text = match item.text_for(&tenant.name, today) {
+                    Ok(text) => text,
+                    Err(findings) => {
+                        met.push(Met::Unreadable {
+                            rule,
+                            error: opentide_compile::exclusions::described(&findings),
+                        });
+                        continue;
+                    }
+                };
                 let mut request = QueryRequest::new(
-                    item.text_for(&tenant.name),
+                    text,
                     item.language.as_deref().unwrap_or_default(),
                     self.window,
                 );
@@ -1921,6 +1944,7 @@ async fn generic(
     batches: &[Batch],
     timeout: f64,
     cx: &Context<'_>,
+    compile: &opentide_compile::Context<'_>,
     refusals: &Refusals,
     report: &mut CheckReport,
 ) -> Result<(), Early> {
@@ -1937,6 +1961,7 @@ async fn generic(
         validator,
         window: check_window(platform, cx.now),
         cancel: CancellationToken::new(),
+        exclusions: std::sync::Arc::clone(&compile.config.exclusions),
     };
     let asking = &asking;
     let tenants = batches
@@ -2416,15 +2441,20 @@ async fn google_secops(
                 tenant = tenant.name.as_str(),
                 "validating_query"
             );
-            let assembled = match opentide_compile::google_secops::assemble(compile, rule) {
-                Ok(assembled) => assembled,
-                Err(error) => {
-                    report
-                        .checks
-                        .push(rejected(platform, rule, &tenant.name, None, &error.reason));
-                    continue;
-                }
-            };
+            let assembled =
+                match opentide_compile::google_secops::assemble(compile, rule, &tenant.name) {
+                    Ok(assembled) => assembled,
+                    Err(error) => {
+                        report.checks.push(rejected(
+                            platform,
+                            rule,
+                            &tenant.name,
+                            None,
+                            &error.reason,
+                        ));
+                        continue;
+                    }
+                };
             let frequency = rule
                 .block(platform)
                 .and_then(|block| block.get("run_frequency"))
@@ -3374,7 +3404,7 @@ mod tests {
             "name: R\nmetadata: {uuid: 00000000-0000-4000-8000-000000000001}\nconfigurations:\n  \
              carbon_black_cloud: {query: \"a\n  b   c \"}\n  sentinel_one:\n    condition:\n      \
              type: Correlation\n      correlation:\n        sub_queries: [{query: x}, {query: ' y '}]\n  \
-             sentinel: {query: '  '}\n  microsoft_defender:\n    query: T\n    exclusions: [{query: '| where a', tenant: lab}]\n",
+             sentinel: {query: '  '}\n  microsoft_defender:\n    query: T\n    exclusions: [{name: a, owner: o, reason: r, raw: '| where a', tenants: [lab], expires: 2999-01-01}]\n",
         );
         let cb = rule_queries(&r, "carbon_black_cloud").unwrap();
         assert_eq!(cb[0].text, "a b c");
@@ -3391,8 +3421,9 @@ mod tests {
             "rule \"R\" has no splunk configuration"
         );
         let defender = rule_queries(&r, "microsoft_defender").unwrap();
-        assert_eq!(defender[0].text_for("lab"), "T\n| where a");
-        assert_eq!(defender[0].text_for("prod"), "T");
+        let day = jiff::civil::date(2026, 1, 1);
+        assert_eq!(defender[0].text_for("lab", day).unwrap(), "T\n| where a");
+        assert_eq!(defender[0].text_for("prod", day).unwrap(), "T");
         let graylog = rule(
             "name: G\nmetadata: {uuid: 00000000-0000-4000-8000-000000000002}\nconfigurations:\n  \
              graylog: {query: 'source:host', streams: [sysmon, dns]}\n",
