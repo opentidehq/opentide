@@ -999,6 +999,13 @@ pub open(crate) spec fn waiting(done: DeployOutcome) -> bool {
 #[verifier::external_body]
 pub struct ExDeployError(DeployError);
 
+/// A request, which the proofs carry for its messages: what a deploy is decided
+/// on is `deploy::steps::Ask`.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExDeployRequest(DeployRequest);
+
 /// The Sysdig binding an outcome carries: not modelled.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
@@ -1026,6 +1033,7 @@ pub const ADOPTED_SUFFIX: &str = "_rule_adopted";
 pub const RULE_GONE: &str = "rule_gone";
 
 /// What a delete that confirms the tenant's "no such rule" came to.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deletion {
     /// The tenant took the `DELETE`.
@@ -1154,11 +1162,12 @@ pub const RULE_SHARED: &str = "sysdig_rule_shared";
 
 /// How many `DELETE`s a deploy sends a SentinelOne rule the console still
 /// lists after a `200` that matched it
-/// ([`crate::sentinel_one::SentinelOne::delete_unless_gone`]), and how many
+/// (`sentinel_one::deploy::remove`), and how many
 /// times a CrowdStrike deploy reads a rule the tenant lists as being deleted
 /// ([`crate::crowdstrike::Session::delete_detection_rule`]) (#3849). A rule
 /// still listed after them fails and keeps its id: the next run sends its
 /// `DELETE` again.
+#[verus_verify]
 pub const DELETE_PASSES: usize = 3;
 
 /// The event of a deploy that wrote nothing: the tenant already held the

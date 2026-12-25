@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// Every `DELETE` no permit gates: its file, how many it has, and why. None
 /// deletes a rule. The backtests' own (their search jobs) are held by
 /// `backtest_read_only.rs`.
-const UNGATED: [(&str, usize, &str); 7] = [
+const UNGATED: [(&str, usize, &str); 8] = [
     ("crowdstrike.rs", 1, "stops a search job"),
     ("datadog.rs", 1, "names the methods sent again, sends none"),
     ("misp.rs", 1, "a sighting the run made"),
@@ -30,6 +30,11 @@ const UNGATED: [(&str, usize, &str); 7] = [
         "sysdig/definitions.rs",
         1,
         "a Falco macro or list is no rule: no rule's binding names it",
+    ),
+    (
+        "wire.rs",
+        1,
+        "sends the call it is given: `Verb::Delete` is looked for too",
     ),
 ];
 
@@ -75,7 +80,24 @@ fn without_tests(text: &str) -> String {
         code.push('\n');
         code.push_str(after);
     }
-    let text = code;
+    // Nor the ghost code of the proofs, which sends nothing; a block with a
+    // function that runs is kept.
+    let runs = |block: &str| {
+        block.lines().any(|line| {
+            let line = line.split("//").next().unwrap();
+            line.contains("fn ") && !line.contains("spec fn ") && !line.contains("proof fn ")
+        })
+    };
+    let text: String = code
+        .split("\nverus! {\n")
+        .enumerate()
+        .map(|(at, part)| match at {
+            0 => part,
+            _ => part
+                .split_once("\n} // verus!")
+                .map_or("", |(block, after)| if runs(block) { part } else { after }),
+        })
+        .collect();
     let lines = text.lines().filter(|line| {
         let line = line.trim_start();
         !line.starts_with("//")
@@ -129,7 +151,12 @@ fn every_delete_of_a_rule_takes_a_permit() {
         let code = shipped(&root.join(&file));
         // Bitdefender's API is JSON-RPC, its delete a method's name; the
         // compiler builds Google's.
-        for sent in ["Method::DELETE", "call(DELETE", "compile::delete_request("] {
+        for sent in [
+            "Method::DELETE",
+            "Verb::Delete,",
+            "call(DELETE",
+            "compile::delete_request(",
+        ] {
             for (at, _) in code.match_indices(sent) {
                 if takes_a_permit(signature(&code, at)) {
                     assert!(reads_its_permit(&code, at), "{file} ignores its permit");
@@ -183,7 +210,9 @@ fn every_delete_of_a_rule_takes_a_permit() {
             "harfanglab.rs",
             "microsoft_defender.rs",
             "sentinel.rs",
+            // The SDK's call of one rule, and the deploy's.
             "sentinel_one.rs",
+            "sentinel_one/deploy.rs",
             "splunk.rs",
             "sysdig.rs",
         ]

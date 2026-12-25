@@ -10,6 +10,7 @@ pub(crate) mod body;
 pub mod driver;
 pub mod listing;
 pub mod outcome;
+pub(crate) mod steps;
 mod window;
 
 use opentide_compile::Json;

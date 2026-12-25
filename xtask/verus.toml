@@ -287,6 +287,7 @@ enforce = false
 # has none. A number rises only by hand, in the pull request that adds the
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
+opentide-connectors = 1
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):
@@ -621,7 +622,6 @@ baseline = [
   "crates/opentide-compile/src/write_back/toml.rs",
   "crates/opentide-compile/src/write_back/version.rs",
   "crates/opentide-compile/src/write_back/yaml.rs",
-  "crates/opentide-connectors/src/answer.rs",
   "crates/opentide-connectors/src/backtest/cache.rs",
   "crates/opentide-connectors/src/backtest/carbon_black.rs",
   "crates/opentide-connectors/src/backtest/crowdstrike.rs",
@@ -680,7 +680,6 @@ baseline = [
   "crates/opentide-connectors/src/runtime.rs",
   "crates/opentide-connectors/src/segment.rs",
   "crates/opentide-connectors/src/sentinel.rs",
-  "crates/opentide-connectors/src/sentinel_one.rs",
   "crates/opentide-connectors/src/share/config.rs",
   "crates/opentide-connectors/src/share/document.rs",
   "crates/opentide-connectors/src/share/engine.rs",

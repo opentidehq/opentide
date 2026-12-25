@@ -9,28 +9,37 @@
 //! application/json`; the rule bodies are the compiled STAR rule
 //! (`opentide-compile` `sentinel_one::body`), sent as compact JSON.
 
+mod deploy;
+mod listed;
+mod read;
+
 use std::time::{Duration, Instant};
 
 use opentide_compile::json::{Json, Object};
 use opentide_compile::marker::{self, Marked};
 use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
+use vstd::prelude::*;
 
+use self::deploy::{Cleaned, Staged, Unclean};
+use self::listed::{Confirmed, Held, Made, Place, Unlisted};
+use self::read::{RuleId, Shown, id_text};
 use crate::answer::Answer;
 use crate::connector::{
-    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, Completeness, DELETE_PASSES,
-    Deletion, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
-    Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome,
-    QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, TimeWindow,
-    probe_verdict, quoted_code, utc_z,
+    Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, Completeness, Deletion, DeployError,
+    DeployFailure, DeployOutcome, DeployRequest, Deployer, LiveCheck, LiveValidator, Platform,
+    Prober, QueryColumn, QueryOutcome, QueryRequest, QueryRunner, Retired, Row, StagedDelete,
+    TenantContext, TimeWindow, probe_verdict, quoted_code, refused_delete, utc_z,
 };
-use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
-use crate::deploy::listing::Listings;
+use crate::deploy::adopt::Codes;
+use crate::deploy::listing::{Listed, ListedRule, Listings};
+use crate::deploy::steps::{Ask, Rule};
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, shown};
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
 use crate::retry::RetryPolicy;
+use crate::wire::{Header, Line, Verb};
 use crate::{HttpSettings, Secret};
 
 /// The platform's identifier.
@@ -56,6 +65,7 @@ pub const CODES: Codes = Codes {
 };
 
 /// The STAR rules collection, under the tenant's `url`.
+#[verus_verify]
 pub const RULES_PATH: &str = "/web/api/v2.1/cloud-detection/rules";
 /// PowerQuery, under the tenant's `url`.
 pub const QUERY_PATH: &str = "/web/api/v2.1/dv/events/pq";
@@ -198,86 +208,7 @@ pub enum QueryValidation {
 #[derive(Debug, Default)]
 pub struct SentinelOne {
     /// Each tenant's marked rules, listed once a run (#4228).
-    marked: Listings<Vec<Marked>>,
-}
-
-/// The lookup by opentide marker of one rule on one tenant, over the run's
-/// listing of that tenant.
-struct Lookup<'s> {
-    marked: &'s Listings<Vec<Marked>>,
-    tenant: &'s str,
-    uuid: &'s str,
-    /// The ids bound to other rules ([`DeployRequest::bound_elsewhere`]):
-    /// never this rule's, whatever marker they carry.
-    bound: &'s [String],
-}
-
-impl Lookup<'_> {
-    /// The ids of the rules that carry the marker, in listing order, but the
-    /// ids bound to other rules. The run's listing is read once and kept; a
-    /// listing that failed is not, so the next lookup lists again.
-    /// [`Listing::StillListed`] when the tenant still lists *gone*, the
-    /// recorded id it answered not found ([`Listings::proving`]).
-    ///
-    /// # Errors
-    ///
-    /// The tenant's failure when the listing fails the way that stops the
-    /// tenant; otherwise, for a listing that failed for the rule, a
-    /// [`RULE_LOOKUP_FAILED`] rule failure.
-    async fn listing(
-        &self,
-        platform: &SentinelOne,
-        cx: TenantContext<'_>,
-        gone: Option<&str>,
-    ) -> Result<Listing, DeployError> {
-        let tenant = self.tenant;
-        let listing = self
-            .marked
-            .proving(tenant, gone, || platform.marked_in(cx))
-            .await
-            .map_err(|error| {
-                let reason = error.to_string();
-                let failed = error.into_deploy(tenant);
-                if failed.scope == DeployScope::Tenant {
-                    return failed;
-                }
-                DeployError::rule(
-                    DeployFailure::new(
-                        RULE_LOOKUP_FAILED,
-                        format!(
-                            "the SentinelOne STAR rules of tenant {tenant:?} could not be listed \
-                             ({reason})"
-                        ),
-                    )
-                    .with_field("platform", PLATFORM)
-                    .with_field("tenant", tenant),
-                )
-            })?;
-        let Some(listing) = listing else {
-            return Ok(Listing::StillListed);
-        };
-        Ok(Listing::Complete(
-            marker::ids_marked(&listing, self.uuid)
-                .into_iter()
-                .filter(|id| !self.bound.iter().any(|bound| bound == id))
-                .map(str::to_owned)
-                .collect(),
-        ))
-    }
-
-    /// Adds the rule this run just created, *id*, to the run's listing under
-    /// the lookup's marker, so a later lookup of the rule in the run finds it
-    /// rather than creating it again.
-    fn created(&self, id: &str) {
-        let marked = Marked {
-            id: id.to_owned(),
-            uuids: marker::is_uuid(self.uuid)
-                .then(|| self.uuid.to_owned())
-                .into_iter()
-                .collect(),
-        };
-        self.marked.record(self.tenant, id, marked);
-    }
+    marked: Listings<Held>,
 }
 
 /// The tenant's `url`, `api_token`, `account_id` and `site_id`.
@@ -306,6 +237,30 @@ pub(crate) fn setup(cx: TenantContext<'_>) -> Result<Setup, ConnectorError> {
         account_id,
         site_id,
     })
+}
+
+impl Setup {
+    /// The headers of every call.
+    fn headers(&self) -> [Header; 2] {
+        [
+            Header::credential("Authorization", format!("ApiToken {}", self.token.expose())),
+            Header::plain("Content-Type", "application/json".to_owned()),
+        ]
+    }
+
+    /// The scope a deploy writes into (`filter`: the site, else the account).
+    // unproved(pending #5317)
+    fn place(&self) -> Place {
+        let (filter, scope) = match &self.site_id {
+            Some(site) => ("siteIds", site),
+            None => ("accountIds", &self.account_id),
+        };
+        Place {
+            url: self.url.clone(),
+            filter,
+            scope: scope.clone(),
+        }
+    }
 }
 
 impl SentinelOne {
@@ -356,6 +311,7 @@ impl SentinelOne {
     }
 
     /// Creates the STAR rule *body*, or replaces rule *rule_id* with it; returns the rule's id.
+    // unproved(pending #5317)
     pub async fn create_update_rule(
         &self,
         cx: TenantContext<'_>,
@@ -363,22 +319,17 @@ impl SentinelOne {
         rule_id: Option<i64>,
     ) -> Result<i64, SentinelOneError> {
         let setup = setup(cx)?;
-        let bytes = write(cx, body)?;
-        let mut url = format!("{}{RULES_PATH}", setup.url);
-        let method = match rule_id {
-            Some(id) => {
-                url.push_str(&format!("/{id}"));
-                crate::transport::Method::PUT
-            }
-            None => crate::transport::Method::POST,
+        let at = setup.place();
+        let body = write(cx, body)?;
+        let call = match rule_id {
+            Some(id) => deploy::update(&at, &known_id(id)?, &body),
+            None => deploy::create(&at, &body),
         };
-        let answer = Self::call(cx, &setup, method, &url, Some(bytes)).await?;
-        if answer.status == 200 {
-            return created_id(&answer).ok_or_else(|| SentinelOneError::Unreadable {
-                detail: answer.text(),
-            });
-        }
-        Err(http_error(&answer))
+        let answer = deploy::alone(Line::new(cx, &setup.headers()), call).await?;
+        let id = deploy::taken(answer)?;
+        id.as_str()
+            .parse()
+            .map_err(|_| SentinelOneError::BadId(id.as_str().to_owned()))
     }
 
     /// Disables rule *rule_id*.
@@ -387,142 +338,37 @@ impl SentinelOne {
         cx: TenantContext<'_>,
         rule_id: i64,
     ) -> Result<(), SentinelOneError> {
-        self.by_filter(cx, crate::transport::Method::PUT, rule_id)
-            .await
-    }
-
-    /// The `DELETE` of the rule *permit* is for.
-    async fn send_delete(
-        cx: TenantContext<'_>,
-        setup: &Setup,
-        permit: DeletePermit,
-    ) -> Result<Answer, SentinelOneError> {
-        let rule_id = rule_id(&permit.spend())?;
-        Self::send_filter(cx, setup, crate::transport::Method::DELETE, rule_id).await
+        Self::by_filter(cx, Verb::Put, &known_id(rule_id)?).await
     }
 
     /// Deletes the rule *permit* is for (`delete_detection_rule`): one
-    /// `DELETE`, its answer not confirmed
-    /// ([`delete_unless_gone`](Self::delete_unless_gone) reads the rule back).
+    /// `DELETE`, its answer not confirmed (a deploy's delete reads the rule
+    /// back).
+    // unproved(pending #5317)
     pub async fn delete_rule(
         &self,
         cx: TenantContext<'_>,
         permit: DeletePermit,
     ) -> Result<(), SentinelOneError> {
-        let answer = Self::send_delete(cx, &setup(cx)?, permit).await?;
-        if answer.status == 200 {
-            return Ok(());
-        }
-        Err(http_error(&answer))
+        let text = permit.spend();
+        let id = RuleId::of(&text).ok_or(SentinelOneError::BadId(text))?;
+        Self::by_filter(cx, Verb::Delete, &id).await
     }
 
+    /// *verb* on the rule *id* alone, by a filter.
+    // unproved(pending #5317)
     async fn by_filter(
-        &self,
         cx: TenantContext<'_>,
-        method: crate::transport::Method,
-        rule_id: i64,
+        verb: Verb,
+        id: &RuleId,
     ) -> Result<(), SentinelOneError> {
         let setup = setup(cx)?;
-        let answer = Self::send_filter(cx, &setup, method, rule_id).await?;
+        let call = deploy::filtered(verb, &setup.place(), id);
+        let answer = deploy::alone(Line::new(cx, &setup.headers()), call).await?;
         if answer.status == 200 {
             return Ok(());
         }
         Err(http_error(&answer))
-    }
-
-    /// *method* on the rules with the filter `{"filter": {"ids": [rule_id]}}`.
-    async fn send_filter(
-        cx: TenantContext<'_>,
-        setup: &Setup,
-        method: crate::transport::Method,
-        rule_id: i64,
-    ) -> Result<Answer, SentinelOneError> {
-        let mut ids = Object::new();
-        ids.insert("ids".into(), Json::Array(vec![Json::Int(rule_id)]));
-        let mut filter = Object::new();
-        filter.insert("filter".into(), Json::Object(ids));
-        let bytes = write(cx, &Json::Object(filter))?;
-        let url = format!("{}{RULES_PATH}", setup.url);
-        Ok(Self::call(cx, setup, method, &url, Some(bytes)).await?)
-    }
-
-    /// Deletes the rule *permit* is for (#3849), and says what came of it
-    /// ([`Deletion`]). The delete is a
-    /// filter: SentinelOne answers `200` with `data.affected`, the count of
-    /// the rules it matched, and a filter that names an id it does not hold
-    /// with `400` "Could not find rule with id"; a `404` may be the route's.
-    /// A `200` does not prove the rule deleted either: the console counts in
-    /// `affected` a rule it only disabled (one still activating, or `Active`
-    /// ones), and the vendor's notes on the [Custom Detection Rule API][s1]
-    /// say to list the ids again and delete those still listed. So every
-    /// `DELETE` is followed by the read of the rule drift makes
-    /// (`GET ?ids=`, [`held_rule`]):
-    ///
-    /// - a 2xx that does not list it: deleted when a pass's `200` matched
-    ///   the rule, else gone;
-    /// - the rule still listed after a `200` that matched it: deleted again
-    ///   and read again, [`DELETE_PASSES`] passes at most, then the rule
-    ///   fails (`the console still lists the rule (<status>) after 3
-    ///   deletes`);
-    /// - anything else fails the rule with the `DELETE`'s answer and what the
-    ///   read showed. A `DELETE` answered otherwise than `200`, `400` or
-    ///   `404` fails it with nothing read.
-    ///
-    /// [s1]: https://github.com/Sentinel-One/ai-siem/blob/main/plugins/s1-secops-skills/skills/mgmt-console-api/references/detection-rules.md
-    ///
-    /// # Errors
-    ///
-    /// The delete's refusal, with what the read showed in its detail.
-    pub async fn delete_unless_gone(
-        &self,
-        cx: TenantContext<'_>,
-        permit: DeletePermit,
-    ) -> Result<Deletion, SentinelOneError> {
-        let id = rule_id(permit.id())?.to_string();
-        let setup = setup(cx)?;
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("ids", &id)
-            .finish();
-        let url = format!("{}{RULES_PATH}?{query}", setup.url);
-        let mut deleted = false;
-        let mut unanswered = false;
-        let mut pass = 1;
-        loop {
-            let answer = Self::send_delete(cx, &setup, permit.clone()).await?;
-            unanswered |= answer.earlier_copy_may_have_run;
-            let refusal = match answer.status {
-                200 if affected(&answer) != Some(0) => {
-                    deleted = true;
-                    None
-                }
-                200 => Some(SentinelOneError::Unforeseen {
-                    status: 200,
-                    context: format!("the delete matched no rule: {}", answer.text()),
-                }),
-                400 | 404 => Some(http_error(&answer)),
-                _ => return Err(http_error(&answer)),
-            };
-            let read = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
-            let shown = match confirms_gone(read.status, read.json().as_ref(), &id) {
-                Ok(()) if deleted => return Ok(Deletion::Deleted),
-                Ok(()) => return Ok(Deletion::confirmed_gone(unanswered)),
-                Err(NotGone::Held(_)) if refusal.is_none() && pass < DELETE_PASSES => {
-                    pass += 1;
-                    continue;
-                }
-                Err(held @ NotGone::Held(_)) if refusal.is_none() => {
-                    format!("{held} after {DELETE_PASSES} deletes")
-                }
-                Err(shown) => shown.to_string(),
-            };
-            return Err(match refusal {
-                Some(refusal) => refusal.with_read(&shown),
-                None => SentinelOneError::Unforeseen {
-                    status: 200,
-                    context: format!("the delete answered {}; {shown}", answer.text()),
-                },
-            });
-        }
     }
 
     /// Runs *query* as a PowerQuery over the minute before *now*
@@ -695,31 +541,6 @@ fn seconds_text(timeout: Duration) -> String {
         format!("{}", timeout.as_secs())
     } else {
         format!("{seconds}")
-    }
-}
-
-/// What the rules API answers to a create or an update.
-#[derive(Default, Deserialize)]
-struct Created {
-    #[serde(default, deserialize_with = "object")]
-    data: CreatedData,
-}
-
-/// The `data` of a [`Created`].
-#[derive(Default, Deserialize)]
-struct CreatedData {
-    #[serde(default)]
-    id: Member,
-}
-
-/// The id of the rule a 200 answer of the rules API names: `data.id`, an
-/// integer or the text of one.
-fn created_id(answer: &Answer) -> Option<i64> {
-    let created: Created = answer.read()?;
-    match created.data.id.get()? {
-        Json::Str(text) => text.trim().parse::<i64>().ok(),
-        Json::Int(id) => Some(*id),
-        _ => None,
     }
 }
 
@@ -1023,11 +844,11 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
     Ok(data)
 }
 
-/// A deployment-state id as the integer STAR rule id.
-pub fn rule_id(text: &str) -> Result<i64, SentinelOneError> {
-    text.trim()
-        .parse::<i64>()
-        .map_err(|_| SentinelOneError::BadId(text.to_owned()))
+/// *id* as a rule's id.
+// unproved(pending #5317)
+fn known_id(id: i64) -> Result<RuleId, SentinelOneError> {
+    let text = id.to_string();
+    RuleId::of(&text).ok_or(SentinelOneError::BadId(text))
 }
 
 /// The members of a STAR rule's `data` that a deploy writes
@@ -1199,16 +1020,6 @@ fn whole(value: &Json) -> Option<i128> {
     }
 }
 
-/// An id as text: a string, or a whole number, never through `f64`.
-fn id_text(value: &Json) -> Option<String> {
-    match value {
-        Json::Str(text) => Some(text.clone()),
-        Json::Int(number) => Some(number.to_string()),
-        Json::UInt(number) => Some(number.to_string()),
-        _ => None,
-    }
-}
-
 /// The one scope `filter` names: the member of a read rule that carries it
 /// (`accountId`, `siteId` or `groupId`) and its id as text. `None` unless
 /// `filter` names exactly one id in exactly one of `accountIds`, `siteIds`
@@ -1311,44 +1122,22 @@ fn names_id(text: &str, id: &str) -> bool {
 /// # Errors
 ///
 /// The [`AuditError`] the answer is.
+// unproved(pending #5317)
 pub fn held_rule(
     status: u16,
     body: Option<&Json>,
     rule_id: &str,
 ) -> Result<Option<Json>, AuditError> {
-    let errors = body
-        .and_then(|body| body.get("errors"))
-        .and_then(Json::as_array);
     match status {
-        200..=299 => {
-            let unreadable = || AuditError::with_status(AuditFailure::Unreadable, status);
-            let items = body
-                .and_then(|body| body.get("data"))
-                .and_then(Json::as_array)
-                .ok_or_else(unreadable)?;
-            let mut named = Vec::new();
-            for item in items {
-                let id = item
-                    .as_object()
-                    .and_then(|object| object.get("id"))
-                    .and_then(id_text)
-                    .ok_or_else(unreadable)?;
-                if id == rule_id {
-                    named.push(item);
-                }
-            }
-            let more_pages = body
-                .and_then(|body| body.get("pagination"))
-                .and_then(|pagination| pagination.get("nextCursor"))
-                .is_some_and(|cursor| !cursor.is_null());
-            let clean = errors.is_none_or(|errors| errors.is_empty());
-            match named.as_slice() {
-                [one] if clean => Ok(Some((*one).clone())),
-                [] if clean && !more_pages => Ok(None),
-                _ => Err(unreadable()),
-            }
-        }
+        200..=299 => match body.map_or(Shown::Unreadable, |body| read::shown(body, rule_id)) {
+            Shown::Held(rule) => Ok(Some(rule.clone())),
+            Shown::Absent => Ok(None),
+            Shown::Unreadable => Err(AuditError::with_status(AuditFailure::Unreadable, status)),
+        },
         404 => {
+            let errors = body
+                .and_then(|body| body.get("errors"))
+                .and_then(Json::as_array);
             let names_the_rule = errors.is_some_and(|errors| {
                 errors.iter().any(|error| {
                     ["detail", "title"].iter().any(|member| {
@@ -1369,20 +1158,10 @@ pub fn held_rule(
     }
 }
 
-/// The `data.affected` of a filter call's answer: how many rules it matched.
-/// `None` when the answer does not say.
-fn affected(answer: &Answer) -> Option<i64> {
-    answer
-        .json()?
-        .get("data")?
-        .get("affected")
-        .and_then(Json::as_i64)
-}
-
 /// Why the read of a rule after its delete does not confirm it gone
-/// ([`confirms_gone`], #3849).
+/// (#3849).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotGone {
+enum NotGone {
     /// The console still lists the rule, with its `status` when the item
     /// has one as text.
     Held(Option<String>),
@@ -1400,31 +1179,24 @@ impl std::fmt::Display for NotGone {
     }
 }
 
-/// Whether the read of *rule_id* (`GET ?ids=`) that answered `status` with
-/// `body` confirms the rule gone (#3849): a 2xx whose `data` does not hold
-/// it ([`held_rule`]: no item for the id, no `errors`, no further page). Only
-/// a 2xx confirms: it proves the console's address and the token right,
-/// where a `404` may be a route's, whatever its words.
-///
-/// # Errors
-///
-/// What the read showed instead, for the failure's detail: the rule still
-/// held ([`NotGone::Held`]), an answer that is not a 2xx, or a 2xx that is
-/// not the console's envelope.
-pub fn confirms_gone(status: u16, body: Option<&Json>, rule_id: &str) -> Result<(), NotGone> {
-    if !(200..300).contains(&status) {
-        return Err(NotGone::Unread(format!(
-            "reading the rule back answered HTTP {status}, which does not show it gone"
-        )));
-    }
-    match held_rule(status, body, rule_id) {
-        Ok(None) => Ok(()),
-        Ok(Some(held)) => Err(NotGone::Held(
-            held.get("status").and_then(Json::as_str).map(str::to_owned),
-        )),
-        Err(_) => Err(NotGone::Unread(format!(
-            "reading the rule back answered HTTP {status} without a readable list of rules"
-        ))),
+impl NotGone {
+    /// What the read of a rule after its delete, answered *status*, showed:
+    /// *there* on a 2xx. Only a 2xx that does not list the rule confirms it
+    /// gone: it proves the console's address and the token right, where a
+    /// `404` may be a route's, whatever its words.
+    // unproved(pending #5317)
+    fn of(status: u16, there: &Shown<'_>) -> Self {
+        match there {
+            Shown::Held(rule) => {
+                Self::Held(rule.get("status").and_then(Json::as_str).map(str::to_owned))
+            }
+            _ if (200..300).contains(&status) => Self::Unread(format!(
+                "reading the rule back answered HTTP {status} without a readable list of rules"
+            )),
+            _ => Self::Unread(format!(
+                "reading the rule back answered HTTP {status}, which does not show it gone"
+            )),
+        }
     }
 }
 
@@ -1577,151 +1349,19 @@ pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
 impl SentinelOne {
     /// Reads the rule *rule_id* (`GET ?ids=`, one id) as drift does:
     /// [`held_rule`] of the answer. Nothing is written. An id that is not a
-    /// whole number is refused before any request, as a deploy refuses it.
+    /// rule's, exactly as written, is refused before any request, as a deploy refuses it.
+    // unproved(pending #5317)
     pub async fn get_rule(
         &self,
         cx: TenantContext<'_>,
         rule_id: &str,
     ) -> Result<Option<Json>, AuditError> {
-        let id = self::rule_id(rule_id)
-            .map_err(|_| AuditError::new(AuditFailure::Refused))?
-            .to_string();
+        let id = RuleId::of(rule_id).ok_or_else(|| AuditError::new(AuditFailure::Refused))?;
         let setup = setup(cx)?;
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("ids", &id)
-            .finish();
-        let url = format!("{}{RULES_PATH}?{query}", setup.url);
+        let url = setup.place().one(&id);
         let answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
-        held_rule(answer.status, answer.json().as_ref(), &id)
+        held_rule(answer.status, answer.json().as_ref(), id.as_str())
     }
-}
-
-/// The rules a listing page holds.
-const LIST_PAGE: usize = 100;
-/// The most pages [`SentinelOne::list_marked`] reads.
-const LIST_PAGE_CAP: usize = 100;
-
-/// The scope a deploy writes into (`filter`: the site, else the account):
-/// the listing's filter member and the id.
-fn scope_of(setup: &Setup) -> (&'static str, &str) {
-    match &setup.site_id {
-        Some(site) => ("siteIds", site),
-        None => ("accountIds", &setup.account_id),
-    }
-}
-
-/// The URL of one page of the tenant's rules: the scope, `isLegacy=false`, the
-/// page size, and the cursor of a page after the first.
-fn list_url(setup: &Setup, cursor: Option<&str>) -> String {
-    let (member, id) = scope_of(setup);
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
-    query
-        .append_pair(member, id)
-        .append_pair("isLegacy", "false")
-        .append_pair("limit", &LIST_PAGE.to_string());
-    if let Some(cursor) = cursor {
-        query.append_pair("cursor", cursor);
-    }
-    format!("{}{RULES_PATH}?{}", setup.url, query.finish())
-}
-
-/// The id of the site or account a listed rule sits in, as text: its
-/// `siteId`, else its `accountId`. `None` for a rule in a group, which carries
-/// its site's and its account's ids too ([`SCOPES`]): a tenant is a site or an
-/// account, so a group's rule is never one deploy wrote (sentinel-one-1.0,
-/// "Pull-request staging", #4375). `Err` for an id that is there but can't be
-/// read: the rule could be in any scope (#4825).
-fn item_scope(item: &Object) -> Result<Option<String>, ()> {
-    let held = |key: &str| {
-        item.get(key)
-            .filter(|value| !value.is_null())
-            .map(|value| id_text(value).ok_or(()))
-            .transpose()
-    };
-    // An empty id names no group.
-    if held("groupId")?.is_some_and(|group| !group.is_empty()) {
-        return Ok(None);
-    }
-    match held("siteId")? {
-        Some(site) => Ok(Some(site)),
-        None => held("accountId"),
-    }
-}
-
-/// A rule of a listing as a [`Marked`]: its id (text, never through `f64`)
-/// and the marker UUID its description ends with, as held. `Err` for an item
-/// that is not an object, has no readable id, or whose scope or description
-/// is there in another type: it could be the rule deploy looks for. A rule that sits in another
-/// scope than `scope_id` is never a match, so it is read as carrying no
-/// marker: its id alone says the tenant still lists it.
-fn marked_item(item: &Json, scope_id: &str) -> Result<Marked, ()> {
-    let object = item.as_object().ok_or(())?;
-    let id = object.get("id").and_then(id_text).ok_or(())?;
-    if item_scope(object)?.as_deref() != Some(scope_id) {
-        return Ok(Marked {
-            id,
-            uuids: Vec::new(),
-        });
-    }
-    let uuids = crate::reply::text_or_none(object.get("description"))
-        .map_err(|_| ())?
-        .and_then(opentide_compile::marker::description_uuid)
-        .map(str::to_owned)
-        .into_iter()
-        .collect();
-    Ok(Marked { id, uuids })
-}
-
-/// One page of the listing.
-#[derive(Debug, PartialEq)]
-struct ListedPage {
-    /// Every rule on the page, one of another scope with no marker.
-    marked: Vec<Marked>,
-    /// The ids of every rule on the page, whatever its scope.
-    ids: Vec<String>,
-    /// The cursor of the next page: `None` for the last.
-    next: Option<String>,
-    /// `pagination.totalItems`, when the page gives it as a whole number.
-    total: Option<u64>,
-}
-
-/// What one page of the listing holds: its rules, the markers only of those
-/// of the scope `scope_id`, the ids of every rule on it, the cursor of the next page (`None` for the
-/// last: a `null` or missing `nextCursor`) and the total the console counts.
-/// `None` when the body is not `{"data": [...]}` with no `errors`, no
-/// `pagination` object, a cursor that is neither non-empty text nor `null`,
-/// or an item [`marked_item`] can't read.
-fn listed_page(body: &Json, scope_id: &str) -> Option<ListedPage> {
-    let body = body.as_object()?;
-    let items = body.get("data")?.as_array()?;
-    match body.get("errors") {
-        None | Some(Json::Null) => {}
-        Some(Json::Array(errors)) if errors.is_empty() => {}
-        Some(_) => return None,
-    }
-    let pagination = body.get("pagination")?.as_object()?;
-    let next = match pagination.get("nextCursor") {
-        None | Some(Json::Null) => None,
-        Some(Json::Str(text)) if !text.is_empty() => Some(text.clone()),
-        Some(_) => return None,
-    };
-    let total = match pagination.get("totalItems") {
-        Some(Json::Int(total)) => u64::try_from(*total).ok(),
-        Some(Json::UInt(total)) => Some(*total),
-        _ => None,
-    };
-    let mut marked = Vec::new();
-    let mut ids = Vec::new();
-    for item in items {
-        ids.push(item.get("id").and_then(id_text)?);
-        marked.push(marked_item(item, scope_id).ok()?);
-    }
-    Some(ListedPage {
-        marked,
-        ids,
-        next,
-        total,
-    })
 }
 
 impl SentinelOne {
@@ -1739,9 +1379,13 @@ impl SentinelOne {
     /// id, a cursor that comes back, a next cursor after 100 pages, or a last
     /// page that leaves the distinct rules read short of the largest
     /// `pagination.totalItems` a page gave.
+    // unproved(pending #5317)
     pub async fn list_marked(&self, cx: TenantContext<'_>) -> Result<Vec<Marked>, ConnectorError> {
         let tenant = &cx.tenant.label.tenant;
-        self.marked_in(cx).await.map_err(|error| match error {
+        let setup = setup(cx)?;
+        let listed = listed::list(Line::new(cx, &setup.headers()), &setup.place()).await;
+        let listed = listed.map_err(|why| unlisted_error(tenant, why));
+        listed.map(Held::into_rules).map_err(|error| match error {
             SentinelOneError::Connector(error) => error,
             SentinelOneError::Unauthorized { .. } => ConnectorError::authentication(
                 PLATFORM,
@@ -1752,105 +1396,112 @@ impl SentinelOne {
             other => ConnectorError::refused(PLATFORM, tenant, None, other.to_string(), None),
         })
     }
+}
 
-    /// [`SentinelOne::list_marked`], a key the console refuses (401) as
-    /// [`SentinelOneError::Unauthorized`] with the console's answer, so a
-    /// deploy reports it `sentinel_one_unauthorized` as a write's 401 is.
-    ///
-    /// A rule deleted while the listing pages makes the pages count fewer
-    /// rules than the largest `totalItems` read, so the lookup fails rather
-    /// than reading the listing as whole: safe, nothing is written.
-    async fn marked_in(&self, cx: TenantContext<'_>) -> Result<Vec<Marked>, SentinelOneError> {
-        let setup = setup(cx)?;
-        let scope_id = scope_of(&setup).1.to_owned();
-        let tenant = &cx.tenant.label.tenant;
-        let failed = |status: Option<u16>, message: String, detail: Option<String>| {
-            SentinelOneError::from(ConnectorError::refused(
-                PLATFORM, tenant, status, message, detail,
-            ))
-        };
-        let mut marked = Vec::new();
-        let mut census = crate::paging::Census::new();
-        let mut cursor: Option<String> = None;
-        let mut pages = crate::paging::Pages::new(LIST_PAGE_CAP);
-        let mut seen = crate::paging::Seen::new();
-        while pages.take() {
-            let url = list_url(&setup, cursor.as_deref());
-            let answer = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
-            if !(200..300).contains(&answer.status) {
-                let text: String = answer.text().chars().take(500).collect();
-                let message = format!(
+impl Clone for Held {
+    fn clone(&self) -> Self {
+        self.again()
+    }
+}
+
+impl Clone for Made {
+    fn clone(&self) -> Self {
+        self.again()
+    }
+}
+
+impl ListedRule for Made {
+    // unproved(pending #5318)
+    fn is(&self, id: &str) -> bool {
+        self.id() == id
+    }
+}
+
+impl AsRef<str> for Confirmed {
+    fn as_ref(&self) -> &str {
+        self.id()
+    }
+}
+
+impl Listed for Held {
+    type Rule = Marked;
+    type Made = Made;
+    type Gone = Confirmed;
+
+    fn rules(&self) -> &[Marked] {
+        self.as_rules()
+    }
+
+    fn add(&mut self, _id: &str, made: Made) {
+        Held::add(self, &made);
+    }
+
+    fn remove(&mut self, gone: &Confirmed) {
+        Held::remove(self, gone);
+    }
+}
+
+/// Why the rules of *tenant* are not listed. A key the console refuses (401)
+/// is [`SentinelOneError::Unauthorized`] with the console's answer, so a
+/// deploy reports it `sentinel_one_unauthorized` as a write's 401 is.
+// unproved(pending #5317)
+fn unlisted_error(tenant: &str, why: Unlisted) -> SentinelOneError {
+    let failed = |status: Option<u16>, message: String, detail: Option<String>| {
+        SentinelOneError::from(ConnectorError::refused(
+            PLATFORM, tenant, status, message, detail,
+        ))
+    };
+    match why {
+        Unlisted::Failed(error) => error.into(),
+        Unlisted::Refused(answer) if answer.status == 401 => http_error(&answer),
+        Unlisted::Refused(answer) => {
+            let text: String = answer.text().chars().take(500).collect();
+            failed(
+                Some(answer.status),
+                format!(
                     "SentinelOne refused the listing of the STAR rules on {tenant} (HTTP {})",
                     answer.status
-                );
-                if answer.status == 401 {
-                    return Err(http_error(&answer));
-                }
-                return Err(failed(
-                    Some(answer.status),
-                    message,
-                    Some(text).filter(|text| !text.is_empty()),
-                ));
-            }
-            let Some(page) = answer
-                .json()
-                .as_ref()
-                .and_then(|body| listed_page(body, &scope_id))
-            else {
-                return Err(failed(
-                    Some(answer.status),
-                    format!(
-                        "SentinelOne did not answer the listing of the STAR rules on {tenant} \
-                         with a data list"
-                    ),
-                    answer.not_json_detail(),
-                ));
-            };
-            for id in page.ids {
-                census = census.item(Some(id)).0;
-            }
-            marked.extend(page.marked);
-            census = census.total(page.total.unwrap_or(0));
-            let Some(next) = page.next else {
-                // A listing that ends short of the total the console counts
-                // is not the whole scope: a rule it left out could carry the
-                // marker (deployment-state, the end of a listing).
-                if !census.whole() {
-                    return Err(failed(
-                        Some(answer.status),
-                        format!(
-                            "the listing of the STAR rules on {tenant} ended after {} rules of \
-                             the {} SentinelOne counts",
-                            census.held(),
-                            census.expected()
-                        ),
-                        None,
-                    ));
-                }
-                return Ok(marked);
-            };
-            let (held, fresh) = seen.first_time(next.clone());
-            seen = held;
-            if !fresh {
-                return Err(failed(
-                    Some(answer.status),
-                    format!(
-                        "SentinelOne repeated the cursor {next:?} in the listing of the STAR \
-                         rules on {tenant}"
-                    ),
-                    None,
-                ));
-            }
-            cursor = Some(next);
+                ),
+                Some(text).filter(|text| !text.is_empty()),
+            )
         }
-        Err(failed(
-            None,
+        Unlisted::Unreadable(answer) => failed(
+            Some(answer.status),
             format!(
-                "the listing of the STAR rules still had a next cursor after {LIST_PAGE_CAP} \
-                 pages on {tenant}"
+                "SentinelOne did not answer the listing of the STAR rules on {tenant} with a \
+                 data list"
+            ),
+            answer.not_json_detail(),
+        ),
+        Unlisted::Short {
+            status,
+            held,
+            expected,
+        } => failed(
+            Some(status),
+            format!(
+                "the listing of the STAR rules on {tenant} ended after {held} rules of the \
+                 {expected} SentinelOne counts"
             ),
             None,
-        ))
+        ),
+        Unlisted::Repeated(status, cursor) => failed(
+            Some(status),
+            format!(
+                "SentinelOne repeated the cursor {cursor:?} in the listing of the STAR rules on \
+                 {tenant}"
+            ),
+            None,
+        ),
+        Unlisted::Capped => failed(
+            None,
+            format!(
+                "the listing of the STAR rules still had a next cursor after \
+                 {} pages on {tenant}",
+                listed::LIST_PAGE_CAP
+            ),
+            None,
+        ),
     }
 }
 
@@ -1909,7 +1560,7 @@ impl Deployer for SentinelOne {
 
     /// A request that adopts ([`DeployRequest::adopt`], #4228) looks the rule
     /// up by its opentide marker first, over one listing of the tenant's scope
-    /// per tenant per run ([`adopt::deploy`]): the one rule found is updated
+    /// per tenant per run (`deploy::deploy`): the one rule found is updated
     /// (or disabled, or deleted) by its id, which is recorded
     /// ([`RULE_ADOPTED`]); several fail [`RULE_DUPLICATED`]; a listing that
     /// fails fails [`RULE_LOOKUP_FAILED`], or the tenant when it fails the way
@@ -1922,64 +1573,16 @@ impl Deployer for SentinelOne {
         request: &'a DeployRequest,
     ) -> BoxFuture<'a, Result<DeployOutcome, crate::connector::DeployError>> {
         Box::pin(async move {
-            // An adoption names the rule by its UUID; any other request by its
-            // recorded id, its UUID being the request's own
-            // ([`DeployRequest::uuid`]): a request that names none is never
-            // looked up.
-            let uuid = if request.adopt {
-                request.rule_id.clone()
-            } else {
-                request.uuid.clone().unwrap_or_default()
+            let setup = setup(cx).map_err(DeployError::from)?;
+            let headers = setup.headers();
+            let ask = Ask::of(request);
+            let rule = Rule {
+                codes: &CODES,
+                tenant: &cx.tenant.label.tenant,
+                request,
+                ask: &ask,
             };
-            let tenant = cx.tenant.label.tenant.as_str();
-            let forget = |id: &str| self.marked.forget(tenant, id);
-            // A recorded rule's marker that is not a UUID names no rule, but the
-            // listing still says whether the recorded id is gone.
-            let lookup =
-                (marker::is_uuid(&uuid) || !request.adopt && request.uuid.is_some()).then(|| {
-                    Lookup {
-                        marked: &self.marked,
-                        tenant,
-                        uuid: &uuid,
-                        bound: &request.bound_elsewhere,
-                    }
-                });
-            let find = |gone: Option<String>| {
-                let lookup = &lookup;
-                async move {
-                    match lookup {
-                        Some(lookup) => lookup.listing(self, cx, gone.as_deref()).await,
-                        None => Err(unmarked(request, tenant)),
-                    }
-                }
-            };
-            let apply = |target: Target| async {
-                let addressed = target.id().map(str::to_owned);
-                let sent = self.apply(cx, request, target).await;
-                match (&addressed, &sent) {
-                    // The rule this run created is found by its marker for
-                    // the rest of the run.
-                    (None, Ok(Sent::Done(done))) => {
-                        if let (Some(id), Some(lookup)) = (&done.remote_id, &lookup) {
-                            lookup.created(id);
-                        }
-                    }
-                    // A rule the run deleted is never found again in the run
-                    // (a delete then a create of the same rule on one SDK
-                    // connection); one answered not found is listed again.
-                    (Some(id), Ok(Sent::Gone(_))) => {
-                        if lookup.is_none() || !adopt::looks_up_gone(request, id) {
-                            self.marked.doubt(tenant, id);
-                        }
-                    }
-                    (Some(id), Ok(Sent::Done(_))) if request.operation == Operation::Delete => {
-                        forget(id);
-                    }
-                    _ => {}
-                }
-                sent
-            };
-            adopt::deploy(&CODES, (tenant, request), find, apply).await
+            deploy::deploy(self, Line::new(cx, &headers), &setup.place(), rule).await
         })
     }
 
@@ -1993,7 +1596,7 @@ impl Deployer for SentinelOne {
     /// `accountId`; a group's rule is outside) is [`Retired::Left`]; one whose description's last non-empty line is not
     /// the marker `opentide: <uuid>`, compared exactly, is [`Retired::Left`].
     /// Then the delete a deploy makes, read back
-    /// ([`SentinelOne::delete_unless_gone`]): a rule the read-back shows gone
+    /// (`deploy::remove`): a rule the read-back shows gone
     /// is [`Retired::Gone`]. A `displaced` copy ([`StagedDelete::displaced`])
     /// is deleted without the read. A copy deleted or gone leaves the run's
     /// listing, so a later adoption in the run never finds it.
@@ -2018,86 +1621,76 @@ impl Deployer for SentinelOne {
 
 impl SentinelOne {
     /// [`Deployer::retire_staged`].
+    // unproved(pending #5317)
     async fn retire(
         &self,
         cx: TenantContext<'_>,
         request: &StagedDelete,
     ) -> Result<Retired, DeployError> {
         let tenant = cx.tenant.label.tenant.as_str();
-        // Only the exact id the caller checked is acted on: an id that is not
-        // in canonical form (padded, zero-led, signed) is left, never
-        // normalised into another rule's id.
         let text = request.id();
-        let id = text
-            .parse::<i64>()
-            .ok()
-            .filter(|id| *id > 0 && id.to_string() == text);
-        if id.is_none() {
-            return Ok(Retired::Left(format!(
-                "{text:?} is not a SentinelOne rule id (a whole number, as recorded)"
-            )));
-        }
-        if request.marker_required() {
-            let Some(rule) = read_staged(cx, text).await? else {
-                self.marked.doubt(tenant, text);
-                return Ok(Retired::Gone);
-            };
-            // A rule of another scope is never this deploy's (sentinel-one-1.0,
-            // as adoption reads it).
-            let scope = setup(cx).map_err(DeployError::from)?;
-            let (_, scope) = scope_of(&scope);
-            let held = rule
-                .as_object()
-                .and_then(|rule| item_scope(rule).ok().flatten());
-            if held.as_deref() != Some(scope) {
-                return Ok(Retired::Left(format!(
-                    "SentinelOne rule {text} is not in the tenant's scope {scope}"
-                )));
-            }
-            let description = rule.get("description").and_then(Json::as_str);
-            if !description.is_some_and(|text| marker::description_marks(text, request.uuid())) {
-                return Ok(Retired::Left(format!(
-                    "SentinelOne rule {text} does not carry the marker \"{}{}\"",
-                    marker::DESCRIPTION_MARKER,
-                    request.uuid()
-                )));
-            }
-        }
-        let permit = match request.permit(&format!("SentinelOne rule {text}"), tenant) {
-            Ok(permit) => permit,
-            Err(left) => return Ok(left),
+        let what = || format!("SentinelOne rule {text}");
+        let setup = setup(cx).map_err(DeployError::from)?;
+        let at = setup.place();
+        let copy = Staged {
+            id: text,
+            uuid: request.uuid(),
+            marked: request.marker_required(),
+            clearance: request.cleared(),
         };
-        let gone = self
-            .delete_unless_gone(cx, permit)
-            .await
-            .map_err(|error| retire_error(error, tenant))?;
-        if gone == Deletion::AlreadyGone {
-            self.marked.doubt(tenant, text);
-            Ok(Retired::Gone)
-        } else {
-            self.marked.forget(tenant, text);
-            Ok(Retired::Deleted)
+        let cleaned = deploy::retire(Line::new(cx, &setup.headers()), &at, &copy).await;
+        let left = |why: String| Ok(Retired::Left(why));
+        match cleaned {
+            Ok(Cleaned::NotAnId) => left(format!(
+                "{text:?} is not a SentinelOne rule id (a whole number, as recorded)"
+            )),
+            Ok(Cleaned::OtherScope) => left(format!(
+                "{} is not in the tenant's scope {}",
+                what(),
+                at.scope
+            )),
+            Ok(Cleaned::Unmarked) => left(format!(
+                "{} does not carry the marker \"{}{}\"",
+                what(),
+                marker::DESCRIPTION_MARKER,
+                request.uuid()
+            )),
+            Ok(Cleaned::Kept(why)) => left(refused_delete(&what(), tenant, why)),
+            Ok(Cleaned::Absent) => {
+                self.marked.doubt(tenant, text);
+                Ok(Retired::Gone)
+            }
+            Ok(Cleaned::Removed(removed)) if removed.deletion == Deletion::AlreadyGone => {
+                self.marked.doubt(tenant, text);
+                Ok(Retired::Gone)
+            }
+            Ok(Cleaned::Removed(removed)) => {
+                self.marked.forget(tenant, removed.gone);
+                Ok(Retired::Deleted)
+            }
+            Err(Unclean::Undeleted(error)) => Err(retire_error(error, tenant)),
+            Err(Unclean::Failed(error)) => Err(DeployError::from(error)),
+            Err(Unclean::Unread(answer)) => {
+                if unread_staged(&answer, text, tenant)? {
+                    self.marked.doubt(tenant, text);
+                    return Ok(Retired::Gone);
+                }
+                left(format!("{} could not be read", what()))
+            }
         }
     }
 }
 
-/// The rule *id* read by its id for a staging retire (`GET ?ids=<id>`,
-/// [`held_rule`]): `None` when the console does not hold it.
+/// What the read of the staging copy *id* says when it is no readable list:
+/// whether the console names the rule as one it does not hold ([`held_rule`]).
+/// Nothing is deleted on it.
 ///
 /// # Errors
 ///
 /// [`RULE_LOOKUP_FAILED`], the rule's failure, for a read refused or that
-/// cannot be read; the tenant's for refused credentials or no answer.
-async fn read_staged(cx: TenantContext<'_>, id: &str) -> Result<Option<Json>, DeployError> {
-    let tenant = cx.tenant.label.tenant.as_str();
-    let setup = setup(cx).map_err(DeployError::from)?;
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("ids", id)
-        .finish();
-    let url = format!("{}{RULES_PATH}?{query}", setup.url);
-    let answer = SentinelOne::call(cx, &setup, crate::transport::Method::GET, &url, None)
-        .await
-        .map_err(DeployError::from)?;
+/// cannot be read; the tenant's for refused credentials.
+// unproved(pending #5317)
+fn unread_staged(answer: &Answer, id: &str, tenant: &str) -> Result<bool, DeployError> {
     if matches!(answer.status, 401 | 403) {
         return Err(retire_error(
             SentinelOneError::Unauthorized {
@@ -2106,7 +1699,7 @@ async fn read_staged(cx: TenantContext<'_>, id: &str) -> Result<Option<Json>, De
             tenant,
         ));
     }
-    held_rule(answer.status, answer.json().as_ref(), id).map_err(|error| {
+    let held = held_rule(answer.status, answer.json().as_ref(), id).map_err(|error| {
         let failure = DeployFailure::new(
             RULE_LOOKUP_FAILED,
             format!(
@@ -2122,7 +1715,8 @@ async fn read_staged(cx: TenantContext<'_>, id: &str) -> Result<Option<Json>, De
         } else {
             DeployError::rule(failure)
         }
-    })
+    })?;
+    Ok(held.is_none())
 }
 
 /// A staging retire's failure: a `403` refuses the credentials, as a `401`
@@ -2137,114 +1731,6 @@ fn retire_error(error: SentinelOneError, tenant: &str) -> DeployError {
         error => error,
     }
     .into_deploy(tenant)
-}
-
-/// Why a request whose UUID names no marker is not looked up: an adoption is
-/// decided by its marker alone, so it fails [`RULE_LOOKUP_FAILED`] and
-/// nothing is written. Never an empty listing, which would say the tenant was
-/// read (a recorded rule answered not found is looked for by its id instead).
-fn unmarked(request: &DeployRequest, tenant: &str) -> DeployError {
-    DeployError::rule(
-        DeployFailure::new(
-            RULE_LOOKUP_FAILED,
-            format!(
-                "{:?} is not a UUID, so no marker can name it",
-                request.rule_id
-            ),
-        )
-        .with_field("platform", PLATFORM)
-        .with_field("tenant", tenant),
-    )
-}
-
-impl SentinelOne {
-    /// *request* sent to *target* (the rule found by its marker, or a create):
-    /// the outcome [`Deployer::deploy`] reports. A recorded rule the console
-    /// answers not found is [`Sent::Gone`], nothing more written: [`adopt::deploy`]
-    /// looks it up by its marker (row 3b), then adopts, creates or reports it
-    /// gone.
-    async fn apply(
-        &self,
-        cx: TenantContext<'_>,
-        request: &DeployRequest,
-        target: Target,
-    ) -> Result<Sent, DeployError> {
-        // Each kind of the console's refusal keeps its code and status.
-        let answer = |error: SentinelOneError| error.into_deploy(&cx.tenant.label.tenant);
-        let body = || -> Result<Json, DeployError> {
-            serde_json::from_slice(&request.body).map_err(|error| {
-                DeployError::from(ConnectorError::Setup {
-                    platform: PLATFORM.into(),
-                    tenant: cx.tenant.label.tenant.clone(),
-                    message: format!("the compiled rule is not JSON: {error}"),
-                })
-            })
-        };
-        let mut events = Vec::new();
-        let remote_id = match target {
-            Target::Create => Some(
-                self.create_update_rule(cx, &body()?, None)
-                    .await
-                    .map_err(answer)?
-                    .to_string(),
-            ),
-            Target::Delete(permit) => {
-                let rule = permit.id().to_owned();
-                let deletion = self.delete_unless_gone(cx, permit).await.map_err(answer)?;
-                if deletion != Deletion::Deleted {
-                    if deletion == Deletion::AlreadyGone {
-                        events.push(
-                            DeployEvent::new(crate::connector::RULE_GONE)
-                                .with_field("rule_id", rule),
-                        );
-                    }
-                    return Ok(Sent::Gone(DeployOutcome {
-                        id_change: None,
-                        sysdig: None,
-                        sysdig_beside: None,
-                        events,
-                        remote_id: None,
-                        operation: request.operation,
-                        warnings: Vec::new(),
-                        released: false,
-                    }));
-                }
-                None
-            }
-            // A disabled rule is the rule with `status` "Disabled".
-            Target::Existing(rule) => {
-                let id = rule_id(&rule).map_err(answer)?;
-                match self.create_update_rule(cx, &body()?, Some(id)).await {
-                    Ok(done) => Some(done.to_string()),
-                    // A request that names no rule UUID (the SDK's) is never
-                    // looked up: the console's refusal stands, as before.
-                    Err(error @ SentinelOneError::NotFound { .. })
-                        if !request.adopt && request.uuid.is_none() =>
-                    {
-                        return Err(answer(error));
-                    }
-                    Err(SentinelOneError::NotFound { .. }) => {
-                        // Nothing written: the seam fails with the request's
-                        // recreate refusal, or looks the rule up. With nothing
-                        // found, it fails a disable `external_id_missing`,
-                        // which forgets the binding.
-                        return Ok(Sent::Gone(DeployOutcome::new(None, request.operation)));
-                    }
-                    Err(error) => return Err(answer(error)),
-                }
-            }
-        };
-        Ok(Sent::Done(DeployOutcome {
-            id_change: None,
-            sysdig: None,
-            sysdig_beside: None,
-            events,
-            remote_id,
-            operation: request.operation,
-            warnings: Vec::new(),
-            released: false,
-        }))
-    }
 }
 
 impl QueryRunner for SentinelOne {
@@ -2313,11 +1799,25 @@ impl Platform for SentinelOne {
 
 #[cfg(test)]
 mod tests {
+    use super::read::{ListedPage, listed_page, marked_item};
     use super::*;
     use crate::answer::{TEST_BEARER, answer_to_bearer};
 
     fn json(text: &str) -> Json {
         Json::parse(text).unwrap()
+    }
+
+    /// What a read of the rule *id* answered *status* with *body* showed after
+    /// its delete.
+    fn showed(status: u16, body: Option<&Json>, id: &str) -> Result<(), NotGone> {
+        let there = match body.filter(|_| crate::wire::succeeded(status)) {
+            Some(body) => read::shown(body, id),
+            None => Shown::Unreadable,
+        };
+        match there {
+            Shown::Absent => Ok(()),
+            there => Err(NotGone::of(status, &there)),
+        }
     }
 
     /// Only a 2xx that does not list the rule confirms it gone (#3849): the
@@ -2326,26 +1826,26 @@ mod tests {
     #[test]
     fn a_rule_is_confirmed_gone_only_by_a_2xx_that_does_not_list_it() {
         let empty = json(r#"{"data":[],"pagination":{"nextCursor":null}}"#);
-        assert_eq!(confirms_gone(200, Some(&empty), "7"), Ok(()));
-        assert_eq!(confirms_gone(299, Some(&empty), "7"), Ok(()));
+        assert_eq!(showed(200, Some(&empty), "7"), Ok(()));
+        assert_eq!(showed(299, Some(&empty), "7"), Ok(()));
         assert_eq!(
-            confirms_gone(200, Some(&json(r#"{"data":[{"id":"70"}]}"#)), "7"),
+            showed(200, Some(&json(r#"{"data":[{"id":"70"}]}"#)), "7"),
             Ok(())
         );
         for status in [199, 300, 404] {
             assert_eq!(
-                confirms_gone(status, Some(&empty), "7"),
+                showed(status, Some(&empty), "7"),
                 Err(NotGone::Unread(format!(
                     "reading the rule back answered HTTP {status}, which does not show it gone"
                 )))
             );
         }
         assert_eq!(
-            confirms_gone(200, Some(&json(r#"{"data":[{"id":7}]}"#)), "7"),
+            showed(200, Some(&json(r#"{"data":[{"id":7}]}"#)), "7"),
             Err(NotGone::Held(None))
         );
         assert_eq!(
-            confirms_gone(
+            showed(
                 200,
                 Some(&json(r#"{"data":[{"id":7,"status":"Disabled"}]}"#)),
                 "7"
@@ -2353,15 +1853,15 @@ mod tests {
             Err(NotGone::Held(Some("Disabled".to_owned())))
         );
         assert_eq!(
-            confirms_gone(200, Some(&json(r#"{"data":[{"id":7,"status":1}]}"#)), "7"),
+            showed(200, Some(&json(r#"{"data":[{"id":7,"status":1}]}"#)), "7"),
             Err(NotGone::Held(None))
         );
         let unreadable = Err(NotGone::Unread(
             "reading the rule back answered HTTP 200 without a readable list of rules".into(),
         ));
-        assert_eq!(confirms_gone(200, None, "7"), unreadable);
+        assert_eq!(showed(200, None, "7"), unreadable);
         assert_eq!(
-            confirms_gone(200, Some(&json(r#"{"data":[],"errors":["x"]}"#)), "7"),
+            showed(200, Some(&json(r#"{"data":[],"errors":["x"]}"#)), "7"),
             unreadable
         );
     }
@@ -2792,6 +2292,8 @@ mod tests {
             r#"{"data":[{"id":1.9e18}]}"#,
             r#"{"data":[{"id":"1900000000000000001"},{"id":1900000000000000001}]}"#,
             r#"{"data":[],"errors":[{"detail":"denied"}]}"#,
+            r#"{"data":[],"errors":{"detail":"denied"}}"#,
+            r#"{"data":[],"errors":"denied"}"#,
             r#"{"data":[{"id":"1900000000000000001"}],"errors":[{"detail":"x"}]}"#,
             r#"{"data":[],"pagination":{"nextCursor":"abc"}}"#,
         ] {
@@ -2959,15 +2461,21 @@ mod tests {
     /// of one; nothing else.
     #[test]
     fn a_created_rules_id_is_an_integer_or_its_text() {
-        let id = |body: &str| created_id(&answered(200, body));
-        assert_eq!(id(r#"{"data":{"id":"12"}}"#), Some(12));
-        assert_eq!(id(r#"{"data":{"id":" 12 "}}"#), Some(12));
-        assert_eq!(id(r#"{"data":{"id":12}}"#), Some(12));
+        let id = |body: &str| {
+            deploy::taken(answered(200, body))
+                .ok()
+                .map(|id| id.as_str().to_owned())
+        };
+        assert_eq!(id(r#"{"data":{"id":"12"}}"#), Some("12".to_owned()));
+        assert_eq!(id(r#"{"data":{"id":" 12 "}}"#), Some("12".to_owned()));
+        assert_eq!(id(r#"{"data":{"id":12}}"#), Some("12".to_owned()));
         for body in [
             r#"{"data":{"id":1.5}}"#,
             r#"{"data":{"id":true}}"#,
             r#"{"data":{"id":null}}"#,
             r#"{"data":{"id":"x"}}"#,
+            r#"{"data":{"id":"012"}}"#,
+            r#"{"data":{"id":0}}"#,
             r#"{"data":{"id":[1]}}"#,
             r#"{"data":{}}"#,
             r#"{"data":"x"}"#,
@@ -3211,7 +2719,7 @@ mod tests {
             String::from_utf8(text).unwrap_or_default(),
             r#"{"accountIds":"42","q":"é","ids":[]}"#
         );
-        assert!(matches!(rule_id("x1"), Err(SentinelOneError::BadId(_))));
+        assert!(matches!(known_id(0), Err(SentinelOneError::BadId(_))));
     }
 
     #[test]
@@ -3323,15 +2831,15 @@ mod tests {
     fn the_listing_url_has_the_filter_the_scope_the_limit_and_the_cursor() {
         let base = "https://s1.invalid/web/api/v2.1/cloud-detection/rules?";
         assert_eq!(
-            list_url(&setup_for(None), None),
+            setup_for(None).place().page(None),
             format!("{base}accountIds=4242&isLegacy=false&limit=100")
         );
         assert_eq!(
-            list_url(&setup_for(Some("77")), None),
+            setup_for(Some("77")).place().page(None),
             format!("{base}siteIds=77&isLegacy=false&limit=100")
         );
         assert_eq!(
-            list_url(&setup_for(Some("77")), Some("a b+c")),
+            setup_for(Some("77")).place().page(Some("a b+c")),
             format!("{base}siteIds=77&isLegacy=false&limit=100&cursor=a+b%2Bc")
         );
     }
@@ -3477,7 +2985,6 @@ mod tests {
             page,
             Some(ListedPage {
                 marked: vec![marked("1", &[]), marked("9", &[]), marked("2", &[])],
-                ids: vec!["1".into(), "9".into(), "2".into()],
                 next: Some("c1".into()),
                 total: Some(7),
             })
@@ -3491,7 +2998,6 @@ mod tests {
                 listed_page(&json(last), "77"),
                 Some(ListedPage {
                     marked: vec![],
-                    ids: vec![],
                     next: None,
                     total: None,
                 }),
