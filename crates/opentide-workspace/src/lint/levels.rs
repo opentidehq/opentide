@@ -260,13 +260,6 @@ impl Levels {
         self.follows_objectives
     }
 
-    /// The facts of the object in `file` (resolved): none for a file of no
-    /// object, or where no setting reads one.
-    #[must_use]
-    pub fn object(&self, file: &Path) -> Object {
-        self.objects.get(file).cloned().unwrap_or_default()
-    }
-
     /// [`level_of`] a finding on the object in `file` (resolved), or on a query
     /// of no object.
     #[must_use]

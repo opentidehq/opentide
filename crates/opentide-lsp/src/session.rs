@@ -234,12 +234,13 @@ struct ClosedMemo {
 
 impl Root {
     /// Whether the level of a finding on a rule can change with its objective,
-    /// another file ([`Levels::follows_objectives`]).
+    /// another file ([`Levels::follows_objectives`]): also when the settings
+    /// cannot be read now, so that nothing stale is kept.
     // unproved(pending #5284)
     fn follows_objectives(&self) -> bool {
         self.checks
             .try_borrow()
-            .is_ok_and(|checks| checks.query_levels().follows_objectives())
+            .map_or(true, |checks| checks.query_levels().follows_objectives())
     }
 
     /// The levels of `lint.toml` on every object of the root.
@@ -2824,8 +2825,8 @@ impl Session {
             return self.query_findings(root, analysis);
         }
         match self.standalone_findings(uri, Some(text)) {
-            Some(checked) if checked.failure.is_none() => checked.diagnostics(text, analysis),
-            _ => self.query_findings(None, analysis),
+            Some(checked) => checked.diagnostics(text, analysis),
+            None => self.query_findings(None, analysis),
         }
     }
 
@@ -4938,5 +4939,28 @@ mod tests {
         let other =
             session.configuration_findings("file:///w/.opentide/configurations/paths.toml", &doc);
         assert!(other.iter().any(|d| d.code == "config_parse"), "{other:?}");
+    }
+
+    /// A closed file's report is used again for the epoch and the findings it
+    /// was made from, and for no others.
+    #[test]
+    fn a_files_kept_report_is_of_one_epoch_and_stamp() {
+        let file = super::DiskFile {
+            path: "/ws/objects/rules/r.yaml".into(),
+            text: String::new(),
+            indexed: super::OnceLock::new(),
+            digest: super::OnceLock::new(),
+            analysis: super::Mutex::new(None),
+            reported: super::Mutex::new(None),
+            resolved: super::OnceLock::new(),
+            link: None,
+        };
+        let uri = "file:///ws/objects/rules/r.yaml".parse().unwrap();
+        let entry: super::ReportEntry = Arc::new((uri, "1".into(), Vec::new()));
+        assert!(file.kept_entry(1, 2).is_none());
+        file.keep_entry(1, 2, &entry);
+        assert!(Arc::ptr_eq(&file.kept_entry(1, 2).unwrap(), &entry));
+        assert!(file.kept_entry(2, 2).is_none());
+        assert!(file.kept_entry(1, 3).is_none());
     }
 }

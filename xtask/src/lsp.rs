@@ -580,6 +580,38 @@ mod tests {
         assert_eq!(expected("a\n", &placeless).2, (0, 0));
     }
 
+    /// The severities the editor shows, as this check expects them: a note is a
+    /// Hint, an advisory an Information, and what the engine calls an
+    /// Information is one unless it is a lint.
+    #[test]
+    fn each_level_has_the_severity_the_editor_shows() {
+        use opentide_core::{Diagnostic, Position, Range, Severity};
+        use opentide_workspace::Severity as Level;
+        for (level, severity) in [
+            (Level::Error, "error"),
+            (Level::Warning, "warning"),
+            (Level::Advisory, "information"),
+            (Level::Info, "hint"),
+        ] {
+            let finding = opentide_workspace::Diagnostic::new("vocab_unknown", level, "x");
+            assert_eq!(expected("a\n", &finding).1, severity);
+        }
+        for (code, severity, shown) in [
+            ("kql_unscoped_search", Severity::Error, 1),
+            ("kql_unscoped_search", Severity::Warning, 2),
+            ("kql_unscoped_search", Severity::Information, 4),
+            ("not_a_lint", Severity::Information, 3),
+            ("not_a_lint", Severity::Hint, 4),
+        ] {
+            let start = Position::new(0, 0);
+            let found = Diagnostic {
+                severity,
+                ..Diagnostic::error(code, "x", Range::new(start, start))
+            };
+            assert_eq!(lsp_shape(&found)["severity"], shown, "{code} {severity:?}");
+        }
+    }
+
     /// A server that published the engine's platform-block analysis is
     /// reported, whatever `validate` says (UC-2.6, #821).
     #[test]

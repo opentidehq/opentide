@@ -1298,6 +1298,128 @@ mod lint {
         assert!(!report.outcome_ok);
     }
 
+    /// The queries check's engine, standing in: one code, as a warning and as a note.
+    struct Both(&'static str);
+
+    impl opentide_workspace::lint::LintQueryCheck for Both {
+        fn check(
+            &self,
+            _: &Path,
+            relative: &str,
+            uuid: Option<&str>,
+            _: &str,
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            let found = [Severity::Warning, Severity::Info].map(|severity| {
+                let engine = opentide_workspace::Diagnostic::new(self.0, severity, "finding");
+                LintFinding::from_engine(relative, uuid, engine)
+            });
+            Ok(found.into())
+        }
+    }
+
+    /// What the engine reports as a note is the lint's note case: its level is the
+    /// case's, and the outcome counts each level by its name.
+    #[test]
+    fn a_note_of_the_engine_has_the_level_of_the_note_case() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        let run = |code: &'static str, lint_toml: &str| {
+            let engine = Both(code);
+            let options = LintOptions {
+                checks: vec![LintCheck::Queries],
+                query_check: Some(&engine),
+                ..options()
+            };
+            run(&fs, &config(lint_toml), &options)
+        };
+        let report = run("lucene_bare_term", "");
+        let mut levels: Vec<&str> = report.findings.iter().map(LintFinding::severity).collect();
+        levels.sort_unstable();
+        assert_eq!(levels, ["info", "warning"]);
+        // A lint without a note case has one level, whatever the engine said.
+        let report = run(
+            "kql_unscoped_search",
+            "[codes]\nkql_unscoped_search = \"advisory\"\n",
+        );
+        assert_eq!(report.outcome.as_deref(), Some("2 findings in 1 file"));
+    }
+
+    /// The outcome counts advisories, one or several.
+    #[test]
+    fn the_outcome_names_advisories_in_the_plural() {
+        let outcome = |codes: &'static [&'static str]| {
+            let fs = workspace();
+            fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+            let engine = Engine(codes);
+            let options = LintOptions {
+                checks: vec![LintCheck::Queries],
+                query_check: Some(&engine),
+                ..options()
+            };
+            let lint_toml = "[codes]\nkql_unscoped_search = \"advisory\"\nkql_table_not_declared = \"advisory\"\n\
+                             kql_join_summarize_before_project = \"warning\"\n";
+            run(&fs, &config(lint_toml), &options).outcome.unwrap()
+        };
+        assert_eq!(
+            outcome(&["kql_unscoped_search", "kql_join_summarize_before_project"]),
+            "2 findings in 1 file · 1 warning, 1 advisory"
+        );
+        assert_eq!(
+            outcome(&[
+                "kql_unscoped_search",
+                "kql_table_not_declared",
+                "kql_join_summarize_before_project"
+            ]),
+            "3 findings in 1 file · 1 warning, 2 advisories"
+        );
+    }
+
+    /// A field path names a platform only under `configurations`.
+    #[test]
+    fn the_platform_of_a_finding_is_its_blocks() {
+        use opentide_workspace::lint::levels::block_platform;
+        let path = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
+        for (keys, platform) in [
+            (&["configurations", "splunk", "query"][..], Some("splunk")),
+            (&["configurations", "splunk"], Some("splunk")),
+            (&["configurations"], None),
+            (&["metadata", "tlp"], None),
+            (&[], None),
+        ] {
+            assert_eq!(block_platform(&path(keys)), platform, "{keys:?}");
+        }
+    }
+
+    /// Only a condition on the priority makes a rule's levels follow another file.
+    #[test]
+    fn levels_follow_objectives_where_a_condition_reads_the_priority() {
+        use opentide_workspace::lint::levels::Levels;
+        for (condition, follows) in [
+            ("objective_priority = [\"High\"]", true),
+            ("severity = [\"High\"]", false),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/.opentide/configurations/lint.toml",
+                format!("[[overrides]]\nname = \"it\"\nconditions = {{ {condition} }}\ncodes = {{ performance = \"off\" }}\n"),
+            );
+            let workspace = Workspace::open(
+                Arc::new(fs) as Arc<dyn FileSystem>,
+                opentide_workspace::Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from(ROOT)),
+                        cwd: PathBuf::from(ROOT),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap();
+            let levels = Levels::of_configuration(&workspace);
+            assert_eq!(levels.follows_objectives(), follows, "{condition}");
+        }
+        assert!(!Levels::default().follows_objectives());
+    }
+
     #[test]
     fn names_taken_by_the_uuid_prefix_take_a_counter() {
         let fs = workspace();
@@ -1756,6 +1878,10 @@ mod lint {
         assert_eq!(shown(&on_disk), expected);
         assert_eq!(
             shown(&workspace.editor_lint(Some(std::slice::from_ref(&v2)), None)),
+            expected
+        );
+        assert_eq!(
+            shown(&workspace.lint_file(&LintConfig::default(), &v2, None)),
             expected
         );
         // A run over every file places its findings in the parse's text: no
