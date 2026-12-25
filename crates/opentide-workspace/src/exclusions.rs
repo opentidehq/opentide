@@ -594,11 +594,11 @@ fn assembled(
     for (index, entry) in applicable {
         match language.term(entry) {
             Ok(Some(term)) => {
-                if let Some((condition, why)) = language.misplaced(base, entry, &term) {
+                if let Some((code, condition, why)) = language.misplaced(base, entry, &term) {
                     unwritten = true;
                     faults.push(Fault {
                         finding: Finding {
-                            code: codes::EXCLUSION_FIELD,
+                            code,
                             index,
                             message: format!("exclusion `{}`: {why}", entry.name),
                         },
@@ -845,20 +845,37 @@ impl<'t> Language<'t> {
         }
     }
 
-    /// Why `term`, written for `entry`, names what `base` does not have where
-    /// the filter lands, and the condition that does, or `None`: a YARA-L
-    /// entry reads one event variable of `events`, an ES|QL one the columns
-    /// the query returns.
+    /// Why `term`, written for `entry`, cannot stand where the filter lands
+    /// in `base`, as a code, the condition at fault and a sentence, or
+    /// `None`: a YARA-L entry reads one event variable of `events`, a KQL or
+    /// an ES|QL one the columns the query returns, an ES|QL one by their ECS
+    /// types.
     fn misplaced(
         self,
         base: &str,
         entry: &Exclusion,
         term: &Term<'_>,
-    ) -> Option<(Option<usize>, String)> {
+    ) -> Option<(&'static str, Option<usize>, String)> {
+        let field = |(at, why)| (codes::EXCLUSION_FIELD, Some(at), why);
+        let conditions = || entry.r#match.as_deref();
         match self {
-            Self::Yaral => yaral::variable_fault(base, term).map(|why| (None, why)),
-            Self::Esql => esql::removed_column(base, entry.r#match.as_deref()?)
-                .map(|(at, why)| (Some(at), why)),
+            Self::Yaral => {
+                yaral::variable_fault(base, term).map(|why| (codes::EXCLUSION_FIELD, None, why))
+            }
+            Self::Kql(platform) => kql::removed_column(base, conditions()?, platform).map(field),
+            Self::Esql => match conditions() {
+                Some(conditions) => {
+                    esql::removed_column(base, conditions)
+                        .map(field)
+                        .or_else(|| {
+                            esql::mistyped(base, conditions).map(|(at, why)| {
+                                (codes::EXCLUSION_OPERATOR_UNSUPPORTED, Some(at), why)
+                            })
+                        })
+                }
+                None => esql::removed_in_raw(base, entry.raw.as_deref()?)
+                    .map(|why| (codes::EXCLUSION_FIELD, None, why)),
+            },
             _ => None,
         }
     }

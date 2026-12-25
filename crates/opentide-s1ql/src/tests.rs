@@ -1622,6 +1622,65 @@ fn method_chains_one_after_another_leave_their_levels() {
     assert!(crate::debug_errors(&source).is_empty());
 }
 
+/// In a hunt too, for a prefix and for a method after a group, which only a hunt has.
+#[test]
+fn prefixes_and_methods_of_a_hunt_leave_their_levels() {
+    let terms = crate::parser::MAX_DEPTH as usize + 1;
+    for source in [
+        format!("a = 1{}", " and -a".repeat(terms)),
+        format!("a = 1 | let x = 1{}", " + (a).b".repeat(terms)),
+    ] {
+        let errors = crate::debug_errors_as(&source, true);
+        assert!(errors.is_empty(), "{:?}", errors.first());
+    }
+}
+
+/// A modifier the operator does not take is reported at the operator, not after it.
+#[test]
+fn a_bad_modifier_is_reported_where_it_stands() {
+    for (source, at) in [
+        ("a matches:anycase 'x'", 2),
+        ("x and a matches:anycase 'x'", 8),
+    ] {
+        let first = crate::debug_errors(source)
+            .first()
+            .map(|e| usize::from(e.anchor(source.len())));
+        assert_eq!(first, Some(at), "{source}");
+    }
+}
+
+/// A comparison takes one operator and its right side, wherever it stands: after it, and after the
+/// AND or OR that holds it, only a looser operator goes on (#5073).
+#[test]
+fn a_comparison_takes_one_operator_wherever_it_stands() {
+    let refused = [
+        ("a = 1 = 2", 6),
+        ("x and a = 1 = 2", 12),
+        ("x or a = 1 = 2", 11),
+        ("x a = 1 = 2", 8),
+        ("x and y or a = 1 contains 'b'", 17),
+        ("a in ('b') = 1", 11),
+        ("a in ('b') + 1", 11),
+        ("x and a in ('b') * 2", 17),
+        ("f(x and a = 1 = 2)", 14),
+    ];
+    for (source, at) in refused {
+        let errors = crate::debug_errors(source);
+        let first = errors.first().map(|e| usize::from(e.anchor(source.len())));
+        assert_eq!(first, Some(at), "{source}");
+    }
+    for source in [
+        "(x and a = 1) = 2",
+        "x and (a = 1) = 2",
+        "x and a = 1 and b = 2 or c = 3",
+        "a = 1 + 2 * 3 b = 4 - 5",
+        "a in ('b') * contains 'c'",
+        "a in ('b') c = 1",
+    ] {
+        assert!(crate::debug_errors(source).is_empty(), "{source}");
+    }
+}
+
 /// A name may start with a backslash, which escapes the character after it.
 #[test]
 fn a_name_may_start_with_a_backslash() {

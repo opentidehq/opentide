@@ -1,6 +1,10 @@
 //! KQL (Microsoft Sentinel, Defender): `let` statements, the query, one
 //! `| where not((E1) or (E2))`, then each `raw` stage.
 //!
+//! The filter reads the rows the query returns, so a column the query's own
+//! `summarize` or `project` family removed is one Kusto does not know, which
+//! fails the whole query: such an entry is refused.
+//!
 //! Verus: out of scope (rule 1): lays out filter text; the quoting is `kql_string`'s, on the proved escape table, and what the query keeps is Kusto's to say
 
 use indexmap::IndexMap;
@@ -105,6 +109,40 @@ fn literal(value: &Literal) -> String {
         Literal::Float(float) => kql_real(*float),
         Literal::Str(text) => kql_string(text),
     }
+}
+
+/// The first condition on a column `base` no longer has where the filter
+/// lands, by index, and why.
+pub(super) fn removed_column(
+    base: &str,
+    conditions: &[Condition],
+    platform: PlatformId,
+) -> Option<(usize, String)> {
+    conditions.iter().enumerate().find_map(|(at, condition)| {
+        let written = condition.field.as_str();
+        // `a.b` is the property `b` of the column `a`.
+        let column = written.split('.').next().unwrap_or(written);
+        let stage = opentide_kql::schema::removing_operator(base, column)?;
+        let kept = opentide_kql::output::output(base, Dialect::for_platform(platform.as_str()))
+            .filter(|output| output.complete && !output.columns.is_empty())
+            .map_or_else(String::new, |output| {
+                let mut named: Vec<String> = output
+                    .columns
+                    .iter()
+                    .map(|c| format!("`{}`", c.name))
+                    .collect();
+                named.dedup();
+                format!(", one of {}", named.join(", "))
+            });
+        Some((
+            at,
+            format!(
+                "`{column}` is no column after the query's `{stage}`, so KQL would fail with \
+                 an unknown column: exclude on a column the query still has{kept}, or filter \
+                 `{column}` in the query before `{stage}`"
+            ),
+        ))
+    })
 }
 
 /// The errors the language check finds in `query`, by code and message.

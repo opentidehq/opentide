@@ -14,7 +14,7 @@ opentide never compiles a filter that excludes more or less than the entry says.
 | SentinelOne | an IPv6 `cidr`, and `cidr` on a number, boolean or time field; a string compared with a number or a boolean field (write `is: 443`, without quotes) |
 | CrowdStrike | `cidr` beside another condition: CQL joins no function to a filter, so a network is the one condition of its entry |
 | Datadog | a string that has a letter: attributes compare case-sensitively |
-| Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
+| Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text`; on an `esql` rule, `cidr` on an ECS field that is no `ip`, a number or boolean `is` on a field of another type, and a string its ECS type cannot hold |
 | Exabeam | an IPv6 `cidr`, and `cidr` on a field that holds no IP address; a number or a boolean without quotes on a text field, which `:` matches as one word of the value (write `is: "4625"`); a string on a number, boolean or time field |
 | HarfangLab | `raw`; a boolean in a list of values |
 | Google SecOps | `is: 0` and `is: false`, which a missing field equals |

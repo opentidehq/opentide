@@ -19,7 +19,7 @@ mod git;
 use indexmap::IndexMap;
 use opentide_compile::Json;
 use opentide_compile::ci::{
-    DriftOptions, DriftStrategy, Options, Provider, drift, drift_options, drift_run,
+    DRIFT_MARKER, DriftOptions, DriftStrategy, Options, Provider, drift, drift_options, drift_run,
     records_drift_strategy_all, render, render_drift, validate_cron,
 };
 
@@ -2266,4 +2266,152 @@ fn a_drift_pipeline_never_runs_a_backtest_job() {
             );
         }
     }
+}
+
+/// An issue a person filed under the drift label is not the job's to write
+/// (#5017).
+#[test]
+fn a_persons_issue_with_the_label_is_left_alone() {
+    let (_, text) = render_drift(&options(Provider::GitHub, true))
+        .unwrap()
+        .unwrap();
+    let script = data(&text)
+        .get("jobs")
+        .and_then(|jobs| jobs.get("drift"))
+        .and_then(|job| job.get("steps"))
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .find(|step| {
+            step.get("name").and_then(Json::as_str) == Some("Open, update or close the drift issue")
+        })
+        .and_then(|step| step.get("run"))
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned();
+    // Stands in for `gh`: each call is logged, and `issue list` runs the
+    // script's filter over `ISSUES`.
+    let gh = r#"gh() {
+  echo "gh $*" >&2
+  if [ "$1 $2" = "issue list" ]; then
+    while [ "$1" != --jq ]; do shift; done
+    printf '%s' "$ISSUES" | jq -r "$2"
+  fi
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("opentide-reports")).unwrap();
+    std::fs::write(
+        dir.path().join("opentide-reports/drift.md"),
+        format!("{DRIFT_MARKER}\nreport\n"),
+    )
+    .unwrap();
+    let run = |exit: &str, issues: &str| {
+        let output = std::process::Command::new("bash")
+            .args(["-eo", "pipefail", "-c", &format!("{gh}{script}")])
+            .current_dir(dir.path())
+            .env("ISSUES", issues)
+            .env("DRIFT_EXIT", exit)
+            .env("RUN_URL", "https://example.test/run")
+            .output()
+            .unwrap();
+        let calls = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), exit.parse().ok(), "{calls}");
+        calls
+    };
+    let theirs = format!(r#"{{"number":5,"body":"See {DRIFT_MARKER}"}}"#);
+    let own = format!(r#"{{"number":3,"body":"{DRIFT_MARKER}\nreport"}}"#);
+    let calls = run("1", &format!("[{theirs}]"));
+    assert!(calls.contains("gh issue create"), "{calls}");
+    assert!(!calls.contains("gh issue edit"), "{calls}");
+    let calls = run("0", &format!("[{theirs}]"));
+    assert!(!calls.contains("gh issue close"), "{calls}");
+    let calls = run("1", &format!("[{theirs},{own}]"));
+    assert!(calls.contains("gh issue edit 3"), "{calls}");
+    let calls = run("0", &format!("[{theirs},{own}]"));
+    assert!(calls.contains("gh issue close 3"), "{calls}");
+}
+
+/// The same of GitLab's script, against an API that answers a person's issue
+/// on its first page and the job's on its second.
+#[test]
+fn the_gitlab_drift_script_writes_only_its_own_issue() {
+    let text = render(&options(Provider::GitLab, true)).unwrap();
+    let document = data(&text);
+    let script = document
+        .get("drift")
+        .and_then(|job| job.get("script"))
+        .and_then(Json::as_array)
+        .and_then(|script| script.first())
+        .and_then(Json::as_str)
+        .unwrap();
+    let python = script
+        .split_once("python3 - <<'PY'\n")
+        .and_then(|(_, rest)| rest.split_once("\nPY\n"))
+        .unwrap()
+        .0;
+    assert!(python.contains(&format!("startswith(\"{DRIFT_MARKER}\")")));
+    let fake = r#"
+import io, json, os, urllib.parse, urllib.request
+def urlopen(request, timeout):
+    url = urllib.parse.urlparse(request.full_url)
+    print(request.get_method(), url.path)
+    pages = json.loads(os.environ["PAGES"])
+    page = int(urllib.parse.parse_qs(url.query).get("page", ["1"])[0])
+    found = pages[page - 1] if request.get_method() == "GET" and page <= len(pages) else []
+    return io.BytesIO(json.dumps(found).encode())
+urllib.request.urlopen = urlopen
+exec(os.environ["SCRIPT"])
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("opentide-reports")).unwrap();
+    std::fs::write(
+        dir.path().join("opentide-reports/drift.md"),
+        format!("{DRIFT_MARKER}\nreport\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("opentide-reports/drift.json"),
+        r#"{"status":"passed"}"#,
+    )
+    .unwrap();
+    let run = |exit: &str, pages: &str| {
+        let output = std::process::Command::new("python3")
+            .args(["-I", "-c", fake])
+            .current_dir(dir.path())
+            .env("SCRIPT", python)
+            .env("PAGES", pages)
+            .env("DRIFT_EXIT", exit)
+            .env("CI_API_V4_URL", "https://gitlab.invalid/api/v4")
+            .env("CI_PROJECT_ID", "1")
+            .env("OPENTIDE_DRIFT_TOKEN", "t")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let theirs = r#"{"iid":5,"description":null}"#;
+    let own = format!(r#"{{"iid":3,"description":"{DRIFT_MARKER}\nreport"}}"#);
+    let calls = run("1", &format!("[[{theirs}]]"));
+    assert!(
+        calls.contains("POST /api/v4/projects/1/issues\n"),
+        "{calls}"
+    );
+    assert!(!calls.contains("PUT"), "{calls}");
+    let calls = run("0", &format!("[[{theirs}]]"));
+    assert!(!calls.contains("PUT") && !calls.contains("POST"), "{calls}");
+    let calls = run("1", &format!("[[{theirs}],[{own}]]"));
+    assert!(
+        calls.contains("PUT /api/v4/projects/1/issues/3\n"),
+        "{calls}"
+    );
+    let calls = run("0", &format!("[[{theirs}],[{own}]]"));
+    assert!(
+        calls.contains("PUT /api/v4/projects/1/issues/3\n"),
+        "{calls}"
+    );
 }

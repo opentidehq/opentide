@@ -9,7 +9,7 @@ use crate::json::Json;
 
 /// The first line of every report: a pipeline that keeps one open issue
 /// finds it by this marker.
-pub const MARKER: &str = "<!-- opentide-drift -->";
+pub const MARKER: &str = opentide_compile::ci::DRIFT_MARKER;
 
 /// What a state is called in a heading.
 fn heading(state: &str) -> &'static str {
