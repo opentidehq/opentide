@@ -386,6 +386,10 @@ fn listed_already(found: &[Table], name: &str) -> bool {
     decreases *of,
 )]
 #[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::collapsible_if, reason = "Verus takes no let-chains")
+)]
 pub fn tables(of: &Part, found: &mut Vec<Table>) {
     proof_decl! { let ghost start = found@; }
     match &of.says {
@@ -633,7 +637,10 @@ proof fn lemma_reference(j: formal::Json, name: Text, columns: formal::Json, p: 
         ("name"@, formal::Json::Str(name)),
         ("columns"@, columns),
     ];
-    assert(seq![("node"@, formal::Json::Str("reference"@))] + seq![("name"@, formal::Json::Str(name)), ("columns"@, columns)] =~= of);
+    assert(seq![("node"@, formal::Json::Str("reference"@))] + seq![
+        ("name"@, formal::Json::Str(name)),
+        ("columns"@, columns),
+    ] =~= of);
     lemma_there(of, 0);
     lemma_there(of, 1);
     assert(get(j, "node"@) == member(of, "node"@));
@@ -904,7 +911,11 @@ proof fn lemma_gives_alike(w: World, x: means::Term, a: Scope, b: Scope, v: Valu
         gives(w, x, b, v),
 {
     reveal(gives);
-    assert forall|here: Scope| #[trigger] alike(here, b) implies (opentide_semantics::meaning::term(w, x, here) matches Ok(u) && u == v) by {
+    assert forall|here: Scope| #[trigger] alike(here, b) implies (opentide_semantics::meaning::term(
+        w,
+        x,
+        here,
+    ) matches Ok(u) && u == v) by {
         assert(alike(here, a));
     }
 }
@@ -914,10 +925,15 @@ proof fn lemma_looked_in(q: Asked, key: Option<Text>, row: Record)
     ensures
         meaning::looked_in(q, key, row) == one(held(q.env, key, nodes::stored(row))),
 {
-    lemma_one_is_settled(column(Value::Map(nodes::stored(row)), match key {
-        Some(key) => doubled(key),
-        None => Seq::empty(),
-    }));
+    lemma_one_is_settled(
+        column(
+            Value::Map(nodes::stored(row)),
+            match key {
+                Some(key) => doubled(key),
+                None => Seq::empty(),
+            },
+        ),
+    );
 }
 
 } // verus!

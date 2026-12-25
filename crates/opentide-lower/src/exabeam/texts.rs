@@ -182,7 +182,13 @@ pub open spec fn whole_like(q: Asked, of: Named, case: Case, pattern: Seq<Glyph>
 }
 
 /// Whether some word of it is.
-pub open spec fn worded_like(q: Asked, of: Named, by: Cut, case: Case, pattern: Seq<Glyph>) -> bool {
+pub open spec fn worded_like(
+    q: Asked,
+    of: Named,
+    by: Cut,
+    case: Case,
+    pattern: Seq<Glyph>,
+) -> bool {
     meaning::some_text(q, of, |s: Text| meaning::word_like(by, case, s, pattern))
 }
 
@@ -309,7 +315,8 @@ proof fn lemma_one_of_found(q: Asked, of: Named, all: Seq<Sought>, g: spec_fn(Va
     } else {
         if meaning::some_value(q, of, g) {
             let k = choose|k: int| 0 <= k < listed(v).len() && g(#[trigger] listed(v)[k]);
-            let i = choose|i: int| 0 <= i < all.len() && one_has(q, #[trigger] all[i], listed(v)[k]);
+            let i = choose|i: int|
+                0 <= i < all.len() && one_has(q, #[trigger] all[i], listed(v)[k]);
             assert(found(q, of, all[i]));
         }
         if exists|i: int| 0 <= i < all.len() && found(q, of, #[trigger] all[i]) {
@@ -441,8 +448,9 @@ pub open spec fn reads_as(t: means::Test, e: Env, what: Sought) -> bool {
         Sought::Text(_) => t.op is Eq && taken(e, t.case) == Case::Exact && t.convert == Some(
             means::Choice::Set(As::Str),
         ),
-        Sought::Part(_) => t.op is Contains && taken(e, t.case) == Case::Exact && t.convert
-            == Some(means::Choice::Set(As::Str)),
+        Sought::Part(_) => t.op is Contains && taken(e, t.case) == Case::Exact && t.convert == Some(
+            means::Choice::Set(As::Str),
+        ),
         Sought::Number(_) => t.op is Eq && taken(e, t.case) == Case::Exact && t.convert == Some(
             means::Choice::Set(As::Number),
         ),
@@ -589,9 +597,7 @@ proof fn lemma_worded(
             lemma_one_is_settled((q.env.opened)(id).value);
         },
         None => {
-            lemma_one_is_settled(
-                opentide_semantics::value::column(Value::Map(q.row), of.name),
-            );
+            lemma_one_is_settled(opentide_semantics::value::column(Value::Map(q.row), of.name));
         },
     }
     assert(one(v) == v);
@@ -716,12 +722,7 @@ proof fn lemma_row_beside(w: World, q: Asked, p: means::Test, b: Value, is: spec
 
 /// What the capture writes, one option after the other, is a call that gives
 /// every match.
-proof fn lemma_captures(
-    parts: Seq<formal::Json>,
-    given: Seq<Term>,
-    pattern: Text,
-    lists: bool,
-)
+proof fn lemma_captures(parts: Seq<formal::Json>, given: Seq<Term>, pattern: Text, lists: bool)
     requires
         parts.len() == 6,
         parts[0] == call_json("capture"@, each(given)),

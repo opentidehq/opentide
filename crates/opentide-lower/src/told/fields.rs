@@ -120,8 +120,9 @@ pub proof fn lemma_open_option<T: crate::made::Reads>(why: Unknown, a: T, b: T, 
     requires
         a.formal() is Str,
         b.formal() is Str,
-        form::option::<T>(open_json(why, formal::Json::List(seq![a.formal(), b.formal()])))
-            == Some(c),
+        form::option::<T>(open_json(why, formal::Json::List(seq![a.formal(), b.formal()]))) == Some(
+            c,
+        ),
     ensures
         forall|e: Env| #[trigger]
             taken(e, c) == if second(e, why.name()) {
@@ -460,7 +461,10 @@ pub open spec fn some_re2(pattern: Text, s: Text, is: spec_fn(Text) -> bool) -> 
 pub proof fn lemma_re2_texts(pattern: Text, s: Text)
     ensures
         forall|i: int|
-            0 <= i < re2_matches(pattern, s).len() ==> (#[trigger] re2_matches(pattern, s)[i]) is Str,
+            0 <= i < re2_matches(pattern, s).len() ==> (#[trigger] re2_matches(
+                pattern,
+                s,
+            )[i]) is Str,
 {
     if let Some(found) = regex_matches(
         Dialect::Re2,
@@ -548,7 +552,9 @@ pub proof fn lemma_each_re2(e: Env, pattern: Text, v: Value, given: Seq<Value>)
     reveal(call);
     lemma_one_is_settled(v);
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-        call(e, every_re2(pattern), given, true, inner) == Ok::<Value, Stop>(all_re2(pattern, v)) by {
+        call(e, every_re2(pattern), given, true, inner) == Ok::<Value, Stop>(
+            all_re2(pattern, v),
+        ) by {
         let f = every_re2(pattern);
         let args = given.map_values(|v: Value| one(v));
         assert(args =~= seq![one(v)]);

@@ -184,7 +184,7 @@ impl<'q> Session<'q> {
     }
 }
 
-impl<'q> Session<'q> {
+impl Session<'_> {
     /// What is made from here to [`Self::leave`] is what a name stands for.
     /// `definition` is `query`, or the name the context gives where the
     /// definition is from.

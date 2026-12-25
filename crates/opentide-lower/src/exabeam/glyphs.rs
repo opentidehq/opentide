@@ -119,8 +119,8 @@ pub proof fn lemma_glob(of: Seq<Glyph>, rest: Text, case: Case)
         let own = as_glob(last);
         let front = of.drop_last();
         assert(proper(front)) by {
-            assert forall|i: int| 0 <= i < front.len() implies ((#[trigger] front[i]) matches Glyph::Wild(c)
-                ==> c == '*' || c == '?') by {
+            assert forall|i: int| 0 <= i < front.len() implies ((
+            #[trigger] front[i]) matches Glyph::Wild(c) ==> c == '*' || c == '?') by {
                 assert(front[i] == of[i]);
             }
         }

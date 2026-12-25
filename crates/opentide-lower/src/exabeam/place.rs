@@ -173,8 +173,9 @@ proof fn lemma_made(
         says(parts[2], p),
     ensures
         p matches means::Predicate::Test(t) && asks_so(t, op, to) && usual_but_lists(t)
-            && says_term(of, t.test) && terms_say(values, t.values)
-            && form::option::<Elements>(lists) == Some(t.elements),
+            && says_term(of, t.test) && terms_say(values, t.values) && form::option::<Elements>(
+            lists,
+        ) == Some(t.elements),
 {
     reveal_strlit("match");
     reveal_strlit("as");

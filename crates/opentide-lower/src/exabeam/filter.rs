@@ -89,11 +89,6 @@ pub open spec fn passes(q: Asked, of: Named, read: Reading, token: Text, at: Byt
     }
 }
 
-/// Whether a term begins an alternative, where terms side by side are `OR`.
-pub open spec fn begins(links: Seq<Link>, from: int) -> bool {
-    from == 0 || meaning::unjoined(links, from)
-}
-
 /// Whether every term of the alternative that begins there is found.
 pub open spec fn group_holds(q: Asked, links: Seq<Link>, from: int, depth: nat) -> bool {
     forall|i: int|
@@ -107,7 +102,7 @@ pub open spec fn group_holds(q: Asked, links: Seq<Link>, from: int, depth: nat) 
 /// Whether some alternative is.
 pub open spec fn some_group(q: Asked, links: Seq<Link>, depth: nat) -> bool {
     exists|from: int|
-        0 <= from < links.len() && begins(links, from) && #[trigger] group_holds(
+        0 <= from < links.len() && meaning::parts_at(links, from) && #[trigger] group_holds(
             q,
             links,
             from,
@@ -123,7 +118,11 @@ proof fn lemma_group(q: Asked, links: Seq<Link>, from: int, end: int, depth: nat
         end == links.len() || meaning::unjoined(links, end),
         hold.len() == end - from,
         forall|k: int|
-            0 <= k < hold.len() ==> #[trigger] hold[k] == meaning::holds(q, links[from + k].part, depth),
+            0 <= k < hold.len() ==> #[trigger] hold[k] == meaning::holds(
+                q,
+                links[from + k].part,
+                depth,
+            ),
     ensures
         group_holds(q, links, from, depth) == (forall|k: int| 0 <= k < hold.len() ==> hold[k]),
 {
@@ -207,60 +206,6 @@ proof fn lemma_and(q: Asked, of: Part, links: Seq<Link>, depth: nat, below: nat,
     }
 }
 
-/// Whether the meaning's alternative that begins at a term is found: what
-/// `meaning::holds` writes under its `exists`.
-pub open spec fn meant_group(q: Asked, links: Seq<Link>, depth: nat) -> bool {
-    exists|from: int|
-        0 <= from < links.len() && (from == 0 || #[trigger] meaning::unjoined(links, from))
-            && forall|i: int|
-            0 <= i < links.len() && meaning::together(links, from, i) ==> meaning::holds(
-                q,
-                (#[trigger] links[i]).part,
-                depth,
-            )
-}
-
-/// The two say the same, whatever is found.
-proof fn lemma_meant(q: Asked, links: Seq<Link>, depth: nat)
-    requires
-        links.len() > 0,
-    ensures
-        meant_group(q, links, depth) == some_group(q, links, depth),
-{
-    hide(meaning::holds);
-    hide(meaning::together);
-    if meant_group(q, links, depth) && !group_holds(q, links, 0, depth) {
-        let from = choose|from: int|
-            0 < from < links.len() && #[trigger] meaning::unjoined(links, from) && forall|i: int|
-                0 <= i < links.len() && meaning::together(links, from, i) ==> meaning::holds(
-                    q,
-                    (#[trigger] links[i]).part,
-                    depth,
-                );
-        assert(group_holds(q, links, from, depth));
-        assert(begins(links, from));
-    }
-    if group_holds(q, links, 0, depth) {
-        assert(begins(links, 0));
-    }
-    if some_group(q, links, depth) {
-        let from = choose|from: int|
-            0 <= from < links.len() && begins(links, from) && #[trigger] group_holds(
-                q,
-                links,
-                from,
-                depth,
-            );
-        assert(from == 0 || meaning::unjoined(links, from));
-        assert forall|i: int|
-            0 <= i < links.len() && meaning::together(links, from, i) implies meaning::holds(
-            q,
-            (#[trigger] links[i]).part,
-            depth,
-        ) by {}
-    }
-}
-
 /// Where terms side by side are `OR`, it finds what one alternative does.
 proof fn lemma_apart(q: Asked, of: Part, links: Seq<Link>, depth: nat)
     requires
@@ -271,8 +216,34 @@ proof fn lemma_apart(q: Asked, of: Part, links: Seq<Link>, depth: nat)
     ensures
         meaning::holds(q, of, depth) == some_group(q, links, depth + 2),
 {
-    assert(meaning::holds(q, of, depth) == meant_group(q, links, depth + 2));
-    lemma_meant(q, links, depth + 2);
+    hide(meaning::together);
+    hide(meaning::unjoined);
+    hide(meaning::parts_at);
+    hide(meaning::has_unjoined);
+    hide(meaning::field_holds);
+    hide(meaning::in_table);
+    hide(meaning::call_holds);
+    hide(meaning::free);
+    let below = depth + 2;
+    if meaning::holds(q, of, depth) {
+        let from = choose|from: int|
+            0 <= from < links.len() && #[trigger] meaning::parts_at(links, from) && forall|i: int|
+                0 <= i < links.len() && meaning::together(links, from, i) ==> meaning::holds(
+                    q,
+                    (#[trigger] links[i]).part,
+                    below,
+                );
+        assert(group_holds(q, links, from, below));
+    }
+    if some_group(q, links, below) {
+        let from = choose|from: int|
+            0 <= from < links.len() && meaning::parts_at(links, from) && #[trigger] group_holds(
+                q,
+                links,
+                from,
+                below,
+            );
+    }
 }
 
 } // verus!
@@ -598,9 +569,7 @@ impl Lower<'_, '_> {
         ))]
         while i < values.len() {
             let value = Scalar::read(&values[i]);
-            let Some(what) = self.sought(of, sign, &value) else {
-                return None;
-            };
+            let what = self.sought(of, sign, &value)?;
             if i > 0 && !one_test(&tests[0], &what) {
                 return None;
             }
@@ -838,10 +807,10 @@ impl Lower<'_, '_> {
             invariant
                 whole.says matches Says::And(all) && all@ == links@,
                 i <= links@.len(),
-                i < links@.len() ==> begins(links@, i as int),
+                i < links@.len() ==> meaning::parts_at(links@, i as int),
                 groups@.len() == starts.len(),
-                forall|g: int| 0 <= g < starts.len() ==> 0 <= #[trigger] starts[g] < links@.len() && begins(links@, starts[g]),
-                forall|from: int| 0 <= from < i && #[trigger] begins(links@, from) ==> starts.contains(from),
+                forall|g: int| 0 <= g < starts.len() ==> 0 <= #[trigger] starts[g] < links@.len() && meaning::parts_at(links@, starts[g]),
+                forall|from: int| 0 <= from < i && #[trigger] meaning::parts_at(links@, from) ==> starts.contains(from),
                 forall|q: Asked, w: World, s: Scope, g: int| #![trigger self.fits(q, w, s), groups@[g]]
                     self.fits(q, w, s) && other(q, "adjacent"@) && 0 <= g < groups@.len()
                         ==> true_when(w, groups@[g], s, group_holds(q, links@, starts[g], depth as nat)),
@@ -908,10 +877,10 @@ impl Lower<'_, '_> {
             groups.push(group);
             proof! {
                 starts = starts.push(from as int);
-                assert forall|k: int| 0 <= k < links@.len() && from < k < i implies !#[trigger] begins(links@, k) by {
+                assert forall|k: int| 0 <= k < links@.len() && from < k < i implies !#[trigger] meaning::parts_at(links@, k) by {
                     assert(!meaning::unjoined(links@, k));
                 }
-                assert forall|k: int| 0 <= k < i && #[trigger] begins(links@, k) implies starts.contains(k) by {
+                assert forall|k: int| 0 <= k < i && #[trigger] meaning::parts_at(links@, k) implies starts.contains(k) by {
                     if k < from {
                         let g = choose|g: int| 0 <= g < earlier.len() && earlier[g] == k;
                         assert(starts[g] == k);
@@ -943,7 +912,7 @@ impl Lower<'_, '_> {
                     assert(group_holds(q, links@, starts[g], depth as nat));
                 }
                 if some_group(q, links@, depth as nat) {
-                    let from = choose|from: int| 0 <= from < links@.len() && begins(links@, from)
+                    let from = choose|from: int| 0 <= from < links@.len() && meaning::parts_at(links@, from)
                         && #[trigger] group_holds(q, links@, from, depth as nat);
                     assert(starts.contains(from));
                     let g = choose|g: int| 0 <= g < starts.len() && starts[g] == from;

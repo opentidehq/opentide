@@ -413,8 +413,11 @@ fn searched(
             lemma_search_node(input, one, two, node, ordered);
             lemma_search_keeps(input, node, plan.formal(), cut, full);
         }
-    } else {
-        proof! { lemma_rule_keeps(plan.formal(), cut, full); }
+    }
+    proof! {
+        if runs is Rule {
+            lemma_rule_keeps(plan.formal(), cut, full);
+        }
     }
     proof_decl! { let ghost (named, main) = (s.named(), plan.formal()); }
     proof! {
@@ -451,14 +454,7 @@ pub struct ExRuns(Runs);
 /// What a filter is asked of where a module reads a row of the events: a filter
 /// that is the whole query has no `FOREACH` around it and no statement before it.
 pub open spec fn asked_of(w: World, query: Text, row: Record) -> Asked {
-    Asked {
-        env: w.env,
-        query,
-        row,
-        each: None,
-        shown: Seq::empty(),
-        closed: false,
-    }
+    Asked { env: w.env, query, row, each: None, shown: Seq::empty(), closed: false }
 }
 
 /// Whether a query that is this filter finds a row; with none, as an empty
@@ -494,8 +490,8 @@ pub open spec fn events_read(w: World) -> Rows {
 pub open spec fn gives(w: World, p: means::Plan, at: Scope, runs: Runs, found: Rows) -> bool {
     table(w, p, at) matches Ok(out) && match runs {
         Runs::Rule => out == found,
-        Runs::Search => exists|order: Seq<int>|
-            #[trigger] is_order(order, found.len()) && out == first_in(found, order, 3000),
+        Runs::Search => exists|order: Seq<int>| #[trigger]
+            is_order(order, found.len()) && out == first_in(found, order, 3000),
     }
 }
 
@@ -536,7 +532,9 @@ spec fn reads_as(j: formal::Json, cut: bool, hold: spec_fn(World, Record) -> boo
     forall|p: means::Plan, w: World, at: Scope|
         #![trigger says_plan(j, p), table(w, p, at)]
         says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
-            ==> table(w, p, at) == Ok::<Rows, Stop>(kept(events_read(w), |row: Record| hold(w, row)))
+            ==> table(w, p, at) == Ok::<Rows, Stop>(
+            kept(events_read(w), |row: Record| hold(w, row)),
+        )
 }
 
 /// What holds of a row after the filter and these tables.
@@ -614,7 +612,8 @@ proof fn lemma_finds(
                 name,
             ).len() > 0 by {
                 assert(lists(tables, name));
-                let k = choose|k: int| 0 <= k < tables.len() && (#[trigger] tables[k]).name@ == name;
+                let k = choose|k: int|
+                    0 <= k < tables.len() && (#[trigger] tables[k]).name@ == name;
                 assert((w.env.references)(tables[k].name@).len() > 0);
             }
         }
@@ -639,8 +638,9 @@ proof fn lemma_reads_events(j: formal::Json, cut: bool, hold: spec_fn(World, Rec
 {
     assert forall|p: means::Plan, w: World, at: Scope|
         #![trigger says_plan(j, p), table(w, p, at)]
-        says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
-            implies table(w, p, at) == Ok::<Rows, Stop>(
+        says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies table(w, p, at) == Ok::<Rows, Stop>(
         kept(events_read(w), |row: Record| hold(w, row)),
     ) by {
         source_is(w, p, at);
@@ -668,8 +668,9 @@ proof fn lemma_reads_dressed(
 {
     assert forall|p: means::Plan, w: World, at: Scope|
         #![trigger says_plan(r, p), table(w, p, at)]
-        says_plan(r, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
-            implies table(w, p, at) == Ok::<Rows, Stop>(
+        says_plan(r, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies table(w, p, at) == Ok::<Rows, Stop>(
         kept(events_read(w), |row: Record| hold(w, row)),
     ) by {
         lemma_dressed_plan(r, j, p);
@@ -691,8 +692,9 @@ proof fn lemma_reads_same(
 {
     assert forall|p: means::Plan, w: World, at: Scope|
         #![trigger says_plan(j, p), table(w, p, at)]
-        says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
-            implies table(w, p, at) == Ok::<Rows, Stop>(
+        says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies table(w, p, at) == Ok::<Rows, Stop>(
         kept(events_read(w), |row: Record| other(w, row)),
     ) by {
         let (a, b) = (|row: Record| one(w, row), |row: Record| other(w, row));
@@ -729,8 +731,9 @@ proof fn lemma_reads_filter(
 {
     assert forall|p: means::Plan, w: World, at: Scope|
         #![trigger says_plan(node, p), table(w, p, at)]
-        says_plan(node, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
-            implies table(w, p, at) == Ok::<Rows, Stop>(
+        says_plan(node, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies table(w, p, at) == Ok::<Rows, Stop>(
         kept(events_read(w), |row: Record| next(w, row)),
     ) by {
         let of_row = |row: Record| narrow(w, row);
@@ -840,8 +843,9 @@ proof fn lemma_search_keeps(
 {
     assert forall|p: means::Plan, w: World, at: Scope|
         #![trigger says_plan(r, p), table(w, p, at)]
-        says_plan(r, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
-            implies gives(
+        says_plan(r, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies gives(
         w,
         p,
         at,

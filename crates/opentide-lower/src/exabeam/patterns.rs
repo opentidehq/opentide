@@ -81,8 +81,9 @@ proof fn lemma_open_case(why: crate::form::Unknown, a: Case, b: Case)
     requires
         why.name().len() > 0,
     ensures
-        form::option::<Case>(open_json(why, formal::Json::List(seq![a.formal(), b.formal()])))
-            matches Some(c) && forall|e: Env| #[trigger]
+        form::option::<Case>(
+            open_json(why, formal::Json::List(seq![a.formal(), b.formal()])),
+        ) matches Some(c) && forall|e: Env| #[trigger]
             taken(e, c) == if (e.opened)(why.name()).nth == 1 {
                 b
             } else {

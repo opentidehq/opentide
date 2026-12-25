@@ -1156,6 +1156,11 @@ pub open spec fn has_unjoined(of: Seq<Link>) -> bool {
     exists|i: int| #[trigger] unjoined(of, i)
 }
 
+/// Whether an alternative starts at a term, where terms side by side are `OR`.
+pub open spec fn parts_at(of: Seq<Link>, at: int) -> bool {
+    at == 0 || unjoined(of, at)
+}
+
 /// Whether two terms are in one alternative, where terms side by side are `OR`: `AND`
 /// binds first.
 pub open spec fn together(of: Seq<Link>, from: int, to: int) -> bool {
@@ -1178,8 +1183,7 @@ pub open spec fn holds(q: Asked, of: Part, depth: nat) -> bool
             unsaid(q, "nested filter"@, of.at)
         } else if has_unjoined(links@) && other(q, "adjacent"@) {
             exists|from: int|
-                0 <= from < links@.len() && (from == 0 || #[trigger] unjoined(links@, from))
-                    && forall|i: int|
+                0 <= from < links@.len() && #[trigger] parts_at(links@, from) && forall|i: int|
                     0 <= i < links@.len() && together(links@, from, i) ==> holds(
                         q,
                         (#[trigger] links@[i]).part,

@@ -41,9 +41,9 @@ verus! {
 /// Whether a plan counts the rows of its input into the column `n`, and gives a
 /// row for that even when there are none.
 pub open spec fn counts(p: means::Plan) -> bool {
-    p matches means::Plan::Group { names, keys, aggs, max_groups, past, on_empty, .. } && names.len()
-        == 0 && keys.terms.len() == 0 && aggs.len() == 1 && counts_rows(aggs[0]) && max_groups is None
-        && past is None && on_empty == Some(means::Choice::Set(OnEmpty::Row))
+    p matches means::Plan::Group { names, keys, aggs, max_groups, past, on_empty, .. }
+        && names.len() == 0 && keys.terms.len() == 0 && aggs.len() == 1 && counts_rows(aggs[0])
+        && max_groups is None && past is None && on_empty == Some(means::Choice::Set(OnEmpty::Row))
 }
 
 /// Whether an aggregate counts rows into the column `n`.
@@ -144,10 +144,9 @@ pub proof fn lemma_passing_rows(
     passes: spec_fn(Record) -> bool,
 )
     requires
-        p matches means::Plan::Filter { input, condition } && (*input matches means::Plan::Reference {
-            name: of,
-            ..
-        } && of == name) && forall|here: Scope|
+        p matches means::Plan::Filter { input, condition } && (
+        *input matches means::Plan::Reference { name: of, .. } && of == name) && forall|here: Scope|
+
             here.params.contains_pair("v"@, own) ==> #[trigger] tells(
                 w,
                 condition,
@@ -237,9 +236,7 @@ proof fn lemma_one_group(by: KeyedBy, rows: Table, at: Scope, n: nat)
         } else {
             assert(before.groups.drop_last() =~= Seq::<keys::Group>::empty());
         }
-        assert(after.groups =~= seq![
-            keys::Group { values: none, rows: Seq::new(n, |i: int| i) },
-        ]);
+        assert(after.groups =~= seq![keys::Group { values: none, rows: Seq::new(n, |i: int| i) }]);
     }
 }
 
@@ -280,7 +277,8 @@ pub proof fn lemma_group_count(w: World, p: means::Plan, at: Scope, n: nat)
         let value = Value::Int(n as int);
         let column = seq![("n"@, value)];
         let here = sc.part(3);
-        let f = |i: int| opentide_semantics::aggregate::aggregate(w.env, made[i], rows, group.rows, here);
+        let f = |i: int|
+            opentide_semantics::aggregate::aggregate(w.env, made[i], rows, group.rows, here);
         assert(f(0) == Ok::<Value, Stop>(value));
         reveal_with_fuel(each, 2);
         assert(each(1, f) matches Ok(of) && of =~= seq![value]);
@@ -299,19 +297,13 @@ pub proof fn lemma_group_count(w: World, p: means::Plan, at: Scope, n: nat)
 
 /// A scalar of the column a counting group gives is the number it counts, when
 /// what it passes in is read the same everywhere.
-pub proof fn lemma_scalar_count(
-    w: World,
-    x: means::Term,
-    at: Scope,
-    given: Record,
-    n: nat,
-)
+pub proof fn lemma_scalar_count(w: World, x: means::Term, at: Scope, given: Record, n: nat)
     requires
         given.len() <= 1,
         x matches means::Term::Scalar(p, c, params) && c == "n"@ && counts(*p) && (forall|
             here: Scope,
-        |
-            #[trigger] alike(here, at) ==> keys::set(
+        | #[trigger]
+            alike(here, at) ==> keys::set(
                 Seq::empty(),
                 opentide_semantics::meaning::sets(w, params),
                 here.part(0),
@@ -326,8 +318,9 @@ pub proof fn lemma_scalar_count(
     reveal(table);
     reveal(opentide_semantics::meaning::sets);
     if let means::Term::Scalar(p, c, params) = x {
-        assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
-            && u == Value::Int(n as int)) by {
+        assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(
+            u,
+        ) && u == Value::Int(n as int)) by {
             let sc = Scope { row: Seq::empty(), ..here.part(1).given(given) };
             if given.len() == 1 {
                 reveal_with_fuel(opentide_semantics::env::as_map, 2);
@@ -525,9 +518,9 @@ pub proof fn lemma_group_of_all(
             max_groups,
             past,
             on_empty,
-        } && made::says_plan(input, *of) && names.len() == 0 && by.terms.len() == 0 && aggs.len() == 1
-            && made::nodes::says_aggregate(count, aggs[0]) && max_groups is None && past is None
-            && on_empty == Some(means::Choice::Set(OnEmpty::Row)),
+        } && made::says_plan(input, *of) && names.len() == 0 && by.terms.len() == 0 && aggs.len()
+            == 1 && made::nodes::says_aggregate(count, aggs[0]) && max_groups is None
+            && past is None && on_empty == Some(means::Choice::Set(OnEmpty::Row)),
 {
     reveal_strlit("node");
     reveal_strlit("input");
