@@ -200,6 +200,13 @@ fn what_splunk_refuses_is_an_error() {
         ),
         ("a > - 1", "spl_parse_error", "write `-1`"),
         (
+            "NOT(a=1)",
+            "spl_unknown_function",
+            "put a space after `NOT` to negate",
+        ),
+        ("NOT a=1=2", "spl_parse_error", "unexpected"),
+        ("NOT a IN (1) IN (2)", "spl_parse_error", "unexpected"),
+        (
             "NOT NOT isnull(a)",
             "spl_parse_error",
             "no negation right after another",

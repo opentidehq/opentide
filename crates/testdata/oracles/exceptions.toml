@@ -622,11 +622,12 @@ short = [
 
 [[spl]]
 id = "spl-short-where-words"
-reason = "Kept on purpose. Splunk's `where` takes a dangling `NOT` or `AND` for a field (`a = NOT`)."
+reason = "Kept on purpose. Splunk's `where` takes a dangling `NOT` or `AND` for a field (`a = NOT`, `NOT NOT=2`)."
 ours = "rejects"
 short = [
   '\| where .*= (NOT|AND)\b',
   '\| where ((NOT )?(NOT|AND) =|AND IN)',
+  '\| where ((NOT|not) |!)(!|NOT |not )*(NOT|not) !?=',
   '\| where .*IN \( AND \)',
 ]
 

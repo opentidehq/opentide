@@ -943,9 +943,19 @@ fn rule(operator: K, text: &str) -> String {
 }
 
 /// `spl_unknown_function`: an error for a typo and for an aggregate, which Splunk's `eval` never
-/// has; else a warning, since a later Splunk may have it.
+/// has, and for a `not` that touches its parenthesis; else a warning, since a later Splunk may have
+/// it.
 fn unknown_function(name: &str, range: Range) -> Diagnostic {
     let lower = name.to_ascii_lowercase();
+    if lower == "not" {
+        return Diagnostic::error(
+            codes::SPL_UNKNOWN_FUNCTION,
+            format!(
+                "`{name}(` calls a function `not`, which Splunk does not have: it refuses the search; put a space after `{name}` to negate"
+            ),
+            range,
+        );
+    }
     if AGGREGATES.binary_search(&lower.as_str()).is_ok() {
         return Diagnostic::error(
             codes::SPL_UNKNOWN_FUNCTION,

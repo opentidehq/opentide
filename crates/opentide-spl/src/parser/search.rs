@@ -3,10 +3,14 @@
 //! between two terms and `NOT` before one; the parse is flat, because it only
 //! has to accept what Splunk accepts (`grammar.js`: `search_expression`).
 
-use super::expr::glued;
 use super::{Context, SUBSEARCH_WEIGHT_LEVELS, at, at_name, close, leaf, pipeline};
+#[cfg(verus_keep_ghost)]
+use super::{ready, tried};
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Parser, TokenSet};
+use vstd::prelude::*;
 
 /// A word that can name a field in a search comparison.
 const FIELD_WORDS: TokenSet = K::set(&[
@@ -202,7 +206,7 @@ fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool, commas: bool) {
 /// the comma is a separator like any other (#5116).
 fn in_a_word(p: &Parser<'_>) -> bool {
     p.touches_previous()
-        && glued(p, 0, 1)
+        && p.touches(0)
         && [
             K::IDENT,
             K::NUMBER_TOKEN,
@@ -333,7 +337,7 @@ fn value_atom(p: &mut Parser<'_>) -> CompletedMarker {
             && p.nth(1) == K::R_PAREN.raw()
             && end.is_some()
             && p.current_range().map(|range| range.start()) == end
-            && glued(p, 0, 1)
+            && p.touches(0)
         {
             p.bump();
             end = p.current_range().map(|range| range.end());
@@ -500,12 +504,24 @@ fn group(p: &mut Parser<'_>) {
     p.exit();
 }
 
-/// `[ pipeline ]`.
 /// How many levels of `max_depth` a subsearch costs: a level of it is
 /// a pipeline, a stage, a command and a term, a few KB of stack in a debug
 /// build, so a 1 MB stack holds fewer of them than of groups.
 const SUBSEARCH_WEIGHT: u32 = SUBSEARCH_WEIGHT_LEVELS;
 
+/// `[ pipeline ]`; `None` when a limit is hit. Trusted: the pipeline has no reader yet
+/// ([`g::subsearch`]).
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::L_BRACKET),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r is Some, g::subsearch(old(p)@.toks, old(p)@.pos)),
+        r is None ==> final(p)@.cut(),
+)]
 pub(super) fn subsearch(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     for entered in 0..SUBSEARCH_WEIGHT {
         if !p.enter() {

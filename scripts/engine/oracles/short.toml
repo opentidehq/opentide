@@ -336,6 +336,14 @@ frames = ["index=i | where {}"]
 tokens = ["a", "1", "\"s\"", "NOT", "AND", "=", "+", "(", ")", "isnull(a)", "IN"]
 length = 4
 
+# With and without a blank before the parenthesis: `NOT(` is the call of a function.
+[[spl]]
+name = "negations"
+join = ""
+frames = ["index=i | where {}"]
+tokens = ["a=1", "NOT(", "NOT ", "not(", "not ", "!", "(", ")", "=2"]
+length = 4
+
 [[spl]]
 name = "searches"
 tokens = ["a", "=", "\"s\"", "(", ")", "OR", "NOT", "IN", ",", "x*"]
