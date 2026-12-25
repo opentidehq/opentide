@@ -47,6 +47,7 @@ use crate::rows::{lemma_no_rows, rows_give, to_table};
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
 use crate::scope::{Here, Scope};
+use crate::size::hold_values;
 use crate::stand::same_key;
 use crate::stirred::row_set;
 #[cfg(verus_keep_ghost)]
@@ -615,6 +616,7 @@ fn add_point(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    hold_values(w.budget, own)?;
     let mut row: Row = Vec::new();
     proof! { assert(record_of(row) =~= Seq::empty()); }
     lay(&mut row, keys, own);

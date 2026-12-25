@@ -55,6 +55,7 @@ use crate::rows::to_table;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
 use crate::scope::{Here, Scope};
+use crate::size::hold_found;
 use crate::standing::Way;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
@@ -909,6 +910,32 @@ proof fn lemma_is_after(
 
 } // verus!
 
+/// The same, their rows held before they are made.
+#[verus_spec(r =>
+    requires
+        is_ready(*w, *h, *p),
+        forall|f: World, s: Sees| suits(*w, f) ==> (#[trigger] search(*h, *p, f, s)).seq.pick == pick,
+    ensures
+        forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_founds(r),
+            looked(f.env, search(*h, *p, f, s.part(3)), s),
+        ),
+        r matches Ok(r) ==> all_whole(*h, r@),
+    decreases w.left, *p, 11nat + 2 * h.wanted@.len(),
+)]
+fn look_and_hold<'a>(
+    w: &Here<'_>,
+    h: &Hunt<'a>,
+    p: &Plan,
+    pick: PickKind,
+    at: Scope<'_>,
+) -> Result<Vec<Vec<Met<'a>>>, Ended> {
+    let found = look(w, h, p, pick, at)?;
+    hold_found(w.budget, &found)?;
+    Ok(found)
+}
+
 /// The rows of a `sequence`, once all is there to look.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -934,7 +961,7 @@ proof fn lemma_is_after(
         forall|f: World, s: Sees| suits(*w, f) ==> (#[trigger] search(*h, *p, f, s)).seq.pick == pick,
     ensures
         is_after(*w, at, *h, *p, tables, until, to_table(r)),
-    decreases w.left, *p, 2 * usize::MAX as nat + 11,
+    decreases w.left, *p, 2 * usize::MAX as nat + 12,
 )]
 fn hunted(
     w: &Here<'_>,
@@ -944,7 +971,7 @@ fn hunted(
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
     proof! { assert(h.wanted.len() == h.wanted@.len()); }
-    let found = look(w, h, p, pick, at);
+    let found = look_and_hold(w, h, p, pick, at);
     proof_decl! { let ghost given = to_founds(found); }
     let r = match found {
         Ok(found) => {
@@ -990,7 +1017,7 @@ fn hunted(
                 s,
             ),
         ),
-    decreases w.left, *p, 2 * usize::MAX as nat + 12,
+    decreases w.left, *p, 2 * usize::MAX as nat + 13,
 )]
 #[expect(
     clippy::too_many_arguments,
@@ -1132,7 +1159,7 @@ fn until_rows(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended>
                 s,
             ),
         ),
-    decreases w.left, *p, 2 * usize::MAX as nat + 13,
+    decreases w.left, *p, 2 * usize::MAX as nat + 14,
 )]
 fn from_tables(
     w: &Here<'_>,
@@ -1351,7 +1378,7 @@ proof fn lemma_ended(
         p is Sequence,
     ensures
         is_table(*w, at, plan_of(*p), r),
-    decreases w.left, *p, 2 * usize::MAX as nat + 14,
+    decreases w.left, *p, 2 * usize::MAX as nat + 15,
 )]
 pub(crate) fn sequence(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     let Plan::Sequence { steps, order, .. } = p else {

@@ -284,6 +284,13 @@ fn state(start: &Json, next: &Json) -> Json {
         "emit": {"lit": true}})
 }
 
+/// A row with a text of 50 KB.
+fn long(i: usize) -> Row {
+    let mut row = wide(i);
+    row.push(("line".to_owned(), Value::Str("x".repeat(50_000))));
+    row
+}
+
 fn wide(i: usize) -> Row {
     (0..30)
         .map(|k| (format!("c{k:02}"), Value::Str(format!("v{i}"))))
@@ -347,7 +354,7 @@ fn many_wide_rows_lack_budget() {
     let expand = json!({"node": "expand", "input": with(&source(), "l", &json!({"const": many})),
         "columns": [["l", "x"]], "missing": "keep", "empty": "drop"});
     for (name, plan) in [("hop", hop), ("join", join), ("expand", expand)] {
-        let got = given(&json!({"main": plan}), &events(200, wide), Some(FEW));
+        let got = given(&json!({"main": plan}), &events(150, long), Some(FEW));
         assert!(matches!(got, Err(Lacks::Budget)), "{name}");
     }
 }
@@ -356,7 +363,7 @@ fn many_wide_rows_lack_budget() {
 #[test]
 fn alerts_of_many_runs_lack_budget() {
     let alert = json!({"schedule": {"every": "1m", "lookback": "100h"}, "unit": "row"});
-    let mut trace = events(500, wide);
+    let mut trace = events(100, long);
     let end = trace.times[0];
     trace.times = (0..300).map(|run| end + run * MINUTE).collect();
     assert!(matches!(
@@ -368,11 +375,41 @@ fn alerts_of_many_runs_lack_budget() {
 /// Comparing a long text with many others costs by its length.
 #[test]
 fn a_join_on_long_texts_lacks_budget() {
-    let long = |i: usize| vec![("k".to_owned(), Value::Str(format!("{i:020000}")))];
+    let key = |i: usize| vec![("k".to_owned(), Value::Str(format!("{i:020000}")))];
     let join = json!({"node": "join", "kind": "inner", "left": source(), "right": source(),
         "on": [[field("k"), field("k")]], "missing_key": "drop", "clash": "left"});
     assert!(matches!(
-        given(&json!({"main": join}), &events(300, long), Some(FEW)),
+        given(&json!({"main": join}), &events(100, key), Some(10_000)),
         Err(Lacks::Budget)
     ));
+}
+
+/// A row in the group of each combination of its lists' elements.
+#[test]
+fn keys_of_many_lists_lack_budget() {
+    let lists = |_: usize| {
+        let all = (0..100).map(Value::Int).collect();
+        vec![("l".to_owned(), Value::List(all))]
+    };
+    let keys: Vec<Json> = (0..4)
+        .map(|k| json!([format!("k{k}"), field("l")]))
+        .collect();
+    let group = json!({"node": "group", "input": source(), "keys": keys, "missing_key": "drop",
+        "list_key": "each", "aggs": [{"name": "n", "agg": "count"}]});
+    assert!(matches!(
+        given(&json!({"main": group}), &events(1, lists), None),
+        Err(Lacks::Budget)
+    ));
+}
+
+/// What a node made and dropped is given back: wide rows through many plans are
+/// what rules have.
+#[test]
+fn ordinary_rules_on_wide_rows_are_evaluated() {
+    let mut plan = source();
+    for k in 0..6 {
+        plan = with(&plan, &format!("m{k}"), &field("line"));
+    }
+    let got = given(&json!({"main": plan}), &events(200, long), None);
+    assert_eq!(got.map_or(0, |alerts| alerts[0].rows.len()), 200);
 }

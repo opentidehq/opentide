@@ -58,7 +58,7 @@ use crate::scope::suits;
 #[cfg(verus_keep_ghost)]
 use crate::shown::_VERUS_VERIFIED_payload;
 use crate::shown::payload;
-use crate::size::hold_tables;
+use crate::size::{check_given, hold_tables, keep_run};
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::lines_of;
@@ -976,6 +976,8 @@ pub(crate) fn history(
     turns: &Vec<Turn>,
 ) -> Result<Past, Ended> {
     let budget = budget::of(env);
+    check_given(t, env)?;
+    let mut raised: u64 = 0;
     let mut past = Past {
         raised: Vec::new(),
         known: Vec::new(),
@@ -1021,6 +1023,7 @@ pub(crate) fn history(
         }
         let turn = &turns[i];
         budget.spend(t.events.len() as u64 / 8)?;
+        let had = past.raised.len();
         let events = arrived(t, turn.times.now);
         let w = Here {
             module: m,
@@ -1059,6 +1062,7 @@ pub(crate) fn history(
             }
         }
         past = next?;
+        raised = keep_run(&budget, &past, had, raised)?;
         i += 1;
     }
     Ok(past)

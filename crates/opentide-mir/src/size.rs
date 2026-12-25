@@ -6,20 +6,20 @@
 
 use vstd::prelude::*;
 
+use opentide_semantics::words::{ListKey, Maps};
+
 use crate::budget::{Budget, MOST_NESTED};
 use crate::columns::column_of_row;
-use crate::given::{Ended, Lacks};
+use crate::given::{Ended, Environment, Lacks, Row};
+use crate::hunt::Met;
 use crate::module::Function;
+use crate::past::Past;
 use crate::read::characters;
+use crate::schedule::Trace;
 use crate::table::Line;
 use crate::value::Value;
 
-/// How many bytes a step makes.
-#[verus_verify]
-const STEP: u64 = 64;
-
-/// The bytes that making a value takes, its texts and what is inside it
-/// included. A text's characters are four bytes each while it is made. `None`
+/// The bytes a value takes, its texts and what is inside it included. `None`
 /// when it nests deeper than `room`.
 #[verus_spec(decreases room, 1nat)]
 fn bytes(of: &Value, room: usize) -> Option<u64> {
@@ -99,28 +99,128 @@ fn bytes_of_ids(of: &Vec<String>) -> u64 {
     sum
 }
 
-/// Takes the steps of making this many bytes this many times.
+/// Holds this many bytes this many times.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
-fn spend(budget: &Budget, bytes: Option<u64>, times: usize) -> Result<(), Ended> {
+fn take(budget: &Budget, bytes: Option<u64>, times: usize) -> Result<(), Ended> {
     match bytes {
-        Some(bytes) => budget.spend(bytes.saturating_mul(times as u64) / STEP),
+        Some(bytes) => budget.hold(bytes.saturating_mul(times as u64)),
         None => Err(Ended::Lacks(Lacks::Depth)),
     }
 }
 
-/// Takes the steps of a value.
+/// Of all that was made since this much was held, only this value stays.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
-pub(crate) fn hold(budget: &Budget, of: &Value) -> Result<(), Ended> {
-    spend(budget, bytes(of, MOST_NESTED), 1)
+pub(crate) fn keep(budget: &Budget, before: u64, of: &Value) -> Result<(), Ended> {
+    match bytes(of, MOST_NESTED) {
+        Some(bytes) => budget.leave(before.saturating_add(bytes)),
+        None => Err(Ended::Lacks(Lacks::Depth)),
+    }
 }
 
-/// Takes the steps of making a row this many times.
+/// Of all that was made since this much was held, only these rows stay.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn keep_lines(budget: &Budget, before: u64, of: &Vec<Line>) -> Result<(), Ended> {
+    budget.leave(before)?;
+    hold_lines(budget, of)
+}
+
+/// Holds some values more.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn hold_values(budget: &Budget, of: &Vec<Value>) -> Result<(), Ended> {
+    take(budget, bytes_of_all(of, MOST_NESTED), 1)
+}
+
+/// Holds each way to take one of every list, and takes the steps of finding
+/// those that are the same.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn hold_ways(budget: &Budget, of: &Vec<Value>, list: ListKey) -> Result<(), Ended> {
+    if !matches!(list, ListKey::Each | ListKey::Every) {
+        return Ok(());
+    }
+    let mut ways: u64 = 1;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        ways = ways.saturating_mul(many(&of[i]).max(1));
+        i += 1;
+    }
+    budget.spend(ways.saturating_mul(ways) / 16)?;
+    budget.hold(ways.saturating_mul((of.len() as u64).saturating_mul(32).saturating_add(24)))?;
+    hold_values(budget, of)
+}
+
+/// Whether nothing nests too deep in what the caller gives.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if bytes_of_row(&of[i], MOST_NESTED).is_none() {
+            return Err(Ended::Lacks(Lacks::Depth));
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The same, of the events and the tables.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn check_given(t: &Trace, env: &Environment) -> Result<(), Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= t.events@.len(),
+        decreases t.events@.len() - i,
+    ))]
+    while i < t.events.len() {
+        if bytes_of_row(&t.events[i].fields, MOST_NESTED).is_none() {
+            return Err(Ended::Lacks(Lacks::Depth));
+        }
+        i += 1;
+    }
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= env.references@.len(),
+        decreases env.references@.len() - k,
+    ))]
+    while k < env.references.len() {
+        check_rows(&env.references[k].1)?;
+        k += 1;
+    }
+    Ok(())
+}
+
+/// Holds a row this many times more.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -133,21 +233,20 @@ pub(crate) fn hold_line(budget: &Budget, of: &Line, times: usize) -> Result<(), 
         ),
         None => None,
     };
-    spend(budget, row, times)
+    take(budget, row, times)
 }
 
-/// How many rows a value becomes, at most.
+/// How many rows a value becomes.
 #[verus_spec]
-fn listed(of: &Value) -> usize {
+fn listed(of: &Value, maps: Maps) -> usize {
     match of {
         Value::List(all) => all.len(),
-        Value::Map(all) => all.len(),
+        Value::Map(all) if matches!(maps, Maps::Entries) => all.len(),
         _ => 1,
     }
 }
 
-/// Takes the steps of a row for each element of the longest list in these
-/// columns.
+/// Holds a row for each element of the longest list in these columns.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -156,6 +255,7 @@ pub(crate) fn hold_expanded(
     budget: &Budget,
     of: &Line,
     columns: &Vec<(String, String)>,
+    maps: Maps,
 ) -> Result<(), Ended> {
     let mut most: usize = 1;
     let mut i: usize = 0;
@@ -165,10 +265,10 @@ pub(crate) fn hold_expanded(
         decreases columns@.len() - i,
     ))]
     while i < columns.len() {
-        let long = listed(&column_of_row(
-            &of.row,
-            characters(columns[i].0.as_str()).as_slice(),
-        ));
+        let long = listed(
+            &column_of_row(&of.row, characters(columns[i].0.as_str()).as_slice()),
+            maps,
+        );
         if long > most {
             most = long;
         }
@@ -177,7 +277,7 @@ pub(crate) fn hold_expanded(
     hold_line(budget, of, most)
 }
 
-/// Takes the steps of a pair of rows for each match.
+/// Holds a pair of rows for each match.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -215,7 +315,36 @@ pub(crate) fn hold_pairs(
     Ok(())
 }
 
-/// Takes the steps of some alerts' rows.
+/// Holds the rows of each occurrence.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn hold_found(budget: &Budget, of: &Vec<Vec<Met<'_>>>) -> Result<(), Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let mut k: usize = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < of@.len(),
+                k <= of@[i as int]@.len(),
+            decreases of@[i as int]@.len() - k,
+        ))]
+        while k < of[i].len() {
+            hold_line(budget, &of[i][k].of.line, 1)?;
+            k += 1;
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Holds some alerts' rows more.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -260,7 +389,7 @@ pub(crate) fn hold_keys(
         }
         i += 1;
     }
-    budget.spend(sum.saturating_mul(others as u64) / 1024)
+    budget.spend(sum.saturating_mul(others as u64) / 4096)
 }
 
 /// Takes the steps of comparing a value with each of these.
@@ -285,7 +414,7 @@ pub(crate) fn hold_test(budget: &Budget, tested: &Value, values: &Vec<Value>) ->
     budget.spend(sum.saturating_mul(many(tested)) / 4)
 }
 
-/// Takes the steps of some rows.
+/// Holds some rows more.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -319,8 +448,77 @@ fn many(of: &Value) -> u64 {
 fn long(of: &Value) -> u64 {
     match of {
         Value::Str(s) => s.as_str().len() as u64,
-        _ => 32,
+        _ => bytes(of, MOST_NESTED).unwrap_or(u64::MAX),
     }
+}
+
+/// The bytes of some rows.
+#[verus_spec]
+fn bytes_of_lines(of: &Vec<Line>) -> Option<u64> {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        sum = sum
+            .saturating_add(bytes_of_row(&of[i].row, MOST_NESTED)?)
+            .saturating_add(bytes_of_ids(&of[i].behind))
+            .saturating_add(160);
+        i += 1;
+    }
+    Some(sum)
+}
+
+/// Of all that a run made, its alerts stay, from this one on, and those that
+/// wait. Gives the bytes of all alerts, those before among them.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn keep_run(
+    budget: &Budget,
+    past: &Past,
+    from: usize,
+    before: u64,
+) -> Result<u64, Ended> {
+    let mut raised = before;
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        decreases past.raised@.len() - i,
+    ))]
+    while i < past.raised.len() {
+        let one = &past.raised[i];
+        let (Some(rows), Some(shown)) = (
+            bytes_of_lines(&one.rows),
+            bytes_of_row(&one.payload, MOST_NESTED),
+        ) else {
+            return Err(Ended::Lacks(Lacks::Depth));
+        };
+        raised = raised
+            .saturating_add(rows)
+            .saturating_add(shown)
+            .saturating_add(64);
+        i += 1;
+    }
+    let mut waiting: u64 = 0;
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= past.waiting@.len(),
+        decreases past.waiting@.len() - k,
+    ))]
+    while k < past.waiting.len() {
+        let Some(rows) = bytes_of_lines(&past.waiting[k]) else {
+            return Err(Ended::Lacks(Lacks::Depth));
+        };
+        waiting = waiting.saturating_add(rows);
+        k += 1;
+    }
+    budget.leave(raised.saturating_add(waiting))?;
+    Ok(raised)
 }
 
 /// Takes the steps of a call that its arguments don't pay for: what it makes can
@@ -344,12 +542,19 @@ pub(crate) fn hold_call(
     let Some(whole) = bytes_of_all(args, MOST_NESTED) else {
         return Err(Ended::Lacks(Lacks::Depth));
     };
-    let again = match of {
+    // What it reads again for each element.
+    let steps = match of {
         Function::ListDistinct
         | Function::ListSort
         | Function::ListSum
         | Function::IndexOf
-        | Function::Join => first.saturating_mul(whole) / 64,
+        | Function::Join => first.saturating_mul(whole) / 4096,
+        _ => 0,
+    };
+    // What it makes: a text while it is made has four bytes for a character.
+    let rest = whole.saturating_sub(long(&args[0]));
+    let made = match of {
+        Function::Join => first.saturating_mul(rest),
         Function::ListZip => {
             let mut most: u64 = 0;
             let mut i: usize = 0;
@@ -369,29 +574,41 @@ pub(crate) fn hold_call(
         }
         _ => {
             if each_element {
-                first.saturating_mul(whole)
+                first.saturating_mul(rest)
             } else {
                 0
             }
         }
     };
     let with = if args.len() > 1 { long(&args[1]) } else { 0 };
-    let read = long(&args[0]).saturating_mul(with) / 16;
-    let texts = match of {
-        Function::IndexOf | Function::Split => read,
+    let read = long(&args[0]).saturating_mul(with) / 1024;
+    let (read, texts) = match of {
+        Function::IndexOf | Function::Split => (read, 0),
         Function::Replace { .. } => {
-            let places = long(&args[0]) / with.max(1);
             let by = if args.len() > 2 { long(&args[2]) } else { 0 };
-            read.saturating_add(places.saturating_add(1).saturating_mul(by))
+            (
+                read,
+                (long(&args[0]) / with.max(1))
+                    .saturating_add(1)
+                    .saturating_mul(by),
+            )
         }
         Function::FormatNumber {
             width, decimals, ..
-        } => width
-            .unwrap_or(0)
-            .saturating_add(decimals.unwrap_or(0))
-            .saturating_mul(first)
-            .saturating_mul(16),
-        _ => 0,
+        } => (
+            0,
+            width
+                .unwrap_or(0)
+                .saturating_add(decimals.unwrap_or(0))
+                .saturating_mul(first),
+        ),
+        _ => (0, 0),
     };
-    spend(budget, Some(again.saturating_add(texts)), 1)
+    budget.spend(steps.saturating_add(read))?;
+    budget.hold(
+        whole
+            .saturating_add(made)
+            .saturating_add(texts)
+            .saturating_mul(4),
+    )
 }

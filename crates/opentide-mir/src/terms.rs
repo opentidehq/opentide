@@ -50,7 +50,7 @@ use crate::scope::{Bound, Here, Scope, named};
 use crate::scope::{bound_of, scope_is, sides_of, suits};
 #[cfg(verus_keep_ghost)]
 use crate::simple::{heads, lemma_scalar};
-use crate::size::{hold, hold_call, hold_test};
+use crate::size::{hold_call, hold_test, keep};
 use crate::table::lay;
 #[cfg(verus_keep_ghost)]
 use crate::table::{lines_of, paired};
@@ -158,8 +158,9 @@ proof fn lemma_over(v: Fate<Means>, name: Text, p: Says, s: Sees)
     decreases w.left, *x, 1nat, 1nat,
 )]
 pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
+    let before = w.budget.held();
     let made = term_here(w, x, deeper(w, at)?)?;
-    hold(w.budget, &made)?;
+    keep(w.budget, before, &made)?;
     Ok(made)
 }
 
@@ -963,6 +964,23 @@ fn first_case(
 }
 
 /// What a predicate says.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            r,
+            #[trigger] formal::pred(f, predicate_of(*p), s),
+        ),
+    decreases w.left, *p, 3nat,
+)]
+pub(crate) fn pred(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
+    let before = w.budget.held();
+    let said = pred_here(w, p, deeper(w, at)?)?;
+    w.budget.leave(before)?;
+    Ok(said)
+}
+
+/// The same, where it is counted.
 #[verus_verify(spinoff_prover, rlimit(30))]
 #[verus_spec(r =>
     ensures
@@ -973,8 +991,7 @@ fn first_case(
         ),
     decreases w.left, *p, 2nat,
 )]
-pub(crate) fn pred(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
-    let at = deeper(w, at)?;
+fn pred_here(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::pred(
             f,

@@ -22,10 +22,14 @@ use crate::given::{Ended, Environment, Lacks};
 use crate::scope::{Here, Scope};
 
 /// The steps an evaluation may take when nobody says how many. A step is a
-/// plan, a term, a test or 64 bytes made: this many take some seconds, and less
-/// than 3 GB where it was measured (#5065).
+/// plan, a term, a test or 1 KB made: this many take some seconds.
 #[verus_verify]
 pub const DEFAULT_BUDGET: u64 = 20_000_000;
+
+/// The bytes an evaluation may hold at one time, counted by the size of its
+/// values and rows. What it really takes is up to about twice as much.
+#[verus_verify]
+const MOST_HELD: u64 = 1 << 30;
 
 /// How many plans, terms and tests may stand inside each other. That many fit in
 /// the stack of a thread that Rust starts, which is 2 MiB. A value
@@ -44,20 +48,25 @@ impl AtomicInvariantPredicate<(), u64, ()> for Anything {
     }
 }
 
-/// The steps that are left. All that is evaluated for one call shares it.
+/// The steps that are left, and the bytes that are held. All that is evaluated
+/// for one call shares it.
 pub(crate) struct Budget {
     left: AtomicU64<(), (), Anything>,
+    held: AtomicU64<(), (), Anything>,
 }
 
 impl Budget {
     #[verifier::type_invariant]
     spec fn wf(self) -> bool {
-        self.left.well_formed()
+        self.left.well_formed() && self.held.well_formed()
     }
 
     /// This many steps.
     pub(crate) fn new(steps: u64) -> Budget {
-        Budget { left: AtomicU64::new(Ghost(()), steps, Tracked(())) }
+        Budget {
+            left: AtomicU64::new(Ghost(()), steps, Tracked(())),
+            held: AtomicU64::new(Ghost(()), 0, Tracked(())),
+        }
     }
 
     /// Takes some steps, if they are left.
@@ -74,6 +83,38 @@ impl Budget {
         }
         atomic_with_ghost!(&self.left => store(left - steps); ghost _g => {});
         Ok(())
+    }
+
+    /// The bytes that are held.
+    pub(crate) fn held(&self) -> u64 {
+        proof {
+            use_type_invariant(self);
+        }
+        self.held.load()
+    }
+
+    /// Holds this many bytes and no others: what was made since is gone.
+    pub(crate) fn leave(&self, bytes: u64) -> (r: Result<(), Ended>)
+        ensures
+            r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        if bytes > MOST_HELD {
+            return Err(Ended::Lacks(Lacks::Budget));
+        }
+        atomic_with_ghost!(&self.held => store(bytes); ghost _g => {});
+        Ok(())
+    }
+
+    /// Holds this many bytes more, and takes the steps of making them.
+    pub(crate) fn hold(&self, bytes: u64) -> (r: Result<(), Ended>)
+        ensures
+            r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
+    {
+        self.leave(self.held().saturating_add(bytes))?;
+        self.spend(bytes / 1024)
     }
 
     /// Takes the steps of making this many rows, which take memory too.
