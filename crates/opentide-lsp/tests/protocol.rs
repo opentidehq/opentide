@@ -1416,6 +1416,11 @@ fn a_finding_is_allowed_with_a_comment_the_quick_fix_writes() {
     );
     let named = on(&change(&mut lsp, &two), "filename_mismatch");
     let fix = action(&mut lsp, &named).unwrap();
+    let named_already = format!("{line}  # opentide:allow name_missing");
+    assert_eq!(
+        fix["edit"]["changes"][&uri][0]["range"]["start"]["character"],
+        named_already.encode_utf16().count()
+    );
     assert_eq!(
         fix["edit"]["changes"][&uri][0]["newText"],
         ", filename_mismatch"
@@ -1461,6 +1466,30 @@ fn a_comment_is_offered_as_the_lint_toml_around_a_loose_file_says() {
     .unwrap();
     let refused = offered(&rule);
     assert!(!refused.contains(&named), "{refused:?}");
+    // Raised to an error, it is a lint all the same.
+    std::fs::write(
+        root.join(".opentide/configurations/lint.toml"),
+        "[codes]\nfilename_mismatch = \"error\"\n",
+    )
+    .unwrap();
+    assert!(offered(&rule).contains(&named));
+}
+
+/// A query of its own has no YAML to hold a comment.
+#[test]
+fn no_comment_is_offered_in_a_query_file() {
+    let (mut lsp, _) = start(json!({ "capabilities": {} }));
+    let uri = "file:///allow-comment.kql";
+    open(&mut lsp, uri, "kql", "search \"HOST-0042\"\n");
+    let published = published_for(&mut lsp, uri);
+    assert!(codes_of(&published).contains(&"kql_unscoped_search".to_owned()));
+    let answer = lsp.request(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": uri }, "range": published[0]["range"],
+                "context": { "diagnostics": published } }),
+    );
+    let actions = answer["result"].as_array().cloned().unwrap_or_default();
+    assert!(!actions.iter().any(is_allow), "{actions:?}");
 }
 
 /// `allow = false` in `lint.toml`: the editor offers no comment, and one that is
