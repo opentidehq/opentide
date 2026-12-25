@@ -280,7 +280,7 @@ An exclusion only removes events or rows. On a rule that alerts because somethin
 
 | Platform | Takes an entry |
 |----------|----------------|
-| `microsoft_defender`, `carbon_black_cloud` | every rule |
+| `microsoft_defender`, `carbon_black_cloud`, `sysdig` | every rule |
 | `sentinel` | no `trigger`, an NRT rule, or `trigger.operator: GreaterThan` |
 | `splunk` | a trigger on every result, or on a number that is `greater than`; no custom condition |
 | `elastic` | `query`, `threshold`, `threat_match` and `esql`; `eql` with no missing event, no `until` and no pipe. A `new_terms` rule, and an `eql` sequence with a missing event or `until`, take an entry only on their keys |
@@ -307,7 +307,7 @@ Each platform has one mode: `inline` (compiled into the query or the rule's own 
 | HarfangLab | `harfanglab` | no (target: inline) | the Sigma document; YARA rules take none |
 | Carbon Black Cloud | `carbon_black_cloud` | available (inline) | Lucene, around the query |
 | Elastic Security | `elastic` | available (inline) | ES\|QL after the query on `esql` rules, else one negated filter; `machine_learning` rules take none |
-| Sysdig Secure | `sysdig` | no (target: native) | Falco `exceptions` |
+| Sysdig Secure | `sysdig` | available (native) | Falco `exceptions` |
 | Bitdefender GravityZone | `bitdefender` | no | none |
 | Graylog | `graylog` | available (inline) | Graylog search syntax, around the query |
 | Exabeam New-Scale SIEM | `exabeam` | available (inline) | every sequence's query |
@@ -327,6 +327,7 @@ An entry that applies where nothing compiles it is `exclusion_unsupported`, neve
 | `elastic` | On an `esql` rule, the query, then `\| WHERE NOT COALESCE((E1) OR (E2), false)`. On every other rule, one negated filter after the block's `filters`, named `opentide exclusions`, a `bool` with one clause per entry; strings are `term` or `wildcard` with `case_insensitive`. No exception item is written | on `esql` rules, `\| WHERE` stages; on the others, none | on the others, a field ECS types as `text` or `match_only_text`. A `machine_learning` rule takes no exclusion |
 | `google_secops` | One line `not (E1)` per entry after the last line of `events`; strings compare without case (`nocase`, `strings.to_lower`), `cidr` is `net.ip_in_range_cidr` | a boolean expression | `is: 0` and `is: false`, which a missing field equals. A `field` starts with an event variable of `events` (`$e.principal.hostname`), `any` before a repeated one, and one entry reads one variable (`exclusion_field`). An enum field takes no string (`exclusion_query`) |
 | `exabeam` | `(<query>) AND NOT ((E1) OR (E2))` in every sequence of the rule. A string is a case-insensitive regular expression (`RGXi`), `cidr` is `field:[10.20.0.0/24]` | a filter expression (`src_ip IN "Scanners"`). One that reads a context table is a negated group of its own, and counts toward Exabeam's two for a query | IPv6 `cidr`, and `cidr` on a field that holds no address; a number or a boolean without quotes on a text field, which Exabeam matches as one word of the value (write `is: "4625"`); a string on a number, boolean or time field. A field Exabeam's Common Information Model does not list is compared as you write it |
+| `sysdig` | One Falco exception per entry after the block's `exceptions`, named `opentide_<name>`. Text is a `glob` with both cases of each letter (`[nN][cC]`); numbers, booleans, IP addresses and networks compare with `=` | none | `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold; an unquoted `1.10` on a text; a letter such as `é`; a comparison on a list; on `evt.type`, all but `is` with the name of an event. On a `windows` rule, and on a tuning of a rule that is no Falco default rule, text takes only `contains` |
 | `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
 
 One entry does not reach the same thing everywhere. Where the filter lands after the query (Sentinel, Defender, Splunk, Elastic `esql`), it removes result rows. Where it lands on events before the rule counts, orders or groups them (the other Elastic types, Google SecOps, Datadog, Graylog), the rule then counts what is left: excluding a service account from a rule that asks for 25 failed logons also lowers the count of the address it signed in from.

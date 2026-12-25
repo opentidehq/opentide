@@ -547,7 +547,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["falco"],
             query_file_suffixes: &["falco"],
             backtest: BacktestSupport::Unsupported,
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Native),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Native),
         },
         Platform {
             id: "bitdefender",

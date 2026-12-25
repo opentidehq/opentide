@@ -310,7 +310,7 @@ The `schema` check holds each block's [`exclusions`](../usage/concepts/exclusion
 |------|----------|------|
 | `exclusion_invalid` | error | An entry's shape is wrong: a missing or unknown key, a condition without exactly one operator, both or neither of `match` and `raw`, a `cidr` network with host bits or a `/0`, `false_positive` (a `rule::1.x` has no list it names an entry of), or the form before exclusions 1.0 (`query`, `tenant`) |
 | `exclusion_field` | error | A condition's `field` is not a field name of the block's language |
-| `exclusion_duplicate` | error | Two entries of a block, or of `exclusions.toml`, have one `name`, or an entry of the file that targets a block has the name of one of its own |
+| `exclusion_duplicate` | error | Two entries of a block, or of `exclusions.toml`, have one `name`, or an entry of the file that targets a block has the name of one of its own, or, beside an entry, a Sysdig block's own exception has a name that starts with `opentide_` |
 | `exclusion_targets` | error | An entry of `exclusions.toml` has neither `rules` nor `flags` in its `conditions` |
 | `exclusion_unknown_tenant` | error | `tenants` names a tenant the enabled platform does not configure |
 | `exclusion_missing_expiry` | error | An entry with `tenants`, or any entry of `exclusions.toml`, has no `expires` |
