@@ -468,7 +468,8 @@ pub open spec fn comparison(x: Ctx, t: Seq<Tok>, s: int, i: int) -> Option<int>
 }
 
 /// Whether the `(` at `i`, after `in`, opens a subquery and not a list: a list is a
-/// literal and then `,` or `)`, and a filter never goes on with either.
+/// literal and then `,` or `)`, and a filter never goes on with either. Where neither
+/// reading holds, this says which one the error is about.
 #[verifier::opaque]
 pub open spec fn opens_subquery(t: Seq<Tok>, i: int) -> bool {
     let first = if on(t, i + 1, K::MINUS) && on_any(t, i + 2, literals()) {

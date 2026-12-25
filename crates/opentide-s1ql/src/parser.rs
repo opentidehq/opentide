@@ -232,8 +232,8 @@ pub struct Ctx {
     /// The stage computes values (it is not a filter): `any(…)` is the aggregate, a call, and a
     /// name before a parenthesis is a call whatever stands between them.
     pub computes: bool,
-    /// The stage names values (`let`, `columns`, `group`): a pipeline in parentheses is read there, for the
-    /// check that refuses it to say why.
+    /// The stage names values (`let`, `columns`, `group`): a pipeline in parentheses is read there,
+    /// for the check that refuses it to say why.
     pub names: bool,
 }
 

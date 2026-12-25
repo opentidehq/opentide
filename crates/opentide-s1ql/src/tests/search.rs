@@ -453,6 +453,17 @@ fn a_query_in_parentheses_has_no_name() {
         codes::S1QL_NAMED_SUBQUERY,
         "(b = 1 | columns c)",
     );
+    // It is a member's query after `in` alone, not after another operator.
+    for source in [
+        "a = 1 | group n = b = (x | limit 1)",
+        "a = 1 | group n = (x | limit 1) = b",
+        "a = 1 | group n = count(b = (x | limit 1))",
+        "a = 1 | let n = b = (x | limit 1)",
+        "a = 1 | limit 5 | columns n = b > (x | limit 1)",
+    ] {
+        refused(source, codes::S1QL_NAMED_SUBQUERY, "(x | limit 1)");
+    }
+    accepted("a = 1 | let x = b in:anycase (c = 1 | columns b)");
     accepted("a = 1 | let x = (b + 1)");
     accepted("| join x = (b = 1 | columns c), y = (d = 1 | columns c) on c");
 }

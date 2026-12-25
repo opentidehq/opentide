@@ -45,8 +45,8 @@ pub(crate) const EXPECTED_BRANCH: &str = "expected a query in parentheses";
 #[verus_verify]
 pub(crate) const EXPECTED_COUNT: &str = "expected the number of rows";
 #[verus_verify]
-pub(crate) const SUBQUERY_FIELD: &str =
-    "a subquery stands after one field name: `field in (filter | group 1 by field)`";
+pub(crate) const SUBQUERY_FIELD: &str = "a subquery stands after one field name, and a list is literals with commas between them: \
+     `field in (filter | group 1 by field)`, `field in ('a', 'b')`";
 
 /// The words that end an expression in a stage: which of them, by the stage.
 #[verus_verify]
@@ -1530,7 +1530,8 @@ fn nested(p: &mut Parser<'_>, stack: &mut Stack, m: Marker, node: K) -> Option<C
         return None;
     }
     let outer = stack.ctx;
-    let listed = on_any(p, 1, LITERALS);
+    // What starts with a name was meant as a query; anything else can be a list gone wrong.
+    let named = on(p, 1, K::IDENT);
     stack.ctx = Ctx::initial(true);
     p.bump();
     proof! {
@@ -1543,10 +1544,10 @@ fn nested(p: &mut Parser<'_>, stack: &mut Stack, m: Marker, node: K) -> Option<C
     if !piped && matches!(node, K::SUBQUERY) {
         let message = if p.at_eof() {
             MISSING_PAREN
-        } else if listed {
-            NO_COMMA
-        } else {
+        } else if named {
             NO_PIPE
+        } else {
+            NO_COMMA
         };
         p.error(message);
     }

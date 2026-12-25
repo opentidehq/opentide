@@ -2246,7 +2246,7 @@ exit: 0
     },
     {
       "code": "s1ql_named_subquery",
-      "meaning": "A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support."
+      "meaning": "A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support."
     },
     {
       "code": "s1ql_nolimit_subquery",

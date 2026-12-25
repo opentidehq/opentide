@@ -124,7 +124,7 @@ primary     = "(" expr ")" | any(...) | all(...) | call | "*" | "#shortcut" | $"
 query      = [ expr ] ( "|" stage )*                         // it may start with the pipe
 stage      = ( "filter" | "where" ) expr
            | ( "columns" | "let" ) items
-           | "group" items [ "by" items ]
+           | "group" ( items [ "by" items ] | "by" items )
            | "sort" ( [ "+" | "-" ] expr ),+
            | "limit" [ number ]  |  "nolimit"
            | "parse" string [ "from" value ]  |  "parse" "from" value string   // value = arithmetic: a string after it is the format

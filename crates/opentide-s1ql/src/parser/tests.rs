@@ -1,7 +1,7 @@
 //! What the proof takes on trust, the five questions about a token's text, and hunts that one
 //! wrong turn of the pipeline would read differently.
 
-use super::{begins, ends, holds, is, stem};
+use super::{EXPECTED_LITERAL, NO_COMMA, NO_PIPE, begins, ends, holds, is, pipeline, stem};
 use crate::{parses, parses_search};
 
 #[test]
@@ -71,4 +71,22 @@ fn a_lambda_takes_any_number_of_parameters() {
     };
     assert!(parses_search(&query(1)));
     assert!(parses_search(&query(70_000)));
+}
+
+/// What a mistake in the parentheses after `in` is told: a list and a subquery are both shown, but
+/// for what starts as a query does.
+#[test]
+fn a_list_gone_wrong_is_told_what_a_list_is() {
+    let error = |query: &str| crate::debug_errors_as(query, true).remove(0).message;
+    for query in [
+        "a in ('x' 'y')",
+        "a in (-1 2)",
+        "a in (+1)",
+        "a in (contains 'x')",
+    ] {
+        assert_eq!(error(query), NO_COMMA, "{query}");
+    }
+    assert_eq!(error("a in (b = 'x')"), NO_PIPE);
+    assert_eq!(error("a in (b, 'x')"), EXPECTED_LITERAL);
+    assert_eq!(error("any(b, c) in ('x' 'y')"), pipeline::SUBQUERY_FIELD);
 }
