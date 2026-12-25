@@ -41,13 +41,16 @@ fn covers(outer: Range, inner: Range) -> bool {
 /// The first `)` with no matching `(`, else the last `(` left open. Quoted
 /// strings, comments, macros and the raw contents of `TERM(`, `CASE(` and
 /// `PREFIX(` (which Splunk lets stay open) do not count.
+// unproved(pending #5394)
 fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
     let bytes = source.as_bytes();
     // Each open `(` with the subsearch depth it was opened at.
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut depth = 0usize;
-    // Where the stage starts, outside any subsearch.
-    let mut stage = 0usize;
+    // Whether a command's name comes next, outside any subsearch, and whether the last one's `where`
+    // takes a search. Read once a stage, so that its blanks are not walked again at each `(`.
+    let mut named = false;
+    let mut clause = false;
     // The string scans' memo, over the whole text.
     let mut memo = NoClose::new(bytes, bytes.len());
     let mut i = 0;
@@ -69,7 +72,7 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
                 }
                 i += 1;
                 if depth == 0 {
-                    stage = i;
+                    (named, clause) = (true, false);
                 }
             }
             // A comment or a macro, by the lexer's rule (the shared scan); a backtick that is
@@ -79,7 +82,7 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
             b'\'' if at_token_start(bytes, i) => i = string_end(bytes, i, &mut memo),
             b'(' => {
                 let grouped = open.last().is_some_and(|(_, d)| *d == depth);
-                let commas = grouped || depth == 0 && searches_where(source, stage);
+                let commas = grouped || depth == 0 && clause;
                 if directive_before(source, i, commas) {
                     i = end_of_directive(bytes, i, &mut memo);
                 } else {
@@ -96,7 +99,12 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
                 }
                 i += 1;
             }
-            _ => i += 1,
+            byte => {
+                if named && !byte.is_ascii_whitespace() {
+                    (named, clause) = (false, searches_where(source, i));
+                }
+                i += 1;
+            }
         }
     }
     open.pop().map(|(at, _)| unclosed(at))
@@ -136,9 +144,10 @@ fn at_token_start(bytes: &[u8], i: usize) -> bool {
         )
 }
 
-/// Whether the stage at `from` is of a command whose `where` takes a search.
+/// Whether the command named at `from` is one whose `where` takes a search.
+// unproved(pending #5394)
 fn searches_where(source: &str, from: usize) -> bool {
-    let word = source.get(from..).unwrap_or_default().trim_start();
+    let word = source.get(from..).unwrap_or_default();
     ["tstats", "mstats", "inputlookup"].iter().any(|name| {
         word.get(..name.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(name))

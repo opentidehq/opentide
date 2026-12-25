@@ -1165,6 +1165,9 @@ fn a_parenthesis_after_a_comma_is_told() {
     assert_eq!(at("index=i (a,TERM(b (c))) d)"), Some(22));
     assert_eq!(at("| tstats count where a,TERM(b (c)) d"), Some(33));
     assert_eq!(at("index=a TERM(a\\)b) (c"), Some(19));
+    // A comment before the command's name, and a name no command starts with.
+    assert_eq!(at("| ```c``` tstats count where a,TERM(b (c)) d"), Some(41));
+    assert_eq!(at("tstats count where a,TERM(b"), Some(25));
 }
 
 /// `transaction` takes a search in parentheses, with all a search has.
