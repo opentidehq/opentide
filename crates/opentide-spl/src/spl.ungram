@@ -180,13 +180,13 @@ DedupOption = ('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identi
 
 SortCommand = 'sort' Number? (CommandOption | SortItem | ',')* ('desc' | 'd')?
 
-SortItem = ('+' | '-')? (Identifier | FunctionCall)
+SortItem = ('+' | '-')? (Identifier | Str | FunctionCall)
 
-HeadCommand = 'head' Number? CommandOption*
+HeadCommand = 'head' Number? (CommandOption | ',')*
 
 TailCommand = 'tail' Number?
 
-JoinCommand = 'join' (CommandOption | Identifier | ',')* Subsearch
+JoinCommand = 'join' (CommandOption | Identifier | Str | ',')* Subsearch
 
 LookupCommand = 'lookup' (CommandOption | LookupWord | LookupField | 'output' | 'outputnew' | ',')*
 
@@ -197,9 +197,9 @@ LookupField = field:NameOrString LookupAlias?
 
 LookupAlias = 'as' NameOrString
 
-MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier)*
+MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier | ',')*
 
-MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')')*
+MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*
 
 // `tstats`, and `mstats`, which has its shape (`'tstats'` is either word).
 TstatsCommand =
@@ -215,7 +215,7 @@ FillnullCommand = 'fillnull' (CommandOption | FieldName | ',')*
 
 ForeachCommand = 'foreach' (CommandOption | FieldName | ',')* body:Subsearch
 
-SpathCommand = 'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch)*
+SpathCommand = 'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch | ',')*
 
 TojsonCommand = 'tojson' (CommandOption | FieldName | FunctionCall | ',')*
 
@@ -247,7 +247,7 @@ CommandOption = name:NameOrString '=' value:OptionValue
 OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue
 
 // `x!=y`, `x>5` in a command with no rule of its own.
-Comparison = field:Identifier operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue
+Comparison = field:NameOrString operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue
 
 // ---- Expressions (eval, where, function arguments) -----------------------
 
