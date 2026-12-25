@@ -232,7 +232,10 @@ pub(super) open spec fn name_lowerable(d: Definitions, name: Text, within: Seq<T
     decreases room_left(within), 0nat,
 {
     match macro_text(d, name) {
-        Some(text) => within.contains(name) || within.len() < MAX_NEST && match condition_in(d, text) {
+        Some(text) => within.contains(name) || within.len() < MAX_NEST && match condition_in(
+            d,
+            text,
+        ) {
             Some((of, shift)) => shift != 0 || !writes_not_twice(text) && lowerable(
                 d,
                 of,
