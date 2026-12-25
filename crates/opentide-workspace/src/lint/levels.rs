@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use opentide_schema::configuration::allow::{Allow, FAULTS, Found, MARKER, judge, read};
 use opentide_schema::configuration::conditions::{Block, Object, text};
-use opentide_schema::configuration::level::Level;
 use opentide_schema::configuration::lint::check_of_code;
 use opentide_schema::configuration::lints::CATALOGUE;
 use opentide_schema::configuration::resolver::{Finding, Resolution, Resolver};
@@ -18,6 +17,7 @@ use opentide_schema::tree::{Node, Value};
 
 use super::LintCheck;
 use crate::fields;
+use crate::fs::FileSystem;
 use crate::index::Index;
 use crate::{Diagnostic, Severity};
 
@@ -163,10 +163,20 @@ pub fn level_of(
     )
 }
 
+/// The file that says which datasets a workspace has.
+const VISIBILITY: &str = ".opentide/configurations/visibility.toml";
+
+/// Whether the workspace at `root` has a `visibility.toml`: the file the query
+/// engines read its datasets from. One that cannot be read is there.
+// unproved(pending #5360)
+pub(super) fn has_visibility(fs: &dyn FileSystem, root: &Path) -> bool {
+    !matches!(fs.kind_if_present(&root.join(VISIBILITY)), Ok(None))
+}
+
 /// The settings of a workspace and what they read of its objects: what a host
 /// asks for the level of a finding it did not get from a lint run. The default
 /// one, for a text of no workspace, has the catalogue's levels.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Levels {
     resolver: Resolver,
     /// By the resolved path of its file.
@@ -191,6 +201,17 @@ pub struct Shown<'a> {
     pub error: bool,
 }
 
+impl Default for Levels {
+    fn default() -> Self {
+        Self {
+            resolver: Resolver::default().with_visibility(false),
+            objects: HashMap::new(),
+            follows_objectives: false,
+            disabled: Vec::new(),
+        }
+    }
+}
+
 impl Levels {
     /// The levels of `lint.toml` alone, or the catalogue's for one that cannot
     /// be used: `lint` refuses to run on it, and `validate` reports it.
@@ -205,7 +226,8 @@ impl Levels {
                 .into_iter()
                 .filter(|check| !enabled.contains(check))
                 .collect(),
-            resolver: Resolver::new(&config),
+            resolver: Resolver::new(&config)
+                .with_visibility(has_visibility(workspace.fs().as_ref(), workspace.root())),
             objects: HashMap::new(),
             follows_objectives: config
                 .overrides
@@ -254,6 +276,17 @@ impl Levels {
         levels
     }
 
+    /// The levels where a host may have given the text of a `visibility.toml` that
+    /// is in no file: `visibility` says that it did.
+    #[must_use]
+    // unproved(pending #5360)
+    pub fn supplied(mut self, visibility: bool) -> Self {
+        if visibility {
+            self.resolver = self.resolver.with_visibility(true);
+        }
+        self
+    }
+
     /// Whether the level of a finding on a rule can change with its objective,
     /// another file.
     #[must_use]
@@ -295,16 +328,15 @@ impl Levels {
 
 impl Levels {
     /// Whether a comment in `file` (resolved) could allow `shown`: a lint's
-    /// finding, where `lint.toml` does not say `allow = false`. An error is one
-    /// only where `lint.toml` raised the lint to it.
+    /// finding, where `lint.toml` does not say `allow = false`.
     // unproved(library): the answer of the proved resolver, for the object looked up in a `HashMap`
     #[must_use]
     pub fn accepts(&self, file: Option<&Path>, shown: &Shown<'_>) -> bool {
-        let accepted = |note: bool| {
-            self.level_of(file, shown.code, note, shown.field_path, None)
-                .is_some_and(|found| found.allow && (!shown.error || found.level == Level::Error))
-        };
-        !FAULTS.contains(&shown.code) && (accepted(shown.note) || accepted(false))
+        !shown.error
+            && !FAULTS.contains(&shown.code)
+            && self
+                .level_of(file, shown.code, shown.note, shown.field_path, None)
+                .is_some_and(|found| found.allow)
     }
 
     /// What the allow comments of `text`, the object in `file` (resolved), do
@@ -329,10 +361,7 @@ impl Levels {
             .map(|finding| Found {
                 code: finding.code,
                 line: Some(finding.line),
-                allow: !finding.error
-                    && self
-                        .level_of(file, finding.code, finding.note, finding.field_path, None)
-                        .is_some_and(|level| level.allow),
+                allow: self.accepts(file, finding),
             })
             .collect();
         let checks: Vec<LintCheck> = LintCheck::ALL

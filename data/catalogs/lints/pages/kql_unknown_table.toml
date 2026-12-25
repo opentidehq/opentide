@@ -1,7 +1,7 @@
 code = "kql_unknown_table"
 title = 'The table is not known'
 why = 'If no table of that name exists, the query fails to run and the rule raises no alert.'
-how = 'A query reads from a name that opentide does not know and that `visibility.toml` does not declare. Not reported: `let` names, known functions, ASIM parsers, and in Sentinel without declarations most lower-case names, which may be saved functions. In Sentinel a near miss of a known name is `kql_table_misspelt`. In Defender the same code is an error that only `opentide validate` reports.'
+how = 'A query reads from a name that opentide does not know and that `visibility.toml` does not declare. Not reported: `let` names, known functions, ASIM parsers, and in Sentinel without declarations most lower-case names, which may be saved functions. In Sentinel a near miss of a known name is `kql_table_misspelt`. In Defender the same code is an error that only `opentide validate` reports. `opentide lint` reports a table once, with every rule that reads it; the editor shows it in each rule.'
 fix = 'Correct the name. If your workspace really holds the table or function, declare it as a log source in `visibility.toml`.'
 ignore = 'The workspace holds the table and you do not want to declare it.'
 platforms = ["sentinel"]

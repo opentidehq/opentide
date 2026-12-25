@@ -1,7 +1,7 @@
 code = "spl_dataset_not_declared"
 title = 'The sourcetype is not declared'
 why = 'A sourcetype that no log source names may be misspelt or not collected, and then the rule never fires. Your visibility records also miss what the rule reads.'
-how = 'A search reads a `sourcetype` that no `splunk` log source in `visibility.toml` names. Only the first search of the query or of a subsearch, and the `where` of `tstats`, are checked. Names match regardless of case, and `*` matches any characters. Not reported: a workspace with no `splunk` log source, an excluded sourcetype (`NOT` or `!=`), a later `| search`, `index`, `source` and macros.'
+how = 'A search reads a `sourcetype` that no `splunk` log source in `visibility.toml` names. Only the first search of the query or of a subsearch, and the `where` of `tstats`, are checked. Names match regardless of case, and `*` matches any characters. Not reported: a workspace with no `splunk` log source, an excluded sourcetype (`NOT` or `!=`), a later `| search`, `index`, `source` and macros. `opentide lint` reports a sourcetype once, with every rule that reads it; the editor shows it in each rule.'
 fix = 'Correct the sourcetype, or add a `splunk` log source whose `name` is the sourcetype or a pattern that covers it.'
 ignore = 'You are trying a new data source and will declare it before the rule goes to production.'
 platforms = ["splunk"]

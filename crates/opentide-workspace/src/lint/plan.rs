@@ -11,7 +11,7 @@ use opentide_schema::configuration::resolver::{Finding, Resolver};
 use opentide_schema::platforms::PLATFORMS;
 use serde::Serialize;
 
-use super::levels::{Reading, TenantReach, object_facts};
+use super::levels::{Reading, TenantReach, has_visibility, object_facts};
 use super::{LintCheck, Tree, enabled_checks, folder_of, kind_of, relative};
 use crate::fields;
 
@@ -156,7 +156,10 @@ impl Asked<'_> {
             )
         };
         let mut all: Vec<Planned> = Vec::new();
-        let cases = lint.cases.iter().map(|case| Some(case.when.as_str()));
+        // Whether the workspace has a visibility.toml is known: the resolver
+        // gives that case's level by itself where it applies.
+        let cases = lint.cases.iter().filter(|case| !case.no_visibility);
+        let cases = cases.map(|case| Some(case.when.as_str()));
         for found in std::iter::once(None).chain(cases).filter_map(level) {
             let name = found.level.name();
             if all.first().is_none_or(|own| own.level != name) {
@@ -205,7 +208,8 @@ impl crate::Workspace {
             reach,
         };
         let object = object_facts(kind, &path, Some(root), reading);
-        let resolver = Resolver::new(config);
+        let visibility = has_visibility(fs.as_ref(), self.root());
+        let resolver = Resolver::new(config).with_visibility(visibility);
         let enabled = enabled_checks(config);
         let asked = |block: Option<usize>, platform: Option<&str>| {
             Asked {

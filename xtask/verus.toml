@@ -289,7 +289,7 @@ enforce = false
 [functions.no]
 opentide-cli = 9
 opentide-core = 5
-opentide-lsp = 6
+opentide-lsp = 7
 opentide-schema = 25
 opentide-workspace = 17
 

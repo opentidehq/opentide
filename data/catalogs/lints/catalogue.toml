@@ -840,7 +840,7 @@ judged = "workspace"
 needs = ["query"]
 rfc = "shipped"
 summary = "A table is neither known to the engine nor declared in visibility.toml."
-cases = [{ when = "the workspace has no visibility.toml", level = "info" }]
+cases = [{ when = "the workspace has no visibility.toml", level = "info", no_visibility = true }]
 
 [[lints]]
 code = "kql_table_not_declared"

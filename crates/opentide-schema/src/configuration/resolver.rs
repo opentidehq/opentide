@@ -44,6 +44,7 @@ pub struct Resolver {
     severity: Vec<CheckLevel>,
     codes: Levels,
     overrides: Vec<Entries>,
+    undeclared: bool,
 }
 
 /// An `[[overrides]]` entry, with the levels as they were written.
@@ -178,7 +179,16 @@ impl Resolver {
                     },
                 })
                 .collect(),
+            undeclared: false,
         }
+    }
+
+    /// The resolver for a workspace that has a `visibility.toml`, or has none:
+    /// a lint may have a level of its own for the second.
+    #[must_use]
+    pub const fn with_visibility(mut self, has: bool) -> Self {
+        self.undeclared = !has;
+        self
     }
 
     /// Whether a level can depend on the object: without an `[[overrides]]`
@@ -200,9 +210,10 @@ impl Resolver {
             check: check_number(&entry.check)?,
             level: entry.level,
         };
-        let case = finding
-            .case
-            .and_then(|when| entry.cases.iter().find(|case| case.when == when));
+        let case = match finding.case {
+            Some(when) => entry.cases.iter().find(|case| case.when == when),
+            None => entry.undeclared_case().filter(|_| self.undeclared),
+        };
         // A replaced code's level, written under the code that replaced it.
         let under = |levels: &Levels| {
             replaced(levels, entry, finding).map(|(_, level)| Set {

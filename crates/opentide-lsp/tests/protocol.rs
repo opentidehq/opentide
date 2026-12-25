@@ -945,7 +945,12 @@ fn defender_output_findings_have_quick_fixes() {
     assert_eq!(edit["newText"], "DeviceId");
 
     let found = actions(&mut lsp, &unprojected);
-    assert_eq!(found.len(), 1, "{found:#?}");
+    // A lint's finding can be allowed too; the error above is `validate`'s.
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(
+        found[1]["title"],
+        "Allow microsoft_defender_unprojected_output with a comment"
+    );
     let project = "| project Timestamp, DeviceId, ReportId, AccountUpn";
     assert_eq!(found[0]["title"], format!("Append {project}"));
     let edit = &found[0]["edit"]["changes"][&uri][0];
@@ -1321,7 +1326,13 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
         .iter()
         .filter_map(|a| a["title"].as_str())
         .collect();
-    assert_eq!(titles, ["Rename the file to sentinel-kql-rule.yaml"]);
+    assert_eq!(
+        titles,
+        [
+            "Rename the file to sentinel-kql-rule.yaml",
+            "Allow filename_mismatch with a comment"
+        ]
+    );
     // The quick fix applies: its edit renames the file to the suggestion,
     // and the object under that name has no `filename_mismatch`.
     let rename = &actions["result"][0]["edit"]["documentChanges"][0];
@@ -1361,6 +1372,12 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
     );
 }
 
+/// Whether a quick fix is the one that writes an allow comment (#5135).
+fn is_allow(action: &Value) -> bool {
+    let title = action["title"].as_str().unwrap_or_default();
+    title.starts_with("Allow ") && title.ends_with(" with a comment")
+}
+
 /// #5135: an allow comment does in the editor what it does in `opentide lint`,
 /// and the quick fix writes one, which the author ends with the reason.
 #[test]
@@ -1386,11 +1403,7 @@ fn a_finding_is_allowed_with_a_comment_the_quick_fix_writes() {
                     "context": { "diagnostics": [found] } }),
         );
         let actions = answer["result"].as_array().unwrap().clone();
-        actions.into_iter().find(|action| {
-            action["title"]
-                .as_str()
-                .is_some_and(|title| title.starts_with("Allow "))
-        })
+        actions.into_iter().find(is_allow)
     };
     let named = on(&published, "filename_mismatch");
     let fix = action(&mut lsp, &named).unwrap();
@@ -1588,7 +1601,10 @@ fn a_file_name_rename_lands_only_on_a_free_name() {
         )["result"]
             .as_array()
             .unwrap()
-            .clone()
+            .iter()
+            .filter(|action| !is_allow(action))
+            .cloned()
+            .collect::<Vec<Value>>()
     };
     assert_eq!(actions(&mut lsp, &uri).len(), 1);
 
@@ -4136,7 +4152,10 @@ fn a_file_name_finding_is_a_rename_never_a_text_edit() {
         )["result"]
             .as_array()
             .unwrap()
-            .clone();
+            .iter()
+            .filter(|action| !is_allow(action))
+            .cloned()
+            .collect::<Vec<Value>>();
         if renames {
             let [action] = found.as_slice() else {
                 panic!("{found:#?}")

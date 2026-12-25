@@ -4333,7 +4333,7 @@ pub mod codes {
         KQL_DEPRECATED_OPERATOR = "kql_deprecated_operator" suggests Step marks deprecated
             => "The KQL scalar operator is a legacy spelling (containscs); use the current name (contains_cs).";
         KQL_UNKNOWN_TABLE = "kql_unknown_table" suggests Replacement
-            => "The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known.";
+            => "The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: under Sentinel, whose workspaces hold tables no catalog lists, a note until the workspace has a visibility.toml and then a warning; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known.";
         KQL_TABLE_MISSPELT = "kql_table_misspelt" suggests Replacement
             => "A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo.";
         KQL_RENDER_NOT_VALID = "kql_render_not_valid"
