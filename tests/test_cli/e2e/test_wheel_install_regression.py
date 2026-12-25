@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -398,6 +399,52 @@ def test_bare_wheel_has_only_the_plugins_extra_and_no_vendor_sdks(
         assert f"'{gone}'" not in installed.stdout, installed.stdout + installed.stderr
 
 
+# GitHub says it is out of service for now, after opentide's own retries of a few seconds.
+_GITHUB_IS_OUT = re.compile(r"githubusercontent\.com answered HTTP (?:429|50[234])\b")
+_OUTAGE_WAITS = (30, 60, 120)
+
+
+def _run_past_an_outage(command: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    """The answer of a command that reads GitHub, waited for while GitHub is out of service.
+
+    Any other failure is the answer at once, and so is an outage longer than the waits.
+    """
+    result = _run(command, cwd=str(cwd), timeout=60)
+    for wait in _OUTAGE_WAITS:
+        if result.returncode == 0 or not _GITHUB_IS_OUT.search(result.stdout + result.stderr):
+            break
+        time.sleep(wait)
+        result = _run(command, cwd=str(cwd), timeout=60)
+    return result
+
+
+@pytest.mark.parametrize(
+    ("answers", "runs"),
+    [
+        (["", ""], 1),
+        (["raw.githubusercontent.com answered HTTP 503", ""], 2),
+        (["raw.githubusercontent.com answered HTTP 503"] * 9, 1 + len(_OUTAGE_WAITS)),
+        (["raw.githubusercontent.com answered HTTP 404", ""], 1),
+        (["the catalogue is not one", ""], 1),
+    ],
+    ids=["read", "back after one wait", "out for good", "not found", "another failure"],
+)
+def test_only_an_outage_of_github_is_waited_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answers: list[str], runs: int
+) -> None:
+    given = iter(answers)
+    seen: list[str] = []
+
+    def answer(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        seen.append(next(given))
+        return subprocess.CompletedProcess(command, int(bool(seen[-1])), "", seen[-1])
+
+    monkeypatch.setattr(sys.modules[__name__], "_run", answer)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    result = _run_past_an_outage(["opentide"], tmp_path)
+    assert (len(seen), result.stderr) == (runs, seen[-1])
+
+
 @pytest.mark.full_set
 def test_pip_installed_wheel_installs_the_live_skills(tmp_path: Path, wheel_cache: Path) -> None:
     """The installed binary reads opentidehq/skills from GitHub.
@@ -415,7 +462,7 @@ def test_pip_installed_wheel_installs_the_live_skills(tmp_path: Path, wheel_cach
     dest = tmp_path / "skills-repo"
     dest.mkdir()
 
-    discover = _run([*skills, "discover", "--path", str(dest)], cwd=str(dest), timeout=60)
+    discover = _run_past_an_outage([*skills, "discover", "--path", str(dest)], dest)
     _assert_json_ok(discover)
     found = json.loads(discover.stdout)
     assert found["manifest_source"] == "remote"
@@ -424,7 +471,7 @@ def test_pip_installed_wheel_installs_the_live_skills(tmp_path: Path, wheel_cach
     }
     assert "DEPRECATED" not in discover.stdout + discover.stderr
 
-    install = _run([*skills, "--generic", "--yes", "--path", str(dest)], cwd=str(dest), timeout=60)
+    install = _run_past_an_outage([*skills, "--generic", "--yes", "--path", str(dest)], dest)
     _assert_json_ok(install)
     assert (dest / "AGENTS.md").is_file()
     for slug in ("opentide-detection-rule", "detection-engineering"):
