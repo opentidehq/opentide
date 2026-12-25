@@ -79,7 +79,8 @@ pub open spec fn events_of(of: Seq<Event>) -> Seq<formal::Event> {
 /// Whether these are the identities of those events.
 pub open(crate) spec fn are_behind(of: Seq<Behind>, events: Seq<Event>) -> bool {
     &&& of.len() == events.len()
-    &&& forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).ids() == Set::<Text>::empty().insert(events[i].id@)
+    &&& forall|i: int|
+        0 <= i < of.len() ==> (#[trigger] of[i]).ids() == Set::<Text>::empty().insert(events[i].id@)
 }
 
 /// The same of those a run sees, which the trace has.

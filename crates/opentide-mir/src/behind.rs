@@ -140,8 +140,8 @@ proof fn lemma_inside(low: &Tree, high: &Tree, all_low: &Tree, all_high: &Tree, 
         parted(leaves(*low), leaves(*high), bit),
         parted(leaves(*all_low), leaves(*all_high), bit),
     ensures
-        leaves(*low).union(leaves(*high)).subset_of(leaves(*all_low).union(leaves(*all_high)))
-            == (leaves(*low).subset_of(leaves(*all_low)) && leaves(*high).subset_of(leaves(*all_high))),
+        leaves(*low).union(leaves(*high)).subset_of(leaves(*all_low).union(leaves(*all_high))) == (
+        leaves(*low).subset_of(leaves(*all_low)) && leaves(*high).subset_of(leaves(*all_high))),
 {
     let (low, high) = (leaves(*low), leaves(*high));
     let (all_low, all_high) = (leaves(*all_low), leaves(*all_high));
