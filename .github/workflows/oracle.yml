@@ -240,7 +240,9 @@ jobs:
     # Every rule of SigmaHQ/sigma (Detection Rule License 1.1), read at CI time at a
     # pinned commit and never vendored, and the specification's Sigma fixtures, through
     # the engine and pySigma 2.5.x (LGPL-2.1: a test tool, never shipped): pySigma
-    # loads a file exactly when the engine reports no error. The pins are in
+    # loads a file exactly when the engine reports no error (oracle.py), and the
+    # module of each rule finds the events that the module of pySigma's EQL and
+    # ES|QL query for it finds (meaning.py). The pins are in
     # scripts/engine/oracles/sigma/oracle.py (SIGMAHQ_COMMIT, PYSIGMA_SERIES) and
     # scripts/engine/oracles/README.md.
     name: pySigma
@@ -272,13 +274,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install 'pysigma>=2.5,<2.6'
+      - run: pip install 'pysigma>=2.5,<2.6' pysigma-backend-elasticsearch==2.3.0
       - run: bash scripts/engine/ci-oracle.sh --manifests-only
       - run: cargo build -p opentide-lsp
       - name: Sigma oracle
         run: >-
           python3 scripts/engine/oracles/sigma/oracle.py --sigma sigma-rules
           --report sigma-oracle-report.json
+      - name: Sigma meaning against pySigma's queries
+        if: ${{ !cancelled() }}
+        run: >-
+          python3 scripts/engine/oracles/sigma/meaning.py --sigma sigma-rules
+          --report sigma-meaning-report.json
       - name: Sigma sweep of the engine's parser and checks
         env:
           SIGMA_SWEEP_DIR: ${{ github.workspace }}/sigma-rules
@@ -287,7 +294,9 @@ jobs:
         if: always()
         with:
           name: sigma-oracle-report
-          path: sigma-oracle-report.json
+          path: |
+            sigma-oracle-report.json
+            sigma-meaning-report.json
           if-no-files-found: ignore
 
   exabeam:

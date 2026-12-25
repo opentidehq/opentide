@@ -389,7 +389,7 @@ impl Lowering<'_, '_> {
             .get(input)
             .is_some_and(|i| i.source == Source::Graph);
         match raw.first() {
-            Some(Raw::Name(n)) if graph && n == "graph" => {
+            Some(Raw::Name(n)) if graph && n == "graph" && raw.len() > 1 => {
                 raw.get(1..).unwrap_or_default().to_vec()
             }
             _ => raw.to_vec(),
@@ -610,9 +610,11 @@ impl Lowering<'_, '_> {
         let saved = self.quantified.replace((found.clone(), made.leaf));
         let body = self.test_of(expr, ctx, depth);
         self.quantified = saved;
+        // The outermost level is the test as the query writes it.
+        let whole = self.session.place(span(expr.syntax()));
         let over = |levels: &[(Term, String)], body: Predicate, padded: bool| {
             let mut body = body;
-            for (list_term, element) in levels.iter().rev() {
+            for (level, (list_term, element)) in levels.iter().enumerate().rev() {
                 let list_term = if padded {
                     let zero = made
                         .zero
@@ -641,7 +643,7 @@ impl Lowering<'_, '_> {
                 } else {
                     Predicate::some(list_term, element, body)
                 }
-                .at(place, &[]);
+                .at(if level == 0 { whole } else { place }, &[]);
             }
             body
         };
