@@ -828,4 +828,10 @@ mod tests {
                 .is_object()
         );
     }
+
+    #[test]
+    fn a_flag_that_is_an_object_is_refused_by_what_it_is() {
+        let binding = serde_json::json!({"id": "1", "name": "a", "policies": [], "tuning": {}});
+        assert_eq!(read(&binding).unwrap_err(), "tuning is an object, not true");
+    }
 }
