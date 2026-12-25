@@ -12,8 +12,11 @@
 //! - `field <=> field` as a step;
 //! - `like` with any value `=` takes, and a string or a parameter after `<`;
 //! - an index in a pattern (`x=a[0]`);
-//! - a parameter or an array as a saved query's argument, and any expression
-//!   after an array element's `:=`.
+//! - a parameter or an array as a saved query's argument.
+//!
+//! It takes no word `case` where a step may start, but before `{` or `:=`:
+//! CrowdStrike's list of reserved words (the grammar's Appendix D) says to
+//! quote it there.
 //!
 //! It is read by a proof run alone. The rules read significant tokens:
 //! `tokens_in` of the source's `lexemes_of`. The lexer has already told words
@@ -902,13 +905,25 @@ pub open spec fn elements(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `element: field ":=" expression | expression`.
+/// The value of an array element that assigns: `call`.
+#[verifier::opaque]
+pub open spec fn assigned_call(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 7nat,
+{
+    if on(t, i, K::FUNCTION_NAME_TOKEN) {
+        call(t, i)
+    } else {
+        None
+    }
+}
+
+/// `element: field ":=" call | expression`.
 #[verifier::opaque]
 pub open spec fn element(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 8nat,
 {
     if assignment_at(t, i) {
-        expr(t, i + 2, false)
+        assigned_call(t, i + 2)
     } else {
         expr(t, i, true)
     }
