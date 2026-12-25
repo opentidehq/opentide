@@ -6,12 +6,15 @@
 //!
 //! Verus: out of scope (rule 4): rowan kinds and language glue
 
+use vstd::prelude::*;
+
 macro_rules! leql_kinds {
     (
         tokens: [$($token:ident),* $(,)?],
         nodes: [$($node:ident),* $(,)?] $(,)?
     ) => {
         /// A token or node kind. Tokens come first (below `TokenSet::CAPACITY`).
+        #[verus_verify]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(u16)]
         #[expect(

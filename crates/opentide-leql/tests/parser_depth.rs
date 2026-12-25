@@ -2,11 +2,6 @@
 //! million characters long, runs of every piece, long chains and nesting past the limit. None
 //! may overflow the stack, hang, or lose a byte (ADR 0012, decision 4).
 
-#![expect(
-    clippy::expect_used,
-    reason = "test helpers outside #[test] functions: a panic fails the test"
-)]
-
 mod support;
 
 use opentide_leql::{Context, Profile, analyze_with, debug_syntax};

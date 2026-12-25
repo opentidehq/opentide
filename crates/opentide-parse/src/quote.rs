@@ -140,6 +140,9 @@ pub enum Escape {
     /// and the lexer goes on where the scan stopped, never after the opening
     /// delimiter (`resume_at`).
     Doubled,
+    /// LEQL's: no escape at all. A `\` is a byte of the body and the first delimiter closes,
+    /// so a string cannot hold its own delimiter.
+    Verbatim,
 }
 
 /// How a language reads a quoted string's body: the delimiter that closes
@@ -199,6 +202,7 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule) -> Result<usize, usiz
         Escape::Backslash => (true, false, false),
         Escape::Prev => (false, true, false),
         Escape::Doubled => (false, false, true),
+        Escape::Verbatim => (false, false, false),
     };
     let len = b.len();
     // The bytes that are more than a byte of the body: a stop, the delimiter
@@ -262,7 +266,7 @@ pub fn quoted_body(b: &[u8], from: usize, rule: QuoteRule) -> Result<usize, usiz
                 return Ok(i + 1);
             }
             i += 2;
-        } else if c == rule.delim && (backslash || !after_backslash) {
+        } else if c == rule.delim && (!prev || !after_backslash) {
             return Ok(i + 1);
         } else {
             after_backslash = c == 0x5C;
@@ -1005,7 +1009,17 @@ mod tests {
         }
     }
 
-    fn rules() -> [QuoteRule; 6] {
+    /// LEQL's: no escape.
+    fn verbatim() -> QuoteRule {
+        QuoteRule {
+            delim: b'"',
+            escape: Escape::Verbatim,
+            stops: ByteSet::none(),
+            unescaped: ByteSet::none(),
+        }
+    }
+
+    fn rules() -> [QuoteRule; 7] {
         [
             kuery(),
             eql_single(),
@@ -1013,6 +1027,7 @@ mod tests {
             falco(),
             yaml_single(),
             doubled_stopped(),
+            verbatim(),
         ]
     }
 
@@ -1059,8 +1074,7 @@ mod tests {
                     _ => return Some(from + i + 1),
                 }
             }
-            if byte == Some(rule.delim) && (rule.escape == Escape::Backslash || prev != Some('\\'))
-            {
+            if byte == Some(rule.delim) && (rule.escape != Escape::Prev || prev != Some('\\')) {
                 return Some(from + i + 1);
             }
             prev = Some(c);

@@ -2,7 +2,7 @@
 // Rapid7's "Components for building a query").
 //
 // Quoted names are the lexer's tokens (src/lexer.rs): `word` is a key, a keyword, a name or an
-// unquoted value; `string` a closed '…', "…", '''…''' or """…"""; `regex` a closed /…/ with its
+// unquoted value; `string` a closed '…', "…" or '''…'''; `regex` a closed /…/ with its
 // flags; `variable` a `${name}`. Clause names, operators and `AND`, `OR`, `NOT`, `ALL`, `IP`,
 // `NOCASE`, `loose` are words the parser re-kinds where its grammar reads them, in any case.
 //

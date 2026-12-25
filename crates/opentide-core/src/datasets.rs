@@ -396,6 +396,37 @@ impl DeclaredDatasets {
     }
 }
 
+/// Where `needle` stands in `haystack`, as three questions a closed list of values is asked
+/// ([`find`], so linear in both lengths): whether it is all of it, its start, or in it.
+///
+/// Proved: each answer is exactly the occurrence it names.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r.0 == (haystack@ == needle@),
+        r.1 == occurs_at(haystack@, needle@, 0),
+        r.2 == exists|k: int| occurs_at(haystack@, needle@, k),
+)]
+pub fn places(haystack: &[u8], needle: &[u8]) -> (bool, bool, bool) {
+    let found = find(haystack, needle);
+    let start = matches!(found, Some(0));
+    let whole = start && haystack.len() == needle.len();
+    proof! {
+        if haystack@ == needle@ {
+            assert(haystack@.subrange(0, needle@.len() as int) =~= needle@);
+            assert(occurs_at(haystack@, needle@, 0));
+        }
+        if whole {
+            assert(haystack@.subrange(0, needle@.len() as int) =~= haystack@);
+        }
+        if occurs_at(haystack@, needle@, 0) {
+            assert(found is Some);
+            assert(found->0 == 0);
+        }
+    }
+    (whole, start, found.is_some())
+}
+
 /// The leftmost occurrence of `needle` in `haystack`: memchr's substring
 /// search, linear in both lengths (`memchr::memmem::find`'s documented
 /// bound). Trusted, not proved: docs/internal/proofs.md.

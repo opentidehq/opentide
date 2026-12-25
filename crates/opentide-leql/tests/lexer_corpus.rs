@@ -1,7 +1,6 @@
 //! The lexemes of every corpus query tile it, on char boundaries, with no token the lexer could
 //! not read in a valid one.
 
-
 mod support;
 
 use opentide_leql::{SyntaxKind, debug_lex};

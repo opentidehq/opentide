@@ -17,25 +17,36 @@
 //! Internal to opentide, with no stability promise: depend on the
 //! [`opentide`](https://docs.rs/opentide) crate, its Rust SDK, instead.
 //!
-//! Verus: out of scope (rule 1): the crate's entry points
+//! Verus: out of scope (rule 1): the crate's entry points. The proofs are in `quoted`,
+//! `number`, `closed`, `same` and `tiling`
+
+// The loop contracts of the Verus proofs, on in a Verus run alone.
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod assist;
 pub mod catalog;
 mod catalog_model;
 mod check;
+mod closed;
 mod highlight;
 mod lexer;
+mod number;
 mod parser;
+mod quoted;
+mod same;
 pub mod sync;
 mod syntax;
+mod tiling;
 
 /// The typed AST of `leql.ungram`, written by `cargo xtask codegen`.
 #[path = "generated/ast.rs"]
 pub mod ast;
 
 pub use assist::{completions, hover};
+pub use number::{MAX_INTERVALS, Timeslice, cidr, integer, timeslice};
 /// What every node of [`ast`] can do, such as give its place in the text.
 pub use opentide_parse::ast::AstNode;
+pub use quoted::write_value;
 pub use syntax::{Lang, SyntaxKind, SyntaxNode, SyntaxToken};
 
 use catalog::Catalog;
@@ -220,6 +231,42 @@ pub fn highlight(spec: &HighlightSpec, source: &str) -> Vec<HighlightToken> {
         spans.push((span, capture.name()));
     });
     tokens_in(spec, &LineIndex::new(source), &spans).unwrap_or_default()
+}
+
+/// Whether `a` and `b` are the same query, as deploy compares the query Rapid7 answers with the
+/// compiled one: the same LEQL tokens, white space between them and quotes around the event
+/// type of `from` aside. A query that does not parse is compared as text.
+#[must_use]
+pub fn same_query(a: &str, b: &str) -> bool {
+    same::equal(&reading(a), &reading(b))
+}
+
+/// What `source` is compared as.
+fn reading(source: &str) -> same::Reading<'_> {
+    let (root, parse) = parser::parse(source);
+    if !parse.errors.is_empty() {
+        return same::Reading::Text(source);
+    }
+    let from_value = root
+        .children()
+        .find_map(ast::FromClause::cast)
+        .and_then(|f| f.event_type())
+        .and_then(|l| l.text())
+        .map(|t| t.text_range());
+    let tokens = root
+        .descendants_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+        .filter(|t| t.kind() != SyntaxKind::WHITESPACE)
+        .filter_map(|t| {
+            let range = t.text_range();
+            let text = source.get(usize::from(range.start())..usize::from(range.end()))?;
+            Some(same::Token {
+                text,
+                from_value: Some(range) == from_value,
+            })
+        })
+        .collect();
+    same::Reading::Tokens(tokens)
 }
 
 /// The first syntax error as a `leql_parse_error`.

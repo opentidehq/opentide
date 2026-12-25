@@ -4106,6 +4106,7 @@ dependencies = [
  "opentide-core",
  "opentide-highlight",
  "opentide-parse",
+ "opentide-spec",
  "proptest",
  "regex-syntax",
  "rowan",
@@ -4114,6 +4115,7 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "toml",
+ "vstd",
 ]
 
 [[package]]

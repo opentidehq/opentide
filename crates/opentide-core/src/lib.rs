@@ -5130,33 +5130,45 @@ pub mod codes {
 
         // --- LEQL (Rapid7 SIEM, specs/languages/leql-1.0.md).
         LEQL_PARSE_ERROR = "leql_parse_error"
-            => "The LEQL query does not parse: an unbalanced bracket or quote, a missing operator or value, an unknown clause or function, or a `timeslice`, `limit` or percentile out of range.";
+            => "The LEQL query does not parse: an unbalanced bracket or quote, a missing operator or value, an unknown clause or function, a `limit` or percentile out of range, a second `from`, `where` or `select`, or a `from` in a search.";
         LEQL_RULE_NEEDS_FROM = "leql_rule_needs_from"
             => "A Rapid7 detection rule's query has no `from(event_type = …)`.";
         LEQL_RULE_NEEDS_WHERE = "leql_rule_needs_where"
-            => "A Rapid7 detection rule's query or exception has no `where(…)`.";
+            => "A Rapid7 detection rule's query or exception has no `where(…)` that tests a key.";
         LEQL_CLAUSE_IN_RULE = "leql_clause_in_rule"
             => "A Rapid7 detection rule's query or exception uses `select`, `groupby`, `calculate`, `having`, `sort`, `limit` or `timeslice`, or an exception uses `from`.";
+        LEQL_KEYWORD_IN_RULE = "leql_keyword_in_rule"
+            => "A Rapid7 detection rule's query or exception searches by keyword: a word, a string or a regular expression with no key.";
         LEQL_IMPLICIT_AND = "leql_implicit_and"
-            => "Two conditions of a Rapid7 detection rule have no `AND` or `OR` between them.";
-        LEQL_CLAUSE_ORDER = "leql_clause_order"
-            => "LEQL clauses are out of Rapid7's order (`from`, `select`, `where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`), or one is written twice.";
+            => "Two terms of a Rapid7 detection rule or exception have no `AND` or `OR` between them.";
         LEQL_BAD_NEGATION = "leql_bad_negation"
-            => "A LEQL `!` stands before a text or list operator, or `NOT` before `=`, `>` or `<`.";
+            => "A LEQL `!` stands before an operator family, or `NOT` before `=`, `>`, `<` or `==`.";
         LEQL_BAD_CIDR = "leql_bad_cidr"
-            => "A LEQL `IP()` is not an IPv4 block with a prefix from /1 to /32.";
+            => "A LEQL `IP()` stands outside a key-value condition, or is not an IPv4 block with a prefix from /1 to /32.";
         LEQL_BAD_REGEX = "leql_bad_regex"
             => "A LEQL regular expression is one RE2 refuses, or has a flag other than `i`.";
         LEQL_GROUPBY_KEYS = "leql_groupby_keys"
             => "A LEQL `groupby` takes more than 5 keys.";
+        LEQL_TIMESLICE = "leql_timeslice"
+            => "A LEQL `timeslice` is neither 1 to 200 intervals nor a positive number of `s`, `m`, `h` or `d`.";
+        LEQL_SELECT = "leql_select"
+            => "A LEQL `select` is not the first clause, or stands with `groupby` or `calculate`.";
+        LEQL_HAVING = "leql_having"
+            => "A LEQL `having` names a function the query does not calculate.";
+        LEQL_UNKNOWN_VALUE = "leql_unknown_value"
+            => "A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it.";
         LEQL_UNKNOWN_EVENT_TYPE = "leql_unknown_event_type"
             => "A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue.";
         LEQL_UNKNOWN_KEY = "leql_unknown_key"
-            => "A LEQL key is not a key of the query's event type: Rapid7 saves such a rule, and it never fires.";
-        LEQL_UNKNOWN_VALUE = "leql_unknown_value"
-            => "A LEQL value is outside the closed list of its key.";
+            => "A LEQL key is not listed by the schema of the query's event type.";
         LEQL_TYPE_MISMATCH = "leql_type_mismatch"
-            => "A LEQL condition compares text with `>` or `<`, a number key with text, or `IP()` with a key that is not an address.";
+            => "A LEQL condition compares a text key with `>` or `<`, or `IP()` with a key that is not an address.";
+        LEQL_NOT_PRECEDENCE = "leql_not_precedence"
+            => "A LEQL `NOT` stands before an `OR` that no parentheses close: Rapid7 does not document which binds first.";
+        LEQL_CLAUSE_ORDER = "leql_clause_order"
+            => "LEQL clauses are out of the reference's order (`where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`), or one is written twice.";
+        LEQL_LOOSE_IN_RULE = "leql_loose_in_rule"
+            => "A Rapid7 detection rule uses `loose`, which Rapid7 documents for searches only.";
         LEQL_CATALOGUE_NOT_SYNCED = "leql_catalogue_not_synced"
             => "The LEQL event type, key and value checks did not run: no Rapid7 catalogue is synced, or the event type is not known.";
 

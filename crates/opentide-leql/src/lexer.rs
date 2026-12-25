@@ -3,9 +3,11 @@
 //! ends at an operator character. Every byte is read a bounded number of times, and nothing
 //! recurses, so a token of any length is safe on a 1 MB stack.
 //!
-//! Verus: out of scope (rule 4): a scanner over whole chars, held by the lexer corpus, the
-//! million-character tests and the fuzz test
+//! Verus: out of scope (rule 4): a scanner that cuts words by context, held by the lexer
+//! corpus, the million-character tests and the fuzz test. Its quoted strings are
+//! [`crate::quoted`]'s proved scan, and [`crate::tiling`] proves the parser's input tiles
 
+use crate::quoted::string_len;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{Lexeme, push_lexeme};
 
@@ -88,25 +90,6 @@ fn word_len(s: &str) -> usize {
         }
     }
     s.len()
-}
-
-/// A quoted string at the start of `s` (`'`, `"` or either three times): its length and
-/// whether it closes. There is no escape inside: a value that holds one quote is written in
-/// another.
-fn string_len(s: &str) -> (usize, bool) {
-    let quote: &str = if s.starts_with("'''") {
-        "'''"
-    } else if s.starts_with("\"\"\"") {
-        "\"\"\""
-    } else if s.starts_with('"') {
-        "\""
-    } else {
-        "'"
-    };
-    match s.get(quote.len()..).and_then(|body| body.find(quote)) {
-        Some(at) => (quote.len() * 2 + at, true),
-        None => (s.len(), false),
-    }
 }
 
 /// A `/…/flags` at the start of `s`: its length and whether it closes.

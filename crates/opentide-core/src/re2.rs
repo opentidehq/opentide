@@ -106,6 +106,10 @@ impl Dialect {
         class_machine: true,
         close_hex: false,
     };
+
+    /// LEQL's regular expressions (Rapid7: "standard RE2 regex syntax"): RE2's refusals and
+    /// reading, `\/` a slash, as YARA-L's.
+    pub const LEQL: Dialect = Dialect::YARAL;
 }
 
 /// RE2's largest repetition count.

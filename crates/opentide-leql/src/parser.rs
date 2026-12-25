@@ -8,7 +8,8 @@
 
 use crate::lexer::{FAMILIES, KEY_FUNCTIONS, lex};
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_parse::{CompletedMarker, Grammar, Input, Parse, Parser, build};
+use crate::tiling::input;
+use opentide_parse::{CompletedMarker, Grammar, Parse, Parser, build};
 
 /// Nesting deeper than this is one error: the floor every new language keeps.
 pub(crate) const MAX_DEPTH: u32 = 1_000;
@@ -55,7 +56,7 @@ const FAMILY_KINDS: [K; 12] = [
 
 /// Parses `source`.
 pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
-    let input = Input::new(source, lex(source), GRAMMAR);
+    let input = input(source, lex(source), K::ERROR_TOKEN.raw(), GRAMMAR);
     let mut p = Parser::new(&input);
     query(&mut p);
     let parse = build(&input, p.finish());

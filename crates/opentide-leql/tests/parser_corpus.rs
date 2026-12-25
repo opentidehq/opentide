@@ -2,11 +2,6 @@
 //! fixture, a valid one parses and holds its rule, an invalid one is rejected, the published
 //! examples parse, and the tree holds every byte.
 
-#![expect(
-    clippy::expect_used,
-    reason = "test helpers outside #[test] functions: a panic fails the test"
-)]
-
 mod support;
 
 use opentide_leql::{Context, Profile, debug_kinds, debug_syntax, findings};

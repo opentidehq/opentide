@@ -6,10 +6,12 @@
 
 use crate::ast;
 use crate::catalog::{Catalog, EventType, Key, KeyType, Lookup};
+use crate::closed::{self, Listed, Sought, Test};
 use crate::highlight::capture;
 use crate::parser::CLAUSES;
-use crate::syntax::{SyntaxKind as K, SyntaxNode};
+use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{Context, Finding, Profile};
+use crate::{number, quoted};
 use opentide_core::re2::{self, Dialect};
 use opentide_core::{ByteSpan, Severity, codes, suggest};
 use opentide_highlight::Capture;
@@ -20,12 +22,17 @@ use std::collections::BTreeSet;
 
 /// `groupby` takes at most this many keys.
 const MAX_GROUPBY_KEYS: usize = 5;
-/// The largest number of intervals `timeslice` takes (Rapid7: 1 to 200).
-const MAX_TIMESLICES: u32 = 200;
 /// How many unknown keys get a suggestion: each costs a search of every key.
 const MAX_SUGGESTIONS: usize = 16;
-/// The clauses a search has, in Rapid7's order.
-const ORDER: &str = "select, where, groupby, calculate, having, sort, limit, timeslice";
+/// The order of the clauses in Rapid7's reference.
+const ORDER: &str = "where, groupby, calculate, having, sort, limit, timeslice";
+
+/// The ranks of the clauses in [`CLAUSES`].
+const FROM: usize = 0;
+const SELECT: usize = 1;
+const WHERE: usize = 2;
+const GROUPBY: usize = 3;
+const CALCULATE: usize = 4;
 
 pub(crate) fn span(range: TextRange) -> ByteSpan {
     ByteSpan::new(range.start().into(), range.end().into())
@@ -33,10 +40,8 @@ pub(crate) fn span(range: TextRange) -> ByteSpan {
 
 /// The text a quoted string or an unquoted value stands for.
 pub(crate) fn unquote(text: &str) -> String {
-    for quote in ["'''", "\"\"\"", "'", "\""] {
-        if let Some(body) = text.strip_prefix(quote).and_then(|t| t.strip_suffix(quote)) {
-            return body.to_owned();
-        }
+    if let Some(body) = quoted::body(text) {
+        return body.to_owned();
     }
     // Unquoted: a backslash stands for the character after it.
     let mut out = String::with_capacity(text.len());
@@ -63,11 +68,38 @@ fn clause_rank(kind: K) -> Option<usize> {
     CLAUSES.iter().position(|(_, _, node)| *node == kind)
 }
 
-/// Where the keys of the query are looked up.
-struct Scope<'c> {
-    events: Vec<&'c EventType>,
-    /// The severity of a key, value or type finding: a search has no event type of its own.
-    severity: Severity,
+/// A function a `calculate` or a `having` names: its name (one per synonym), its percentile
+/// and its key.
+#[derive(Debug, PartialEq)]
+struct Function {
+    name: String,
+    percentile: Option<f64>,
+    key: Option<String>,
+}
+
+impl Function {
+    fn of(call: &ast::FunctionCall) -> Option<Self> {
+        let name = call
+            .syntax()
+            .children_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .find(|t| t.kind() == K::FUNCTION_NAME)?
+            .text()
+            .to_ascii_lowercase();
+        let name = match name.as_str() {
+            "pctl" => "percentile".to_owned(),
+            "standarddeviation" => "sd".to_owned(),
+            _ => name,
+        };
+        Some(Self {
+            percentile: call
+                .percentile()
+                .and_then(|l| l.text())
+                .and_then(|t| t.text().parse().ok()),
+            key: call.key().and_then(|k| k.name()).map(|t| unquote(t.text())),
+            name,
+        })
+    }
 }
 
 /// A value written in the query.
@@ -90,15 +122,24 @@ enum WrittenKind {
 struct Walker<'c> {
     profile: Profile,
     findings: Vec<Finding>,
-    scope: Option<Scope<'c>>,
+    /// The event types the query's keys are read against; empty when none is known.
+    events: Vec<&'c EventType>,
     catalog: Option<&'c Catalog>,
     /// Whether the query has something the catalogue would be asked, and where.
     asked: Option<TextRange>,
+    /// `from` names no event type of the catalogue: said, and its keys are not checked.
+    unknown_event: bool,
     /// Keys a regular expression's named groups extract.
     captures: BTreeSet<String>,
     unknown: Vec<(String, TextRange)>,
     last_rank: Option<usize>,
     seen: [bool; 9],
+    /// Whether a `where` tests a key.
+    tests_key: bool,
+    /// The `IP(…)` written on its own: what stands inside says nothing more.
+    bare_ip: Vec<TextRange>,
+    calculated: Vec<Function>,
+    having: Vec<(Function, TextRange)>,
 }
 
 /// Walks `root` once: the findings of the checks under `ctx`, and each token's highlight
@@ -111,13 +152,18 @@ pub(crate) fn walk(
     let mut w = Walker {
         profile: ctx.profile,
         findings: Vec::new(),
-        scope: None,
+        events: Vec::new(),
         catalog: ctx.catalog,
         asked: None,
+        unknown_event: false,
         captures: BTreeSet::new(),
         unknown: Vec::new(),
         last_rank: None,
         seen: [false; 9],
+        tests_key: false,
+        bare_ip: Vec::new(),
+        calculated: Vec::new(),
+        having: Vec::new(),
     };
     w.scope(root, ctx);
     let mut ancestors: Ancestors<K> = Ancestors::default();
@@ -167,6 +213,10 @@ impl<'c> Walker<'c> {
         self.push(code, Severity::Error, message.into(), range);
     }
 
+    fn warning(&mut self, code: &'static str, message: impl Into<String>, range: TextRange) {
+        self.push(code, Severity::Warning, message.into(), range);
+    }
+
     /// The event types the query's keys are read against, from its `from` clause or the
     /// caller's log sets; an unknown event type is reported here.
     fn scope(&mut self, root: &SyntaxNode, ctx: &Context<'c>) {
@@ -183,76 +233,63 @@ impl<'c> Walker<'c> {
         };
         if let Some(token) = written.filter(|_| ctx.profile != Profile::Search) {
             let name = unquote(token.text());
-            match catalog.event_type(&name) {
-                Some(event) => {
-                    self.scope = Some(Scope {
-                        events: vec![event],
-                        severity: Severity::Error,
-                    });
-                }
-                None => {
-                    let near = suggest::closest(&name, catalog.event_type_names());
-                    let hint = near.map_or_else(String::new, |n| format!(": did you mean `{n}`?"));
-                    self.push(
-                        codes::LEQL_UNKNOWN_EVENT_TYPE,
-                        Severity::Error,
-                        format!("Rapid7 has no event type `{}`{hint}", shorten(&name)),
-                        token.text_range(),
-                    );
-                    if let Some(finding) = self.findings.last_mut() {
-                        finding.suggestion = near.map(str::to_owned);
-                    }
-                }
-            }
-            return;
-        }
-        let events: Vec<&EventType> = if ctx.event_types.is_empty() {
-            if ctx.profile != Profile::Search {
+            if let Some(event) = catalog.event_type(&name) {
+                self.events = vec![event];
                 return;
             }
-            catalog.data().event_types.iter().collect()
+            self.unknown_event = true;
+            let near = suggest::closest(&name, catalog.event_type_names());
+            let hint = near.map_or_else(String::new, |n| format!(": did you mean `{n}`?"));
+            self.findings.push(Finding {
+                code: codes::LEQL_UNKNOWN_EVENT_TYPE,
+                severity: Severity::Warning,
+                message: format!(
+                    "the catalogue has no event type `{}`, so its keys are not checked{hint}",
+                    shorten(&name)
+                ),
+                span: span(token.text_range()),
+                suggestion: near.map(str::to_owned),
+            });
+            return;
+        }
+        self.events = if ctx.event_types.is_empty() {
+            if ctx.profile == Profile::Search {
+                catalog.data().event_types.iter().collect()
+            } else {
+                Vec::new()
+            }
         } else {
             ctx.event_types
                 .iter()
                 .filter_map(|name| catalog.event_type(name))
                 .collect()
         };
-        if !events.is_empty() {
-            self.scope = Some(Scope {
-                events,
-                severity: if ctx.profile == Profile::Search {
-                    Severity::Warning
-                } else {
-                    Severity::Error
-                },
-            });
-        }
     }
 
     fn finish(mut self) -> Vec<Finding> {
         let start = TextRange::empty(0.into());
         match self.profile {
             Profile::Rule => {
-                if !self.seen[0] {
+                if !self.seen[FROM] {
                     self.error(
                         codes::LEQL_RULE_NEEDS_FROM,
                         "a detection rule starts with `from(event_type = …)`",
                         start,
                     );
                 }
-                if !self.seen[2] {
+                if !self.tests_key {
                     self.error(
                         codes::LEQL_RULE_NEEDS_WHERE,
-                        "a detection rule needs one `where(…)`",
+                        "a detection rule needs a `where(…)` that tests a key",
                         start,
                     );
                 }
             }
             Profile::Exception => {
-                if !self.seen[2] {
+                if !self.tests_key {
                     self.error(
                         codes::LEQL_RULE_NEEDS_WHERE,
-                        "an exception is one `where(…)`",
+                        "an exception is one `where(…)` that tests a key",
                         start,
                     );
                 }
@@ -263,12 +300,17 @@ impl<'c> Walker<'c> {
                 }
             }
         }
+        self.havings();
         self.unknown_keys();
         if let Some(range) = self.asked {
             let why = if self.catalog.is_none() {
                 Some("no Rapid7 catalogue is synced")
-            } else if self.profile == Profile::Exception && self.scope.is_none() {
-                Some("the exception's event type is not known here")
+            } else if self.events.is_empty()
+                && !self.unknown_event
+                // A rule with no `from` has its error.
+                && (self.profile != Profile::Rule || self.seen[FROM])
+            {
+                Some("the event type is not known here")
             } else {
                 None
             };
@@ -281,26 +323,56 @@ impl<'c> Walker<'c> {
                 );
             }
         }
+        // What stands inside an `IP(…)` written on its own is that one mistake.
+        let bare = std::mem::take(&mut self.bare_ip);
+        self.findings.retain(|f| {
+            !matches!(
+                f.code,
+                codes::LEQL_KEYWORD_IN_RULE | codes::LEQL_IMPLICIT_AND
+            ) || !bare.iter().any(|r| {
+                f.span.start >= usize::from(r.start()) && f.span.start < usize::from(r.end())
+            })
+        });
         self.findings
             .sort_by_key(|f| (f.span.start, f.span.end, f.code));
         self.findings
     }
 
+    /// `leql_having`: each function a `having` names is one the query calculates. A query with
+    /// no `calculate` counts, as Rapid7's own `groupby(user) having(count>15)` does.
+    fn havings(&mut self) {
+        if self.profile != Profile::Search {
+            return;
+        }
+        for (function, range) in std::mem::take(&mut self.having) {
+            let counted = self.calculated.is_empty() && function.name == "count";
+            if !counted && !self.calculated.contains(&function) {
+                self.error(
+                    codes::LEQL_HAVING,
+                    format!(
+                        "`having` tests `{}`, which the query does not calculate: add the \
+                         same function in `calculate(…)`",
+                        function.name
+                    ),
+                    range,
+                );
+            }
+        }
+    }
+
     fn unknown_keys(&mut self) {
         let unknown = std::mem::take(&mut self.unknown);
-        let Some((severity, names, events)) = self.scope.as_ref().map(|scope| {
-            let names: Vec<&'c str> = scope
-                .events
-                .iter()
-                .flat_map(|e| &e.keys)
-                .flat_map(|k| {
-                    std::iter::once(k.path.as_str()).chain(k.aliases.iter().map(String::as_str))
-                })
-                .collect();
-            (scope.severity, names, scope.events.clone())
-        }) else {
+        if unknown.is_empty() {
             return;
-        };
+        }
+        let events = self.events.clone();
+        let names: Vec<&'c str> = events
+            .iter()
+            .flat_map(|e| &e.keys)
+            .flat_map(|k| {
+                std::iter::once(k.path.as_str()).chain(k.aliases.iter().map(String::as_str))
+            })
+            .collect();
         let target = match events.as_slice() {
             [event] => format!("the event type `{}`", event.name),
             _ => "any event type of the search".to_owned(),
@@ -317,7 +389,7 @@ impl<'c> Walker<'c> {
             let hint = near.map_or_else(String::new, |n| format!(": did you mean `{n}`?"));
             self.findings.push(Finding {
                 code: codes::LEQL_UNKNOWN_KEY,
-                severity,
+                severity: Severity::Warning,
                 message: format!("`{}` is not a key of {target}{hint}", shorten(&name)),
                 span: span(range),
                 suggestion: near.map(str::to_owned),
@@ -337,12 +409,12 @@ impl<'c> Walker<'c> {
             return Vec::new();
         }
         self.asked.get_or_insert(token.text_range());
-        let Some(scope) = &self.scope else {
+        if self.events.is_empty() {
             return Vec::new();
-        };
+        }
         let mut known = Vec::new();
         let mut open = false;
-        for &event in &scope.events {
+        for &event in &self.events {
             match event.lookup(&name) {
                 Lookup::Known(keys) => known.extend(keys),
                 Lookup::Open => open = true,
@@ -366,23 +438,33 @@ impl<'c> Walker<'c> {
             self.clause(node, rank);
         }
         match kind {
-            K::AND_EXPR if self.profile == Profile::Rule => self.implicit_and(node),
+            K::AND_EXPR if self.profile != Profile::Search => self.implicit_and(node),
+            K::OR_EXPR => self.not_precedence(node),
+            K::KEYWORD_SEARCH => self.keyword(node),
+            K::LOOSE_MODIFIER if self.profile == Profile::Rule => self.warning(
+                codes::LEQL_LOOSE_IN_RULE,
+                "Rapid7 documents `loose` for searches, not for detection rules",
+                node.text_range(),
+            ),
             K::OPERATOR => {
                 if let Some(op) = ast::Operator::cast(node.clone()) {
                     self.negation(&op);
                 }
             }
             K::CONDITION => {
+                self.tests_key = true;
                 if let Some(condition) = ast::Condition::cast(node.clone()) {
                     self.condition(&condition);
                 }
             }
             K::PRESENCE => {
+                self.tests_key = true;
                 if let Some(key) = ast::Presence::cast(node.clone()).and_then(|p| p.key()) {
                     self.key(&key);
                 }
             }
             K::KEY_COMPARISON => {
+                self.tests_key = true;
                 if let Some(c) = ast::KeyComparison::cast(node.clone()) {
                     for key in [c.left(), c.right()].into_iter().flatten() {
                         self.key(&key);
@@ -412,9 +494,10 @@ impl<'c> Walker<'c> {
             }
             K::FUNCTION_CALL => {
                 if let Some(call) = ast::FunctionCall::cast(node.clone()) {
-                    self.function(&call);
+                    self.function(&call, parent);
                 }
             }
+            K::HAVING_CLAUSE => self.having_value(node),
             K::LIMIT_CLAUSE | K::TIMESLICE_CLAUSE | K::IP_CALL => self.literal_checks(node),
             _ => {}
         }
@@ -426,7 +509,7 @@ impl<'c> Walker<'c> {
             K::LIMIT_CLAUSE => {
                 if let Some(limit) = ast::LimitClause::cast(node.clone()) {
                     for token in limit.literals().filter_map(|l| l.text()) {
-                        if !token.text().parse::<u64>().is_ok_and(|n| n > 0) {
+                        if number::integer(token.text()).is_none_or(|n| n <= 0) {
                             self.error(
                                 codes::LEQL_PARSE_ERROR,
                                 "`limit` takes whole numbers above 0",
@@ -440,13 +523,14 @@ impl<'c> Walker<'c> {
                 if let Some(token) = ast::TimesliceClause::cast(node.clone())
                     .and_then(|c| c.literal())
                     .and_then(|l| l.text())
-                    && !is_timeslice(token.text())
+                    && number::timeslice(token.text()).is_none()
                 {
                     self.error(
-                        codes::LEQL_PARSE_ERROR,
+                        codes::LEQL_TIMESLICE,
                         format!(
-                            "`timeslice` takes 1 to {MAX_TIMESLICES} intervals, or a \
-                                 duration such as `30m` (s, m, h, d)"
+                            "`timeslice` takes 1 to {} intervals, or a duration such as `30m` \
+                             (s, m, h, d)",
+                            number::MAX_INTERVALS
                         ),
                         token.text_range(),
                     );
@@ -456,17 +540,98 @@ impl<'c> Walker<'c> {
                 if let Some(token) = ast::IpCall::cast(node.clone())
                     .and_then(|c| c.block())
                     .and_then(|l| l.text())
-                    && !is_cidr(&unquote(token.text()))
+                    && number::cidr(&unquote(token.text())).is_none()
                 {
                     self.error(
                         codes::LEQL_BAD_CIDR,
                         "`IP()` takes an IPv4 block with a prefix from /1 to /32, such as \
-                             `IP(10.0.0.0/8)`",
+                         `IP(10.0.0.0/8)`",
                         token.text_range(),
                     );
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A term with no key. `IP(…)` on its own is its own mistake.
+    fn keyword(&mut self, node: &SyntaxNode) {
+        let Some(token) = node.first_token() else {
+            return;
+        };
+        if token.kind() == K::WORD && token.text().eq_ignore_ascii_case("ip") {
+            let mut after = std::iter::successors(token.next_token(), SyntaxToken::next_token)
+                .skip_while(|t| t.kind() == K::WHITESPACE);
+            if after.next().is_some_and(|t| t.kind() == K::L_PAREN) {
+                let mut open = 1_usize;
+                let close = after.find(|t| {
+                    match t.kind() {
+                        K::L_PAREN => open += 1,
+                        K::R_PAREN => open -= 1,
+                        _ => {}
+                    }
+                    open == 0
+                });
+                let end = close.map_or_else(|| token.text_range(), |t| t.text_range());
+                let range = token.text_range().cover(end);
+                self.error(
+                    codes::LEQL_BAD_CIDR,
+                    "`IP()` stands only as the value of a key, such as `source_ip = IP(10.0.0.0/8)`",
+                    range,
+                );
+                self.bare_ip.push(range);
+                return;
+            }
+        }
+        if self.profile != Profile::Search {
+            self.error(
+                codes::LEQL_KEYWORD_IN_RULE,
+                "a detection rule cannot search by keyword: test a key, such as `key = value`",
+                node.text_range(),
+            );
+        }
+    }
+
+    /// `NOT` in an operand of an `OR` that another operand follows: no parentheses say which
+    /// binds first.
+    fn not_precedence(&mut self, node: &SyntaxNode) {
+        let mut operands = node.children().peekable();
+        while let Some(operand) = operands.next() {
+            if operands.peek().is_none() {
+                return;
+            }
+            let negated = match operand.kind() {
+                K::NOT_EXPR => Some(operand),
+                K::AND_EXPR => operand.children().find(|c| c.kind() == K::NOT_EXPR),
+                _ => None,
+            };
+            if let Some(negated) = negated {
+                self.warning(
+                    codes::LEQL_NOT_PRECEDENCE,
+                    "Rapid7 does not say whether `NOT` binds before `OR`: add parentheses",
+                    negated.text_range(),
+                );
+            }
+        }
+    }
+
+    /// `having` compares with a number.
+    fn having_value(&mut self, node: &SyntaxNode) {
+        let Some(value) = ast::HavingClause::cast(node.clone()).and_then(|h| h.value()) else {
+            return;
+        };
+        let number = match &value {
+            ast::Value::Literal(literal) => literal
+                .text()
+                .is_some_and(|t| t.text().parse::<f64>().is_ok_and(f64::is_finite)),
+            _ => false,
+        };
+        if !number {
+            self.error(
+                codes::LEQL_PARSE_ERROR,
+                "`having` compares with a number",
+                value.syntax().text_range(),
+            );
         }
     }
 
@@ -478,12 +643,13 @@ impl<'c> Walker<'c> {
             .first_token()
             .map_or_else(|| node.text_range(), |t| t.text_range());
         let repeated = self.seen.get(rank).copied().unwrap_or(false);
+        let first = self.seen == [false; 9];
         if let Some(seen) = self.seen.get_mut(rank) {
             *seen = true;
         }
         let allowed = match self.profile {
-            Profile::Rule => matches!(kind, K::FROM_CLAUSE | K::WHERE_CLAUSE),
-            Profile::Exception => kind == K::WHERE_CLAUSE,
+            Profile::Rule => matches!(rank, FROM | WHERE),
+            Profile::Exception => rank == WHERE,
             Profile::Search => true,
         };
         if !allowed {
@@ -503,19 +669,50 @@ impl<'c> Walker<'c> {
             );
             return;
         }
-        if repeated {
+        if repeated && matches!(rank, FROM | SELECT | WHERE) {
             self.error(
+                codes::LEQL_PARSE_ERROR,
+                format!("a query has one `{name}`"),
+                range,
+            );
+            return;
+        }
+        if rank == SELECT {
+            if !first {
+                self.error(codes::LEQL_SELECT, "`select` is the first clause", range);
+            }
+        } else if matches!(rank, GROUPBY | CALCULATE) && self.seen[SELECT] {
+            self.error(
+                codes::LEQL_SELECT,
+                format!("`select` cannot be used with `{name}`"),
+                range,
+            );
+        }
+        if rank == FROM {
+            if self.seen[WHERE] {
+                self.error(
+                    codes::LEQL_PARSE_ERROR,
+                    "`from` comes before `where`",
+                    range,
+                );
+            }
+            return;
+        }
+        if rank == SELECT {
+            return;
+        }
+        if repeated {
+            self.warning(
                 codes::LEQL_CLAUSE_ORDER,
                 format!("`{name}` is written twice"),
                 range,
             );
         } else if self.last_rank.is_some_and(|last| rank < last) {
-            let message = if kind == K::FROM_CLAUSE {
-                "`from` comes first".to_owned()
-            } else {
-                format!("`{name}` is out of order: Rapid7 reads {ORDER}")
-            };
-            self.error(codes::LEQL_CLAUSE_ORDER, message, range);
+            self.warning(
+                codes::LEQL_CLAUSE_ORDER,
+                format!("`{name}` is out of the reference's order: {ORDER}"),
+                range,
+            );
         }
         self.last_rank = self.last_rank.max(Some(rank));
     }
@@ -564,7 +761,7 @@ impl<'c> Walker<'c> {
         }
     }
 
-    fn function(&mut self, call: &ast::FunctionCall) {
+    fn function(&mut self, call: &ast::FunctionCall, parent: Option<K>) {
         if let Some(token) = call.percentile().and_then(|l| l.text())
             && !token
                 .text()
@@ -579,6 +776,13 @@ impl<'c> Walker<'c> {
         }
         if let Some(key) = call.key() {
             self.key(&key);
+        }
+        if let Some(function) = Function::of(call) {
+            if parent == Some(K::HAVING_CLAUSE) {
+                self.having.push((function, call.syntax().text_range()));
+            } else {
+                self.calculated.push(function);
+            }
         }
     }
 
@@ -638,9 +842,6 @@ impl<'c> Walker<'c> {
     /// `leql_type_mismatch`: whether one was found. A key two event types type differently
     /// passes when any of them takes the condition.
     fn types(&mut self, keys: &[&Key], op: K, values: &[Written]) -> bool {
-        let Some(severity) = self.scope.as_ref().map(|s| s.severity) else {
-            return false;
-        };
         let Some(first) = keys.first() else {
             return false;
         };
@@ -655,113 +856,94 @@ impl<'c> Walker<'c> {
                 | K::NOT_GT
                 | K::NOT_GT_EQ
         );
-        let equality = matches!(op, K::EQ | K::NEQ | K::IN_KW | K::IIN_KW);
         let name = shorten(&first.path);
-        let mut found = false;
         if ordering
             && keys
                 .iter()
                 .all(|k| matches!(k.kind, KeyType::Text | KeyType::Address | KeyType::Boolean))
             && let Some(value) = values.first()
         {
-            self.push(
+            self.warning(
                 codes::LEQL_TYPE_MISMATCH,
-                severity,
                 format!("`{name}` holds text: `>` and `<` compare numbers"),
                 value.range,
             );
             return true;
         }
-        let number = keys.iter().all(|k| k.kind == KeyType::Number);
+        let not_address = keys.iter().all(|k| {
+            matches!(
+                k.kind,
+                KeyType::Text | KeyType::Number | KeyType::Boolean | KeyType::Datetime
+            )
+        });
+        let mut found = false;
         for value in values {
-            let message = if value.kind == WrittenKind::Ip
-                && keys.iter().all(|k| {
-                    matches!(
-                        k.kind,
-                        KeyType::Text | KeyType::Number | KeyType::Boolean | KeyType::Datetime
-                    )
-                }) {
-                format!("`{name}` is not an address: `IP()` matches addresses")
-            } else if number
-                && (equality || ordering)
-                && value.kind == WrittenKind::Literal
-                && value.text != "null"
-                && value.text.parse::<f64>().is_err()
-            {
-                format!("`{name}` holds a number, not `{}`", shorten(&value.text))
-            } else {
-                continue;
-            };
-            found = true;
-            self.push(codes::LEQL_TYPE_MISMATCH, severity, message, value.range);
+            if value.kind == WrittenKind::Ip && not_address {
+                found = true;
+                self.warning(
+                    codes::LEQL_TYPE_MISMATCH,
+                    format!("`{name}` is not an address: `IP()` matches addresses"),
+                    value.range,
+                );
+            }
         }
         found
     }
 
-    /// `leql_unknown_value`: a value outside a closed list.
+    /// `leql_unknown_value`: a value outside a closed list ([`closed::unlisted`]).
     fn values(&mut self, keys: &[&'c Key], op: K, values: &[Written], loose: bool) {
-        let Some(severity) = self.scope.as_ref().map(|s| s.severity) else {
-            return;
-        };
-        if keys.iter().any(|k| k.values.is_empty()) {
+        if keys.is_empty() || keys.iter().any(|k| k.values.is_empty()) {
             return;
         }
-        let listed: BTreeSet<&str> = keys
-            .iter()
-            .flat_map(|k| k.values.iter().map(String::as_str))
-            .collect();
-        let (test, sensitive): (Test, bool) = match op {
-            K::EQ | K::NEQ | K::IN_KW => (Test::Equals, true),
-            K::IIN_KW => (Test::Equals, false),
-            K::CONTAINS_KW | K::CONTAINS_ANY_KW | K::CONTAINS_ALL_KW => (Test::Contains, true),
-            K::ICONTAINS_KW | K::ICONTAINS_ANY_KW | K::ICONTAINS_ALL_KW => (Test::Contains, false),
-            K::STARTS_WITH_KW | K::STARTS_WITH_ANY_KW => (Test::Starts, true),
-            K::ISTARTS_WITH_KW | K::ISTARTS_WITH_ANY_KW => (Test::Starts, false),
+        let (test, ignore_case) = match op {
+            K::EQ | K::NEQ | K::IN_KW => (Test::Equals, false),
+            K::IIN_KW => (Test::Equals, true),
+            K::CONTAINS_KW | K::CONTAINS_ANY_KW | K::CONTAINS_ALL_KW => (Test::Contains, false),
+            K::ICONTAINS_KW | K::ICONTAINS_ANY_KW | K::ICONTAINS_ALL_KW => (Test::Contains, true),
+            K::STARTS_WITH_KW | K::STARTS_WITH_ANY_KW => (Test::Starts, false),
+            K::ISTARTS_WITH_KW | K::ISTARTS_WITH_ANY_KW => (Test::Starts, true),
             _ => return,
         };
         // `loose` is a partial match in any case.
-        let (test, sensitive) = if loose {
-            (Test::Contains, false)
+        let (test, ignore_case) = if loose {
+            (Test::Contains, true)
         } else {
-            (test, sensitive)
+            (test, ignore_case)
         };
-        let fold = |s: &str, sensitive: bool| {
-            if sensitive {
-                s.to_owned()
-            } else {
-                s.to_lowercase()
-            }
-        };
-        let passes = |value: &Written, listed: &str| {
-            let sensitive = sensitive && !value.nocase;
-            let (have, want) = (fold(listed, sensitive), fold(&value.text, sensitive));
-            match test {
-                Test::Equals => have == want,
-                Test::Contains => have.contains(&want),
-                Test::Starts => have.starts_with(&want),
-            }
-        };
-        let literals: Vec<&Written> = values
+        let names: BTreeSet<&str> = keys
             .iter()
-            .filter(|v| v.kind == WrittenKind::Literal && v.text != "null")
+            .flat_map(|k| k.values.iter().map(String::as_str))
+            .collect();
+        let listed: Vec<Listed> = names
+            .iter()
+            .map(|&v| Listed {
+                written: v.to_owned(),
+                lower: v.to_lowercase(),
+            })
             .collect();
         let name = keys.first().map_or("", |k| k.path.as_str()).to_owned();
-        let all = matches!(op, K::CONTAINS_ALL_KW | K::ICONTAINS_ALL_KW);
-        for value in &literals {
-            if listed.iter().any(|l| passes(value, l)) {
+        for value in values {
+            if value.kind != WrittenKind::Literal || value.text == "null" {
                 continue;
             }
-            let near = suggest::closest(&value.text, listed.iter().copied());
+            let sought = Sought {
+                written: value.text.clone(),
+                lower: value.text.to_lowercase(),
+            };
+            if !closed::unlisted(&listed, &sought, test, ignore_case || value.nocase) {
+                continue;
+            }
+            let near = suggest::closest(&value.text, names.iter().copied());
             let hint = near.map_or_else(
                 || {
-                    let some: Vec<&str> = listed.iter().copied().take(8).collect();
+                    let some: Vec<&str> = names.iter().copied().take(8).collect();
                     format!(": it takes {}", some.join(", "))
                 },
                 |n| format!(": did you mean `{n}`?"),
             );
             self.findings.push(Finding {
                 code: codes::LEQL_UNKNOWN_VALUE,
-                severity,
+                severity: Severity::Error,
                 message: format!(
                     "`{}` is not a value of `{}`{hint}",
                     shorten(&value.text),
@@ -771,27 +953,7 @@ impl<'c> Walker<'c> {
                 suggestion: near.map(str::to_owned),
             });
         }
-        if all
-            && literals.len() > 1
-            && literals.iter().all(|v| listed.iter().any(|l| passes(v, l)))
-            && !listed.iter().any(|l| literals.iter().all(|v| passes(v, l)))
-            && let Some(first) = literals.first()
-        {
-            self.push(
-                codes::LEQL_UNKNOWN_VALUE,
-                severity,
-                format!("no value of `{}` contains all of these", shorten(&name)),
-                first.range,
-            );
-        }
     }
-}
-
-#[derive(Clone, Copy)]
-enum Test {
-    Equals,
-    Contains,
-    Starts,
 }
 
 /// The values written in `value`. A list holds no list, so this recurses once at most.
@@ -838,7 +1000,7 @@ fn written(value: ast::Value, nocase: bool, out: &mut Vec<Written>) {
 fn re2_refusal(pattern: &str) -> Option<String> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut rewritten = String::new();
-    if re2::check(&chars, Dialect::YARAL, &mut rewritten).is_err() {
+    if re2::check(&chars, Dialect::LEQL, &mut rewritten).is_err() {
         return Some("it is not RE2 syntax".to_owned());
     }
     match regex_syntax::Parser::new().parse(&rewritten) {
@@ -847,23 +1009,4 @@ fn re2_refusal(pattern: &str) -> Option<String> {
         Err(regex_syntax::Error::Translate(e)) => Some(e.kind().to_string()),
         Err(_) => Some("it does not parse".to_owned()),
     }
-}
-
-/// `60`, or `30m`.
-fn is_timeslice(text: &str) -> bool {
-    match text.strip_suffix(['s', 'm', 'h', 'd']) {
-        Some(n) => n.parse::<u64>().is_ok_and(|n| n > 0),
-        None => text
-            .parse::<u32>()
-            .is_ok_and(|n| (1..=MAX_TIMESLICES).contains(&n)),
-    }
-}
-
-/// An IPv4 block `a.b.c.d/n`, `n` from 1 to 32.
-fn is_cidr(text: &str) -> bool {
-    text.split_once('/').is_some_and(|(address, prefix)| {
-        address.parse::<std::net::Ipv4Addr>().is_ok()
-            && prefix.bytes().all(|b| b.is_ascii_digit())
-            && prefix.parse::<u8>().is_ok_and(|n| (1..=32).contains(&n))
-    })
 }

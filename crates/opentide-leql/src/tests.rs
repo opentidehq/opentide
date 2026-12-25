@@ -76,8 +76,11 @@ fn a_parse_error_is_the_only_finding() {
         "",
         "from(event_type = x) where(a)",
         "where(a) calculate(median:b)",
-        "where(a) timeslice(201)",
-        "where(a) timeslice(0)",
+        "where(a) where(b)",
+        "where(a) from(event_type = x)",
+        "select(a) select(b)",
+        "where(a) having(count > x)",
+        "where(a) having(count IN [1])",
         "where(a) limit(x)",
         "where(a) calculate(percentile(101):b)",
     ] {
@@ -87,14 +90,12 @@ fn a_parse_error_is_the_only_finding() {
             "{source}"
         );
     }
-    assert!(plain("where(a) timeslice(200)", Profile::Search).is_empty());
-    assert!(plain("where(a) timeslice(10m)", Profile::Search).is_empty());
 }
 
 #[test]
 fn a_rule_needs_from_and_where() {
     assert_eq!(
-        found("where(a)", Profile::Rule),
+        found("where(forced=true)", Profile::Rule),
         [codes::LEQL_RULE_NEEDS_FROM]
     );
     assert_eq!(
@@ -104,6 +105,11 @@ fn a_rule_needs_from_and_where() {
     assert_eq!(
         found("", Profile::Exception),
         [codes::LEQL_RULE_NEEDS_WHERE]
+    );
+    // A `where` that tests no key.
+    assert_eq!(
+        found("from(event_type = door_entry) where(/x/)", Profile::Rule),
+        [codes::LEQL_RULE_NEEDS_WHERE, codes::LEQL_KEYWORD_IN_RULE]
     );
 }
 
@@ -151,8 +157,7 @@ fn clauses_come_in_order() {
     for source in [
         "calculate(count) where(a)",
         "where(a) limit(1) sort(asc)",
-        "where(a) where(b)",
-        "where(a) select(b)",
+        "where(a) limit(1) limit(2)",
     ] {
         assert_eq!(
             plain(source, Profile::Search),
@@ -165,9 +170,8 @@ fn clauses_come_in_order() {
             "where(forced=true) from(event_type = door_entry)",
             Profile::Rule
         ),
-        [codes::LEQL_CLAUSE_ORDER]
+        [codes::LEQL_PARSE_ERROR]
     );
-    assert!(plain("select(a) where(b) limit(2)", Profile::Search).is_empty());
 }
 
 #[test]
@@ -203,6 +207,7 @@ fn cidr_blocks() {
         "10.0.0/8",
         "fc00::/7",
         "10.0.0.0/+8",
+        "99999999999999999999.0.0.0/8",
     ] {
         assert_eq!(
             plain(&format!("where(a = IP({block}))"), Profile::Search),
@@ -268,7 +273,10 @@ fn unknown_event_type_suggests_the_nearest() {
         Profile::Rule,
     );
     assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(out[0].code, codes::LEQL_UNKNOWN_EVENT_TYPE);
+    assert_eq!(
+        (out[0].code, out[0].severity),
+        (codes::LEQL_UNKNOWN_EVENT_TYPE, Severity::Warning)
+    );
     assert_eq!(out[0].suggestion.as_deref(), Some("door_entry"));
 }
 
@@ -279,7 +287,7 @@ fn unknown_keys() {
         Profile::Rule,
     );
     assert_eq!(out[0].code, codes::LEQL_UNKNOWN_KEY);
-    assert_eq!(out[0].severity, Severity::Error);
+    assert_eq!(out[0].severity, Severity::Warning);
     assert_eq!(out[0].suggestion.as_deref(), Some("badge_holder"));
     for condition in [
         "nope/",
@@ -350,7 +358,6 @@ fn unknown_values() {
         "result STARTS-WITH denied",
         "result ICONTAINS xyz",
         "result ICONTAINS-ANY [bad, xyz]",
-        "result CONTAINS-ALL [PIN, EXPIRED]",
         "door.zone = ROOF",
     ] {
         assert_eq!(rule(condition), [codes::LEQL_UNKNOWN_VALUE], "{condition}");
@@ -359,8 +366,8 @@ fn unknown_values() {
         "result = GRANTED",
         "result = 'DENIED_EXPIRED'",
         "result IIN [granted]",
+        "result CONTAINS-ALL [PIN, EXPIRED]",
         "result = NOCASE(granted)",
-        "result = grant, loose",
         "result ISTARTS-WITH \"denied\"",
         "result CONTAINS BAD",
         "result CONTAINS-ALL [DENIED, PIN]",
@@ -382,9 +389,6 @@ fn type_mismatches() {
         "note > 1",
         "result <= 1",
         "reader_ip > 1",
-        "attempts > many",
-        "attempts = many",
-        "attempts IN [1, two]",
         "note = IP(10.0.0.0/8)",
         "attempts = IP(10.0.0.0/8)",
     ] {
@@ -392,6 +396,7 @@ fn type_mismatches() {
     }
     for condition in [
         "attempts > 3",
+        "attempts = many",
         "attempts = \"3\"",
         "timestamp > 1700000000000",
         "reader_ip = IP(10.0.0.0/8)",
@@ -534,4 +539,242 @@ fn sync_fetches_every_schema_and_records_date_and_hash() {
     );
     let failed = sync("d", |_| Err("offline".to_owned()));
     assert!(matches!(failed, Err(SyncError::Fetch { .. })));
+}
+
+#[test]
+fn timeslices() {
+    for slice in ["0", "201", "1w", "10M", "0s", "1h30m", "-5"] {
+        assert_eq!(
+            plain(&format!("where(a) timeslice({slice})"), Profile::Search),
+            [codes::LEQL_TIMESLICE],
+            "{slice}"
+        );
+    }
+    for slice in ["1", "200", "10m", "90s", "2h", "1d"] {
+        assert!(
+            plain(&format!("where(a) timeslice({slice})"), Profile::Search).is_empty(),
+            "{slice}"
+        );
+    }
+}
+
+#[test]
+fn a_rule_searches_no_keyword() {
+    for term in ["evil.exe", "\"evil\"", "/evil/i"] {
+        assert_eq!(
+            rule(&format!("forced=true AND {term}")),
+            [codes::LEQL_KEYWORD_IN_RULE],
+            "{term}"
+        );
+        assert_eq!(
+            plain(&format!("where(forced=true OR {term})"), Profile::Exception),
+            [codes::LEQL_KEYWORD_IN_RULE],
+            "{term}"
+        );
+        assert!(plain(&format!("where({term})"), Profile::Search).is_empty());
+    }
+}
+
+/// The Custom Detection Rules FAQ's own refused example.
+#[test]
+fn the_faq_example_is_refused() {
+    let source = "from(event_type = ingress_auth)\nwhere(\"result\" = \"FAILED_BAD_PASSWORD\" \
+                  \"geoip_country_name\" != \"United States\")";
+    assert_eq!(plain(source, Profile::Rule), [codes::LEQL_IMPLICIT_AND]);
+    let fixed = source.replace("\" \"geoip", "\" AND \"geoip");
+    assert!(plain(&fixed, Profile::Rule).is_empty());
+    assert_eq!(
+        plain("where(a=1 b=2)", Profile::Exception),
+        [codes::LEQL_IMPLICIT_AND]
+    );
+}
+
+#[test]
+fn not_before_an_open_or_is_a_warning() {
+    for source in [
+        "where(NOT a=1 OR b=2)",
+        "where(a=1 NOT b=2 OR c=3)",
+        "where(c=3 OR NOT (a=1) OR b=2)",
+    ] {
+        let out = findings(source, &Context::default());
+        let found: Vec<_> = out
+            .iter()
+            .filter(|f| f.code == codes::LEQL_NOT_PRECEDENCE)
+            .collect();
+        assert_eq!(found.len(), 1, "{source}: {out:?}");
+        assert_eq!(found[0].severity, Severity::Warning);
+    }
+    for source in [
+        "where(a=1 OR NOT b=2)",
+        "where((NOT a=1) OR b=2)",
+        "where(a=1 NOT (b=2 OR c=3))",
+        "where(a=1 AND NOT b=2)",
+    ] {
+        assert!(plain(source, Profile::Search).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn loose_in_a_rule_is_a_warning() {
+    let out = run(
+        "from(event_type = door_entry) where(note = x, loose)",
+        Profile::Rule,
+    );
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(
+        (out[0].code, out[0].severity),
+        (codes::LEQL_LOOSE_IN_RULE, Severity::Warning)
+    );
+    assert!(plain("where(a = x, loose)", Profile::Search).is_empty());
+}
+
+#[test]
+fn select_is_first_and_alone() {
+    for source in [
+        "where(a) select(b)",
+        "select(a) groupby(b)",
+        "select(a) calculate(count)",
+    ] {
+        assert_eq!(
+            plain(source, Profile::Search),
+            [codes::LEQL_SELECT],
+            "{source}"
+        );
+    }
+    assert!(plain("select(a) where(b) limit(2)", Profile::Search).is_empty());
+}
+
+#[test]
+fn having_names_what_is_calculated() {
+    for source in [
+        "groupby(a) calculate(unique:b) having(unique:c > 1)",
+        "groupby(a) calculate(unique:b) having(sum:b > 1)",
+        "groupby(a) calculate(unique:b) having(count > 1)",
+        "groupby(a) having(sum:b > 1)",
+        "groupby(a) calculate(percentile(95):b) having(percentile(99):b > 1)",
+    ] {
+        assert_eq!(
+            plain(source, Profile::Search),
+            [codes::LEQL_HAVING],
+            "{source}"
+        );
+    }
+    for source in [
+        "groupby(a) calculate(unique:b) having(unique:b > 1)",
+        "groupby(a) having(count > 15)",
+        "groupby(a) calculate(COUNT) having(count > 15)",
+        "groupby(a) calculate(pctl(95):b) having(percentile(95.0):b > 1)",
+        "groupby(a) calculate(sd:\"b\") having(standarddeviation:b > 1)",
+    ] {
+        assert!(plain(source, Profile::Search).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn an_ip_on_its_own_is_one_finding() {
+    for source in ["where(IP(10.0.0.0/8))", "where(a=1 AND ip (10.0.0.0/8))"] {
+        assert_eq!(
+            plain(source, Profile::Search),
+            [codes::LEQL_BAD_CIDR],
+            "{source}"
+        );
+    }
+    assert_eq!(
+        plain("where(IP(10.0.0.0/8))", Profile::Exception),
+        [codes::LEQL_RULE_NEEDS_WHERE, codes::LEQL_BAD_CIDR]
+    );
+}
+
+#[test]
+fn a_value_is_an_error_in_every_profile() {
+    for (source, profile) in [
+        ("where(result = NOPE)", Profile::Search),
+        (
+            "from(event_type = door_entry) where(result = NOPE)",
+            Profile::Rule,
+        ),
+    ] {
+        let out = run(source, profile);
+        assert_eq!(
+            (out[0].code, out[0].severity),
+            (codes::LEQL_UNKNOWN_VALUE, Severity::Error),
+            "{source}"
+        );
+    }
+}
+
+/// Each operator's test and case rule against the closed list (`GRANTED`, `DENIED_*`).
+#[test]
+fn each_operator_reads_a_closed_list_by_its_rule() {
+    // `loose` is partial and in any case (and a warning in a rule).
+    assert_eq!(rule("result = grant, loose"), [codes::LEQL_LOOSE_IN_RULE]);
+    for (condition, unknown) in [
+        ("result = granted", true),
+        ("result != granted", true),
+        ("result IN [granted]", true),
+        ("result NOT IIN [granted]", false),
+        ("result CONTAINS RANT", false),
+        ("result CONTAINS rant", true),
+        ("result ICONTAINS RaNt", false),
+        ("result ICONTAINS-ALL [rant, zzz]", true),
+        ("result STARTS-WITH GRAN", false),
+        ("result STARTS-WITH RANT", true),
+        ("result STARTS-WITH-ANY [GRAN, DEN]", false),
+        ("result ISTARTS-WITH gran", false),
+        ("result ISTARTS-WITH-ANY [rant]", true),
+    ] {
+        let expected: &[&str] = if unknown {
+            &[codes::LEQL_UNKNOWN_VALUE]
+        } else {
+            &[]
+        };
+        assert_eq!(rule(condition), expected, "{condition}");
+    }
+}
+
+#[test]
+fn a_search_over_unknown_log_sets_says_so() {
+    let catalog = catalog();
+    let context = Context {
+        profile: Profile::Search,
+        catalog: Some(&catalog),
+        event_types: &["nothing"],
+    };
+    assert_eq!(
+        findings("where(a = 1)", &context)[0].code,
+        codes::LEQL_CATALOGUE_NOT_SYNCED
+    );
+}
+
+#[test]
+fn same_query_reads_tokens() {
+    for (a, b) in [
+        (
+            "from(event_type = \"process_start_event\")where(osType = \"example\")",
+            "from(event_type=process_start_event) where(osType=\"example\")",
+        ),
+        (
+            "from(event_type = '''x''') where(a=1)",
+            "from(event_type = x)\nwhere( a = 1 )",
+        ),
+        ("where(a", "where(a"),
+    ] {
+        assert!(crate::same_query(a, b), "{a} / {b}");
+        assert!(crate::same_query(b, a), "{b} / {a}");
+    }
+    for (a, b) in [
+        ("where(a = 1)", "where(a = \"1\")"),
+        ("where(a = 1)", "WHERE(a = 1)"),
+        ("where(a = 1)", "where(a = 1) limit(1)"),
+        ("where(a b)", "where(ab)"),
+        ("where(a", "where( a"),
+        ("where(a)", "where(a"),
+        (
+            "from(event_type = x) where(a)",
+            "from(event_type = X) where(a)",
+        ),
+        ("where(event_type = \"x\")", "where(event_type = x)"),
+    ] {
+        assert!(!crate::same_query(a, b), "{a} / {b}");
+    }
 }
