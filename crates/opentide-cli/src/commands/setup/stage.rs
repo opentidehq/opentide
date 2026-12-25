@@ -513,7 +513,7 @@ mod tests {
     fn committing_an_unchanged_file_leaves_its_modification_time() {
         let dir = tempfile::tempdir().unwrap();
         let (same, other) = (dir.path().join("same.json"), dir.path().join("other.json"));
-        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let past = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         for path in [&same, &other] {
             std::fs::write(path, "{\r\n  // mine\r\n}\r\n").unwrap();
             std::fs::File::options()

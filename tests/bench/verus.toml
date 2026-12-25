@@ -21,6 +21,41 @@
 factor = 2.0
 slack_s = 30.0
 
+# About how long each crate takes on CI's runner (ubuntu-latest, 4 vCPU), in seconds, proving beside
+# the others: the median of five push runs of 24 December 2026 (one run for `opentide-lower`). It
+# plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
+# (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
+# time has clearly changed.
+[seconds]
+opentide-analysis = 6.3
+opentide-cassette = 4.1
+opentide-cli = 30.5
+opentide-compile = 49.0
+opentide-connectors = 44.8
+opentide-core = 101.1
+opentide-cql = 25.8
+opentide-datadog = 13.8
+opentide-dataset = 2.4
+opentide-ecs = 19.9
+opentide-eql = 12.4
+opentide-esql = 13.1
+opentide-exabeam = 9.7
+opentide-falco = 17.1
+opentide-highlight = 5.7
+opentide-kql = 21.3
+opentide-kuery = 40.0
+opentide-lsp = 14.1
+opentide-lucene = 18.5
+opentide-parse = 31.7
+opentide-s1ql = 11.4
+opentide-schema = 56.6
+opentide-sigma = 4.9
+opentide-spec = 7.0
+opentide-spl = 47.7
+opentide-workspace = 27.9
+opentide-yara = 4.7
+opentide-yaral = 9.5
+
 [budget]
 opentide-analysis = 5.7
 opentide-cassette = 3.7

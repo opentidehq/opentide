@@ -37,7 +37,7 @@ import os
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -427,6 +427,41 @@ def shard_crates(
     return [sorted(s) for s in shards if s]
 
 
+#: The proofs run in the fewest jobs (ci.yml's `verify`), up to PROOF_SHARDS, that each take about
+#: PROOF_TARGET_SECONDS, or little more than the slowest crate where that one takes longer.
+PROOF_SHARDS = 5
+PROOF_TARGET_SECONDS = 300.0
+#: Each verified crate's proving time on CI's runner. One the file does not name yet takes
+#: DEFAULT_PROOF_SECONDS.
+PROOF_SECONDS: Mapping[str, float] = tomllib.loads(
+    (ROOT / "tests" / "bench" / "verus.toml").read_text(encoding="utf-8")
+)["seconds"]
+DEFAULT_PROOF_SECONDS = 30.0
+
+
+def proof_time(seconds: Collection[float]) -> float:
+    """About how long one machine proves crates that take *seconds*: the slowest one after all
+    the others, which prove two at a time. Cargo starts the crates that most others need first,
+    and the slowest are needed by few."""
+    slowest = max(seconds, default=0.0)
+    return slowest + (sum(seconds) - slowest) / 2
+
+
+def proof_shards(crates: Iterable[str]) -> list[list[str]]:
+    """The verified *crates* in as many shards as the target asks for, each in xtask/verus.toml's
+    order: slowest first, each into the shard that is then done first."""
+    seconds = {c: PROOF_SECONDS.get(c, DEFAULT_PROOF_SECONDS) for c in crates}
+    target = max([PROOF_TARGET_SECONDS, *(1.1 * s for s in seconds.values())])
+    shards: list[list[str]] = []
+    for count in range(1, min(PROOF_SHARDS, len(seconds)) + 1):
+        shards = [[] for _ in range(count)]
+        for crate in sorted(seconds, key=lambda c: (-seconds[c], c)):
+            min(shards, key=lambda s: proof_time([seconds[c] for c in (*s, crate)])).append(crate)
+        if max(proof_time([seconds[c] for c in shard]) for shard in shards) <= target:
+            break
+    return [sorted(shard, key=VERIFIED.index) for shard in shards]
+
+
 #: The tests of `CHECKS["wiring"]`, which a shard of their own runs when xtask is not affected.
 WIRING_TESTS = (
     "duties",
@@ -533,12 +568,16 @@ class Plan:
                 out[area] = _bool(area in self.areas)
         for check in CHECKS:
             out[check] = _bool(check in self.checks)
-        # The `verify` job's crates: `-p` each affected verified crate, in
-        # xtask/verus.toml's order; empty for every one.
-        out["verify_packages"] = (
-            " ".join(f"-p {c}" for c in VERIFIED if c in self.proofs)
-            if "verify" in self.checks and self.proofs is not None
-            else ""
+        # The `verify` job's matrix (`1/3`), and what each of its jobs proves: `-p` each crate.
+        proved = set(VERIFIED) if self.proofs is None else self.proofs
+        proofs = proof_shards(proved) if "verify" in self.checks else []
+        names = [f"{index}/{len(proofs)}" for index in range(1, len(proofs) + 1)]
+        out["proof_names"] = json.dumps(names)
+        out["proofs"] = json.dumps(
+            {
+                name: " ".join(f"-p {crate}" for crate in shard)
+                for name, shard in zip(names, proofs, strict=True)
+            }
         )
         # The instruction counts change with any crate the analysis is built
         # from: opentide-analysis is in the reverse closure of each of them.
