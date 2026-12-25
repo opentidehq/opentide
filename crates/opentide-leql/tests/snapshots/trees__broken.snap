@@ -1,0 +1,24 @@
+---
+source: crates/opentide-leql/tests/trees.rs
+expression: "opentide_leql::debug_tree(query)"
+---
+QUERY@0..20
+  WHERE_CLAUSE@0..11
+    WHERE_KW@0..5 "where"
+    L_PAREN@5..6 "("
+    CONDITION@6..9
+      KEY_LIST@6..7
+        KEY@6..7
+          WORD@6..7 "a"
+      WHITESPACE@7..8 " "
+      OPERATOR@8..9
+        EQ@8..9 "="
+    WHITESPACE@9..10 " "
+    R_PAREN@10..11 ")"
+  WHITESPACE@11..12 " "
+  GROUPBY_CLAUSE@12..20
+    GROUPBY_KW@12..19 "groupby"
+    L_PAREN@19..20 "("
+9..10: expected a value
+20..20: expected a key
+20..20: expected `)`

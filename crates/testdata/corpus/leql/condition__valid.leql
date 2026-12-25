@@ -1,0 +1,2 @@
+# prod:condition valid
+where(my_key = 1.0e+03)

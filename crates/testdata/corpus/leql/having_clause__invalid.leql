@@ -1,0 +1,2 @@
+# prod:having_clause invalid
+where(a) groupby(user) having(count)

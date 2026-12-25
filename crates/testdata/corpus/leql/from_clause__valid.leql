@@ -1,0 +1,3 @@
+# prod:from_clause valid
+from(event_type = ingress_auth)
+where(result ISTARTS-WITH "FAILED" AND service = "VPN")

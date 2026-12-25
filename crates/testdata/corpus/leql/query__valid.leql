@@ -1,0 +1,2 @@
+# prod:query valid
+where(result = DENIED) groupby(door) calculate(count) sort(desc) limit(10)

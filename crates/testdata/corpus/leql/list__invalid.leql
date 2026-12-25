@@ -1,0 +1,2 @@
+# prod:list invalid
+where(key IN [])

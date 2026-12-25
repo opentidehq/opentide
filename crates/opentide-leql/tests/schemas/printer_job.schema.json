@@ -1,0 +1,22 @@
+{
+ "type": "object",
+ "properties": {
+  "badge_holder": {
+   "type": "string"
+  },
+  "result": {
+   "type": "string",
+   "enum": [
+    "PRINTED",
+    "JAMMED"
+   ]
+  },
+  "page_count": {
+   "type": "string",
+   "pattern": "\\d+"
+  },
+  "reader_ip": {
+   "type": "string"
+  }
+ }
+}

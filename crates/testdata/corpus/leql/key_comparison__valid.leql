@@ -1,0 +1,2 @@
+# prod:key_comparison valid
+where(key1==key2, loose)

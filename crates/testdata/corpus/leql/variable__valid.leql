@@ -1,0 +1,2 @@
+# prod:variable valid
+where(source_user IIN ${watchlist})

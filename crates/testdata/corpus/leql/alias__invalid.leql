@@ -1,0 +1,2 @@
+# prod:alias invalid
+select(hostname as) where(a)

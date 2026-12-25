@@ -1,0 +1,2 @@
+# prod:regex valid
+where(date=/05\/\d{2}\/2023/)

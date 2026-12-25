@@ -1,0 +1,2 @@
+# prod:list valid
+where(source_address IN [IP(10.0.0.0/24), IP(192.168.0.0/24)])

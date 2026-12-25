@@ -1,0 +1,2 @@
+# prod:select_clause invalid
+select() where(a)

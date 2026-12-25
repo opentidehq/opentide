@@ -1,0 +1,2 @@
+# prod:sort_clause invalid
+groupby(a) sort(up)

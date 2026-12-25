@@ -144,7 +144,7 @@ tiers = [
     ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-ocsf", "opentide-mir", "opentide-cassette"],
     ["opentide-kql", "opentide-spl", "opentide-kuery", "opentide-falco", "opentide-cql",
      "opentide-yara", "opentide-yaral", "opentide-exabeam", "opentide-datadog",
-     "opentide-s1ql", "opentide-sigma"],
+     "opentide-s1ql", "opentide-sigma", "opentide-leql"],
     ["opentide-lucene"],
     ["opentide-esql", "opentide-eql"],
     ["opentide-schema"],

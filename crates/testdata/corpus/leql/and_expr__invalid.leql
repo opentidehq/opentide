@@ -1,0 +1,2 @@
+# prod:and_expr invalid
+where(a = 1 AND)

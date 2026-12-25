@@ -1,0 +1,2 @@
+# prod:key valid
+where(key.*.field1.* = value)

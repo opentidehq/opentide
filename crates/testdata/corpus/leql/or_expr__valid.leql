@@ -1,0 +1,2 @@
+# prod:or_expr valid
+where((city = London OR city = Dublin) AND action = login)

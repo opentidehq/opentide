@@ -1,0 +1,2 @@
+# prod:select_item invalid
+select(username as) where(a)

@@ -1,0 +1,2 @@
+# prod:timeslice_clause invalid
+where(a) calculate(count) timeslice()

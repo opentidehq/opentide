@@ -32,6 +32,7 @@ members = [
     "crates/opentide-yaral",
     "crates/opentide-datadog",
     "crates/opentide-s1ql",
+    "crates/opentide-leql",
     "crates/opentide-sigma",
     "crates/opentide-schema-derive",
     "crates/opentide-schema",
@@ -89,6 +90,7 @@ opentide-yaral = { path = "crates/opentide-yaral", version = "=1.5.2" }
 opentide-datadog = { path = "crates/opentide-datadog", version = "=1.5.2" }
 opentide-s1ql = { path = "crates/opentide-s1ql", version = "=1.5.2" }
 opentide-sigma = { path = "crates/opentide-sigma", version = "=1.5.2" }
+opentide-leql = { path = "crates/opentide-leql", version = "=1.5.2" }
 opentide-schema = { path = "crates/opentide-schema", version = "=1.5.2" }
 opentide-schema-derive = { path = "crates/opentide-schema-derive", version = "=1.5.2" }
 opentide-workspace = { path = "crates/opentide-workspace", version = "=1.5.2" }

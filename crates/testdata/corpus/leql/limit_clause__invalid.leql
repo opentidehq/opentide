@@ -1,0 +1,2 @@
+# prod:limit_clause invalid
+groupby(a) limit()

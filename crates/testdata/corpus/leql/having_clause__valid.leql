@@ -1,0 +1,2 @@
+# prod:having_clause valid
+where(result = FAILED_BAD_PASSWORD) groupby(user) calculate(unique:geoip_country_name) having(unique:geoip_country_name>1)

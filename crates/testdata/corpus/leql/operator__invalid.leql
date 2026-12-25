@@ -1,0 +1,2 @@
+# prod:operator invalid
+where(key1, key2 NOT STARTS-WITH)

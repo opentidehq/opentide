@@ -76,7 +76,12 @@ pub const DECLARED_DATASET_CODES: [&str; 3] = [
 
 /// Code prefix, then the language and the reference a finding without a
 /// suggestion points at.
-pub const ENGINE_REFERENCES: [(&str, &str, &str); 17] = [
+pub const ENGINE_REFERENCES: [(&str, &str, &str); 18] = [
+    (
+        "leql_",
+        "LEQL",
+        "https://docs.rapid7.com/insightidr/components-for-building-a-query/",
+    ),
     ("kql_", "KQL", "https://learn.microsoft.com/kusto/query/"),
     (
         "spl_",

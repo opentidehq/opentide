@@ -1,0 +1,2 @@
+# prod:keyword_search valid
+where(/error/i OR "Amazon Boardman")
