@@ -14,11 +14,18 @@ use opentide_schema::objects::platform::SysdigConfig;
 use opentide_schema::objects::platform::falco_text::{
     check_position_names, join_lines, substitute_macros,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_schema::objects::platform::sysdig::{SysdigException, SysdigList, SysdigMacro};
 
 use crate::config::Tenant;
 use crate::deploy;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
+#[cfg(verus_keep_ghost)]
+use crate::request::{
+    as_set, filled_or, members_at, only, text_at, text_set, texts_at, value_of, views, whole_at,
+};
+use crate::request::{copies, put, put_members, put_text, put_texts, put_whole};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::set;
@@ -26,6 +33,7 @@ use crate::{Context, attack, typed};
 use opentide_lower::falco::{Exception, Item, Strs};
 use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, Value};
+use vstd::prelude::*;
 
 /// The platform's display name, in a failure's message.
 pub const DISPLAY: &str = "Sysdig";
@@ -39,50 +47,84 @@ const PLATFORM: &str = PlatformId::Sysdig.as_str();
 const FALCO_KEYS: [&str; 3] = ["macros", "lists", "exceptions"];
 
 /// The priority of a rule with no `response`, or an unknown severity.
+#[verus_verify]
 pub const DEFAULT_PRIORITY: &str = "WARNING";
 
 /// The event source of a block that names none.
+#[verus_verify]
 pub const DEFAULT_SOURCE: &str = "syscall";
 
 /// The maturity tag of a status strategy that is neither released nor in
 /// preview.
+#[verus_verify]
 pub const SANDBOX_TAG: &str = "maturity_sandbox";
 
 /// `response.alert_severity` -> Falco priority.
+#[verus_spec(r =>
+    ensures
+        match falco_priority_of(severity@) {
+            Some(priority) => r matches Some(is) && is@ == priority,
+            None => r is None,
+        },
+)]
 fn severity_priority(severity: &str) -> Option<&'static str> {
-    Some(match severity {
-        "critical" => "CRITICAL",
-        "high" => "ERROR",
-        "medium" => "WARNING",
-        "low" => "NOTICE",
-        "informational" => "INFORMATIONAL",
-        _ => return None,
-    })
+    if severity == "critical" {
+        Some("CRITICAL")
+    } else if severity == "high" {
+        Some("ERROR")
+    } else if severity == "medium" {
+        Some("WARNING")
+    } else if severity == "low" {
+        Some("NOTICE")
+    } else if severity == "informational" {
+        Some("INFORMATIONAL")
+    } else {
+        None
+    }
 }
 
 /// Falco priority -> the API's `priority` value.
+#[verus_spec(r =>
+    ensures
+        match api_priority_of(priority@) {
+            Some(value) => r matches Some(is) && is@ == value,
+            None => r is None,
+        },
+)]
 fn api_priority(priority: &str) -> Option<&'static str> {
-    Some(match priority {
-        "EMERGENCY" => "emergency",
-        "ALERT" => "alert",
-        "CRITICAL" => "critical",
-        "ERROR" => "error",
-        "WARNING" => "warning",
-        "NOTICE" => "notice",
-        "INFORMATIONAL" => "info",
-        "DEBUG" => "debug",
-        _ => return None,
-    })
+    if priority == "EMERGENCY" {
+        Some("emergency")
+    } else if priority == "ALERT" {
+        Some("alert")
+    } else if priority == "CRITICAL" {
+        Some("critical")
+    } else if priority == "ERROR" {
+        Some("error")
+    } else if priority == "WARNING" {
+        Some("warning")
+    } else if priority == "NOTICE" {
+        Some("notice")
+    } else if priority == "INFORMATIONAL" {
+        Some("info")
+    } else if priority == "DEBUG" {
+        Some("debug")
+    } else {
+        None
+    }
 }
 
 /// The fields written after the rule name when `output` is omitted: the
 /// source's own in Sysdig's source registry (`opentide_core::sysdig`), none
 /// for a source it does not run.
+// unproved(library): the table is `opentide_core::sysdig`'s source registry
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == output_fields_of(source@))]
 fn default_output_fields(source: &str) -> &'static str {
     opentide_core::sysdig::source(source).map_or("", |source| source.output_fields)
 }
 
 /// The Falco maturity tag of a status strategy.
+#[verus_spec(r => ensures r@ == maturity_of(strategy))]
 pub fn maturity_tag(strategy: StatusStrategy) -> &'static str {
     match strategy {
         StatusStrategy::Release | StatusStrategy::Universal => "maturity_stable",
@@ -93,6 +135,7 @@ pub fn maturity_tag(strategy: StatusStrategy) -> &'static str {
 
 /// The Falco rule a block deploys, after derivation and expansion
 /// (`FalcoRule`).
+#[verus_verify(external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct FalcoRule {
     /// The rule's UUID.
@@ -439,21 +482,57 @@ fn definitions(block: &Json, list: &str, key: &str) -> Vec<(String, Json)> {
 
 /// The block's priority, else `response.alert_severity`'s, else `WARNING`
 /// (`derive_priority`).
-fn derive_priority(rule: &Rule, block: &SysdigConfig) -> String {
-    if let Some(priority) = set(block.priority.as_ref()) {
-        let value = priority.trim().to_uppercase();
-        return if value == "INFO" {
+#[verus_spec(r =>
+    ensures
+        r@ == priority_of(
+            match written {
+                Some(text) => Some(text@),
+                None => None,
+            },
+            responds,
+            severity@,
+        ),
+)]
+fn derive_priority(written: Option<&str>, responds: bool, severity: &str) -> String {
+    if let Some(priority) = written {
+        let value = upper_trimmed(priority);
+        return if value.as_str() == "INFO" {
             "INFORMATIONAL".to_owned()
         } else {
             value
         };
     }
-    if rule.response().is_none() {
+    if !responds {
         return DEFAULT_PRIORITY.to_owned();
     }
-    severity_priority(&rule.alert_severity().trim().to_lowercase())
-        .unwrap_or(DEFAULT_PRIORITY)
-        .to_owned()
+    match severity_priority(&lower_trimmed(severity)) {
+        Some(priority) => priority.to_owned(),
+        None => DEFAULT_PRIORITY.to_owned(),
+    }
+}
+
+/// `text` without the blanks around it, in upper case.
+// unproved(library): `str::trim` and `str::to_uppercase`
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == upper_trimmed_of(text@))]
+fn upper_trimmed(text: &str) -> String {
+    text.trim().to_uppercase()
+}
+
+/// `text` without the blanks around it, in lower case.
+// unproved(library): `str::trim` and `str::to_lowercase`
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == lower_trimmed_of(text@))]
+fn lower_trimmed(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+/// `text` on one line (`join_lines`).
+// unproved(library): `opentide-schema`'s `join_lines`, which is not verified
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == one_line_of(text@))]
+fn one_line(text: &str) -> String {
+    join_lines(text)
 }
 
 /// Technique ids, then a `mitre_<tactic>` tag per tactic, in matrix order
@@ -504,6 +583,45 @@ fn compile_config(
     strategy: StatusStrategy,
     tenant_tags: &[String],
 ) -> Result<FalcoRule, CompileError> {
+    let facts = facts_of(cx, rule, config, strategy, tenant_tags)?;
+    Ok(falco_rule(config, &facts))
+}
+
+/// What the request says that the block, as the model reads it, does not: the
+/// rule's own values, the tenant's, and the block's `macros`, `lists` and
+/// `exceptions`, which are read from the rule's node and expanded.
+#[verus_verify]
+struct Facts<'a> {
+    uuid: &'a str,
+    /// The rule's name, which a block with no `name` takes.
+    rule_name: &'a str,
+    /// The rule's description on one line.
+    description: String,
+    /// Whether the rule has a `response`.
+    responds: bool,
+    /// Its `response.alert_severity`.
+    severity: &'a str,
+    /// The block's condition on one line, its macros and lists written in.
+    condition: Option<String>,
+    /// The block's exceptions as Sysdig takes them, then those of the
+    /// exclusions that apply on the tenant.
+    exceptions: Vec<Json>,
+    /// The rule's technique and tactic tags.
+    attack: Vec<String>,
+    strategy: StatusStrategy,
+    tenant_tags: &'a [String],
+}
+
+/// The [`Facts`] of `rule`, the exceptions without the exclusions'.
+// unproved(vendor): which names Falco expands, and how, is Falco's loader's;
+// the corpus and `tests/sysdig.rs` hold it
+fn facts_of<'a>(
+    cx: &Context<'_>,
+    rule: &'a Rule,
+    config: &SysdigConfig,
+    strategy: StatusStrategy,
+    tenant_tags: &'a [String],
+) -> Result<Facts<'a>, CompileError> {
     let block = &falco_block(rule)?;
     let macros: Vec<(String, String)> = definitions(block, "macros", "condition")
         .into_iter()
@@ -532,10 +650,65 @@ fn compile_config(
             exceptions.push(expander.exception(entry)?);
         }
     }
-    let minimum_engine_version = config.minimum_engine_version;
-    if let Some(tuned) = set(config.append_to_rule.as_ref()) {
-        return Ok(FalcoRule {
-            uuid: rule.uuid.clone(),
+    Ok(Facts {
+        uuid: &rule.uuid,
+        rule_name: &rule.name,
+        description: rule
+            .description()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        responds: rule.response().is_some(),
+        severity: rule.alert_severity(),
+        condition,
+        exceptions,
+        attack: attack_tags(cx, &rule_techniques(cx, rule)),
+        strategy,
+        tenant_tags,
+    })
+}
+
+/// The Falco rule of `block`.
+///
+/// The block is taken apart field by field, so a field the model gains does not
+/// compile until this says what becomes of it.
+#[verus_spec(r => ensures derives(r, *block, *facts))]
+fn falco_rule(block: &SysdigConfig, facts: &Facts<'_>) -> FalcoRule {
+    let SysdigConfig {
+        // Which rules a run takes, and to which tenants.
+        enabled: _,
+        tenants: _,
+        flags: _,
+        platform_schema: _,
+        // A Sysdig rule has no field that credits people.
+        contributors: _,
+        name: block_name,
+        // In `facts`: the strategy, the exclusions' exceptions, the condition
+        // with the macros and lists written in, and the exceptions.
+        status: _,
+        exclusions: _,
+        condition: _,
+        macros: _,
+        lists: _,
+        exceptions: _,
+        // Not in the rule: the deploy adds the rule to these policies
+        // ([`SysdigRule::policies`]).
+        policies: _,
+        append_to_rule,
+        source,
+        output,
+        priority,
+        tags,
+        minimum_engine_version,
+    } = block;
+    let exceptions = copies(&facts.exceptions);
+    let condition = facts.condition.clone();
+    if let Some(tuned) = set(append_to_rule.as_ref()) {
+        // A tuning appends to the tuned rule: the model refuses `name`,
+        // `output`, `priority` and `source` beside `append_to_rule`
+        // (`sysdig_tuning_keys`), and its tags stay the tuned rule's.
+        return FalcoRule {
+            uuid: facts.uuid.to_owned(),
             name: tuned.to_owned(),
             tuning: true,
             condition,
@@ -545,58 +718,143 @@ fn compile_config(
             priority: DEFAULT_PRIORITY.to_owned(),
             source: DEFAULT_SOURCE.to_owned(),
             tags: Vec::new(),
-            minimum_engine_version,
-        });
+            minimum_engine_version: *minimum_engine_version,
+        };
     }
-    let name = set(Some(&config.name)).unwrap_or(&rule.name).to_owned();
-    let source = set(config.source.as_ref())
-        .unwrap_or(DEFAULT_SOURCE)
-        .to_owned();
-    let output = match set(config.output.as_ref()) {
-        Some(output) => join_lines(output),
-        None => format!("{name}{}", default_output_fields(&source)),
+    let name = match set(Some(block_name)) {
+        Some(name) => name,
+        None => facts.rule_name,
+    }
+    .to_owned();
+    let source = match set(source.as_ref()) {
+        Some(source) => source,
+        None => DEFAULT_SOURCE,
+    }
+    .to_owned();
+    let output = match set(output.as_ref()) {
+        Some(output) => one_line(output),
+        None => {
+            let mut output = name.as_str().to_owned();
+            output.push_str(default_output_fields(&source));
+            output
+        }
     };
-    let mut tags = config.tags.clone().unwrap_or_default();
-    tags.extend(attack_tags(cx, &rule_techniques(cx, rule)));
-    tags.push(maturity_tag(strategy).to_owned());
-    tags.extend(tenant_tags.iter().cloned());
     // The marker is last, so no block or tenant tag can move it; it is
     // written even when the block sets `tags` (sysdig-1.1, Tags).
-    let marker = marker_tag(&rule.uuid);
-    tags.retain(|tag| *tag != marker);
-    tags.push(marker);
-    let mut unique: Vec<String> = Vec::with_capacity(tags.len());
-    for tag in tags {
-        if !unique.contains(&tag) {
-            unique.push(tag);
-        }
+    let marker = marker_tag(facts.uuid);
+    let mut unique: Vec<String> = Vec::new();
+    proof! { assert(views(unique@) =~= once(but(Seq::empty(), marker@))); }
+    proof_decl! { let ghost mut done: Seq<Seq<char>> = Seq::empty(); }
+    if let Some(tags) = tags {
+        proof_with! { Ghost(done) }
+        add_once(&mut unique, tags, &marker);
+        proof! { done = done + views(tags@); }
     }
-    Ok(FalcoRule {
-        uuid: rule.uuid.clone(),
+    proof! { assert(done =~= listed(*tags)); }
+    proof_with! { Ghost(done) }
+    add_once(&mut unique, &facts.attack, &marker);
+    proof! { done = done + views(facts.attack@); }
+    let maturity = vec![maturity_tag(facts.strategy).to_owned()];
+    proof! { assert(views(maturity@) =~= seq![maturity_of(facts.strategy)]); }
+    proof_with! { Ghost(done) }
+    add_once(&mut unique, &maturity, &marker);
+    proof! { done = done + views(maturity@); }
+    proof_with! { Ghost(done) }
+    add_once(&mut unique, facts.tenant_tags, &marker);
+    proof! { done = done + views(facts.tenant_tags@); }
+    proof_decl! { let ghost held = unique@; }
+    unique.push(marker);
+    proof! { assert(views(unique@) =~= views(held).push(marker_of(facts.uuid@))); }
+    FalcoRule {
+        uuid: facts.uuid.to_owned(),
         name,
         tuning: false,
         condition,
         exceptions,
-        desc: rule
-            .description()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
+        desc: facts.description.as_str().to_owned(),
         output,
-        priority: derive_priority(rule, config),
+        priority: derive_priority(set(priority.as_ref()), facts.responds, facts.severity),
         source,
         tags: unique,
-        minimum_engine_version,
-    })
+        minimum_engine_version: *minimum_engine_version,
+    }
+}
+
+/// Each of `tags` added to `unique`, but `marker` and any it holds already.
+#[verus_spec(
+    with Ghost(done): Ghost<Seq<Seq<char>>>
+    requires
+        views(old(unique)@) == once(but(done, marker@)),
+    ensures
+        views(final(unique)@) == once(but(done + views(tags@), marker@)),
+)]
+fn add_once(unique: &mut Vec<String>, tags: &[String], marker: &str) {
+    let mut at = 0;
+    proof! { assert(done + views(tags@).take(0) =~= done); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= tags@.len(),
+            views(unique@) == once(but(done + views(tags@).take(at as int), marker@)),
+        decreases tags@.len() - at,
+    ))]
+    while at < tags.len() {
+        let tag = tags[at].as_str();
+        proof! {
+            let next = done + views(tags@).take(at + 1);
+            assert(next.drop_last() =~= done + views(tags@).take(at as int));
+            assert(next.last() == tag@);
+            lemma_once_next(next, marker@);
+        }
+        if tag != marker && !holds(unique, tag) {
+            proof_decl! { let ghost held = unique@; }
+            unique.push(tag.to_owned());
+            proof! { assert(views(unique@) =~= views(held).push(tag@)); }
+        }
+        at += 1;
+    }
+    proof! { assert(views(tags@).take(at as int) =~= views(tags@)); }
+}
+
+/// Whether `list` holds `text`.
+#[verus_spec(r => ensures r == views(list@).contains(text@))]
+fn holds(list: &[String], text: &str) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= list@.len(),
+            forall|i: int| 0 <= i < at ==> #[trigger] list@[i]@ != text@,
+        decreases list@.len() - at,
+    ))]
+    while at < list.len() {
+        if list[at].as_str() == text {
+            proof! { assert(views(list@)[at as int] == text@); }
+            return true;
+        }
+        at += 1;
+    }
+    false
 }
 
 /// The prefix of the marker tag a rule carries (`opentide_uuid:<uuid>`).
+#[verus_verify]
 pub const MARKER_PREFIX: &str = "opentide_uuid:";
 
 /// The marker tag of the rule *uuid*: `opentide_uuid:` and the lowercase
 /// canonical uuid (sysdig-1.1, Pull-request staging). A tuning carries none.
+#[verus_spec(r => ensures r@ == marker_of(uuid@))]
 pub fn marker_tag(uuid: &str) -> String {
-    format!("{MARKER_PREFIX}{}", uuid.to_ascii_lowercase())
+    proof! { reveal_strlit("opentide_uuid:"); }
+    let mut tag = MARKER_PREFIX.to_owned();
+    tag.push_str(&ascii_lowered(uuid));
+    tag
+}
+
+/// `text` with its ASCII letters in lower case.
+// unproved(library): `str::to_ascii_lowercase`
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == ascii_lower_of(text@))]
+fn ascii_lowered(text: &str) -> String {
+    text.to_ascii_lowercase()
 }
 
 /// The rule's Sysdig block, or the error naming the rule (`block_of`).
@@ -689,10 +947,23 @@ fn body_of(
 ) -> Result<Json, CompileError> {
     let tags = tenant.map(tenant_tags).unwrap_or_default();
     let strategy = status_strategy(cx, config)?;
-    let mut compiled = compile_config(cx, rule, config, strategy, &tags)?;
+    let mut facts = facts_of(cx, rule, config, strategy, &tags)?;
     let name = tenant.map(deploy::tenant_name).unwrap_or_default();
-    compiled.exceptions.extend(exclusions(cx, rule, name)?);
-    api_body(&compiled)
+    facts.exceptions.extend(exclusions(cx, rule, name)?);
+    request(config, &facts)
+}
+
+/// The request of `block`: each value the block sets is under the key Sysdig
+/// reads ([`requests`]), or the rule is refused.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(body) => body matches Json::Object(body) && requests(body@, *block, *facts),
+            Err(_) => !takes(*block, *facts),
+        },
+)]
+fn request(block: &SysdigConfig, facts: &Facts<'_>) -> Result<Json, CompileError> {
+    api_body(&falco_rule(block, facts))
 }
 
 /// An exception as deploy writes it.
@@ -971,67 +1242,501 @@ pub struct SysdigRule {
 }
 
 /// The `/api/secure/rules` payload (`api_body`, sysdig-1.0 "Deploy: api").
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(body) => body matches Json::Object(body) && sends(body@, *compiled),
+            Err(_) => !compiled.tuning && api_priority_of(compiled.priority@) is None,
+        },
+)]
 pub fn api_body(compiled: &FalcoRule) -> Result<Json, CompileError> {
+    let FalcoRule {
+        // Sent as the marker tag, in `tags`.
+        uuid: _,
+        name,
+        tuning,
+        condition,
+        exceptions,
+        desc,
+        output,
+        priority,
+        source,
+        tags,
+        minimum_engine_version,
+    } = compiled;
+    // Which keys differ.
+    proof! {
+        reveal_strlit("name");
+        reveal_strlit("description");
+        reveal_strlit("tags");
+        reveal_strlit("details");
+        reveal_strlit("ruleType");
+        reveal_strlit("append");
+        reveal_strlit("condition");
+        reveal_strlit("source");
+        reveal_strlit("output");
+        reveal_strlit("priority");
+        reveal_strlit("exceptions");
+        reveal_strlit("minimumEngineVersion");
+        reveal_strlit("");
+        assert(""@ =~= Seq::<char>::empty());
+    }
     let mut details = Object::new();
-    details.insert("ruleType".into(), "FALCO".into());
-    details.insert("append".into(), Json::Bool(compiled.tuning));
-    let condition = |text: &str| {
-        let mut condition = Object::new();
-        condition.insert("condition".into(), text.into());
-        condition.insert("components".into(), Json::Array(Vec::new()));
-        Json::Object(condition)
-    };
+    put_text(&mut details, "ruleType", "FALCO");
+    put(&mut details, "append", Json::Bool(*tuning));
     let mut body = Object::new();
-    body.insert("name".into(), compiled.name.clone().into());
-    if compiled.tuning {
-        if let Some(text) = &compiled.condition {
-            details.insert("condition".into(), condition(text));
+    put_text(&mut body, "name", name);
+    if *tuning {
+        if let Some(text) = condition {
+            put_members(&mut details, "condition", condition_of(text));
         }
-        if !compiled.exceptions.is_empty() {
-            details.insert(
-                "exceptions".into(),
-                Json::Array(compiled.exceptions.clone()),
-            );
-        }
-        if let Some(version) = compiled.minimum_engine_version {
-            details.insert("minimumEngineVersion".into(), Json::Int(version));
-        }
-        body.insert("description".into(), "".into());
-        body.insert("tags".into(), Json::Array(Vec::new()));
-        body.insert("details".into(), Json::Object(details));
+        put_additions(&mut details, exceptions, *minimum_engine_version);
+        put_text(&mut body, "description", "");
+        let none: Vec<String> = Vec::new();
+        put_texts(&mut body, "tags", &none);
+        proof! { assert(views(none@) =~= Seq::<Seq<char>>::empty()); }
+        put_members(&mut body, "details", details);
         return Ok(Json::Object(body));
     }
-    let Some(priority) = api_priority(&compiled.priority) else {
-        return Err(CompileError::failed(
-            DISPLAY,
-            &format!(
-                "unknown priority {:?} (expected EMERGENCY, ALERT, CRITICAL, ERROR, WARNING, \
-                 NOTICE, INFORMATIONAL or DEBUG)",
-                compiled.priority
-            ),
-        ));
+    let Some(priority) = api_priority(priority) else {
+        return Err(unknown_priority(&compiled.priority));
     };
-    details.insert("source".into(), compiled.source.clone().into());
-    details.insert(
-        "condition".into(),
-        condition(compiled.condition.as_deref().unwrap_or_default()),
-    );
-    details.insert("output".into(), compiled.output.clone().into());
-    details.insert("priority".into(), priority.into());
-    if !compiled.exceptions.is_empty() {
-        details.insert(
-            "exceptions".into(),
-            Json::Array(compiled.exceptions.clone()),
-        );
-    }
-    if let Some(version) = compiled.minimum_engine_version {
-        details.insert("minimumEngineVersion".into(), Json::Int(version));
-    }
-    body.insert("description".into(), compiled.desc.clone().into());
-    body.insert("tags".into(), compiled.tags.clone().into());
-    body.insert("details".into(), Json::Object(details));
+    let text = match condition {
+        Some(text) => text.as_str(),
+        None => "",
+    };
+    put_text(&mut details, "source", source);
+    put_members(&mut details, "condition", condition_of(text));
+    put_text(&mut details, "output", output);
+    put_text(&mut details, "priority", priority);
+    put_additions(&mut details, exceptions, *minimum_engine_version);
+    put_text(&mut body, "description", desc);
+    put_texts(&mut body, "tags", tags);
+    put_members(&mut body, "details", details);
     Ok(Json::Object(body))
 }
+
+/// A condition as the API takes it.
+#[verus_spec(r => ensures conditions(r@, text@))]
+fn condition_of(text: &str) -> Object {
+    proof! {
+        reveal_strlit("condition");
+        reveal_strlit("components");
+    }
+    let mut condition = Object::new();
+    put_text(&mut condition, "condition", text);
+    put(&mut condition, "components", Json::Array(Vec::new()));
+    condition
+}
+
+/// The exceptions and the engine version, each sent only when there is one.
+#[verus_spec(
+    requires
+        value_of(old(details)@, "exceptions"@) is None,
+        value_of(old(details)@, "minimumEngineVersion"@) is None,
+    ensures
+        adds(old(details)@, final(details)@, exceptions@, minimum_engine_version),
+)]
+fn put_additions(details: &mut Object, exceptions: &[Json], minimum_engine_version: Option<i64>) {
+    proof! {
+        reveal_strlit("exceptions");
+        reveal_strlit("minimumEngineVersion");
+    }
+    if !exceptions.is_empty() {
+        put(details, "exceptions", Json::Array(copies(exceptions)));
+    }
+    if let Some(version) = minimum_engine_version {
+        put_whole(details, "minimumEngineVersion", version);
+    }
+}
+
+/// `compile_failed` for a priority Sysdig has no value for.
+// unproved(no-promise): the wording of a refusal
+#[verus_verify(external_body)]
+fn unknown_priority(priority: &str) -> CompileError {
+    CompileError::failed(
+        DISPLAY,
+        &format!(
+            "unknown priority {priority:?} (expected EMERGENCY, ALERT, CRITICAL, ERROR, WARNING, \
+             NOTICE, INFORMATIONAL or DEBUG)"
+        ),
+    )
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSysdigConfig(SysdigConfig);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExSysdigException(SysdigException);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExSysdigMacro(SysdigMacro);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExSysdigList(SysdigList);
+
+/// What `str::trim` and `str::to_uppercase` make of `text`.
+pub uninterp spec fn upper_trimmed_of(text: Seq<char>) -> Seq<char>;
+
+/// What `str::trim` and `str::to_lowercase` make of `text`.
+pub uninterp spec fn lower_trimmed_of(text: Seq<char>) -> Seq<char>;
+
+/// What `str::to_ascii_lowercase` makes of `text`.
+pub uninterp spec fn ascii_lower_of(text: Seq<char>) -> Seq<char>;
+
+/// `text` on one line.
+pub uninterp spec fn one_line_of(text: Seq<char>) -> Seq<char>;
+
+/// The output fields Sysdig's source registry has for `source`.
+pub uninterp spec fn output_fields_of(source: Seq<char>) -> Seq<char>;
+
+/// The Falco priority of an opentide severity.
+pub open spec fn falco_priority_of(severity: Seq<char>) -> Option<Seq<char>> {
+    if severity == "critical"@ {
+        Some("CRITICAL"@)
+    } else if severity == "high"@ {
+        Some("ERROR"@)
+    } else if severity == "medium"@ {
+        Some("WARNING"@)
+    } else if severity == "low"@ {
+        Some("NOTICE"@)
+    } else if severity == "informational"@ {
+        Some("INFORMATIONAL"@)
+    } else {
+        None
+    }
+}
+
+/// The API's `priority` of a Falco priority.
+pub open spec fn api_priority_of(priority: Seq<char>) -> Option<Seq<char>> {
+    if priority == "EMERGENCY"@ {
+        Some("emergency"@)
+    } else if priority == "ALERT"@ {
+        Some("alert"@)
+    } else if priority == "CRITICAL"@ {
+        Some("critical"@)
+    } else if priority == "ERROR"@ {
+        Some("error"@)
+    } else if priority == "WARNING"@ {
+        Some("warning"@)
+    } else if priority == "NOTICE"@ {
+        Some("notice"@)
+    } else if priority == "INFORMATIONAL"@ {
+        Some("info"@)
+    } else if priority == "DEBUG"@ {
+        Some("debug"@)
+    } else {
+        None
+    }
+}
+
+/// The maturity tag of a strategy.
+pub open spec fn maturity_of(strategy: StatusStrategy) -> Seq<char> {
+    match strategy {
+        StatusStrategy::Release | StatusStrategy::Universal => "maturity_stable"@,
+        StatusStrategy::Preview => "maturity_incubating"@,
+        _ => "maturity_sandbox"@,
+    }
+}
+
+/// The marker tag of the rule `uuid`.
+pub open spec fn marker_of(uuid: Seq<char>) -> Seq<char> {
+    "opentide_uuid:"@ + ascii_lower_of(uuid)
+}
+
+/// The priority of a rule: the block's, else its severity's, else `WARNING`.
+pub open spec fn priority_of(
+    written: Option<Seq<char>>,
+    responds: bool,
+    severity: Seq<char>,
+) -> Seq<char> {
+    match written {
+        Some(text) => if upper_trimmed_of(text) == "INFO"@ {
+            "INFORMATIONAL"@
+        } else {
+            upper_trimmed_of(text)
+        },
+        None => if !responds {
+            "WARNING"@
+        } else {
+            match falco_priority_of(lower_trimmed_of(severity)) {
+                Some(priority) => priority,
+                None => "WARNING"@,
+            }
+        },
+    }
+}
+
+/// The tags the block writes.
+pub open spec fn listed(tags: Option<Vec<String>>) -> Seq<Seq<char>> {
+    match tags {
+        Some(tags) => views(tags@),
+        None => Seq::empty(),
+    }
+}
+
+/// `tags` without `marker`.
+pub open spec fn but(tags: Seq<Seq<char>>, marker: Seq<char>) -> Seq<Seq<char>>
+    decreases tags.len(),
+{
+    if tags.len() == 0 {
+        Seq::empty()
+    } else if tags.last() == marker {
+        but(tags.drop_last(), marker)
+    } else {
+        but(tags.drop_last(), marker).push(tags.last())
+    }
+}
+
+/// `tags`, each once, where it first stands.
+pub open spec fn once(tags: Seq<Seq<char>>) -> Seq<Seq<char>>
+    decreases tags.len(),
+{
+    if tags.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = once(tags.drop_last());
+        if before.contains(tags.last()) {
+            before
+        } else {
+            before.push(tags.last())
+        }
+    }
+}
+
+/// What one more tag does to [`once`] of [`but`].
+proof fn lemma_once_next(tags: Seq<Seq<char>>, marker: Seq<char>)
+    requires
+        tags.len() > 0,
+    ensures
+        ({
+            let before = once(but(tags.drop_last(), marker));
+            once(but(tags, marker)) == if tags.last() == marker || before.contains(tags.last()) {
+                before
+            } else {
+                before.push(tags.last())
+            }
+        }),
+{
+    if tags.last() != marker {
+        let kept = but(tags.drop_last(), marker);
+        assert(kept.push(tags.last()).drop_last() =~= kept);
+    }
+}
+
+/// The name of the rule a block tunes, or of the rule it is.
+spec fn name_of(block: SysdigConfig, facts: Facts<'_>) -> Seq<char> {
+    match text_set(block.append_to_rule) {
+        Some(tuned) => tuned,
+        None => filled_or(Some(block.name), facts.rule_name@),
+    }
+}
+
+/// The event source of a new rule.
+pub open spec fn source_of(block: SysdigConfig) -> Seq<char> {
+    filled_or(block.source, "syscall"@)
+}
+
+/// The output template of a new rule.
+spec fn output_of(block: SysdigConfig, facts: Facts<'_>) -> Seq<char> {
+    match text_set(block.output) {
+        Some(output) => one_line_of(output),
+        None => name_of(block, facts) + output_fields_of(source_of(block)),
+    }
+}
+
+/// The tags of a new rule: the block's, the ATT&CK ones, the maturity's and
+/// the tenant's, each once, and the marker last.
+spec fn tags_of(block: SysdigConfig, facts: Facts<'_>) -> Seq<Seq<char>> {
+    let marker = marker_of(facts.uuid@);
+    once(
+        but(
+            listed(block.tags) + views(facts.attack@) + seq![maturity_of(facts.strategy)] + views(
+                facts.tenant_tags@,
+            ),
+            marker,
+        ),
+    ).push(marker)
+}
+
+/// `rule` is the Falco rule of `block`.
+spec fn derives(rule: FalcoRule, block: SysdigConfig, facts: Facts<'_>) -> bool {
+    let tuning = text_set(block.append_to_rule) is Some;
+    &&& rule.uuid@ == facts.uuid@
+    &&& rule.tuning == tuning
+    &&& rule.name@ == name_of(block, facts)
+    &&& as_set(rule.condition) == as_set(facts.condition)
+    &&& rule.exceptions@ == facts.exceptions@
+    &&& rule.minimum_engine_version == block.minimum_engine_version
+    &&& !tuning ==> {
+        &&& rule.desc@ == facts.description@
+        &&& rule.source@ == source_of(block)
+        &&& rule.output@ == output_of(block, facts)
+        &&& rule.priority@ == priority_of(text_set(block.priority), facts.responds, facts.severity@)
+        &&& views(rule.tags@) == tags_of(block, facts)
+    }
+}
+
+/// `condition` is `text` as the API takes a condition.
+pub open spec fn conditions(condition: Seq<(String, Json)>, text: Seq<char>) -> bool {
+    &&& text_at(condition, "condition"@) == Some(text)
+    &&& value_of(condition, "components"@) matches Some(Json::Array(components))
+        && components@.len() == 0
+    &&& only(condition, set!["condition"@, "components"@])
+}
+
+/// `after` is `before` with the exceptions and the engine version, each only
+/// when there is one.
+pub open spec fn adds(
+    before: Seq<(String, Json)>,
+    after: Seq<(String, Json)>,
+    exceptions: Seq<Json>,
+    minimum_engine_version: Option<i64>,
+) -> bool {
+    &&& value_of(after, "exceptions"@) is Some == (exceptions.len() > 0)
+    &&& exceptions.len() > 0 ==> (value_of(after, "exceptions"@) matches Some(Json::Array(sent))
+        && sent@ == exceptions)
+    &&& value_of(after, "minimumEngineVersion"@) is Some == minimum_engine_version is Some
+    &&& minimum_engine_version matches Some(version) ==> whole_at(after, "minimumEngineVersion"@)
+        == Some(version as int)
+    &&& forall|key: Seq<char>|
+        key != "exceptions"@ && key != "minimumEngineVersion"@ ==> #[trigger] value_of(after, key)
+            == value_of(before, key)
+}
+
+/// `body` is the request of `rule`.
+pub open spec fn sends(body: Seq<(String, Json)>, rule: FalcoRule) -> bool {
+    &&& text_at(body, "name"@) == Some(rule.name@)
+    &&& text_at(body, "description"@) == Some(
+        if rule.tuning {
+            Seq::empty()
+        } else {
+            rule.desc@
+        },
+    )
+    &&& texts_at(body, "tags"@) == Some(
+        if rule.tuning {
+            Seq::empty()
+        } else {
+            views(rule.tags@)
+        },
+    )
+    &&& members_at(body, "details"@) matches Some(details) && details_of(
+        details,
+        rule.tuning,
+        as_set(rule.condition),
+        rule.source@,
+        rule.output@,
+        rule.priority@,
+        rule.exceptions@,
+        rule.minimum_engine_version,
+    )
+    &&& only(body, set!["name"@, "description"@, "tags"@, "details"@])
+}
+
+/// `details` is the `details` of a request.
+pub open spec fn details_of(
+    details: Seq<(String, Json)>,
+    tuning: bool,
+    condition: Option<Seq<char>>,
+    source: Seq<char>,
+    output: Seq<char>,
+    priority: Seq<char>,
+    exceptions: Seq<Json>,
+    minimum_engine_version: Option<i64>,
+) -> bool {
+    &&& text_at(details, "ruleType"@) == Some("FALCO"@)
+    &&& value_of(details, "append"@) == Some(Json::Bool(tuning))
+    &&& value_of(details, "condition"@) is Some == (!tuning || condition is Some)
+    &&& value_of(details, "condition"@) is Some ==> (members_at(details, "condition"@) matches Some(
+        sent,
+    ) && conditions(
+        sent,
+        match condition {
+            Some(text) => text,
+            None => Seq::empty(),
+        },
+    ))
+    &&& value_of(details, "source"@) is Some == !tuning
+    &&& value_of(details, "output"@) is Some == !tuning
+    &&& value_of(details, "priority"@) is Some == !tuning
+    &&& !tuning ==> {
+        &&& text_at(details, "source"@) == Some(source)
+        &&& text_at(details, "output"@) == Some(output)
+        &&& api_priority_of(priority) is Some
+        &&& text_at(details, "priority"@) == api_priority_of(priority)
+    }
+    &&& value_of(details, "exceptions"@) is Some == (exceptions.len() > 0)
+    &&& exceptions.len() > 0 ==> (value_of(details, "exceptions"@) matches Some(Json::Array(sent))
+        && sent@ == exceptions)
+    &&& value_of(details, "minimumEngineVersion"@) is Some == minimum_engine_version is Some
+    &&& minimum_engine_version matches Some(version) ==> whole_at(details, "minimumEngineVersion"@)
+        == Some(version as int)
+    &&& only(
+        details,
+        set![
+            "ruleType"@,
+            "append"@,
+            "condition"@,
+            "source"@,
+            "output"@,
+            "priority"@,
+            "exceptions"@,
+            "minimumEngineVersion"@,
+        ],
+    )
+}
+
+/// Sysdig takes the rule: a tuning, or a priority it has.
+spec fn takes(block: SysdigConfig, facts: Facts<'_>) -> bool {
+    text_set(block.append_to_rule) is Some || api_priority_of(
+        priority_of(text_set(block.priority), facts.responds, facts.severity@),
+    ) is Some
+}
+
+/// `body` is the request of `block`: each value under its key, and nothing else.
+spec fn requests(body: Seq<(String, Json)>, block: SysdigConfig, facts: Facts<'_>) -> bool {
+    let tuning = text_set(block.append_to_rule) is Some;
+    &&& takes(block, facts)
+    &&& text_at(body, "name"@) == Some(name_of(block, facts))
+    &&& text_at(body, "description"@) == Some(
+        if tuning {
+            Seq::empty()
+        } else {
+            facts.description@
+        },
+    )
+    &&& texts_at(body, "tags"@) == Some(
+        if tuning {
+            Seq::empty()
+        } else {
+            tags_of(block, facts)
+        },
+    )
+    &&& members_at(body, "details"@) matches Some(details) && details_of(
+        details,
+        tuning,
+        as_set(facts.condition),
+        source_of(block),
+        output_of(block, facts),
+        priority_of(text_set(block.priority), facts.responds, facts.severity@),
+        facts.exceptions@,
+        block.minimum_engine_version,
+    )
+    &&& only(body, set!["name"@, "description"@, "tags"@, "details"@])
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {

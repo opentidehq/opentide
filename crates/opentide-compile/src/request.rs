@@ -198,6 +198,84 @@ proof fn lemma_unique_before(members: Seq<(String, Json)>, key: String, value: J
 
 } // verus!
 
+/// A copy of each of `values`, in order.
+#[verus_spec(r => ensures r@ == values@)]
+pub(crate) fn copies(values: &[Json]) -> Vec<Json> {
+    let mut all = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= values@.len(),
+            all@ == values@.take(at as int),
+        decreases values@.len() - at,
+    ))]
+    while at < values.len() {
+        all.push(values[at].copied());
+        proof! { assert(all@ =~= values@.take(at + 1)); }
+        at += 1;
+    }
+    proof! { assert(values@.take(at as int) =~= values@); }
+    all
+}
+
+/// [`put`] of an array of texts.
+#[verus_spec(
+    ensures
+        texts_at(final(body)@, key@) == Some(views(texts@)),
+        same_but(old(body)@, final(body)@, key@),
+)]
+pub(crate) fn put_texts(body: &mut Object, key: &str, texts: &[String]) {
+    let mut all = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= texts@.len(),
+            all@.len() == at,
+            forall|i: int| 0 <= i < at ==> #[trigger] string_of(all@[i]) == Some(texts@[i]@),
+        decreases texts@.len() - at,
+    ))]
+    while at < texts.len() {
+        all.push(Json::Str(texts[at].as_str().to_owned()));
+        at += 1;
+    }
+    proof_decl! { let ghost written = all; }
+    put(body, key, Json::Array(all));
+    proof! {
+        assert(forall|i: int| 0 <= i < written@.len() ==> #[trigger] string_of(written@[i]) is Some);
+        assert(Seq::new(written@.len(), |i: int| string_of(written@[i])->Some_0) =~= views(texts@));
+    }
+}
+
+verus! {
+
+/// The characters of each text.
+pub open spec fn views(texts: Seq<String>) -> Seq<Seq<char>> {
+    Seq::new(texts.len(), |i: int| texts[i]@)
+}
+
+/// The text a value is, if it is one.
+pub open spec fn string_of(value: Json) -> Option<Seq<char>> {
+    match value {
+        Json::Str(text) => Some(text@),
+        _ => None,
+    }
+}
+
+/// The texts of the array under `key`, if it is an array of texts.
+pub open spec fn texts_at(members: Seq<(String, Json)>, key: Seq<char>) -> Option<Seq<Seq<char>>> {
+    match value_of(members, key) {
+        Some(Json::Array(items)) => if forall|i: int|
+            0 <= i < items@.len() ==> #[trigger] string_of(items@[i]) is Some {
+            Some(Seq::new(items@.len(), |i: int| string_of(items@[i])->Some_0))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+} // verus!
+
 #[cfg(test)]
 mod tests {
     use super::*;
