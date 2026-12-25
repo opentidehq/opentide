@@ -17,7 +17,9 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use opentide_compile::exclusions::{Target, Written, filtered, named, read, written_with};
+use opentide_compile::exclusions::{
+    Target, Written, excepted, filtered, named, read, written_with,
+};
 use opentide_compile::json::Json;
 use opentide_core::stitched::{Piece, Stitched, Whose};
 use opentide_lower::exclusions::Named;
@@ -883,6 +885,72 @@ fn a_filter_takes_away_its_events() {
         ),
     ];
     let wrong = evaluate(&cases);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The exclusions of a Sysdig rule are a filter of the rule around its condition's
+/// module, each by its name, and take away what Falco's exceptions do.
+#[test]
+fn an_exception_is_a_filter_of_the_rule() {
+    use opentide_lower::falco;
+    let definitions = falco::Definitions::default();
+    let query = "evt.type = execve and not container.name startswith a";
+    let lower = || falco::lower(query, &definitions).unwrap();
+    let own = value(&lower());
+    let file = include_str!("fixtures/exclusions/sysdig.yaml");
+    let document = opentide_schema::node::load(file).unwrap();
+    let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
+    let block = Json::object([("condition", Json::str(query))]);
+    let filter = |entries: &Value| written_in(PlatformId::Sysdig, &block, "", entries, false);
+    let mut ran = 0;
+    for case in goldens["cases"].as_array().unwrap() {
+        if case.get("block").is_some() {
+            continue;
+        }
+        let Some(written) = filter(&case["exclusions"]) else {
+            continue;
+        };
+        let found = value(&excepted(lower(), &written, &definitions).unwrap());
+        let main = &found["plans"]["main"];
+        assert_eq!(main["input"], own["plans"]["main"], "{}", case["name"]);
+        assert_eq!(main["from"], "rule", "{}", case["name"]);
+        let expected: Vec<(String, String)> = written
+            .entries
+            .iter()
+            .map(|(_, name)| (name.clone(), "rule".to_owned()))
+            .collect();
+        assert_eq!(names(main.as_object().unwrap()), expected);
+        let mut on_tests = Vec::new();
+        objects(&main["where"], &mut |members| {
+            assert_eq!(members.get("at"), None, "{}", case["name"]);
+            on_tests.extend(names(members));
+        });
+        assert_eq!(on_tests, expected, "{}", case["name"]);
+        ran += 1;
+    }
+    assert!(ran > 8, "{ran}");
+
+    let entries = json!([
+        { "name": "x", "match": [{ "field": "container.name", "is": "build-01" }] },
+        { "name": "y", "match": [
+            { "field": "container.name", "starts_with": "scan-" },
+            { "field": "proc.name", "contains": "NMAP" },
+        ] },
+    ]);
+    let lowered = excepted(lower(), &filter(&entries).unwrap(), &definitions).unwrap();
+    let event = |name: &str, process: &str| json!({ "evt.type": "execve", "container.name": name, "proc.name": process });
+    let events = json!([
+        event("BUILD-01", "x"),
+        event("build-02", "x"),
+        event("Scan-7", "nmap"),
+        event("Scan-7", "sh"),
+        event("app", "nmap"),
+    ]);
+    let mut case = run("falco", &lowered, &events, ("ids", json!(["1", "3"])));
+    for event in case["trace"]["events"].as_array_mut().unwrap() {
+        event["source"] = "syscall".into();
+    }
+    let wrong = evaluate(&[case]);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

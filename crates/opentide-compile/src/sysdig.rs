@@ -23,6 +23,7 @@ use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::set;
 use crate::{Context, attack, typed};
+use opentide_lower::falco::{Exception, Item, Strs};
 use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, Value};
 
@@ -694,11 +695,55 @@ fn body_of(
     api_body(&compiled)
 }
 
+/// An exception as deploy writes it.
+pub fn exception(of: &Json) -> Exception {
+    fn item(of: &Json) -> Item {
+        match of {
+            Json::Array(all) => Item::List(all.iter().map(item).collect()),
+            other => Item::Scalar(other.to_text()),
+        }
+    }
+    let texts = |key: &str| {
+        of.get(key)
+            .filter(|value| !value.is_null())
+            .map(|value| match value {
+                Json::Array(all) => Strs::Many(all.iter().map(Json::to_text).collect()),
+                other => Strs::One(other.to_text()),
+            })
+    };
+    Exception {
+        name: of.get("name").map(Json::to_text).unwrap_or_default(),
+        fields: texts("fields"),
+        comps: texts("comps"),
+        values: of
+            .get("values")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .map(item)
+            .collect(),
+    }
+}
+
+/// The exclusions of `rule` that apply on `tenant`: the exceptions that deploy adds to
+/// the block's own, as a JSON list, with whose each is.
+///
+/// # Errors
+///
+/// What the exclusions cannot be compiled for.
+pub fn written_exclusions(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+) -> Result<crate::exclusions::Written, CompileError> {
+    crate::exclusions::written_block(cx, rule, "", PlatformId::Sysdig, tenant)
+        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))
+}
+
 /// The exceptions of the entries that apply on `tenant` (sysdig-1.1,
 /// "Exclusions"), which go after the block's own.
 fn exclusions(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Vec<Json>, CompileError> {
-    let written = crate::exclusions::compile_block(cx, rule, "", PlatformId::Sysdig, tenant)
-        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?;
+    let written = written_exclusions(cx, rule, tenant)?.query;
     // With no entry that applies, the text comes back as it was.
     if written.is_empty() {
         return Ok(Vec::new());
