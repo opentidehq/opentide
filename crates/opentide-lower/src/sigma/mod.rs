@@ -14,9 +14,9 @@
 //!
 //! A file is lowered whole: its rules that no other one names are what it finds.
 //!
-//! Verus: out of scope (rule 4): it reads what `opentide-sigma` made of a `rowan` tree; that a
-//! module keeps its rule is `seal`'s, proved
-
+//! `detection` is proved. Verus: out of scope (rule 4) for what else is here, reading the files,
+//! the names of rules and correlations: it reads what `opentide-sigma` made of a `rowan` tree; that
+//! a module keeps its rule is `seal`'s, proved
 mod absent;
 mod column;
 mod comes;
@@ -49,12 +49,20 @@ use opentide_sigma::rule::{self, Document, File, What, Word};
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Plan, Predicate, Term, Unknown, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_plan;
 use crate::profile::Profile;
 use crate::session::{Lowered, Refused, Session};
+#[cfg(verus_keep_ghost)]
+use crate::words::Clock;
 use crate::words::Dialect as Regex;
 use detection::Added;
 use notes::{tell_document, tell_left_out};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 
 /// How many correlations may name one another in a chain. Past it, the next is a box.
 const DEEP: usize = 16;
@@ -390,8 +398,17 @@ impl<'r> Rules<'r> {
 }
 
 /// Every event there is.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> (
+            p matches means::Plan::Source { names, clock, window } && names == seq!["*"@]
+                && clock == means::Choice::Set(Clock::Time) && window is Run),
+)]
 fn everything() -> Plan {
-    Plan::source(&["*".to_owned()])
+    let all = vec!["*".to_owned()];
+    let r = Plan::source(&all);
+    proof! { assert(all@.map_values(|n: String| n@) =~= seq!["*"@]); }
+    r
 }
 
 /// The rows of a plan that something nobody defined keeps.
