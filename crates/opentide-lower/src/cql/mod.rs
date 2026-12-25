@@ -7,19 +7,27 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees, and what it
 //! makes is checked by `crate::seal`
 
+mod aggregate;
 mod args;
 mod array;
 mod branch;
 mod buckets;
 mod call;
+mod compute;
 mod correlate;
 mod expr;
+mod fields;
 mod filter;
 mod format;
+mod groups;
 mod join;
 mod json;
+mod matches;
+mod reshape;
+mod saved;
 mod sequences;
 mod stats;
+mod strings;
 mod text;
 mod transform;
 mod values;
@@ -40,6 +48,8 @@ use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 use crate::words::BoxRows;
+
+pub use saved::Definitions;
 
 /// How deep filters, expressions, branches and subqueries are read before the
 /// rest is one box. A module may nest 400 deep, but a debug build checks a
@@ -71,13 +81,14 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
     PROFILE.as_ref()
 }
 
-/// A CQL query as a module.
+/// A CQL query as a module. A call of a saved search that `definitions` has is
+/// read as the stages of that search.
 ///
 /// # Errors
 ///
 /// When the query does not parse, has nothing to run, or is too long to say
 /// places in.
-pub fn lower(query: &str) -> Result<Lowered, Refused> {
+pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused> {
     let (tree, parse) = opentide_cql::parser::parse(query);
     if let Some(error) = parse.errors.first() {
         let at = ByteSpan::new(usize::from(error.gap.start()), usize::from(error.gap.end()));
@@ -90,7 +101,8 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
         return Err(Refused::Empty);
     }
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.to_string()))?;
-    let mut of = Lowerer::new(profile, query, None);
+    let saved = saved::Saved::of(query, &tree, definitions);
+    let mut of = Lowerer::new(profile, query, &saved, None);
     let done = of.read_query(&tree, &pipeline);
     // A stage that adds all columns of a file was met. What the query reads of
     // them is known now, so it is lowered again with that.
@@ -98,7 +110,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
         reads if reads.open.is_empty() => return done,
         reads => reads.files(),
     };
-    Lowerer::new(profile, query, Some(files)).read_query(&tree, &pipeline)
+    Lowerer::new(profile, query, &saved, Some(files)).read_query(&tree, &pipeline)
 }
 
 /// Whether more than [`PLANS`] plans nest, by the inputs of the nodes.
@@ -126,18 +138,6 @@ fn deep(plan: &Json) -> bool {
     true
 }
 
-/// Whether a stage has a search that names no field.
-fn searches(step: &ast::Step, query: &str) -> bool {
-    step.syntax().descendants().any(|n| match n.kind() {
-        SyntaxKind::FREE_TEXT => true,
-        SyntaxKind::FUNCTION_CALL => ast::FunctionCall::cast(n).is_some_and(|c| {
-            let call = args::Call::read(query, &c);
-            call.name == "wildcard" && call.get("field").is_none()
-        }),
-        _ => false,
-    })
-}
-
 /// Whether a stage makes rows of its own, which are then the events.
 fn makes_events(step: &ast::Step, query: &str) -> bool {
     let ast::Step::FunctionCall(call) = step else {
@@ -151,6 +151,56 @@ fn makes_events(step: &ast::Step, query: &str) -> bool {
 fn names_groups(step: &ast::Step) -> bool {
     let text = step.syntax().text().to_string();
     text.contains("(?<") || text.contains("(?P<")
+}
+
+/// A text and the calls in it: the query's, or that of a saved search.
+#[derive(Clone, Copy)]
+struct Written<'a> {
+    text: &'a str,
+    calls: &'a saved::Calls,
+    all: &'a [saved::Expansion],
+}
+
+impl<'a> Written<'a> {
+    /// The text that a call in this one was written out to.
+    fn called(self, at: usize) -> Option<(&'a saved::Expansion, Self)> {
+        let one = self.all.get(*self.calls.get(&at)?.as_ref().ok()?)?;
+        let inner = Self {
+            text: &one.text,
+            calls: &one.calls,
+            ..self
+        };
+        Some((one, inner))
+    }
+
+    /// Whether a stage, or a saved search it calls, has a search that names no
+    /// field.
+    fn searches(self, step: &ast::Step) -> bool {
+        step.syntax().descendants().any(|n| match n.kind() {
+            SyntaxKind::FREE_TEXT => true,
+            SyntaxKind::FUNCTION_CALL => ast::FunctionCall::cast(n).is_some_and(|c| {
+                let call = args::Call::read(self.text, &c);
+                call.name == "wildcard" && call.get("field").is_none()
+            }),
+            SyntaxKind::SAVED_QUERY => self
+                .called(text::span(&n).start)
+                .is_some_and(|(one, inner)| one.steps.iter().any(|s| inner.searches(s))),
+            _ => false,
+        })
+    }
+
+    /// Whether a stage changes the rows, so that free text no longer searches
+    /// them as they are.
+    fn changes(self, step: &ast::Step) -> bool {
+        match step {
+            ast::Step::Filter(_) => names_groups(step),
+            ast::Step::SavedQuery(call) => match self.called(text::span(call.syntax()).start) {
+                Some((one, inner)) => one.steps.iter().any(|s| inner.changes(s)),
+                None => true,
+            },
+            _ => !makes_events(step, self.text),
+        }
+    }
 }
 
 /// Tells the session what the tree has, before anything is made of it.
@@ -220,7 +270,16 @@ fn outline(s: &mut Session<'_>, tree: &SyntaxNode) {
 /// What a lowering keeps as it goes.
 struct Lowerer<'q> {
     s: Session<'q>,
+    /// The text being lowered: the query's, or a saved search's.
     query: &'q str,
+    /// The text of the query.
+    whole: &'q str,
+    /// The saved searches it calls, written out.
+    saved: &'q saved::Saved,
+    /// The calls in the text being lowered.
+    calls: &'q saved::Calls,
+    /// What tells a place in that text from one in another.
+    base: usize,
     profile: &'static Profile,
     /// How deep in filters, expressions, branches and subqueries.
     depth: usize,
@@ -281,6 +340,14 @@ struct Columns {
 
 impl Columns {
     /// A column the query writes.
+    /// Whether a name is that of one element of an array that is one column.
+    fn in_list(&self, name: &str) -> bool {
+        name.ends_with(']')
+            && name
+                .split_once('[')
+                .is_some_and(|(base, _)| self.lists.contains(base))
+    }
+
     fn set(&mut self, name: &str, numeric: bool) {
         self.made.insert(name.to_owned());
         for since in self.open.values_mut() {
@@ -338,10 +405,19 @@ macro_rules! located {
 located!(Term, Predicate, Plan, Aggregate);
 
 impl<'q> Lowerer<'q> {
-    fn new(profile: &'static Profile, query: &'q str, files: Option<wide::Files>) -> Self {
+    fn new(
+        profile: &'static Profile,
+        query: &'q str,
+        saved: &'q saved::Saved,
+        files: Option<wide::Files>,
+    ) -> Self {
         Self {
             s: Session::new(profile, query),
             query,
+            whole: query,
+            saved,
+            calls: &saved.query,
+            base: 0,
             profile,
             depth: 0,
             tables: BTreeMap::new(),
@@ -375,6 +451,25 @@ impl<'q> Lowerer<'q> {
         part.located(&self.s, at)
     }
 
+    /// The text being lowered and its calls.
+    fn as_written(&self) -> Written<'q> {
+        Written {
+            text: self.query,
+            calls: self.calls,
+            all: &self.saved.all,
+        }
+    }
+
+    /// What names the stage that starts here, among those of every text.
+    fn stage_key(&self, at: ByteSpan) -> usize {
+        self.base + at.start
+    }
+
+    /// Whether the query, or a saved search it calls, has this in it.
+    fn mentions(&self, what: &str) -> bool {
+        self.whole.contains(what) || self.saved.mentions(what)
+    }
+
     /// The next node of a pipeline, at its place.
     fn node(&self, flow: &mut Flow, at: ByteSpan, make: impl FnOnce(Plan) -> Plan) {
         flow.then(|plan| self.at(make(plan), at));
@@ -393,14 +488,12 @@ impl<'q> Lowerer<'q> {
 
     /// The stages of a pipeline, one after another.
     fn stages(&mut self, steps: &[ast::Step], flow: &mut Flow) {
+        let written = self.as_written();
         for (i, step) in steps.iter().enumerate() {
-            let changes = match step {
-                ast::Step::Filter(_) => names_groups(step),
-                _ => !makes_events(step, self.query),
-            };
+            let changes = written.changes(step);
             if changes && flow.cols.event == Event::Row {
                 let after = steps.get(i + 1..).unwrap_or_default();
-                if after.iter().any(|s| searches(s, self.query)) {
+                if after.iter().any(|s| written.searches(s)) {
                     let at = text::span(step.syntax());
                     self.everything(&flow.cols);
                     let row = self.at(Term::row(), at);
@@ -439,7 +532,7 @@ impl<'q> Lowerer<'q> {
             ast::Step::CaseStatement(c) => self.case_step(c, flow, at),
             ast::Step::MatchStatement(m) => self.match_step(m, flow, at),
             ast::Step::Assignment(a) => self.assignment_step(a, flow, at),
-            ast::Step::SavedQuery(_) => self.opaque(flow, at, "saved search", Why::Unresolved),
+            ast::Step::SavedQuery(call) => self.saved_step(call, flow),
             ast::Step::LinkConstraint(_) => self.opaque(flow, at, "link", Why::Unsupported),
         }
     }

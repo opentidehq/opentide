@@ -34,9 +34,9 @@ source = "Splunk 10.6.1: `eval a=1, b=a+1` → b=2; an assignment of nothing tak
 [[row]]
 of = "command"
 names = ["stats"]
-code = "a `group`: a row without a key is dropped, and a key of several values puts the row under each"
+code = "a `group`: a row without a key is dropped, and a key of several values puts the row under each, once more for each time a value is repeated"
 status = "measured"
-source = "Splunk 10.6.1: `stats count by u` with u of admin, bob → one for each; without rows, `stats count` → 0 and `stats sum(x)` → no row"
+source = "Splunk 10.6.1: `stats count by u` with u of admin, bob → one for each; of x, y, x → x 2, y 1; without rows, `stats count` → 0 and `stats sum(x)` → no row"
 
 [[row]]
 of = "command"

@@ -18,7 +18,7 @@ use crate::form::{
     Agg, Aggregate, Boxed, Choice, Constant, Frame, From as Who, Keys, Limit, Plan, Predicate,
     Term, Why, int,
 };
-use crate::words::{DropKeep, ListKey, Maps, MissingKey, OnEmpty, Repeats};
+use crate::words::{ListKey, MissingKey, OnEmpty, Repeats};
 
 /// The items of a stats command, in order.
 fn items(of: &Node) -> Vec<Node> {
@@ -87,7 +87,8 @@ fn finished(plan: Plan, made: Aggregates) -> Plan {
 }
 
 impl Lowering<'_> {
-    /// The keys of a group: each value of a field that has several is one.
+    /// The keys of a group: each value of a field that has several is one, and a
+    /// row counts once more for each time a value is repeated.
     fn keys(&self, names: &[String], table: &Table) -> Keys<(String, Term)> {
         let mut lists = false;
         let all: Vec<(String, Term)> = names
@@ -104,36 +105,11 @@ impl Lowering<'_> {
         Keys::By(
             all,
             Choice::of(MissingKey::Drop),
-            lists.then(|| Choice::of(ListKey::Each)),
+            lists.then(|| Choice::of(ListKey::Every)),
         )
     }
 
-    /// A list that `eval` made may have a value twice, and `stats` then counts
-    /// its row twice: such a key is spread out first.
-    fn spread(names: &[String], table: Table) -> Table {
-        names.iter().fold(table, |table, name| {
-            let column = table.column(name);
-            if !(column.list && column.evaluated && table.columns.contains_key(name)) {
-                return table;
-            }
-            let field = own(name);
-            let mut table = table.with(|plan| {
-                let columns = vec![(field.clone(), field)];
-                plan.expand(columns, DropKeep::Drop, DropKeep::Drop, Maps::One)
-            });
-            table.set(
-                name,
-                Column {
-                    list: false,
-                    ..column
-                },
-            );
-            table
-        })
-    }
-
     fn grouped(&mut self, names: &[String], made: Aggregates, table: Table) -> Table {
-        let table = Self::spread(names, table);
         let mut columns = BTreeMap::new();
         for name in names {
             let of = table.column(name);
@@ -330,15 +306,14 @@ impl Lowering<'_> {
             .map(|n| Predicate::present(self.field(n, &table).plain()));
         let there = there.collect();
         let whole_of = per.iter().map(|n| self.field(n, &table).plain()).collect();
+        let keys = self.keys(&keys, &table);
         let plan = table.plan.window(
             Keys::by(whole_of, MissingKey::Alone),
             super::search::any_order(),
             Frame::All,
             vec![Aggregate::new("$all", Agg::Rows).only(Predicate::all(there))],
         );
-        let table = Self::spread(&keys, Table { plan, ..table });
-        let keys = self.keys(&keys, &table);
-        let plan = table.plan.group(
+        let plan = plan.group(
             keys,
             vec![
                 Aggregate::new("$count", Agg::Rows),

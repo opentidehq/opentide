@@ -8,7 +8,7 @@
 
 use crate::fuel::Tank;
 #[cfg(verus_keep_ghost)]
-use crate::input::{Tok, eof_of, kind_in, max_depth_of, range_in, text_in, tokens_of};
+use crate::input::{Tok, eof_of, kind_in, max_depth_of, range_in, text_in, tokens_of, touching};
 use crate::record::{NONE, Precede, Recorder};
 #[cfg(verus_keep_ghost)]
 use crate::record::{errors_in, replayable};
@@ -298,6 +298,32 @@ impl<'i> Parser<'i> {
         self.input.range_after(self.pos, n)
     }
 
+    /// Whether nothing is between the `n`th significant token ahead and the
+    /// one after it: a grammar that glues what touches asks this.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+            n < 0xffff,
+        ensures
+            r ==> !self@.halted && self@.touching(n as int),
+            !r ==> self@.stalls || !self@.touching(n as int),
+    )]
+    pub fn touches(&self, n: usize) -> bool {
+        self.look() && self.input.touching_after(self.pos, n)
+    }
+
+    /// Whether nothing is between the current token and the one before it.
+    #[verus_spec(r =>
+        requires
+            self.wf(),
+        ensures
+            r ==> !self@.halted && self@.touching(-1),
+            !r ==> self@.stalls || !self@.touching(-1),
+    )]
+    pub fn touches_previous(&self) -> bool {
+        self.pos > 0 && self.look() && self.input.touching_after(self.pos - 1, 0)
+    }
+
     /// The source text, for a grammar that must look past the tokens (the
     /// byte after a keyword) with [`Parser::nth_range`].
     #[verus_verify(external_body)]
@@ -314,16 +340,13 @@ impl<'i> Parser<'i> {
         ensures
             final(self).wf(),
             final(self)@.quiet(old(self)@),
-            r == (old(self)@.kind(0) == kind) || final(self)@.cut(),
+            r == (old(self)@.kind(0) == kind) || final(self)@.halted,
             r ==> kind == old(self)@.eof || final(self)@.on(kind),
     )]
     pub fn at(&mut self, kind: SyntaxKind) -> bool {
         match TokenKind::new(kind) {
             Some(token) => self.at_set(TokenSet::empty().with(token)),
-            None => {
-                self.check_stall();
-                self.current().0 == kind.0
-            }
+            None => self.peek().0 == kind.0,
         }
     }
 
@@ -334,14 +357,37 @@ impl<'i> Parser<'i> {
         ensures
             final(self).wf(),
             final(self)@.quiet(old(self)@),
-            r == set@.contains(old(self)@.kind(0).0) || final(self)@.cut(),
+            r == set@.contains(old(self)@.kind(0).0) || final(self)@.halted,
             r ==> set@.contains(old(self)@.eof.0) || !final(self)@.halted && old(self)@.pos
                 < old(self)@.toks.len() && set@.contains(old(self)@.kind(0).0),
     )]
     pub fn at_set(&mut self, set: TokenSet) -> bool {
-        self.check_stall();
         self.expected = self.expected.union(set);
-        set.contains(self.current())
+        set.contains(self.peek())
+    }
+
+    /// The kind of the current token, as [`Parser::current`]. A look-up that
+    /// finds no fuel is recorded there and then, so an answer is the token's
+    /// or the parser has [`Cursor::halted`].
+    #[verus_spec(r =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@.quiet(old(self)@),
+            if final(self)@.halted {
+                r == old(self)@.eof
+            } else {
+                r == old(self)@.kind(0)
+            },
+    )]
+    #[inline]
+    fn peek(&mut self) -> SyntaxKind {
+        if !self.look() {
+            self.halt();
+            return self.input.eof();
+        }
+        self.input.kind_after(self.pos, 0)
     }
 
     /// Whether the input is consumed.
@@ -394,7 +440,7 @@ impl<'i> Parser<'i> {
             old(self).wf(),
         ensures
             final(self).wf(),
-            r == (old(self)@.kind(0) == kind) || final(self)@.cut(),
+            r == (old(self)@.kind(0) == kind) || final(self)@.halted,
             !r ==> final(self)@.quiet(old(self)@),
             r ==> final(self)@.bumped(old(self)@) && (kind == old(self)@.eof || old(self)@.on(kind)),
     )]
@@ -412,7 +458,7 @@ impl<'i> Parser<'i> {
             old(self).wf(),
         ensures
             final(self).wf(),
-            r == (old(self)@.kind(0) == kind) || final(self)@.cut(),
+            r == (old(self)@.kind(0) == kind) || final(self)@.halted,
             !r ==> final(self)@.erred(old(self)@),
             r ==> final(self)@.bumped(old(self)@) && (kind == old(self)@.eof || old(self)@.on(kind)),
     )]
@@ -522,7 +568,7 @@ impl<'i> Parser<'i> {
             final(self)@.grew(old(self)@),
             final(self)@.depth == old(self)@.depth,
             final(self)@.kind(0) == old(self)@.eof || stop@.contains(final(self)@.kind(0).0)
-                || final(self)@.cut(),
+                || final(self)@.halted,
     )]
     pub fn err_until(&mut self, message: impl Into<String>, stop: TokenSet) {
         let m = self.start();
@@ -534,9 +580,21 @@ impl<'i> Parser<'i> {
                 self@.failed(),
                 self@.grew(old(self)@),
                 self@.depth == old(self)@.depth,
+            ensures
+                self.wf(),
+                self@.follows(old(self)@),
+                self@.failed(),
+                self@.grew(old(self)@),
+                self@.depth == old(self)@.depth,
+                self@.kind(0) == old(self)@.eof || stop@.contains(self@.kind(0).0)
+                    || self@.halted,
             decreases self@.left(),
         ))]
-        while !self.at_eof() && !stop.contains(self.current()) {
+        loop {
+            let kind = self.peek();
+            if kind.0 == self.input.eof().0 || stop.contains(kind) {
+                break;
+            }
             self.bump();
         }
         m.complete(self, self.input.error_kind());
@@ -587,7 +645,7 @@ impl<'i> Parser<'i> {
             r ==> final(self)@.pos == old(self)@.pos && final(self)@.kept(old(self)@),
             r ==> final(self)@.depth <= old(self)@.max_depth,
             r && old(self)@.depth < u32::MAX ==> final(self)@.depth == old(self)@.depth + 1,
-            !r ==> final(self)@.cut(),
+            !r ==> final(self)@.cut() && final(self)@.ended(),
     )]
     pub fn enter(&mut self) -> bool {
         self.check_stall();
@@ -613,6 +671,7 @@ impl<'i> Parser<'i> {
             final(self).wf(),
             final(self)@.follows(old(self)@),
             final(self)@.depth == old(self)@.depth,
+            final(self)@.ended(),
             limited(final(self)@.errors),
     )]
     fn too_deep(&mut self, limit: u32, message: String) {
@@ -630,9 +689,11 @@ impl<'i> Parser<'i> {
                 self@.follows(old(self)@),
                 self@.depth == old(self)@.depth,
                 limited(self@.errors),
+            ensures
+                self@.ended(),
             decreases self@.left(),
         ))]
-        while !self.at_eof() {
+        while !self.check_stall() && self.pos < self.input.token_count() {
             self.bump();
         }
         let _ = self.rec.complete(pos, self.input.error_kind());
@@ -646,6 +707,7 @@ impl<'i> Parser<'i> {
             final(self).wf(),
             final(self)@.follows(old(self)@),
             final(self)@.depth == old(self)@.depth,
+            final(self)@.ended(),
             limited(final(self)@.errors),
     )]
     fn too_many_nodes(&mut self) {
@@ -747,19 +809,36 @@ impl<'i> Parser<'i> {
             final(self).wf(),
             final(self)@.quiet(old(self)@),
             r ==> final(self)@.halted,
-            !r ==> *final(self) == *old(self),
+            !r ==> *final(self) == *old(self) && !final(self)@.halted,
     )]
     fn check_stall(&mut self) -> bool {
-        if !self.stalled() {
+        if !self.stall_reported && !self.stalled() {
             return false;
         }
+        self.halt();
+        true
+    }
+
+    /// Records the stall, once: the parser is at the end of the input from
+    /// then on.
+    #[verus_spec(
+        requires
+            old(self).wf(),
+            old(self)@.stalls,
+        ensures
+            final(self).wf(),
+            final(self)@.quiet(old(self)@),
+            final(self)@.halted,
+    )]
+    #[cold]
+    #[inline(never)]
+    fn halt(&mut self) {
         if !self.stall_reported {
             self.push_error(ErrorKind::Stalled, stalled_message(), false);
             proof! { lemma_limited_push(old(self)@.errors, ErrorKind::Stalled); }
             self.stall_reported = true;
             self.poisoned = true;
         }
-        true
     }
 }
 
@@ -943,6 +1022,41 @@ pub broadcast proof fn lemma_limited_follows(new: Cursor, old: Cursor)
     }
 }
 
+/// What follows a parse that follows another follows both.
+pub broadcast proof fn lemma_follows_trans(new: Cursor, mid: Cursor, old: Cursor)
+    requires
+        #[trigger] new.follows(mid),
+        #[trigger] mid.follows(old),
+    ensures
+        new.follows(old),
+{
+    assert(old.errors =~= new.errors.subrange(0, old.errors.len() as int)) by {
+        assert forall|i: int| 0 <= i < old.errors.len() implies old.errors[i] == new.errors[i] by {
+            assert(old.errors[i] == mid.errors[i]);
+            assert(mid.errors[i] == new.errors[i]);
+        }
+    }
+}
+
+/// Where a parser is; and one that has reported a stall is cut short.
+pub broadcast proof fn lemma_at(p: Parser<'_>)
+    requires
+        #[trigger] p.wf(),
+    ensures
+        0 <= p@.pos <= p@.toks.len(),
+        p@.halted ==> p@.cut(),
+{
+}
+
+/// How the calls of a rule add up: a language's proofs take it with
+/// `broadcast use`.
+#[cfg(verus_keep_ghost)]
+pub broadcast group group_follows {
+    lemma_limited_follows,
+    lemma_follows_trans,
+    lemma_at,
+}
+
 #[cfg(verus_keep_ghost)]
 impl Cursor {
     /// The kind of the `n`th token ahead.
@@ -958,6 +1072,11 @@ impl Cursor {
     /// Where the `n`th token ahead is.
     pub open spec fn range(self, n: int) -> Option<TextRange> {
         range_in(self.toks, self.pos + n)
+    }
+
+    /// Whether nothing is between the `n`th token ahead and the one after.
+    pub open spec fn touching(self, n: int) -> bool {
+        touching(self.toks, self.pos + n)
     }
 
     /// Whether an error is recorded.
@@ -998,6 +1117,38 @@ impl Cursor {
         &&& old.halted ==> self.halted
     }
 
+    /// At a token, which the parser will consume.
+    pub open spec fn live(self) -> bool {
+        !self.halted && self.pos < self.toks.len()
+    }
+
+    /// One token past `old`, if one was left.
+    pub open spec fn steps(self, old: Cursor) -> bool {
+        &&& self.follows(old)
+        &&& old.live() ==> self.left() < old.left()
+        &&& self.cut() || self.errors == old.errors && self.pos == if old.live() {
+            old.pos + 1
+        } else {
+            old.pos
+        }
+    }
+
+    /// What the parser is after reading a rule from `old`: at the `end` the
+    /// grammar gives it, with no error, or with an error when the grammar has
+    /// no reading. A limit that cuts the parse short leaves both open.
+    pub open spec fn reads(self, old: Cursor, end: Option<int>) -> bool {
+        &&& self.follows(old)
+        &&& self.cut() || match end {
+            Some(e) => self.pos == e && self.errors == old.errors,
+            None => self.errors.len() > old.errors.len(),
+        }
+    }
+
+    /// An error more than `old`, or a parse cut short.
+    pub open spec fn fails(self, old: Cursor) -> bool {
+        self.follows(old) && (self.cut() || self.errors.len() > old.errors.len())
+    }
+
     /// The errors of `old`, or a limit hit since.
     pub open spec fn kept(self, old: Cursor) -> bool {
         self.errors == old.errors && self.halted == old.halted || limited(self.errors)
@@ -1013,7 +1164,12 @@ impl Cursor {
     pub open spec fn opened(self, old: Cursor) -> bool {
         &&& self.follows(old)
         &&& self.depth == old.depth
-        &&& self.pos == old.pos && self.kept(old) || limited(self.errors)
+        &&& self.pos == old.pos && self.kept(old) || limited(self.errors) && self.ended()
+    }
+
+    /// Nothing is left to consume.
+    pub open spec fn ended(self) -> bool {
+        self.halted || self.pos == self.toks.len()
     }
 
     /// Past the token `old` was at, or at the end.
@@ -1070,7 +1226,7 @@ impl Parser<'_> {
         &&& self.rec.inv()
         &&& self.pos <= tokens_of(*self.input).len()
         &&& self.stall_reported ==> self.poisoned && self.fuel.stalls()
-        &&& self.poisoned ==> limited(self.rec.errors())
+        &&& self.poisoned ==> limited(self.rec.errors()) && self@.ended()
     }
 
     /// Whether the guards that stop the errors are as in `old`.

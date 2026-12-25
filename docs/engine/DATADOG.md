@@ -260,6 +260,10 @@ both refuse a query. Every disagreement is a `[[datadog]]` entry of
 | Stacked modifiers (`NOT NOT a`) | 0 | 1 | VRL accepts them; the engine refuses, as VRL refuses `--a` |
 | An open range bound (`[… TO *]`) | 0 | 1 | VRL accepts it; Logs Search refuses it, and the oracle reads profile `search` (#3418) |
 
+No query of the two sets shows one more difference: VRL accepts `AND*`, `AND*x`, a lone `AND` and
+`@a:[1 TO5]`, reading a word or a glued `TO`. The engine refuses them: `AND` is an operator, and `TO`
+a word of its own.
+
 The RFC (§11.2) expected 14 disagreements on its 3,229 queries, each a query Datadog publishes and
 VRL refuses: the 11 above, the RUM docs' `@http.url:https:\/\/*`, which both now refuse (Datadog
 refuses it too, #3412), and two blog posts with an unescaped `:` that are not vendored. The `*:term`

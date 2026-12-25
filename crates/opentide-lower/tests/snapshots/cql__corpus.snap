@@ -1,46 +1,53 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-80 queries: 11 with neither, 30 with a box, 60 with an open value
+80 queries: 11 with neither, 24 with a box, 63 with an open value
     15  open cql:format_missing
     12  open cql:regex_case
     11  open cql:ignore_case
      9  box saved search (unresolved)
      9  open cql:number_equality
+     7  open cql:sort_missing
      7  open cql:unicode_case
      6  open cql:false_positives
      6  open cql:parameter_value
-     6  open cql:sort_missing
      5  open cql:free_text_capture
      5  open cql:sort_case
      5  open cql:sort_text
-     4  box ioc:lookup (unsupported)
-     4  box ipLocation (unsupported)
-     4  box kvParse (unsupported)
-     3  box parseJson (unsupported)
+     4  box ioc:lookup (closed)
+     4  box ipLocation (closed)
+     4  open cql:correlate_time
+     3  box kvParse (unsupported)
      3  open cql:bucket_origin
      3  open cql:empty_aggregate
      3  open cql:empty_bucket
      3  open cql:round_half
      3  open cql:split_empty
-     2  box correlate (unsupported)
-     2  box groupBy (unsupported)
      2  box match (unsupported)
+     2  box parseJson (unsupported)
      2  box timeChart (unsupported)
-     2  open cql:correlate_time
+     2  open cql:parameter_default
      2  open cql:parse_int_range
      2  open cql:sum_empty
-     1  box array:reduceAll (unsupported)
-     1  box asn (unsupported)
+     1  box asn (closed)
      1  box communityId (unsupported)
      1  box defineTable (unsupported)
      1  box formatDuration (unsupported)
-     1  box parseCsv (unsupported)
-     1  box parseTimestamp (unsupported)
      1  box parseUrl (unsupported)
-     1  box sankey (unsupported)
-     1  box shannonEntropy (unsupported)
      1  box split (unsupported)
-     1  box top (unsupported)
-     1  open cql:parameter_default
+     1  open cql:csv_quote
+     1  open cql:csv_quoted
+     1  open cql:csv_zero
+     1  open cql:entropy_empty
+     1  open cql:entropy_unit
+     1  open cql:json_at
+     1  open cql:json_invalid
+     1  open cql:json_null
+     1  open cql:json_text
+     1  open cql:kv_form
+     1  open cql:kv_zero
+     1  open cql:once_root
+     1  open cql:once_scope
      1  open cql:remainder_sign
+     1  open cql:sankey_missing
+     1  open cql:top_rest_key
