@@ -3348,11 +3348,17 @@ fn the_compile_check_reads_the_lifetime_base_of_a_repository() {
     git_cmd(&root, &["commit", "-q", "-m", "a"]);
     write(&root, "a.yaml", "two\n");
     let read = opentide_compile::validate::Compilers.read_base().unwrap();
-    let base = read(&root).expect("a base");
-    assert_eq!(
-        base.file(&root.join("a.yaml")),
-        Committed::Text("one\n".to_owned())
-    );
+    // The default branch is the one the run's CI names, which this repository
+    // does not hold: read as the run reads it.
+    let run = |name: &str| std::env::var(name).ok();
+    let committed = |base: Option<Box<dyn opentide_workspace::validate::BaseRevision>>| {
+        base.map(|base| base.file(&root.join("a.yaml")))
+    };
+    let found = committed(read(&root));
+    assert_eq!(found, committed(git::base_revision(&root, &run)));
+    if run("CI").is_none() {
+        assert_eq!(found, Some(Committed::Text("one\n".to_owned())));
+    }
 }
 
 const UUID: &str = "0a0a0a0a-1111-4222-8333-444444444444";
