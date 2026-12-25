@@ -329,6 +329,8 @@ impl Lower<'_, '_> {
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> reads(w, r, s, value_of(q, of.means())),
+            // A column's value is no list of one already.
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && of.unsaid is None ==> worth(w, r, s, value_of(q, of.means())),
     )]
     pub fn read(&self, of: &Column, at: ByteSpan) -> Term {
         let written = of.term();
@@ -350,6 +352,12 @@ impl Lower<'_, '_> {
                 }
                 lemma_one_is_settled(column(Value::Map(s.row), of.name@));
                 assert(worth(w, r, s, own));
+            }
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && of.unsaid is None implies worth(w, r, s, value_of(q, of.means())) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, value_of(q, of.means())) by {
+                    assert(says_term(made.formal(), x));
+                    lemma_plain_gives(w, x, s, value_of(q, of.means()));
+                }
             }
         }
         r
