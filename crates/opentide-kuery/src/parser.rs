@@ -2,30 +2,73 @@
 //! follows `grammars/tree-sitter-opentide-kuery/grammar.js` (Kibana's
 //! `grammar.peggy`): `or` < `and` < `not`; a run of `and` (or `or`) is one
 //! flat node, so a 20 000-term chain is not 20 000 levels deep.
+//!
+//! Proved (docs/internal/proofs.md): the parser reports no error exactly on the queries that
+//! `crate::grammar`, the grammar as a specification, accepts, but for a parse that hits a limit
+//! and says so ([`read`]). Each function's contract names the rule it reads.
 
-use crate::lexer::input;
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
+use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
+#[cfg(verus_keep_ghost)]
 use opentide_parse::{
-    Event, Grammar, Input, LastParse, Parse, Parser, TokenKind, TokenSet, build, debug_errors,
+    Cursor, Tok, eof_of, errors_in, group_follows, kinds_of, lemma_tokens_in, limited, replayable,
+    tiled, tokens_in, tokens_of, unread,
+};
+use opentide_parse::{
+    Event, Grammar, Input, LastParse, Lexeme, Parse, Parser, TokenSet, build, debug_errors,
     debug_tree,
 };
 use std::rc::Rc;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Nesting (`(`, `field:(`, `field:{`) deeper than this is one error. The
 /// tree-sitter engine took 10 000 levels; the floor every language keeps is
 /// `deep_queries`' `NESTING_CEILING` (1,000), and a level is at most three
 /// nodes, far under `MAX_TREE_DEPTH`.
+#[verus_verify]
 pub(crate) const MAX_DEPTH: u32 = 1_024;
 
 /// Error messages the analysis maps to its own text.
+#[verus_verify]
 pub(crate) const MISSING_PAREN: &str = "missing `)`";
+#[verus_verify]
 pub(crate) const MISSING_BRACE: &str = "missing `}`";
+#[verus_verify]
 pub(crate) const MISSING_VALUE: &str = "missing a value";
+#[verus_verify]
 pub(crate) const UNEXPECTED: &str = "unexpected";
 
+/// The toolkit's kinds for Kibana KQL.
+#[verus_spec(ensures
+    GRAMMAR.eof.0 == K::Eof.code(),
+    unread(GRAMMAR) == g::unread(),
+)]
+const GRAMMAR: Grammar = Grammar {
+    eof: K::Eof.raw(),
+    error: K::Error.raw(),
+    trivia: K::set(&[K::Whitespace]),
+    max_depth: MAX_DEPTH,
+};
+
+/// What an unquoted literal may start with: any word, a keyword too.
+#[verus_spec(ensures WORDISH@ =~= g::wordish())]
 const WORDISH: TokenSet = K::set(&[K::Word, K::OrKw, K::AndKw, K::NotKw]);
+/// What goes on with an unquoted literal: Kibana's grammar has no `not` there.
+#[verus_spec(ensures WORDY@ =~= g::wordy())]
+const WORDY: TokenSet = K::set(&[K::Word, K::NotKw]);
+#[verus_spec(ensures RANGE_OPS@ =~= g::range_ops())]
 pub(crate) const RANGE_OPS: TokenSet = K::set(&[K::Lt, K::Lte, K::Gt, K::Gte]);
+#[verus_spec(ensures !LITERAL@.contains(K::Eof.code()))]
 const LITERAL: TokenSet = K::set(&[K::Word, K::QuotedString]);
+/// Where [`close`]'s recovery stops, for each closing token.
+#[verus_spec(ensures !PAREN@.contains(K::Eof.code()))]
+const PAREN: TokenSet = K::set(&[K::RParen]);
+#[verus_spec(ensures !BRACE@.contains(K::Eof.code()))]
+const BRACE: TokenSet = K::set(&[K::RBrace]);
 
 /// A tree and its parse.
 pub(crate) type Parsed = (SyntaxNode, Parse);
@@ -57,7 +100,7 @@ pub(crate) fn parse_memo_on(source: &str, trailing_not: bool) -> Rc<Parsed> {
     }
     LAST.with(|last| {
         last.get(source, |source| {
-            let parse = with_events(source, true, true, built);
+            let parse = read(source, true, true);
             (SyntaxNode::new_root(parse.green.clone()), parse)
         })
     })
@@ -65,7 +108,7 @@ pub(crate) fn parse_memo_on(source: &str, trailing_not: bool) -> Rc<Parsed> {
 
 /// Parses `source` (with Kibana's trailing-keyword masking when `mask`).
 pub(crate) fn parse(source: &str, mask: bool) -> (SyntaxNode, Parse) {
-    let parse = with_events(source, mask, false, built);
+    let parse = read(source, mask, false);
     (SyntaxNode::new_root(parse.green.clone()), parse)
 }
 
@@ -75,10 +118,10 @@ pub(crate) fn parse(source: &str, mask: bool) -> (SyntaxNode, Parse) {
 /// errors only the build finds (a tree too deep, unbalanced events); the
 /// grammar's own depth limit fires before either today.
 pub(crate) fn accepts(source: &str, mask: bool) -> bool {
-    with_events(source, mask, false, |input, events| {
-        !events.iter().any(|e| matches!(e, Event::Error { .. }))
-            && built(input, events).errors.is_empty()
-    })
+    let input = Input::new(source, lexemes(source, mask), GRAMMAR);
+    let events = events(&input, false);
+    !events.iter().any(|e| matches!(e, Event::Error { .. }))
+        && built(&input, events).errors.is_empty()
 }
 
 #[cfg(test)]
@@ -94,113 +137,287 @@ pub(crate) fn trees_built() -> usize {
 }
 
 #[inline]
+#[verus_spec(r =>
+    ensures
+        replayable(events@) ==> kinds_of(r.errors@) == errors_in(events@),
+)]
 fn built(input: &Input<'_>, events: Vec<Event>) -> Parse {
     #[cfg(test)]
     TREES_BUILT.set(TREES_BUILT.get() + 1);
     build(input, events)
 }
 
-/// `f` of the grammar's events over `source`, before the tree is built; a
-/// trailing `not` is text when `trailing_not` ([`trailing_not`]).
-#[inline]
-fn with_events<R>(
-    source: &str,
-    mask: bool,
-    trailing_not: bool,
-    f: impl FnOnce(&Input<'_>, Vec<Event>) -> R,
-) -> R {
-    let query: fn(&mut Parser<'_>) = if trailing_not {
-        query::<true>
-    } else {
-        query::<false>
-    };
-    let grammar = Grammar {
-        eof: K::Eof.raw(),
-        error: K::Error.raw(),
-        trivia: const { K::set(&[K::Whitespace]) },
-        max_depth: MAX_DEPTH,
-    };
-    let input = input(source, mask, grammar);
-    let mut p = Parser::new(&input);
+/// `source`'s lexemes. Trusted to be a function of the text (`lexemes_of`); that they tile it is
+/// what `lex` proves.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == lexemes_of(source@, mask),
+        tiled(r@, source.spec_bytes()),
+)]
+fn lexemes(source: &str, mask: bool) -> Vec<Lexeme> {
+    lex(source, mask)
+}
+
+/// Reads `source`: its errors say whether the grammar accepts the tokens of its lexemes. A
+/// trailing `not` is text when `trailing_not` ([`negates`]).
+#[verus_spec(r =>
+    ensures
+        verdict(
+            kinds_of(r.errors@),
+            tokens_in(source@, lexemes_of(source@, mask), g::unread()),
+            trailing_not,
+        ),
+)]
+fn read(source: &str, mask: bool, trailing_not: bool) -> Parse {
+    let grammar = GRAMMAR;
+    let input = Input::new(source, lexemes(source, mask), grammar);
+    proof! {
+        lemma_tokens_in(source@, lexemes_of(source@, mask), g::unread());
+    }
+    let events = events(&input, trailing_not);
+    built(&input, events)
+}
+
+/// The grammar's events over `input`, before the tree is built: their errors say whether the
+/// grammar accepts its tokens.
+#[verus_spec(r =>
+    requires
+        eof_of(*input).0 == K::Eof.code(),
+        lexed(tokens_of(*input)),
+    ensures
+        replayable(r@),
+        verdict(errors_in(r@), tokens_of(*input), tn),
+)]
+fn events(input: &Input<'_>, tn: bool) -> Vec<Event> {
+    let mut p = Parser::new(input);
     let root = p.start();
     if !p.at_eof() {
-        query(&mut p);
+        or_query(&mut p, tn);
     }
     // What follows a complete query cannot continue it (KQL has no implicit
     // `and`): skip a token, and read on as tree-sitter's recovery does.
-    at(&mut p, K::Eof);
+    p.at(K::Eof.raw());
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(p),
+            p@.toks == tokens_of(*input),
+            p@.cut() || g::accepts(p@.toks, tn) == (p@.errors.len() == 0 && p@.pos == p@.toks.len()),
+        decreases p@.left(),
+    ))]
     while !p.at_eof() {
         p.err_and_bump(UNEXPECTED);
-        let next = p.current();
-        if next == K::LParen.raw() || next == K::QuotedString.raw() || WORDISH.contains(next) {
-            query(&mut p);
+        if on(&p, 0, K::LParen) || on(&p, 0, K::QuotedString) || on_any(&p, 0, WORDISH) {
+            or_query(&mut p, tn);
         }
     }
     root.complete(&mut p, K::SourceFile.raw());
-    let events = p.finish();
-    f(&input, events)
+    p.finish()
 }
 
+// ---- Helpers -------------------------------------------------------------------------------
+
+/// Whether the current token is a `kind`; a miss adds it to the next error's expected set.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        kind.code() != K::Eof.code(),
+    ensures
+        ready(*final(p)),
+        final(p)@.quiet(old(p)@),
+        r ==> final(p)@.live() && g::on(old(p)@.toks, old(p)@.pos, kind),
+        !r ==> final(p)@.cut() || !g::on(old(p)@.toks, old(p)@.pos, kind),
+)]
 pub(crate) fn at(p: &mut Parser<'_>, kind: K) -> bool {
     p.at(kind.raw())
 }
 
-/// `_query`: `or` chains of `and` chains of `not`/sub-queries. With `TN`,
-/// a trailing `not` is text ([`trailing_not`]).
-fn query<const TN: bool>(p: &mut Parser<'_>) {
-    chain(p, K::OrKw, K::OrQuery, |p| {
-        chain(p, K::AndKw, K::AndQuery, unary::<TN>);
-    });
+/// Whether the `n`th token ahead is a `kind`. A miss is not recorded as expected.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+        kind.code() != K::Eof.code(),
+    ensures
+        r ==> p@.live() && g::on(p@.toks, p@.pos + n, kind),
+        !r ==> p@.cut() || !g::on(p@.toks, p@.pos + n, kind),
+)]
+fn on(p: &Parser<'_>, n: usize, kind: K) -> bool {
+    p.nth(n).0 == kind.raw().0
 }
 
-/// Kibana 9.6's `TrailingNot` (elastic/kibana@main `grammar.peggy`): a
-/// `not` that white space follows and no clause does (the end, a `)` or a
-/// `}` next) is text, the value `not`. Before 9.6 the query fails there. The
-/// lexer's mask already makes a `not` with no white space after it a word,
-/// so a `not` keyword before one of the three had white space after it.
-/// Asked of the current token only once it is a `not` keyword: this reads the
-/// token after it.
-fn trailing_not(p: &Parser<'_>) -> bool {
-    [K::Eof, K::RParen, K::RBrace]
-        .iter()
-        .any(|k| p.nth(1) == k.raw())
+/// Whether the kind of the `n`th token ahead is in `set`. A miss is not recorded as expected.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+        !set@.contains(K::Eof.code()),
+    ensures
+        r ==> p@.live() && g::on_any(p@.toks, p@.pos + n, set@),
+        !r ==> p@.cut() || !g::on_any(p@.toks, p@.pos + n, set@),
+)]
+fn on_any(p: &Parser<'_>, n: usize, set: TokenSet) -> bool {
+    set.contains(p.nth(n))
 }
 
-/// `operand (op operand)*` as one node of `kind` when an `op` follows.
-fn chain(p: &mut Parser<'_>, op: K, kind: K, operand: fn(&mut Parser<'_>)) {
+#[cold]
+#[inline(never)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.fails(old(p)@),
+        final(p)@.pos == old(p)@.pos,
+)]
+fn err(p: &mut Parser<'_>, message: &'static str) {
+    p.error(message);
+}
+
+// ---- Queries -------------------------------------------------------------------------------
+
+/// `and_query (or and_query)*`, one flat node when there is an `or`. With `tn`, a trailing `not`
+/// is text ([`negates`]).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::or_query(old(p)@.toks, old(p)@.pos, tn)),
+    decreases old(p)@.left(), 3nat,
+)]
+fn or_query(p: &mut Parser<'_>, tn: bool) {
     let m = p.start();
-    operand(p);
-    if !at(p, op) {
+    and_query(p, tn);
+    if !at(p, K::OrKw) {
         m.abandon(p);
         return;
     }
-    while at(p, op) {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            goes_on(
+                p@,
+                old(p)@,
+                g::or_query(old(p)@.toks, old(p)@.pos, tn),
+                g::ors(p@.toks, p@.pos, tn),
+            ),
+        ensures
+            eats(p@, old(p)@, g::or_query(old(p)@.toks, old(p)@.pos, tn)),
+        decreases p@.left(),
+    ))]
+    while at(p, K::OrKw) {
         p.bump();
-        operand(p);
+        and_query(p, tn);
     }
-    m.complete(p, kind.raw());
+    m.complete(p, K::OrQuery.raw());
 }
 
-fn unary<const TN: bool>(p: &mut Parser<'_>) {
-    if at(p, K::NotKw) && !(TN && trailing_not(p)) {
+/// `not_query (and not_query)*`, one flat node when there is an `and`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::and_query(old(p)@.toks, old(p)@.pos, tn)),
+    decreases old(p)@.left(), 2nat,
+)]
+fn and_query(p: &mut Parser<'_>, tn: bool) {
+    let m = p.start();
+    not_query(p, tn);
+    if !at(p, K::AndKw) {
+        m.abandon(p);
+        return;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            goes_on(
+                p@,
+                old(p)@,
+                g::and_query(old(p)@.toks, old(p)@.pos, tn),
+                g::ands(p@.toks, p@.pos, tn),
+            ),
+        ensures
+            eats(p@, old(p)@, g::and_query(old(p)@.toks, old(p)@.pos, tn)),
+        decreases p@.left(),
+    ))]
+    while at(p, K::AndKw) {
+        p.bump();
+        not_query(p, tn);
+    }
+    m.complete(p, K::AndQuery.raw());
+}
+
+/// Whether the current token is a `not` that negates what follows.
+///
+/// With `tn` it is not one in Kibana 9.6's `TrailingNot` (elastic/kibana@main `grammar.peggy`): a
+/// `not` that white space follows and no clause does (the end, a `)` or a `}` next) is text, the
+/// value `not`. Before 9.6 the query fails there. The lexer's mask already makes a `not` with no
+/// white space after it a word, so a `not` keyword before one of the three had white space after
+/// it. The token after is read only once the current one is a `not` keyword.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.quiet(old(p)@),
+        r ==> final(p)@.live(),
+        final(p)@.cut() || r == g::negates(old(p)@.toks, old(p)@.pos, tn),
+)]
+fn negates(p: &mut Parser<'_>, tn: bool) -> bool {
+    at(p, K::NotKw) && !(tn && trailing_not(p))
+}
+
+/// Whether the end, a `)` or a `}` is after the current token.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::trailing(p@.toks, p@.pos),
+)]
+fn trailing_not(p: &Parser<'_>) -> bool {
+    let next = p.nth(1).0;
+    next == K::Eof.raw().0 || next == K::RParen.raw().0 || next == K::RBrace.raw().0
+}
+
+/// `not? sub_query`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::not_query(old(p)@.toks, old(p)@.pos, tn)),
+    decreases old(p)@.left(), 1nat,
+)]
+fn not_query(p: &mut Parser<'_>, tn: bool) {
+    if negates(p, tn) {
         let m = p.start();
         p.bump();
-        sub_query::<TN>(p);
+        sub_query(p, tn);
         m.complete(p, K::NotQuery.raw());
     } else {
-        sub_query::<TN>(p);
+        sub_query(p, tn);
     }
 }
 
-/// `_sub_query`: a group, or a literal that may turn out to be a field.
-fn sub_query<const TN: bool>(p: &mut Parser<'_>) {
+/// A group, or a literal that may turn out to be a field.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::sub_query(old(p)@.toks, old(p)@.pos, tn)),
+    decreases old(p)@.left(), 0nat,
+)]
+fn sub_query(p: &mut Parser<'_>, tn: bool) {
     if at(p, K::LParen) {
         if !p.enter() {
             return;
         }
         let m = p.start();
         p.bump();
-        query::<TN>(p);
+        or_query(p, tn);
         close(p, K::RParen, MISSING_PAREN);
         m.complete(p, K::Group.raw());
         p.exit();
@@ -211,7 +428,7 @@ fn sub_query<const TN: bool>(p: &mut Parser<'_>) {
     if !literal(p) {
         field.abandon(p);
         outer.abandon(p);
-        p.error(MISSING_VALUE);
+        err(p, MISSING_VALUE);
         return;
     }
     if at(p, K::Colon) {
@@ -220,20 +437,20 @@ fn sub_query<const TN: bool>(p: &mut Parser<'_>) {
         if at(p, K::LBrace) {
             if p.enter() {
                 p.bump();
-                query::<TN>(p);
+                or_query(p, tn);
                 close(p, K::RBrace, MISSING_BRACE);
                 p.exit();
             }
             outer.complete(p, K::NestedQuery.raw());
         } else {
-            value::<TN>(p);
+            value(p, tn);
             outer.complete(p, K::FieldValueExpression.raw());
         }
     } else if p.at_set(RANGE_OPS) {
         field.complete(p, K::Field.raw());
         p.bump();
         if !literal(p) {
-            p.error(MISSING_VALUE);
+            err(p, MISSING_VALUE);
         }
         outer.complete(p, K::RangeExpression.raw());
     } else {
@@ -243,93 +460,265 @@ fn sub_query<const TN: bool>(p: &mut Parser<'_>) {
 }
 
 /// `)` or `}`; anything else before it is one error node.
-pub(crate) fn close(p: &mut Parser<'_>, kind: K, missing: &str) {
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        kind.code() != K::Eof.code(),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::then(old(p)@.toks, Some(old(p)@.pos), kind)),
+)]
+pub(crate) fn close(p: &mut Parser<'_>, kind: K, missing: &'static str) {
     if at(p, kind) {
         p.bump();
         return;
     }
     if p.at_eof() {
-        p.error(missing);
+        err(p, missing);
         return;
     }
-    // `kind` is a closing token; a node kind is never the current token.
-    let stop =
-        TokenKind::new(kind.raw()).map_or(TokenSet::EMPTY, |kind| TokenSet::EMPTY.with(kind));
+    let stop = match kind {
+        K::RBrace => BRACE,
+        _ => PAREN,
+    };
     p.err_until(UNEXPECTED, stop);
     if at(p, kind) {
         p.bump();
     } else {
-        p.error(missing);
+        err(p, missing);
     }
 }
 
-/// `_literal`: a quoted string, or a run of words (`and`/`or` end it, `not`
-/// does not: Kibana's grammar has no keyword there).
+// ---- Values --------------------------------------------------------------------------------
+
+/// A quoted string, or a run of words (`and`/`or` end it, `not` does not:
+/// Kibana's grammar has no keyword there). `false` when there is none, for
+/// the caller to report.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        r ==> eats(final(p)@, old(p)@, g::literal(old(p)@.toks, old(p)@.pos)),
+        !r ==> final(p)@.follows(old(p)@) && (final(p)@.cut() || g::literal(
+            old(p)@.toks,
+            old(p)@.pos,
+        ) is None),
+)]
 fn literal(p: &mut Parser<'_>) -> bool {
     // What fits here, for an error's expected set: a word or a quoted string
     // (`and`, `or` and `not` are words here, so they are not named).
     p.at_set(LITERAL);
     // A character no token takes (a lone `\`, an unclosed `"`) is an error
     // node; the literal may follow it.
-    while p.current() == K::ErrorToken.raw() {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.follows(old(p)@),
+            p@.cut() || p@.errors == old(p)@.errors && p@.pos == old(p)@.pos || p@.errors.len()
+                > old(p)@.errors.len() && g::literal(old(p)@.toks, old(p)@.pos) is None,
+        decreases p@.left(),
+    ))]
+    while on(p, 0, K::ErrorToken) {
         p.err_and_bump(UNEXPECTED);
     }
-    if p.current() == K::QuotedString.raw() {
+    if on(p, 0, K::QuotedString) {
         p.bump();
         return true;
     }
-    if !WORDISH.contains(p.current()) {
+    if !on_any(p, 0, WORDISH) {
         return false;
     }
     let m = p.start();
     p.bump_as(K::Word.raw());
     // A further word continues the value: valid, but not worth naming in an
     // error's expected set, so the lookahead is not recorded.
-    while matches!(p.current(), k if k == K::Word.raw() || k == K::NotKw.raw()) {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.follows(old(p)@),
+            p@.cut() || if p@.errors == old(p)@.errors {
+                p@.pos > old(p)@.pos && g::literal(old(p)@.toks, old(p)@.pos) == Some(
+                    g::words(p@.toks, p@.pos),
+                )
+            } else {
+                p@.errors.len() > old(p)@.errors.len() && g::literal(old(p)@.toks, old(p)@.pos) is None
+            },
+        decreases p@.left(),
+    ))]
+    while on_any(p, 0, WORDY) {
         p.bump_as(K::Word.raw());
     }
     m.complete(p, K::UnquotedLiteral.raw());
     true
 }
 
-/// After `field:`: a `( list )` or a literal.
-fn value<const TN: bool>(p: &mut Parser<'_>) {
+/// After `field:`, or inside its list: a `( list )` or a literal.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos, tn)),
+    decreases old(p)@.left(), 0nat,
+)]
+fn value(p: &mut Parser<'_>, tn: bool) {
     if at(p, K::LParen) {
-        value_list::<TN>(p);
-    } else if !literal(p) {
-        p.error(MISSING_VALUE);
-    }
-}
-
-fn value_list<const TN: bool>(p: &mut Parser<'_>) {
-    if !p.enter() {
-        return;
-    }
-    let m = p.start();
-    p.bump();
-    chain(p, K::OrKw, K::OrList, |p| {
-        chain(p, K::AndKw, K::AndList, list_unary::<TN>);
-    });
-    close(p, K::RParen, MISSING_PAREN);
-    m.complete(p, K::ValueList.raw());
-    p.exit();
-}
-
-fn list_unary<const TN: bool>(p: &mut Parser<'_>) {
-    let m = (at(p, K::NotKw) && !(TN && trailing_not(p))).then(|| {
+        if !p.enter() {
+            return;
+        }
         let m = p.start();
         p.bump();
-        m
-    });
-    if at(p, K::LParen) {
-        value_list::<TN>(p);
+        or_list(p, tn);
+        close(p, K::RParen, MISSING_PAREN);
+        m.complete(p, K::ValueList.raw());
+        p.exit();
     } else if !literal(p) {
-        p.error(MISSING_VALUE);
-    }
-    if let Some(m) = m {
-        m.complete(p, K::NotList.raw());
+        err(p, MISSING_VALUE);
     }
 }
+
+/// `and_list (or and_list)*`, as [`or_query`].
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::or_list(old(p)@.toks, old(p)@.pos, tn)),
+    decreases old(p)@.left(), 3nat,
+)]
+fn or_list(p: &mut Parser<'_>, tn: bool) {
+    let m = p.start();
+    and_list(p, tn);
+    if !at(p, K::OrKw) {
+        m.abandon(p);
+        return;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            goes_on(
+                p@,
+                old(p)@,
+                g::or_list(old(p)@.toks, old(p)@.pos, tn),
+                g::list_ors(p@.toks, p@.pos, tn),
+            ),
+        ensures
+            eats(p@, old(p)@, g::or_list(old(p)@.toks, old(p)@.pos, tn)),
+        decreases p@.left(),
+    ))]
+    while at(p, K::OrKw) {
+        p.bump();
+        and_list(p, tn);
+    }
+    m.complete(p, K::OrList.raw());
+}
+
+/// `not_list (and not_list)*`, as [`and_query`].
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::and_list(old(p)@.toks, old(p)@.pos, tn)),
+    decreases old(p)@.left(), 2nat,
+)]
+fn and_list(p: &mut Parser<'_>, tn: bool) {
+    let m = p.start();
+    not_list(p, tn);
+    if !at(p, K::AndKw) {
+        m.abandon(p);
+        return;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            goes_on(
+                p@,
+                old(p)@,
+                g::and_list(old(p)@.toks, old(p)@.pos, tn),
+                g::list_ands(p@.toks, p@.pos, tn),
+            ),
+        ensures
+            eats(p@, old(p)@, g::and_list(old(p)@.toks, old(p)@.pos, tn)),
+        decreases p@.left(),
+    ))]
+    while at(p, K::AndKw) {
+        p.bump();
+        not_list(p, tn);
+    }
+    m.complete(p, K::AndList.raw());
+}
+
+/// `not? value`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::not_list(old(p)@.toks, old(p)@.pos, tn)),
+    decreases old(p)@.left(), 1nat,
+)]
+fn not_list(p: &mut Parser<'_>, tn: bool) {
+    if negates(p, tn) {
+        let m = p.start();
+        p.bump();
+        value(p, tn);
+        m.complete(p, K::NotList.raw());
+    } else {
+        value(p, tn);
+    }
+}
+
+// The contract: what the code above is proved against, with `crate::grammar`. Ghost only, erased
+// from a normal build.
+verus! {
+
+broadcast use group_follows;
+
+/// The lexemes of `source`: what `lexemes` returns.
+pub uninterp spec fn lexemes_of(source: Seq<char>, mask: bool) -> Seq<Lexeme>;
+
+/// What the errors of a parse say of the tokens `t`.
+spec fn verdict(errors: Seq<opentide_parse::ErrorKind>, t: Seq<Tok>, tn: bool) -> bool {
+    if errors.len() == 0 {
+        // No error: the grammar accepts, whatever the limits did.
+        g::accepts(t, tn)
+    } else {
+        // An error: the grammar refuses, or an error says which limit was hit.
+        !g::accepts(t, tn) || limited(errors)
+    }
+}
+
+/// No token has the kind that stands for the end.
+pub(crate) open spec fn lexed(t: Seq<Tok>) -> bool {
+    forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind.0 != K::Eof.code()
+}
+
+/// What every rule needs, and keeps.
+pub(crate) open spec fn ready(p: Parser<'_>) -> bool {
+    p.wf() && p@.eof.0 == K::Eof.code() && lexed(p@.toks)
+}
+
+/// `new` is what the parser is after reading a rule from `old`, which ends at
+/// `end`, past a token at least.
+spec fn eats(new: Cursor, old: Cursor, end: Option<int>) -> bool {
+    &&& new.reads(old, end)
+    &&& new.cut() || end is None || new.pos > old.pos
+}
+
+/// Inside a chain that started at `old`, whose rule reads to `whole` from there: the chain goes on
+/// to `rest` from `new`, or the rule has no reading and an error says so.
+spec fn goes_on(new: Cursor, old: Cursor, whole: Option<int>, rest: Option<int>) -> bool {
+    &&& new.follows(old)
+    &&& new.cut() || if new.errors == old.errors {
+        new.pos > old.pos && whole == rest
+    } else {
+        new.errors.len() > old.errors.len() && whole is None
+    }
+}
+
+} // verus!
 
 /// The tree of `source` and its errors as indented text, for the snapshot
 /// tests (`tests/trees.rs`).
