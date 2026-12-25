@@ -101,8 +101,9 @@ side reads them line by line: `lines` for `kusto/`, `-` for the Elastic and Luce
 `crates/opentide-analysis/examples/verdicts.rs` for ours. These five languages take about three
 minutes, on the nightly. A running Splunk answers about a hundred a second over its REST API, so
 SPL's alphabets are smaller and take about seven. Splunk also refuses what a command does not
-take and what has the wrong type (`eval x=a==b`), which ours does not check yet: a construct with
-`acceptances_only` compares only the queries that Splunk accepts.
+take (`dedup a a`) and what has the wrong type (`eval x=a==b`), and so must ours
+(`spl_command_arguments`, `spl_type_mismatch`). A construct with `acceptances_only` compares only the
+queries that the vendor accepts.
 
 ```bash
 python3 scripts/engine/oracles/short.py kql                       # needs dotnet

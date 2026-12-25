@@ -919,7 +919,7 @@ impl FieldsCommand {
     }
 }
 
-/// `DedupCommand = 'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | ',')*)?`
+/// `DedupCommand = 'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DedupCommand {
     syntax: SyntaxNode,
@@ -1062,7 +1062,7 @@ impl SortCommand {
     }
 }
 
-/// `HeadCommand = 'head' Number? (CommandOption | ',')*`
+/// `HeadCommand = 'head' (Expr | CommandOption | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HeadCommand {
     syntax: SyntaxNode,
@@ -1084,7 +1084,22 @@ impl AstNode for HeadCommand {
 impl HeadCommand {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("head_token", self.head_token(), &[T![head] as u16]);
-        probe.node("number", self.number(), &[SyntaxKind::NUMBER as u16]);
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SUBSEARCH as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+            ],
+        );
         probe.nodes(
             "command_options",
             self.command_options(),
@@ -1096,9 +1111,9 @@ impl HeadCommand {
     pub fn head_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![head])
     }
-    /// The `Number` child.
-    pub fn number(&self) -> Option<Number> {
-        support::child(&self.syntax)
+    /// The `Expr` children.
+    pub fn exprs(&self) -> AstChildren<Expr> {
+        support::children(&self.syntax)
     }
     /// The `CommandOption` children.
     pub fn command_options(&self) -> AstChildren<CommandOption> {
@@ -1110,7 +1125,7 @@ impl HeadCommand {
     }
 }
 
-/// `TailCommand = 'tail' Number?`
+/// `TailCommand = 'tail' (Number | CommandOption)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TailCommand {
     syntax: SyntaxNode,
@@ -1133,6 +1148,11 @@ impl TailCommand {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("tail_token", self.tail_token(), &[T![tail] as u16]);
         probe.node("number", self.number(), &[SyntaxKind::NUMBER as u16]);
+        probe.node(
+            "command_option",
+            self.command_option(),
+            &[SyntaxKind::COMMAND_OPTION as u16],
+        );
     }
     /// The token child.
     pub fn tail_token(&self) -> Option<SyntaxToken> {
@@ -1140,6 +1160,10 @@ impl TailCommand {
     }
     /// The `Number` child.
     pub fn number(&self) -> Option<Number> {
+        support::child(&self.syntax)
+    }
+    /// The `CommandOption` child.
+    pub fn command_option(&self) -> Option<CommandOption> {
         support::child(&self.syntax)
     }
 }
@@ -4401,7 +4425,7 @@ impl From<FunctionCall> for RenameOld {
     }
 }
 
-/// `DedupOption = ('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identifier)`
+/// `DedupOption = ('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identifier | Number | Str)`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DedupOption {
     syntax: SyntaxNode,
@@ -4444,6 +4468,8 @@ impl DedupOption {
             self.identifier(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.node("number", self.number(), &[SyntaxKind::NUMBER as u16]);
+        probe.node("str", self.str(), &[SyntaxKind::STR as u16]);
     }
     /// The token child.
     pub fn keepevents_token(&self) -> Option<SyntaxToken> {
@@ -4467,6 +4493,14 @@ impl DedupOption {
     }
     /// The `Identifier` child.
     pub fn identifier(&self) -> Option<Identifier> {
+        support::child(&self.syntax)
+    }
+    /// The `Number` child.
+    pub fn number(&self) -> Option<Number> {
+        support::child(&self.syntax)
+    }
+    /// The `Str` child.
+    pub fn str(&self) -> Option<Str> {
         support::child(&self.syntax)
     }
 }
@@ -6466,7 +6500,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::DEDUP_COMMAND as u16,
         name: "DedupCommand",
-        text: "'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | ',')*)?",
+        text: "'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?",
         rule: Rule::Seq(&[
             Rule::Kind(T![dedup] as u16),
             Rule::Opt(&Rule::Kind(SyntaxKind::NUMBER as u16)),
@@ -6484,6 +6518,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![sortby] as u16),
                 Rule::Rep(&Rule::Alt(&[
                     Rule::Kind(SyntaxKind::SORT_ITEM as u16),
+                    Rule::Kind(SyntaxKind::DEDUP_OPTION as u16),
                     Rule::Kind(T![,] as u16),
                 ])),
             ])),
@@ -6510,11 +6545,22 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::HEAD_COMMAND as u16,
         name: "HeadCommand",
-        text: "'head' Number? (CommandOption | ',')*",
+        text: "'head' (Expr | CommandOption | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![head] as u16),
-            Rule::Opt(&Rule::Kind(SyntaxKind::NUMBER as u16)),
             Rule::Rep(&Rule::Alt(&[
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                    Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::NUMBER as u16),
+                    Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                ]),
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
                 Rule::Kind(T![,] as u16),
             ])),
@@ -6523,10 +6569,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TAIL_COMMAND as u16,
         name: "TailCommand",
-        text: "'tail' Number?",
+        text: "'tail' (Number | CommandOption)?",
         rule: Rule::Seq(&[
             Rule::Kind(T![tail] as u16),
-            Rule::Opt(&Rule::Kind(SyntaxKind::NUMBER as u16)),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::NUMBER as u16),
+                Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
+            ])),
         ]),
     },
     NodeRule {
@@ -7159,7 +7208,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::DEDUP_OPTION as u16,
         name: "DedupOption",
-        text: "('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identifier)",
+        text: "('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identifier | Number | Str)",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![keepevents] as u16),
@@ -7170,6 +7219,8 @@ pub static RULES: &[NodeRule] = &[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::BOOLEAN as u16),
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::NUMBER as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
             ]),
         ]),
     },

@@ -57,8 +57,8 @@ kql-sentinel = 31127914
 kql-sentinel_allocations = 57098
 lucene-carbon-black = 1884515
 lucene-carbon-black_allocations = 709
-spl = 6179583
-spl_allocations = 8063
+spl = 6183842
+spl_allocations = 8079
 tide-field-catalog = 268487264
 tide-field-catalog_allocations = 613947
 tide-vocab-attack = 83555022
@@ -171,13 +171,13 @@ parse_external = 17181363
 parse_external_allocations = 12675
 
 [spl]
-analyze_corpus = 7301069
-analyze_corpus_allocations = 16988
-analyze_external = 6708618
-analyze_external_allocations = 8272
-parse_corpus = 3106702
+analyze_corpus = 7507338
+analyze_corpus_allocations = 17588
+analyze_external = 6995542
+analyze_external_allocations = 9242
+parse_corpus = 3110000
 parse_corpus_allocations = 5653
-parse_external = 2497859
+parse_external = 2504176
 parse_external_allocations = 1965
 
 [yara]

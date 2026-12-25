@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_parse::rowan::{GreenNodeData, Language as _, NodeOrToken, TextRange};
 
+use crate::arguments::is_aggregate_eval;
 use crate::catalog::one_typo;
 use crate::check::{quoted, shown};
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
@@ -395,7 +396,11 @@ pub(crate) fn collect(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec
     for node in nodes {
         let range = node.text_range();
         let covered = until.is_some_and(|end| range.end() <= end);
-        if !covered && matches!(node.kind(), K::WHERE_COMMAND | K::EVAL_COMMAND) {
+        let checked = matches!(
+            node.kind(),
+            K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND
+        ) || is_aggregate_eval(node);
+        if !covered && checked {
             until = Some(range.end());
         } else if !covered {
             continue;
@@ -508,6 +513,26 @@ impl Walk<'_, '_> {
                 }
                 Kind::Unknown
             }
+            // `head 5` has a number, and `head (x>5)` a condition.
+            K::HEAD_COMMAND => {
+                if let Some(argument) = parts
+                    .iter()
+                    .find(|p| !matches!(p.node.kind(), K::NUMBER | K::COMMAND_OPTION))
+                    && !unread
+                    && !matches!(argument.kind, Kind::Condition | Kind::Unknown)
+                {
+                    let message = format!(
+                        "`head` needs a number of results from 1 or a condition, and {}: Splunk refuses the search",
+                        argument.is()
+                    );
+                    self.report(
+                        codes::SPL_TYPE_MISMATCH,
+                        message,
+                        argument.node.text_range(),
+                    );
+                }
+                Kind::Unknown
+            }
             K::ASSIGNMENT => {
                 if let [target, value] = parts
                     && value.kind == Kind::Condition
@@ -527,6 +552,8 @@ impl Walk<'_, '_> {
             },
             K::UNARY_EXPR if !unread => self.unary(node, parts),
             K::BIN_EXPR if !unread => self.binary(node, parts),
+            // `count(eval(...))`: what the aggregate is over may be of any type.
+            K::FUNCTION_CALL if is_aggregate_eval(node) => Kind::Unknown,
             K::FUNCTION_CALL => self.joined_call(node, parts, unread),
             _ => Kind::Unknown,
         }

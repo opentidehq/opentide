@@ -1,0 +1,1 @@
+- **More valid Splunk searches pass.** `head (count > 5)`, `chart eval(avg(a)/max(b)) as ratio by host`, `tail limit=5`, `dedup a sortby -b keepevents=t` and `rex user="(?<name>.*)"` were syntax errors, and Splunk takes them. ([#5109](https://github.com/opentidehq/opentide/issues/5109))
