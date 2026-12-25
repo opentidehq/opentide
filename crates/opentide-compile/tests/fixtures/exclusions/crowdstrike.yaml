@@ -1,0 +1,174 @@
+platform: crowdstrike
+base: |
+  #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: ComputerName
+      is: BUILD-01
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((ComputerName=/^BUILD-01$/i))
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: ComputerName
+      is:
+      - BUILD-01
+      - build-02
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !(((ComputerName=/^BUILD-01$/i or ComputerName=/^build-02$/i)))
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: RemotePort_decimal
+      is: 443
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((RemotePort_decimal=443))
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: CommandLine
+      contains: Qualys
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((CommandLine=/Qualys/i))
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: ComputerName
+      starts_with: svc_
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((ComputerName=/^svc_/i))
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: ComputerName
+      ends_with: .lab.example
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((ComputerName=/\.lab\.example$/i))
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: RemoteAddressIP4
+      cidr: 10.20.0.0/24
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !cidr(RemoteAddressIP4, subnet=["10.20.0.0/24"])
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: RemoteAddressIP4
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !cidr(RemoteAddressIP4, subnet=["10.20.0.0/24", "192.0.2.16/28"])
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: RemoteAddressIP4
+      cidr: 2001:db8::/32
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !cidr(RemoteAddressIP4, subnet=["2001:db8::/32"])
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: ComputerName
+      is:
+      - BUILD-01
+      - build-02
+    - field: CommandLine
+      contains: -EncodedCommand
+    - field: RemotePort_decimal
+      is: 443
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !(((ComputerName=/^BUILD-01$/i or ComputerName=/^build-02$/i) and CommandLine=/-EncodedCommand/i and RemotePort_decimal=443))
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: ComputerName
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: CommandLine
+      contains: Qualys
+    - field: ComputerName
+      starts_with: scan-
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((ComputerName=/^BUILD-01$/i) or (CommandLine=/Qualys/i and ComputerName=/^scan-/i))
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: CommandLine
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((CommandLine=/^C:\\Tools\\"scan" \(x64\)\/a\+b\.exe$/i))
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: CommandLine
+      contains: 50%*?
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((CommandLine=/50%\*\?/i))
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: ComputerName) or (1==1
+      is: x
+  refused: exclusion_field
+- name: cidr-beside-another-condition
+  exclusions:
+  - name: scanner
+    match:
+    - field: RemoteAddressIP4
+      cidr: 10.20.0.0/24
+    - field: ComputerName
+      is: scan-01
+  refused: exclusion_operator_unsupported
+- name: cidr-and-match
+  exclusions:
+  - name: build-agent
+    match:
+    - field: ComputerName
+      is: BUILD-01
+  - name: scanner-range
+    match:
+    - field: RemoteAddressIP4
+      cidr: 10.20.0.0/24
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !((ComputerName=/^BUILD-01$/i))
+    | !cidr(RemoteAddressIP4, subnet=["10.20.0.0/24"])
+- name: raw
+  exclusions:
+  - name: scanner
+    raw: '| !in(field="ComputerName", values=["scan-*"])'
+  compiled: |-
+    #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
+    | !in(field="ComputerName", values=["scan-*"])

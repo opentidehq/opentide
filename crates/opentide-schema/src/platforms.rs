@@ -469,7 +469,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["cql"],
             query_file_suffixes: &["cql"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "harfanglab",

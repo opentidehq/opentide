@@ -11,6 +11,7 @@ opentide never compiles a filter that excludes more or less than the entry says.
 | Splunk | an IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
 | Graylog | `cidr`; the analysed fields `message` and `full_message`; a value whose regular expression is longer than 1,000 characters |
 | Carbon Black Cloud | every string comparison (`is` with text, `contains`, `starts_with`, `ends_with`); `cidr` on a field that is no netconn address field (`netconn_ipv4`, `netconn_ipv6` and their `local`, `remote` and `proxy` forms), or of the other IP version |
+| CrowdStrike | `cidr` beside another condition: CQL joins no function to a filter, so a network is the one condition of its entry |
 | Datadog | a string that has a letter: attributes compare case-sensitively |
 | Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
 | Exabeam | an IPv6 `cidr`, and `cidr` on a field that holds no IP address; a number or a boolean without quotes on a text field, which `:` matches as one word of the value (write `is: "4625"`); a string on a number, boolean or time field |

@@ -2,42 +2,42 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: deploy/json/deploy-exclusions-unsupported/send-exclusions-unsupported
 ---
-args: opentide --json deploy --no-verify --platform crowdstrike --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000021
+args: opentide --json deploy --no-verify --platform harfanglab --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000051
 exit: 1
 
 ━━━ stdout · json, 1 lines
 {
   "changes": [
     {
-      "action": "adopt",
-      "name": "CrowdStrike create rule",
-      "platform": "crowdstrike",
+      "action": "upsert",
+      "name": "HarfangLab Sigma rule",
+      "platform": "harfanglab",
       "status": "STAGING",
       "tenant": "lab",
-      "uuid": "00000000-0000-4000-8047-000000000021"
+      "uuid": "00000000-0000-4000-8047-000000000051"
     }
   ],
   "command": "deploy",
   "deployed": [
-    "crowdstrike"
+    "harfanglab"
   ],
   "dry_run": false,
   "duration_ms": 0,
-  "error": "Deployment to crowdstrike failed on CrowdStrike create rule: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
+  "error": "Deployment to harfanglab failed on HarfangLab Sigma rule: exclusion_unsupported: this opentide does not compile the exclusions of harfanglab yet, so `scanner` would not apply on tenant lab",
   "exit_code": 1,
   "failure": {
     "argument": null,
     "code": "issues_found",
     "crash_log": null,
-    "message": "Deployment to crowdstrike failed on CrowdStrike create rule: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
+    "message": "Deployment to harfanglab failed on HarfangLab Sigma rule: exclusion_unsupported: this opentide does not compile the exclusions of harfanglab yet, so `scanner` would not apply on tenant lab",
     "suggestion": null
   },
   "failures": [
     {
-      "error": "exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
-      "id": "00000000-0000-4000-8047-000000000021",
-      "name": "CrowdStrike create rule",
-      "platform": "crowdstrike",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of harfanglab yet, so `scanner` would not apply on tenant lab",
+      "id": "00000000-0000-4000-8047-000000000051",
+      "name": "HarfangLab Sigma rule",
+      "platform": "harfanglab",
       "tenant": "lab"
     }
   ],
@@ -45,17 +45,17 @@ exit: 1
   "next_actions": [],
   "ok": false,
   "plan": {
-    "crowdstrike": [
-      "00000000-0000-4000-8047-000000000021"
+    "harfanglab": [
+      "00000000-0000-4000-8047-000000000051"
     ]
   },
   "results": [
     {
-      "action": "adopt",
-      "error": "exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
-      "id": "00000000-0000-4000-8047-000000000021",
-      "name": "CrowdStrike create rule",
-      "platform": "crowdstrike",
+      "action": "upsert",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of harfanglab yet, so `scanner` would not apply on tenant lab",
+      "id": "00000000-0000-4000-8047-000000000051",
+      "name": "HarfangLab Sigma rule",
+      "platform": "harfanglab",
       "reason": null,
       "seconds": 0.0,
       "status": "failed",
