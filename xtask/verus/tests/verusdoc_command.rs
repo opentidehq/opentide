@@ -255,7 +255,7 @@ fn an_exec_const_is_documented_with_its_ensures_or_the_run_fails() {
     let output = fake.run(true);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     assert!(
-        text(&output).contains("no page shows the const LIMIT with its `ensures`"),
+        text(&output).contains("no page shows the const LIMIT with its contract"),
         "{}",
         text(&output)
     );
@@ -345,6 +345,8 @@ fn the_wrapper_runs_rustdoc_in_ghost_mode_on_the_rewritten_sources() {
             line.contains("--cfg verus_keep_ghost --cfg verus_keep_ghost_body"),
             "{line}"
         );
+        // A module hidden from a crate's API is proved, and its page is checked for.
+        assert!(line.contains("--document-hidden-items"), "{line}");
     }
     // A compile reads the workspace, whatever rustdoc reads.
     run(&["rustc", "crates/a/src/lib.rs"], true);

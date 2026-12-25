@@ -18,6 +18,7 @@ opentide exposes the engine to AI agents through an [MCP server](../../mcp/index
 | Search catalogue, read objects, inspect chaining | Supported |
 | Validate objects (`validate_rule`, `validation_report`), with positions, fixes and next actions | Supported |
 | Explain a diagnostic code (`explain`, or `opentide explain <code>`) | Supported |
+| Say what a query or a rule does (`explain_query`, or `opentide explain query`) | Supported — KQL, SPL, CQL, S1QL, PowerQuery, Exabeam, Datadog, YARA-L, Falco and Sigma; no tenant |
 | List every CLI command and option (`opentide --json commands`) | Supported |
 | Dry-run deploy (`deploy_rule`, `dry_run=true`) | Supported |
 | Offline query check via MCP (`validate_query`) | Supported — the `query` string, in its platform's language |

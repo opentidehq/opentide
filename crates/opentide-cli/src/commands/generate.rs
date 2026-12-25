@@ -791,7 +791,8 @@ fn docs_phase(
         &OsFs,
         root,
         catalog.rules.iter().map(|record| record.uuid.as_str()),
-    );
+    )
+    .with_exclusions(typed, index);
     let pages_of = Pages {
         catalog: &catalog,
         settings: &settings,

@@ -72,12 +72,13 @@ exit: 0
 ␛[1m  carbon-black-report  Remove the Carbon Black Cloud block's report key␛[0m
 ␛[1mtui                    Browse the catalogue and its diagnostics in a terminal UI␛[0m
 ␛[1mexplain                Explain a diagnostic code and how to fix it␛[0m
+␛[1m  query                Explain what the engine does with a query or a rule␛[0m
 ␛[1mcommands               List every command and option, for agents␛[0m
 ␛[1mmcp                    Run the opentide MCP server for editors and agents␛[0m
 ␛[1m  start                Serve MCP on stdio until the host closes stdin␛[0m
 ␛[1mlsp                    Serve the language server for editors␛[0m
 ␛[1m  start                Serve LSP on stdio until the editor closes stdin␛[0m
 ␛[1mserve                  Run CLI commands in one warm process, for editors␛[0m
-␛[1m✓␛[0m 72 commands
+␛[1m✓␛[0m 73 commands
 
 ━━━ stderr · empty

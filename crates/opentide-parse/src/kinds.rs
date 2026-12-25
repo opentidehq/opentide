@@ -112,26 +112,17 @@ macro_rules! kind_plumbing {
                 }
             }
 
-            } // verus!
-
-            #[verus_verify]
+            // The two `const fn`s are here and not under `#[verus_spec]`: rustdoc evaluates the
+            // token sets that call them, and `cargo xtask verusdoc` can cut a contract out of a
+            // source file, not out of what a macro writes.
             impl $Kind {
                 /// The raw rowan kind.
                 #[must_use]
-                #[verus_spec(r => ensures r.0 == self.code())]
-                $fn_vis const fn raw(self) -> $crate::rowan::SyntaxKind {
-                    $crate::rowan::SyntaxKind(self as u16)
-                }
-
-                /// The kind of a raw rowan kind (the error kind for one that is none of ours).
-                #[must_use]
-                #[verus_verify(external_body)]
-                #[verus_spec(r =>
+                $fn_vis const fn raw(self) -> (r: $crate::rowan::SyntaxKind)
                     ensures
-                        r.code() == raw.0 || r == Self::$error && Self::foreign(raw.0),
-                )]
-                $fn_vis fn from_raw(raw: $crate::rowan::SyntaxKind) -> Self {
-                    $ALL.get(usize::from(raw.0)).copied().unwrap_or(Self::$error)
+                        r.0 == self.code(),
+                {
+                    $crate::rowan::SyntaxKind(self as u16)
                 }
 
                 /// A set of token kinds.
@@ -139,13 +130,12 @@ macro_rules! kind_plumbing {
                 /// Call it in a `const` (an item or a `const { }` block): a node kind
                 /// there fails the build instead of a run.
                 #[must_use]
-                #[verus_verify(external_body)]
-                #[verus_spec(r =>
+                #[verifier::external_body]
+                $fn_vis const fn set(kinds: &[Self]) -> (r: $crate::TokenSet)
                     ensures
                         forall|k: u16| #[trigger] r@.contains(k)
                             == (exists|i: int| 0 <= i < kinds@.len() && (#[trigger] kinds@[i]).code() == k),
-                )]
-                $fn_vis const fn set(kinds: &[Self]) -> $crate::TokenSet {
+                {
                     let mut set = $crate::TokenSet::EMPTY;
                     let mut i = 0;
                     while i < kinds.len() {
@@ -160,6 +150,22 @@ macro_rules! kind_plumbing {
                         i += 1;
                     }
                     set
+                }
+            }
+
+            } // verus!
+
+            #[verus_verify]
+            impl $Kind {
+                /// The kind of a raw rowan kind (the error kind for one that is none of ours).
+                #[must_use]
+                #[verus_verify(external_body)]
+                #[verus_spec(r =>
+                    ensures
+                        r.code() == raw.0 || r == Self::$error && Self::foreign(raw.0),
+                )]
+                $fn_vis fn from_raw(raw: $crate::rowan::SyntaxKind) -> Self {
+                    $ALL.get(usize::from(raw.0)).copied().unwrap_or(Self::$error)
                 }
             }
         };

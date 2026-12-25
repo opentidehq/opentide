@@ -803,3 +803,138 @@ fn a_negative_number_is_quoted_in_lucene() {
         }
     }
 }
+
+fn exabeam_target() -> Target {
+    let block = Json::object([("sequences", Json::Array(Vec::new()))]);
+    Target::of(PlatformId::Exabeam, Some(&block), "r")
+}
+
+fn exabeam(condition: &str) -> Result<String, Vec<Finding>> {
+    let yaml = format!("- {{name: a, reason: r, owner: o, match: [{condition}]}}");
+    compile_written(
+        "user:\"a\"",
+        Some(&list(&yaml)),
+        &exabeam_target(),
+        "lab",
+        DAY,
+    )
+}
+
+/// `:` matches a token of a text, so an unquoted value is written only on a
+/// field that may hold its type, and a string only where one may be held.
+#[test]
+fn exabeam_writes_a_value_only_on_a_field_that_can_hold_it() {
+    for (condition, written) in [
+        ("{field: dest_port, is: -1}", "dest_port:-1"),
+        (
+            "{field: DEST_PORT, is: [1.5, 2]}",
+            "(DEST_PORT:1.5 OR DEST_PORT:2)",
+        ),
+        ("{field: c_custom, is: 7}", "c_custom:7"),
+        ("{field: c_custom, is: true}", "c_custom:true"),
+        (
+            "{field: event_code, is: '4625'}",
+            "event_code:RGXi(\"^4625$\")",
+        ),
+        (
+            "{field: src_ip, is: 10.0.0.7}",
+            "src_ip:RGXi(\"^10\\.0\\.0\\.7$\")",
+        ),
+        ("{field: src_ip, cidr: 10.0.0.7}", "src_ip:[10.0.0.7/32]"),
+        ("{field: c-uri.path, contains: a}", "c-uri.path:RGXi(\"a\")"),
+        (
+            "{field: user, is: \"it's `x` {1}\"}",
+            "user:RGXi(\"^it's `x` \\{1\\}$\")",
+        ),
+    ] {
+        assert_eq!(
+            exabeam(condition).unwrap(),
+            format!("(user:\"a\") AND NOT (({written}))"),
+            "{condition}"
+        );
+    }
+    for (condition, why) in [
+        ("{field: event_code, is: 4625}", "write `\"4625\"`"),
+        ("{field: user, is: true}", "write `\"true\"`"),
+        ("{field: src_ip, is: 7}", "write `\"7\"`"),
+        (
+            "{field: dest_port, is: '443'}",
+            "write the value without quotes",
+        ),
+        (
+            "{field: dest_port, contains: '4'}",
+            "write the value without quotes",
+        ),
+        ("{field: user, cidr: 10.0.0.0/8}", "holds no IP address"),
+        ("{field: src_ip, cidr: '2001:db8::/32'}", "an IPv6 range"),
+    ] {
+        let findings = exabeam(condition).unwrap_err();
+        assert_eq!(findings[0].code, codes::EXCLUSION_OPERATOR_UNSUPPORTED);
+        assert!(
+            findings[0].message.contains(why),
+            "{condition}: {findings:?}"
+        );
+    }
+    for field in ["1a", "a..b", "a b", "a:b", "-a", "a.1"] {
+        let findings = exabeam(&format!("{{field: '{field}', is: x}}")).unwrap_err();
+        assert_eq!(findings[0].code, codes::EXCLUSION_FIELD, "{field}");
+    }
+}
+
+/// Exabeam joins a context table lookup by `AND` or `AND NOT` only, so it is
+/// never in the group of the other entries.
+#[test]
+fn an_exabeam_context_table_lookup_is_a_group_of_its_own() {
+    let target = exabeam_target();
+    let compile = |entries: &[&str]| {
+        let items: Vec<String> = entries
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| format!("- {{name: e{at}, reason: r, owner: o, {entry}}}\n"))
+            .collect();
+        let yaml = items.concat();
+        compile_written(
+            "a:\"b\" OR c:\"d\"",
+            Some(&list(&yaml)),
+            &target,
+            "lab",
+            DAY,
+        )
+    };
+    let lookup = r#"raw: 'src_ip IN "Scanners"'"#;
+    assert_eq!(
+        compile(&[
+            lookup,
+            "match: [{field: user, is: svc}]",
+            r#"raw: 'host:"x"'"#
+        ])
+        .unwrap(),
+        "(a:\"b\" OR c:\"d\") AND NOT ((user:RGXi(\"^svc$\")) OR (host:\"x\")) \
+         AND NOT ((src_ip IN \"Scanners\"))"
+    );
+    assert!(compile(&[lookup, lookup]).is_ok());
+    // Exabeam takes at most two in a query.
+    assert_eq!(
+        codes_of(compile(&[lookup, lookup, lookup])),
+        [codes::EXCLUSION_QUERY]
+    );
+}
+
+#[test]
+fn an_exabeam_raw_is_one_filter_expression() {
+    let target = Target::of(PlatformId::Exabeam, None, "r");
+    let fault = |raw| opentide_workspace::exclusions::raw_fault(&target, raw);
+    for (raw, code) in [
+        ("| SELECT user", codes::EXCLUSION_NOT_A_FILTER),
+        (
+            "SELECT user WHERE user:\"a\"",
+            codes::EXCLUSION_NOT_A_FILTER,
+        ),
+        ("user:\"a\" | LIMIT 5", codes::EXCLUSION_NOT_A_FILTER),
+        ("user:\"a\") OR (user:\"b\"", codes::EXCLUSION_QUERY),
+        ("user:\"a", codes::EXCLUSION_QUERY),
+    ] {
+        assert_eq!(fault(raw).map(|(code, _)| code), Some(code), "{raw}");
+    }
+    assert_eq!(fault("user:\"a\" OR NOT host:null"), None);
+}

@@ -116,6 +116,26 @@ impl Run<'_> {
         )
     }
 
+    /// `opentide explain query`, from its parsed arguments.
+    pub(super) fn explain_query(
+        &self,
+        args: &crate::tree::ExplainQueryArgs,
+    ) -> crate::commands::Report {
+        use crate::commands::explain_query::{Args, Context, run};
+        let terminal = self.terminal();
+        let stdin = || read_bounded_text(std::io::stdin(), opentide_core::text_bound::TEXT_LIMIT);
+        run(
+            &Args::from(args),
+            &Context {
+                repo: self.globals.repo.as_deref(),
+                env: self.env,
+                cwd: &self.cwd,
+                terminal: &terminal,
+                stdin: &stdin,
+            },
+        )
+    }
+
     /// `opentide new <family>`, from its parsed arguments.
     pub(super) fn new_object(&self, command: &crate::tree::NewCommand) -> crate::commands::Report {
         use crate::commands::new::{Context, NewArgs, run, stdin_is_terminal};
