@@ -98,15 +98,45 @@ pub open spec fn name(t: Seq<Tok>, i: int) -> bool {
     on(t, i, K::IDENT) || 0 <= i < t.len() && wordy(t[i].kind.0) && plain(t[i].text)
 }
 
-/// The same, or a bracketed name (`['a b']`).
+/// The same, or a bracketed name (`['a b']`), however the lexer cut it: one
+/// `QUOTED_IDENT`, or three tokens.
 pub open spec fn any_name(t: Seq<Tok>, i: int) -> bool {
-    name(t, i) || on(t, i, K::QUOTED_IDENT)
+    name(t, i) || on(t, i, K::QUOTED_IDENT) || open_name(t, i)
 }
 
 /// Whether a bracketed name is at `i` as three tokens: how the lexer cuts one
-/// after a value or a dot, where a `[` is an index.
+/// after a value or a dot, where a `[` is an index, and in `dynamic(...)`.
 pub open spec fn open_name(t: Seq<Tok>, i: int) -> bool {
-    on(t, i, K::L_BRACKET) && on(t, i + 1, K::STRING) && on(t, i + 2, K::R_BRACKET)
+    on(t, i, K::L_BRACKET) && on(t, i + 1, K::STRING) && on(t, i + 2, K::R_BRACKET) && one_line(
+        text(t, i + 1),
+    )
+}
+
+/// Whether the string `text` keeps to one line where it has to: Kusto closes a
+/// `"` or `'` string at a line break, so none is in a name.
+pub open spec fn one_line(text: Seq<char>) -> bool {
+    !(text.len() > 0 && (text[0] == '"' || text[0] == '\'') && (text.contains('\r')
+        || text.contains('\n')))
+}
+
+/// The token after the name at `i`: three tokens on for one the lexer cut in
+/// three, else one.
+pub open spec fn past_name(t: Seq<Tok>, i: int) -> int {
+    if open_name(t, i) {
+        i + 3
+    } else {
+        i + 1
+    }
+}
+
+/// What the name at `i` is written with: a bracketed one in three tokens, its
+/// string.
+pub open spec fn name_text(t: Seq<Tok>, i: int) -> Seq<char> {
+    if open_name(t, i) {
+        text(t, i + 1)
+    } else {
+        text(t, i)
+    }
 }
 
 /// The words Kusto keeps in an expression: `reserved::IN_EXPRESSIONS`.
@@ -272,8 +302,11 @@ pub open spec fn operand(t: Seq<Tok>, i: int, level: int) -> Option<int>
 /// Whether a value starts at `i`, so that a `not` before it is no name. A sign
 /// starts none: `not - 1` subtracts from a column named `not`.
 pub open spec fn operand_after_not(t: Seq<Tok>, i: int) -> bool {
-    on(t, i, K::IDENT) || on(t, i, K::QUOTED_IDENT) || on(t, i, K::STRING) || on(t, i, K::NUMBER)
-        || on(t, i, K::TIMESPAN) || on(t, i, K::TYPED_LITERAL) || on(t, i, K::BOOLEAN) || on(
+    on(t, i, K::IDENT) || on(t, i, K::QUOTED_IDENT) || open_name(t, i) || on(t, i, K::STRING) || on(
+        t,
+        i,
+        K::NUMBER,
+    ) || on(t, i, K::TIMESPAN) || on(t, i, K::TYPED_LITERAL) || on(t, i, K::BOOLEAN) || on(
         t,
         i,
         K::NULL_KW,
@@ -518,7 +551,7 @@ pub open spec fn primary(t: Seq<Tok>, i: int) -> Option<int>
         }
     } else if !any_name(t, i) {
         None
-    } else if on(t, i + 1, K::L_PAREN) {
+    } else if on(t, past_name(t, i), K::L_PAREN) {
         if on(t, i, K::MATERIALIZE_KW) || name(t, i) && uncallable(text(t, i)) {
             None
         } else {
@@ -527,11 +560,12 @@ pub open spec fn primary(t: Seq<Tok>, i: int) -> Option<int>
     } else if name(t, i) && kept(text(t, i)) {
         None
     } else {
-        Some(i + 1)
+        Some(past_name(t, i))
     }
 }
 
-/// `postfix*: ("." NAME call_rest? | "[" expr "]" | "." "['" NAME "']" call_rest?)*`.
+/// `postfix*: ("." NAME call_rest? | "[" expr "]" | "['" NAME "']"
+///            | "." "['" NAME "']" call_rest?)*`.
 #[verifier::opaque]
 pub open spec fn postfixes(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 6nat,
@@ -548,13 +582,17 @@ pub open spec fn postfixes(t: Seq<Tok>, i: int) -> Option<int>
 
 /// One `.member` or `[index]`, or nothing: it ends where it starts then.
 ///
-/// `a.['f'](1)` is `a.f(1)`; `a['f'](1)` is an error.
+/// `a.['f'](1)` is `a.f(1)`; `a['f'](1)` is an error. A `QUOTED_IDENT` after a
+/// value is an index too: the lexer cuts one after a keyword, which may be a
+/// column (`step ['a']`).
 #[verifier::opaque]
 pub open spec fn postfix(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 5nat,
 {
     if on(t, i, K::L_BRACKET) {
         then(t, expr(t, i + 1), K::R_BRACKET)
+    } else if on(t, i, K::QUOTED_IDENT) {
+        Some(i + 1)
     } else if on(t, i, K::DOT) && on(t, i + 1, K::L_BRACKET) {
         match then(t, expr(t, i + 2), K::R_BRACKET) {
             Some(e) => if open_name(t, i + 1) && ahead(t, i, e) {
@@ -568,13 +606,13 @@ pub open spec fn postfix(t: Seq<Tok>, i: int) -> Option<int>
         if named(
             t,
             i + 1,
-            if on(t, i + 2, K::L_PAREN) {
+            if on(t, past_name(t, i + 1), K::L_PAREN) {
                 Place::Called
             } else {
                 Place::Read
             },
         ) {
-            call_rest(t, i + 2)
+            call_rest(t, past_name(t, i + 1))
         } else {
             None
         }
@@ -600,12 +638,12 @@ pub open spec fn call_rest(t: Seq<Tok>, i: int) -> Option<int>
 pub open spec fn call(t: Seq<Tok>, i: int, typeof_: bool) -> Option<int>
     decreases left(t, i), 6nat,
 {
-    if i < 0 || !on(t, i + 1, K::L_PAREN) {
+    if i < 0 || !on(t, past_name(t, i), K::L_PAREN) {
         None
     } else if typeof_ {
-        types(t, i + 2)
+        types(t, past_name(t, i) + 1)
     } else {
-        arguments(t, i + 2)
+        arguments(t, past_name(t, i) + 1)
     }
 }
 
@@ -643,11 +681,11 @@ pub open spec fn argument(t: Seq<Tok>, i: int) -> Option<int>
 {
     if on(t, i, K::STAR) && (on(t, i + 1, K::COMMA) || on(t, i + 1, K::R_PAREN)) {
         Some(i + 1)
-    } else if any_name(t, i) && on(t, i + 1, K::EQ) {
+    } else if any_name(t, i) && on(t, past_name(t, i), K::EQ) {
         if reserved(t, i, Place::Declared) {
             None
         } else {
-            argument_value(t, i + 2)
+            argument_value(t, past_name(t, i) + 1)
         }
     } else if on(t, i, K::DATATABLE_KW) || on(t, i, K::EXTERNALDATA_KW) || on(
         t,
@@ -684,9 +722,9 @@ pub open spec fn type_word(t: Seq<Tok>, i: int) -> bool {
 pub open spec fn types(t: Seq<Tok>, i: int) -> Option<int> {
     if on(t, i, K::R_PAREN) {
         Some(i + 1)
-    } else if type_word(t, i) || any_name(t, i) && on(t, i + 1, K::R_PAREN) {
-        if on(t, i + 1, K::R_PAREN) {
-            Some(i + 2)
+    } else if type_word(t, i) || any_name(t, i) && on(t, past_name(t, i), K::R_PAREN) {
+        if on(t, past_name(t, i), K::R_PAREN) {
+            Some(past_name(t, i) + 1)
         } else {
             None
         }
@@ -720,8 +758,8 @@ pub open spec fn typeof_columns(t: Seq<Tok>, i: int) -> Option<int>
 pub open spec fn column(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 1nat,
 {
-    if named(t, i, Place::Declared) && on(t, i + 1, K::COLON) {
-        type_(t, i + 2)
+    if named(t, i, Place::Declared) && on(t, past_name(t, i), K::COLON) {
+        type_(t, past_name(t, i) + 1)
     } else {
         None
     }
@@ -876,7 +914,11 @@ pub open spec fn goes_on(t: Seq<Tok>, i: int) -> bool {
         t,
         i,
         K::AND_KW,
-    ) || on(t, i, K::OR_KW) || on(t, i, K::IN_KW) && on(t, i + 1, K::L_PAREN)
+    ) || on(t, i, K::OR_KW) || on(t, i, K::IN_KW) && on(t, i + 1, K::L_PAREN) || on(
+        t,
+        i,
+        K::QUOTED_IDENT,
+    )
 }
 
 /// Where the literal at `i` ends, if one is there: strings, a number and the
@@ -969,11 +1011,6 @@ pub open spec fn within_text(t: Seq<Tok>, i: int) -> int {
 }
 
 // ---- A table in parentheses, or a value
-/// The index after the name at `i`.
-pub open spec fn past_name(t: Seq<Tok>, i: int) -> int {
-    i + 1
-}
-
 /// The first `kind` that stands directly in a group that has `depth` brackets
 /// open at `i`, if one does. The group is walked as [`group_end`] walks it, and
 /// what an inner group holds is that group's own.
@@ -1130,17 +1167,17 @@ pub uninterp spec fn cluster_name(word: Seq<char>) -> bool;
 
 /// Whether a scope is called at `i`: `database("d")`.
 pub open spec fn scope(t: Seq<Tok>, i: int) -> bool {
-    any_name(t, i) && on(t, i + 1, K::L_PAREN) && scope_name(text(t, i))
+    any_name(t, i) && on(t, past_name(t, i), K::L_PAREN) && scope_name(name_text(t, i))
 }
 
 /// The token after the table of another scope that is named at `i`, if one is:
 /// `database("d").T`, `cluster("c").database("d").f(1)`.
 pub open spec fn after_qualified(t: Seq<Tok>, i: int) -> Option<int> {
-    let first = after_group(t, i + 1);
+    let first = after_group(t, past_name(t, i));
     if !scope(t, i) || !on(t, first, K::DOT) {
         None
-    } else if cluster_name(text(t, i)) {
-        let second = after_group(t, first + 2);
+    } else if cluster_name(name_text(t, i)) {
+        let second = after_group(t, past_name(t, first + 1));
         if !scope(t, first + 1) || !on(t, second, K::DOT) {
             None
         } else {
@@ -1151,17 +1188,10 @@ pub open spec fn after_qualified(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// The token after the table that follows the `.` at `i`: a name, a bracketed one
-/// (three tokens after a dot) or a call.
+/// The token after the table that follows the `.` at `i`: a name, bracketed or
+/// not, or a call.
 pub open spec fn after_member(t: Seq<Tok>, i: int) -> int {
-    let e = within_text(
-        t,
-        if on(t, i + 1, K::L_BRACKET) {
-            i + 4
-        } else {
-            i + 2
-        },
-    );
+    let e = within_text(t, past_name(t, i + 1));
     if on(t, e, K::L_PAREN) {
         after_group(t, e)
     } else {
@@ -1172,8 +1202,8 @@ pub open spec fn after_member(t: Seq<Tok>, i: int) -> int {
 // ---- Statements
 /// `parameter: name ":" type ("=" literal)?`.
 pub open spec fn parameter(t: Seq<Tok>, i: int) -> Option<int> {
-    if named(t, i, Place::Declared) && on(t, i + 1, K::COLON) {
-        match type_(t, i + 2) {
+    if named(t, i, Place::Declared) && on(t, past_name(t, i), K::COLON) {
+        match type_(t, past_name(t, i) + 1) {
             Some(e) => if on(t, e, K::EQ) {
                 literal(t, e + 1)
             } else {
@@ -1229,13 +1259,14 @@ pub open spec fn statement_end(t: Seq<Tok>, end: Option<int>) -> Option<int> {
 pub open spec fn let_statement(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 0nat,
 {
-    if on(t, i, K::LET_KW) && named(t, i + 1, Place::Listed) && on(t, i + 2, K::EQ) {
+    let eq = past_name(t, i + 1);
+    if on(t, i, K::LET_KW) && named(t, i + 1, Place::Listed) && on(t, eq, K::EQ) {
         statement_end(
             t,
-            if on(t, i + 3, K::MATERIALIZE_KW) && on(t, i + 4, K::L_PAREN) {
-                materialized(t, i + 3)
+            if on(t, eq + 1, K::MATERIALIZE_KW) && on(t, eq + 2, K::L_PAREN) {
+                materialized(t, eq + 1)
             } else {
-                let_value(t, i + 3)
+                let_value(t, eq + 1)
             },
         )
     } else {
@@ -1256,15 +1287,24 @@ pub open spec fn materialized(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `let_value: function | table | expr stages`. A lone name or call is a table.
-/// An expression that a `|` follows is a query to Kusto.
+/// `let_value: function | bound`.
 #[verifier::opaque]
 pub open spec fn let_value(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 2nat,
 {
     if function_starts(t, i) {
         function(t, i)
-    } else if names_dynamic(t, i) {
+    } else {
+        bound(t, i)
+    }
+}
+
+/// `bound: table | expr stages`, what a name is bound to and a body ends in: a
+/// table or a scalar. A lone name or call is a table. An expression that a `|`
+/// follows is a query to Kusto.
+#[verifier::opaque]
+pub open spec fn bound(t: Seq<Tok>, i: int) -> Option<int> {
+    if names_dynamic(t, i) {
         expr(t, i)
     } else if table_starts(t, i) {
         table(t, i)
@@ -1276,19 +1316,21 @@ pub open spec fn let_value(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// Whether a function starts at `i`: `(...) {` or `view(...) {`. `view()` is one
-/// whatever follows it, as Kusto reads it.
+/// Whether a function starts at `i`, where a `let` binds one: `(...) {` or
+/// `view(...) {`. `view()` is one whatever follows it, as Kusto reads it.
 pub open spec fn function_starts(t: Seq<Tok>, i: int) -> bool {
+    opens_body(t, i) || view(t, i) && on(t, i + 1, K::L_PAREN) && on(t, i + 2, K::R_PAREN)
+}
+
+/// Whether the parameters of a function are at `i` with the `{` of its body
+/// after them.
+pub open spec fn opens_body(t: Seq<Tok>, i: int) -> bool {
     let open = if view(t, i) {
         i + 1
     } else {
         i
     };
-    on(t, open, K::L_PAREN) && (view(t, i) && on(t, i + 2, K::R_PAREN) || on(
-        t,
-        after_group(t, open),
-        K::L_BRACE,
-    ))
+    on(t, open, K::L_PAREN) && on(t, after_group(t, open), K::L_BRACE)
 }
 
 /// Whether the word at `i` is `view`.
@@ -1340,7 +1382,7 @@ pub open spec fn table_starts(t: Seq<Tok>, i: int) -> bool {
         table_group(t, i) && !goes_on(t, after_group(t, i))
     } else if table_word(t, i) || on(t, i, K::RANGE_KW) && any_name(t, i + 1) && on(
         t,
-        i + 2,
+        past_name(t, i + 1),
         K::FROM_KW,
     ) {
         true
@@ -1350,13 +1392,13 @@ pub open spec fn table_starts(t: Seq<Tok>, i: int) -> bool {
     } else {
         any_name(t, i) && value_ends(
             t,
-            if on(t, i + 1, K::L_PAREN) {
+            if on(t, past_name(t, i), K::L_PAREN) {
                 match after_qualified(t, i) {
                     Some(e) => e,
-                    None => after_group(t, i + 1),
+                    None => after_group(t, past_name(t, i)),
                 }
             } else {
-                i + 1
+                past_name(t, i)
             },
         )
     }
@@ -1387,7 +1429,9 @@ pub open spec fn function(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `body: let_statement* let_value ";"? "}"`.
+/// `body: let_statement* bound ";"? "}"`. A function is no value of a body,
+/// though a `let` in it may bind one. A `view()` that no `{` follows is a call
+/// there.
 #[verifier::opaque]
 pub open spec fn body(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 3nat,
@@ -1402,7 +1446,7 @@ pub open spec fn body(t: Seq<Tok>, i: int) -> Option<int>
             None => None,
         }
     } else {
-        match let_value(t, i) {
+        match body_value(t, i) {
             Some(e) => then(
                 t,
                 Some(
@@ -1416,6 +1460,15 @@ pub open spec fn body(t: Seq<Tok>, i: int) -> Option<int>
             ),
             None => None,
         }
+    }
+}
+
+/// What a body ends in: `bound`, and never a function.
+pub open spec fn body_value(t: Seq<Tok>, i: int) -> Option<int> {
+    if opens_body(t, i) {
+        None
+    } else {
+        bound(t, i)
     }
 }
 

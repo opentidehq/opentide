@@ -193,6 +193,16 @@ fn nested_function_definitions_stop_at_the_limit() {
     });
 }
 
+/// #5431: functions that stand where a body's value does nest the same way,
+/// and stop at the same guard.
+#[test]
+fn functions_as_values_stop_at_the_limit() {
+    on_small_stack(|| {
+        let errors = errors(&format!("let f = () {{ {}", "() { ".repeat(15_000)));
+        assert_eq!(too_deep(&errors), 1, "{:?}", &errors[..errors.len().min(3)]);
+    });
+}
+
 /// A function in a function takes one level, so as many fit as the limit holds
 /// but for the innermost value: the proof would pass a parser that takes more.
 #[test]

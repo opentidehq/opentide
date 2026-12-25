@@ -8,8 +8,10 @@
 //!
 //! Proved (docs/internal/proofs.md): the parser accepts exactly the queries
 //! `crate::grammar`, the grammar as a specification, does, but for a parse that
-//! hits a limit, given which quoted names are read as an index ([`parse`]). Each
-//! function's contract names the rule it reads. Not proved
+//! hits a limit ([`parse`]). Each function's contract names the rule it reads.
+//!
+//! The lexer cuts a bracketed name (`['a b']`) as one token or as three, by the
+//! token before it. The grammar and the parser take both, everywhere. Not proved
 //! yet, and trusted to be functions of the tokens: a pipeline's source and its
 //! operators (`source`, `stage`, `table_literal`).
 
@@ -27,7 +29,9 @@ use crate::lexer::input;
 #[cfg(verus_keep_ghost)]
 use crate::lexer::lexemes_of;
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, build};
+use opentide_parse::{
+    CompletedMarker, ErrorKind, Grammar, Marker, Parse, Parser, SyntaxError, TokenSet, build,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{
     Cursor, Tok, group_follows, kinds_of, lemma_tokens_in, limited, touching, unread,
@@ -54,76 +58,97 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
 
 /// Parses `source` into a lossless tree and its syntax errors.
 ///
-/// A keyword is a name where the grammar wants one, and the lexer cannot tell
-/// whether `['x']` after it is a quoted name (`project ['x']`) or an index
-/// (`where step ['x']`, `step` a column). It reads a quoted name; where the
-/// parser then finds one right after an expression, the text is lexed again
-/// with an index there and parsed again (rare: a keyword used as a column and
-/// indexed), as the old grammar read it. After a value it reads an index, and
-/// where the parser wants a name there (`mv-expand kind=array ['x']`) the text
-/// is lexed again with a name.
+/// The lexer cuts `['x']` as one `QUOTED_IDENT` where a name may stand, and as
+/// `[`, a string and `]` after a value, where a `[` is an index. It cannot know
+/// which it is after a keyword used as a column (`where step ['x']`), nor after
+/// an option's value (`mv-expand kind=array ['x']`). The parser takes both cuts
+/// ([`P::bump_any_name`], `postfix`), so the first pass's verdict is the
+/// verdict, whatever the number of such places.
 ///
-/// It lexes five times at most, so a query with more such places than the passes
-/// find is refused though Kusto takes it (#5430). The theorem speaks of the last
-/// pass, for some places: it does not say that none is left.
+/// A second pass gives the tree its usual shape: the text is lexed again with
+/// the places the first one noted cut the other way. It is returned when it says
+/// what the first one said. There are two passes at most.
 #[verus_spec(r =>
     ensures
-        exists|index_at: Seq<TextSize>|
-            verdict(r, g::tokens(source@, #[trigger] lexemes_of(source@, index_at))),
+        verdict(r, g::tokens(source@, lexemes_of(source@, Seq::<TextSize>::empty()))),
 )]
 pub(crate) fn parse(source: &str) -> Parse {
-    count_parse();
-    let mut index_at = Vec::new();
-    let mut again = 4u32;
-    #[cfg_attr(verus_keep_ghost, verus_spec(decreases again))]
-    loop {
-        let (parse, found) = parse_at(source, &index_at);
-        if again == 0 || found.is_empty() || parse.errors.is_empty() {
-            return parse;
-        }
-        merge(&mut index_at, found);
-        again -= 1;
+    count(false);
+    let (first, second) = passes(source);
+    let Some(second) = second else {
+        return first;
+    };
+    // With errors on both sides, the second one's are a verdict only when the
+    // first one's refused the text, and did not merely hit a limit.
+    let clean = first.errors.is_empty();
+    if second.errors.is_empty() == clean && (clean || !hit_limit(&first.errors)) {
+        second
+    } else {
+        first
     }
 }
 
-/// Parses `source` with the brackets at `index_at` read the other way: its tree, and the
-/// places it wants read again.
+/// The first pass over `source`, and the second where the first noted places.
 #[verus_spec(r =>
     ensures
-        verdict(r.0, g::tokens(source@, lexemes_of(source@, index_at@))),
+        verdict(r.0, g::tokens(source@, lexemes_of(source@, Seq::<TextSize>::empty()))),
+        r.1 matches Some(second) ==> exists|places: Seq<TextSize>|
+            verdict(second, g::tokens(source@, #[trigger] lexemes_of(source@, places))),
 )]
-fn parse_at(source: &str, index_at: &[TextSize]) -> (Parse, Vec<TextSize>) {
+pub(crate) fn passes(source: &str) -> (Parse, Option<Parse>) {
+    let none = Vec::new();
+    let (first, places) = parse_at(source, &none);
+    proof! { assert(none@ =~= Seq::<TextSize>::empty()); }
+    if places.is_empty() {
+        return (first, None);
+    }
+    // In the order the tokens were taken, so sorted, as the lexer searches them.
+    let (second, _) = parse_at(source, &places);
+    (first, Some(second))
+}
+
+/// Parses `source` with the brackets at `places` cut the other way: its tree, and the
+/// places the other cut would give the usual shape.
+#[verus_spec(r =>
+    ensures
+        verdict(r.0, g::tokens(source@, lexemes_of(source@, places@))),
+)]
+fn parse_at(source: &str, places: &[TextSize]) -> (Parse, Vec<TextSize>) {
+    count(true);
     let grammar = GRAMMAR;
-    let input = input(source, index_at, grammar);
+    let input = input(source, places, grammar);
     proof! {
         reveal(lexed);
-        lemma_tokens_in(source@, lexemes_of(source@, index_at@), g::unread());
+        lemma_tokens_in(source@, lexemes_of(source@, places@), g::unread());
     }
     let mut p = P::new(Parser::new(&input));
     statement::source_file(&mut p);
     let P(parser, flood) = p;
-    (build(&input, parser.finish()), flood.index_at)
+    (build(&input, parser.finish()), flood.places)
 }
 
-/// Adds `found` to `index_at`, sorted, so that the lexer finds a place by binary search: a
-/// query with many of them is not re-lexed in quadratic time. Claims nothing: the proof holds
-/// for any places.
+/// Whether one of `errors` is a limit hit and not the grammar's error.
+// unproved(library): the toolkit's error is opaque to the proofs; stated in full,
+// and held by `a_parse_that_hits_a_limit_keeps_its_first_pass`
 #[verus_verify(external_body)]
-fn merge(index_at: &mut Vec<TextSize>, found: Vec<TextSize>) {
-    index_at.extend(found);
-    index_at.sort_unstable();
-    index_at.dedup();
+#[verus_spec(r => ensures r == limited(kinds_of(errors@)))]
+fn hit_limit(errors: &[SyntaxError]) -> bool {
+    errors.iter().any(|error| error.kind != ErrorKind::Syntax)
 }
 
-/// Counts a parse of this thread. Claims nothing: a test reads the count.
+/// Counts a parse of this thread, or a `pass` of one. Claims nothing: tests
+/// read the counts.
 #[verus_verify(external_body)]
-fn count_parse() {
-    PARSES.with(|n| n.set(n.get() + 1));
+fn count(pass: bool) {
+    let counter = if pass { &PASSES } else { &PARSES };
+    counter.with(|n| n.set(n.get() + 1));
 }
 
 thread_local! {
     /// The parses this thread ran: what the parse-once memo's test counts.
     static PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The passes of those parses, one or two each: what the work test counts.
+    static PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The last text parsed through [`parse_once`], and its parse.
     static LAST: std::cell::RefCell<Option<(String, Parse)>> = const { std::cell::RefCell::new(None) };
 }
@@ -151,6 +176,12 @@ pub(crate) fn parse_count() -> u64 {
     PARSES.with(std::cell::Cell::get)
 }
 
+/// How many passes this thread's parses have run: one each, two where the first
+/// noted places.
+pub(crate) fn pass_count() -> u64 {
+    PASSES.with(std::cell::Cell::get)
+}
+
 /// The toolkit's parser, spoken in this language's kinds.
 #[verus_verify]
 pub struct P<'i>(pub Parser<'i>, pub Flood);
@@ -163,20 +194,21 @@ pub struct Flood {
     pub consumed: u64,
     /// How many had been at the last error.
     pub last_error: Option<u64>,
-    /// Where a quoted name stands right after an expression, or an index where
-    /// a name is wanted ([`parse`]): the places the lexer reads again.
-    pub index_at: Vec<TextSize>,
+    /// Where a bracketed name was taken in the cut a second pass changes
+    /// ([`parse`]): one `QUOTED_IDENT` as an index, or three tokens as a name.
+    /// In the order the tokens were taken.
+    pub places: Vec<TextSize>,
 }
 
 #[verus_verify]
 impl Flood {
-    /// Has the lexer read the token at `range` again. Trusted to touch nothing
-    /// else: rowan's ranges are outside the proof.
+    /// Notes the place of the token at `range` for the second pass. Trusted to
+    /// touch nothing else: rowan's ranges are outside the proof.
     // unproved(library): it hands rowan's offset on to the lexer
     #[verus_verify(external_body)]
     #[verus_spec(ensures final(self).last_error == old(self).last_error)]
-    fn reread(&mut self, range: Option<rowan::TextRange>) {
-        self.index_at.extend(range.map(|range| range.start()));
+    fn note(&mut self, range: Option<rowan::TextRange>) {
+        self.places.extend(range.map(|range| range.start()));
     }
 }
 
@@ -203,6 +235,18 @@ fn hyphenated(text: &str) -> bool {
     text.contains('-')
 }
 
+/// Whether the string `text` keeps to one line where it has to: a `"` or `'`
+/// string with a line break in it is no name, as the lexer reads it too.
+/// Trusted, as the texts are.
+// unproved(library): `str::starts_with` and `str::contains` over several
+// characters have no contract in vstd; stated in full, and held by
+// `the_trusted_reads_of_a_text_are_as_stated`
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::one_line(text@))]
+pub(crate) fn one_line(text: &str) -> bool {
+    !(text.starts_with(['"', '\'']) && text.contains(['\r', '\n']))
+}
+
 /// Whether `text` has only the characters of a name. Trusted, as the texts are.
 // unproved(library): `str::bytes` with `all` has no contract in vstd; stated in
 // full, and held by `the_trusted_reads_of_a_text_are_as_stated`
@@ -220,7 +264,7 @@ impl<'i> P<'i> {
         let flood = Flood {
             consumed: 0,
             last_error: None,
-            index_at: Vec::new(),
+            places: Vec::new(),
         };
         Self(parser, flood)
     }
@@ -339,21 +383,6 @@ impl P<'_> {
         self.0.touches(n)
     }
 
-    /// Notes a quoted name right after an expression: the old grammar read
-    /// it as an index ([`parse`]).
-    #[verus_spec(
-        requires
-            ready(*old(self)),
-        ensures
-            ready(*final(self)),
-            final(self)@ == old(self)@,
-    )]
-    pub(crate) fn quoted_name_after_value(&mut self) {
-        if matches!(self.current(), K::QUOTED_IDENT) {
-            self.1.reread(self.current_range());
-        }
-    }
-
     /// Whether an operator's name with a hyphen (`top-nested`) is here, which
     /// Kusto reads as one word and as no name (#5314).
     #[verus_spec(r =>
@@ -449,7 +478,6 @@ impl P<'_> {
             final(self)@.pos == old(self)@.pos,
     )]
     pub(crate) fn expected(&mut self, what: &str) {
-        self.note_open_name();
         if !self.flooding() {
             self.0.expected(what);
         }
@@ -477,7 +505,6 @@ impl P<'_> {
             broke(final(self)@, old(self)@),
     )]
     pub(crate) fn err_until(&mut self, message: &str, stop: TokenSet) {
-        self.note_open_name();
         if self.flooding() {
             let m = self.0.start();
             #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -604,7 +631,26 @@ impl P<'_> {
         matches!(kind, K::IDENT) || (kind.is_word() && plain(self.0.nth_text(n)))
     }
 
-    /// Whether the token `n` ahead can be a name, bracketed or not: Kusto
+    /// Whether a bracketed name starts at the token `n` ahead as the three
+    /// tokens the lexer makes of it after a value or a dot, where a `[` is an
+    /// index.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
+        ensures
+            r ==> self@.live() && self@.pos + n + 3 <= self@.toks.len(),
+            self@.cut() || r == g::open_name(self@.toks, self@.pos + n),
+    )]
+    pub(crate) fn open_name_at(&self, n: usize) -> bool {
+        proof! { self.0.lemma_length(); }
+        matches!(self.nth(n), K::L_BRACKET)
+            && matches!(self.nth(n + 1), K::STRING)
+            && matches!(self.nth(n + 2), K::R_BRACKET)
+            && one_line(self.nth_text(n + 1))
+    }
+
+    /// Whether the token `n` ahead starts a name, bracketed or not: Kusto
     /// takes `['f']` wherever a query names something, as it takes `f`
     /// (#4879). Not a type, a chart or an option's own name, which are words.
     #[verus_spec(r =>
@@ -616,91 +662,86 @@ impl P<'_> {
             self@.cut() || r == g::any_name(self@.toks, self@.pos + n),
     )]
     pub(crate) fn any_name_at(&self, n: usize) -> bool {
-        self.name_at(n) || matches!(self.nth(n), K::QUOTED_IDENT)
+        // The `[` last: most names are one token.
+        self.name_at(n) || matches!(self.nth(n), K::QUOTED_IDENT) || self.open_name_at(n)
+    }
+
+    /// How many tokens the name at the token `n` ahead takes: three for one
+    /// the lexer cut in three, else one.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
+        ensures
+            r == 1 || r == 3,
+            r == 3 ==> self@.pos + n + 3 <= self@.toks.len(),
+            self@.cut() || self@.pos + n + r == g::past_name(self@.toks, self@.pos + n),
+    )]
+    pub(crate) fn name_width(&self, n: usize) -> usize {
+        if self.open_name_at(n) { 3 } else { 1 }
+    }
+
+    /// What the name at the token `n` ahead is written with: a bracketed one in
+    /// three tokens, its string.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
+        ensures
+            self@.cut() || r@ == g::name_text(self@.toks, self@.pos + n),
+    )]
+    pub(crate) fn name_text(&self, n: usize) -> &str {
+        proof! { self.0.lemma_length(); }
+        if self.open_name_at(n) {
+            self.nth_text(n + 1)
+        } else {
+            self.nth_text(n)
+        }
     }
 
     /// Whether a call starts at the token `n` ahead: `f(`, `['f'](`.
     #[verus_spec(r =>
         requires
             ready(*self),
-            n < 0xffff,
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
         ensures
-            r ==> self@.live(),
+            r ==> self@.live() && self@.pos + n + 1 < self@.toks.len(),
             self@.cut() || r == (g::any_name(self@.toks, self@.pos + n) && g::on(
                 self@.toks,
-                self@.pos + n + 1,
+                g::past_name(self@.toks, self@.pos + n),
                 K::L_PAREN,
             )),
     )]
     pub(crate) fn call_at(&self, n: usize) -> bool {
-        matches!(self.nth(n + 1), K::L_PAREN) && self.any_name_at(n)
+        proof! { self.0.lemma_length(); }
+        // The name first: its width says where the `(` is.
+        self.any_name_at(n) && matches!(self.nth(n + self.name_width(n)), K::L_PAREN)
     }
 
-    /// Consumes the name at the front, for which [`P::any_name_at`] holds.
+    /// Consumes the name at the front, for which [`P::any_name_at`] holds: one
+    /// token, or three, which the second pass reads as one.
     #[verus_spec(
         requires
             ready(*old(self)),
         ensures
             ready(*final(self)),
-            final(self)@.steps(old(self)@),
+            passed(final(self)@, old(self)@),
     )]
     pub(crate) fn bump_any_name(&mut self) {
         if matches!(self.current(), K::QUOTED_IDENT) {
+            self.bump();
+        } else if self.open_name_at(0) {
+            self.note();
+            self.bump();
+            self.bump();
             self.bump();
         } else {
             self.bump_as(K::IDENT);
         }
     }
 
-    /// Whether a bracketed name starts here as the three tokens the lexer
-    /// makes of it after a value or a dot, where a `[` is an index.
-    #[verus_spec(r =>
-        requires
-            ready(*self),
-        ensures
-            r ==> self@.live(),
-            self@.cut() || r == g::open_name(self@.toks, self@.pos),
-    )]
-    pub(crate) fn at_open_name(&self) -> bool {
-        matches!(self.current(), K::L_BRACKET)
-            && matches!(self.nth(1), K::STRING)
-            && matches!(self.nth(2), K::R_BRACKET)
-    }
-
-    /// Consumes the three tokens of [`P::at_open_name`], when it holds.
-    #[verus_spec(
-        requires
-            ready(*old(self)),
-        ensures
-            ready(*final(self)),
-            final(self)@.follows(old(self)@),
-            final(self)@.level(old(self)@),
-    )]
-    pub(crate) fn eat_open_name(&mut self) -> bool {
-        let found = self.at_open_name();
-        if found {
-            self.bump();
-            self.bump();
-            self.bump();
-        }
-        found
-    }
-
-    /// Reports the bracketed name of [`P::at_open_name`], which the lexer
-    /// then reads again as a name ([`parse`]).
-    #[verus_spec(
-        requires
-            ready(*old(self)),
-        ensures
-            ready(*final(self)),
-            broke(final(self)@, old(self)@),
-            final(self)@.pos == old(self)@.pos,
-    )]
-    pub(crate) fn reread_name(&mut self) {
-        self.expected("a name");
-    }
-
-    /// Notes where an error is a bracketed name the lexer read as an index.
+    /// Notes the bracketed name at the front, which the second pass cuts the
+    /// other way ([`parse`]).
     #[verus_spec(
         requires
             ready(*old(self)),
@@ -708,10 +749,9 @@ impl P<'_> {
             ready(*final(self)),
             final(self)@ == old(self)@,
     )]
-    fn note_open_name(&mut self) {
-        if self.at_open_name() {
-            self.1.reread(self.current_range());
-        }
+    pub(crate) fn note(&mut self) {
+        let range = self.current_range();
+        self.1.note(range);
     }
 
     /// Consumes a word as an identifier, or records "expected a name".
@@ -720,7 +760,7 @@ impl P<'_> {
             ready(*old(self)),
         ensures
             ready(*final(self)),
-            named(final(self)@, old(self)@, r, g::name(old(self)@.toks, old(self)@.pos)),
+            named(final(self)@, old(self)@, r, g::name(old(self)@.toks, old(self)@.pos), old(self)@.pos + 1),
     )]
     pub(crate) fn expect_name(&mut self) -> bool {
         if self.name_at(0) {
@@ -776,11 +816,11 @@ impl P<'_> {
             ready(*old(self)),
         ensures
             ready(*final(self)),
-            named(final(self)@, old(self)@, r, g::named(old(self)@.toks, old(self)@.pos, place)),
+            named(final(self)@, old(self)@, r, g::named(old(self)@.toks, old(self)@.pos, place), g::past_name(old(self)@.toks, old(self)@.pos)),
     )]
     pub(crate) fn expect_name_at(&mut self, place: Place) -> bool {
-        if matches!(self.current(), K::QUOTED_IDENT) {
-            self.bump();
+        if matches!(self.current(), K::QUOTED_IDENT) || self.open_name_at(0) {
+            self.bump_any_name();
             return true;
         }
         self.refuse_reserved(place);
@@ -812,7 +852,8 @@ impl P<'_> {
             | K::BETWEEN_OP
             | K::MATCHES_KW
             | K::AND_KW
-            | K::OR_KW => true,
+            | K::OR_KW
+            | K::QUOTED_IDENT => true,
             K::IN_KW => matches!(self.nth(n + 1), K::L_PAREN),
             _ => false,
         }
@@ -875,7 +916,7 @@ impl P<'_> {
     )]
     fn past_name(&self, n: usize) -> usize {
         proof! { self.0.lemma_length(); }
-        n + 1
+        n + self.name_width(n)
     }
 
     /// One pass over the group that opens at `n` with `run` of `(`: for the `(`
@@ -1371,12 +1412,18 @@ pub(crate) open spec fn within(
     }
 }
 
-/// A name consumed where one `is` there, and an error where none is.
-pub(crate) open spec fn named(new: Cursor, old: Cursor, found: bool, is_name: bool) -> bool {
+/// A name consumed where one `is` there, to its `end`, and an error where none is.
+pub(crate) open spec fn named(
+    new: Cursor,
+    old: Cursor,
+    found: bool,
+    is_name: bool,
+    end: int,
+) -> bool {
     &&& new.follows(old)
     &&& new.level(old)
     &&& bad(old) || new.cut() || new.failed() == !is_name
-    &&& bad(new) || new.pos == old.pos + 1
+    &&& bad(new) || new.pos == end
     &&& found ==> new.left() < old.left()
 }
 
@@ -1769,6 +1816,19 @@ proof fn lemma_group_end(t: Seq<Tok>, i: int, depth: int)
         lemma_group_end(t, i + 1, depth + 1);
         lemma_group_end(t, i + 1, depth - 1);
         lemma_group_end(t, i + 1, depth);
+    }
+}
+
+/// Past the name at the front, one token or three, with no error of the
+/// grammar's: nothing is taken only at the end.
+pub(crate) open spec fn passed(new: Cursor, old: Cursor) -> bool {
+    &&& new.follows(old)
+    &&& new.level(old)
+    &&& old.live() ==> new.left() < old.left()
+    &&& new.cut() || new.errors == old.errors && new.pos == if old.live() {
+        g::past_name(old.toks, old.pos)
+    } else {
+        old.pos
     }
 }
 
