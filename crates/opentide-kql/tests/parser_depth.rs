@@ -48,7 +48,7 @@ fn on_small_stack(f: impl FnOnce() + Send + 'static) {
 /// the query at `n` levels.
 type Construct = (&'static str, usize, fn(usize) -> String);
 
-const CONSTRUCTS: [Construct; 6] = [
+const CONSTRUCTS: [Construct; 15] = [
     ("expression", 2, |n| {
         format!("T | where {}a == 1{}", "(".repeat(n), ")".repeat(n))
     }),
@@ -66,6 +66,45 @@ const CONSTRUCTS: [Construct; 6] = [
     }),
     ("in list", 3, |n| {
         format!("T | where a in {}b{}", "(".repeat(n), ")".repeat(n))
+    }),
+    ("index", 2, |n| {
+        format!("T | extend x = {}1{}", "a[".repeat(n), "]".repeat(n))
+    }),
+    ("member call", 2, |n| {
+        format!("T | extend x = {}1{}", "a.f(".repeat(n), ")".repeat(n))
+    }),
+    ("named argument", 2, |n| {
+        format!("T | extend x = {}1{}", "f(b = ".repeat(n), ")".repeat(n))
+    }),
+    ("range", 2, |n| {
+        format!(
+            "T | where a between {}1 .. 2{}",
+            "(1 .. a between ".repeat(n - 1) + "(",
+            ")".repeat(n)
+        )
+    }),
+    ("dynamic array", 3, |n| {
+        format!("print dynamic({}1{})", "[".repeat(n), "]".repeat(n))
+    }),
+    ("dynamic object", 3, |n| {
+        format!("print dynamic({}1{})", "{'a': ".repeat(n), "}".repeat(n))
+    }),
+    ("dynamic in dynamic", 2, |n| {
+        format!("print {}1{}", "dynamic(".repeat(n), ")".repeat(n))
+    }),
+    ("table type", 0, |n| {
+        format!(
+            "declare query_parameters(t: {}int{}); T",
+            "(a: ".repeat(n),
+            ")".repeat(n)
+        )
+    }),
+    ("typeof", 2, |n| {
+        format!(
+            "T | evaluate f(typeof(t: {}int{}))",
+            "(a: ".repeat(n),
+            ")".repeat(n)
+        )
     }),
 ];
 
@@ -139,5 +178,40 @@ fn nested_function_definitions_stop_at_the_limit() {
         let errors = errors(&"let f = () { ".repeat(15_000));
         assert_eq!(errors.len(), 1, "{:?}", &errors[..errors.len().min(3)]);
         assert_eq!(too_deep(&errors), 1);
+    });
+}
+
+/// A run of siblings nests nothing, so its length names no limit. The proof
+/// takes an error that names one as an answer: this holds that none comes early.
+#[test]
+fn a_long_flat_run_hits_no_limit() {
+    let runs: [(&str, &str, &str, &str); 11] = [
+        ("or", "T | where a", " or a", ""),
+        ("sum", "T | where 1 == 1", " + 1", ""),
+        ("product", "T | where 1 == 1", " * 1", ""),
+        ("strings", "T | where a == ''", " 'x'", ""),
+        ("arguments", "T | where f(1", ", 1", ")"),
+        ("list", "T | where a in (1", ", 1", ")"),
+        ("array", "print dynamic([1", ", 1", "])"),
+        ("object", "print dynamic({'a': 1", ", 'a': 1", "})"),
+        ("dynamic strings", "print dynamic('a'", " 'a'", ")"),
+        (
+            "columns",
+            "declare query_parameters(t: (a: int",
+            ", a: int",
+            ")); T",
+        ),
+        ("typeof", "T | evaluate f(typeof(*", ", a: int", "))"),
+    ];
+    on_small_stack(move || {
+        // Each member and index is around the one before it: a tree as deep.
+        for item in [".b", "[0]", ".b(1)"] {
+            let source = format!("T | where a{} == 1", item.repeat(1_000));
+            assert_eq!(errors(&source), [], "{item}");
+        }
+        for (name, start, item, end) in runs {
+            let source = format!("{start}{}{end}", item.repeat(20_000));
+            assert_eq!(errors(&source), [], "{name}");
+        }
     });
 }

@@ -1,0 +1,877 @@
+//! KQL's grammar, as the specification the parser is proved equal to: each rule
+//! is a reader, from where it starts to where it ends (`None` when the tokens
+//! there are not one). It restates `kql.ungram` with its precedence written out
+//! and with the words Kusto keeps for itself. `scripts/engine/oracles/short.py`
+//! compares it with Microsoft's parser, query by query; what differs on purpose
+//! is in `crates/testdata/oracles/exceptions.toml`.
+//!
+//! It is read by a proof run alone. The rules read significant tokens: `tokens`
+//! of the source's `lexemes_of`. A rule goes on after another only where that
+//! one read a token, which the guards `ahead` say to Verus, so that the rules
+//! terminate. They refuse nothing: no rule guarded so is ever empty.
+//!
+//! Stated so far: expressions and types. A pipeline (`tabular`), a literal
+//! table (`table_literal`) and the look-ahead that tells a table in parentheses
+//! from a value (`table_group`, `query_group`) are names without a definition
+//! here, which `parser::tabular` and `parser::P` are trusted to read
+//! ([#5185](https://github.com/opentidehq/opentide/issues/5185)).
+
+use crate::parser::expr::{ADDITIVE, AND, MULTIPLICATIVE, OR};
+use crate::parser::reserved::Place;
+use crate::syntax::SyntaxKind as K;
+use opentide_parse::{Lexeme, Tok, tokens_in, touching};
+use vstd::prelude::*;
+
+verus! {
+
+// ---- Tokens
+/// Whether token `i` is a `kind`: past the last, none is.
+pub open spec fn on(t: Seq<Tok>, i: int, kind: K) -> bool {
+    0 <= i < t.len() && t[i].kind.0 == kind.code()
+}
+
+/// The text of token `i`, empty past the last.
+pub open spec fn text(t: Seq<Tok>, i: int) -> Seq<char> {
+    if 0 <= i < t.len() {
+        t[i].text
+    } else {
+        Seq::empty()
+    }
+}
+
+/// Whether a rule from `i` to `end` read a token.
+pub open spec fn ahead(t: Seq<Tok>, i: int, end: int) -> bool {
+    0 <= i < end <= t.len()
+}
+
+/// The kinds no rule sees: white space, comments, and the end's own kind.
+pub open spec fn unread() -> ISet<u16> {
+    ISet::new(|k: u16| k == K::WHITESPACE.code() || k == K::COMMENT.code() || k == K::EOF.code())
+}
+
+/// The tokens a parse of `source`, cut into `lexemes`, reads.
+pub open spec fn tokens(source: Seq<char>, lexemes: Seq<Lexeme>) -> Seq<Tok> {
+    tokens_in(source, lexemes, unread())
+}
+
+/// How many tokens are left at `i`.
+pub open spec fn left(t: Seq<Tok>, i: int) -> nat {
+    if 0 <= i <= t.len() {
+        (t.len() - i) as nat
+    } else {
+        0
+    }
+}
+
+/// A rule that ended at `end`, then a `kind`.
+pub open spec fn then(t: Seq<Tok>, end: Option<int>, kind: K) -> Option<int> {
+    match end {
+        Some(e) => if on(t, e, kind) {
+            Some(e + 1)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+// ---- Words and names
+/// Whether `k` is the kind of a name, a keyword or an operator that is a word.
+pub open spec fn wordy(k: u16) -> bool {
+    k == K::IDENT.code() || k == K::BOOLEAN.code() || k == K::NULL_KW.code() || k
+        == K::CMP_OP.code() || k == K::SET_OP.code() || k == K::BETWEEN_OP.code()
+        || K::LET_KW.code() <= k <= K::REGEX_KW.code()
+}
+
+/// Whether `text` has only the characters of a name: no `mv-expand`, no `!has`.
+pub open spec fn plain(text: Seq<char>) -> bool {
+    forall|i: int|
+        0 <= i < text.len() ==> {
+            let c = #[trigger] text[i];
+            'a' <= c <= 'z' || 'A' <= c <= 'Z' || '0' <= c <= '9' || c == '_'
+        }
+}
+
+/// Whether token `i` is a word that can be a name: `has` is a column where no
+/// operator can come.
+pub open spec fn name(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::IDENT) || 0 <= i < t.len() && wordy(t[i].kind.0) && plain(t[i].text)
+}
+
+/// The same, or a bracketed name (`['a b']`).
+pub open spec fn any_name(t: Seq<Tok>, i: int) -> bool {
+    name(t, i) || on(t, i, K::QUOTED_IDENT)
+}
+
+/// Whether a bracketed name is at `i` as three tokens: how the lexer cuts one
+/// after a value or a dot, where a `[` is an index.
+pub open spec fn open_name(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::L_BRACKET) && on(t, i + 1, K::STRING) && on(t, i + 2, K::R_BRACKET)
+}
+
+/// The words Kusto keeps in an expression: `reserved::IN_EXPRESSIONS`.
+pub uninterp spec fn kept(word: Seq<char>) -> bool;
+
+/// Those of them that open a call: `reserved::CALLED`.
+pub uninterp spec fn kept_but_called(word: Seq<char>) -> bool;
+
+/// Those of them that a declaration may name: `reserved::DECLARED`.
+pub uninterp spec fn kept_but_declared(word: Seq<char>) -> bool;
+
+/// The scalar types: `reserved::TYPES`, and `FIND_TYPES` where `find`.
+pub uninterp spec fn listed_type(word: Seq<char>, find: bool) -> bool;
+
+/// Whether `word` names a scalar type: the empty text names none.
+pub open spec fn scalar_type(word: Seq<char>, find: bool) -> bool {
+    word.len() > 0 && listed_type(word, find)
+}
+
+/// An operator's own option name.
+pub open spec fn option_word(word: Seq<char>) -> bool {
+    word == "kind"@ || word == "with_source"@ || word == "withsource"@
+}
+
+/// Whether `word` is no bare name at `place`.
+pub open spec fn refused(place: Place, word: Seq<char>) -> bool {
+    match place {
+        Place::Read => kept(word),
+        Place::Listed => kept(word) || option_word(word),
+        Place::Declared => option_word(word) || kept(word) && !kept_but_declared(word),
+        Place::Called => kept(word) || option_word(word) || word == "bool"@ || word == "guid"@,
+    }
+}
+
+/// Whether `word` is no name of a function that is called.
+pub open spec fn uncallable(word: Seq<char>) -> bool {
+    option_word(word) || kept(word) && !kept_but_called(word)
+}
+
+/// Whether token `i` is a word that Kusto refuses as a name at `place`.
+pub open spec fn reserved(t: Seq<Tok>, i: int, place: Place) -> bool {
+    name(t, i) && (on(t, i, K::BOOLEAN) || refused(place, text(t, i)))
+}
+
+/// Whether token `i` is a name at `place`, bracketed or not.
+pub open spec fn named(t: Seq<Tok>, i: int, place: Place) -> bool {
+    any_name(t, i) && !reserved(t, i, place)
+}
+
+// ---- Tables, not stated yet
+/// `tabular: source ("|" operator)*`.
+pub uninterp spec fn tabular(t: Seq<Tok>, i: int) -> Option<int>;
+
+/// `table_literal: datatable | externaldata`.
+pub uninterp spec fn table_literal(t: Seq<Tok>, i: int) -> Option<int>;
+
+/// Whether the group at `i` is a table where a value may stand too.
+pub uninterp spec fn table_group(t: Seq<Tok>, i: int) -> bool;
+
+/// Whether the group at `i` is a table and can be no value.
+pub uninterp spec fn query_group(t: Seq<Tok>, i: int) -> bool;
+
+/// A table inside a rule: at least one token, or none is there.
+pub open spec fn table(t: Seq<Tok>, i: int) -> Option<int> {
+    match tabular(t, i) {
+        Some(e) => if ahead(t, i, e) {
+            Some(e)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+// ---- Expressions
+/// `expr: chain(OR)`.
+#[verifier::opaque]
+pub open spec fn expr(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 20nat,
+{
+    chain(t, i, OR as int)
+}
+
+/// Whether token `i` is an operator of `level`.
+pub open spec fn operator(t: Seq<Tok>, i: int, level: int) -> bool {
+    if level == OR {
+        on(t, i, K::OR_KW)
+    } else if level == AND {
+        on(t, i, K::AND_KW)
+    } else if level == ADDITIVE {
+        on(t, i, K::PLUS) || on(t, i, K::MINUS)
+    } else {
+        on(t, i, K::STAR) || on(t, i, K::SLASH) || on(t, i, K::PERCENT)
+    }
+}
+
+/// The rank of `level` in the rules that read no token between them.
+pub open spec fn rank(level: int) -> nat {
+    if level == OR {
+        18
+    } else if level == AND {
+        16
+    } else if level == ADDITIVE {
+        12
+    } else {
+        10
+    }
+}
+
+/// `chain(level): operand(level) (operator(level) operand(level))*`.
+#[verifier::opaque]
+pub open spec fn chain(t: Seq<Tok>, i: int, level: int) -> Option<int>
+    decreases left(t, i), rank(level) + 1,
+{
+    match operand(t, i, level) {
+        Some(e) => if ahead(t, i, e) && operator(t, e, level) {
+            chain(t, e + 1, level)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `operand(OR): chain(AND)`, `operand(AND): comparison`,
+/// `operand(ADDITIVE): chain(MULTIPLICATIVE)`, `operand(MULTIPLICATIVE): signed`.
+///
+/// Kusto's `not` is a function: the `not` of `not a` is no expression.
+#[verifier::opaque]
+pub open spec fn operand(t: Seq<Tok>, i: int, level: int) -> Option<int>
+    decreases left(t, i), rank(level),
+{
+    if level == OR {
+        chain(t, i, AND as int)
+    } else if level == AND {
+        if on(t, i, K::NOT_KW) && operand_after_not(t, i + 1) {
+            None
+        } else {
+            comparison(t, i)
+        }
+    } else if level == ADDITIVE {
+        chain(t, i, MULTIPLICATIVE as int)
+    } else {
+        signed(t, i)
+    }
+}
+
+/// Whether a value starts at `i`, so that a `not` before it is no name. A sign
+/// starts none: `not - 1` subtracts from a column named `not`.
+pub open spec fn operand_after_not(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::IDENT) || on(t, i, K::QUOTED_IDENT) || on(t, i, K::STRING) || on(t, i, K::NUMBER)
+        || on(t, i, K::TIMESPAN) || on(t, i, K::TYPED_LITERAL) || on(t, i, K::BOOLEAN) || on(
+        t,
+        i,
+        K::NULL_KW,
+    ) || on(t, i, K::DYNAMIC_KW) || on(t, i, K::TOSCALAR_KW) || on(t, i, K::NOT_KW)
+}
+
+/// `==`, `!=`, `<>` and the orderings: the comparisons a search term goes with.
+pub open spec fn equality(op: Seq<char>) -> bool {
+    op == "=="@ || op == "!="@ || op == "<>"@ || op == "<"@ || op == "<="@ || op == ">"@ || op
+        == ">="@
+}
+
+/// `term: sum (":" sum)?`, a search term where `:` follows.
+#[verifier::opaque]
+pub open spec fn term(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 14nat,
+{
+    match chain(t, i, ADDITIVE as int) {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::COLON) {
+            chain(t, e + 1, ADDITIVE as int)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `comparison: term test?`: one operator, not a chain.
+#[verifier::opaque]
+pub open spec fn comparison(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 15nat,
+{
+    match chain(t, i, ADDITIVE as int) {
+        Some(e) => if !ahead(t, i, e) {
+            None
+        } else if on(t, e, K::COLON) {
+            match chain(t, e + 1, ADDITIVE as int) {
+                Some(f) => if ahead(t, e, f) {
+                    test(t, f, true)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            test(t, e, false)
+        },
+        None => None,
+    }
+}
+
+/// `test: equality term | string_op sum | "matches" "regex" sum
+///      | ("in" | set_op) list | between range`, or nothing.
+///
+/// A search term (`searched`) stands where a string operator does: after one,
+/// only an equality or ordering, a set or a range test.
+#[verifier::opaque]
+pub open spec fn test(t: Seq<Tok>, i: int, searched: bool) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::CMP_OP) && (!searched || equality(text(t, i))) {
+        if equality(text(t, i)) {
+            term(t, i + 1)
+        } else {
+            chain(t, i + 1, ADDITIVE as int)
+        }
+    } else if on(t, i, K::MATCHES_KW) && !searched {
+        if on(t, i + 1, K::REGEX_KW) {
+            chain(t, i + 2, ADDITIVE as int)
+        } else {
+            None
+        }
+    } else if on(t, i, K::SET_OP) || on(t, i, K::IN_KW) && on(t, i + 1, K::L_PAREN) {
+        list(t, i + 1)
+    } else if on(t, i, K::BETWEEN_OP) {
+        range(t, i + 1)
+    } else {
+        Some(i)
+    }
+}
+
+/// `list: "(" (tabular | expr ("," expr)*) ")"`.
+#[verifier::opaque]
+pub open spec fn list(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if !on(t, i, K::L_PAREN) {
+        None
+    } else if table_group(t, i) {
+        then(t, table(t, i + 1), K::R_PAREN)
+    } else {
+        then(t, exprs(t, i + 1), K::R_PAREN)
+    }
+}
+
+/// `exprs: expr ("," expr)*`.
+#[verifier::opaque]
+pub open spec fn exprs(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 21nat,
+{
+    match expr(t, i) {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
+            exprs(t, e + 1)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `range: "(" expr ".." expr ")"`.
+#[verifier::opaque]
+pub open spec fn range(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if !on(t, i, K::L_PAREN) {
+        None
+    } else {
+        match then(t, expr(t, i + 1), K::DOT_DOT) {
+            Some(e) => if ahead(t, i, e) {
+                then(t, expr(t, e), K::R_PAREN)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// `signed: ("-" | "+")? value`: a sign, once.
+#[verifier::opaque]
+pub open spec fn signed(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 9nat,
+{
+    if on(t, i, K::MINUS) || on(t, i, K::PLUS) {
+        value(t, i + 1)
+    } else {
+        value(t, i)
+    }
+}
+
+/// `value: primary postfix*`.
+#[verifier::opaque]
+pub open spec fn value(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 8nat,
+{
+    match primary(t, i) {
+        Some(e) => if ahead(t, i, e) {
+            postfixes(t, e)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// `STRING*`: a run of string literals is one constant.
+pub open spec fn strings(t: Seq<Tok>, i: int) -> int
+    decreases left(t, i),
+{
+    if on(t, i, K::STRING) {
+        strings(t, i + 1)
+    } else {
+        i
+    }
+}
+
+/// Whether the `*` at `i` is every column: on the left of a string operator, of
+/// `==` or of the search term's `:`.
+pub open spec fn star(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::STAR) && (on(t, i + 1, K::MATCHES_KW) || on(t, i + 1, K::COLON) || on(
+        t,
+        i + 1,
+        K::CMP_OP,
+    ) && (text(t, i + 1) == "=="@ || !equality(text(t, i + 1))))
+}
+
+/// `primary: STRING+ | NUMBER | TIMESPAN | TYPED_LITERAL | BOOLEAN | "null"
+///         | dynamic | "toscalar" "(" tabular ")" | "(" expr ")" | star
+///         | call | name`.
+///
+/// `dynamic` and `toscalar` are never a column, and `materialize` is no
+/// function of a value.
+#[verifier::opaque]
+pub open spec fn primary(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 7nat,
+{
+    if on(t, i, K::STRING) {
+        Some(strings(t, i))
+    } else if on(t, i, K::NUMBER) || on(t, i, K::TIMESPAN) || on(t, i, K::TYPED_LITERAL) || on(
+        t,
+        i,
+        K::BOOLEAN,
+    ) || on(t, i, K::NULL_KW) {
+        Some(i + 1)
+    } else if on(t, i, K::DYNAMIC_KW) {
+        dynamic(t, i)
+    } else if on(t, i, K::TOSCALAR_KW) {
+        if on(t, i + 1, K::L_PAREN) {
+            then(t, table(t, i + 2), K::R_PAREN)
+        } else {
+            None
+        }
+    } else if on(t, i, K::L_PAREN) {
+        then(t, expr(t, i + 1), K::R_PAREN)
+    } else if on(t, i, K::STAR) {
+        if star(t, i) {
+            Some(i + 1)
+        } else {
+            None
+        }
+    } else if !any_name(t, i) {
+        None
+    } else if on(t, i + 1, K::L_PAREN) {
+        if on(t, i, K::MATERIALIZE_KW) || name(t, i) && uncallable(text(t, i)) {
+            None
+        } else {
+            call(t, i, on(t, i, K::TYPEOF_KW))
+        }
+    } else if name(t, i) && kept(text(t, i)) {
+        None
+    } else {
+        Some(i + 1)
+    }
+}
+
+/// `postfix*: ("." NAME call_rest? | "[" expr "]" | "." "['" NAME "']" call_rest?)*`.
+#[verifier::opaque]
+pub open spec fn postfixes(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 6nat,
+{
+    match postfix(t, i) {
+        Some(e) => if ahead(t, i, e) {
+            postfixes(t, e)
+        } else {
+            Some(i)
+        },
+        None => None,
+    }
+}
+
+/// One `.member` or `[index]`, or nothing: it ends where it starts then.
+///
+/// `a.['f'](1)` is `a.f(1)`; `a['f'](1)` is an error.
+#[verifier::opaque]
+pub open spec fn postfix(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 5nat,
+{
+    if on(t, i, K::L_BRACKET) {
+        then(t, expr(t, i + 1), K::R_BRACKET)
+    } else if on(t, i, K::DOT) && on(t, i + 1, K::L_BRACKET) {
+        match then(t, expr(t, i + 2), K::R_BRACKET) {
+            Some(e) => if open_name(t, i + 1) && ahead(t, i, e) {
+                call_rest(t, e)
+            } else {
+                Some(e)
+            },
+            None => None,
+        }
+    } else if on(t, i, K::DOT) {
+        if named(
+            t,
+            i + 1,
+            if on(t, i + 2, K::L_PAREN) {
+                Place::Called
+            } else {
+                Place::Read
+            },
+        ) {
+            call_rest(t, i + 2)
+        } else {
+            None
+        }
+    } else {
+        Some(i)
+    }
+}
+
+/// `("(" arguments ")")?`: a call on a member.
+#[verifier::opaque]
+pub open spec fn call_rest(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 4nat,
+{
+    if on(t, i, K::L_PAREN) {
+        arguments(t, i + 1)
+    } else {
+        Some(i)
+    }
+}
+
+/// `call: NAME "(" arguments ")"`, or `"typeof" "(" types ")"`, at its name.
+#[verifier::opaque]
+pub open spec fn call(t: Seq<Tok>, i: int, typeof_: bool) -> Option<int>
+    decreases left(t, i), 6nat,
+{
+    if i < 0 || !on(t, i + 1, K::L_PAREN) {
+        None
+    } else if typeof_ {
+        types(t, i + 2)
+    } else {
+        arguments(t, i + 2)
+    }
+}
+
+/// `(argument ("," argument)*)? ")"`.
+#[verifier::opaque]
+pub open spec fn arguments(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 24nat,
+{
+    if on(t, i, K::R_PAREN) {
+        Some(i + 1)
+    } else {
+        then(t, argument_list(t, i), K::R_PAREN)
+    }
+}
+
+/// `argument ("," argument)*`.
+#[verifier::opaque]
+pub open spec fn argument_list(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 23nat,
+{
+    match argument(t, i) {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
+            argument_list(t, e + 1)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `argument: "*" | NAME "=" operand | table_literal | operand`, the `*` alone.
+#[verifier::opaque]
+pub open spec fn argument(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 22nat,
+{
+    if on(t, i, K::STAR) && (on(t, i + 1, K::COMMA) || on(t, i + 1, K::R_PAREN)) {
+        Some(i + 1)
+    } else if any_name(t, i) && on(t, i + 1, K::EQ) {
+        if reserved(t, i, Place::Declared) {
+            None
+        } else {
+            argument_value(t, i + 2)
+        }
+    } else if on(t, i, K::DATATABLE_KW) || on(t, i, K::EXTERNALDATA_KW) || on(
+        t,
+        i,
+        K::EXTERNAL_DATA_KW,
+    ) {
+        table_literal(t, i)
+    } else {
+        argument_value(t, i)
+    }
+}
+
+/// `"(" tabular ")" | expr`: a table that can be no value, in parentheses of its
+/// own.
+#[verifier::opaque]
+pub open spec fn argument_value(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 21nat,
+{
+    if on(t, i, K::L_PAREN) && query_group(t, i) {
+        then(t, table(t, i + 1), K::R_PAREN)
+    } else {
+        expr(t, i)
+    }
+}
+
+// ---- Types
+/// Whether a scalar type's name is at `i`.
+pub open spec fn type_word(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::DYNAMIC_KW) || scalar_type(text(t, i), false)
+}
+
+/// What `typeof` takes, and the `)`: one type, the columns of a table with `*`
+/// among them, or nothing. Any name alone is a type to Kusto's parser.
+pub open spec fn types(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::R_PAREN) {
+        Some(i + 1)
+    } else if type_word(t, i) || any_name(t, i) && on(t, i + 1, K::R_PAREN) {
+        if on(t, i + 1, K::R_PAREN) {
+            Some(i + 2)
+        } else {
+            None
+        }
+    } else {
+        then(t, typeof_columns(t, i), K::R_PAREN)
+    }
+}
+
+/// `typeof_column ("," typeof_column)*`, a column `"*"` or `NAME ":" type`.
+pub open spec fn typeof_columns(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    let end = if on(t, i, K::STAR) {
+        Some(i + 1)
+    } else if type_word(t, i) {
+        None
+    } else {
+        column(t, i)
+    };
+    match end {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
+            typeof_columns(t, e + 1)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `column: NAME ":" type`.
+pub open spec fn column(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    if named(t, i, Place::Declared) && on(t, i + 1, K::COLON) {
+        type_(t, i + 2)
+    } else {
+        None
+    }
+}
+
+/// `columns: column ("," column)*`.
+pub open spec fn columns(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 2nat,
+{
+    match column(t, i) {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
+            columns(t, e + 1)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `type: SCALAR | "dynamic" | "(" ("*" | columns) ")"`.
+pub open spec fn type_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::L_PAREN) {
+        if on(t, i + 1, K::STAR) {
+            then(t, Some(i + 2), K::R_PAREN)
+        } else {
+            then(t, columns(t, i + 1), K::R_PAREN)
+        }
+    } else if on(t, i, K::DYNAMIC_KW) || name(t, i) && scalar_type(text(t, i), false) {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+// ---- dynamic(...)
+/// `dynamic: "dynamic" "(" json ")"`.
+#[verifier::opaque]
+pub open spec fn dynamic(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::DYNAMIC_KW) && on(t, i + 1, K::L_PAREN) {
+        then(t, json(t, i + 2), K::R_PAREN)
+    } else {
+        None
+    }
+}
+
+/// Whether the typed literal `text` is of `word`: `long(1)` of `long`.
+pub open spec fn literal_of(text: Seq<char>, word: Seq<char>) -> bool {
+    word.len() < text.len() && text.take(word.len() as int) == word && text[word.len() as int]
+        == '('
+}
+
+/// The typed literals a `-` may stand before inside `dynamic(...)`.
+pub open spec fn signed_json_type(text: Seq<char>) -> bool {
+    literal_of(text, "double"@) || literal_of(text, "int64"@) || literal_of(text, "long"@)
+        || literal_of(text, "real"@)
+}
+
+/// The typed literals inside `dynamic(...)`: Kusto takes no `int`.
+pub open spec fn json_type(text: Seq<char>) -> bool {
+    signed_json_type(text) || literal_of(text, "bool"@) || literal_of(text, "date"@) || literal_of(
+        text,
+        "datetime"@,
+    ) || literal_of(text, "decimal"@) || literal_of(text, "guid"@) || literal_of(text, "time"@)
+        || literal_of(text, "timespan"@)
+}
+
+/// `json: "[" (json ("," json)*)? "]" | "{" (property ("," property)*)? "}" | dynamic
+///      | "-"? NUMBER | "-"? TYPED_LITERAL | TIMESPAN | BOOLEAN | "null" | STRING+`.
+#[verifier::opaque]
+pub open spec fn json(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    if on(t, i, K::L_BRACKET) {
+        if on(t, i + 1, K::R_BRACKET) {
+            Some(i + 2)
+        } else {
+            then(t, json_items(t, i + 1, false), K::R_BRACKET)
+        }
+    } else if on(t, i, K::L_BRACE) {
+        if on(t, i + 1, K::R_BRACE) {
+            Some(i + 2)
+        } else {
+            then(t, json_items(t, i + 1, true), K::R_BRACE)
+        }
+    } else if on(t, i, K::DYNAMIC_KW) {
+        dynamic(t, i)
+    } else if on(t, i, K::STRING) {
+        Some(strings(t, i))
+    } else if on(t, i, K::MINUS) {
+        if on(t, i + 1, K::NUMBER) || on(t, i + 1, K::TYPED_LITERAL) && signed_json_type(
+            text(t, i + 1),
+        ) {
+            Some(i + 2)
+        } else {
+            None
+        }
+    } else if on(t, i, K::NUMBER) || on(t, i, K::TIMESPAN) || on(t, i, K::BOOLEAN) || on(
+        t,
+        i,
+        K::NULL_KW,
+    ) || on(t, i, K::TYPED_LITERAL) && json_type(text(t, i)) {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+/// `item ("," item)*`: the values of an array, or an `object`'s
+/// `property: STRING ":" json`.
+#[verifier::opaque]
+pub open spec fn json_items(t: Seq<Tok>, i: int, object: bool) -> Option<int>
+    decreases left(t, i), 3nat,
+{
+    match json_item(t, i, object) {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
+            json_items(t, e + 1, object)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// One value of an array, or one property of an `object`.
+#[verifier::opaque]
+pub open spec fn json_item(t: Seq<Tok>, i: int, object: bool) -> Option<int>
+    decreases left(t, i), 2nat,
+{
+    if !object {
+        json(t, i)
+    } else if on(t, i, K::STRING) && on(t, i + 1, K::COLON) {
+        json(t, i + 2)
+    } else {
+        None
+    }
+}
+
+// ---- Literals
+/// Whether an operator, a member or an index at `i` goes on with the value
+/// before it.
+pub open spec fn goes_on(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::DOT) || on(t, i, K::L_BRACKET) || on(t, i, K::COLON) || on(t, i, K::PLUS) || on(
+        t,
+        i,
+        K::MINUS,
+    ) || on(t, i, K::STAR) || on(t, i, K::SLASH) || on(t, i, K::PERCENT) || on(t, i, K::CMP_OP)
+        || on(t, i, K::SET_OP) || on(t, i, K::BETWEEN_OP) || on(t, i, K::MATCHES_KW) || on(
+        t,
+        i,
+        K::AND_KW,
+    ) || on(t, i, K::OR_KW) || on(t, i, K::IN_KW) && on(t, i + 1, K::L_PAREN)
+}
+
+/// Where the literal at `i` ends, if one is there: strings, a number and the
+/// sign that touches it, `datetime(...)`, `true`.
+pub open spec fn constant(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::STRING) {
+        Some(strings(t, i))
+    } else if on(t, i, K::NUMBER) || on(t, i, K::TIMESPAN) || on(t, i, K::TYPED_LITERAL) || on(
+        t,
+        i,
+        K::BOOLEAN,
+    ) {
+        Some(i + 1)
+    } else if (on(t, i, K::MINUS) || on(t, i, K::PLUS)) && (on(t, i + 1, K::NUMBER) || on(
+        t,
+        i + 1,
+        K::TIMESPAN,
+    )) && touching(t, i) {
+        Some(i + 2)
+    } else {
+        None
+    }
+}
+
+/// `literal: constant | dynamic | "typeof" "(" types ")"`, where Kusto computes
+/// nothing: no operator goes on with it.
+pub open spec fn literal(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::DYNAMIC_KW) && on(t, i + 1, K::L_PAREN) {
+        dynamic(t, i)
+    } else if on(t, i, K::TYPEOF_KW) && on(t, i + 1, K::L_PAREN) {
+        types(t, i + 2)
+    } else {
+        match constant(t, i) {
+            Some(e) => if goes_on(t, e) {
+                None
+            } else {
+                Some(e)
+            },
+            None => None,
+        }
+    }
+}
+
+} // verus!

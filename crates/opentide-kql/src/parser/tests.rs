@@ -1718,3 +1718,35 @@ fn a_function_takes_a_piped_table_in_parentheses() {
         );
     }
 }
+
+/// What the proof takes on trust of the texts the grammar asks about: each
+/// question answers as its contract says.
+#[test]
+fn the_trusted_reads_of_a_text_are_as_stated() {
+    use super::{expr, plain, reserved};
+
+    for text in ["", "a", "_", "A9_z", "has"] {
+        assert!(plain(text), "{text}");
+    }
+    for text in ["top-nested", "!has", "a b", "é", "a.b", "a\u{ff3f}"] {
+        assert!(!plain(text), "{text}");
+    }
+    assert!(reserved::same("kind", "kind") && reserved::same("", ""));
+    for other in ["Kind", "kin", "kinds", ""] {
+        assert!(!reserved::same(other, "kind"), "{other}");
+    }
+    assert!(expr::literal_of("long(1)", "long") && expr::literal_of("long(", "long"));
+    for other in [
+        "long",
+        "long (1)",
+        "longer(1)",
+        "Long(1)",
+        "int(1)",
+        "(long(1)",
+        "",
+    ] {
+        assert!(!expr::literal_of(other, "long"), "{other}");
+    }
+    // `g::scalar_type`: no list holds the empty text.
+    assert!(!reserved::is_type("", false) && !reserved::is_type("", true));
+}
