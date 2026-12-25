@@ -198,3 +198,60 @@ fn corpus() {
     queries.sort();
     common::corpus(profile().unwrap(), &queries, |q| lower(q, Surface::Rule));
 }
+
+/// The module of a query, which is one that the lowering does not give up.
+#[expect(clippy::unwrap_used, reason = "a test's helper")]
+fn module(query: &str) -> Value {
+    let lowered = lower(query, Surface::Rule).unwrap();
+    assert_eq!(lowered.gave_up, None, "{query}");
+    serde_json::from_str(&lowered.module.write()).unwrap()
+}
+
+/// What each box of a module is given beside the row, in the order it writes them.
+#[expect(clippy::unwrap_used, reason = "a test's helper")]
+fn boxes(of: &Value, into: &mut Vec<(String, Vec<String>)>) {
+    match of {
+        Value::Array(items) => items.iter().for_each(|one| boxes(one, into)),
+        Value::Object(members) => {
+            if let Some(name) = members.get("box") {
+                let args = members["args"].as_array().unwrap().iter();
+                let texts = args.filter_map(|one| Some(one.get("const")?.as_str()?.to_owned()));
+                into.push((name.as_str().unwrap().to_owned(), texts.collect()));
+            }
+            members.values().for_each(|one| boxes(one, into));
+        }
+        _ => {}
+    }
+}
+
+/// A part of a group of values that nobody lowers asks of its field, so that
+/// two fields may answer differently.
+#[test]
+fn a_box_in_a_group_of_values_names_its_field() {
+    let mut of = Vec::new();
+    boxes(
+        &module("@a:(x~ OR zz) -@b:(x~ OR zz) *:(x~ OR zz)"),
+        &mut of,
+    );
+    let asked = |field: &str| ("value".to_owned(), vec!["x~".to_owned(), field.to_owned()]);
+    assert_eq!(of, [asked("@a"), asked("@b"), asked("$*")]);
+}
+
+/// A field without a name or with a wildcard in it, and a `CIDR` without
+/// blocks, are boxes: nothing says what they find, nor what `-` before them does.
+#[test]
+fn a_field_that_no_page_describes_is_a_box() {
+    for (query, name) in [
+        (r#"_exists_:"" @b:1"#, "_exists_"),
+        (r#"_missing_:"" @b:1"#, "_exists_"),
+        ("_exists_:foo!bar", "_exists_"),
+        (r#""":x"#, "field"),
+        ("-@http.*:x", "field"),
+        ("-CIDR(@a)", "CIDR"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [name], "{query}");
+    }
+}

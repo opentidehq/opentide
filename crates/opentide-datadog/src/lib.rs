@@ -28,6 +28,7 @@ mod highlight;
 mod lexer;
 mod ocsf;
 mod parser;
+pub mod reading;
 mod scan;
 mod syntax;
 pub mod template;
