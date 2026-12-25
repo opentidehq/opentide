@@ -490,8 +490,8 @@ def mutants_args(args: argparse.Namespace) -> int:
 def replay_wording(corpus_run: str) -> Any:
     """What the report on the replay's survivors says."""
     return nm.Wording(
-        heading="Fuzz replay mutation report",
-        noun=nm.TESTS.noun,
+        heading="Code the replay does not hold",
+        noun=nm.WORDINGS[nm.TESTS.name].noun,
         intro=(
             f"The weekly mutation testing of the fuzz replay ({epic()}): each change below builds, "
             "and every saved input of every target still passes, the nightly's corpus (run "
@@ -579,7 +579,8 @@ def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run)
                 "server": server,
                 "date": nm.today(),
             }
-            title, body = nm.render_report(new, all_keys, context, replay_wording(args.corpus_run))
+            part = nm.Part(replay_wording(args.corpus_run), new, all_keys)
+            title, body = nm.render_report("Fuzz replay mutation report", [part], context)
             if args.file_issues:
                 nm.ensure_label(run_gh, repo, LABEL, "Mutants the fuzz replay does not catch")
                 ensure_epic_label(run_gh, repo)

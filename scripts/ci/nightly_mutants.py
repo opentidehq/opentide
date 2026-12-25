@@ -31,22 +31,24 @@ issue with every survivor nobody has reported yet. Nothing here runs on a pull r
             another platform or a feature off by default, or in a module
             declared under one) and those an issue already holds (a hidden key
             per survivor: its file, function and description, not its line),
-            and files the rest as one issue (`--file-issues`), by file and
-            function, each file with the pull requests that wrote the lines (git
-            blame). The issue also names the tests whose baseline flaked and the
-            files no night has finished in a week. Writes
+            and writes the rest to `findings.json`, each with the pull request
+            that wrote its line (git blame), beside the tests whose baseline
+            flaked and the files no night has finished in a week. Writes
             `state.json`, the next night's base, the files to carry (those with a
             planned mutant no shard tested, and the plan's deferred ones) and each
             package's cost per mutant (the plan's, updated with the night's
             measurements), unless no shard reported.
+    file    Files the night's one issue (`--file-issues`) from both kinds'
+            `findings.json`: every new survivor by file and function, the gaps
+            in proved code first. A survivor it has no room for goes back to its
+            kind's `state.json` with its file, for the next night.
 
 The spec-gap night (`plan --kind spec`, `report --kind spec`, #4122) is the same
 machinery on the other side of that line: cargo-mutants on the proved functions only,
 with `cargo xtask verify -p <crate>` ahead of the tests (scripts/ci/mutants-spec-cargo.sh),
 so that a mutant the proof rejects is caught and one that still verifies AND passes the
 package's tests is a spec gap: the contract says too little about the code. It has its
-own base (`spec-gaps-state`), shards and report: an issue labelled `mutants` titled
-"Spec gap report", with a hidden marker of its own.
+own base (`spec-gaps-state`), shards and hidden marker, and a section of the night's report.
 
 Survivors never fail the workflow: only an error of this script or of a shard
 does.
@@ -73,7 +75,7 @@ import sys
 import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +91,8 @@ BASES_FILE = "bases.json"
 #: its base.
 PLANNED_FILE = "planned.json"
 DEFERRED_FILE = "deferred.json"
+#: What a kind's report leaves for the night's one issue.
+FINDINGS_FILE = "findings.json"
 #: The days after which a carried file goes before the night's own, in half its shards: the
 #: largest never fit behind them.
 FIRST_DAYS = 4
@@ -112,11 +116,6 @@ class Kind:
     shard_prefix: str
     #: The hidden marker of its issues: `<!-- NAME: key key -->`.
     marker: str
-    #: What the title of its report starts with. run_report.py books a "Spec gap" one on a
-    #: release whose scope is locked.
-    heading: str
-    #: What its report counts, one and several.
-    noun: tuple[str, str]
 
     @property
     def pattern(self) -> re.Pattern[str]:
@@ -125,12 +124,12 @@ class Kind:
 
 
 #: The tests' night: the unproved code, killed by the package's tests.
-TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys",
-             "Mutation testing report", ("survivor", "survivors"))  # fmt: skip
+TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys")
 #: The spec-gap night: the proved code, killed by the proof or by the tests.
-SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys",
-            "Spec gap report", ("gap", "gaps"))  # fmt: skip
+SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys")
 KINDS = {kind.name: kind for kind in (TESTS, SPEC)}
+#: What the title of a night's issue starts with.
+REPORT = "Mutation testing report"
 #: The time a shard's mutants are planned to take, in seconds: mutants.yml's
 #: 100-minute box (MUTANTS_MINUTES), less 15 minutes for the build and the
 #: baseline (an `opentide-cli` shard's took 10), less 15% for the estimate's error.
@@ -1380,10 +1379,10 @@ def _code_span(text: str) -> str:
 
 @dataclass(frozen=True)
 class Wording:
-    """What a report says besides its survivors: the nightly's two (`WORDINGS`) and the weekly
+    """What a report says of one kind's survivors: the nightly's two (`WORDINGS`) and the weekly
     replay's (`weekly_fuzz.py`)."""
 
-    #: What the title starts with.
+    #: The heading of its part, in a report with several.
     heading: str
     #: What the title counts, one and several.
     noun: tuple[str, str]
@@ -1398,6 +1397,48 @@ class Wording:
 
 
 @dataclass(frozen=True)
+class Part:
+    """One kind's new survivors in a report."""
+
+    wording: Wording
+    survivors: Sequence[Mutant]
+    #: Their keys, by name.
+    keys: Mapping[str, str]
+    #: The pull request that wrote each one's line, by name, where one is known.
+    wrote: Mapping[str, str] = field(default_factory=dict)
+
+    def ordered(self) -> list[Mutant]:
+        """The file with the most first, its functions together."""
+        count = Counter(m.file for m in self.survivors)
+        return sorted(
+            self.survivors,
+            key=lambda m: (-count[m.file], m.file, m.function, m.line, m.description),
+        )
+
+    def title(self) -> str:
+        files = len({m.file for m in self.survivors})
+        counted = count_of(len(self.survivors), self.wording.noun)
+        return f"{counted} in {count_of(files, ('file', 'files'))}"
+
+    def text(self, shown: Sequence[Mutant], context: Mapping[str, str]) -> list[str]:
+        """Its lines, with the rows of the survivors in `shown` and no other's."""
+        count = len(self.survivors)
+        lines = [self.wording.intro, "", self.wording.advice, ""]
+        if count > MAX_NEW:
+            lines += [f"More than {MAX_NEW} at once: first check that the run was sound (a suite "
+                      "that stopped running catches nothing).", ""]  # fmt: skip
+        by_file: dict[str, list[Mutant]] = {}
+        for mutant in shown:
+            by_file.setdefault(mutant.file, []).append(mutant)
+        for file, mutants in by_file.items():
+            lines += _file_part(file, mutants, context, self.wrote)
+        if len(shown) < count:
+            lines += [f"(The first {len(shown)} of {count}: the others do not fit. No issue "
+                      "holds them, so the next run that finds them reports them.)", ""]  # fmt: skip
+        return [*lines, "Run a file's again:", "", _fenced(self.wording.reproduce, "sh"), ""]
+
+
+@dataclass(frozen=True)
 class Section:
     """A part of a report that is not about survivors: flaky baselines, late files."""
 
@@ -1405,7 +1446,7 @@ class Section:
     title: str
     #: Its text, a heading first.
     text: str
-    #: The keys it reports.
+    #: The keys it reports, under the tests' marker.
     keys: tuple[str, ...] = ()
 
 
@@ -1441,76 +1482,58 @@ def _file_part(
 
 
 def render_report(
-    survivors: Sequence[Mutant],
-    new_keys: Mapping[str, str],
+    heading: str,
+    parts: Sequence[Part],
     context: Mapping[str, str],
-    wording: Wording,
-    wrote: Mapping[str, str] | None = None,
     sections: Sequence[Section] = (),
     limit: int = 60000,
 ) -> tuple[str, str]:
-    """The title and body of a run's one issue: every new survivor, by file and function, the file
-    with the most first.
+    """The title and body of a run's one issue: every new survivor, by kind, file and function.
 
-    The body holds the key of each survivor it lists, in one marker. Those past `limit` are
+    The body holds the key of each survivor it lists, in a marker a kind. Those past `limit` are
     counted, not listed, and stay unreported (`shown_keys`).
     """
-    per_file = Counter(m.file for m in survivors)
-    ordered = sorted(
-        survivors, key=lambda m: (-per_file[m.file], m.file, m.function, m.line, m.description)
-    )
-    count = len(ordered)
-    parts = [section.title for section in sections]
-    if count:
-        files = count_of(len(per_file), ("file", "files"))
-        parts.insert(0, f"{count_of(count, wording.noun)} in {files}")
-    title = f"{wording.heading} {context['date']}: {', '.join(parts)}"
+    parts = [part for part in parts if part.survivors]
+    said = [part.title() for part in parts] + [section.title for section in sections]
+    title = f"{heading} {context['date']}: {', '.join(said)}"
+    ordered = [(at, mutant) for at, part in enumerate(parts) for mutant in part.ordered()]
 
-    def body_of(shown: Sequence[Mutant]) -> str:
-        """The body with these survivors' rows and keys, and no other's."""
-        lines = []
-        if count:
-            lines += [wording.intro, "", wording.advice, ""]
-        if count > MAX_NEW:
-            lines += [f"More than {MAX_NEW} at once: first check that the run was sound (a suite "
-                      "that stopped running catches nothing).", ""]  # fmt: skip
-        by_file: dict[str, list[Mutant]] = {}
-        for mutant in shown:
-            by_file.setdefault(mutant.file, []).append(mutant)
-        for file, mutants in by_file.items():
-            lines += _file_part(file, mutants, context, wrote or {})
-        if len(shown) < count:
-            lines += [f"(The first {len(shown)} of {count}: the others do not fit. No issue "
-                      "holds them, so the next run that finds them reports them.)", ""]  # fmt: skip
-        if count:
-            lines += ["Run a file's again:", "", _fenced(wording.reproduce, "sh"), ""]
+    def body_of(fits: int, details: str = "") -> str:
+        """The body with the first `fits` survivors' rows and keys, and no other's."""
+        lines: list[str] = []
+        held: dict[str, dict[str, None]] = {}
+        for at, part in enumerate(parts):
+            shown = [mutant for of, mutant in ordered[:fits] if of == at]
+            if len(parts) > 1:
+                lines += [f"## {part.wording.heading}", ""]
+            lines += part.text(shown, context)
+            held.setdefault(part.wording.marker, {}).update(
+                dict.fromkeys(part.keys[m.name] for m in shown)
+            )
         for section in sections:
             lines += [section.text, ""]
+            held.setdefault(TESTS.marker, {}).update(dict.fromkeys(section.keys))
         lines.append(f"[The run]({context['run_url']}), {context['window']}.")
-        held = dict.fromkeys(new_keys[m.name] for m in shown)
-        held |= dict.fromkeys(key for section in sections for key in section.keys)
-        marker = f"\n\n<!-- {wording.marker}: {' '.join(held)} -->" if held else ""
-        return "\n".join(lines) + marker + "\n"
+        markers = [f"<!-- {name}: {' '.join(keys)} -->" for name, keys in held.items() if keys]
+        return "\n\n".join(["\n".join(lines), *([details] if details else []), *markers]) + "\n"
 
     # A key says "reported": only a survivor whose row the issue shows has one.
-    fits = bisect.bisect_right(range(1, count + 1), limit, key=lambda n: len(body_of(ordered[:n])))
-    shown = ordered[:fits]
-    body = body_of(shown)
-    diffs = [_fenced(m.diff.strip(), "diff") for m in shown if m.diff.strip()]
+    fits = bisect.bisect_right(range(1, len(ordered) + 1), limit, key=lambda n: len(body_of(n)))
+    body = body_of(fits)
+    diffs = [_fenced(m.diff.strip(), "diff") for _, m in ordered[:fits] if m.diff.strip()]
     if diffs:
-        details = "\n\n<details><summary>The mutants' diffs</summary>\n\n" + "\n\n".join(diffs)
-        details += "\n\n</details>"
-        if len(body) + len(details) <= limit:
-            text, tail = body.rsplit("\n\n<!-- ", 1)
-            body = f"{text}{details}\n\n<!-- {tail}"
+        details = "<details><summary>The mutants' diffs</summary>\n\n" + "\n\n".join(diffs)
+        whole = body_of(fits, details + "\n\n</details>")
+        if len(whole) <= limit:
+            body = whole
     return title, body
 
 
 #: What each kind's report says.
 WORDINGS = {
     TESTS.name: Wording(
-        heading=TESTS.heading,
-        noun=TESTS.noun,
+        heading="Code no test holds",
+        noun=("survivor", "survivors"),
         intro=(
             "Each change below builds, and every test of its package still passes: no test "
             "notices it. They are new since the last run, or in a file it did not finish."
@@ -1531,8 +1554,9 @@ WORDINGS = {
         marker=TESTS.marker,
     ),
     SPEC.name: Wording(
-        heading=SPEC.heading,
-        noun=SPEC.noun,
+        heading="Proved code",
+        # run_report.py books a report with one on a release whose scope is locked.
+        noun=("proved-code gap", "proved-code gaps"),
         intro=(
             "Each change below, to a proved function, still verifies (`cargo xtask verify -p "
             "<crate>` passes) and still passes every test of its package: the contract does not "
@@ -1543,8 +1567,7 @@ WORDINGS = {
             "(an `ensures` that states the result, a `requires` the change would break, a loop "
             "`invariant` that pins the state), or add the test that fails on it, or, if it cannot "
             "change behaviour (an equivalent mutant), say so here with the reason; an `exclude_re` "
-            "in `.cargo/mutants.toml` keeps a recurring one out. Close this issue once every row "
-            "has its answer: the next run that finds gaps opens a new report. The `verus` skill "
+            "in `.cargo/mutants.toml` keeps a recurring one out. The `verus` skill "
             "(`.agents/skills/verus/SKILL.md`) is how a contract is written, the `mutants` skill "
             "(section on spec gaps) the working loop, and `docs/internal/test-strength.md` the "
             "method."
@@ -1593,28 +1616,32 @@ def file_issue(
     ).strip()  # fmt: skip
 
 
-def late_section(late: Mapping[str, str]) -> Section:
-    """The files (each with its base) that no night has finished for `LATE_DAYS`."""
-    rows = [f"| `{file}` | {base} |" for file, base in sorted(late.items())]
+def late_section(late: Mapping[str, Mapping[str, str]]) -> Section:
+    """The files, each with its base, that no night of a kind has finished for `LATE_DAYS`."""
+    rows = [
+        f"| `{file}` | {base} | {kind} |"
+        for kind, files in sorted(late.items())
+        for file, base in sorted(files.items())
+    ]
     more = [f"\nAnd {len(rows) - LATE_ROWS} more."] if len(rows) > LATE_ROWS else []
     text = "\n".join([
-        "### Files no night has finished", "",
+        "## Files no night has finished", "",
         f"What they changed since the commit beside them is untested after {LATE_DAYS} days. A "
         "night with room to spare takes them, the oldest first, and so does a run started by hand "
-        "(mutants.yml, Run workflow). To test one here (the `mutants` skill has the spec gaps' "
-        "own command):", "",
+        "(mutants.yml, Run workflow). To test one here (the `mutants` skill has the command for "
+        "proved code, kind `spec`):", "",
         _fenced("git diff -M <since> HEAD -- <file> > late.diff\n"
                 "cargo mutants --in-place --in-diff late.diff", "sh"), "",
-        "| File | Since |", "|---|---|", *rows[:LATE_ROWS], *more,
+        "| File | Since | Kind |", "|---|---|---|", *rows[:LATE_ROWS], *more,
     ])  # fmt: skip
-    return Section(f"{count_of(len(late), ('file', 'files'))} unfinished", text)
+    return Section(f"{count_of(len(rows), ('file', 'files'))} unfinished", text)
 
 
-def report_is_open(run_gh: Run, repo: str, heading: str) -> bool:
-    """Whether a report of this kind waits for its answers."""
+def report_is_open(run_gh: Run, repo: str) -> bool:
+    """Whether a report waits for its answers."""
     return bool(run_gh(
         "api", "--paginate", f"repos/{repo}/issues?labels={LABEL}&state=open&per_page=100",
-        "--jq", f".[] | select(.title | startswith({json.dumps(heading)})) | .number",
+        "--jq", f".[] | select(.title | startswith({json.dumps(REPORT)})) | .number",
     ).split())  # fmt: skip
 
 
@@ -1632,7 +1659,7 @@ def flaky_section(names: Sequence[str], held: set[str]) -> Section | None:
     if not new:
         return None
     text = "\n".join([
-        "### Flaky baseline", "",
+        "## Flaky baseline", "",
         "These tests failed on the unchanged code and passed on a re-run. Find why (load, "
         "ordering, a race) and fix the test or the code:", "", *(f"- `{name}`" for name in new),
     ])  # fmt: skip
@@ -1715,17 +1742,9 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
             )
         )
     lines += shard_times(shards, args.plan / SHARDS_FILE)
-    look = args.file_issues or args.known
-    sections: list[Section] = []
     flaky = sorted({n for s in shards for n in s.flaky})
     if flaky:
         lines += ["\n### Flaky baseline\n", *(f"- `{name}`" for name in flaky)]
-        held: set[str] = set()
-        if look:
-            for each in KINDS.values():
-                held |= known_keys(run_gh, repo, marker=each.pattern, state="open")
-        flakes = flaky_section(flaky, held)
-        sections += [flakes] if flakes else []
     new: list[Mutant] = []
     all_keys: dict[str, str] = {}
     survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
@@ -1740,7 +1759,7 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
         gated = [m for m in survivors if is_gated(m, root, features, cache)]
         survivors = [m for m in survivors if m not in gated]
         all_keys = file_keys(survivors, root, cargo) if survivors else {}
-        known = known_keys(run_gh, repo, marker=kind.pattern) if look else set()
+        known = known_keys(run_gh, repo, marker=kind.pattern) if args.known else set()
         new = [m for m in survivors if all_keys[m.name] not in known]
         survived = "survived" if kind is TESTS else "verified and passed the tests"
         lines.append(
@@ -1750,41 +1769,89 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
         )
         lines += [f"- left out by a `cfg`: `{mutant.name}`" for mutant in gated]
     reported = len(missing) < len(shards) or not shards
+    late: dict[str, str] = {}
     if reported:
         days = days_since(pending.values(), head, git)
         late = {file: since for file, since in pending.items() if days[since] > LATE_DAYS}
-        if late:
-            lines.append(f"\n{len(late)} file(s) no night has finished in {LATE_DAYS} days.")
-            # Alone, they wait for the open report's answers: they are a backlog, not a finding.
-            if new or sections or not (look and report_is_open(run_gh, repo, kind.heading)):
-                sections.append(late_section(late))
-    if new or sections:
-        wrote = origins(new, base, head, repo, git, run_gh, bases) if new else {}
-        context = {"run_url": run_url, "window": window, "repo": repo, "head": head,
-                   "server": server, "date": today()}  # fmt: skip
-        title, body = render_report(new, all_keys, context, WORDINGS[kind.name], wrote, sections)
-        if args.file_issues:
-            ensure_label(run_gh, repo)
-            lines.append(f"\n[{title}]({file_issue(run_gh, repo, title, body)})")
-        else:
-            lines.append(f"\n{title} (not filed: `--file-issues` is off)")
-            if args.dry_run_dir is not None:
-                args.dry_run_dir.mkdir(parents=True, exist_ok=True)
-                (args.dry_run_dir / f"{kind.name}.md").write_text(f"# {title}\n\n{body}", "utf-8")
-        # The files with a survivor the report has no room for: the next night finds it again.
-        shown = shown_keys(body, kind.pattern)
-        cramped = {m.file for m in new if all_keys[m.name] not in shown}
-        if cramped:
-            lines.append(f"\nThe report has no room for every survivor: {len(cramped)} file(s) "
-                         "with one left out are tested again the next night.")  # fmt: skip
-            pending |= {file: bases.get(file, base) for file in cramped}
-    # Last: a night whose issue GitHub refused leaves no state, and the next one tests it again.
+    if late:
+        lines.append(f"\n{len(late)} file(s) no night has finished in {LATE_DAYS} days.")
+    findings = {
+        "window": window,
+        "head": head,
+        "survivors": [asdict(m) for m in new],
+        "keys": {m.name: all_keys[m.name] for m in new},
+        "wrote": origins(new, base, head, repo, git, run_gh, bases) if new else {},
+        "bases": {m.file: bases.get(m.file, base) for m in new},
+        "flaky": flaky,
+        "late": late,
+    }
+    args.state_dir.mkdir(parents=True, exist_ok=True)
+    (args.state_dir / FINDINGS_FILE).write_text(json.dumps(findings, indent=2) + "\n", "utf-8")
     if reported:
-        args.state_dir.mkdir(parents=True, exist_ok=True)
         costs = measured_costs(read_plan(args.plan, COSTS_FILE), shards)
         state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,
                  "costs": costs, "run": run_url}  # fmt: skip
         (args.state_dir / STATE_FILE).write_text(json.dumps(state, indent=2) + "\n", "utf-8")
+    summarise("\n".join(lines) + "\n")
+    return 0
+
+
+def file_report(args: argparse.Namespace, run_gh: Run = gh) -> int:
+    """The night's one issue, from what each kind's `report` found."""
+    repo = os.environ["GITHUB_REPOSITORY"]
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    # The proved code first: its gaps are few, and a long night must not crowd them out.
+    states = {SPEC.name: args.spec_state, TESTS.name: args.tests_state}
+    found = {
+        name: json.loads((folder / FINDINGS_FILE).read_text(encoding="utf-8"))
+        for name, folder in states.items()
+        if (folder / FINDINGS_FILE).is_file()
+    }
+    parts = [
+        Part(WORDINGS[name], [Mutant(**m) for m in one["survivors"]], one["keys"], one["wrote"])
+        for name, one in found.items()
+    ]
+    sections: list[Section] = []
+    flaky = sorted({name for one in found.values() for name in one["flaky"]})
+    if flaky:
+        held = known_keys(run_gh, repo, state="open") if args.file_issues else set()
+        flakes = flaky_section(flaky, held)
+        sections += [flakes] if flakes else []
+    late = {name: one["late"] for name, one in found.items() if one["late"]}
+    news = any(part.survivors for part in parts) or bool(sections)
+    # Alone, late files wait for the open report's answers: they are a backlog, not a finding.
+    if late and (news or not (args.file_issues and report_is_open(run_gh, repo))):
+        sections.append(late_section(late))
+    if not news and not sections:
+        summarise("\nNothing new to report.\n")
+        return 0
+    windows = dict.fromkeys(one["window"] for one in found.values())
+    [head] = {one["head"] for one in found.values()}
+    context = {
+        "run_url": f"{server}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '0')}",
+        "window": ", ".join(windows), "repo": repo, "head": head, "server": server,
+        "date": today(),
+    }  # fmt: skip
+    title, body = render_report(REPORT, parts, context, sections)
+    if args.file_issues:
+        ensure_label(run_gh, repo)
+        lines = [f"\n[{title}]({file_issue(run_gh, repo, title, body)})"]
+    else:
+        lines = [f"\n{title} (not filed: `--file-issues` is off)"]
+        if args.dry_run is not None:
+            args.dry_run.write_text(f"# {title}\n\n{body}", encoding="utf-8")
+    # The files with a survivor the report has no room for: the next night finds it again.
+    for name, one in found.items():
+        shown = shown_keys(body, KINDS[name].pattern)
+        cramped = {m["file"] for m in one["survivors"] if one["keys"][m["name"]] not in shown}
+        path = states[name] / STATE_FILE
+        if not cramped or not path.is_file():
+            continue
+        state = json.loads(path.read_text(encoding="utf-8"))
+        state["pending"] |= {file: one["bases"][file] for file in sorted(cramped)}
+        path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        lines.append(f"\nThe report has no room for every survivor: {len(cramped)} file(s) with "
+                     "one left out are tested again the next night.")  # fmt: skip
     summarise("\n".join(lines) + "\n")
     return 0
 
@@ -1807,7 +1874,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguing = commands.add_parser("shard-args", help="one shard's arguments, one a line")
     arguing.add_argument("--plan", type=Path, default=Path("mutants-plan"))
     arguing.add_argument("--shard", type=int, required=True)
-    reporting = commands.add_parser("report", help="merge the shards and file new survivors")
+    reporting = commands.add_parser("report", help="merge a kind's shards")
     reporting.add_argument("--shards", type=Path, required=True, help="the shards' artifacts")
     reporting.add_argument("--shard-count", type=int, required=True)
     reporting.add_argument("--plan", type=Path, default=Path("mutants-plan"),
@@ -1819,9 +1886,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     reporting.add_argument("--metadata", type=Path, help="`cargo metadata --no-deps` output")
     reporting.add_argument("--kind", choices=sorted(KINDS), default=TESTS.name,
                            help="the night: the tests' (default) or the spec gaps")  # fmt: skip
-    reporting.add_argument("--file-issues", action="store_true")
-    reporting.add_argument("--known", action="store_true", help="read the known keys anyway")
-    reporting.add_argument("--dry-run-dir", type=Path, help="write the issues here, unfiled")
+    reporting.add_argument("--known", action="store_true",
+                           help="leave out the survivors an issue already holds")  # fmt: skip
+    filing = commands.add_parser("file", help="file the night's one issue, from both reports")
+    filing.add_argument("--tests-state", type=Path, default=Path("mutants-state"))
+    filing.add_argument("--spec-state", type=Path, default=Path("spec-state"))
+    filing.add_argument("--file-issues", action="store_true")
+    filing.add_argument("--dry-run", type=Path, help="write the issue here, unfiled")
     args = parser.parse_args(argv)
     if args.command == "plan":
         return plan(args)
@@ -1831,6 +1902,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         chosen = selection_args(args.root) if args.select else exclusion_args(args.root)
         print("".join(f"{arg}\n" for arg in chosen), end="")
         return 0
+    if args.command == "file":
+        return file_report(args)
     return report(args)
 
 

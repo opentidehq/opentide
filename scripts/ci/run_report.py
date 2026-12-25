@@ -18,8 +18,8 @@ failed last time, or did not run last time. The new ones come first.
 Then, on the base branch, it books the open issues that jobs filed without a milestone on the
 next release's (every open issue is on one: the orchestration skill, section 9). The jobs that
 file issues do not know the next release. A milestone whose description has the line
-"Scope: locked" takes only what keeps the release from shipping: a failed run and a gap in a
-proof. The rest goes on the first release after it that is not locked.
+"Scope: locked" takes only what keeps the release from shipping: a failed run and a mutation
+report with a gap in proved code. The rest goes on the first release after it that is not locked.
 
 An answer GitHub refuses to give is an error here (exit 2), never "nothing failed" or
 "no issue is open". The comparison alone is optional: without it the issue is still filed.
@@ -58,6 +58,8 @@ LINKS = 10
 RELEASE = re.compile(r"\d+\.\d+\.\d+")
 #: The line of a milestone's description that closes its scope.
 LOCKED = re.compile(r"^scope: locked\b", re.IGNORECASE | re.MULTILINE)
+#: What the title of a mutation report with a gap in proved code says (nightly_mutants.py).
+PROOF_GAP = "proved-code gap"
 #: The labels of the issues that say a run failed.
 RUN_LABELS = frozenset({LABEL, "platform-e2e"})
 #: The jobs per page: GitHub answers a page of 100 of a long night's with a 502, every time.
@@ -238,7 +240,7 @@ def is_locked(milestone: Mapping[str, Any]) -> bool:
 def holds_the_release(issue: Mapping[str, Any]) -> bool:
     """Whether a release whose scope is locked still takes *issue*."""
     labels = {label["name"] for label in issue["labels"]}
-    return bool(labels & RUN_LABELS) or issue["title"].startswith("Spec gap")
+    return bool(labels & RUN_LABELS) or PROOF_GAP in issue["title"]
 
 
 def book_issues(run_gh: Gh, repo: str) -> None:

@@ -152,15 +152,14 @@ the full contract. In short:
 3. **Report.** Survivors that the Linux test build cannot compile (a `cfg` for another platform, a
    feature that is off by default) go to the run summary. Every other survivor gets a stable key
    (file, function and description, not the line). The run files **one issue** labelled `mutants` with
-   all of them ("Mutation testing report <date>"), by file and function, each file with the pull
-   requests that wrote the lines (`git blame`). The same issue names the tests whose baseline
-   flaked. A key that any issue already holds, open or closed, is never filed again. An issue holds
-   the keys of the rows it lists (over 300 fit): the next night tests the files of the others again.
+   all of them ("Mutation testing report <date>"): the gaps in proved code first, then by file and
+   function, each file with the pull requests that wrote the lines, then the flaky baselines. A key
+   that any issue holds, open or closed, is never filed again. An issue holds the keys of the rows it
+   lists (over 300 fit): the next night tests the files of the others again.
 4. **A file is carried until a night finishes it**: one that did not fit, one the box did
    not finish, or one whose shard failed (a build error, or a runner that died). After 7 days the
-   report names it; with nothing else to say, only when no report is open. The
-   base moves on, unless no shard reported or the issue was refused: then the next night tests the whole
-   window again.
+   report names it; with nothing else to say, only when no report is open. The base moves on, unless
+   no shard reported or the issue was refused: then the next night tests the whole window again.
 
 Only `development`'s nights file issues and move the base: a Run workflow of mutants.yml on another branch
 files nothing. A report of more than 300 survivors says to check the run first.
@@ -209,9 +208,8 @@ mutates exactly those (`plan --kind spec`, `exclude-args --select`, `report --ki
 and time box (#4122). Its oracle is not the tests alone: cargo-mutants runs as `cargo-mutants
 mutants` with `$CARGO` set to `scripts/ci/mutants-spec-cargo.sh`, which runs the proof of the
 mutated crate (`cargo run -p xtask-verus -- -p <crate>`) before the tests. A mutant that no
-longer verifies is caught, **one that verifies and passes the tests is missed: a spec gap**, in an
-issue of its own, "Spec gap report <date>", labelled `mutants`, with its own key marker (`spec-gap-keys`). A
-mutant costs its crate's proving time (`[seconds]` in `tests/bench/verus.toml`) plus its tests, so the plan seeds
+longer verifies is caught, **one that verifies and passes the tests is missed: a spec gap**, in the
+report's "Proved code" part, with its own key marker (`spec-gap-keys`). A mutant costs its crate's proving time (`[seconds]` in `tests/bench/verus.toml`) plus its tests, so the plan seeds
 each crate's cost from both. By hand: set `OPENTIDE_REAL_CARGO="$(command -v cargo)"` and
 `CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"`, with Verus on `PATH`
 (`scripts/verus-install.sh`), and run `cargo-mutants mutants --in-place -p <crate> -f <file>` (the
@@ -266,8 +264,8 @@ crates' callers only). A helper a target calls stays (the `gate` check's `debug_
 
 The issue is one run's report. It lists each survivor by file and function, with a link to the file at
 the night's commit, the command that runs a file's again, and each mutant's diff when they fit (in the
-collapsed block). Line numbers move; match by function and description. Read a function's rows
-together: one missing test case often explains them all.
+collapsed block). Line numbers move; match by function and description. One missing test case often
+explains all of a function's rows.
 
 For **each** survivor, give one verdict:
 
@@ -338,8 +336,7 @@ you mark killed must now be `caught`. Put the run's counts in the PR body, as #1
 - One PR per report, or per file group when several sessions split one
   ([`orchestration`](../orchestration/SKILL.md)). `Closes #N` only when every survivor of the issue
   has a verdict in this PR. Otherwise use `Refs #N` and list the rows.
-- Close the report once every row has its verdict. Don't keep it open for the next run: that one
-  opens its own.
+- Close the report once every row has its verdict: the next run opens its own.
 - The body has a table: mutant | verdict | test or reason, then the proving run's counts.
 - Tests alone need no changelog fragment. A fixed bug that a user sees needs one.
 - Review: tests are code, so the change gets an independent review

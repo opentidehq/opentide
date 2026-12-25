@@ -409,7 +409,7 @@ changes, under `PR gate`, and on every push and the nightly.
 A proof says the code meets its contract, never that the contract says enough. The nightly's
 spec-gap run mutates the proved functions (`#[verus_spec]`, `#[verus_verify]`; not inside
 `verus!`) and runs `cargo xtask verify -p <crate>` and then the package's tests on each mutant: one
-that **verifies and passes the tests** is filed as an issue titled "Spec gap" (label `mutants`,
+that **verifies and passes the tests** is a "proved-code gap" in the night's mutation report (label `mutants`,
 [`mutants`](../mutants/SKILL.md), section 5). Answer it by strengthening the contract (the
 result's value in `ensures`, a loop `invariant` that pins the state, a `requires` the change
 breaks) until the mutant no longer verifies, or with the test that fails on it, or show it is
@@ -430,5 +430,5 @@ Title `Verus: prove <what> (<crate>)`, labels `rust`, `area:verification`, `type
 - [`review-checklist`](../review-checklist/SKILL.md): the scope question on every Rust change
 - [`rust`](../rust/SKILL.md), [`rust-engine`](../rust-engine/SKILL.md): the workspace loop and the engine's rules
 - [`docs/internal/test-strength.md`](../../../docs/internal/test-strength.md): mutation testing; in a
-  proved module a mutant either breaks a proof (caught) or is a spec gap, the nightly's "Spec gap"
-  issues, or is provably equivalent
+  proved module a mutant either breaks a proof (caught) or is a spec gap, in the "Proved code"
+  part of the nightly's mutation report, or is provably equivalent

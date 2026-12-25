@@ -912,9 +912,13 @@ def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
         root=repo,
         state_dir=tmp_path / "state",
         metadata=metadata,
+        known=True,
+        kind="tests",
+        # `file`'s own.
         file_issues=True,
-        known=False,
-        dry_run_dir=None,
+        dry_run=None,
+        spec_state=tmp_path / "spec-state",
+        tests_state=tmp_path / "state",
     )
     return {
         "args": args,
@@ -930,8 +934,21 @@ def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
 
 def report(night: dict[str, Any], gh: FakeGh | None = None) -> FakeGh:
     used = gh or night["gh"]
-    nm.report(night["args"], run_gh=used, git=night["git"], cargo=night["cargo"])
+    find(night, used)
+    nm.file_report(night["args"], run_gh=used)
     return used
+
+
+def find(night: dict[str, Any], gh: FakeGh, kind: str = "tests") -> None:
+    """One kind's `report`: the same shards, under the kind's name and with its own state."""
+    args = argparse.Namespace(**vars(night["args"]))
+    args.kind, args.state_dir = kind, getattr(args, f"{kind}_state")
+    other = {"tests": "spec", "spec": "tests"}[kind]
+    for index in (0, 1):
+        shard = args.shards / f"{nm.KINDS[other].shard_prefix}-{index}"
+        if shard.exists():
+            shard.rename(args.shards / f"{nm.KINDS[kind].shard_prefix}-{index}")
+    nm.report(args, run_gh=gh, git=night["git"], cargo=night["cargo"])
 
 
 def test_a_run_files_one_issue_with_every_new_survivor(night: dict[str, Any]) -> None:
@@ -987,8 +1004,9 @@ def test_the_report_measures_each_packages_cost_and_each_shards_time(
     assert "| 1 | p | 10 | 0 | 2 of 3 |" in summary
 
 
-def test_a_night_whose_issue_is_refused_leaves_no_state(night: dict[str, Any]) -> None:
-    """The next night then tests the window again: a base moved on would lose the survivors."""
+def test_a_night_whose_issue_is_refused_fails(night: dict[str, Any]) -> None:
+    """The workflow then keeps the base, and the next night tests the window again: a base moved
+    on would lose the survivors."""
 
     class Refusing(FakeGh):
         def __call__(self, *argv: str, stdin: str | None = None) -> str:
@@ -996,10 +1014,42 @@ def test_a_night_whose_issue_is_refused_leaves_no_state(night: dict[str, Any]) -
                 raise subprocess.CalledProcessError(1, argv, stderr="gh: Bad Gateway (HTTP 502)")
             return super().__call__(*argv, stdin=stdin)
 
-    gh = Refusing(issues=night["known"])
     with pytest.raises(subprocess.CalledProcessError):
-        report(night, gh)
-    assert not (night["args"].state_dir / "state.json").exists()
+        report(night, Refusing(issues=night["known"]))
+
+
+def test_the_proved_codes_gaps_are_a_part_of_the_nights_one_issue(night: dict[str, Any]) -> None:
+    """One report a run, whichever night found what: the gaps first, each kind under its marker,
+    and a tests' issue with the same mutant does not hide a gap."""
+    gh = night["gh"]
+    find(night, gh, "spec")
+    [issue] = report(night, gh).issues
+    title, body = issue["title"], issue["body"]
+    assert title == (
+        "Mutation testing report 2026-12-26: 3 proved-code gaps in 1 file, 2 survivors in 1 file"
+    )
+    gaps, tests = body.split("## Code no test holds")
+    assert "## Proved code" in gaps and "cargo xtask verify" in gaps
+    assert "mutants-spec-cargo.sh" in gaps and "mutants-spec-cargo.sh" not in tests
+    assert "`replace > with <`" in gaps and "`replace > with <`" not in tests
+    assert len(nm.shown_keys(body, nm.SPEC.pattern)) == 3
+    assert len(nm.shown_keys(body, nm.KEY_MARKER)) == 2
+    summary = night["summary"].read_text(encoding="utf-8")
+    assert "## Spec-gap mutants" in summary and "verified and passed the tests" in summary
+    # Reported once: the next run has nothing to say of either.
+    again = FakeGh(issues=[*night["known"], body])
+    find(night, again, "spec")
+    assert report(night, again).issues == []
+    assert "Nothing new to report." in night["summary"].read_text(encoding="utf-8")
+
+
+def test_a_kind_whose_report_failed_leaves_the_others_to_file(night: dict[str, Any]) -> None:
+    gh = FakeGh(issues=night["known"])
+    find(night, gh, "spec")
+    nm.file_report(night["args"], run_gh=gh)
+    [issue] = gh.issues
+    assert issue["title"].endswith(": 3 proved-code gaps in 1 file")
+    assert "## Proved code" not in issue["body"]  # its only part
 
 
 def test_a_second_report_of_the_same_night_files_nothing(night: dict[str, Any]) -> None:
@@ -1020,10 +1070,11 @@ def test_the_known_keys_are_read_from_every_page(night: dict[str, Any]) -> None:
 def test_off_development_the_report_files_nothing(night: dict[str, Any], tmp_path: Path) -> None:
     args = night["args"]
     args.file_issues = False
-    args.dry_run_dir = tmp_path / "issues"
+    args.dry_run = tmp_path / "issue.md"
     gh = report(night)
-    assert gh.issues == [] and gh.calls == []
-    assert [p.name for p in args.dry_run_dir.iterdir()] == ["tests.md"]
+    assert gh.issues == [] and not any("-X" in call for call in gh.calls)
+    text = args.dry_run.read_text(encoding="utf-8")
+    assert text.startswith("# Mutation testing report 2026-12-26: 2 survivors in 1 file\n")
 
 
 @pytest.mark.parametrize("status", [None, 70])
@@ -1076,11 +1127,13 @@ def test_the_report_names_the_files_no_night_had_room_for(night: dict[str, Any])
     [issue] = report(night).issues
     title = "Mutation testing report 2026-12-26"
     assert issue["title"] == f"{title}: 2 survivors in 1 file, 1 file unfinished"
-    assert f"| `src/big.rs` | {args.base} |" in issue["body"] and "new.rs" not in issue["body"]
+    assert (
+        f"| `src/big.rs` | {args.base} | tests |" in issue["body"] and "new.rs" not in issue["body"]
+    )
     # Alone, in one of its own, which holds no key.
     everything = [*night["known"], issue["body"]]
     alone = FakeGh(issues=everything)
-    alone.open = {"Spec gap report 2026-12-25: 1 gap in 1 file": 40}
+    alone.open = {"Flaky baseline: another issue": 40}
     [issue] = report(night, alone).issues
     assert issue["title"] == f"{title}: 1 file unfinished" and "<!--" not in issue["body"]
     assert "every test of its package" not in issue["body"]
@@ -1139,8 +1192,11 @@ CONTEXT = {
 }  # fmt: skip
 
 
-def render(mutants: list[Any], keys: dict[str, str], **options: Any) -> tuple[str, str]:
-    return nm.render_report(mutants, keys, CONTEXT, nm.WORDINGS["tests"], **options)
+def render(
+    mutants: list[Any], keys: dict[str, str], wrote: dict[str, str] | None = None, **options: Any
+) -> tuple[str, str]:
+    part = nm.Part(nm.WORDINGS["tests"], mutants, keys, wrote or {})
+    return nm.render_report(nm.REPORT, [part], CONTEXT, **options)
 
 
 def test_a_long_report_holds_the_keys_of_the_survivors_it_lists_and_no_other() -> None:
@@ -1226,7 +1282,7 @@ def test_a_flaky_baseline_is_in_the_report_once(night: dict[str, Any]) -> None:
     assert len(nm.shown_keys(first["body"], nm.KEY_MARKER)) == 3
     summary = night["summary"].read_text(encoding="utf-8")
     assert "### Flaky baseline" in summary and "mcp_stdio flaky_one" in summary
-    # Its report still open: not filed again, by either kind.
+    # Its report still open: not filed again.
     held = [*night["known"], first["body"]]
     assert report(night, FakeGh(issues=held)).issues == []
     # Closed as fixed, and back: filed again (the survivors' known keys stay known).
@@ -1574,12 +1630,10 @@ def test_the_report_counts_only_the_nights_own_mutants(
     """`a` is proved: its survivor is the spec-gap night's, and `b`'s the tests' night's."""
     pattern = r"^src/lib\.rs:\d+:\d+: (?:replace (?:a) -> |.* in (?:a)$)"
     args = night["args"]
-    for index in (0, 1):
-        shard = args.shards / f"mutants-shard-{index}"
-        shard.rename(args.shards / f"{nm.KINDS[kind].shard_prefix}-{index}")
-    args.kind = kind
     monkeypatch.setattr(nm, "proved_exclusions", lambda _root: [pattern])
-    gh = report(night, FakeGh())
+    gh = FakeGh()
+    find(night, gh, kind)
+    nm.file_report(args, run_gh=gh)
     bodies = "\n".join(issue["body"] for issue in gh.issues)
     survivors = {"a": "replace == with != in a", "b": "replace > with >= in b"}
     ours = survivors.pop(filed)
@@ -1604,38 +1658,3 @@ def test_with_nothing_proved_the_spec_plan_lists_nothing_rather_than_everything(
     args = argparse.Namespace(out=tmp_path / "plan", no_state=True, kind="spec")
     assert nm.plan(args, run_gh=FakeGh(), git=git_in(repo), cargo=cargo, root=workspace) == 0
     assert read_outputs(outputs)["count"] == "0"
-
-
-def test_the_spec_report_files_spec_gap_issues_with_their_own_keys(
-    night: dict[str, Any],
-) -> None:
-    """The survivors of the spec night are mutants that verified and passed the tests: the
-    issues are titled "Spec gap", carry the spec marker, and a tests' issue holding the same
-    mutant under the other marker does not hide them."""
-    args = night["args"]
-    for index in (0, 1):
-        (args.shards / f"mutants-shard-{index}").rename(args.shards / f"spec-shard-{index}")
-    args.kind = "spec"
-    gh = FakeGh(issues=night["known"])  # a tests' issue: `mutants-keys`, not this night's marker
-    report(night, gh)
-    assert gh.issues, "the known tests' survivor does not hide the spec night's"
-    assert all(i["title"].startswith("Spec gap report 2026-12-26: ") for i in gh.issues)
-    assert all(issue["labels"] == ["mutants"] for issue in gh.issues)
-    for issue in gh.issues:
-        assert nm.SPEC.pattern.findall(issue["body"]) and not nm.KEY_MARKER.findall(issue["body"])
-        assert "cargo xtask verify" in issue["body"] and "mutants-spec-cargo.sh" in issue["body"]
-    summary = night["summary"].read_text(encoding="utf-8")
-    assert "## Spec-gap mutants" in summary and "verified and passed the tests" in summary
-
-
-def test_a_spec_gap_already_reported_is_not_filed_again(night: dict[str, Any]) -> None:
-    args = night["args"]
-    for index in (0, 1):
-        (args.shards / f"mutants-shard-{index}").rename(args.shards / f"spec-shard-{index}")
-    args.kind = "spec"
-    first = FakeGh(issues=night["known"])
-    report(night, first)
-    held = [issue["body"] for issue in first.issues]
-    second = FakeGh(issues=[*night["known"], *held])
-    report(night, second)
-    assert second.issues == []

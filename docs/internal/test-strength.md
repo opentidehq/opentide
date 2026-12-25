@@ -412,7 +412,7 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   that base again, under its new name if it was renamed. One lost shard costs its own files only.
   A file is dropped only when it is gone. After 7 days it is late: it gives way to the others, takes
   the room a quiet night leaves, and the night's report names it. A night with late files and no
-  finding files them only when no report of its kind is open.
+  finding files them only when no report is open.
 - **One report a run, of new survivors only.** A survivor in code the Linux test build leaves out (under a
   `cfg` for another platform, `not(test)` or a feature off by default, or a module declared under
   one; code under `cfg(test)` is compiled by the unit tests, so it counts) is listed in the run's
@@ -485,7 +485,7 @@ mutant of a proved function that **still verifies and still passes the package's
 **spec gap**, and the contract (or a test) is missing the thing the mutant changed.
 
 `mutants.yml` runs it beside the tests' night, in the same jobs (the matrix's kind `spec`), with the
-same time boxes, shards and packing, and a base and issues of its own (`nightly_mutants.py plan
+same time boxes, shards and packing, and a base of its own (`nightly_mutants.py plan
 --kind spec`, `report --kind spec`):
 
 - **What is mutated.** Exactly the functions the tests' night leaves out: `exclude-args --select`
@@ -509,9 +509,10 @@ same time boxes, shards and packing, and a base and issues of its own (`nightly_
   `tests/bench/verus.toml`) plus the crate's tests (the seeds above), so a spec-gap shard holds
   fewer mutants than a tests' one; the plan measures them as the other night does
   (`spec-gaps-state` carries the costs and the files the box did not reach).
-- **The issue.** One a run, labelled `mutants` like the tests', titled
-  **"Spec gap report <date>: N gaps in M files"**, with a hidden
-  marker of its own (`spec-gap-keys`: a spec gap and a tests' survivor of the same line are two
+- **The issue.** The night's one report, whose first part, "Proved code", lists the gaps, and whose
+  title counts them ("2 proved-code gaps in 1 file"). `report` leaves each kind's findings and
+  `nightly_mutants.py file` files both. A release whose scope is locked still takes a report with a
+  gap (`run_report.py`). The gaps have a hidden marker of their own (`spec-gap-keys`: a spec gap and a tests' survivor of the same line are two
   findings) and a command that reruns it (`mutants-spec-cargo.sh` as `$CARGO`).
 - **Answering one.** Strengthen the contract until the mutant no longer verifies (the result's
   value in `ensures`, a loop `invariant` that pins the state, a `requires` the change breaks), or
