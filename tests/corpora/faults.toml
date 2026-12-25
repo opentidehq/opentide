@@ -1218,7 +1218,7 @@ codes = ["query_copied"]
 severity = "warning"
 command = ["lint"]
 target = { family = "rule", platform = "sentinel" }
-count = 2
+count = 5
 ops = [
     { op = "set", path = "configurations.sentinel.enabled", value = true },
     { op = "set", path = "configurations.sentinel.query", value = "SecurityEvent\n| where EventID == 4688\n" },
@@ -1228,7 +1228,7 @@ ops = [
 per_target = false
 isolated = true
 counts = { query_copied = 1 }
-note = "one finding for both rules; isolated so the combined workspace the goldens record stays as it was"
+note = "one finding for the five rules; isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "kql-wildcard-table"

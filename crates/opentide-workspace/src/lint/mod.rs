@@ -209,7 +209,7 @@ pub mod codes {
 }
 
 /// Every code a lint rule reports (`LINT_CODES.values()`).
-pub const LINT_CODES: [&str; 15] = [
+pub const LINT_CODES: [&str; 14] = [
     codes::PARSE,
     codes::NAME,
     codes::FILENAME,
@@ -224,7 +224,6 @@ pub const LINT_CODES: [&str; 15] = [
     codes::ALLOW_UNUSED,
     codes::TECHNIQUE_REMOVED,
     codes::FALSE_POSITIVES_EMPTY,
-    codes::QUERY_COPIED,
 ];
 
 /// The codes of [`LINT_CODES`] that the editor shows ([`lint_file`]).
@@ -1120,8 +1119,10 @@ fn lint_with(
     judge.engine(&mut engine, &objects);
     // What a selected file shares with the workspace is judged at every place:
     // the other files are read for it, and only then.
-    let files: Vec<&PathBuf> = object_files.iter().filter(|p| !in_scope(p)).collect();
-    let others = match loading.others(&files, &mut engine, blocks, &objects, (&selected, config)) {
+    let files = reported
+        .map(|_| object_files.as_slice())
+        .unwrap_or_default();
+    let others = match loading.others(files, &mut engine, blocks, &objects, (&selected, config)) {
         Ok(others) => others,
         Err(report) => return *report,
     };
@@ -1375,14 +1376,14 @@ impl Others {
 
 impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
     /// Adds the findings of `blocks` that have a copy to `engine`, those of the
-    /// files the run reports on, and gives what its other `files` share with
+    /// files the run reports on, and gives what the others of `files` share with
     /// them. Those are read only for that: their queries are checked where a
     /// finding is on the workspace, and their blocks compared where the run has
     /// a block to compare them with.
     // unproved(library): reads the files
     fn others(
         &self,
-        files: &[&PathBuf],
+        files: &[PathBuf],
         engine: &mut Vec<LintFinding>,
         mut blocks: Vec<copies::Candidate>,
         objects: &Objects<'_>,
@@ -1404,7 +1405,8 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
                 in_scope: &|_: &Path| true,
                 judge: self.judge,
             };
-            let (records, checked, fields) = loading.load(files);
+            let files: Vec<&PathBuf> = files.iter().filter(|p| !(self.in_scope)(p)).collect();
+            let (records, checked, fields) = loading.load(&files);
             blocks.extend(fields.copies.into_iter().map(copies::Candidate::elsewhere));
             others.records = records;
             others.findings = engine_findings(checked, self.target, selected, config)?;

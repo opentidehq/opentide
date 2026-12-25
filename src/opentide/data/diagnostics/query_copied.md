@@ -40,10 +40,11 @@ Give the copy its own query, or keep one of the two rules:
       | where Finding == "LargeGroupsGenericAll"
 ```
 
-If the rules differ in schedule on purpose, say so above the block of one of them:
+If the rules differ in schedule on purpose, say so at the query of one of them:
 
 ```yaml
 configurations:
-  # opentide:allow query_copied -- the scheduled rule covers late events
   sentinel:
+    # opentide:allow query_copied -- the scheduled rule covers late events
+    query: |
 ```

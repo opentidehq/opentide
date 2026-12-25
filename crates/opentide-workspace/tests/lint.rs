@@ -1128,7 +1128,7 @@ mod lint {
     }
 
     /// The host's comparison standing in for the engines': a block of a
-    /// `# runs: <platform> <what>` line. `compared` holds the files it read.
+    /// `# runs: <platform> <what>` line, placed on the line above it. `compared` holds the files it read.
     #[derive(Default)]
     struct Copies {
         compared: std::sync::Mutex<Vec<String>>,
@@ -1168,7 +1168,7 @@ mod lint {
                     .file(file)
                     .at(["configurations", platform, "query"]);
                     found.path = Some(relative.to_owned());
-                    found.line = Some(at + 1);
+                    found.line = Some(at);
                     found.column = Some(1);
                     Some(SameQuery {
                         platform: platform.to_owned(),
@@ -1317,7 +1317,7 @@ mod lint {
         plain.write("/ws/objects/rules/b.yaml", "name: b\n");
         let check = Copies::default();
         assert!(copies(&plain, &config, &["b.yaml"], &check).is_empty());
-        assert_eq!(*check.compared.lock().unwrap(), ["objects/rules/b.yaml"]);
+        assert!(check.compared.lock().unwrap().is_empty());
     }
 
     /// A comment in one of two rules, reported on or not, ends the finding; the
@@ -1331,8 +1331,8 @@ mod lint {
             fs.write(
                 path,
                 text.replace(
-                    "# runs",
-                    "# opentide:allow query_copied -- its schedule differs\n# runs",
+                    "\n# runs",
+                    " # opentide:allow query_copied -- its schedule differs\n# runs",
                 ),
             );
             copies(&fs, &LintConfig::default(), file, &Copies::default())
