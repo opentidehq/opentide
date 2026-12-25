@@ -2,7 +2,7 @@
 //! true", "and the unmatched rows of their side" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -62,7 +62,7 @@ use crate::table::{Line, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, named, plan_of, renames_of};
+use crate::view::{chosen, module_of, named, plan_of, renames_of};
 
 verus! {
 
@@ -1119,6 +1119,7 @@ pub(crate) fn join(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Join { left, right, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let one = table(w, left, at);
     let two = table(w, right, at);
     proof_decl! { let ghost (a, b) = (to_table(one), to_table(two)); }

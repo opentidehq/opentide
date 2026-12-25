@@ -2,7 +2,7 @@
 //! every `on` pair for which `where` is true" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_each_pair, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{each_pair, plan};
 use vstd::prelude::*;
@@ -58,7 +58,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, ends_of, plan_of, predicate_of, term_of};
+use crate::view::{chosen, ends_of, module_of, plan_of, predicate_of, term_of};
 use crate::work::compare_keys;
 
 /// The keys of a row, those that stand alone among them.
@@ -229,6 +229,7 @@ fn side_values(
         decreases on@.len() - i,
     ))]
     while i < on.len() {
+        proof! { broadcast use lemma_each_pair; }
         let made = if first {
             term(w, &on[i].0, at)
         } else {
@@ -287,6 +288,7 @@ fn keys_of_row(
     let Plan::Join { on, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = side_values(w, p, on, first, at);
     proof_decl! { let ghost given = to_values(found); }
     let r = match found {
@@ -606,6 +608,7 @@ fn meets(w: &Here<'_>, p: &Plan, left: &Row, right: &Row, at: Scope<'_>) -> Resu
     else {
         return Ok(true);
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let row: Row = Vec::new();
     let one = Sides::One(at.of, "left", left);
     let two = Sides::One(&one, "right", right);
