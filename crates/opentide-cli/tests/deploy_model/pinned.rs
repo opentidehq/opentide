@@ -4,8 +4,8 @@
 use super::ops::{self, Op};
 use super::pipeline::Layout;
 use super::platforms::{
-    CARBON_BLACK_CLOUD, CROWDSTRIKE, ELASTIC, GRAYLOG, HARFANGLAB, Platform, SENTINEL_ONE, SPLUNK,
-    SYSDIG,
+    BITDEFENDER, CARBON_BLACK_CLOUD, CROWDSTRIKE, ELASTIC, GRAYLOG, HARFANGLAB, Platform,
+    SENTINEL_ONE, SPLUNK, SYSDIG,
 };
 
 /// A history that breaks a law today, and must until its bug is fixed.
@@ -28,83 +28,7 @@ pub struct Known {
 
 /// The bugs the model knows. When one is fixed its history keeps the laws,
 /// `known_failures_still_fail` fails, and the entry moves to [`FIXED`].
-pub const KNOWN: [Known; 5] = [
-    Known {
-        bug: "A pull request on production's tenant keeps the stop bound of production's rule, and \
-              the comparison with the tenant is not told: the job run again sends the same \
-              `PATCH` again, and never reads `unchanged` (#4839).",
-        platforms: &[&CROWDSTRIKE],
-        layout: Layout::TwoNames,
-        history: "push 1: new a
-                  merge 1
-                  push 1: toggle field a
-                  run again",
-        takes: Some(&["merge", "edit"]),
-        says: &["the job run again wrote: PATCH /correlation-rules/entities/rules/v1"],
-    },
-    Known {
-        bug: "A pull request's Sigma rule becomes a YARA file: the inflight record's binding, \
-              the uuid, is replaced by the file's id and listed nowhere else, so \
-              `retire-staging` never deletes the Sigma rule, which runs on staging after the \
-              close (#4851).",
-        platforms: &[&HARFANGLAB],
-        layout: Layout::Separate,
-        history: "push 1: new a
-                  push 1: toggle field a",
-        takes: None,
-        says: &["no deployment state names this copy", "\"kind\":\"sigma\""],
-    },
-    Known {
-        bug: "The same, seen after the close: where the model lets the unnamed copy pass while \
-              the job runs, the Sigma rule of the closed pull request is still on staging (#4851).",
-        platforms: &[&HARFANGLAB],
-        layout: Layout::Separate,
-        history: "push 1: new a
-                  merge 1
-                  a person deletes a on tenant 1
-                  push 1: toggle field a",
-        takes: Some(&["edit"]),
-        says: &[
-            "a closed pull request's copy is still there",
-            "\"kind\":\"sigma\"",
-        ],
-    },
-    Known {
-        bug: "A pull request's YARA file becomes a Sigma rule and a YARA file again: the record \
-              lists the file in `duplicates`, which no lookup adopts from, so the create meets \
-              its own file's name and is refused `400`. Every run fails until the change closes (#4852).",
-        platforms: &[&HARFANGLAB],
-        layout: Layout::Separate,
-        history: "push 1: new a
-                  a person deletes a on tenant 0
-                  push 1: toggle field a
-                  push 1: toggle field a
-                  push 1: toggle field a",
-        takes: Some(&["edit"]),
-        says: &[
-            "the job failed, though nothing went wrong",
-            "a rule with this name already exists in this source",
-        ],
-    },
-    Known {
-        bug: "#4838: a rule adopted by its marker whose stop bound is to go is deleted and created again, \
-              and the report says `created`, `adopted: found on tenant` of the new id: no row says \
-              the rule found was deleted (docs/cli/deploy.md says such a row reads `updated`; the \
-              action is the plan's, and `adopted` in deploy/adopt.rs keeps the recreation's id).",
-        platforms: &[&CROWDSTRIKE],
-        layout: Layout::Separate,
-        history: "push 1: new a
-                  lose the state
-                  push 1: toggle field a",
-        // A merge leads to the adoption too, on a tenant both jobs share.
-        takes: Some(&["edit"]),
-        says: &[
-            "the report does not say what happened",
-            "create (deployed)",
-            "adopted: found on tenant",
-        ],
-    },
-];
+pub const KNOWN: [Known; 0] = [];
 
 impl Known {
     /// The kinds of step the bug takes. Every history adds a rule, and closes
@@ -159,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 54] = [
+pub const FIXED: [Fixed; 62] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -655,6 +579,83 @@ pub const FIXED: [Fixed; 54] = [
                   merge 1
                   push 2: rename 2 a
                   push 1: delete file a
+                  merge 1",
+    },
+    Fixed {
+        bug: "A pull request on production's tenant kept the stop bound of production's rule, and \
+              each run sent the same `PATCH` again (#4839).",
+        platforms: &[&CROWDSTRIKE],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 1: toggle field a
+                  run again",
+    },
+    Fixed {
+        bug: "A rule adopted by its marker, then deleted and created again for its stop bound, was \
+              reported as created (#4838).",
+        platforms: &[&CROWDSTRIKE],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  lose the state
+                  push 1: toggle field a",
+    },
+    Fixed {
+        bug: "A rule found by its marker was reported as created, though it was updated (#4838).",
+        platforms: &[&CROWDSTRIKE, &SENTINEL_ONE, &BITDEFENDER],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  lose the state
+                  push 1: rename 2 a",
+    },
+    Fixed {
+        bug: "A pull request's Sigma rule became a YARA file, and no state named the Sigma rule \
+              still on staging (#4851).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  push 1: toggle field a",
+    },
+    Fixed {
+        bug: "The Sigma rule of a closed pull request that had turned into a YARA file stayed on \
+              staging (#4851).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  a person deletes a on tenant 1
+                  push 1: toggle field a",
+    },
+    Fixed {
+        bug: "A pull request's YARA file that became a Sigma rule and a YARA file again met its \
+              own file's name, and every run failed until the change closed (#4852).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  a person deletes a on tenant 0
+                  push 1: toggle field a
+                  push 1: toggle field a
+                  push 1: toggle field a",
+    },
+    Fixed {
+        bug: "A pull request whose own copy was gone found production's rule by its marker, and \
+              deleted it to make another without its stop bound (#4895).",
+        platforms: &[&CROWDSTRIKE],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  a person deletes a on tenant 0
+                  merge 1
+                  push 1: toggle field a",
+    },
+    Fixed {
+        bug: "A Sigma rule in production that one merge turned into a YARA file and retired went \
+              on running, and nothing said so (#4894).",
+        platforms: &[&HARFANGLAB],
+        layout: Layout::Separate,
+        history: "push 1: new a
+                  merge 1
+                  push 1: toggle field a
+                  push 1: retire a
                   merge 1",
     },
     Fixed {

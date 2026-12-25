@@ -341,11 +341,11 @@ fn worker_options(args: &WorkerArgs, run: engine::RunFn, out: PathBuf) -> Option
 }
 
 fn work(args: &WorkerArgs) -> ExitCode {
-    let Some(run) = targets::find(&args.target) else {
+    let Some(found) = targets::find(&args.target) else {
         return unknown(&args.target);
     };
     let out = out_of(args.out.as_ref(), &args.target);
-    let options = worker_options(args, run, out);
+    let options = worker_options(args, found.run, out);
     if !args.quiet {
         eprintln!(
             "edges instrumented: {} in {} regions; dictionary of {} tokens",
@@ -461,7 +461,7 @@ fn triage_dirs(args: &TriageArgs) -> ExitCode {
 }
 
 fn probe(args: &ProbeArgs) -> ExitCode {
-    let Some(run) = targets::find(&args.target) else {
+    let Some(found) = targets::find(&args.target) else {
         return unknown(&args.target);
     };
     let installed = guard::install(guard::Config {
@@ -478,18 +478,24 @@ fn probe(args: &ProbeArgs) -> ExitCode {
         Err(error) => return fail(&error.into()),
     };
     guard::enter(&bytes);
-    let _ = run(&mut arbitrary::Unstructured::new(&bytes));
+    let _ = (found.run)(&mut arbitrary::Unstructured::new(&bytes));
     guard::leave();
     ExitCode::SUCCESS
 }
 
 fn trace(args: &TraceArgs) -> ExitCode {
-    let Some(run) = targets::find(&args.target) else {
+    let Some(found) = targets::find(&args.target) else {
         return unknown(&args.target);
     };
     let _scope = opentide_fuzz::find(&args.target)
         .map(|target| opentide_fuzz::known::Scope::enter(target.name, false));
-    match cmin::trace_child(run, &args.list, args.from, &args.sidecar, args.rss_limit_mb) {
+    match cmin::trace_child(
+        found.run,
+        &args.list,
+        args.from,
+        &args.sidecar,
+        args.rss_limit_mb,
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&error),
     }
@@ -682,7 +688,7 @@ mod tests {
         let seed = out.path().join("seed");
         std::fs::write(&seed, b"seed input bytes").expect("write the seed");
         let mut options = Options::new(
-            targets::find("magic").expect("the built-in target"),
+            targets::find("magic").expect("the built-in target").run,
             Duration::from_millis(200),
             out.path().join("run"),
         );

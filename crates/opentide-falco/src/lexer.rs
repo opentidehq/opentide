@@ -206,7 +206,7 @@ fn count_spans(before: usize, after: usize) {
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not `contains`"
 )]
-#[verus_spec(r => ensures r ==> c < 0x80u8)]
+#[verus_spec(r => ensures r == letter(c), r ==> c < 0x80u8)]
 fn is_letter(c: u8) -> bool {
     (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
 }
@@ -216,7 +216,7 @@ fn is_letter(c: u8) -> bool {
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not `contains`"
 )]
-#[verus_spec(r => ensures r ==> c < 0x80u8)]
+#[verus_spec(r => ensures r == name_byte(c), r ==> c < 0x80u8)]
 fn is_name_byte(c: u8) -> bool {
     is_letter(c) || (b'0' <= c && c <= b'9') || c == b'_'
 }
@@ -397,6 +397,7 @@ impl Memo {
         is_char_boundary(text.spec_bytes(), at as int),
         old(memo).wf(text.spec_bytes(), start as int),
     ensures
+        end == word_ref(text.spec_bytes(), start as int, at as int),
         at <= end <= text.spec_bytes().len(),
         is_char_boundary(text.spec_bytes(), end as int),
         final(memo).double == old(memo).double,
@@ -418,6 +419,7 @@ pub fn word_end(text: &str, start: usize, at: usize, memo: &mut Memo) -> usize {
             len == b@.len(),
             b@ == text.spec_bytes(),
             start < at <= i <= len,
+            parts_ref(b@, i as int) == parts_ref(b@, at as int),
             i == at || b@[i - 1] < 0x80u8,
             r0 <= memo.reads@ <= r0 + 2 * (i - at),
             memo.double == old(memo).double,
@@ -434,6 +436,7 @@ pub fn word_end(text: &str, start: usize, at: usize, memo: &mut Memo) -> usize {
             invariant
                 len == b@.len(),
                 i + 2 <= j <= len,
+                name_run(b@, j as int) == name_run(b@, i + 2),
                 b@[j - 1] < 0x80u8,
                 memo.reads@ == ri + 2 + (j - (i + 2)),
                 memo.double == old(memo).double,
@@ -449,6 +452,9 @@ pub fn word_end(text: &str, start: usize, at: usize, memo: &mut Memo) -> usize {
         proof! { memo.reads = Ghost(memo.reads@ + 1); }
         count_reads(1);
         i = j;
+    }
+    proof! {
+        assert(i == parts_ref(b@, at as int));
     }
     // The bytes that end the parts.
     proof! { memo.reads = Ghost(memo.reads@ + 2); }
@@ -485,6 +491,7 @@ pub fn word_end(text: &str, start: usize, at: usize, memo: &mut Memo) -> usize {
     requires
         from <= to <= b@.len(),
     ensures
+        r == names_transformer(b@, from as int, to as int),
         old(read)@ <= final(read)@ <= old(read)@ + 3 * (to - from),
         final(read)@ <= old(read)@ + 24,
 )]
@@ -538,8 +545,7 @@ fn transformer(b: &[u8], from: usize, to: usize) -> bool {
     requires
         at <= end <= b@.len(),
     ensures
-        r ==> at + op@.len() <= end && forall|j: int|
-            0 <= j < op@.len() ==> #[trigger] b@[at + j] == op@[j],
+        r == reads_op(b@, at as int, end as int, op@),
         old(read)@ <= final(read)@ <= old(read)@ + (end - at),
         final(read)@ <= old(read)@ + op@.len(),
 )]
@@ -629,6 +635,8 @@ fn split_glued_transformers(source: &str, lexemes: Vec<Lexeme>) -> Vec<Lexeme> {
         pos <= b@.len(),
         is_char_boundary(b@, 0),
     ensures
+        r ==> out@.len() > 0 && angle(b@, lexeme_span(out@.last())),
+        out@.len() == 1 && angle(b@, lexeme_span(out@.last())) ==> r,
         old(read)@ <= final(read)@ <= old(read)@ + 1,
 )]
 fn after_operator(b: &[u8], out: &[Lexeme]) -> bool {
@@ -762,29 +770,50 @@ fn relexed(source: &str, start: usize, end: usize) -> Vec<Lexeme> {
 /// is that operator alone is not cut. It reads at most 50 bytes: each
 /// operator's (at most ten), and the check of the one it found.
 #[expect(clippy::len_zero, reason = "Verus reads `len`, not `is_empty`")]
+#[expect(
+    clippy::byte_char_slices,
+    reason = "Verus knows no byte string's bytes"
+)]
 #[verus_spec(r =>
     with
         Tracked(read): Tracked<&mut Ghost<int>>
     requires
         at <= end <= b@.len(),
     ensures
+        opt(r) == prefix_ref(b@, at as int, end as int, 0),
         r matches Some(n) ==> 0 < n && at + n < end && forall|j: int|
             at <= j < at + n ==> #[trigger] b@[j] < 0x80u8,
         old(read)@ <= final(read)@ <= old(read)@ + 50,
 )]
 fn prefix_operator(b: &[u8], at: usize, end: usize) -> Option<usize> {
     // libsinsp's order (`PREFIX_OPERATORS`; the differential test holds it).
-    let ops: [&[u8]; 4] = [b"exists", b"intersects", b"in", b"pmatch"];
+    let ops: [&[u8]; 4] = [
+        &[b'e', b'x', b'i', b's', b't', b's'],
+        &[b'i', b'n', b't', b'e', b'r', b's', b'e', b'c', b't', b's'],
+        &[b'i', b'n'],
+        &[b'p', b'm', b'a', b't', b'c', b'h'],
+    ];
+    proof! {
+        assert forall|j: int| 0 <= j < 4 implies #[trigger] ops@[j]@ == prefix_op(j) by {
+            assert(ops@[j]@ =~= prefix_op(j));
+        }
+    }
     let mut k: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             at <= end <= b@.len(),
             k <= 4,
+            ops@.len() == 4,
+            forall|j: int| 0 <= j < 4 ==> #[trigger] ops@[j]@ == prefix_op(j),
+            prefix_ref(b@, at as int, end as int, k as int) == prefix_ref(b@, at as int, end as int, 0),
             old(read)@ <= read@ <= old(read)@ + 10 * k,
         decreases 4 - k,
     ))]
     while k < 4 {
         let op = ops[k];
+        proof! {
+            lemma_prefix_op(k as int);
+        }
         // The operators are at most ten bytes: the check is always true, and
         // says so.
         if op.len() <= 10 {
@@ -795,6 +824,12 @@ fn prefix_operator(b: &[u8], at: usize, end: usize) -> Option<usize> {
                 if at + op.len() < end && op.len() > 0 {
                     proof_with! { Tracked(read) }
                     let ascii = all_ascii(b, at, at + op.len());
+                    proof! {
+                        assert forall|j: int| at <= j < at + op@.len() implies
+                            #[trigger] b@[j] < 0x80u8 by {
+                            assert(b@[at + (j - at)] == op@[j - at]);
+                        }
+                    }
                     if ascii {
                         return Some(op.len());
                     }
@@ -814,7 +849,7 @@ fn prefix_operator(b: &[u8], at: usize, end: usize) -> Option<usize> {
     requires
         from <= to <= b@.len(),
     ensures
-        r ==> forall|j: int| from <= j < to ==> #[trigger] b@[j] < 0x80u8,
+        r <==> forall|j: int| from <= j < to ==> #[trigger] b@[j] < 0x80u8,
         old(read)@ <= final(read)@ <= old(read)@ + (to - from),
 )]
 fn all_ascii(b: &[u8], from: usize, to: usize) -> bool {
@@ -1321,6 +1356,138 @@ pub proof fn lex_reads_total(n: int, ends: Seq<int>, works: Seq<Work>, post: int
 #[verifier::external_type_specification]
 #[verifier::external_body]
 struct ExToken(Token);
+
+/// A letter.
+pub open spec fn letter(c: u8) -> bool {
+    (0x41u8 <= c <= 0x5Au8) || (0x61u8 <= c <= 0x7Au8)
+}
+
+/// A letter, a digit or `_`.
+pub open spec fn name_byte(c: u8) -> bool {
+    letter(c) || (0x30u8 <= c <= 0x39u8) || c == 0x5Fu8
+}
+
+/// The end of the run of letters, digits and `_` from `i`.
+pub open spec fn name_run(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && name_byte(b[i]) {
+        name_run(b, i + 1)
+    } else {
+        i
+    }
+}
+
+/// The name run never ends before it starts, nor past the end of `b`.
+proof fn lemma_name_run(b: Seq<u8>, i: int)
+    ensures
+        i <= name_run(b, i),
+        i <= b.len() ==> name_run(b, i) <= b.len(),
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && name_byte(b[i]) {
+        lemma_name_run(b, i + 1);
+    }
+}
+
+/// Where the `.part` groups from `i` end: a `.` and a letter, then letters,
+/// digits and `_`, as many as there are.
+pub open spec fn parts_ref(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+    when 0 <= i
+    via parts_ref_ends
+{
+    if i + 1 < b.len() && b[i] == 0x2Eu8 && letter(b[i + 1]) {
+        parts_ref(b, name_run(b, i + 2))
+    } else {
+        i
+    }
+}
+
+#[via_fn]
+proof fn parts_ref_ends(b: Seq<u8>, i: int) {
+    lemma_name_run(b, i + 2);
+}
+
+/// Where the word `start..at` its regex matched ends: after its `.part`
+/// groups, and after the `(` of a transformer's name.
+pub open spec fn word_ref(b: Seq<u8>, start: int, at: int) -> int {
+    let end = parts_ref(b, at);
+    if end < b.len() && b[end] == 0x28u8 && names_transformer(b, start, end) {
+        end + 1
+    } else {
+        end
+    }
+}
+
+/// Whether `b[at..end]` starts with `op`.
+pub open spec fn reads_op(b: Seq<u8>, at: int, end: int, op: Seq<u8>) -> bool {
+    &&& at + op.len() <= end
+    &&& forall|j: int| 0 <= j < op.len() ==> #[trigger] b[at + j] == op[j]
+}
+
+/// Whether `b[from..to]` is one of the names of `TRANSFORMERS`.
+pub open spec fn names_transformer(b: Seq<u8>, from: int, to: int) -> bool {
+    let is = |name: Seq<u8>| to - from == name.len() && reads_op(b, from, to, name);
+    is(b"b64"@) || is(b"len"@) || is(b"val"@) || is(b"join"@) || is(b"concat"@) || is(b"getopt"@)
+        || is(b"tolower"@) || is(b"toupper"@) || is(b"basename"@)
+}
+
+/// Whether the span `s` is a `<` or a `>`.
+pub open spec fn angle(b: Seq<u8>, s: (int, int)) -> bool {
+    s.1 - s.0 == 1 && (b[s.0] == 0x3Cu8 || b[s.0] == 0x3Eu8)
+}
+
+/// The operators libsinsp matches as prefixes, in its order.
+pub open spec fn prefix_op(k: int) -> Seq<u8> {
+    if k == 0 {
+        // exists
+        seq![0x65u8, 0x78u8, 0x69u8, 0x73u8, 0x74u8, 0x73u8]
+    } else if k == 1 {
+        // intersects
+        seq![0x69u8, 0x6Eu8, 0x74u8, 0x65u8, 0x72u8, 0x73u8, 0x65u8, 0x63u8, 0x74u8, 0x73u8]
+    } else if k == 2 {
+        // in
+        seq![0x69u8, 0x6Eu8]
+    } else {
+        // pmatch
+        seq![0x70u8, 0x6Du8, 0x61u8, 0x74u8, 0x63u8, 0x68u8]
+    }
+}
+
+/// The operators are ASCII, and two to ten bytes long.
+proof fn lemma_prefix_op(k: int)
+    ensures
+        2 <= prefix_op(k).len() <= 10,
+        forall|j: int| 0 <= j < prefix_op(k).len() ==> #[trigger] prefix_op(k)[j] < 0x80u8,
+{
+}
+
+/// The length of the first operator from the `k`th on that `b[at..end]`
+/// starts with, when the word goes on after it.
+pub open spec fn prefix_ref(b: Seq<u8>, at: int, end: int, k: int) -> Option<int>
+    decreases 4 - k,
+{
+    if k >= 4 {
+        None
+    } else if reads_op(b, at, end, prefix_op(k)) {
+        if at + prefix_op(k).len() < end {
+            Some(prefix_op(k).len() as int)
+        } else {
+            None
+        }
+    } else {
+        prefix_ref(b, at, end, k + 1)
+    }
+}
+
+/// A `usize` answer as the specification's.
+pub open spec fn opt(r: Option<usize>) -> Option<int> {
+    match r {
+        Some(e) => Some(e as int),
+        None => None,
+    }
+}
 
 // The post-pass is proved with Verus (#2639, `.agents/skills/verus/SKILL.md`)
 // over the lexemes' spans: when the lexemes it is given tile the source

@@ -1390,7 +1390,7 @@ type Seen = Result<(String, Option<Binding>), StateError>;
 
 /// The tenants of *platform* deployment state binds *orphan* on, each with
 /// the id the run sees there ([`seen_id`]: the shard's, then, in a run that
-/// records, the record's) and the binding it is: the shard's when the shard
+/// records, the record's, a HarfangLab Sigma rule's address too) and the binding it is: the shard's when the shard
 /// is evidence of the orphan, the record's when *change* alone holds it.
 /// A record that does not read makes every tenant of *tables* one, refused
 /// (row 2).
@@ -1429,6 +1429,12 @@ fn state_bindings(
         None => None,
     };
     let root = search.workspace.root();
+    // The address of a HarfangLab Sigma rule, which no run reads as an id: the
+    // rule is on the tenant, and is retired by it.
+    let sigma = |tenant: &str| {
+        let record = record.filter(|_| search.records)?;
+        (record.sigma_address(platform, tenant)).map(str::to_owned)
+    };
     tenants
         .into_iter()
         .filter_map(|tenant| {
@@ -1439,7 +1445,9 @@ fn state_bindings(
                 platform,
                 &tenant,
                 search.records,
-            ) {
+            )
+            .map(|seen| seen.or_else(|| sigma(&tenant)))
+            {
                 Ok(Some(id)) => seen_binding(
                     (search, orphan, record, change),
                     (platform, &tenant, tables),

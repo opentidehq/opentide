@@ -45,6 +45,21 @@ fn a_list_gives_each_different_element_or_itself_or_nothing() {
 }
 
 #[test]
+fn every_counts_a_repeat_where_each_does_not() {
+    assert_eq!(
+        keys(&[&[1, 2, 1]], MissingKey::Same, ListKey::Every),
+        ["1", "2", "1"]
+    );
+    let row: [&[i64]; 2] = [&[1, 1], &[7, 8]];
+    assert_eq!(
+        keys(&row, MissingKey::Same, ListKey::Every),
+        ["1 7", "1 8", "1 7", "1 8"]
+    );
+    let empty = keys_of(&vec![Value::List(vec![])], MissingKey::Same, ListKey::Every);
+    assert!(matches!(&empty[..], [Some(key)] if matches!(key[..], [Value::Missing])));
+}
+
+#[test]
 fn a_missing_key_is_one_or_drops_the_row_or_leaves_it_alone() {
     let row: [&[i64]; 2] = [&[1], &[]];
     assert_eq!(keys(&row, MissingKey::Same, ListKey::Whole), ["1 -"]);

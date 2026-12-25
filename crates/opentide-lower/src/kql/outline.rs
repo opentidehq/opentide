@@ -1,0 +1,112 @@
+//! What a query's tree says of itself, before anything is made of it: every
+//! connective with its parts, and every stage.
+//!
+//! Verus: out of scope (rule 4): it walks a `rowan` tree
+
+use opentide_core::ByteSpan;
+use opentide_kql::SyntaxNode;
+use opentide_kql::ast::{Argument, Expr, FunctionCall, SourceFile, TabularOperator};
+use opentide_parse::ast::AstNode as _;
+
+use super::{bare, span};
+use crate::seal::Connective;
+use crate::session::Session;
+
+/// Tells a session of every connective and every stage of a query.
+pub(super) fn draw(session: &mut Session<'_>, file: &SourceFile) {
+    for node in file.syntax().descendants() {
+        if TabularOperator::can_cast(node.kind()) && is_stage(&node) {
+            session.stage(span(&node));
+        }
+        if let Some(of) = Expr::cast(node)
+            && let Some((what, parts)) = connective(&of)
+            && !continues(&of, what)
+            && !pairs_keys(&of)
+        {
+            let parts: Vec<ByteSpan> = parts.iter().map(|p| span(p.syntax())).collect();
+            session.connective(span(of.syntax()), what, &parts);
+        }
+    }
+}
+
+/// `union` and `range` are stages only after a `|`; so are the others.
+fn is_stage(node: &SyntaxNode) -> bool {
+    node.parent().is_some_and(|p| {
+        matches!(
+            p.kind(),
+            opentide_kql::SyntaxKind::TABULAR_EXPRESSION | opentide_kql::SyntaxKind::SUBQUERY
+        )
+    })
+}
+
+/// A connective, with its parts, those of a chain of one connective in one
+/// list.
+pub(super) fn connective(of: &Expr) -> Option<(Connective, Vec<Expr>)> {
+    let (what, first) = parts(of)?;
+    if what == Connective::Not {
+        return Some((what, first));
+    }
+    let mut all = Vec::new();
+    let mut rest: Vec<Expr> = first.into_iter().rev().collect();
+    while let Some(part) = rest.pop() {
+        match parts(&part) {
+            Some((inner, more)) if inner == what => rest.extend(more.into_iter().rev()),
+            _ => all.push(part),
+        }
+    }
+    Some((what, all))
+}
+
+fn parts(of: &Expr) -> Option<(Connective, Vec<Expr>)> {
+    match of {
+        Expr::AndExpr(of) => Some((Connective::All, of.exprs().map(|e| bare(&e)).collect())),
+        Expr::OrExpr(of) => Some((Connective::Any, of.exprs().map(|e| bare(&e)).collect())),
+        Expr::FunctionCall(of) => Some((Connective::Not, vec![negated(of)?])),
+        _ => None,
+    }
+}
+
+/// What `not(…)` negates.
+fn negated(of: &FunctionCall) -> Option<Expr> {
+    if of.name()?.text() != "not" {
+        return None;
+    }
+    let mut arguments = of.arguments();
+    match (arguments.next(), arguments.next()) {
+        (Some(Argument::Expr(one)), None) => Some(bare(&one)),
+        _ => None,
+    }
+}
+
+/// Whether an expression is a part of the same chain above it.
+fn continues(of: &Expr, what: Connective) -> bool {
+    if what == Connective::Not {
+        return false;
+    }
+    let mut above = of.syntax().parent();
+    while let Some(node) = above {
+        match Expr::cast(node.clone()) {
+            Some(Expr::ParenExpr(_)) => above = node.parent(),
+            Some(outer) => return parts(&outer).is_some_and(|(outer, _)| outer == what),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Whether an `and` stands between the pairs of keys of a `join`: it is a list
+/// of them, not a condition.
+fn pairs_keys(of: &Expr) -> bool {
+    use opentide_kql::SyntaxKind::{JOIN_OPERATOR, LOOKUP_OPERATOR};
+    let mut above = of.syntax().parent();
+    while let Some(node) = above {
+        if matches!(node.kind(), JOIN_OPERATOR | LOOKUP_OPERATOR) {
+            return true;
+        }
+        match Expr::cast(node.clone()) {
+            Some(Expr::ParenExpr(_) | Expr::AndExpr(_)) => above = node.parent(),
+            _ => return false,
+        }
+    }
+    false
+}

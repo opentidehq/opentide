@@ -77,6 +77,11 @@ const RULE_IDS: &str = "/correlation-rules/queries/rules/v1";
 /// it) and `reason`.
 pub const RULE_RECREATED: &str = "crowdstrike_rule_recreated";
 
+/// The event of a rule whose stop bound the run left on the tenant, though its
+/// block no longer sets one (row 3c): its id (`rule_id`) and the bound
+/// (`stop_on`). [`kept_stop`] reads it back.
+pub const STOP_BOUND_KEPT: &str = "crowdstrike_stop_bound_kept";
+
 /// The warning of a recreation whose `DELETE` went through and whose create
 /// failed (#3580): the rule is gone from the tenant, so the id deployment
 /// state holds names nothing and is forgotten
@@ -2175,6 +2180,51 @@ fn create_body(body: &[u8]) -> Vec<u8> {
         .unwrap_or_else(|| body.to_vec())
 }
 
+/// *body* with the stop bound *stop* in its rule's schedule: what a run that
+/// keeps the bound the tenant holds ([`STOP_BOUND_KEPT`]) sends, and what the
+/// rule is held to once it has. *body* is a create's rule, an update's
+/// one-rule list, or the dry run's one write of either
+/// ([`crate::drift::sent_body`]); any other is returned as it is.
+#[must_use]
+pub fn with_stop(body: &Json, stop: &str) -> Json {
+    match body {
+        Json::Array(items) => match items.as_slice() {
+            [write] if write.get("url").is_some() && write.get("body").is_some() => {
+                let mut write = write.clone();
+                if let Json::Object(members) = &mut write
+                    && let Some(sent) = members.get_mut("body")
+                {
+                    *sent = with_stop(sent, stop);
+                }
+                Json::Array(vec![write])
+            }
+            [rule @ Json::Object(_)] => Json::Array(vec![with_stop(rule, stop)]),
+            _ => body.clone(),
+        },
+        Json::Object(_) => {
+            let mut rule = body.clone();
+            if let Json::Object(members) = &mut rule
+                && let Some(Json::Object(operation)) = members.get_mut("operation")
+            {
+                operation.insert("stop_on".into(), stop.into());
+            }
+            rule
+        }
+        _ => body.clone(),
+    }
+}
+
+/// The stop bound the deploy *done* left on the tenant's rule though the block
+/// no longer sets one ([`STOP_BOUND_KEPT`]).
+#[must_use]
+pub fn kept_stop(done: &DeployOutcome) -> Option<&str> {
+    let kept = (done.events.iter()).find(|event| event.name == STOP_BOUND_KEPT)?;
+    let mut fields = kept.fields.iter();
+    fields
+        .find(|(key, _)| key == "stop_on")
+        .map(|(_, stop)| stop.as_str())
+}
+
 /// The warning for the rule *id* of *tenant*, updated but for the stop bound
 /// its block no longer sets; whether the deployment shard names it (*bound*).
 fn stop_kept(tenant: &str, id: &str, bound: bool) -> DeployWarning {
@@ -2188,11 +2238,71 @@ fn stop_kept(tenant: &str, id: &str, bound: bool) -> DeployWarning {
         format!(
             "rule {id} on tenant {:?} keeps its stop bound: removing one takes deleting the rule \
              and creating it again, {whose}, and this run cannot persist state. The rest of the \
-             update was sent; the next production run (--strategy RELEASE on the default branch) \
+             rule is as the block says; the next production run (--strategy RELEASE on the default branch) \
              creates the rule again.",
             tenant.trim()
         ),
     )
+}
+
+/// Whether *request* may delete the rule *id* to create it again without its
+/// stop bound: the permit, or `None` with why the bound stays among
+/// *warnings*. The rest of the update is sent either way.
+///
+/// Row 3c (deployment-state 1.45): the rule production's binding names keeps
+/// its id in a run that cannot persist state, as does any rule while
+/// production's binding is not written, and any found by its marker: the shard
+/// this run reads may be older than production's rule (#4895). For the same
+/// reason a rule recorded under another id than the shard's is the change's own
+/// only while the tenant holds the shard's.
+///
+/// # Errors
+///
+/// The shard's rule cannot be read, or nobody can say whose *id* is
+/// ([`DELETE_UNDECIDED`]): nothing was sent.
+async fn permit_to_recreate(
+    session: &Session<'_>,
+    request: &DeployRequest,
+    id: &str,
+    warnings: &mut Vec<DeployWarning>,
+) -> Result<Option<DeletePermit>, DeployError> {
+    let tenant = session.cx.tenant.label.tenant.as_str();
+    let by_marker = request.adopt || id != request.rule_id;
+    let bound = request.shard_bound.as_deref();
+    let is_bound = bound == Some(id);
+    let kept = request.keep_bound.is_some()
+        && match bound {
+            Some(bound) if !is_bound && !by_marker => {
+                session.read_before_update(bound).await?.is_none()
+            }
+            _ => true,
+        };
+    if kept {
+        warnings.push(stop_kept(tenant, id, is_bound));
+        return Ok(None);
+    }
+    // Made again for every change that uses it, disabled or not.
+    let replacing = request.cleared().on_account_of(Reason::Replaced);
+    match replacing.permit(id, Identity::Recorded) {
+        Ok(permit) => Ok(Some(permit)),
+        // Nobody can say whose it is: not a bound kept on purpose.
+        Err(why) if undecided(why) => {
+            let what = format!("nothing was sent: CrowdStrike rule {id}");
+            Err(DeployError::rule(DeployFailure::new(
+                DELETE_UNDECIDED,
+                refused_naming(&what, (tenant, request.bound_unknown.as_deref()), why),
+            )))
+        }
+        // As the row above, of a rule the clearance keeps.
+        Err(why) => {
+            let what = format!(
+                "rule {id} keeps its stop bound: removing one takes deleting the rule and \
+                 creating it again, and that rule"
+            );
+            warnings.push(kept_undeleted(&what, tenant, why));
+            Ok(None)
+        }
+    }
 }
 
 /// *request* sent to *target* (the rule found by its marker, or a create):
@@ -2242,47 +2352,28 @@ async fn apply(
                 // update is written as before, and the tenant answers it.
                 return Ok(Sent::Gone(DeployOutcome::new(None, request.operation)));
             }
-            let body = update_body(&request.body, &id);
+            let mut body = update_body(&request.body, &id);
             let recreated = held.as_ref().and_then(|held| recreation(&body, held));
-            // Row 3c (deployment-state 1.45): the rule production's binding
-            // names keeps its id in a run that cannot persist state, as does
-            // any rule while production's binding is not written. The rest of
-            // the update is sent; the stop bound stays.
-            let kept = recreated.is_some()
-                && request.keep_bound.is_some()
-                && (request.shard_bound.as_deref()).is_none_or(|bound| bound == id);
-            if kept {
-                let tenant = &session.cx.tenant.label.tenant;
-                warnings.push(stop_kept(tenant, &id, request.shard_bound.is_some()));
-            }
-            // Made again for every change that uses it, disabled or not.
-            let replacing = request.cleared().on_account_of(Reason::Replaced);
-            let recreated = match recreated.filter(|_| !kept) {
-                Some(create) => match replacing.permit(&id, Identity::Recorded) {
-                    Ok(permit) => Some((permit, create)),
-                    // Nobody can say whose it is: not a bound kept on purpose.
-                    Err(why) if undecided(why) => {
-                        let unread = request.bound_unknown.as_deref();
-                        let tenant = (session.cx.tenant.label.tenant.as_str(), unread);
-                        let what = format!("nothing was sent: CrowdStrike rule {id}");
-                        return Err(DeployError::rule(DeployFailure::new(
-                            DELETE_UNDECIDED,
-                            refused_naming(&what, tenant, why),
-                        )));
-                    }
-                    // As the row above, of a rule the clearance keeps.
-                    Err(why) => {
-                        let tenant = &session.cx.tenant.label.tenant;
-                        let what = format!(
-                            "rule {id} keeps its stop bound: removing one takes deleting the rule \
-                             and creating it again, and that rule"
-                        );
-                        warnings.push(kept_undeleted(&what, tenant, why));
-                        None
-                    }
-                },
+            let removes_stop = recreated.is_some();
+            let recreated = match recreated {
+                Some(create) => permit_to_recreate(session, request, &id, &mut warnings)
+                    .await?
+                    .map(|permit| (permit, create)),
                 None => None,
             };
+            // The rule is sent, compared and later verified with the bound the
+            // run leaves on it: a difference the run chose is none (#4839).
+            let left = held.as_ref().and_then(|held| bound(held, "stop_on"));
+            if let Some(stop) = left.filter(|_| removes_stop && recreated.is_none()) {
+                if let Ok(sent) = serde_json::from_slice::<Json>(&body) {
+                    body = serde_json::to_vec(&with_stop(&sent, stop)).unwrap_or(body);
+                }
+                events.push(
+                    DeployEvent::new(STOP_BOUND_KEPT)
+                        .with_field("rule_id", id.as_str())
+                        .with_field("stop_on", stop),
+                );
+            }
             if let Some((permit, create)) = recreated {
                 // A stop bound the block no longer sets cannot be cleared by
                 // a `PATCH`: delete the rule, create it again, and hand its

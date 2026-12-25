@@ -473,7 +473,7 @@ pub(crate) fn never_pending(of: &Choice<PickKind>) -> bool {
 fn never_each_of(of: &Choice<ListKey>) -> bool {
     proof! { reveal(formed::never_each); }
     match of {
-        Choice::Set(it) => !matches!(it, ListKey::Each),
+        Choice::Set(it) => !matches!(it, ListKey::Each | ListKey::Every),
         Choice::Open(open) => {
             let Some(all) = &open.candidates else {
                 return true;
@@ -484,24 +484,66 @@ fn never_each_of(of: &Choice<ListKey>) -> bool {
                     i <= all@.len(),
                     *of == Choice::Open(*open),
                     open.candidates == Some(*all),
-                    forall|k: int| 0 <= k < i ==> !((#[trigger] all@[k]) is Each),
+                    forall|k: int| 0 <= k < i ==> !((#[trigger] all@[k]) is Each || all@[k] is Every),
                 decreases all@.len() - i,
             ))]
             while i < all.len() {
                 let it = &all[i];
-                if matches!(it, ListKey::Each) {
+                if matches!(it, ListKey::Each | ListKey::Every) {
                     proof! {
                         reveal(formed::never_each);
-                        let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |l: ListKey| !(l is Each); assert(always_not_each(c) == formed::always(c, f));
+                        let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |l: ListKey| !(l is Each || l is Every); assert(always_not_each(c) == formed::always(c, f));
                         let bad = all@[i as int];
                         lemma_always(c, f, i as int);
-                        assert(!!(bad is Each));
+                        assert(bad is Each || bad is Every);
                     }
                     return false;
                 }
                 i += 1;
             }
-            proof! { reveal(formed::never_each); let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |l: ListKey| !(l is Each); assert(always_not_each(c) == formed::always(c, f));  }
+            proof! { reveal(formed::never_each); let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |l: ListKey| !(l is Each || l is Every); assert(always_not_each(c) == formed::always(c, f));  }
+            true
+        }
+    }
+}
+
+/// Whether a `list_key` is never `every`.
+#[verus_spec(r =>
+    ensures
+        r == formed::never_every(chosen(*of)),
+)]
+pub(crate) fn never_every(of: &Choice<ListKey>) -> bool {
+    proof! { reveal(formed::never_every); }
+    match of {
+        Choice::Set(it) => !matches!(it, ListKey::Every),
+        Choice::Open(open) => {
+            let Some(all) = &open.candidates else {
+                return true;
+            };
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    *of == Choice::Open(*open),
+                    open.candidates == Some(*all),
+                    forall|k: int| 0 <= k < i ==> !((#[trigger] all@[k]) is Every),
+                decreases all@.len() - i,
+            ))]
+            while i < all.len() {
+                let it = &all[i];
+                if matches!(it, ListKey::Every) {
+                    proof! {
+                        reveal(formed::never_every);
+                        let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |l: ListKey| !(l is Every); assert(formed::never_every(c) == formed::always(c, f));
+                        let bad = all@[i as int];
+                        lemma_always(c, f, i as int);
+                        assert(!!(bad is Every));
+                    }
+                    return false;
+                }
+                i += 1;
+            }
+            proof! { reveal(formed::never_every); let c = chosen(*of); assert(c->Open_0.candidates == Some(all@)); let f = |l: ListKey| !(l is Every); assert(formed::never_every(c) == formed::always(c, f));  }
             true
         }
     }

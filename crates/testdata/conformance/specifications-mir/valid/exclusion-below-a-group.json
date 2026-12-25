@@ -1,0 +1,156 @@
+{
+  "about": "an exclusion lowers the count of a group that has other events",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {
+          "node": "group",
+          "input": {
+            "node": "filter",
+            "from": "rule",
+            "input": {
+              "node": "source",
+              "name": "events"
+            },
+            "where": {
+              "not": {
+                "settle": {
+                  "test": {
+                    "field": "user"
+                  },
+                  "op": "eq",
+                  "values": [
+                    {
+                      "const": "svc_scan"
+                    }
+                  ],
+                  "missing": false,
+                  "via": [
+                    {
+                      "name": "exclusion::scanner",
+                      "definition": "workspace"
+                    }
+                  ]
+                }
+              }
+            },
+            "via": [
+              {
+                "name": "exclusion::scanner",
+                "definition": "workspace"
+              }
+            ]
+          },
+          "keys": [
+            [
+              "ip",
+              {
+                "field": "ip"
+              }
+            ]
+          ],
+          "missing_key": "drop",
+          "aggs": [
+            {
+              "name": "n",
+              "agg": "count"
+            }
+          ]
+        },
+        "where": {
+          "test": {
+            "field": "n"
+          },
+          "op": "ge",
+          "values": [
+            {
+              "const": 3
+            }
+          ],
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "ip": "x",
+          "user": "bob"
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:01:00Z",
+        "fields": {
+          "ip": "x",
+          "user": "eve"
+        }
+      },
+      {
+        "id": "c",
+        "source": "events",
+        "time": "2026-01-01T11:02:00Z",
+        "fields": {
+          "ip": "x",
+          "user": "svc_scan"
+        }
+      },
+      {
+        "id": "d",
+        "source": "events",
+        "time": "2026-01-01T11:03:00Z",
+        "fields": {
+          "ip": "y",
+          "user": "bob"
+        }
+      },
+      {
+        "id": "e",
+        "source": "events",
+        "time": "2026-01-01T11:04:00Z",
+        "fields": {
+          "ip": "y",
+          "user": "eve"
+        }
+      },
+      {
+        "id": "f",
+        "source": "events",
+        "time": "2026-01-01T11:05:00Z",
+        "fields": {
+          "ip": "y",
+          "user": "ann"
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "d",
+            "e",
+            "f"
+          ],
+          "columns": {
+            "ip": "y",
+            "n": 3
+          }
+        }
+      ]
+    }
+  ]
+}

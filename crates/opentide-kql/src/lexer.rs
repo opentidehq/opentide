@@ -606,6 +606,7 @@ fn quoted_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool) {
         0 < at <= s.spec_bytes().len(),
         memo_ok(*old(memo), s.spec_bytes()),
     ensures
+        (r.0 as int, r.1) == verbatim_ref(s.spec_bytes(), quote, at as int),
         at <= r.0 <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r.0 as int),
         memo_ok(*final(memo), s.spec_bytes()),
@@ -630,6 +631,7 @@ fn verbatim_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool)
             vstd::utf8::valid_utf8(bytes@),
             at <= i <= len,
             0 <= read <= i - at,
+            verbatim_ref(bytes@, quote, i as int) == verbatim_ref(bytes@, quote, at as int),
             is_char_boundary(bytes@, len as int),
             *memo == *old(memo),
             memo_ok(*old(memo), s.spec_bytes()),
@@ -690,6 +692,7 @@ fn verbatim_end(s: &str, at: usize, quote: u8, memo: &mut Memo) -> (usize, bool)
         0 < at <= s.spec_bytes().len(),
         memo_ok(*old(memo), s.spec_bytes()),
     ensures
+        (r.0 as int, r.1) == fenced_ref(s.spec_bytes(), fence, at as int, 0),
         at <= r.0 <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r.0 as int),
         memo_ok(*final(memo), s.spec_bytes()),
@@ -716,6 +719,7 @@ fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (usize, bool) {
             at <= i <= len,
             run <= 2,
             0 <= read <= i - at,
+            fenced_ref(bytes@, fence, i as int, run as int) == fenced_ref(bytes@, fence, at as int, 0),
             is_char_boundary(bytes@, len as int),
             *memo == *old(memo),
             memo_ok(*old(memo), s.spec_bytes()),
@@ -768,6 +772,7 @@ fn fenced_end(s: &str, at: usize, fence: u8, memo: &mut Memo) -> (usize, bool) {
         0 < at <= s.spec_bytes().len(),
         memo_ok(*old(memo), s.spec_bytes()),
     ensures
+        r == white_space_ref(s.spec_bytes(), at as int),
         at <= r <= s.spec_bytes().len(),
         r == at || is_char_boundary(s.spec_bytes(), r as int),
         r < s.spec_bytes().len() ==> !kql_white_space_at(s.spec_bytes(), r as int),
@@ -790,6 +795,7 @@ fn white_space_end(s: &str, at: usize, memo: &mut Memo) -> usize {
             at <= i <= b@.len(),
             i == at || is_char_boundary(b@, i as int),
             0 <= read <= 3 * (i - at),
+            white_space_ref(b@, i as int) == white_space_ref(b@, at as int),
             *memo == *old(memo),
             memo_ok(*old(memo), s.spec_bytes()),
             w0 == old(memo).work(),
@@ -1409,6 +1415,57 @@ pub open spec fn quoted_ref(b: Seq<u8>, quote: u8, i: int) -> (int, bool)
         }
     } else {
         quoted_ref(b, quote, i + 1)
+    }
+}
+
+/// Where the scan of `@"..."` or `@'...'` from `i`, after its opening quote,
+/// ends, and whether the quote closed it: a quote written twice stands for
+/// itself, the first that is not ends it, and a string that never closes
+/// takes the rest.
+pub open spec fn verbatim_ref(b: Seq<u8>, quote: u8, i: int) -> (int, bool)
+    decreases b.len() - i,
+{
+    if i >= b.len() {
+        (b.len() as int, false)
+    } else if i >= 0 && b[i] == quote {
+        if i + 1 < b.len() && b[i + 1] == quote {
+            verbatim_ref(b, quote, i + 2)
+        } else {
+            (i + 1, true)
+        }
+    } else {
+        verbatim_ref(b, quote, i + 1)
+    }
+}
+
+/// Where the scan of a fenced string from `i` ends, `run` fence characters
+/// standing right before `i`, and whether a fence closed it: after the first
+/// three in a row, or the end.
+pub open spec fn fenced_ref(b: Seq<u8>, fence: u8, i: int, run: int) -> (int, bool)
+    decreases b.len() - i,
+{
+    if i >= b.len() {
+        (b.len() as int, false)
+    } else if i >= 0 && b[i] == fence {
+        if run == 2 {
+            (i + 1, true)
+        } else {
+            fenced_ref(b, fence, i + 1, run + 1)
+        }
+    } else {
+        fenced_ref(b, fence, i + 1, 0)
+    }
+}
+
+/// Where the run of white space from `i` ends: at the first character that is
+/// none (`kql_white_space_at`), every one before it skipped whole.
+pub open spec fn white_space_ref(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if kql_white_space_at(b, i) {
+        white_space_ref(b, i + lead_width(b[i]))
+    } else {
+        i
     }
 }
 

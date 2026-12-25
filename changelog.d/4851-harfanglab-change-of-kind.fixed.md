@@ -1,0 +1,3 @@
+- **HarfangLab: a rule can change between Sigma and YARA in an open pull request** ([#4851](https://github.com/opentidehq/opentide/issues/4851), [#4852](https://github.com/opentidehq/opentide/issues/4852)).
+  - The copy of the old kind is recorded and deleted from staging when the change closes. A Sigma copy went on running.
+  - A rule turned from YARA to Sigma and back updates its own file. The deploy failed.

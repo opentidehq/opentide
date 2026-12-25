@@ -115,8 +115,8 @@ pub broadcast proof fn nothing_filtered(table: Table, says: Says, at: Scope)
 pub broadcast proof fn nothing_mapped(
     table: Table,
     sets: Sets,
-    keep: Option<Seq<Text>>,
-    drop: Seq<Text>,
+    keep: Option<crate::module::Naming>,
+    drop: crate::module::Naming,
     at: Scope,
 )
     requires

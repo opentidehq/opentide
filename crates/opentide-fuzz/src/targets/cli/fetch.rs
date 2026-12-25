@@ -320,6 +320,8 @@ pub fn drive(
         let _gone = sender.send(line.to_owned());
         Ok(())
     });
+    // `initialize` installs the client's transport for the whole process.
+    crate::global::assert_alone();
     let runner = FetchRuns::new((platform.to_owned(), tenant.to_owned()), urls);
     let server = Server::new(write, Arc::new(runner), "0.0.0");
     server.receive(
@@ -505,6 +507,7 @@ mod tests {
     const GOOD: &str = "\"result\":{\"status\":200,\"headers\":[],\"body\":\"e30=\"}";
 
     fn run(actions: Vec<Action>, urls: usize, runs: i64) -> Vec<Value> {
+        let _held = crate::global::hold("serve");
         let urls = vec!["https://lab.invalid/_query".to_owned(); urls];
         messages(&drive(runs, "elastic", "lab", urls, actions, b""))
     }

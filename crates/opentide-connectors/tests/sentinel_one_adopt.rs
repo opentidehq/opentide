@@ -363,7 +363,12 @@ fn an_adoption_updates_or_disables_the_one_marked_rule_and_records_its_id() {
         let sent = run.console.state().puts[0].1.clone();
         assert_eq!(sent["data"]["status"], status, "{operation:?}");
         assert_eq!(outcome.remote_id.as_deref(), Some(HELD), "{operation:?}");
-        assert_eq!(outcome.operation, operation);
+        // A rule that was found was not created (#4838).
+        let applied = match operation {
+            Operation::Create => Operation::Update,
+            other => other,
+        };
+        assert_eq!(outcome.operation, applied);
         assert_eq!(outcome.events, [adopted(HELD)], "{operation:?}");
         assert_eq!(outcome.warnings, []);
     }

@@ -25,7 +25,7 @@
 
 use std::collections::VecDeque;
 use std::fmt::{Debug, Display};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use arbitrary::Unstructured;
@@ -46,9 +46,6 @@ use crate::oracles::no_secret;
 /// a rate limit's wait is capped at 120 s (`Retry-After`), and every retry is
 /// a request, so a wait that no request accounts for is an unbounded one.
 const WAIT_PER_REQUEST: Duration = Duration::from_secs(130);
-
-/// One run at a time: the installed wire is the process's.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// What to do with the platform.
 #[derive(Clone, Copy, Debug)]
@@ -670,7 +667,8 @@ pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
     let tenant_setup: Object = toml::from_str(&setup.table)
         .unwrap_or_else(|error| panic!("{platform}: the fixture setup: {error}"));
 
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    // The installed wire is the process's.
+    crate::global::assert_alone();
     // The pacers outlive a run (a process-wide static each): left as they are,
     // one run's calls would make the next run wait on a clock that is not its
     // own, so the target would not be a function of its input alone.
@@ -1086,7 +1084,7 @@ mod tests {
         let registry = builtin_with(&setup.env);
         let connector = registry.get(platform.as_str()).expect("registered");
         let tenant_setup: Object = toml::from_str(&setup.table).expect("setup");
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let _held = crate::global::hold("answers");
         let wire = Wire::new(Mode::Paged(paged), true, false);
         let _installed = transport::install(Arc::new(wire));
         let settings = settings_for(Task::List, platform);
@@ -1198,6 +1196,7 @@ mod tests {
 
     #[test]
     fn runs_end_well_and_a_run_that_pages_signs_in() {
+        let _held = crate::global::hold("answers");
         let mut ran = 0;
         let mut read = 0;
         for bytes in seeded_inputs().take(600) {

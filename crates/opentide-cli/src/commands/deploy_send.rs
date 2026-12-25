@@ -1016,7 +1016,7 @@ pub(crate) fn kept_delete(
         let harfanglab = platform == opentide_compile::harfanglab::PLATFORM;
         match record
             .as_ref()
-            .and_then(|record| record.get(platform, tenant).map(|id| (record, id)))
+            .and_then(|record| record.stored_id(platform, tenant).map(|id| (record, id)))
         {
             Some((record, id)) => {
                 let shard = opentide_workspace::state::shard::Shard::load(fs, root, uuid).ok()?;

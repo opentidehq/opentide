@@ -240,9 +240,15 @@ with reach.json>] [--dry-run]`.
 The `catalogs` target installs catalogs for the whole process (`install_catalog`, `install_tide_fields`)
 and puts the bundled ones back after each input. Targets share a process under `cargo test`, so
 `Target::call`, the path the replay and the random runs take, holds `global::GLOBAL_STATE` shared around
-every target and exclusively around a target in `global::WRITERS`: `catalogs` and `toolkit` (whose repairs a language target must not count) run alone, and
-`tests/global.rs` holds another target to never seeing its catalog (only under `cargo test`, whose tests share a process: nextest runs each test in its own, so it never exercises the lock). A driver calls `Target::call`, not
-`target.run`.
+every target and exclusively around a target in `global::WRITERS`: `catalogs`, `toolkit` (whose repairs a
+language target must not count), and `serve` and `answers` (which install the transport every tenant client
+of the process uses) run alone, and `tests/global.rs` holds another target to never seeing its catalog (only
+under `cargo test`, whose tests share a process: nextest runs each test in its own, so it never exercises
+the lock). Code that installs a transport calls `global::assert_alone`, which fails under nextest too when
+its target is not in the list. A driver calls `Target::call`, not `target.run`; the
+fuzzer, which runs one target in a process, holds the target's lock as long as it runs
+(`opentide-fuzz-engine`'s `targets::find`); a unit test that calls such
+code directly takes `global::hold` first.
 
 nextest runs each test with stdin closed. A command line can be a server on stdio (`serve`,
 `mcp start`), so replay the `cli` target under nextest, not under `cargo test` in a shell whose stdin

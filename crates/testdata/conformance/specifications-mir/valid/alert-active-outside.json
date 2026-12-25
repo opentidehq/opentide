@@ -1,0 +1,63 @@
+{
+  "about": "a run at the end of a rule's hours is outside them: it has rows and raises nothing",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "every": "5m",
+        "lookback": "10m",
+        "edges": "[]"
+      },
+      "unit": "run",
+      "active": [
+        {
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "from": "08:00",
+          "to": "12:00",
+          "zone": "UTC"
+        }
+      ]
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T12:00:00Z",
+        "fields": {
+          "u": 1
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ]
+        }
+      ],
+      "alerts": []
+    }
+  ]
+}

@@ -151,17 +151,17 @@ pub fn run_mode_within(target: &Target, mode: Mode, budget: Duration, deadline: 
     // stop a run that is looking for others (`known::Scope`).
     let _scope = crate::known::Scope::enter(target.name, false);
     let ran = std::cell::Cell::new(0u64);
-    let property = |u: &mut arbitrary::Unstructured<'_>| {
-        ran.set(ran.get() + 1);
-        // An input the target cannot read (`Err`) is not a failure.
-        let _ = target.call(u);
-        Ok(())
-    };
     if mode != Mode::Skip {
         let watchdog = Watchdog::start(target.name, deadline);
-        // One input, by its seed: armed, run, disarmed.
+        // One input, by its seed: armed once it runs (not while it waits for a
+        // target that runs alone, `global::hold`), and disarmed after.
         let one = |seed: u64| {
-            watchdog.arm(seed);
+            let property = |u: &mut arbitrary::Unstructured<'_>| {
+                ran.set(ran.get() + 1);
+                // An input the target cannot read (`Err`) is not a failure.
+                let _ = target.call_after(u, || watchdog.arm(seed));
+                Ok(())
+            };
             report_seed(target, seed, || arbtest::arbtest(property).seed(seed).run());
             watchdog.disarm();
         };

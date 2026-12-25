@@ -20,8 +20,14 @@ schemas and definitions are given to it, never fetched.
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
 
-A language is a module of its own on these (`kql` is the first, #4518), with its data in
-`data/catalogs/<language>/mir/`.
+A language is a module of its own on these (`kql` is the first, #4518; `spl`, #4519), with its data
+in `data/catalogs/<language>/mir/`.
+
+`sigma` (#4521) lowers a file, not one query: its rules, the correlations over them and the filters
+for them, with the rules of other files from its `Context`. It reads the plain
+`opentide_sigma::rule`, never the tree, and expands a search where a condition names it. Sigma has no
+engine, so what its specification leaves to a product is an open value, and pySigma answers where the
+specification is silent.
 
 ## How to lower a language
 

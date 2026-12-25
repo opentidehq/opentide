@@ -298,7 +298,8 @@ fn a_rule_has_one_copy_per_holder(world: &World, ran: &Ran) -> Verdict {
 /// Law 4. Every copy of a rule on a tenant is named by the deployment state
 /// (or is at the address its file derives), unless a job was cut off or the
 /// state was lost before it could be, or a cleanup left it to a production
-/// that has lost its shard ([`World::adrift`]).
+/// that has lost its shard ([`World::adrift`]). What a production job's change
+/// of kind left is a person's to remove ([`left_as_the_other_kind`]).
 fn every_copy_is_named_by_the_state(world: &World, ran: &Ran) -> Verdict {
     for copy in world.unnamed() {
         let (tenant, id) = &copy;
@@ -314,8 +315,13 @@ fn every_copy_is_named_by_the_state(world: &World, ran: &Ran) -> Verdict {
         };
         let rows = ran.rows.iter().filter(|row| row.id.as_ref() == Some(id));
         let rows: Vec<String> = rows.map(ToString::to_string).collect();
+        let held_on = world.pipeline.tenants.iter().find(|it| it.host == *tenant);
+        let other_kind = held.is_some_and(|copy| {
+            held_on.is_some_and(|tenant| left_as_the_other_kind(world, *tenant, copy))
+        });
         require!(
             world.adrift.contains(&copy)
+                || other_kind
                 || (derived && owed)
                 || letter.is_some_and(|letter| left_by_hand(world, tenant, letter)),
             "{tenant}: no deployment state names this copy:{}\n  the job said of its id: {}",
@@ -632,16 +638,20 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             let found_gone = |row: &Row| row.status == "skipped" && one_did && after.is_empty();
             // Turned off is production's copy, not a pull request's own, which
             // a record lists and no shard binds, and not one whose state was
-            // lost under a name the rule has no more (law 5), nor one left in
-            // policies no state recorded, which the job warns of.
+            // lost under a name the rule has no more (law 5), nor what a change
+            // of kind left, which no deploy writes, nor one left in policies
+            // no state recorded, which the job warns of.
             let rule = world.main.get(&letter);
             let warned = (ran.text).contains("Some rules reported deployment warnings");
             let mut still_on = after.iter().filter(|copy| {
                 let forgotten =
                     rule.is_some_and(|rule| is_lost_under_another_name(world, *tenant, rule, copy));
+                let outkinded = (world.outkinded).contains(&(tenant.host, copy.id.clone()));
+                let told = warned && world.runs_where_no_state_says(tenant.host, copy);
                 copy.enabled
                     && !forgotten
-                    && !(world.runs_where_no_state_says(tenant.host, copy) && warned)
+                    && !outkinded
+                    && !told
                     && (bound.contains(&copy.id) || !recorded.contains(&copy.id))
             });
             let off = still_on.next().is_none();
@@ -692,7 +702,7 @@ fn is_true(row: &Row, before: &[&Remote], after: &[&Remote]) -> bool {
     let gone = |id: &str| is(id).is_none();
     let created = after.iter().any(|copy| was(&copy.id).is_none());
     match (row.status.as_str(), row.action.as_str()) {
-        ("deployed", "create") => created != row.adopted,
+        ("deployed", "create") => created && !row.adopted,
         ("deployed", "unchanged") => {
             let kept = before.iter().filter(|copy| !row.removed.contains(&copy.id));
             kept.eq(after)

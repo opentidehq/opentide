@@ -1,0 +1,302 @@
+# What KQL means where its text does not say (#4518): `specs/mir.md`, "Profiles".
+# "Asked" is what Microsoft's own Kusto engine (kustainer) answered on 2026-12-24;
+# `crates/opentide-lower/tests/cases/kql.json` has the queries. The functions are in
+# `functions.toml`.
+profile = "kql/1"
+language = "kql"
+
+[[answer]]
+to = "letter case"
+says = "`==`, `!=`, `in` and the `_cs` operators compare as written, and so do keys. `=~`, `in~`, `has`, `contains`, `startswith`, `endswith` and their like fold A to Z when the text looked for is ASCII, else each letter to its small one; where the two differ, the case is open."
+status = "measured"
+source = "Asked: `contains \"kelvin\"` is false of a Kelvin sign; https://learn.microsoft.com/kusto/query/datatypes-string-operators"
+
+[[answer]]
+to = "missing"
+says = "A `string` is never null: an absent one is \"\". `null == 1` is false, `null != 1` true, `null == null` and every order with a null neither; `where` drops what is not true. The connectives are three-valued. Aggregates skip a null, keys keep it as a value of its own, and nulls join each other."
+status = "measured"
+source = "Asked; https://learn.microsoft.com/kusto/query/scalar-data-types/null-values"
+
+[[answer]]
+to = "lists"
+says = "A `dynamic` list is one value to an operator, but `has`, `contains` and their like read its JSON text, `in` its elements, and `make_set` each element. No column has several values by itself."
+status = "measured"
+source = "Asked; https://learn.microsoft.com/kusto/query/scalar-data-types/dynamic"
+
+[[answer]]
+to = "conversion"
+says = "Values have types. A `dynamic` is converted to the type of what it is compared with; a conversion that fails gives null, and of a string \"\". What `cast` does not read as Kusto does is a box."
+status = "measured"
+source = "Asked: the rows of kind `conversion`"
+
+[[answer]]
+to = "order"
+says = "Rows have no order but from `sort` and `top`, which `take`, `make_list`, `prev` and their like read. Ascending puts nulls first, descending last. The engine breaks ties, and picks the row that `take` or `join kind=innerunique` keeps."
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/sort-operator"
+
+[[answer]]
+to = "limits"
+says = "`make_list` and `make_set` hold 1,048,576 values unless told otherwise. The limits on rows and bytes that a product puts on a rule's query are the alert level's."
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/make-list-aggregation-function"
+
+[[answer]]
+to = "time"
+says = "A Sentinel run selects on `TimeGenerated`, an advanced hunting one on `Timestamp`. `now()` is the start of the run. A `bin` counts from the year 1, so 7 days start on a Monday. All times are UTC."
+status = "measured"
+source = "Asked: bin(t, 7d); https://learn.microsoft.com/kusto/query/now-function"
+
+[[answer]]
+to = "empty input"
+says = "`summarize` without `by` gives one row of no input: counts and sums 0, `avg` NaN, lists empty, strings \"\", the rest null. With `by` it gives none."
+status = "measured"
+source = "Asked"
+
+[[answer]]
+to = "words"
+says = "A word of `has` is a run of letters and digits; what is looked for has to begin and end where words do. Words of ASCII letters and digits are found by an index of terms of three letters or more, with the same answer."
+status = "measured"
+source = "Asked: `\"a_admin\" has \"admin\"` is true; https://learn.microsoft.com/kusto/query/datatypes-string-operators#what-is-a-term"
+
+[[answer]]
+to = "fields"
+says = "`TimeGenerated`, and `Timestamp` in advanced hunting, are `$time`; `ingestion_time()` is `$arrived`; `Type` is `$source`; no column is `$id`. The columns of the published tables are those of the catalogue."
+status = "documented"
+source = "https://learn.microsoft.com/azure/azure-monitor/logs/log-standard-columns"
+
+[[open]]
+name = "letter-case"
+reason = "whether Kusto folds only A to Z here depends on whether the text looked for is ASCII, and Unicode's folding differs from its small letters for a few letters"
+
+[[open]]
+name = "column-exists"
+reason = "whether the table has this column is known in the workspace only"
+
+[[open]]
+name = "column-type"
+reason = "the column's table is not known, and a string is never null where any other value can be"
+
+[[row]]
+of = "operator"
+names = ["==", "!=", "<>", "<", ">", "<=", ">=", "between", "!between"]
+code = "`eq`, `lt`, `le`, `gt` and `ge` after the conversion of a dynamic side; with two nulls, unknown"
+status = "measured"
+source = "Asked for every pair of a value and a null"
+
+[[row]]
+of = "operator"
+names = ["=~", "!~", "in", "!in", "in~", "!in~"]
+code = "`eq` with every value; `~` folds letter case"
+status = "measured"
+source = "Asked; https://learn.microsoft.com/kusto/query/datatypes-string-operators"
+
+[[row]]
+of = "operator"
+names = ["contains", "!contains", "contains_cs", "!contains_cs", "startswith", "!startswith", "startswith_cs", "!startswith_cs", "endswith", "!endswith", "endswith_cs", "!endswith_cs", "containscs", "notcontains", "notcontainscs"]
+code = "`contains`, `prefix` and `suffix`"
+status = "measured"
+source = "Asked; https://learn.microsoft.com/kusto/query/datatypes-string-operators"
+
+[[row]]
+of = "operator"
+names = ["has", "!has", "has_cs", "!has_cs", "hasprefix", "!hasprefix", "hasprefix_cs", "!hasprefix_cs", "hassuffix", "!hassuffix", "hassuffix_cs", "!hassuffix_cs", "has_any", "has_all"]
+code = "`word`, its text cut into letters and digits"
+status = "measured"
+source = "Asked; https://learn.microsoft.com/kusto/query/datatypes-string-operators"
+
+[[row]]
+of = "operator"
+names = ["matches regex"]
+code = "`regex` in RE2's grammar, anywhere in the text"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/regex"
+
+[[row]]
+of = "operator"
+names = ["and", "or", "not()"]
+code = "`all`, `any` and `not`"
+status = "measured"
+source = "Asked for every pair of true, false and null"
+
+[[row]]
+of = "operator"
+names = ["+", "/", "%", "-", "*"]
+code = "the rows of kind `arithmetic`"
+status = "measured"
+source = "Asked for whole numbers, real ones, times and lengths of time"
+
+[[row]]
+of = "operator"
+names = ["has_ipv4", "has_ipv4_prefix", "has_any_ipv4", "has_any_ipv4_prefix"]
+code = "the function of the same name"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/datatypes-string-operators"
+
+[[row]]
+of = "stage"
+names = ["where", "filter"]
+code = "`filter`"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/where-operator"
+
+[[row]]
+of = "stage"
+names = ["extend", "project", "project-away", "project-keep", "project-rename", "print"]
+code = "`map`; a pattern of names over columns nobody knows is a box"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/project-operator"
+
+[[row]]
+of = "stage"
+names = ["project-by-names"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/"
+
+[[row]]
+of = "stage"
+names = ["project-reorder"]
+nothing = "the order of the columns changes no alert"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/project-reorder-operator"
+
+[[row]]
+of = "stage"
+names = ["summarize", "count", "distinct"]
+code = "`group`; `arg_max(t, *) by` keys alone is a `keep`"
+status = "measured"
+source = "Asked"
+
+[[row]]
+of = "stage"
+names = ["take", "limit", "top", "sample", "sample-distinct"]
+code = "`keep`"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/top-operator"
+
+[[row]]
+of = "stage"
+names = ["sort", "order"]
+code = "the order of what reads it; else left out"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/sort-operator"
+
+[[row]]
+of = "stage"
+names = ["serialize"]
+code = "`map`, whose `prev`, `next` and `row_number` are a `window`"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/serialize-operator"
+
+[[row]]
+of = "stage"
+names = ["as", "render", "consume"]
+nothing = "it changes no row"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/render-operator"
+
+[[row]]
+of = "stage"
+names = ["join", "lookup"]
+code = "`join`; innerunique, the default, is a `keep` of one left row for each key below it"
+status = "measured"
+source = "Asked for each kind, with nulls and with columns of one name"
+
+[[row]]
+of = "stage"
+names = ["union", "search", "find"]
+code = "`union`; columns of one name and two types become two"
+status = "measured"
+source = "Asked"
+
+[[row]]
+of = "stage"
+names = ["mv-expand", "mvexpand"]
+code = "`expand`: null gives one row, an empty list none, a bag one for each key"
+status = "measured"
+source = "Asked"
+
+[[row]]
+of = "stage"
+names = ["mv-apply"]
+code = "`apply` of a pipeline over an `expand` of the row's lists"
+status = "measured"
+source = "Asked"
+
+[[row]]
+of = "stage"
+names = ["parse", "parse-where"]
+code = "`capture` with one pattern over the whole text"
+status = "measured"
+source = "Asked"
+
+[[row]]
+of = "stage"
+names = ["datatable", "range"]
+code = "`values`"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/datatable-operator"
+
+[[row]]
+of = "stage"
+names = ["externaldata"]
+code = "`reference`, by the first address"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/externaldata-operator"
+
+[[row]]
+of = "stage"
+names = ["invoke"]
+code = "the function's own pipeline; else a box"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/invoke-operator"
+
+[[row]]
+of = "stage"
+names = ["evaluate", "top-hitters", "top-nested", "make-series", "scan", "parse-kv", "getschema", "partition", "fork", "facet", "reduce", "make-graph", "graph-match", "graph-shortest-paths", "graph-to-table", "graph-mark-components"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/"
+
+[[row]]
+of = "plugin"
+names = ["bag_unpack", "pivot", "autocluster", "basket", "diffpatterns", "diffpatterns_text", "sequence_detect", "narrow", "preview", "rolling_percentile", "rows_near", "dcount_intersect", "ipv4_lookup", "ipv6_lookup", "schema_merge", "infer_storage_schema", "sql_request", "mysql_request", "cosmosdb_sql_request", "azure_digital_twins_query_request", "python", "r", "active_users_count", "activity_counts_metrics", "activity_engagement", "activity_metrics", "ai_chat_completion", "ai_chat_completion_prompt", "ai_embeddings", "funnel_sequence", "funnel_sequence_completion", "geo_line_lookup", "geo_polygon_lookup", "http_request", "http_request_post", "infer_storage_schema_with_suggestions", "new_activity_metrics", "session_count", "sliding_window_counts"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/evaluate-operator"
+
+[[row]]
+of = "option"
+names = ["join hint.strategy", "join hint.remote", "join hint.num_partitions", "join hint.shufflekey", "union hint.concurrency", "union hint.spread", "summarize hint.strategy", "summarize hint.num_partitions", "summarize hint.shufflekey", "distinct hint.strategy", "distinct hint.num_partitions", "sort hint.strategy"]
+nothing = "it says how the engine works, not what it gives"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/join-operator"
+
+[[row]]
+of = "option"
+names = ["render visualization", "render kind", "render accumulate", "render legend", "render xaxis", "render yaxis", "render ysplit", "render title", "render xcolumn", "render ycolumns", "render anomalycolumns", "render series", "render xtitle", "render ytitle", "render xmin", "render xmax", "render ymin", "render ymax"]
+nothing = "it draws"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/render-operator"
+
+[[row]]
+of = "option"
+names = ["make-series on", "make-series from", "make-series to", "make-series step", "make-series by", "make-series default", "make-series kind", "bag_unpack columnsConflict", "evaluate hint.distribution", "evaluate hint.remote", "reduce kind", "scan kind", "scan with_match_id"]
+nothing = "its stage is a box, whose text has it"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/"
+
+[[row]]
+of = "option"
+names = ["union isfuzzy", "union best_effort"]
+nothing = "it says what a table that is not there does; a source without events is empty"
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/union-operator"
+
+[[row]]
+of = "option"
+names = ["join kind", "union kind", "union withsource", "union with_source", "parse kind", "parse flags", "parse-where kind", "parse-where flags", "lookup kind", "mv-expand kind", "mv-expand bagexpansion", "mv-expand with_itemindex", "search kind", "search in"]
+code = "in its stage"
+status = "measured"
+source = "Asked for each value"

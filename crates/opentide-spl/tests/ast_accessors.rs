@@ -164,7 +164,7 @@ accessors! {
         JoinCommand => [join_token, command_options, identifiers, comma_token, subsearch],
         LookupCommand => [lookup_token, command_options, lookup_words, lookup_fields, output_token, outputnew_token, comma_token],
         MakemvCommand => [makemv_token, command_options, delim_token, eq_token, strs, identifiers],
-        MvexpandCommand => [mvexpand_token, command_options, identifiers, l_paren_token, r_paren_token],
+        MvexpandCommand => [mvexpand_token, command_options, identifiers, strs, l_paren_token, r_paren_token],
         TstatsCommand => [tstats_token, tstats_preambles, aggregate_items, comma_token, from_token, datamodel_token, eq_token, identifier, str, where_token, search_expression, by_clause],
         FillnullCommand => [fillnull_token, command_options, field_names, comma_token],
         ForeachCommand => [foreach_token, command_options, field_names, comma_token, body],

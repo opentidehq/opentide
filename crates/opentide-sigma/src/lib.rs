@@ -35,6 +35,7 @@ mod model;
 mod parser;
 mod re2;
 mod resolve;
+pub mod rule;
 mod search;
 mod syntax;
 mod wildcard;

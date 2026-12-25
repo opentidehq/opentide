@@ -1,0 +1,28 @@
+{
+  "about": "a rule that runs at each event, and at the times of a calendar",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "stream": true,
+        "times": [
+          {
+            "in": "cron",
+            "text": "0 9 * * *",
+            "zone": "UTC"
+          }
+        ]
+      },
+      "unit": "run"
+    }
+  },
+  "says": "schedule"
+}

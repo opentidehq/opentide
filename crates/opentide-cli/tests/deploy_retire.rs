@@ -1833,7 +1833,14 @@ fn a_retired_yara_file_is_deleted_by_its_recorded_id() {
         &opentide_connectors::builtin(),
     );
     assert_eq!(sent.result.status, Status::Completed, "{text}");
-    assert_eq!(received(&rt, &server), [format!("DELETE {YARA_FILES}41/")]);
+    assert_eq!(
+        received(&rt, &server),
+        [
+            format!("DELETE {YARA_FILES}41/"),
+            // Whether a change of kind left a Sigma rule (#4894).
+            format!("GET /api/data/threat_intelligence/SigmaRule/{GONE}/"),
+        ]
+    );
     assert!(
         !ws.path()
             .join(format!(".opentide/states/deployment/{GONE}.json"))
@@ -1856,7 +1863,8 @@ fn a_retired_yara_file_with_no_id_is_found_by_its_marker() {
         received(&rt, &server),
         [
             format!("GET {YARA_FILES}"),
-            format!("DELETE {YARA_FILES}42/")
+            format!("DELETE {YARA_FILES}42/"),
+            format!("GET /api/data/threat_intelligence/SigmaRule/{GONE}/"),
         ]
     );
 }
@@ -1879,7 +1887,13 @@ fn a_retired_yara_file_no_marker_finds_is_skipped_for_removal_by_hand() {
     };
     let said = format!("{:?}", results[0]);
     assert!(said.contains("removed by hand"), "{said}");
-    assert_eq!(received(&rt, &server), [format!("GET {YARA_FILES}")]);
+    assert_eq!(
+        received(&rt, &server),
+        [
+            format!("GET {YARA_FILES}"),
+            format!("GET /api/data/threat_intelligence/SigmaRule/{GONE}/"),
+        ]
+    );
 }
 
 #[test]
@@ -1953,6 +1967,7 @@ fn a_retired_sigma_rule_with_a_yara_binding_deletes_both() {
         [
             format!("DELETE /api/data/threat_intelligence/SigmaRule/{GONE}/"),
             format!("DELETE {YARA_FILES}41/"),
+            format!("GET /api/data/threat_intelligence/SigmaRule/{GONE}/"),
         ]
     );
 }

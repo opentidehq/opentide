@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::fold::id_of;
 use super::inflight::{Change, DeploymentRecord, FalcoRecord, MacrosRecord};
 use super::shard::{ExternalId, Shard, StateError};
+use super::slot::{Slot, entries_of};
 use super::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
 use crate::fs::WriteFs;
 use serde_json::Value;
@@ -240,7 +241,19 @@ pub fn inflight_created(
     change: &Change,
 ) -> Result<String, StateError> {
     inflight_write(fs, workspace, object_uuid, |record| {
-        record.bind(platform, tenant, external_id, change.clone())
+        // A HarfangLab YARA file takes the place of the change's Sigma rule,
+        // which is still on the tenant (#4851).
+        let address = |id: &ExternalId| matches!(id, ExternalId::Text(id) if id == object_uuid);
+        let former = record
+            .sigma_address(platform, tenant)
+            .filter(|_| !address(external_id))
+            .map(str::to_owned);
+        if former.is_some() {
+            record.unbind(platform, tenant);
+        }
+        let stored = record.bind(platform, tenant, external_id, change.clone())?;
+        set_aside(record, platform, tenant, former, Some(&stored))?;
+        Ok(stored)
     })
     .map_err(|error| {
         StateError::new(
@@ -255,6 +268,32 @@ pub fn inflight_created(
             ),
         )
     })
+}
+
+/// Lists the *former* binding of *tenant* under `duplicates` (sorted, one per
+/// address), for the staging cleanup to find that copy, and takes the one now
+/// *bound* off that list: a rule taken back is no copy to delete.
+fn set_aside(
+    record: &mut DeploymentRecord,
+    platform: &str,
+    tenant: &str,
+    former: Option<String>,
+    bound: Option<&str>,
+) -> Result<(), StateError> {
+    let mut list: Vec<Value> = record
+        .duplicates
+        .get(platform)
+        .and_then(|tenants| tenants.get(tenant.trim()))
+        .cloned()
+        .unwrap_or_default();
+    list.retain(|item| bound.is_none_or(|bound| item.as_str() != Some(bound)));
+    if let Some(former) = former {
+        let at = list.partition_point(|item| item.as_str().unwrap_or_default() < former.as_str());
+        if list.get(at).and_then(Value::as_str) != Some(former.as_str()) {
+            list.insert(at, Value::String(former));
+        }
+    }
+    record.set_duplicates(platform, tenant, list)
 }
 
 /// [`inflight_created`] for a derived address (the six platforms that keep
@@ -285,27 +324,12 @@ pub fn inflight_derived(
             .get(platform, tenant)
             .filter(|held| *held != address)
             .map(str::to_owned);
-        let held = record
-            .duplicates
-            .get(platform)
-            .and_then(|tenants| tenants.get(tenant.trim()))
-            .cloned()
-            .unwrap_or_default();
-        let mut list: Vec<Value> = held
-            .into_iter()
-            .filter(|item| item.as_str() != Some(address))
-            .collect();
-        if let Some(former) = former {
+        if former.is_some() {
             // The new address carries only this run's change (deployment-state
             // 1.25): the changes that held the old one do not follow it.
             record.unbind(platform, tenant);
-            let at =
-                list.partition_point(|item| item.as_str().unwrap_or_default() < former.as_str());
-            if list.get(at).and_then(Value::as_str) != Some(former.as_str()) {
-                list.insert(at, Value::String(former));
-            }
         }
-        record.set_duplicates(platform, tenant, list)?;
+        set_aside(record, platform, tenant, former, Some(address))?;
         record.bind(platform, tenant, &external_id, change.clone())
     })
     .map_err(|error| {
@@ -347,17 +371,7 @@ pub fn inflight_superseded(
         let Some(held) = record.unbind(platform, tenant) else {
             return Ok(None);
         };
-        let mut list: Vec<Value> = record
-            .duplicates
-            .get(platform)
-            .and_then(|tenants| tenants.get(tenant.trim()))
-            .cloned()
-            .unwrap_or_default();
-        let at = list.partition_point(|item| item.as_str().unwrap_or_default() < held.as_str());
-        if list.get(at).and_then(Value::as_str) != Some(held.as_str()) {
-            list.insert(at, Value::String(held.clone()));
-        }
-        record.set_duplicates(platform, tenant, list)?;
+        set_aside(record, platform, tenant, Some(held.clone()), None)?;
         former = Some(held);
         Ok(Some(()))
     })
@@ -406,33 +420,12 @@ pub fn inflight_sysdig(
     inflight_write(fs, workspace, object_uuid, |record| {
         let former = record.sysdig_binding(tenant);
         let (binding, pending) = over_shard(binding, former.as_ref(), shards.as_ref(), ended);
-        let named = |id: &str| {
-            [Some(&binding), shards.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|bound| names(bound, id))
-        };
-        // A displaced id stays under `displaced`.
-        let displaced = |id: &str| lists(sysdig_displaced(record, tenant), id);
-        let held = sysdig_duplicates(record, tenant).to_vec();
         let mut taken_back = binding.clone();
-        keep_listed_policies(&mut taken_back, &held);
+        keep_listed_policies(&mut taken_back, sysdig_duplicates(record, tenant));
         // A displaced rule the run takes back is its own again (#4785).
         keep_listed_policies(&mut taken_back, sysdig_displaced(record, tenant));
-        let mut list: Vec<Value> = held
-            .iter()
-            .filter(|listed| !named(id_of(listed)))
-            .cloned()
-            .collect();
-        for left in former.iter().flat_map(each_named).chain(pending) {
-            if !named(&left.id)
-                && !ended.holds(&left.id)
-                && !displaced(&left.id)
-                && let Err(at) = list.binary_search_by(|listed| id_of(listed).cmp(&left.id))
-            {
-                list.insert(at, super::sysdig::object(&left.id, &left.recorded));
-            }
-        }
+        let left = former.iter().flat_map(each_named).chain(pending);
+        let list = left_listed(record, tenant, Some(&binding), shards.as_ref(), left, ended);
         // An entry of a rule the shard binds, on whatever tenant, or the
         // binding still replaces, may go, with what it knew of the rule's
         // policies and the shard does not.
@@ -518,10 +511,19 @@ fn release_taken_back(
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
     let id = binding.id.as_str();
-    if former.is_some() && record.get(platform, tenant) == former {
+    let slot = Slot {
+        shard: former,
+        shard_replaces: None,
+        bound: record.get(platform, tenant),
+        bound_replaces: None,
+        displaced: entries_of(sysdig_displaced(record, tenant)),
+        duplicates: entries_of(sysdig_duplicates(record, tenant)),
+    };
+    let step = slot.taken_back(id);
+    if step.unbinds {
         record.unbind(platform, tenant);
     }
-    if record.get(platform, tenant).is_none_or(|bound| bound == id) {
+    if step.unlists {
         let mut list = sysdig_duplicates(record, tenant).to_vec();
         list.retain(|entry| id_of(entry) != id);
         record.set_duplicates(platform, tenant.trim(), list)?;
@@ -531,7 +533,7 @@ fn release_taken_back(
 
 /// Takes *binding*'s rule out of the *record*'s `displaced`: a run took it
 /// back. A rule its entry was still replacing, which only that entry names,
-/// takes its place there.
+/// takes its place there ([`Slot::relists`]).
 fn take_displaced(
     record: &mut DeploymentRecord,
     tenant: &str,
@@ -539,18 +541,27 @@ fn take_displaced(
 ) -> Result<(), StateError> {
     let platform = super::sysdig::PLATFORM;
     let id = binding.id.as_str();
-    if !lists(sysdig_displaced(record, tenant), id) {
-        return Ok(());
-    }
     let (taken, mut displaced): (Vec<Value>, Vec<Value>) = sysdig_displaced(record, tenant)
         .iter()
         .cloned()
         .partition(|entry| id_of(entry) == id);
-    if let Some((old, entry)) = taken.first().and_then(super::retire::replaced)
-        && !names(binding, &old)
-        && !lists(&displaced, &old)
-        && !lists(sysdig_duplicates(record, tenant), &old)
-    {
+    let Some(entry) = taken.first() else {
+        return Ok(());
+    };
+    let slot = Slot {
+        shard: None,
+        shard_replaces: None,
+        bound: None,
+        bound_replaces: None,
+        displaced: entries_of(sysdig_displaced(record, tenant)),
+        duplicates: entries_of(sysdig_duplicates(record, tenant)),
+    };
+    let replaces = binding.recorded.replaces.as_ref();
+    let replaces = replaces.map(|old| old.id.as_str());
+    let relisted =
+        super::retire::replaced(entry).filter(|(old, _)| slot.relists(id, replaces, old));
+    drop(slot);
+    if let Some((_, entry)) = relisted {
         displaced.push(entry);
         displaced.sort_by(|a, b| id_of(a).cmp(id_of(b)));
     }
@@ -866,21 +877,49 @@ fn list_left(
     shards: Option<&SysdigBinding>,
     ended: &OffTenant,
 ) -> Result<(), StateError> {
-    let platform = super::sysdig::PLATFORM;
-    let named = |id: &str| shards.is_some_and(|shards| names(shards, id));
-    let mut list = sysdig_duplicates(record, tenant).to_vec();
-    list.retain(|listed| !named(id_of(listed)));
-    for left in each_named(older) {
-        let displaced = lists(sysdig_displaced(record, tenant), &left.id);
-        if !named(&left.id)
-            && !ended.holds(&left.id)
-            && !displaced
+    let list = left_listed(record, tenant, None, shards, each_named(older), ended);
+    record.set_duplicates(super::sysdig::PLATFORM, tenant.trim(), list)
+}
+
+/// The *record*'s `duplicates` on *tenant* once it binds *binding* beside
+/// *shards*, the shard's: without the rules either names, and with each of
+/// *left* that [`Slot::lists_left`] lists. `after_record` of `super::slot` is
+/// what this does to the ids.
+fn left_listed(
+    record: &DeploymentRecord,
+    tenant: &str,
+    binding: Option<&SysdigBinding>,
+    shards: Option<&SysdigBinding>,
+    left: impl IntoIterator<Item = SysdigBinding>,
+    ended: &OffTenant,
+) -> Vec<Value> {
+    fn ids(binding: Option<&SysdigBinding>) -> (Option<&str>, Option<&str>) {
+        let old = binding.and_then(|binding| binding.recorded.replaces.as_ref());
+        (
+            binding.map(|binding| binding.id.as_str()),
+            old.map(|old| old.id.as_str()),
+        )
+    }
+    let held = sysdig_duplicates(record, tenant);
+    let ((shard, shard_replaces), (bound, bound_replaces)) = (ids(shards), ids(binding));
+    let slot = Slot {
+        shard,
+        shard_replaces,
+        bound,
+        bound_replaces,
+        displaced: entries_of(sysdig_displaced(record, tenant)),
+        duplicates: entries_of(held),
+    };
+    let mut list = held.to_vec();
+    list.retain(|listed| !slot.in_use(id_of(listed)));
+    for left in left {
+        if slot.lists_left(&left.id, ended.holds(&left.id))
             && let Err(at) = list.binary_search_by(|listed| id_of(listed).cmp(&left.id))
         {
             list.insert(at, super::sysdig::object(&left.id, &left.recorded));
         }
     }
-    record.set_duplicates(platform, tenant.trim(), list)
+    list
 }
 
 /// The id the rule's inflight id record binds on *tenant* of *platform*, for
@@ -919,6 +958,29 @@ pub fn inflight_deleted(
         return Ok(());
     }
     inflight_unbound(fs, workspace, object_uuid, platform, tenant)
+}
+
+/// [`inflight_deleted`] for a rule deleted by the id its platform gave. A
+/// HarfangLab YARA file found by its marker and deleted leaves the Sigma rule
+/// the record binds on the tenant: that address goes to `duplicates`, for the
+/// staging cleanup (#4851).
+///
+/// # Errors
+///
+/// `deployment_state_write_failed`: the record cannot be used or written.
+pub fn inflight_forgotten(
+    fs: &dyn WriteFs,
+    workspace: &Path,
+    object_uuid: &str,
+    platform: &str,
+    tenant: &str,
+) -> Result<(), StateError> {
+    let sigma = DeploymentRecord::load(fs, workspace, object_uuid)
+        .is_ok_and(|record| record.sigma_address(platform, tenant).is_some());
+    if sigma {
+        return inflight_superseded(fs, workspace, object_uuid, platform, tenant).map(|_| ());
+    }
+    inflight_deleted(fs, workspace, object_uuid, platform, tenant)
 }
 
 /// The inflight id record's binding of *tenant* goes, with its changes (the
@@ -1664,8 +1726,8 @@ mod inflight_tests {
     use super::super::shard::{ExternalId, Shard};
     use super::super::sysdig::{OffTenant, Recorded, Replaced, SysdigBinding};
     use super::{
-        inflight_created, inflight_deleted, inflight_derived, inflight_superseded, inflight_sysdig,
-        inflight_unbound,
+        inflight_created, inflight_deleted, inflight_derived, inflight_forgotten,
+        inflight_superseded, inflight_sysdig, inflight_unbound,
     };
     use serde_json::{Value, json};
 
@@ -1809,6 +1871,57 @@ mod inflight_tests {
             record.duplicates["splunk"]["lab"],
             [json!("Rule - B"), json!("Rule - C")]
         );
+    }
+
+    /// A HarfangLab rule that turns from Sigma to YARA leaves its Sigma rule
+    /// on the tenant: the address, its uuid, goes to `duplicates` with the
+    /// changes that held it gone, and the file it takes back leaves the list
+    /// (#4851, #4852). A deleted file leaves the Sigma rule listed too.
+    #[test]
+    fn a_yara_file_bound_over_a_sigma_rule_sets_its_address_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let listed = |ws| {
+            DeploymentRecord::load(&OsFs, ws, UUID)
+                .unwrap()
+                .duplicates
+                .get("harfanglab")
+                .and_then(|tenants| tenants.get("lab"))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let file = |id: &str| ExternalId::Text(id.to_owned());
+        inflight_derived(&OsFs, ws, UUID, "harfanglab", "lab", UUID, &change(7)).unwrap();
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.sigma_address("harfanglab", "lab"), Some(UUID));
+        assert_eq!(record.stored_id("harfanglab", "lab"), None);
+        let bind = |id: &ExternalId| {
+            inflight_created(&OsFs, ws, UUID, "harfanglab", "lab", id, &change(41)).unwrap()
+        };
+        assert_eq!(bind(&file("src-A")), "src-A");
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.stored_id("harfanglab", "lab"), Some("src-A"));
+        assert_eq!(record.sigma_address("harfanglab", "lab"), None);
+        assert_eq!(record.changes_of("harfanglab", "lab"), [change(41)]);
+        assert_eq!(listed(ws), [json!(UUID)]);
+        // Sigma again: the file is set aside, and taken back after.
+        inflight_derived(&OsFs, ws, UUID, "harfanglab", "lab", UUID, &change(41)).unwrap();
+        assert_eq!(listed(ws), [json!("src-A")]);
+        bind(&file("src-A"));
+        assert_eq!(listed(ws), [json!(UUID)]);
+        // A file's own id gone for another is no copy left on the tenant.
+        bind(&file("src-B"));
+        assert_eq!(listed(ws), [json!(UUID)]);
+        inflight_forgotten(&OsFs, ws, UUID, "harfanglab", "lab").unwrap();
+        assert_eq!(listed(ws), [json!(UUID)]);
+        // A file found by its marker and deleted while the record binds the Sigma rule.
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        inflight_derived(&OsFs, ws, UUID, "harfanglab", "lab", UUID, &change(7)).unwrap();
+        inflight_forgotten(&OsFs, ws, UUID, "harfanglab", "lab").unwrap();
+        assert_eq!(listed(ws), [json!(UUID)]);
+        let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+        assert_eq!(record.get("harfanglab", "lab"), None);
     }
 
     /// A HarfangLab record may list the YARA id it binds under `duplicates`

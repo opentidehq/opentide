@@ -288,15 +288,18 @@ fn a_failed_sigma_write_reports_nothing() {
     );
 }
 
-/// A delete is not a write of the Sigma rule: no check.
+/// #4894: a delete of the Sigma rule names the YARA file a change of kind left too.
 #[test]
-fn a_sigma_delete_reports_nothing() {
+fn a_sigma_delete_names_the_yara_file_left() {
     let stand = Stand::new(
         SOURCE,
         holding(200, vec![file("own", Some("yara-src"), SIGMA)]),
     );
     stand.deploy(yara_create()).unwrap();
     let done = stand.deploy(sigma(Operation::Delete)).unwrap();
-    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
-    assert!(!notes(&done).iter().any(|(name, _)| *name == RULE_LEFTOVER));
+    let warned: Vec<&str> = done.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(warned, [RULE_LEFTOVER]);
+    let message = &done.warnings[0].message;
+    assert!(message.contains("the rule is retired"), "{message}");
+    assert!(message.contains("YARA file own"), "{message}");
 }
