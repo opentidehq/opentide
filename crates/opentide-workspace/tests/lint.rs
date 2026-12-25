@@ -2271,6 +2271,41 @@ mod lint {
         );
     }
 
+    /// The workspace of [`readers`] with these files in its configuration folder.
+    fn configured(files: &[(&str, &str)]) -> Workspace {
+        let fs = Arc::new(readers());
+        for (path, text) in files {
+            fs.write(format!("/ws/.opentide/configurations/{path}"), *text);
+        }
+        let roots = RootOptions {
+            repo: Some(ROOT.into()),
+            cwd: ROOT.into(),
+            ..RootOptions::default()
+        };
+        Workspace::open(fs, opentide_workspace::Options { roots }).unwrap()
+    }
+
+    /// `--plan` knows it too, and has one row for the lint, not one for each case.
+    #[test]
+    fn a_plan_has_an_unknown_table_at_the_level_the_workspace_gives_it() {
+        let row = |files: &[(&str, &str)]| {
+            let file = Path::new("/ws/objects/rules/a.yaml");
+            let plan = configured(files).lint_plan(&LintConfig::default(), file, None);
+            let plan = plan.unwrap();
+            let lints = plan.blocks[0].lints.iter();
+            lints
+                .filter(|lint| lint.code == "kql_unknown_table")
+                .map(|lint| (lint.level, lint.from.clone()))
+                .collect::<Vec<_>>()
+        };
+        let none = "default: the workspace has no visibility.toml".to_owned();
+        assert_eq!(row(&[]), [("info", none)]);
+        assert_eq!(
+            row(&[("visibility.toml", "")]),
+            [("warning", "default".to_owned())]
+        );
+    }
+
     /// The levels a host asks for know whether the workspace has a
     /// `visibility.toml`, or are told that it supplies one.
     #[test]
@@ -2280,19 +2315,7 @@ mod lint {
             let found = levels.level_of(None, "kql_unknown_table", false, &[], None);
             found.unwrap().level.name()
         };
-        let levels = |files: &[(&str, &str)]| {
-            let fs = Arc::new(workspace());
-            for (path, text) in files {
-                fs.write(format!("/ws/.opentide/configurations/{path}"), *text);
-            }
-            let roots = RootOptions {
-                repo: Some(ROOT.into()),
-                cwd: ROOT.into(),
-                ..RootOptions::default()
-            };
-            let options = opentide_workspace::Options { roots };
-            Levels::of_configuration(&Workspace::open(fs, options).unwrap())
-        };
+        let levels = |files: &[(&str, &str)]| Levels::of_configuration(&configured(files));
         let settings = ("lint.toml", "[codes]\nkql_unknown_table = \"advisory\"\n");
         assert_eq!(level(&levels(&[])), "info");
         assert_eq!(level(&levels(&[("visibility.toml", "")])), "warning");
