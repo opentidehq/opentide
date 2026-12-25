@@ -6,7 +6,6 @@ use crate::check::Cx;
 use crate::tree::Node;
 use opentide_core::{CompletionItem, CompletionKind, Diagnostic, codes};
 use serde::Deserialize;
-use std::borrow::Cow;
 use std::sync::OnceLock;
 
 fn fields_toml() -> &'static str {
@@ -75,51 +74,36 @@ pub fn near_miss(name: &str) -> Option<&'static Field> {
     field(best)
 }
 
-/// The fields whose value may be an IPv4 network, written bare.
+/// The fields whose value may be an IPv4 network, written bare. Carbon Black
+/// Cloud documents `netconn_ipv4:192.168.0.0/24` (Developer Network, "Search
+/// Fields", "IPv4 Address Tokenization").
 const IPV4_FIELDS: [&str; 4] = [
-    "netconn_ipv4:",
-    "netconn_local_ipv4:",
-    "netconn_remote_ipv4:",
-    "netconn_proxy_ipv4:",
+    "netconn_ipv4",
+    "netconn_local_ipv4",
+    "netconn_remote_ipv4",
+    "netconn_proxy_ipv4",
 ];
 
-/// `text` with the `/` of each IPv4 network on a netconn field written `_`, at
-/// the same byte offsets. Carbon Black Cloud documents
-/// `netconn_ipv4:192.168.0.0/24` (Developer Network, "Search Fields"); read by
-/// Lucene's grammar, that `/` would open a regular expression that never
-/// closes.
-pub(crate) fn mask_networks(text: Cow<'_, str>) -> Cow<'_, str> {
-    let slashes: Vec<usize> = IPV4_FIELDS
-        .iter()
-        .flat_map(|field| text.match_indices(field))
-        .filter_map(|(at, field)| network_slash(&text, at, at + field.len()))
-        .collect();
-    if slashes.is_empty() {
-        return text;
-    }
-    let masked = text
-        .char_indices()
-        .map(|(at, c)| if slashes.contains(&at) { '_' } else { c })
-        .collect();
-    Cow::Owned(masked)
+/// Whether `name` is a field whose value may be a bare IPv4 network.
+pub(crate) fn holds_ipv4(name: &str) -> bool {
+    IPV4_FIELDS.contains(&name)
 }
 
-/// Where the `/` stands in the network after the field at `at`, whose value
-/// starts at `value`: `None` when the clause is not `<field>:a.b.c.d/n`, whole.
-fn network_slash(text: &str, at: usize, value: usize) -> Option<usize> {
-    let before = text.get(..at)?.chars().next_back();
-    if before.is_some_and(|c| !(c.is_whitespace() || "(-+!".contains(c))) {
-        return None;
-    }
-    let rest = text.get(value..)?;
-    let end = rest
-        .find(|c: char| c.is_whitespace() || c == ')' || c == '^')
-        .unwrap_or(rest.len());
-    let (address, prefix) = rest.get(..end)?.split_once('/')?;
-    address.parse::<std::net::Ipv4Addr>().ok()?;
-    let digits = !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit());
-    let bits = prefix.parse::<u8>().ok()?;
-    (digits && bits <= 32).then_some(value + address.len())
+/// The end of the IPv4 network whose address is the term `start..end`: past its
+/// `/` and its length, 0 to 32. `None` when the value is not `a.b.c.d/n`, whole:
+/// white space, `)`, `^` or the end follows it.
+pub(crate) fn network_end(text: &str, start: usize, end: usize) -> Option<usize> {
+    let length = text.get(end..)?.strip_prefix('/')?;
+    text.get(start..end)?.parse::<std::net::Ipv4Addr>().ok()?;
+    let digits = length
+        .bytes()
+        .take(3)
+        .take_while(u8::is_ascii_digit)
+        .count();
+    let bits = length.get(..digits)?.parse::<u8>().ok()?;
+    let next = length.get(digits..)?.chars().next();
+    let whole = next.is_none_or(|c| crate::lexer::is_ws(c) || c == ')' || c == '^');
+    (bits <= 32 && whole).then_some(end + 1 + digits)
 }
 
 /// `cbc_unknown_field` on a `field_name` node that misspells a catalog field.

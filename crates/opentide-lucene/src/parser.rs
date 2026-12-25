@@ -4,6 +4,7 @@
 //! precedence, so a run of clauses and operators is one flat n-ary
 //! `BooleanQuery`, however long.
 
+use crate::Dialect;
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_parse::{
@@ -14,8 +15,8 @@ use vstd::prelude::*;
 /// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`,
 /// #2944).
 #[verus_verify]
-fn input(source: &str, grammar: Grammar) -> Input<'_> {
-    Input::new(source, lex(source), grammar)
+fn input(source: &str, networks: bool, grammar: Grammar) -> Input<'_> {
+    Input::new(source, lex(source, networks), grammar)
 }
 
 /// Nesting (`(`) deeper than this is one error. The tree-sitter engine took
@@ -65,19 +66,24 @@ const OR: TokenSet = K::set(&[K::OrKw, K::PipePipe]);
 const BOUNDS: TokenSet = K::set(&[K::RangeTerm, K::Phrase]);
 const CLOSERS: TokenSet = K::set(&[K::RBracket, K::RBrace]);
 
-/// Parses `source`.
+/// Parses `source`, as Elasticsearch reads it.
 pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
-    let parse = with_events(source, built);
+    parse_in(source, Dialect::Elastic)
+}
+
+/// Parses `source` as `dialect` reads it.
+pub(crate) fn parse_in(source: &str, dialect: Dialect) -> (SyntaxNode, Parse) {
+    let parse = with_events(source, dialect, built);
     (SyntaxNode::new_root(parse.green.clone()), parse)
 }
 
-/// Whether [`parse`] reports no error. Every error the grammar records is
+/// Whether [`parse_in`] reports no error. Every error the grammar records is
 /// one of the tree's, so a text with one is rejected without building the
 /// tree (ADR 0014 §4). A text with none is built, as a backstop for the
 /// errors only the build finds (a tree too deep, unbalanced events); the
 /// grammar's own depth limit fires before either today.
-pub(crate) fn accepts(source: &str) -> bool {
-    with_events(source, |input, events| {
+pub(crate) fn accepts(source: &str, dialect: Dialect) -> bool {
+    with_events(source, dialect, |input, events| {
         !events.iter().any(|e| matches!(e, Event::Error { .. }))
             && built(input, events).errors.is_empty()
     })
@@ -85,14 +91,18 @@ pub(crate) fn accepts(source: &str) -> bool {
 
 /// `f` of the grammar's events over `source`, before the tree is built.
 #[inline]
-fn with_events<R>(source: &str, f: impl FnOnce(&Input<'_>, Vec<Event>) -> R) -> R {
+fn with_events<R>(
+    source: &str,
+    dialect: Dialect,
+    f: impl FnOnce(&Input<'_>, Vec<Event>) -> R,
+) -> R {
     let grammar = Grammar {
         eof: K::Eof.raw(),
         error: K::Error.raw(),
         trivia: const { K::set(&[K::Whitespace]) },
         max_depth: MAX_DEPTH,
     };
-    let input = input(source, grammar);
+    let input = input(source, dialect.bare_networks(), grammar);
     let mut p = Parser::new(&input);
     let root = p.start();
     query(&mut p);
@@ -460,7 +470,7 @@ mod tests {
         let (mut accepted, mut rejected) = (0, 0);
         for source in &sources {
             let expected = parse(source).1.errors.is_empty();
-            assert_eq!(accepts(source), expected, "{source:?}");
+            assert_eq!(accepts(source, Dialect::Elastic), expected, "{source:?}");
             if expected {
                 accepted += 1;
             } else {

@@ -10,26 +10,9 @@ use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, Severity, codes};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_from_spans, tokens_in};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{ascii_alnum, backslashes_before, splice, starts_escape};
-use std::borrow::Cow;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
-
-/// `source` as the dialect's product reads it, at the same byte offsets, and
-/// whether its lines were joined: Carbon Black deploy collapses newlines to
-/// spaces, and the `/` of its networks is no regexp ([`carbon_black::mask_networks`]).
-fn read_as(source: &str, dialect: Dialect) -> (Cow<'_, str>, bool) {
-    if dialect != Dialect::CarbonBlack {
-        return (Cow::Borrowed(source), false);
-    }
-    let joined = source.contains(['\n', '\r']);
-    let spaced = if joined {
-        source.replace(['\n', '\r'], " ").into()
-    } else {
-        Cow::Borrowed(source)
-    };
-    (carbon_black::mask_networks(spaced), joined)
-}
 
 #[expect(
     clippy::expect_used,
@@ -37,9 +20,15 @@ fn read_as(source: &str, dialect: Dialect) -> (Cow<'_, str>, bool) {
 )]
 pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
-    let (read, joined) = read_as(source, dialect);
-    let text: &str = &read;
-    let tree = Tree::parse(text);
+    // Carbon Black deploy collapses newlines to spaces; same byte offsets.
+    let joined;
+    let text = if dialect == Dialect::CarbonBlack && source.contains(['\n', '\r']) {
+        joined = source.replace(['\n', '\r'], " ");
+        joined.as_str()
+    } else {
+        source
+    };
+    let tree = Tree::parse_in(text, dialect);
     let root = tree.root();
     let lines = LineIndex::new(text);
     let range = |span: ByteSpan| lines.range(span);
@@ -65,7 +54,7 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
     };
     // One walk runs the checks and gathers the highlight's tokens, when the
     // highlight reads this text (ADR 0014 §5a).
-    let same_text = !joined;
+    let same_text = std::ptr::eq(text, source);
     let mut spans: Vec<(ByteSpan, &str)> = Vec::new();
     let mut highlight_token = |t: &rowan::SyntaxToken<syntax::Lucene>| {
         if same_text && let Some(capture) = capture(t) {
@@ -118,7 +107,7 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
     // The checks ran on the joined text, where every newline is a space:
     // move their ranges back onto the source's lines (same byte offsets), through the
     // joined text's line table: `position_to_offset` would scan it per finding (#2794).
-    if joined {
+    if !std::ptr::eq(text, source) {
         let source_lines = LineIndex::new(source);
         for d in &mut diagnostics {
             let start = lines.offset(d.range.start);
@@ -130,8 +119,7 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
         // `text` is `source`: its line table is `lines`.
         tokens_in(spec, &lines, &spans).unwrap_or_default()
     } else {
-        let masked = carbon_black::mask_networks(Cow::Borrowed(source));
-        highlight(spec, &Tree::parse(&masked).root, source)
+        highlight(spec, &Tree::parse_in(source, dialect).root, source)
     };
     AnalyzeResult {
         diagnostics,
