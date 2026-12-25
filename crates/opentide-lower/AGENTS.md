@@ -22,6 +22,7 @@ schemas and definitions are given to it, never fetched.
 | `pattern` | a pattern with `*` as a test of a whole value, proved |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
 | `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
+| `fill` | the holes of a row's expression, filled, proved: each argument stands where the row asks for it (`filling`), or a large one is written once (`once`) |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
 
@@ -80,6 +81,9 @@ read the modules in them.
 - A plan node says which members it writes (`made::nodes::is_node`), and `made::nodes` has a lemma for
   each kind that turns them into the plan the definition reads (`lemma_group_says`, …). Its conditions
   are the names of keys, so the proof that calls it takes them letter by letter (`letters!`).
+- A row's lowering has the contract of `Row::fill`: its expression with the arguments in its holes. The
+  proof of a language states what each row it uses means of any argument, and so covers a large one
+  that is written once, as the element of a list of one.
 - A language's proof (#5237) says that its predicate is true exactly when the query's meaning holds
   (`told::true_when`), of every row and environment. The meaning is `spec` functions over the
   language's plain tree, in a file of its own. It is written from the profile's answers and never from
