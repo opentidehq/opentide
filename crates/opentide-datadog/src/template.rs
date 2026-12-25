@@ -32,10 +32,13 @@ use opentide_spec::{
 };
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::is_white_space;
+#[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{
-    encode_utf8_valid_utf8, is_char_boundary, is_char_boundary_start_end_of_seq, valid_utf8,
+    decode_first_scalar, encode_utf8, encode_utf8_first_scalar, encode_utf8_valid_utf8,
+    is_char_boundary, is_char_boundary_start_end_of_seq, valid_utf8,
 };
 
 // The bytes `find_byte` has read on this thread: a test bounds the line-end searches of a long
@@ -150,12 +153,33 @@ fn is_digit(b: u8) -> bool {
         start < end ==> in_text(TemplateToken { start, end, class }, bytes),
     ensures
         lexed(final(out)@, bytes, end as int),
+        braces(final(out)@) == if start < end && class is Brace {
+            braces(old(out)@).push((start as int, end as int))
+        } else {
+            braces(old(out)@)
+        },
+        forall|k: int|
+            held(old(out)@, k) || start <= k < end ==> #[trigger] held(final(out)@, k),
 )]
 fn push(out: &mut Vec<TemplateToken>, start: usize, end: usize, class: TemplateClass) {
     if start < end {
         proof_decl! { let ghost before = out@; }
         out.push(TemplateToken { start, end, class });
         proof! {
+            reveal(braces);
+            assert(out@.drop_last() =~= before);
+            assert forall|k: int| held(before, k) || start <= k < end implies #[trigger] held(
+                out@,
+                k,
+            ) by {
+                if held(before, k) {
+                    let j = choose|j: int|
+                        0 <= j < before.len() && (#[trigger] before[j]).start <= k < before[j].end;
+                    assert(out@[j] == before[j]);
+                } else {
+                    assert(out@[before.len() as int].start <= k);
+                }
+            }
             assert forall|k: int| 0 <= k < out@.len() implies in_text(
                 #[trigger] out@[k],
                 bytes,
@@ -219,7 +243,8 @@ fn find_open(bytes: &[u8], from: usize) -> Option<usize> {
         Tracked(reads): Tracked<&mut Ghost<int>>
     ensures
         r matches Some(i) ==> from <= i && raw_close_at(bytes@, i as int),
-        r is None ==> forall|j: int| from <= j ==> !raw_close_at(bytes@, j),
+        forall|j: int|
+            from <= j && (r matches Some(i) ==> j < i) ==> !#[trigger] raw_close_at(bytes@, j),
         final(reads)@ <= old(reads)@ + 5 * (match r {
             Some(i) => i - from,
             None => dist(from as int, bytes@.len() as int),
@@ -418,10 +443,6 @@ fn char_end(bytes: &[u8], at: usize) -> usize {
 
 /// Whether the character at char boundary `at` is white space. Reads the character: at most
 /// four bytes.
-#[expect(
-    clippy::string_slice,
-    reason = "`at` is a char boundary: the precondition"
-)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
@@ -429,6 +450,7 @@ fn char_end(bytes: &[u8], at: usize) -> usize {
         at <= text.spec_bytes().len(),
         is_char_boundary(text.spec_bytes(), at as int),
     ensures
+        r == space_at(text.spec_bytes(), at as int),
         final(reads)@ == old(reads)@ + 4,
 )]
 fn is_space(text: &str, at: usize) -> bool {
@@ -437,7 +459,18 @@ fn is_space(text: &str, at: usize) -> bool {
         encode_utf8_valid_utf8(text@);
         is_char_boundary_start_end_of_seq(text.spec_bytes());
     }
-    match text[at..].chars().next() {
+    let rest = text.split_at(at).1;
+    proof! {
+        assert(rest.spec_bytes() =~= text.spec_bytes().subrange(
+            at as int,
+            text.spec_bytes().len() as int,
+        ));
+        assert(rest.spec_bytes() == encode_utf8(rest@));
+        if rest@.len() > 0 {
+            encode_utf8_first_scalar(rest@);
+        }
+    }
+    match rest.chars().next() {
         Some(c) => c.is_whitespace(),
         None => false,
     }
@@ -490,6 +523,7 @@ fn is_word(text: &str, at: usize) -> bool {
         is_char_boundary(text.spec_bytes(), to as int),
     ensures
         from <= r <= to,
+        r == skip_ref(text.spec_bytes(), from as int, to as int),
         is_char_boundary(text.spec_bytes(), r as int),
         final(reads)@ <= old(reads)@ + 5 * (r - from) + 4,
 )]
@@ -512,7 +546,8 @@ fn skip_space(text: &str, from: usize, to: usize) -> usize {
             from <= k <= to <= bytes@.len(),
             is_char_boundary(bytes@, k as int),
             is_char_boundary(bytes@, to as int),
-            more ==> k < to,
+            more == (k < to && space_at(bytes@, k as int)),
+            skip_ref(bytes@, k as int, to as int) == skip_ref(bytes@, from as int, to as int),
             reads@ <= old(reads)@ + 5 * (k - from) + 4,
         decreases to - k,
     ))]
@@ -714,6 +749,7 @@ fn is_else(bytes: &[u8], from: usize, to: usize) -> bool {
     ensures
         forall|k: int| 0 <= k < out@.len() ==> in_text(#[trigger] out@[k], text.spec_bytes()),
         sorted_disjoint(spans(out@)),
+        braces(out@) == tags_ref(text.spec_bytes(), 0),
 )]
 pub fn tokens(text: &str) -> Vec<TemplateToken> {
     proof_with! { => Ghost(_reads) }
@@ -739,6 +775,7 @@ pub fn tokens(text: &str) -> Vec<TemplateToken> {
     ensures
         forall|k: int| 0 <= k < r@.len() ==> in_text(#[trigger] r@[k], text.spec_bytes()),
         sorted_disjoint(spans(r@)),
+        braces(r@) == tags_ref(text.spec_bytes(), 0),
         r_ghost@ <= 40 * (text.spec_bytes().len() as int) + 10,
 )]
 fn tokens_counted(text: &str) -> Vec<TemplateToken> {
@@ -754,6 +791,8 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
     // A line break, or the end, found for an earlier tag (`searched`).
     let mut newline = len;
     let mut searched = false;
+    // Where that search began.
+    proof_decl! { let ghost mut searched_at: int = 0; }
     // No `{{{{/` starts at or after `dead_from`, once a search found none (`dead`).
     let mut dead = false;
     proof_decl! { let ghost mut dead_from: int = 0; }
@@ -766,6 +805,10 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
     // Past the last opener's braces: no backslash run reaches back past it.
     proof_decl! { let ghost mut lo: int = 0; }
     proof_decl! { let tracked mut scan: Ghost<int> = Ghost(0); }
+    proof! {
+        reveal(braces);
+        assert(braces(out@) + tags_ref(b, 0) =~= tags_ref(b, 0));
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             b == bytes@,
@@ -779,6 +822,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
             is_char_boundary(b, b.len() as int),
             lexed(out@, b, at as int),
             0 <= lo <= at,
+            searched ==> 0 <= searched_at <= at && newline == line_ref(b, searched_at),
             lo == 0 || b[lo - 1] != 92u8,
             run@ <= lo,
             line@ <= if searched {
@@ -795,7 +839,9 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
             scan@ == 0,
         invariant_except_break
             main@ <= 32 * at,
+            braces(out@) + tags_ref(b, at as int) == tags_ref(b, 0),
         ensures
+            braces(out@) == tags_ref(b, 0),
             main@ <= 32 * len + 2,
         decreases b.len() - at,
     ))]
@@ -803,11 +849,16 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
         proof_decl! { let ghost main_before_open = main@; }
         proof_with! { Tracked(&mut main) }
         let found = find_open(bytes, at);
+        proof_decl! { let ghost from = at as int; }
+        proof_decl! { let ghost before = braces(out@); }
+        proof! { lemma_first_open(b, from, found); }
         #[expect(clippy::manual_let_else, reason = "Verus reads no `let ... else`")]
         let open = match found {
             Some(open) => open,
             None => {
                 proof! {
+                    reveal(tags_ref);
+                    assert(braces(out@) =~= braces(out@) + tags_ref(b, at as int));
                     // The scan for the next `{{` ran to the end: it is paid for by the bytes it
                     // passed.
                     assert(dist(at as int, len as int) <= len - at);
@@ -829,6 +880,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
             proof! {
                 // `find_open` read `2 * (open - at) + 2` bytes, and `at` moves to `open + 2`.
                 lo = open as int + 2;
+                lemma_escaped(b, from, open as int);
             }
             at = open + 2;
             continue;
@@ -843,6 +895,8 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
                 len == b.len(),
                 2 <= width <= 4,
                 open + width <= b.len(),
+                width >= 3 ==> b[open + 2] == 123u8,
+                width >= 4 ==> b[open + 3] == 123u8,
                 bytes@ == b,
                 valid_utf8(b),
                 is_char_boundary(b, (open + width) as int),
@@ -856,6 +910,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
             }
             width += 1;
         }
+        proof! { lemma_width(b, open as int, width as int); }
         let raw = width == 4;
         let body_start = open + width;
         // The first line break at or after `body_start`: the one found for an earlier tag, if
@@ -872,6 +927,9 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
             };
             searched = true;
             proof! {
+                lemma_first_byte(b, body_start as int, b.len() as int, 10u8, call_1);
+                lemma_line_end(b, body_start as int, call_1);
+                searched_at = body_start as int;
                 // The search began behind the last one's end, so it reads only past it.
                 assert(line@ <= if was_searched {
                     old_newline + 1
@@ -882,6 +940,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
         }
         let line_end = newline;
         proof! {
+            lemma_line(b, searched_at, body_start as int);
             if line_end < b.len() {
                 lemma_ascii_char(b, line_end as int);
             }
@@ -893,6 +952,7 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
             None => (line_end, false),
         };
         proof! {
+            lemma_first_close(b, body_start as int, line_end as int, width as int, call_2);
             if closed {
                 lemma_ascii_char(b, body_end as int);
                 assert(b[body_end as int] == 125u8);
@@ -917,19 +977,37 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
         proof! {
             lo = open as int + 2;
         }
+        proof! {
+            if !raw && closed {
+                lemma_next_plain(b, width as int, body_start as int, body_end as int, at as int);
+            }
+        }
         if raw && closed {
             // The text up to the matching `{{{{/` is not a template.
             proof_with! { Tracked(&mut main) }
             let first = skip_space(text, body_start, body_end);
             let is_closing = first < body_end && bytes[first] == b'/';
+            proof! {
+                if is_closing {
+                    lemma_next_plain(b, 4, body_start as int, body_end as int, at as int);
+                }
+            }
             if !is_closing {
                 if dead {
                     // No `{{{{/` starts at or after where an earlier search began, so none
                     // starts at or after `at`: the search would find none.
+                    proof! {
+                        lemma_first_raw(b, at as int, None);
+                        lemma_next_raw(b, body_start as int, body_end as int, at as int, None);
+                    }
                 } else {
                     proof_decl! { let ghost searched_from = at as int; }
                     proof_with! { Tracked(&mut scan) }
                     let call_3 = find_raw_close(bytes, at);
+                    proof! {
+                        lemma_first_raw(b, at as int, call_3);
+                        lemma_next_raw(b, body_start as int, body_end as int, at as int, call_3);
+                    }
                     match call_3 {
                         Some(n) => {
                             proof! {
@@ -950,6 +1028,19 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
                     proof! { scan = Ghost(0); }
                 }
             }
+        }
+        proof! {
+            let close = if closed {
+                Some(body_end as int)
+            } else {
+                None
+            };
+            assert(at == match close {
+                Some(end) => next_ref(b, width as int, body_start as int, end, end + width),
+                None => line_end as int,
+            });
+            lemma_tag(b, from, open as int, close, at as int, before, tags_ref(b, 0));
+            assert(braces(out@) =~= before + tag_braces(open as int, body_start as int, close));
         }
     }
     proof! {
@@ -983,6 +1074,12 @@ fn tokens_counted(text: &str) -> Vec<TemplateToken> {
         lexed(old(out)@, text.spec_bytes(), start as int),
     ensures
         lexed(final(out)@, text.spec_bytes(), end as int),
+        braces(final(out)@) == braces(old(out)@),
+        forall|k: int|
+            start <= k < end && is_char_boundary(text.spec_bytes(), k) && !space_at(
+                text.spec_bytes(),
+                k,
+            ) ==> #[trigger] held(final(out)@, k),
         final(reads)@ <= old(reads)@ + 23 * (end - start) + 9,
 )]
 fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<TemplateToken>) {
@@ -1002,6 +1099,12 @@ fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<Templ
             is_char_boundary(b, at as int),
             is_char_boundary(b, end as int),
             lexed(out@, b, at as int),
+            braces(out@) == braces(old(out)@),
+            forall|k: int|
+                start <= k < at && is_char_boundary(b, k) && !space_at(b, k) ==> #[trigger] held(
+                    out@,
+                    k,
+                ),
             // Each token costs at most 18 for each byte; the first word costs more, once.
             reads@ <= old(reads)@ + 18 * (at - start) + if first {
                 0
@@ -1019,6 +1122,13 @@ fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<Templ
         if call_1 {
             proof_with! { Ghost(end as int), Tracked(reads) }
             let call_2 = char_end(bytes, at);
+            proof! {
+                assert forall|k: int| at < k < call_2 implies !is_char_boundary(b, k) by {
+                    if is_char_boundary(b, k) {
+                        lemma_char_within(b, at as int, k);
+                    }
+                }
+            }
             at = call_2;
             continue;
         }
@@ -1219,6 +1329,398 @@ pub open spec fn lexed(tokens: Seq<TemplateToken>, bytes: Seq<u8>, at: int) -> b
     &&& forall|k: int| 0 <= k < tokens.len() ==> in_text(#[trigger] tokens[k], bytes)
     &&& forall|k: int| 0 <= k < tokens.len() - 1 ==> #[trigger] tokens[k].end <= tokens[k + 1].start
     &&& tokens.len() > 0 ==> tokens.last().end <= at
+}
+
+/// The ranges of the brace tokens, in order.
+#[verifier::opaque]
+pub open spec fn braces(tokens: Seq<TemplateToken>) -> Seq<(int, int)>
+    decreases tokens.len(),
+{
+    if tokens.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = braces(tokens.drop_last());
+        let last = tokens.last();
+        if last.class is Brace {
+            before.push((last.start as int, last.end as int))
+        } else {
+            before
+        }
+    }
+}
+
+/// Whether a token holds byte `k`.
+pub open spec fn held(tokens: Seq<TemplateToken>, k: int) -> bool {
+    exists|j: int| 0 <= j < tokens.len() && (#[trigger] tokens[j]).start <= k < tokens[j].end
+}
+
+/// Whether the character that starts at `i` is white space (`char::is_whitespace`).
+pub open spec fn space_at(bytes: Seq<u8>, i: int) -> bool {
+    let rest = bytes.subrange(i, bytes.len() as int);
+    rest.len() > 0 && exists|c: char| #[trigger]
+        is_white_space(c) && c as u32 == decode_first_scalar(rest)
+}
+
+/// `i` past the white space before `to`.
+pub open spec fn skip_ref(bytes: Seq<u8>, i: int, to: int) -> int
+    decreases to - i,
+{
+    if 0 <= i < to && to <= bytes.len() && space_at(bytes, i) && 0 < lead_width(bytes[i]) <= to
+        - i {
+        skip_ref(bytes, i + lead_width(bytes[i]), to)
+    } else {
+        i
+    }
+}
+
+/// The first `{{` at or after `i`.
+#[verifier::opaque]
+pub open spec fn first_open(bytes: Seq<u8>, i: int) -> Option<int>
+    decreases bytes.len() - i,
+{
+    if i + 1 >= bytes.len() {
+        None
+    } else if opens_at(bytes, i) {
+        Some(i)
+    } else {
+        first_open(bytes, i + 1)
+    }
+}
+
+/// The first `byte` in `i..to`.
+#[verifier::opaque]
+pub open spec fn first_byte(bytes: Seq<u8>, i: int, to: int, byte: u8) -> Option<int>
+    decreases to - i,
+{
+    if i >= to {
+        None
+    } else if bytes[i] == byte {
+        Some(i)
+    } else {
+        first_byte(bytes, i + 1, to, byte)
+    }
+}
+
+/// The first run of `width` closing braces that starts at or after `i` and ends by `to`.
+#[verifier::opaque]
+pub open spec fn first_close(bytes: Seq<u8>, i: int, to: int, width: int) -> Option<int>
+    decreases to - i,
+{
+    if i + width > to || width < 1 {
+        None
+    } else if closes_run(bytes, i, width) {
+        Some(i)
+    } else {
+        first_close(bytes, i + 1, to, width)
+    }
+}
+
+/// The first `{{{{/` at or after `i`.
+#[verifier::opaque]
+pub open spec fn first_raw(bytes: Seq<u8>, i: int) -> Option<int>
+    decreases bytes.len() - i,
+{
+    if i + 5 > bytes.len() {
+        None
+    } else if raw_close_at(bytes, i) {
+        Some(i)
+    } else {
+        first_raw(bytes, i + 1)
+    }
+}
+
+/// The end of the line that `i` is on.
+#[verifier::opaque]
+pub open spec fn line_ref(bytes: Seq<u8>, i: int) -> int {
+    match first_byte(bytes, i, bytes.len() as int, 10u8) {
+        Some(n) => n,
+        None => bytes.len() as int,
+    }
+}
+
+/// The braces that open a tag at `i`: two, three (`{{{`, unescaped) or four (`{{{{`, raw).
+#[verifier::opaque]
+pub open spec fn width_ref(bytes: Seq<u8>, i: int) -> int {
+    if i + 2 < bytes.len() && bytes[i + 2] == 123u8 {
+        if i + 3 < bytes.len() && bytes[i + 3] == 123u8 {
+            4
+        } else {
+            3
+        }
+    } else {
+        2
+    }
+}
+
+/// Where the text goes on after a tag whose body is `body..end` and whose closing braces end at
+/// `after`: a raw tag that is no closing one (`{{{{/raw}}}}`) hides the text up to the next `{{{{/`.
+#[verifier::opaque]
+pub open spec fn next_ref(bytes: Seq<u8>, width: int, body: int, end: int, after: int) -> int {
+    let first = skip_ref(bytes, body, end);
+    if width == 4 && !(first < end && bytes[first] == 47u8) {
+        match first_raw(bytes, after) {
+            Some(n) => n,
+            None => after,
+        }
+    } else {
+        after
+    }
+}
+
+/// The braces of the tags at or after `at`: what the brace tokens of [`tokens`] are held to. A tag
+/// opens at the first `{{` that no backslash escapes. Its body ends at as many closing braces, or,
+/// unclosed, at the end of its line. Each search starts afresh here; the code keeps what an earlier
+/// one found.
+#[verifier::opaque]
+pub open spec fn tags_ref(bytes: Seq<u8>, at: int) -> Seq<(int, int)>
+    decreases bytes.len() - at,
+{
+    match first_open(bytes, at) {
+        None => Seq::empty(),
+        Some(open) => if open < at || open + 1 >= bytes.len() {
+            Seq::empty()
+        } else if backslashes(bytes, open) % 2 == 1 {
+            tags_ref(bytes, open + 2)
+        } else {
+            let width = width_ref(bytes, open);
+            let body = open + width;
+            let line = line_ref(bytes, body);
+            match first_close(bytes, body, line, width) {
+                None => if !(at < line <= bytes.len()) {
+                    seq![(open, body)]
+                } else {
+                    seq![(open, body)] + tags_ref(bytes, line)
+                },
+                Some(end) => {
+                    let next = next_ref(bytes, width, body, end, end + width);
+                    if !(at < next <= bytes.len()) {
+                        seq![(open, body), (end, end + width)]
+                    } else {
+                        seq![(open, body), (end, end + width)] + tags_ref(bytes, next)
+                    }
+                },
+            }
+        },
+    }
+}
+
+/// The braces of the tag that opens at `open`, whose body starts at `body` and ends at `close`, or is
+/// unclosed.
+pub open spec fn tag_braces(open: int, body: int, close: Option<int>) -> Seq<(int, int)> {
+    match close {
+        Some(end) => seq![(open, body), (end, end + (body - open))],
+        None => seq![(open, body)],
+    }
+}
+
+/// An escaped `{{` opens no tag.
+proof fn lemma_escaped(bytes: Seq<u8>, at: int, open: int)
+    requires
+        first_open(bytes, at) == Some(open),
+        at <= open,
+        open + 1 < bytes.len(),
+        backslashes(bytes, open) % 2 == 1,
+    ensures
+        tags_ref(bytes, at) == tags_ref(bytes, open + 2),
+{
+    reveal(tags_ref);
+}
+
+/// One step of the scan: the tag at `open`, then the tags from `next` on.
+proof fn lemma_tag(
+    bytes: Seq<u8>,
+    at: int,
+    open: int,
+    close: Option<int>,
+    next: int,
+    before: Seq<(int, int)>,
+    all: Seq<(int, int)>,
+)
+    requires
+        first_open(bytes, at) == Some(open),
+        at <= open < next <= bytes.len(),
+        open + 1 < bytes.len(),
+        backslashes(bytes, open) % 2 == 0,
+        ({
+            let width = width_ref(bytes, open);
+            let body = open + width;
+            &&& close == first_close(bytes, body, line_ref(bytes, body), width)
+            &&& next == match close {
+                Some(end) => next_ref(bytes, width, body, end, end + width),
+                None => line_ref(bytes, body),
+            }
+        }),
+        before + tags_ref(bytes, at) == all,
+    ensures
+        (before + tag_braces(open, open + width_ref(bytes, open), close)) + tags_ref(bytes, next)
+            == all,
+{
+    reveal(tags_ref);
+    let tag = tag_braces(open, open + width_ref(bytes, open), close);
+    assert(tags_ref(bytes, at) =~= tag + tags_ref(bytes, next));
+    assert(before + (tag + tags_ref(bytes, next)) =~= (before + tag) + tags_ref(bytes, next));
+}
+
+/// A search's result as a position.
+pub open spec fn place(r: Option<usize>) -> Option<int> {
+    match r {
+        Some(n) => Some(n as int),
+        None => None,
+    }
+}
+
+/// What `find_open` returns is the first.
+proof fn lemma_first_open(bytes: Seq<u8>, i: int, r: Option<usize>)
+    requires
+        0 <= i,
+        r matches Some(n) ==> i <= n && opens_at(bytes, n as int),
+        forall|k: int|
+            i <= k < (match r {
+                Some(n) => n as int,
+                None => bytes.len() as int,
+            }) ==> !#[trigger] opens_at(bytes, k),
+    ensures
+        first_open(bytes, i) == place(r),
+    decreases bytes.len() - i,
+{
+    reveal(first_open);
+    if i + 1 < bytes.len() && !opens_at(bytes, i) {
+        lemma_first_open(bytes, i + 1, r);
+    }
+}
+
+/// What `find_byte` returns is the first.
+proof fn lemma_first_byte(bytes: Seq<u8>, i: int, to: int, byte: u8, r: Option<usize>)
+    requires
+        0 <= i,
+        to <= bytes.len(),
+        r matches Some(n) ==> i <= n < to && bytes[n as int] == byte,
+        forall|k: int|
+            i <= k < (match r {
+                Some(n) => n as int,
+                None => to,
+            }) ==> #[trigger] bytes[k] != byte,
+    ensures
+        first_byte(bytes, i, to, byte) == place(r),
+    decreases to - i,
+{
+    reveal(first_byte);
+    if i < to && bytes[i] != byte {
+        lemma_first_byte(bytes, i + 1, to, byte, r);
+    }
+}
+
+/// What `find_close` returns is the first.
+proof fn lemma_first_close(bytes: Seq<u8>, i: int, to: int, width: int, r: Option<usize>)
+    requires
+        0 <= i,
+        1 <= width,
+        to <= bytes.len(),
+        r matches Some(n) ==> i <= n && n + width <= to && closes_run(bytes, n as int, width),
+        forall|k: int|
+            i <= k && (match r {
+                Some(n) => k < n,
+                None => k + width <= to,
+            }) ==> !#[trigger] closes_run(bytes, k, width),
+    ensures
+        first_close(bytes, i, to, width) == place(r),
+    decreases to - i,
+{
+    reveal(first_close);
+    if i + width <= to && !closes_run(bytes, i, width) {
+        lemma_first_close(bytes, i + 1, to, width, r);
+    }
+}
+
+/// What `find_raw_close` returns is the first.
+proof fn lemma_first_raw(bytes: Seq<u8>, i: int, r: Option<usize>)
+    requires
+        0 <= i,
+        r matches Some(n) ==> i <= n && raw_close_at(bytes, n as int),
+        forall|k: int|
+            i <= k && (r matches Some(n) ==> k < n) ==> !#[trigger] raw_close_at(bytes, k),
+    ensures
+        first_raw(bytes, i) == place(r),
+    decreases bytes.len() - i,
+{
+    reveal(first_raw);
+    if i + 5 <= bytes.len() && !raw_close_at(bytes, i) {
+        lemma_first_raw(bytes, i + 1, r);
+    }
+}
+
+/// `find_byte` finds the end of the line.
+proof fn lemma_line_end(bytes: Seq<u8>, i: int, r: Option<usize>)
+    requires
+        first_byte(bytes, i, bytes.len() as int, 10u8) == place(r),
+    ensures
+        line_ref(bytes, i) == match r {
+            Some(n) => n as int,
+            None => bytes.len() as int,
+        },
+{
+    reveal(line_ref);
+}
+
+/// The loop that counts an opener's braces stops at `width`.
+proof fn lemma_width(bytes: Seq<u8>, open: int, width: int)
+    requires
+        2 <= width <= 4,
+        0 <= open,
+        open + width <= bytes.len(),
+        width >= 3 ==> bytes[open + 2] == 123u8,
+        width >= 4 ==> bytes[open + 3] == 123u8,
+        width < 4 && open + width < bytes.len() ==> bytes[open + width] != 123u8,
+    ensures
+        width_ref(bytes, open) == width,
+{
+    reveal(width_ref);
+}
+
+/// Where the text goes on after a tag that is not raw, or closes a raw one.
+proof fn lemma_next_plain(bytes: Seq<u8>, width: int, body: int, end: int, after: int)
+    requires
+        ({
+            let first = skip_ref(bytes, body, end);
+            width != 4 || first < end && bytes[first] == 47u8
+        }),
+    ensures
+        next_ref(bytes, width, body, end, after) == after,
+{
+    reveal(next_ref);
+}
+
+/// Where the text goes on after a raw tag.
+proof fn lemma_next_raw(bytes: Seq<u8>, body: int, end: int, after: int, r: Option<usize>)
+    requires
+        ({
+            let first = skip_ref(bytes, body, end);
+            !(first < end && bytes[first] == 47u8)
+        }),
+        first_raw(bytes, after) == place(r),
+    ensures
+        next_ref(bytes, 4, body, end, after) == match r {
+            Some(n) => n as int,
+            None => after,
+        },
+{
+    reveal(next_ref);
+}
+
+/// Two places with no line break between them are on one line.
+proof fn lemma_line(bytes: Seq<u8>, i: int, j: int)
+    requires
+        0 <= i <= j <= line_ref(bytes, i),
+        j <= bytes.len(),
+    ensures
+        line_ref(bytes, j) == line_ref(bytes, i),
+    decreases j - i,
+{
+    reveal(line_ref);
+    reveal(first_byte);
+    if i < j {
+        lemma_line(bytes, i + 1, j);
+    }
 }
 
 /// The distance from `from` to `to`, 0 when `from` is past it.

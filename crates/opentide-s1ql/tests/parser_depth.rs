@@ -385,8 +385,13 @@ fn a_method_chain_past_the_limit_is_one_error() {
         let source = format!("a{} = 1", ".b()".repeat(5_000));
         let errors = lossless(&source);
         assert!(errors <= 1, "{errors}");
-        let source = format!("f(){} = 1", ".g()".repeat(5_000));
-        assert!(lossless(&source) <= 1);
+        for source in [
+            format!("f(){} = 1", ".g()".repeat(5_000)),
+            format!("(a){} = 1", ".b.c()".repeat(5_000)),
+            "a[*].f(".repeat(5_000),
+        ] {
+            assert!(lossless(&source) <= 1, "{}", &source[..8]);
+        }
     });
 }
 
@@ -422,6 +427,7 @@ fn the_deepest_shapes_leave_room_for_larger_frames() {
             format!("{}a = 1{}", "(".repeat(FLOOR), ")".repeat(FLOOR)),
             format!("{}a{}", "lower(".repeat(FLOOR), ")".repeat(FLOOR)),
             format!("{}a{}", "lower(a).lower(".repeat(FLOOR), ")".repeat(FLOOR)),
+            format!("{}a{}", "a[*].len(".repeat(FLOOR), ")".repeat(FLOOR)),
             format!("{}q = 1{}", "a = b * (".repeat(FLOOR), ")".repeat(FLOOR)),
             format!("{}a{}", "a ? ".repeat(FLOOR - 1), " : b".repeat(FLOOR - 1)),
         ] {

@@ -1,0 +1,18 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/method_call__invalid.s1ql
+---
+QUERY@0..22
+  METHOD_CALL@0..22
+    FIELD@0..12
+      IDENT@0..9 "resources"
+      ACCESSOR@9..12
+        L_BRACK@9..10 "["
+        STAR@10..11 "*"
+        R_BRACK@11..12 "]"
+    IDENT@12..21 ".name.len"
+    ARG_LIST@21..22
+      L_PAREN@21..22 "("
+22..22: expected an argument
+22..22: missing `)` (expected R_PAREN)

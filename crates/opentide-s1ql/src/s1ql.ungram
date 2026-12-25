@@ -1,6 +1,6 @@
 // The tree of an S1QL 2.0 rule body (specs/languages/s1ql-1.0.md, "Grammar"), and of a hunt: a
-// PowerQuery pipeline (profile `search`). Every node from `Stage` on, and `Subquery`, `Lambda`,
-// `MethodCall`, `WhereClause` and `QuotedKey`, stands only in a hunt.
+// PowerQuery pipeline (profile `search`). Every node from `Stage` on but `MethodCall`, and so
+// `Subquery`, `Lambda`, `WhereClause` and `QuotedKey`, stands only in a hunt.
 //
 // Quoted names are the lexer's tokens (src/lexer.rs): `ident` is a run of name characters that is
 // no keyword (a field path, a function name); `number` is digits with `_` separators and an
