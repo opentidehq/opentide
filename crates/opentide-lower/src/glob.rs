@@ -72,28 +72,30 @@ pub fn literally(text: &str) -> String {
 /// A pattern as a module writes it.
 #[verus_spec(r =>
     ensures
-        r@ == pattern_of(marks@),
+        r@ == pattern_of(parts(marks@)),
 )]
 pub fn written(marks: &[Mark]) -> String {
     let mut out = String::new();
     let mut i = 0;
-    proof! { assert(marks@.skip(0) =~= marks@); }
+    proof_decl! { let ghost all = parts(marks@); }
+    proof! { assert(all.skip(0) =~= all); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= marks.len(),
-            out@ + pattern_of(marks@.skip(i as int)) =~= pattern_of(marks@),
+            all == parts(marks@),
+            out@ + pattern_of(all.skip(i as int)) =~= pattern_of(all),
         decreases marks.len() - i
     ))]
     while i < marks.len() {
-        proof_decl! { let ghost (before, rest) = (out@, marks@.skip(i as int)); }
+        proof_decl! { let ghost (before, rest) = (out@, all.skip(i as int)); }
         match &marks[i] {
             Mark::Is(text) => out.push_str(&literally(text)),
             Mark::Run => out.push('*'),
             Mark::One => out.push('?'),
         }
         proof! {
-            assert(rest[0] == marks@[i as int]);
-            assert(rest.skip(1) =~= marks@.skip(i + 1));
+            assert(rest[0] == part(marks@[i as int]));
+            assert(rest.skip(1) =~= all.skip(i + 1));
             assert(out@ + pattern_of(rest.skip(1)) =~= before + pattern_of(rest));
         }
         i += 1;
@@ -104,7 +106,7 @@ pub fn written(marks: &[Mark]) -> String {
 /// Whether a value is like a pattern, in a letter case.
 #[verus_spec(r =>
     ensures
-        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> true_when(w, r, at, is_like(v, marks@, case)),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> true_when(w, r, at, is_like(v, parts(marks@), case)),
 )]
 pub fn like(of: &Term, marks: &[Mark], case: Case) -> Predicate {
     let op = Op::Glob(Choice::of(case), Wildcards::StarMark);
@@ -112,15 +114,16 @@ pub fn like(of: &Term, marks: &[Mark], case: Case) -> Predicate {
     proof_decl! { let ghost given = seq![value]; }
     let r = test(own, op, vec![value]);
     proof! {
-        let text = pattern_of(marks@);
-        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) implies true_when(w, r, at, is_like(v, marks@, case)) by {
+        let all = parts(marks@);
+        let text = pattern_of(all);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) implies true_when(w, r, at, is_like(v, parts(marks@), case)) by {
             assert(worth(w, own, at, v));
             lemma_text_worth(w, value, at, text);
-            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, is_like(v, marks@, case)) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, is_like(v, parts(marks@), case)) by {
                 case.lemma_reads();
                 Wildcards::StarMark.lemma_reads();
                 lemma_tests_tell(w, p, own, op, given, at, v, seq![Value::Str(text)]);
-                lemma_like(w.env, w.module.tokenizers, v, marks@, case);
+                lemma_like(w.env, w.module.tokenizers, v, all, case);
             }
         }
     }
@@ -129,11 +132,35 @@ pub fn like(of: &Term, marks: &[Mark], case: Case) -> Predicate {
 
 verus! {
 
+/// A part of a pattern, as a language's meaning has it.
+pub ghost enum Part {
+    /// A text, each character as itself.
+    Is(Text),
+    /// `*`: any run of characters.
+    Run,
+    /// `?`: any one character.
+    One,
+}
+
+/// The part that a mark is.
+pub open spec fn part(of: Mark) -> Part {
+    match of {
+        Mark::Is(text) => Part::Is(text@),
+        Mark::Run => Part::Run,
+        Mark::One => Part::One,
+    }
+}
+
+/// The parts that some marks are.
+pub open spec fn parts(of: Seq<Mark>) -> Seq<Part> {
+    of.map_values(|one: Mark| part(one))
+}
+
 /// Whether one of a value's texts is a pattern's, in a letter case.
-pub open spec fn is_like(v: Value, marks: Seq<Mark>, case: Case) -> bool {
+pub open spec fn is_like(v: Value, of: Seq<Part>, case: Case) -> bool {
     exists|i: int|
         0 <= i < listed(one(v)).len() && (one(#[trigger] listed(one(v))[i]) matches Value::Str(s)
-            && glob(fold(case, s), shape(marks, case)))
+            && glob(fold(case, s), shape(of, case)))
 }
 
 /// A text in a pattern: a `\` before each `\`, `*` and `?`.
@@ -150,17 +177,17 @@ pub open spec fn escaped(text: Text) -> Text
 }
 
 /// A pattern as a text.
-pub open spec fn pattern_of(marks: Seq<Mark>) -> Text
-    decreases marks.len(),
+pub open spec fn pattern_of(of: Seq<Part>) -> Text
+    decreases of.len(),
 {
-    if marks.len() == 0 {
+    if of.len() == 0 {
         Seq::empty()
     } else {
-        (match marks[0] {
-            Mark::Is(text) => escaped(text@),
-            Mark::Run => seq!['*'],
-            Mark::One => seq!['?'],
-        }) + pattern_of(marks.skip(1))
+        (match of[0] {
+            Part::Is(text) => escaped(text),
+            Part::Run => seq!['*'],
+            Part::One => seq!['?'],
+        }) + pattern_of(of.skip(1))
     }
 }
 
@@ -176,17 +203,17 @@ pub open spec fn letters(text: Text, case: Case) -> Seq<Piece>
 }
 
 /// What a pattern asks for, part by part.
-pub open spec fn shape(marks: Seq<Mark>, case: Case) -> Seq<Piece>
-    decreases marks.len(),
+pub open spec fn shape(of: Seq<Part>, case: Case) -> Seq<Piece>
+    decreases of.len(),
 {
-    if marks.len() == 0 {
+    if of.len() == 0 {
         Seq::empty()
     } else {
-        (match marks[0] {
-            Mark::Is(text) => letters(text@, case),
-            Mark::Run => seq![Piece::Run],
-            Mark::One => seq![Piece::One],
-        }) + shape(marks.skip(1), case)
+        (match of[0] {
+            Part::Is(text) => letters(text, case),
+            Part::Run => seq![Piece::Run],
+            Part::One => seq![Piece::One],
+        }) + shape(of.skip(1), case)
     }
 }
 
@@ -217,18 +244,18 @@ proof fn lemma_escaped(text: Text, rest: Text, case: Case)
 }
 
 /// The definition reads a pattern as its parts.
-pub proof fn lemma_pattern(marks: Seq<Mark>, case: Case)
+pub proof fn lemma_pattern(of: Seq<Part>, case: Case)
     ensures
-        pieces(pattern_of(marks), Wildcards::StarMark, case) =~= shape(marks, case),
-    decreases marks.len(),
+        pieces(pattern_of(of), Wildcards::StarMark, case) =~= shape(of, case),
+    decreases of.len(),
 {
-    if marks.len() > 0 {
-        let behind = pattern_of(marks.skip(1));
-        lemma_pattern(marks.skip(1), case);
-        match marks[0] {
-            Mark::Is(text) => lemma_escaped(text@, behind, case),
+    if of.len() > 0 {
+        let behind = pattern_of(of.skip(1));
+        lemma_pattern(of.skip(1), case);
+        match of[0] {
+            Part::Is(text) => lemma_escaped(text, behind, case),
             _ => {
-                let all = pattern_of(marks);
+                let all = pattern_of(of);
                 assert(all.skip(1) =~= behind);
                 assert(all[0] == '*' || all[0] == '?');
             },
@@ -237,7 +264,7 @@ pub proof fn lemma_pattern(marks: Seq<Mark>, case: Case)
 }
 
 /// The definition's test of a pattern is what this says it is.
-proof fn lemma_like(e: Env, own: Map<Text, Text>, v: Value, marks: Seq<Mark>, case: Case)
+proof fn lemma_like(e: Env, own: Map<Text, Text>, v: Value, of: Seq<Part>, case: Case)
     ensures
         one_meets(
             e,
@@ -245,29 +272,26 @@ proof fn lemma_like(e: Env, own: Map<Text, Text>, v: Value, marks: Seq<Mark>, ca
             means::Op::Glob(means::Choice::Set(Wildcards::StarMark)),
             case,
             v,
-            seq![Value::Str(pattern_of(marks))],
-        ) == is_like(v, marks, case),
+            seq![Value::Str(pattern_of(of))],
+        ) == is_like(v, of, case),
 {
     reveal(on_texts);
     let op = means::Op::Glob(means::Choice::Set(Wildcards::StarMark));
-    let (all, asked) = (listed(one(v)), Value::Str(pattern_of(marks)));
-    lemma_pattern(marks, case);
+    let (all, asked) = (listed(one(v)), Value::Str(pattern_of(of)));
+    lemma_pattern(of, case);
     assert forall|i: int| 0 <= i < all.len() implies (compare(
         e,
         own,
         plain(op, case),
         #[trigger] all[i],
         asked,
-    ) is True) == (one(all[i]) matches Value::Str(s) && glob(
-        fold(case, s),
-        shape(marks, case),
-    )) by {}
+    ) is True) == (one(all[i]) matches Value::Str(s) && glob(fold(case, s), shape(of, case))) by {}
     let values = seq![asked];
-    if is_like(v, marks, case) {
+    if is_like(v, of, case) {
         let i = choose|i: int|
             0 <= i < all.len() && (one(#[trigger] all[i]) matches Value::Str(s) && glob(
                 fold(case, s),
-                shape(marks, case),
+                shape(of, case),
             ));
         assert(compare(e, own, plain(op, case), all[i], values[0]) is True);
     }
