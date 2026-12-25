@@ -1041,6 +1041,44 @@ fn outer_joins_belong_to_a_search() {
     assert!(has(&search_codes(&long), codes::YARAL_MATCH_WINDOW));
 }
 
+/// A join belongs to the events: anywhere else nothing would read it.
+#[test]
+fn a_join_outside_the_events_is_an_error() {
+    let events = "$e.metadata.event_type = \"USER_LOGIN\"\n$h = $e.principal.hostname\n";
+    for join in [
+        "left join $e.principal.hostname = %hosts.name",
+        "cross join $e, $f",
+    ] {
+        for section in [
+            format!("outcome:\n  $c = count($e.metadata.id)\n  {join}\n"),
+            format!("outcome:\n  $c = count($e.metadata.id)\ncondition:\n  {join}\n"),
+        ] {
+            let found = search_codes(&format!("{events}match:\n  $h over 1h\n{section}"));
+            assert!(
+                has(&found, codes::YARAL_PARSE_ERROR),
+                "{section}: {found:?}"
+            );
+        }
+    }
+}
+
+/// The error of a join's side names what may stand there, not what does.
+#[test]
+fn a_wrong_side_of_a_join_says_what_is_expected() {
+    let message = |text: &str| {
+        analyze_with(text, &Context::SEARCH)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let list = message("left join %hosts = $e.principal.hostname");
+    assert!(list.contains("%table.column"), "{list}");
+    let literal = message("left join \"x\" = $e.principal.hostname");
+    assert!(literal.contains("$e.field"), "{literal}");
+}
+
 /// `nocase` and the list of an `in` end what they belong to (#5219).
 #[test]
 fn nothing_arithmetic_follows_a_comparison() {

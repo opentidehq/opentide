@@ -497,23 +497,27 @@ impl<'s> Checker<'s> {
     /// `cross join` joins the stages of a multi-stage search, which a rule does
     /// not have, and `left join` and `right join` are a search's too.
     fn search_joins(&mut self, sections: &[Section]) {
-        if self.profile != Profile::Rule {
-            return;
-        }
+        let rule = self.profile == Profile::Rule;
         let mut joins = Vec::new();
         for s in sections {
+            if !rule && s.name == "events" {
+                continue;
+            }
             joins.extend(
                 self.under(&s.node)
-                    .filter(|n| matches!(n.kind(), K::CROSS_JOIN | K::OUTER_JOIN)),
+                    .filter(|n| matches!(n.kind(), K::CROSS_JOIN | K::OUTER_JOIN))
+                    .map(|n| (s.name, n)),
             );
         }
-        for join in joins {
-            let why = if join.kind() == K::CROSS_JOIN {
-                "`cross join` belongs to a multi-stage search; a rule joins events through placeholders"
+        for (section, join) in joins {
+            let why = if !rule {
+                format!("a join belongs to the events of a search, not to `{section}`")
+            } else if join.kind() == K::CROSS_JOIN {
+                "`cross join` belongs to a multi-stage search; a rule joins events through placeholders".to_owned()
             } else {
-                "`left join` and `right join` belong to a search; a rule compares the two sides with `=`, and `#table >= 0` in `condition` keeps the events that match no row"
+                "`left join` and `right join` belong to a search; a rule compares the two sides with `=`, and `#table >= 0` or `#event >= 0` in `condition` keeps the events that match nothing".to_owned()
             };
-            self.error(codes::YARAL_PARSE_ERROR, why.to_string(), at(&join));
+            self.error(codes::YARAL_PARSE_ERROR, why, at(&join));
         }
     }
 

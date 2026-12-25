@@ -43,7 +43,7 @@ Errors are what Google's compiler refuses. **Page** is Google's page the check f
 
 | Code | Condition | Page | Test |
 |------|-----------|------|------|
-| `yaral_parse_error` | Syntax error; a second `rule` in one text; `cross join`, `left join` or `right join` in a rule (they are a search's); an arithmetic operator after `nocase` or after the list of an `in` | `yara-l/getting-started` | `codes.rs` `parse_error` |
+| `yaral_parse_error` | Syntax error; a second `rule` in one text; `cross join`, `left join` or `right join` in a rule, or outside the events of a search; `+`, `*`, `/` or `%` after `nocase` or after the list of an `in` | `yara-l/getting-started` | `codes.rs` `parse_error` |
 | `yaral_section_header` | A block section text holds a section label, a `rule` header, or a line that is only a brace | `investigation/data-tables` (deploy writes the labels) | `google_secops.rs` `invalid_fixtures_report_their_code` (`rule-google-secops-section-header.yaml`); `google_secops.rs` unit `section_headers` |
 | `yaral_section_empty` | A block section key is `null` (a plain scalar starting with `#` is a YAML comment, and the message says so), blank, or a collection | yara-l-1.0 | `invalid_fixtures_report_their_code` (`rule-google-secops-condition-comment.yaml`) |
 | `yaral_section_alias` | A block section key is a YAML alias | yara-l-1.0 | `google_secops.rs` `an_aliased_section_is_reported` |

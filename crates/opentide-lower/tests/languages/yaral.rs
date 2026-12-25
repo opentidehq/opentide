@@ -58,6 +58,8 @@ const OTHERS: &[(&str, &[&str])] = &[
             "setup",
             "stage",
             "cross join",
+            "left join",
+            "right join",
         ],
     ),
     (
@@ -81,6 +83,24 @@ fn census() {
 #[test]
 fn cases() {
     common::cases(profile().unwrap(), |case| lower(&case.query));
+}
+
+/// An outer join is never read as an inner one, wherever it is written.
+#[test]
+fn an_outer_join_is_a_box_in_every_section() {
+    let events = "$e.metadata.event_type = \"USER_LOGIN\"\n$h = $e.principal.hostname\n$h = $f.principal.hostname\n";
+    let join = "left join $e.principal.hostname = $f.principal.hostname\n";
+    for query in [
+        format!("{events}{join}match:\n $h over 1h\noutcome:\n $c = count($e.metadata.id)\n"),
+        format!("{events}match:\n $h over 1h\noutcome:\n $c = count($e.metadata.id)\n {join}"),
+        format!(
+            "{events}match:\n $h over 1h\noutcome:\n $c = count($e.metadata.id)\ncondition:\n {join}"
+        ),
+    ] {
+        let lowered = lower(&query).unwrap();
+        let module = lowered.module.write();
+        assert!(module.contains("yaral.outer_join"), "{query}\n{module}");
+    }
 }
 
 #[test]

@@ -110,7 +110,8 @@ fn outer_join(p: &mut P<'_>, side: K) {
 /// A side of an outer join: a field or a data table's column. `false` (and an
 /// error) when none is there.
 fn join_side(p: &mut P<'_>) -> bool {
-    if !p.at(K::REF_LIST_TOKEN) {
+    // `current`, not `at`: the error of a wrong side is `field_ref`'s, not "expected a reference list".
+    if p.current() != K::REF_LIST_TOKEN {
         return field_ref(p);
     }
     if p.nth(1) != K::DOT {

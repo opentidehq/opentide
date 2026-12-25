@@ -20,4 +20,4 @@ SOURCE_FILE@0..16
         LITERAL@15..16
           INTEGER@15..16 "1"
 errors:
-9..10: expected a data table's column such as `%table.column` (expected a reference list such as `%list`)
+9..10: expected a data table's column such as `%table.column`
