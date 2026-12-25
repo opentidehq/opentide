@@ -1056,6 +1056,29 @@ mod tests {
             .collect()
     }
 
+    /// The note that no deployment state is recorded is for the rules deployed with no vendor
+    /// id: a HarfangLab Sigma rule, not a YARA file, and no other platform's for a `sigma` key.
+    #[test]
+    fn only_a_harfanglab_sigma_rule_is_noted_as_recording_no_state_by_its_block() {
+        let rule = |block: &str| {
+            format!(
+                "name: N\nmetadata: {{uuid: 66666666-6666-4666-8666-666666666666, schema: \
+                 rule::1.0}}\nconfigurations:\n  {block}\n"
+            )
+        };
+        let noted = |platform: &str, key: &str| {
+            let text = rule(&format!("{platform}: {{status: STAGING, {key}: x}}"));
+            let ws = index(&[("objects/rules/n.yaml", &text)]);
+            let status = deployment_status(&ws, "66666666-6666-4666-8666-666666666666");
+            let state = status.get("platforms").and_then(|all| all.get(platform));
+            state.unwrap().get("note").is_some()
+        };
+        assert!(noted("harfanglab", "sigma"));
+        assert!(!noted("harfanglab", "yara"));
+        assert!(!noted("sentinel", "sigma"));
+        assert!(!noted("sentinel", "query"));
+    }
+
     #[test]
     fn search_matches_text_uuids_and_filters() {
         let ws = ws();
