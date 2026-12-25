@@ -1317,3 +1317,35 @@ fn a_name_pattern_starts_with_an_at_sign() {
         assert!(refused(src), "{src}");
     }
 }
+
+/// What `opentide-lower` reads of a query: each value exactly, and `None` where
+/// the text does not say one.
+#[test]
+fn the_lowerings_readers_say_what_the_text_says() {
+    use crate::reading::{dissect_keys, grok_names, name, string_value};
+
+    assert_eq!(string_value(r#""a\tb""#), Some("a\tb".to_string()));
+    assert_eq!(string_value(r#""x\q""#), None);
+
+    let source = "FROM i | EVAL a = host.`odd``name`, b = c.?p";
+    let names: Vec<Option<String>> = syntax_tree(source)
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::QUALIFIED_NAME)
+        .map(|n| name(&n, source))
+        .collect();
+    assert_eq!(
+        names,
+        [Some("a"), Some("host.odd`name"), Some("b"), None].map(|n| n.map(str::to_string))
+    );
+
+    assert_eq!(
+        dissect_keys("%{ip} - %{user}"),
+        Some(vec!["ip".to_string(), "user".to_string()])
+    );
+    assert_eq!(dissect_keys("%{*key}"), None);
+    assert_eq!(
+        grok_names("%{IP:src} %{NUMBER:bytes}"),
+        Some(vec!["src".to_string(), "bytes".to_string()])
+    );
+    assert_eq!(grok_names("%{UNNAMED}"), None);
+}

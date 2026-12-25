@@ -78,3 +78,29 @@ fn plan(code: &str, range: Range, suggestion: &str, text: &str) -> Option<Rewrit
         _ => Some(Rewrite::Usual),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Rewrite, edit};
+    use opentide_core::{Range, codes, offset_to_position};
+
+    /// `like` takes a space only on a side of the `==` that has none, whatever
+    /// stands further off.
+    #[test]
+    fn like_is_spaced_from_what_touches_the_operator() {
+        let text = r#"process where a=="x*""#;
+        let value = offset_to_position(text, 17);
+        let found = edit(
+            codes::EQL_LITERAL_WILDCARD,
+            Range::new(value, value),
+            "like",
+            text,
+        );
+        let Rewrite::Edit(range, written) = found else {
+            panic!("the `==` is rewritten");
+        };
+        assert_eq!(range.start, offset_to_position(text, 15));
+        assert_eq!(range.end, offset_to_position(text, 17));
+        assert_eq!(written, " like ");
+    }
+}

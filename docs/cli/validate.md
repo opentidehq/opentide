@@ -210,12 +210,13 @@ The `schema` check verifies each rule's [exclusions](../usage/concepts/exclusion
 | `exclusion_let` | A `let` has no usable name or value, or clashes |
 | `exclusion_not_a_filter` | `raw` does more than remove rows |
 | `exclusion_query` | The query fails only once the exclusions are added |
+| `exclusion_field_unknown` | Warning: opentide's catalogue of the platform does not have this `field` ([what is looked up](./diagnostics.md#exclusion_field_unknown)) |
 | `exclusion_expiring` | Warning: `expires` is within `warn_before` (14 days) |
 | `exclusion_expired` | Warning: `expires` is past |
 | `exclusion_unused` | Warning: an `exclusions.toml` entry targets no rule |
 
 - Beside an entry, a Sysdig block's own exception name may not start with `opentide_` (`exclusion_duplicate`).
-- `max_lifetime` counts from the HEAD commit's date, or from today without a commit.
+- `max_lifetime` counts from the date of the head commit. With no base branch to compare with, every entry is compared with today, as a warning.
 - `exclusion_invalid` also covers a `cidr` with host bits or `/0`, both or neither of `match` and `raw`, and `false_positive`.
 - `exclusion_not_a_filter`, `exclusion_operator_unsupported`, `exclusion_query` and `let` clashes need the compiled query. The editor does not report them.
 

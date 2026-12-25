@@ -40,12 +40,11 @@ pub(super) fn pattern(
     let mut text = String::from("(?s)^");
     let mut skips = false;
     for (n, part) in parts.iter().enumerate() {
-        let last = n + 1 == parts.len();
         match part {
             ParsePart::ParsePiece(of) => {
                 let token = of.piece()?;
                 if token.text() == "*" {
-                    text.push_str(if last { ".*" } else { ".*?" });
+                    text.push_str(".*?");
                     skips = true;
                     continue;
                 }
@@ -67,7 +66,6 @@ pub(super) fn pattern(
                 let ty = of.r#type().and_then(|t| t.name());
                 let ty = ty.map_or(Type::Str, |t| named(t.text()));
                 text.push_str(match ty {
-                    Type::Str if last => "(.*)",
                     Type::Str => "(.*?)",
                     Type::Int | Type::Long => r"\s*([-+]?[0-9]+)",
                     Type::Real => r"\s*([-+]?[0-9]+(?:\.[0-9]+)?)",

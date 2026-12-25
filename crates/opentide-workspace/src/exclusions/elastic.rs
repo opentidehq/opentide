@@ -234,3 +234,104 @@ fn is_date(value: &Literal, text: &str) -> bool {
     !text.contains([' ', '['])
         && (text.parse::<jiff::civil::Date>().is_ok() || text.parse::<jiff::Timestamp>().is_ok())
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_core::json::Json;
+    use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
+
+    use super::clause;
+
+    fn written(field: &str, operator: Operator) -> Result<String, String> {
+        clause(&Condition {
+            field: field.to_owned(),
+            operator,
+        })
+        .map(|clause: Json| clause.to_compact())
+        .map_err(|refused| refused.why)
+    }
+
+    fn is(value: &str) -> Operator {
+        Operator::Is(vec![Literal::Str(value.to_owned())])
+    }
+
+    #[test]
+    fn a_keyword_is_compared_without_case_and_several_values_by_any() {
+        assert_eq!(
+            written("process.name", is("Cmd.exe")),
+            Ok(r#"{"term":{"process.name":{"value":"Cmd.exe","case_insensitive":true}}}"#.into())
+        );
+        let two = Operator::Is(vec![Literal::Str("a".into()), Literal::Int(2)]);
+        assert_eq!(
+            written("process.name", two),
+            Ok(concat!(
+                r#"{"bool":{"should":[{"term":{"process.name":{"value":"a","case_insensitive":true}}},"#,
+                r#"{"term":{"process.name":{"value":2}}}],"minimum_should_match":1}}"#
+            )
+            .into())
+        );
+    }
+
+    #[test]
+    fn a_typed_field_takes_only_values_of_its_type() {
+        for (field, value, sent) in [
+            ("process.code_signature.exists", "TRUE", r#""true""#),
+            ("process.code_signature.exists", "False", r#""false""#),
+            ("source.ip", "FE80::1", r#""FE80::1""#),
+            ("event.created", "2024-01-02", r#""2024-01-02""#),
+            (
+                "event.created",
+                "2024-01-02T03:04:05Z",
+                r#""2024-01-02T03:04:05Z""#,
+            ),
+        ] {
+            assert_eq!(
+                written(field, is(value)),
+                Ok(format!(r#"{{"term":{{"{field}":{{"value":{sent}}}}}}}"#)),
+                "{field} {value}"
+            );
+        }
+        for (field, value, type_name) in [
+            ("event.created", "yesterday", "date"),
+            ("source.port", "http", "long"),
+            ("process.code_signature.exists", "yes", "boolean"),
+        ] {
+            assert_eq!(
+                written(field, is(value)),
+                Err(format!(
+                    "`is: {value}` on `{field}`, a `{type_name}` field, which cannot hold that value"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn a_network_is_searched_only_on_an_ip_field() {
+        let cidr = || Operator::Cidr(vec!["10.0.0.0/8".into()]);
+        assert_eq!(
+            written("source.ip", cidr()),
+            Ok(r#"{"term":{"source.ip":{"value":"10.0.0.0/8"}}}"#.into())
+        );
+        assert_eq!(
+            written("process.name", cidr()),
+            Err(
+                "`cidr` on `process.name`, a `keyword` field: a network is searched only on an \
+                 `ip` field"
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_text_operator_on_a_typed_field_says_what_to_use() {
+        let contains = || Operator::Contains("1".into());
+        assert_eq!(
+            written("source.ip", contains()),
+            Err("`contains` on `source.ip`, a `ip` field: use `is` or `cidr`".into())
+        );
+        assert_eq!(
+            written("source.port", contains()),
+            Err("`contains` on `source.port`, a `long` field: use `is`".into())
+        );
+    }
+}

@@ -185,3 +185,44 @@ fn continues(node: &SyntaxNode) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the session says an empty module does not keep of the query.
+    fn lost(query: &str) -> Option<String> {
+        let (root, _) = opentide_s1ql::tree(query, false);
+        let mut session = Session::new(profile().unwrap(), query);
+        outline(&root, &mut session);
+        let empty = Plan::source(&[SOURCE.to_owned()]);
+        session.finish(empty).unwrap().gave_up
+    }
+
+    /// A module that does not have a connective of its query is refused.
+    #[test]
+    fn every_connective_is_told_from_the_tree() {
+        for (query, connective) in [
+            ("a = 1 and b = 2", Some("a = 1 and b = 2")),
+            ("(a = 1 or b = 2)", Some("a = 1 or b = 2")),
+            ("not (a = 1)", Some("not (a = 1)")),
+            ("a = 1", None),
+        ] {
+            let says = connective.map(|at| format!("the draft does not keep `{at}`"));
+            assert_eq!(lost(query), says, "{query}");
+        }
+    }
+
+    /// The module keeps every connective of the query: a chain of one is one,
+    /// whatever its parentheses, and two are two.
+    #[test]
+    fn parentheses_lose_no_connective() {
+        for query in [
+            "(a = 1 and b = 2) and c = 3",
+            "((a = 1 or b = 2)) or c = 3",
+            "(a = 1 and b = 2) or c = 3",
+        ] {
+            assert_eq!(lower(query).map(|l| l.gave_up), Ok(None), "{query}");
+        }
+    }
+}

@@ -177,3 +177,139 @@ fn sequence(query: &str) -> Reach {
         .unwrap_or_default();
     keys(shared, why)
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_core::json::Json;
+    use opentide_schema::objects::platform::Exclusion;
+    use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
+
+    use super::{Reach, Row, Unsafe, new_terms, on_keys, sequence};
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    /// The row, the text marked, what the message says, and the keys offered.
+    fn why(row: Row, find: &str, has: &str, offers: &[&str]) -> Unsafe {
+        let mut why = Unsafe::new(row, &["query"], find, has.to_owned());
+        why.offers = strings(offers);
+        why
+    }
+
+    #[test]
+    fn a_new_terms_rule_takes_entries_on_its_fields_and_offers_the_single_valued_ones() {
+        let fields = Json::Array(vec![Json::str("host.name"), Json::str("tags")]);
+        let block = Json::object([("new_terms", Json::object([("fields", fields)]))]);
+        let mut expected = Unsafe::new(
+            Row::NewTerms,
+            &["type"],
+            "new_terms",
+            "the rule has `type: new_terms`".to_owned(),
+        );
+        expected.offers = strings(&["host.name"]);
+        assert_eq!(
+            new_terms(&block),
+            Reach::Keys(strings(&["host.name", "tags"]), expected)
+        );
+    }
+
+    #[test]
+    fn an_entry_on_keys_is_taken_only_when_each_holds_one_value_per_event() {
+        let fields = strings(&["host.name", "tags", "custom"]);
+        let base = why(Row::Missing, "![", "it", &[]);
+        let entry = |field: Option<&str>| Exclusion {
+            r#match: field.map(|field| {
+                vec![Condition {
+                    field: field.into(),
+                    operator: Operator::Is(vec![Literal::Int(1)]),
+                }]
+            }),
+            name: "e".into(),
+            reason: "r".into(),
+            owner: "o".into(),
+            expires: None,
+            ticket: None,
+            false_positive: None,
+            enabled: true,
+            tenants: None,
+            raw: None,
+            r#let: None,
+        };
+        let judged = |field| on_keys(&fields, &base, &entry(field)).map(|why| why.has);
+        assert_eq!(judged(Some("host.name")), None);
+        assert_eq!(judged(Some("user.name")), Some("it".into()));
+        assert_eq!(judged(None), Some("it".into()));
+        assert_eq!(
+            judged(Some("tags")),
+            Some(
+                "it, and `tags` is a list in ECS, so one event can hold several of its values"
+                    .into()
+            )
+        );
+        assert_eq!(
+            judged(Some("custom")),
+            Some(
+                "it, and ECS does not define `custom`, so it cannot be shown to hold one value \
+                 per event"
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_sequence_that_waits_for_a_missing_event_takes_only_its_shared_keys() {
+        let missing = "sequence by host.name, tags with maxspan=1m\n  \
+                       [process where true] by user.name\n  ![network where true] by user.name";
+        assert_eq!(
+            sequence(missing),
+            Reach::Keys(
+                strings(&["host.name", "tags"]),
+                why(
+                    Row::Missing,
+                    "![",
+                    "the rule's query has `![network where true]`, an event that must not happen",
+                    &["host.name"],
+                )
+            )
+        );
+        let until = "sequence\n  [process where true] by host.name\n  \
+                     [network where true] by host.name\n  until [file where true] by host.name";
+        assert_eq!(
+            sequence(until),
+            Reach::Keys(
+                Vec::new(),
+                why(
+                    Row::Missing,
+                    "until",
+                    "the rule's query has `until [file where true] by host.name`, an event that \
+                     ends the sequence",
+                    &[],
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn a_pipe_takes_nothing_and_a_query_that_does_not_parse_is_not_judged() {
+        assert_eq!(sequence("process where true"), Reach::Every);
+        assert_eq!(
+            sequence("process where true\n| head 5"),
+            Reach::No(why(
+                Row::Pipe,
+                "| head 5",
+                "the rule's query has `| head 5`",
+                &[]
+            ))
+        );
+        assert_eq!(
+            sequence("process where ("),
+            Reach::No(why(
+                Row::Unjudged,
+                "",
+                "the rule's EQL query does not parse",
+                &[]
+            ))
+        );
+    }
+}

@@ -1813,16 +1813,18 @@ fn a_folder_two_roots_read_is_followed_by_both() {
         let params = json!({ "capabilities": pulling_and_watching(), "workspaceFolders": folders });
         let (mut lsp, _) = start(params.clone());
         let before = reported_codes(&mut lsp);
-        // The folder is named as it resolves: the temporary folder is a link on macOS, and can be a
-        // short name on Windows (`RUNNER~1`).
-        let resolved = <opentide_workspace::OsFs as opentide_workspace::FileSystem>::resolve(
-            &opentide_workspace::OsFs,
-            &objective,
-        );
-        assert!(
-            before.contains_key(&file_uri(&resolved)),
-            "{case}: {before:?}"
-        );
+        // In a folder beside every root, a file is named as it resolves; in a root, as the client
+        // named that root. The two differ where the temporary folder has a second name: it is a
+        // link on macOS, and can be a short name on Windows (`RUNNER~1`).
+        let named = if case == "beside" {
+            <opentide_workspace::OsFs as opentide_workspace::FileSystem>::resolve(
+                &opentide_workspace::OsFs,
+                &objective,
+            )
+        } else {
+            objective.clone()
+        };
+        assert!(before.contains_key(&file_uri(&named)), "{case}: {before:?}");
 
         std::fs::remove_file(&objective).unwrap();
         lsp.notify(

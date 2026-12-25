@@ -458,3 +458,25 @@ pub(super) proof fn theorem_kept_equals_fresh<F>(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::{Others, Owed, Plan};
+    use std::path::PathBuf;
+
+    #[test]
+    fn more_files_than_most_is_a_run_over_every_object() {
+        let mut owed = Owed::nothing();
+        owed.change(
+            Others::Stand,
+            vec![PathBuf::from("a.yaml"), PathBuf::from("b.yaml")],
+        );
+        let kept = Plan::Kept {
+            files: true,
+            states: false,
+        };
+        assert_eq!(owed.plan(true, 3), kept);
+        assert_eq!(owed.plan(true, 2), kept);
+        assert_eq!(owed.plan(true, 1), Plan::Every);
+    }
+}

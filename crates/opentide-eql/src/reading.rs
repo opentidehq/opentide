@@ -61,4 +61,10 @@ mod tests {
         assert_eq!(first("any where `a-b`.c == 1"), said("a-b.c", false));
         assert_eq!(first("any where args[0] == 1"), None);
     }
+
+    #[test]
+    fn a_string_literal_has_its_escapes_read() {
+        assert_eq!(super::string_value(r#""a\tb""#).as_deref(), Some("a\tb"));
+        assert_eq!(super::string_value(r#""a"#), None);
+    }
 }

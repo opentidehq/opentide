@@ -254,8 +254,8 @@ fn values(of: &SyntaxElement, field: &Literal, whole: &SyntaxNode, source: &str)
 /// What stands in a list of values.
 fn listed(of: &SyntaxElement, field: &Literal, source: &str) -> Option<Part> {
     match of.as_node() {
-        Some(node) if node.kind() != K::UnquotedLiteral => values(of, field, node, source),
-        _ => Some(Part {
+        Some(node) => values(of, field, node, source),
+        None => Some(Part {
             at: span(of.text_range().into()),
             says: Says::Value(Some(field.clone()), literal(of, source)?),
         }),
@@ -399,5 +399,50 @@ mod tests {
             of.iter().filter_map(at).collect::<Vec<_>>(),
             ["a:1", "x and \"y\""]
         );
+    }
+
+    #[test]
+    fn each_range_operator_is_its_own_order() {
+        for (query, is) in [
+            ("a < 2", r#"["a"] Lt ["2"]"#),
+            ("a <= 2", r#"["a"] Le ["2"]"#),
+            ("a > 2", r#"["a"] Gt ["2"]"#),
+            ("a >= 2", r#"["a"] Ge ["2"]"#),
+        ] {
+            assert_eq!(says(query), is, "{query}");
+        }
+    }
+
+    /// The value of `a:…`.
+    fn value(query: &str) -> super::Literal {
+        match read(query, Reader::Kibana).ok().flatten().map(|p| p.says) {
+            Some(Says::Value(_, value)) => value,
+            other => panic!("{query}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_wildcards_alone_match_any_value() {
+        for (query, any) in [
+            ("a:*", true),
+            ("a:**", true),
+            ("a:x", false),
+            ("a:x*", false),
+            ("a:*x", false),
+            (r#"a:"""#, false),
+        ] {
+            assert_eq!(value(query).is_any(), any, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_field_name_is_read_without_its_quotes() {
+        let part = read(r#""a b":1"#, Reader::Kibana).ok().flatten();
+        let Some(Says::Value(Some(field), _)) = part.map(|p| p.says) else {
+            panic!("no field");
+        };
+        assert!(field.quoted);
+        assert_eq!(field.text(), Some("a b"));
+        assert_eq!((field.at.start, field.at.end), (0, 5));
     }
 }

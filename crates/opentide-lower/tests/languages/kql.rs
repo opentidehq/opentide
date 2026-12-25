@@ -118,3 +118,16 @@ fn a_hostile_query_gives_a_module_or_a_reason() {
     let members = format!("T | where a{} == 1", ".b".repeat(2000));
     assert!(lower(&members).is_err());
 }
+
+/// `U` turns greediness round, and `m` moves `^` and `$`: no pattern is written
+/// for either.
+#[test]
+fn a_parse_with_the_flags_u_or_m_is_a_box() {
+    for (flags, boxed) in [("U", true), ("m", true), ("i", false), ("s", false)] {
+        let query = format!("print s='a=1' | parse kind=regex flags={flags} s with 'a=' x");
+        let lowered = lower(&query).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert_eq!(module.contains("\"box\""), boxed, "{module}");
+    }
+}

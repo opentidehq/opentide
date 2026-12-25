@@ -1,0 +1,1 @@
+- **The editor reads the configuration of a workspace opened through a linked folder** ([#5127](https://github.com/opentidehq/opentide/issues/5127)). When the folder above the workspace was a symbolic link, the editor ignored `.opentide/configurations/`: Sysdig and Splunk macros defined there were reported as unknown. The command line was not affected.

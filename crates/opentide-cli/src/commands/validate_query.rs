@@ -1565,6 +1565,21 @@ mod tests {
     }
 
     #[test]
+    fn a_yaml_file_is_a_query_file_only_when_it_reads_as_sigma() {
+        let dir = tempfile::tempdir().unwrap();
+        let sigma = "title: t\nlogsource:\n  a: b\ndetection:\n  c: d\n";
+        let reads = |text: &str| {
+            std::fs::write(dir.path().join("q.yaml"), text).unwrap();
+            reads_as_query_file("q.yaml", Some("harfanglab"), dir.path())
+        };
+        assert!(reads(sigma));
+        // Neither Sigma nor a Tide object.
+        assert!(!reads("title: t\n"));
+        // A Tide object, whatever keys it has.
+        assert!(!reads(&format!("metadata:\n  schema: rule::1.0\n{sigma}")));
+    }
+
+    #[test]
     fn offline_options_that_choose_tenants_are_refused() {
         let failure = |args: &Args| {
             let report = refuse(args).unwrap();

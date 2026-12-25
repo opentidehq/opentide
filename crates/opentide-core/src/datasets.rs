@@ -286,6 +286,24 @@ impl DeclaredDatasets {
         self.sources.push(source);
     }
 
+    /// Both declarations: every log source of `self`, then each of `other`
+    /// that `self` does not hold already. A column either declares is known.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        let mut out = self.clone();
+        for source in &other.sources {
+            if !out.sources.contains(source) {
+                out.push(source.clone());
+            }
+        }
+        for source in &other.field_sources {
+            if !out.field_sources.contains(source) {
+                out.field_sources.push(source.clone());
+            }
+        }
+        out
+    }
+
     /// Declarations built in code, for tests and hosts that have them already:
     /// one log source, without columns, per `(platform, name)`.
     pub fn from_names<'a>(entries: impl IntoIterator<Item = (&'a str, &'a [&'a str])>) -> Self {
@@ -1586,6 +1604,16 @@ Actor_s = { type = "string" }
         let expected = toml::from_str::<toml::Table>(broken).unwrap_err();
         assert_eq!(error.to_string(), expected.to_string());
         assert_eq!(error, VisibilityError::NotToml(expected));
+    }
+
+    #[test]
+    fn a_union_knows_the_columns_of_both() {
+        let a = DeclaredDatasets::from_names([("sentinel", &["A_CL"][..])]);
+        let b = DeclaredDatasets::from_names([("sentinel", &["B_CL", "A_CL"][..])]);
+        let both = a.union(&b);
+        assert_eq!(both.sources.len(), 2);
+        assert_eq!(both.platforms["sentinel"], ["A_CL", "B_CL"]);
+        assert_eq!(b.union(&DeclaredDatasets::default()), b);
     }
 
     #[test]
