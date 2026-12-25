@@ -3194,6 +3194,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The levels of a file and of a query in no object are `lint.toml`'s, and
+    /// follow what the host says of `visibility.toml`.
+    #[test]
+    fn levels_are_the_workspace_s_and_know_the_host_s_visibility() {
+        let root = std::env::temp_dir().join(format!("opentide-levels-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+        let settings = root.join(".opentide/configurations/lint.toml");
+        std::fs::write(settings, "[codes]\nkql_unscoped_search = \"advisory\"\n").unwrap();
+        let mut kept = RootChecks::default();
+        for (visibility, unknown) in [(false, "info"), (true, "warning")] {
+            let buffers = Buffers {
+                visibility,
+                ..Buffers::default()
+            };
+            assert!(kept.workspace(&root, buffers).is_some());
+            for levels in [kept.levels(None), kept.query_levels()] {
+                let level = |code| {
+                    let found = levels.level_of(None, code, false, &[], None);
+                    found.unwrap().level.name()
+                };
+                assert_eq!(level("kql_unknown_table"), unknown);
+                assert_eq!(level("kql_unscoped_search"), "advisory");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #1777: a file a watcher reports changed after the workspace loading on
     /// its own thread read it, then opened with what the disk now holds, is
     /// read again: the buffer equals the disk, not what the load read.
