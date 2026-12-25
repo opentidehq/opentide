@@ -211,7 +211,7 @@ kql_deprecated_function warning 30:22-30:25 'any' is deprecated; use take_any()
 720..721 punctuation.delimiter
 722..730 property
 730..731 punctuation.delimiter
-732..734 variable
+732..734 property
 734..735 punctuation.delimiter
 736..755 property
 755..756 punctuation.delimiter
@@ -365,7 +365,7 @@ kql_deprecated_function warning 30:22-30:25 'any' is deprecated; use take_any()
 1591..1592 punctuation.delimiter
 1593..1612 property
 1612..1613 punctuation.delimiter
-1614..1616 variable
+1614..1616 property
 1616..1617 punctuation.delimiter
 1618..1637 property
 1637..1638 punctuation.delimiter
@@ -679,7 +679,7 @@ kql_deprecated_function warning 30:22-30:25 'any' is deprecated; use take_any()
 715..716 punctuation.delimiter
 717..725 property
 725..726 punctuation.delimiter
-727..729 variable
+727..729 property
 729..730 punctuation.delimiter
 731..750 property
 750..751 punctuation.delimiter
@@ -833,7 +833,7 @@ kql_deprecated_function warning 30:22-30:25 'any' is deprecated; use take_any()
 1586..1587 punctuation.delimiter
 1588..1607 property
 1607..1608 punctuation.delimiter
-1609..1611 variable
+1609..1611 property
 1611..1612 punctuation.delimiter
 1613..1632 property
 1632..1633 punctuation.delimiter
@@ -2498,7 +2498,7 @@ kql_deprecated_function warning 33:22-33:25 'any' is deprecated; use take_any()
 863..864 punctuation.delimiter
 865..873 property
 873..874 punctuation.delimiter
-875..877 variable
+875..877 property
 877..878 punctuation.delimiter
 879..898 property
 898..899 punctuation.delimiter
@@ -2647,7 +2647,7 @@ kql_deprecated_function warning 33:22-33:25 'any' is deprecated; use take_any()
 1712..1713 punctuation.delimiter
 1714..1733 property
 1733..1734 punctuation.delimiter
-1735..1737 variable
+1735..1737 property
 1737..1738 punctuation.delimiter
 1739..1758 property
 1758..1759 punctuation.delimiter
@@ -2998,7 +2998,7 @@ kql_deprecated_function warning 33:22-33:25 'any' is deprecated; use take_any()
 858..859 punctuation.delimiter
 860..868 property
 868..869 punctuation.delimiter
-870..872 variable
+870..872 property
 872..873 punctuation.delimiter
 874..893 property
 893..894 punctuation.delimiter
@@ -3147,7 +3147,7 @@ kql_deprecated_function warning 33:22-33:25 'any' is deprecated; use take_any()
 1707..1708 punctuation.delimiter
 1709..1728 property
 1728..1729 punctuation.delimiter
-1730..1732 variable
+1730..1732 property
 1732..1733 punctuation.delimiter
 1734..1753 property
 1753..1754 punctuation.delimiter
