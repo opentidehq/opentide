@@ -1009,3 +1009,98 @@ fn graylog_queries_resolve_stream_aliases_and_run_a_rules_query() {
         ]
     );
 }
+
+/// The tenant's exclusions written into a rule's query are part of what was
+/// sent: the result shows it, though the platform changed nothing itself.
+#[test]
+fn a_rules_query_changed_by_its_exclusions_is_shown_as_sent() {
+    use wiremock::matchers::{method, path};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(async {
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"version": "6.3.0"})),
+            )
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/api/search/messages"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"schema": [], "datarows": []})),
+            )
+            .mount(&server)
+            .await;
+    });
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
+    let platforms = ws.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("graylog.toml"),
+        format!(
+            "[platform]\nenabled = true\nname = \"Graylog\"\n\n[[tenants]]\nname = \"soc\"\n\
+             strategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \"{}\"\ntoken = \"token\"\n\
+             [tenants.setup.stream_ids]\nsysmon = \"65f0c0ffee0123456789abce\"\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(ws.join("objects/rules")).unwrap();
+    std::fs::write(
+        ws.join("objects/rules/logons.yaml"),
+        format!(
+            "{GRAYLOG_RULE}    exclusions:\n      - name: service-account\n        reason: \
+             Logs on every minute.\n        owner: soc\n        expires: 2099-12-31\n        \
+             match: [{{field: user, is: svc}}]\n"
+        ),
+    )
+    .unwrap();
+    let mut argv = vec!["--json", "query", "--platform", "graylog"];
+    argv.extend(WINDOW);
+    argv.extend(["--rule", "00000000-0000-4000-8000-0000000000ab"]);
+    let ran = run_at(&ws, &argv, &[]);
+    assert_eq!(ran.code, 0, "{}\n{}", ran.stdout, ran.stderr);
+    let requests = rt.block_on(server.received_requests()).unwrap();
+    let posted: serde_json::Value = requests
+        .iter()
+        .find(|request| request.url.path() == "/api/search/messages")
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .unwrap();
+    let document = ran.document();
+    let excluded = "(EventID:4624) AND NOT ((user:/[sS][vV][cC]/))";
+    assert_eq!(posted["query"], excluded, "{posted}");
+    assert_eq!(document["results"][0]["sent"], excluded, "{document}");
+}
+
+/// Google SecOps reads Application Default Credentials from the command's
+/// environment: the file it names is the one a query signs in with.
+#[test]
+fn a_secops_query_signs_in_with_the_credentials_the_environment_names() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
+    let platforms = ws.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("google_secops.toml"),
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"eu\"\nstrategies = \
+         [\"PREVIEW\"]\n[tenants.setup]\nproject = \"acme-secops\"\nlocation = \"eu\"\n\
+         instance = \"6c32ab8d-1111-2222-3333-444455556666\"\nendpoint = \
+         \"http://127.0.0.1:1\"\nssl = false\n",
+    )
+    .unwrap();
+    let adc = scratch.path().join("no-such-adc.json");
+    let mut argv = vec!["--json", "query", "--platform", "google_secops"];
+    argv.extend(WINDOW);
+    argv.push("metadata.event_type = \"PROCESS_LAUNCH\"");
+    let ran = run_at(
+        &ws,
+        &argv,
+        &[("GOOGLE_APPLICATION_CREDENTIALS", adc.to_str().unwrap())],
+    );
+    let (error, _) = tenant_failure(&ran);
+    assert!(error.contains("no-such-adc.json"), "{error}");
+}

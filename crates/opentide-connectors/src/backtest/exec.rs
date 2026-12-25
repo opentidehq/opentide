@@ -288,6 +288,7 @@ async fn scoped(
 
 /// [`scoped`] with the names of the jobs that may remain on the tenant, which
 /// a caller that has no report to carry the note names itself (an SDK result).
+// unproved(pending #5281)
 async fn scoped_naming(
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
@@ -296,17 +297,27 @@ async fn scoped_naming(
     simulator: &Simulator<'_>,
     retention: Retention,
 ) -> (Result<Measurement, ExecError>, Vec<String>) {
+    let (measured, left) = settled_run(backtester, async {
+        let sent = AtomicU32::new(0);
+        run(
+            backtester, cx, plan, input, simulator, &sent, retention, None,
+        )
+        .await
+    })
+    .await;
+    (with_leftovers(measured, &left), left)
+}
+
+/// `work` as a run of its own, and what [`Backtester::settle`] left once it
+/// ended: a request the work dropped is cleaned up before this returns.
+// unproved(pending #5281)
+async fn settled_run<T>(
+    backtester: &dyn Backtester,
+    work: impl Future<Output = T>,
+) -> (T, Vec<String>) {
     let id = super::NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     super::RUN
-        .scope(id, async move {
-            let sent = AtomicU32::new(0);
-            let measured = run(
-                backtester, cx, plan, input, simulator, &sent, retention, None,
-            )
-            .await;
-            let left = backtester.settle().await;
-            (with_leftovers(measured, &left), left)
-        })
+        .scope(id, async move { (work.await, backtester.settle().await) })
         .await
 }
 
@@ -416,6 +427,7 @@ pub fn retention_sources(plan: &Plan) -> Vec<String> {
 ///
 /// [`RetentionUnknown`] when the request was not sent (out of time,
 /// cancelled) or failed.
+// unproved(pending #5281)
 pub async fn read_retention(
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
@@ -433,10 +445,10 @@ pub async fn read_retention(
         limiter: &limiter,
         deadline: budget.map(deadline_after),
     };
-    match ctx
-        .dispatch(0, &Job::Retention { sources, now }, true)
-        .await
-    {
+    let job = Job::Retention { sources, now };
+    // Only a historical job is ever named, and a read starts none.
+    let (answered, _) = settled_run(backtester, ctx.dispatch(0, &job, true)).await;
+    match answered {
         Ok(Answer::Retention(found)) => Ok(found),
         _ => Err(RetentionUnknown),
     }

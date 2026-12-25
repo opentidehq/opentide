@@ -557,4 +557,55 @@ mod tests {
         assert_eq!(upper.failure.suggestion.as_deref(), Some("filenames"));
         assert!(upper.rendered.to_string().contains("'filenames'"));
     }
+
+    #[test]
+    fn the_command_at_a_path_stops_at_a_word_that_is_no_command() {
+        let root = root();
+        let path = args("mcp nope start");
+        assert_eq!(command_at(&root, &path).get_name(), "mcp");
+    }
+
+    #[test]
+    fn a_context_value_that_is_not_text_names_nothing() {
+        let mut error = clap::Error::new(ErrorKind::InvalidValue);
+        error.insert(ContextKind::InvalidArg, ContextValue::Number(3));
+        assert_eq!(context(&error, ContextKind::InvalidArg), None);
+    }
+
+    #[test]
+    fn a_missing_argument_clap_does_not_name_gets_no_choices() {
+        let error = clap::Error::new(ErrorKind::MissingRequiredArgument);
+        assert_eq!(choice_hints(&error, &root()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn choices_are_added_after_the_tips_the_error_already_has() {
+        let command = Command::new("opentide").arg(
+            clap::Arg::new("mode")
+                .required(true)
+                .value_parser(["on", "off"]),
+        );
+        let mut error = clap::Error::new(ErrorKind::MissingRequiredArgument).with_cmd(&command);
+        error.insert(
+            ContextKind::InvalidArg,
+            ContextValue::Strings(vec!["<mode>".to_owned()]),
+        );
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec!["an earlier tip".into()]),
+        );
+        let rendered = describe(&command, &[], error).rendered.to_string();
+        assert!(
+            rendered.contains("  tip: an earlier tip\n  tip: mode: choose from on, off\n"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn a_command_with_nothing_to_choose_from_is_only_missing() {
+        let command = Command::new("opentide")
+            .arg(clap::Arg::new("file").required(true))
+            .arg_required_else_help(true);
+        assert_eq!(parse_in(&command, "").failure.message, "missing command");
+    }
 }

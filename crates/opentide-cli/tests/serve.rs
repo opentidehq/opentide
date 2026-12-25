@@ -653,6 +653,61 @@ fn a_run_in_a_missing_directory_fails() {
 }
 
 #[test]
+fn a_run_in_a_directory_that_is_a_file_says_so() {
+    let _session = session();
+    let (_root, ws) = workspace("none");
+    let file = ws.join("notes.txt");
+    std::fs::write(&file, "x").unwrap();
+    let mut client = host(&ws);
+    let result = client.run(&format!(
+        "{{\"argv\":[\"info\"],\"cwd\":{}}}",
+        opentide_cli::serve::runner::compact(&Json::str(file.display().to_string()))
+    ));
+    assert_eq!(exit_code(&result), &Json::Int(1));
+    assert_eq!(
+        result.get("document").unwrap().get("message"),
+        Some(&Json::str(format!(
+            "cannot run in the working directory {}: not a directory",
+            file.display()
+        )))
+    );
+    assert!(client.stop());
+}
+
+/// A warm workspace tells a changed file by its time and size: an edit that
+/// keeps both is seen once the client names the file in `invalidate`.
+#[test]
+fn an_invalidated_file_is_read_again_by_the_next_run() {
+    let _session = session();
+    opentide_cli::embed::clear_workspaces();
+    let (_root, ws) = workspace("tide-corpus");
+    let mut client = host(&ws);
+    let validate = "{\"argv\":[\"validate\"]}";
+    let cold = client.run(validate);
+    assert_eq!(exit_code(&cold), &Json::Int(0));
+    let file = std::fs::read_dir(ws.join("objects/rules"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .min()
+        .unwrap();
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("rule::1.0"), "{text}");
+    std::fs::write(&file, text.replace("rule::1.0", "rule::9.9")).unwrap();
+    let handle = std::fs::File::options().write(true).open(&file).unwrap();
+    handle.set_modified(written).unwrap();
+    drop(handle);
+    client.send("{\"jsonrpc\":\"2.0\",\"method\":\"invalidate\",\"params\":{\"paths\":[]}}");
+    assert_eq!(exit_code(&client.run(validate)), &Json::Int(0));
+    client.send(&format!(
+        "{{\"jsonrpc\":\"2.0\",\"method\":\"invalidate\",\"params\":{{\"paths\":[{}]}}}}",
+        opentide_cli::serve::runner::compact(&Json::str(file.display().to_string()))
+    ));
+    assert_eq!(exit_code(&client.run(validate)), &Json::Int(1));
+    assert!(client.stop());
+}
+
+#[test]
 fn a_rust_run_cancelled_before_it_started_answers_130_unrun() {
     let _session = session();
     opentide_cli::embed::clear_workspaces();

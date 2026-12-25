@@ -3144,4 +3144,23 @@ mod tests {
             .unwrap_or_default()
             .to_owned()
     }
+
+    #[test]
+    fn each_check_name_on_the_command_line_is_that_check_in_the_workspace() {
+        use super::{Check, Check2};
+        use opentide_workspace::lint::LintCheck;
+        use opentide_workspace::validate::Check as Validation;
+
+        for (flag, check) in [
+            (Check::IdUniqueness, Validation::IdUniqueness),
+            (Check::UuidFormat, Validation::UuidFormat),
+        ] {
+            assert_eq!(Validation::from(flag), check);
+            assert_eq!(flag.to_possible_value().unwrap().get_name(), check.name());
+        }
+        assert_eq!(
+            LintCheck::from(Check2::Placeholders),
+            LintCheck::Placeholders
+        );
+    }
 }

@@ -23,7 +23,7 @@ use opentide_semantics::value::{Value as Means, listed};
 use opentide_semantics::words::OnFailure;
 
 use crate::compared::{Comparison, Operator};
-use crate::given::{Ended, Environment, Kernel, Lacks};
+use crate::given::{Ended, Environment, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lacking};
 use crate::module::{Op, Test};
@@ -34,18 +34,17 @@ use crate::tested::Testing;
 #[cfg(verus_keep_ghost)]
 use crate::tested::is_test;
 #[cfg(verus_keep_ghost)]
-use crate::view::{named, op_of, renames_of, test_of};
-use crate::worded::Tokenizer;
+use crate::view::{first_at, lemma_first_at, named, op_of, renames_of, test_of};
+use crate::worded::{Cut, Tokenizer};
 #[cfg(verus_keep_ghost)]
-use crate::worded::is_tokenizer;
+use crate::worded::{is_cut, is_tokenizer};
 
-/// How the tokenizer of a name cuts a text; `None` when the module defines it,
-/// as a regular expression, or nothing does.
+/// How the tokenizer of a name cuts a text; `None` when nothing defines it.
 #[verus_spec(r =>
     ensures
-        r matches Some(r) ==> is_tokenizer(r, named(renames_of(*own)), name@),
+        r matches Some(r) ==> is_cut(r, named(renames_of(*own)), name@),
 )]
-fn tokenizer(own: &Vec<(String, String)>, name: &str) -> Option<Tokenizer> {
+fn tokenizer<'a>(own: &'a Vec<(String, String)>, name: &str) -> Option<Cut<'a>> {
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -55,24 +54,35 @@ fn tokenizer(own: &Vec<(String, String)>, name: &str) -> Option<Tokenizer> {
     ))]
     while i < own.len() {
         if own[i].0.as_str() == name {
-            return None;
+            proof! {
+                let of = renames_of(*own);
+                assert(of[i as int] == (own@[i as int].0@, own@[i as int].1@));
+                assert forall|k: int| 0 <= k < i implies (#[trigger] of[k]).0 != name@ by {
+                    assert(of[k].0 == own@[k].0@);
+                }
+                lemma_first_at(of, name@);
+                assert(first_at(of, name@) == i);
+                assert(Seq::new(of.len(), |i: int| of[i].0)[i as int] == name@);
+            }
+            return Some(Cut::Own(own[i].1.as_str()));
         }
         i += 1;
     }
     proof! { lemma_has_not(renames_of(*own), name@); }
-    if name == "letters_digits" {
-        Some(Tokenizer::LettersDigits)
+    let by = if name == "letters_digits" {
+        Tokenizer::LettersDigits
     } else if name == "ascii" {
-        Some(Tokenizer::Ascii)
+        Tokenizer::Ascii
     } else if name == "letters_digits_underscore" {
-        Some(Tokenizer::LettersDigitsUnderscore)
+        Tokenizer::LettersDigitsUnderscore
     } else if name == "not_space" {
-        Some(Tokenizer::NotSpace)
+        Tokenizer::NotSpace
     } else if name == "uax29" {
-        Some(Tokenizer::Uax29)
+        Tokenizer::Uax29
     } else {
-        None
-    }
+        return None;
+    };
+    Some(Cut::By(by))
 }
 
 /// How a test compares.
@@ -89,7 +99,11 @@ fn tokenizer(own: &Vec<(String, String)>, name: &str) -> Option<Tokenizer> {
             Err(_) => false,
         },
 )]
-fn operator(g: &Environment, own: &Vec<(String, String)>, op: &Op) -> Result<Operator, Ended> {
+fn operator<'a>(
+    g: &Environment,
+    own: &'a Vec<(String, String)>,
+    op: &'a Op,
+) -> Result<Operator<'a>, Ended> {
     Ok(match op {
         Op::Eq => Operator::Eq,
         Op::Lt => Operator::Lt,
@@ -100,12 +114,14 @@ fn operator(g: &Environment, own: &Vec<(String, String)>, op: &Op) -> Result<Ope
         Op::Suffix => Operator::Suffix,
         Op::Contains => Operator::Contains,
         Op::Glob(wildcards) => Operator::Glob(word(g, wildcards)?),
-        Op::Regex(..) => return Err(Ended::Lacks(Lacks::Function(Kernel::Regex))),
+        Op::Regex(dialect, flags, span) => {
+            Operator::Regex(word(g, dialect)?, flags.as_str(), word(g, span)?)
+        }
         Op::Word(of, part) => {
             let of = name(g, of)?;
             match tokenizer(own, of.as_str()) {
                 Some(of) => Operator::Word(of, word(g, part)?),
-                None => return Err(Ended::Lacks(Lacks::Function(Kernel::Regex))),
+                None => return Err(Ended::Lacks(Lacks::Module)),
             }
         }
         Op::Cidr => Operator::Cidr,
@@ -126,11 +142,11 @@ fn operator(g: &Environment, own: &Vec<(String, String)>, op: &Op) -> Result<Ope
             Err(_) => false,
         },
 )]
-pub(crate) fn testing(
+pub(crate) fn testing<'a>(
     g: &Environment,
-    own: &Vec<(String, String)>,
-    p: &Test,
-) -> Result<Testing, Ended> {
+    own: &'a Vec<(String, String)>,
+    p: &'a Test,
+) -> Result<Testing<'a>, Ended> {
     let convert = match &p.convert {
         Some(to) => Some(word(g, to)?),
         None => None,

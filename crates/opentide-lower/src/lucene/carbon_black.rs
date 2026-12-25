@@ -10,12 +10,13 @@
 use opentide_lucene::carbon_black;
 use opentide_lucene::reading::{Bit, Bound, Query};
 
-use super::{Lower, boxed, pattern, written};
+use super::{Lower, boxed, marks, written};
 use crate::esql::value::{Ty, address, stored};
 use crate::form::{Op, Predicate, Term};
+use crate::glob;
 use crate::index::{Order, Val, equal, ordered, test};
 use crate::kuery::{literal, odd_network};
-use crate::words::{Case, Wildcards};
+use crate::words::Case;
 
 impl Lower<'_, '_> {
     pub(super) fn carbon_black(&self, name: &str, query: &Query) -> Predicate {
@@ -96,8 +97,7 @@ impl Lower<'_, '_> {
                 Predicate::open(&self.unknown("words", name), whole, asked())
             }
             ("string", Query::Like(bits)) if !written(query).contains(['/', '\\']) => {
-                let op = Op::Glob(Case::Simple.into(), Wildcards::StarMark);
-                let whole = test(of.again(), op, vec![Term::text(&pattern(bits))]);
+                let whole = glob::like(&of, &marks(bits), Case::Simple);
                 Predicate::open(&self.unknown("words", name), whole, asked())
             }
             _ => asked(),

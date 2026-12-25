@@ -324,6 +324,15 @@ mod signals {
             fn invalidate(&self, _: &[String]) {}
         }
 
+        #[test]
+        fn a_run_that_serve_hosts_is_told_to_leave_the_signals_alone() {
+            let write: Writer = Box::new(|_: &str| Ok(()));
+            let server = Server::new(write, Arc::new(NoRuns), "0.0.0");
+            let signals = Termination::install(&server).unwrap();
+            assert!(crate::serve::handles_termination());
+            signals.finish();
+        }
+
         /// #974: a SIGTERM the watcher has not read when the input ends on its
         /// own is still the signal the server reports (exit 143).
         #[test]
@@ -336,5 +345,43 @@ mod signals {
             signal_hook::low_level::raise(signal_hook::consts::SIGTERM).unwrap();
             assert_eq!(signals.finish(), Some(signal_hook::consts::SIGTERM));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Launch;
+    use crate::env::Env;
+
+    #[test]
+    fn what_serve_is_started_with_replaces_the_processs_own_variables() {
+        let process = Env::from_pairs([
+            ("OPENTIDE_REPO_ROOT", "/inherited"),
+            ("OPENTIDE_PROXY", "http://inherited"),
+            ("PATH", "/bin"),
+        ]);
+        let launch = Launch {
+            repo: Some("/given".into()),
+            data: Some("/data".into()),
+            proxy: Some("http://given".into()),
+            debug: true,
+            ..Launch::default()
+        };
+        let mut values = launch.base_environment(&process);
+        values.sort();
+        let expected = [
+            ("OPENTIDE_DATA_ROOT", "/data"),
+            ("OPENTIDE_DEBUG", "1"),
+            ("OPENTIDE_PROXY", "http://given"),
+            ("OPENTIDE_REPO_ROOT", "/given"),
+            ("OPENTIDE_TIDE_WORKSPACE", "/given"),
+            ("PATH", "/bin"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+        assert_eq!(values, expected);
+        let mut untouched = Launch::default().base_environment(&process);
+        untouched.sort();
+        assert_eq!(untouched.len(), 3);
+        assert_eq!(untouched[2], ("PATH".to_owned(), "/bin".to_owned()));
     }
 }

@@ -81,7 +81,11 @@ fn let_statement(p: &mut P<'_>) {
     p.bump();
     p.expect_name_at(Place::Listed);
     p.expect(K::EQ);
-    let_value(p);
+    if p.current() == K::MATERIALIZE_KW && p.nth(1) == K::L_PAREN {
+        tabular::materialized(p);
+    } else {
+        let_value(p);
+    }
     statement_end(p);
     p.done(m, K::LET_STATEMENT);
 }

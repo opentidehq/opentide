@@ -38,9 +38,10 @@ fn list(of: &[&str]) -> Value {
 /// What a test gives: `+`, `-` or `?`.
 fn gives(of: Testing, tested: &Value, values: Vec<Value>) -> char {
     match test(of, tested, &values) {
-        Truth::True => '+',
-        Truth::False => '-',
-        Truth::Unknown => '?',
+        Ok(Truth::True) => '+',
+        Ok(Truth::False) => '-',
+        Ok(Truth::Unknown) => '?',
+        Err(_) => '!',
     }
 }
 

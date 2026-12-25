@@ -1305,4 +1305,36 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn a_context_debugs_as_its_repository_and_directory_alone() {
+        let env = Env::from_pairs([("SENTINEL_CLIENT_SECRET", "a-stand-in-secret")]);
+        let never = || false;
+        let cx = Context {
+            repo: Some("ws"),
+            env: &env,
+            cwd: Path::new("here"),
+            proxy: Some("http://user:pass@proxy.invalid"),
+            version: "9.9.9",
+            interrupted: &never,
+            now: jiff::Timestamp::UNIX_EPOCH,
+            lines: Lines {
+                sink: std::sync::Arc::new(std::sync::Mutex::new(std::io::sink())),
+                console: crate::render::outcome::Console {
+                    colour: crate::render::text::Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: true,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            debug: false,
+        };
+        assert_eq!(
+            format!("{cx:?}"),
+            r#"Context { repo: Some("ws"), cwd: "here", .. }"#
+        );
+    }
 }

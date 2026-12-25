@@ -307,6 +307,7 @@ fn code_lines(info: &str, code: &str) -> Vec<Text> {
 mod tests {
     use super::*;
     use crate::commands::result::ExitCode;
+    use crate::render::text::Colour;
 
     #[test]
     fn a_page_is_its_document_and_its_source_in_plain_mode() {
@@ -377,6 +378,101 @@ mod tests {
         assert_eq!(
             text,
             "code\n\nA value and more.\n\nExample\n\n    k: v\n\n• one\n\n• two\n"
+        );
+    }
+
+    /// A terminal that writes bold, dim, italic and underline, no colour.
+    fn mono() -> Terminal {
+        let mut terminal = Terminal::plain(Mode::Human);
+        terminal.stdout.colour = Colour::Mono;
+        terminal
+    }
+
+    #[test]
+    fn a_page_is_rendered_for_a_person_at_a_terminal() {
+        let report = run(Some("vocab_unknown"), &Terminal::plain(Mode::Human));
+        let Some(Block::Raw(text)) = report.body.first() else {
+            panic!("no body");
+        };
+        // The heading without its `#`, then the first paragraph.
+        assert!(text.starts_with("vocab_unknown\n\nA value"), "{text}");
+    }
+
+    #[test]
+    fn an_ordered_list_is_numbered_from_where_it_starts() {
+        assert_eq!(
+            render_markdown(
+                "3. three\n4. four\n\n- dot\n",
+                &Terminal::plain(Mode::Human)
+            ),
+            "3. three\n\n4. four\n\n• dot\n"
+        );
+    }
+
+    #[test]
+    fn a_line_break_of_the_source_is_a_space_and_a_hard_one_a_new_line() {
+        let page = render_markdown("one\ntwo\\\nthree\n", &Terminal::plain(Mode::Human));
+        let lines: Vec<&str> = page.lines().map(str::trim_start).collect();
+        assert_eq!(lines, ["one two", "three"]);
+    }
+
+    #[test]
+    fn strong_text_is_bold_and_a_link_is_underlined_with_its_address_after_it() {
+        let terminal = mono();
+        let mut line = Text::default();
+        line.append("Read ", &Style::new());
+        line.append("this", &Style::new().bold());
+        line.append(" ", &Style::new());
+        line.append("page", &Style::new().underline());
+        line.append(" (https://opentide.org)", &Style::new().dimmed());
+        line.append(".", &Style::new());
+        assert_eq!(
+            render_markdown("Read **this** [page](https://opentide.org).\n", &terminal),
+            terminal.stdout.line(&line)
+        );
+    }
+
+    #[test]
+    fn a_command_block_is_bold_with_its_comments_dimmed() {
+        let bold = Style::new().bold();
+        for fence in ["bash", "sh"] {
+            assert_eq!(
+                code_lines(fence, "  # why\nopentide doctor\n"),
+                [
+                    Text::styled("  # why", &Style::new().dimmed()),
+                    Text::styled("opentide doctor", &bold),
+                ],
+                "{fence}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_a_command_prints_has_the_code_it_quotes_highlighted() {
+        let printed = "error: use `opentide lint`\ndone";
+        let mut expected = Text::default();
+        code::append_message(&mut expected, printed, &Style::new(), None);
+        assert_eq!(code_lines("text", printed), expected.split_lines());
+        // The quoted command is styled apart from the words around it.
+        assert_ne!(
+            expected.split_lines()[0],
+            Text::plain("error: use `opentide lint`")
+        );
+    }
+
+    #[test]
+    fn an_indented_block_is_code() {
+        assert_eq!(
+            render_markdown(
+                "Run:\n\n    a: 1\n    b: 2\n",
+                &Terminal::plain(Mode::Human)
+            ),
+            "Run:\n\n    a: 1\n    b: 2\n"
+        );
+        // Laid out as a fence that names no language is.
+        assert_eq!(
+            render_markdown("    a: 1\n", &mono()),
+            render_markdown("```\na: 1\n```\n", &mono())
         );
     }
 }

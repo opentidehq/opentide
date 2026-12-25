@@ -86,23 +86,6 @@ fn bytes_of_row(of: &Vec<(String, Value)>, room: usize) -> Option<u64> {
     Some(sum)
 }
 
-/// The bytes of the events a row stands for.
-#[verus_spec]
-fn bytes_of_ids(of: &Vec<String>) -> u64 {
-    let mut sum: u64 = 0;
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= of@.len(),
-        decreases of@.len() - i,
-    ))]
-    while i < of.len() {
-        sum = sum.saturating_add((of[i].as_str().len() as u64).saturating_add(48));
-        i += 1;
-    }
-    sum
-}
-
 /// Holds this many bytes this many times.
 #[verus_spec(r =>
     ensures
@@ -342,10 +325,7 @@ fn check_answers(of: &Answers) -> Result<(), Ended> {
 )]
 pub(crate) fn hold_line(budget: &Budget, of: &Line, times: usize) -> Result<(), Ended> {
     let row = match bytes_of_row(&of.row, MOST_NESTED) {
-        Some(row) => Some(
-            row.saturating_add(bytes_of_ids(&of.behind))
-                .saturating_add(160),
-        ),
+        Some(row) => Some(row.saturating_add(184)),
         None => None,
     };
     take(budget, row, times)
@@ -366,40 +346,14 @@ pub(crate) fn hold_read(budget: &Budget, of: &Vec<Value>, places: usize) -> Resu
     }
 }
 
-/// Holds the events behind some rows of a table.
+/// The bytes of a `scan`'s state.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
-pub(crate) fn hold_behind(
-    budget: &Budget,
-    table: &Vec<Line>,
-    rows: &Vec<usize>,
-) -> Result<(), Ended> {
-    let mut sum: u64 = 0;
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= rows@.len(),
-        decreases rows@.len() - i,
-    ))]
-    while i < rows.len() {
-        if rows[i] < table.len() {
-            sum = sum.saturating_add(bytes_of_ids(&table[rows[i]].behind));
-        }
-        i += 1;
-    }
-    budget.hold(sum)
-}
-
-/// The bytes of a `scan`'s state and of the events it comes from.
-#[verus_spec(r =>
-    ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
-)]
-pub(crate) fn state_bytes(state: &Row, from: &Vec<String>) -> Result<u64, Ended> {
+pub(crate) fn state_bytes(state: &Row) -> Result<u64, Ended> {
     match bytes_of_row(state, MOST_NESTED) {
-        Some(bytes) => Ok(bytes.saturating_add(bytes_of_ids(from))),
+        Some(bytes) => Ok(bytes.saturating_add(24)),
         None => Err(Ended::Lacks(Lacks::Depth)),
     }
 }
@@ -541,7 +495,7 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
 )]
 pub(crate) fn hold_test(
     budget: &Budget,
-    by: Comparison,
+    by: Comparison<'_>,
     tested: &Value,
     values: &Vec<Value>,
 ) -> Result<(), Ended> {
@@ -746,7 +700,8 @@ fn long(of: &Value) -> u64 {
     }
 }
 
-/// The bytes of some rows.
+/// The bytes of some rows. The events behind them are counted where their set is
+/// made, since rows share them.
 #[verus_spec]
 fn bytes_of_lines(of: &Vec<Line>) -> Option<u64> {
     let mut sum: u64 = 0;
@@ -759,8 +714,7 @@ fn bytes_of_lines(of: &Vec<Line>) -> Option<u64> {
     while i < of.len() {
         sum = sum
             .saturating_add(bytes_of_row(&of[i].row, MOST_NESTED)?)
-            .saturating_add(bytes_of_ids(&of[i].behind))
-            .saturating_add(160);
+            .saturating_add(184);
         i += 1;
     }
     Some(sum)
@@ -970,7 +924,7 @@ pub(crate) fn hold_call(
     let read = long(&args[0]).saturating_mul(with) / 1024;
     let (read, texts) = match of {
         Function::IndexOf | Function::Split => (read, 0),
-        Function::Replace { .. } => {
+        Function::Replace { dialect: None, .. } => {
             let by = if args.len() > 2 { long(&args[2]) } else { 0 };
             (
                 read,

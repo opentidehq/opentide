@@ -229,11 +229,8 @@ fn lacks(of: &Lacks) -> String {
         Lacks::Estimate => "estimate".to_owned(),
         Lacks::Order(id) => format!("order {id}"),
         Lacks::Zone(zone) => format!("zone {zone}"),
-        Lacks::Function(of) => match of {
-            Kernel::Regex | Kernel::RealFunction => {
-                format!("{of:?}")
-            }
-        },
+        Lacks::Function(Kernel::RealFunction) => "RealFunction".to_owned(),
+        Lacks::Pattern(p) => format!("pattern {p}"),
         Lacks::Depth => "depth".to_owned(),
         Lacks::Budget => "budget".to_owned(),
         Lacks::Range => "range".to_owned(),
@@ -261,7 +258,7 @@ fn wrong(
         rows.map(|r| {
             told(
                 None,
-                r.behind.clone(),
+                r.behind.names(),
                 &if want.columns {
                     columns(&r.row)
                 } else {
@@ -271,7 +268,7 @@ fn wrong(
         })
         .collect()
     } else {
-        let behind = |a: &RaisedAlert| a.rows.iter().flat_map(|r| r.behind.clone()).collect();
+        let behind = |a: &RaisedAlert| a.rows.iter().flat_map(|r| r.behind.names()).collect();
         let shows = |a: &RaisedAlert| {
             if want.columns {
                 columns(&a.payload)
