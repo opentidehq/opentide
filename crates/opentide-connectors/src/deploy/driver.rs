@@ -53,6 +53,10 @@ pub struct StateTarget<'a> {
     /// that persists state counted as its own
     /// ([`DeployRequest::policies_known`]).
     pub beside: &'a [String],
+    /// The Sysdig rule that production's binding still `replaces`
+    /// ([`DeployRequest::shard_replaces`]): a pull request's run that took
+    /// production's rule back then left its own on the tenant.
+    pub pending: Option<&'a str>,
 }
 
 /// What applying a [`StateChange`] did.
@@ -168,8 +172,8 @@ fn apply_inflight(
             target.fs,
             target.root,
             target.uuid,
-            target.platform,
-            target.tenant,
+            (target.platform, target.tenant),
+            target.pending,
             pull,
         ) {
             Ok(_) => None,
@@ -668,6 +672,7 @@ impl Prepared {
             tenant: &self.tenant,
             change: self.change.as_ref(),
             beside: &self.beside,
+            pending: self.request.shard_replaces.as_deref(),
         }
     }
 }
@@ -703,6 +708,7 @@ mod tests {
             tenant: "lab",
             change: None,
             beside: &[],
+            pending: None,
         }
     }
 

@@ -2826,6 +2826,70 @@ fn sysdig_a_rename_leaves_the_record_to_the_change_that_holds_it() {
     }
 }
 
+/// sysdig-1.1 1.39 (#4943): while no shard binds the rule, a change whose block
+/// has another name than the one rule the open changes share writes nothing,
+/// whether the tenant holds the name or not: the record has one binding, and
+/// would no longer list one of them. Alone, or beside the shard's rule, it
+/// makes the rename.
+#[test]
+fn sysdig_a_rename_beside_no_shard_leaves_the_rule_another_change_uses() {
+    const UUID: &str = "00000000-0000-4000-8099-000000000061";
+    let platform = sysdig::Sysdig::default();
+    let deployer = platform.deployer().unwrap();
+    for (operation, name, shared, unwritten, waits) in [
+        (Operation::Update, OLD, true, true, true),
+        (Operation::Disable, OLD, true, true, true),
+        (Operation::Update, OLD, false, true, false),
+        (Operation::Update, OLD, true, false, false),
+        (Operation::Update, "Rule 9", true, true, true),
+        (Operation::Update, "Rule 9", false, true, false),
+        (Operation::Update, NEW, true, true, false),
+    ] {
+        let stand = Stand::new(&[OLD, NEW], &[]);
+        stand.hold(42, OLD, false).hold(43, NEW, false);
+        stand.0.lock().unwrap().rules.get_mut(&42).unwrap()["tags"] =
+            json!([format!("opentide_uuid:{UUID}")]);
+        let request = DeployRequest::new(
+            "43",
+            operation,
+            serde_json::to_vec(&body(name, false)).unwrap(),
+        )
+        .with_policies(Some(vec!["7".to_owned()]))
+        .with_recorded(Some(Recorded::new(NEW, [7])))
+        .keeping_bound(opentide_connectors::connector::DeployWarning::new(
+            "deployment_state_shard_kept",
+            "this run cannot persist state: the bound rule is kept",
+        ))
+        .with_record_bound(Some("43".to_owned()))
+        .marked(UUID.to_owned(), Vec::new());
+        let mut request = if unwritten {
+            request.with_unwritten_bound(Some("43".to_owned()))
+        } else {
+            request.with_shard_bound("43".to_owned())
+        };
+        if shared {
+            request = request.with_shared_with(vec!["#52".to_owned()]);
+        }
+        let (done, sent) = deploy_with(&stand, |cx| {
+            block_on(deployer.deploy(cx, &request)).unwrap()
+        });
+        let case = format!("{operation:?} {name} {shared} {unwritten}: {sent:?}");
+        let done = done.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        assert_eq!(done.waits().is_some(), waits, "{case}");
+        let read_only = sent.iter().all(|line| line.starts_with("GET"));
+        assert_eq!(read_only, waits || name == NEW, "{case}");
+        assert!(stand.rules().starts_with(&[42, 43]), "{case}");
+        let told = done.warnings.iter().any(|warning| {
+            warning.code == sysdig::RULE_SHARED
+                && warning
+                    .message
+                    .contains("wait until #52 is merged or closed")
+                && warning.message.contains("rule 43")
+        });
+        assert_eq!(told, waits, "{case}: {:?}", done.warnings);
+    }
+}
+
 /// sysdig-1.1 1.29: a kept rename taken back whose rule 42 is gone from the
 /// tenant makes another in its place and lists 43. When another open change
 /// uses 43, nothing is written, and the run says so. A tuning does as a rule

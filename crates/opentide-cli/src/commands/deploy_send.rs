@@ -2545,6 +2545,7 @@ impl<'c> Sender<'_, 'c> {
             // run that may delete it reaches (row 3c, `unless_kept`).
             change: None,
             beside: &[],
+            pending: None,
         };
         let effect = apply_state(&target, &StateChange::Forget);
         self.render_effect(result, (platform, tenant), effect, &String::new);
