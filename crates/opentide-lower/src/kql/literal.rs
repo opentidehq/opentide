@@ -134,7 +134,8 @@ pub(super) fn timespan(written: &str) -> Option<Duration> {
             "m" | "min" | "minute" | "minutes" => 60_000_000_000,
             "s" | "sec" | "second" | "seconds" => 1_000_000_000,
             "ms" | "milli" | "millis" | "millisec" | "millisecond" | "milliseconds" => 1_000_000,
-            "microsecond" | "microseconds" | "micro" | "micros" => 1_000,
+            "micro" | "micros" | "microsec" | "microsecond" | "microseconds" => 1_000,
+            "nano" | "nanos" | "nanosec" | "nanosecond" | "nanoseconds" => 1,
             "tick" | "ticks" => 100,
             _ => return None,
         };
@@ -148,7 +149,8 @@ pub(super) fn timespan(written: &str) -> Option<Duration> {
             .checked_mul(unit)?
             .checked_add(fraction(part, unit)?)?
     };
-    Some(Duration(if minus { -nanos } else { nanos }))
+    // Kusto counts in ticks of 100 ns: what falls between two is not said.
+    (nanos % 100 == 0).then_some(Duration(if minus { -nanos } else { nanos }))
 }
 
 /// The digits after a point, of a unit in nanoseconds.
@@ -259,6 +261,7 @@ fn json(of: &JsonValue) -> Option<Json> {
                     .collect(),
             )
         }
+        JsonValue::DynamicLiteral(inner) => json(&inner.json_value()?)?,
         JsonValue::JsonScalar(one) => {
             let value: SyntaxToken = one.value()?;
             let minus = one.minus_token().is_some();
@@ -272,6 +275,8 @@ fn json(of: &JsonValue) -> Option<Json> {
                     },
                     _ => return None,
                 },
+                // `datetime(2024-01-01)`, `1d`: no value JSON has.
+                SyntaxKind::TYPED_LITERAL | SyntaxKind::TIMESPAN => return None,
                 _ => match value.text().to_ascii_lowercase().as_str() {
                     "true" => boolean(true),
                     "false" => boolean(false),

@@ -1,6 +1,6 @@
 ---
 name: verus
-description: Formal verification of opentide's Rust with Verus - which functions are in scope (the five rules every reviewer applies), how a proof is written in place next to the code it proves (spec, proof and exec functions, requires/ensures, loop invariants, bit_vector and nonlinear_arith, assume_specification at the edges), how cargo xtask verify and the CI job run it, the scope gate (cargo xtask verify-scope), the trusted base, and what a review checks in a verified module. Use when writing or reviewing any Rust change that computes an offset, span, bound, count, ordering, routing decision or round trip, when touching a verified module, or when taking a proof issue from the Verus epic (#2587).
+description: Formal verification of opentide's Rust with Verus - the two questions every new or changed function answers (should it be proved, can it be) and how a "no" is written, how a proof is written in place next to the code it proves (spec, proof and exec functions, requires/ensures, loop invariants, bit_vector and nonlinear_arith, assume_specification at the edges), how cargo xtask verify and the CI job run it, the scope gate (cargo xtask verify-scope), the trusted base, and what a review checks in a verified module. Use when writing or reviewing any Rust change that computes an offset, span, bound, count, ordering, routing decision or round trip, when touching a verified module, or when taking a proof issue from the Verus epic (#2587).
 license: EUPL-1.2
 metadata:
   author: opentidehq
@@ -21,28 +21,115 @@ tenant or network controls could make it panic, overflow or never end.
   (the `opentide-spec` crate, below every other) and the first proof (`TokenSet`). What is proved and what it trusts:
   [`docs/internal/proofs.md`](../../../docs/internal/proofs.md).
 
-## 1. Is it in scope? Five rules, all of them
+## 1. Should it be proved, and can it be? Asked of every function
 
-A function, or a small group of them, earns a proof only when it passes **all five**. This is the
-question [`review-checklist`](../review-checklist/SKILL.md) asks of every Rust change.
+What can usefully be proved is proved. Each new or changed function that decides something answers
+two questions, in this order, and [`review-checklist`](../review-checklist/SKILL.md) asks them of
+every Rust change.
 
-| # | Rule | Passes | Fails |
-|---|------|--------|-------|
-| 1 | **An exact spec** exists that does not restate the code | a round trip (`parse(display(v)) == v`), a bound (`end <= len`, work `<= c·n`), an ordering, a partition, equality with a plain reference function, "no panic or overflow on any input" | "returns a good suggestion", "what the vendor accepts" |
-| 2 | **Failure is costly and quiet** | a wrong span, id, payload, exit code or tenant call that looks right; a secret in a log; a check silently skipped; a panic, overflow or unbounded loop on user, tenant or network input; corrupt saved state | wording, colouring, completion order. **Wording fails; a message that states a fact about the text passes** (never closed, no such escape, a count, a position, an unknown field where the catalogue decides it): the fact is the spec, and the wording stays free. State it both ways: the message is given exactly when the fact holds |
-| 3 | **The input space is beyond tests** | arbitrary text, tenant responses, configuration combinations, arithmetic at its edges | a finite table already tested row by row, **and applied once**: a decision table whose answer is the next one's input (saved state that runs, merges and closes change in any order) is in scope, for the histories are unbounded though the table is not. Prove what every row keeps and an induction over the steps, as `opentide-workspace`'s `state::slot` does (#4597) |
-| 4 | **Within Verus's reach** | plain Rust over integers, slices, `Vec`, `str`/bytes, enums and structs; outside crates only at the edge | the logic *is* `url`, `regex`, `serde`, `rowan`'s cursors, tokio, threads or async |
-| 5 | **A stable spec** | the contract will not move when a vendor changes its product | it mirrors a vendor's grammar, typing or parser quirks |
+**1. Should it be proved?** Write in one sentence what must always be true of its result. If you can
+write the sentence, and it does not repeat the code, the answer is yes. Try these before you say no:
 
-Typical shapes that pass: offset and position conversion, splices and edits, span maps, escaping and
-quoting round trips, saturating duration and window arithmetic, id canonicalisation, bit sets,
-memoised scanners (memo soundness plus a linear work bound), walks over links or folders (termination
-and a visit bound), pagers (a bound fixed up front, no item lost or doubled), redaction (every byte of
-every secret occurrence masked), deploy routing (every selected item routed or reported).
+| Promise | Example |
+|---------|---------|
+| It gives back what went in | `parse(display(v)) == v`; an escaped text reads back as itself |
+| Nothing is lost, doubled or reordered | every selected rule is deployed or reported, once |
+| It equals a plain reference | the fast scan ends where the slow one does |
+| It stays inside | `end <= len` on a char boundary; at most `c * n` steps |
+| It happens only after | a rule is created only after a whole listing without it |
+| It says so exactly when | the message "never closed" is given if and only if nothing closes it (the wording stays free) |
+| Every step keeps it | whatever saved states run, merge and close, one rule has one id |
+| It never panics and always ends | any code that reads a user's, a tenant's or a vendor's text, when nothing more exact can be said of its result |
 
-Typical shapes that do not: a grammar production, a vendor's validation rule, a heuristic, rendering,
-I/O orchestration, a serde derive. They stay held by unit tests, corpora, vendor oracles, fuzzing and
-snapshots.
+How cheap a failure is, and whether tests cover the function, are no reason for a no. In 276 fixes
+of December 2026 the tests had run the changed code every time.
+
+**2. Can it be proved?** Yes, unless one of four causes holds:
+
+| Cause | Holds when | Does not hold when |
+|-------|------------|--------------------|
+| `no-promise` | the sentence of question 1 cannot be written: a suggestion's quality, a layout, a wording | the result has one exact part (its order, its length, what it leaves out): prove that part |
+| `vendor` | the rule is the vendor's and nothing here says it: which fields Splunk accepts, how Sentinel types a call. Its oracle and the corpus hold it | the function applies a table of the vendor's: that every row is applied, once, in order, is ours |
+| `library` | the work happens inside a crate Verus cannot read, and nothing is decided before or after: `regex`, `serde`, `toml_edit`, `ratatui` | the call can be cut out: decide in a plain function, and call the library beside it |
+| `no-decision` | nothing is chosen or computed: a list of names, a builder, calls in a row whose order means nothing | the order of the calls matters: write to disk, then report |
+
+These are no causes:
+
+- **"It is async."** The pinned Verus proves an `async fn` with `.await`, though its guide says
+  otherwise.
+- **"It uses the network", or the disk, the clock or a syntax tree.** The edge is trusted
+  (`external_body`), with a ghost log of what was sent and what came back. What the function sends,
+  and in which order, is proved against that log. What the vendor does with it is not.
+- **"It uses closures, iterators, `HashMap` or a sort."** Verus takes them.
+- **"It would take long."** Then the issue says so: `pending`.
+
+What Verus does not take today: a `match` on string literals (compare with `==`), `&dyn Fn`, a
+contract on an `async fn` of a trait, the text `format!` writes.
+
+**3. Write the answer.** Both yes: prove it now, with its contract. Not now: name the open issue that
+will. No: say which cause holds and why it holds here, on a line of its own above the function.
+
+```rust
+#[verus_spec(r => ensures r <= text@.len())]
+fn proved(text: &str) -> usize { .. }
+
+// unproved(pending #5277)
+async fn create_after_listing(..) { .. }
+
+// unproved(vendor): Splunk alone decides which arguments a macro takes; the
+// recorded answers in tests/oracle hold this table
+fn takes_arguments(name: &str) -> bool { .. }
+```
+
+A reason names the thing: which vendor, which library, what about the result cannot be said. "Too
+complex", "covered by tests" and the cause in other words are not reasons.
+
+**4. A second reader tests each new no.** The review gives an agent of its own the function and the
+reason, without the author's arguments, and it tries to write the promise. If it can, the answer was
+wrong. `cargo xtask verify-scope --base origin/development` lists what to give it. An issue named by
+`pending` is read too: it has to say what will be proved.
+
+### The check
+
+`cargo xtask verify-scope --base origin/development` names every function your change adds or edits
+that does not answer. A function that only moved is not asked, nor is one with nothing to decide: one
+step, with no branch, loop, closure, comparison, arithmetic, cast or index. Generated code and tests
+are not asked either, nor is a crate no user runs (`shipped = false` in `xtask/verus.toml`).
+
+- **Proved** means a contract with an `ensures` or a `returns`, or the trait's for a trait's method.
+  A function Verus reads with no contract never panics and ends. If nothing more can be said of it,
+  add `// unproved(no-promise): <why>`.
+- **A trusted function** (`external_body`) is not proved. It says why like any other, and has its row
+  in [`docs/internal/proofs.md`](../../../docs/internal/proofs.md).
+- **The number of "no" is budgeted.** `[functions.no]` in `xtask/verus.toml` has each crate's number,
+  and the two are equal. Raise it by hand in the pull request that adds the reason;
+  `--update-baseline` lowers it.
+- **`pending` names an open issue.** With `--issues` the command asks GitHub.
+- **`--by-crate`** prints where each crate is, **`--unanswered <crate>`** the functions still to
+  answer there.
+- **`[functions] enforce`** says whether this fails the run. Until opentide 1.6.0 has shipped it is
+  `false`: the command prints what it finds. Answer for your functions all the same.
+
+The gate also asks each crate and file (#4115), until every function has answered (#5286). A crate is
+in `[crates] verified`, or has an `unverified` entry with a reason. A file of a verified crate holds
+a proof, or each of its functions answers, or it has an older line in its first doc comment:
+
+```rust
+//! Verus: proved in #2610
+//! Verus: pending #4119
+//! Verus: out of scope (rule 5): mirrors libsinsp's table, which moves with the vendor
+```
+
+Do not write a new `out of scope` line: answer above the functions. The rules it names were 1 no
+exact spec, 2 a failure that is cheap or loud, 3 an input space tests cover, 4 out of Verus's reach,
+5 a vendor's rule. Rules 2 and 3 are no reason any more, and async code is not out of reach (4), so
+such a line does not answer for a function you change. `[modules] baseline` has the files that
+predate the gate. It only shrinks.
+
+**When a change touches a verified module,** its proof still passes (`cargo xtask verify`), and a
+contract it changes is reviewed as an API change: a wrong contract proves the wrong thing.
+
+### Shared kernels
 
 **Before you prove a scanner, escaper, line splitter, masker or framer, use its shared kernel or
 extend it** (epic #2902). A second proof of the same loop is a second thing to keep true, and the
@@ -75,38 +162,9 @@ user gains it; never write a copy beside it.
 A new kernel goes in the table in the pull request that lands it, with its theorem, and in
 [`docs/internal/proofs.md`](../../../docs/internal/proofs.md)'s *What is proved*.
 
-**Out of scope, with the rule it fails.** Falco's `EventCodes` (libsinsp's `ppm_event_codes` with
-macro resolution) is not proved: a wrong set only changes a hint (rule 2) and the table is
-libsinsp's, which moves with the vendor (rule 5). Its `CodeSet`, the bit set it computes on, is
-proved. A mirror of a vendor's table belongs to the vendor's oracle and the corpus.
-
-**The gate asks it for you** (`cargo xtask verify-scope`, #4115). A workspace crate is in
-`xtask/verus.toml`'s `[crates] verified`, or has an `unverified` entry: `rule = K` is the rule (1 to 5)
-it fails, `pending = <issue>` the issue that plans its proofs, and a one-line reason. A `.rs` file of
-a verified crate holds a proof (`verus!`, `#[verus_spec]`, `#[verus_verify]`) or says why not in its
-first doc comment, one of:
-
-```rust
-//! Verus: proved in #2610
-//! Verus: pending #4119
-//! Verus: out of scope (rule 5): mirrors libsinsp's table, which moves with the vendor
-```
-
-Generated files (`generated/`) and tests (`tests/`, `tests.rs`, `*_tests.rs`) are exempt. The files
-that predate the gate are `[modules] baseline`, which only shrinks: a new file is never added to it,
-and `--update-baseline` removes the entries whose file has since gained a proof or a line and
-refuses to write while anything else is unanswered. Answer the question in the file; do not look
-for a way around the list.
-
-**When a change touches an in-scope function**, the pull request does one of:
-
-1. **It is in a verified module:** the proof still passes (`cargo xtask verify`), and a spec it
-   changes is reviewed as an API change (a wrong spec proves the wrong thing).
-2. **It is not verified yet:** link its proof issue under #2587, or open one with the template in
-   section 5. New code in scope that lands in a module already verified lands with its contract.
-   A new file without one carries `//! Verus: pending #N` (the gate fails without it).
-3. **It turned out out of scope:** say which rule fails, in one line in the PR body, and in the
-   file as `//! Verus: out of scope (rule K): <reason>`.
+**A table of the vendor's, and what is ours in it.** Falco's `EventCodes` (libsinsp's
+`ppm_event_codes` with macro resolution) says `unproved(vendor)`: the table is libsinsp's and moves
+with it. Its `CodeSet`, the bit set it computes on, is proved.
 
 ## 2. Writing a proof in place
 
@@ -327,7 +385,7 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 |---------|------|
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
 | `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time and the solver's work for it; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the work to its budgets, `--record tests/bench/verus.toml` to record it, `--check` for the pin alone |
-| `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs`, in `src/`, `tests/`, `benches/`, `examples/` or `build.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
+| `cargo xtask verify-scope` | the question of section 1, asked of every crate, file and function (`--base REV`: of the functions changed since; `--issues`, `--by-crate`, `--unanswered <crate>`); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs`, in `src/`, `tests/`, `benches/`, `examples/` or `build.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left and lowers budgets |
 | `cargo xtask verusfmt [--check] [FILES]` | format what stays in `verus!` with the pinned verusfmt (`xtask/verus.toml`'s `[verusfmt]`, version and SHA-256; installed on the first run on Linux x86_64, elsewhere by the `cargo install` the command prints; `--verus-only`, `cargo fmt` owns the rest). By default every file under `crates/` with a `verus!` block, which CI's `engine-lint` holds to it: run it after every edit of a proof and before every commit. |
 | `export PATH="$(scripts/verus-install.sh):$(scripts/verusdoc-install.sh):$PATH"`, `cargo xtask verusdoc [-p <crate>]` | the verified crates' rustdoc with every `requires` and `ensures` shown, in `target/verusdoc/doc` (the nightly's `verusdoc` artifact): read a contract there rather than in a table of prose (`docs/internal/proofs.md` says what each module proves in a line). `scripts/verusdoc-install.sh` builds Verus's `verusdoc` post-processor, which the release does not ship, from the pinned commit's `source/verusdoc`, checked against a SHA-256. A const with an `ensures`, in a `verus!` block or under `#[verus_spec]`, and a `const fn` under `#[verus_spec]` need nothing extra: never hide one from the docs, the command shows its clauses and fails when a page lacks them (`xtask/verus/src/doc/consts.rs`). Three are not handled, and rustdoc refuses them (E0015): an associated const with an `ensures`, a `const fn` under `#[verus_spec]` that a macro writes (put it in the macro's `verus!` block, as `kind_plumbing!` does) and a `spec const` of `int` (write a `spec fn` with no parameters) |
 | `cargo verus verify -p <crate> -- --expand-errors` | while writing a proof: which conjunct failed (run with `RUSTUP_TOOLCHAIN` set to the pin's `rust`) |
@@ -386,9 +444,11 @@ changes, under `PR gate`, and on every push and the nightly.
 
 ## 4. Reviewing a verified module
 
-- [ ] `cargo xtask verify` is green for the crate, in CI, and so is `cargo xtask verify-scope`: a
-      new file proves or carries its `//! Verus:` line, a new crate is verified or has its
-      `unverified` entry, and the baseline did not grow.
+- [ ] `cargo xtask verify` is green for the crate, in CI, and so is `cargo xtask verify-scope`: each
+      new or changed function is proved or answers, a new crate is verified or has its `unverified`
+      entry, and the baseline did not grow. A budget of `[functions.no]` that rose has its reason in
+      the pull request.
+- [ ] Each new `unproved` reason was given to a second reader, who could not write the promise.
 - [ ] New exec code is in `verus_spec` style, with only ghost items in `verus!`; a loop's
       `cfg_attr` and the crate root's `proc_macro_hygiene` are in place; `dual_spec` only on a lookup
       table, with its `ensures r == twin(..)`.
@@ -409,7 +469,7 @@ changes, under `PR gate`, and on every push and the nightly.
 A proof says the code meets its contract, never that the contract says enough. The nightly's
 spec-gap run mutates the proved functions (`#[verus_spec]`, `#[verus_verify]`; not inside
 `verus!`) and runs `cargo xtask verify -p <crate>` and then the package's tests on each mutant: one
-that **verifies and passes the tests** is filed as an issue titled "Spec gap" (label `mutants`,
+that **verifies and passes the tests** is a "proved-code gap" in the night's mutation report (label `mutants`,
 [`mutants`](../mutants/SKILL.md), section 5). Answer it by strengthening the contract (the
 result's value in `ensures`, a loop `invariant` that pins the state, a `requires` the change
 breaks) until the mutant no longer verifies, or with the test that fails on it, or show it is
@@ -430,5 +490,5 @@ Title `Verus: prove <what> (<crate>)`, labels `rust`, `area:verification`, `type
 - [`review-checklist`](../review-checklist/SKILL.md): the scope question on every Rust change
 - [`rust`](../rust/SKILL.md), [`rust-engine`](../rust-engine/SKILL.md): the workspace loop and the engine's rules
 - [`docs/internal/test-strength.md`](../../../docs/internal/test-strength.md): mutation testing; in a
-  proved module a mutant either breaks a proof (caught) or is a spec gap, the nightly's "Spec gap"
-  issues, or is provably equivalent
+  proved module a mutant either breaks a proof (caught) or is a spec gap, in the "Proved code"
+  part of the nightly's mutation report, or is provably equivalent

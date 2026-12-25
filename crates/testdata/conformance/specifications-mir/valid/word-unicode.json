@@ -1,0 +1,37 @@
+{
+  "about": "letters and digits are those of Unicode: a combining mark, a fraction and a Roman numeral separate words",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["fraction", {"bool": {"test": {"const": "a½b"}, "op": "word", "values": [{"const": "b"}], "case": "exact", "tokenizer": "letters_digits", "part": "whole", "missing": false}}],
+          ["roman", {"bool": {"test": {"const": "aⅧ"}, "op": "word", "values": [{"const": "a"}], "case": "exact", "tokenizer": "letters_digits", "part": "whole", "missing": false}}],
+          ["digit", {"bool": {"test": {"const": "a٣"}, "op": "word", "values": [{"const": "a"}], "case": "exact", "tokenizer": "letters_digits", "part": "whole", "missing": false}}],
+          ["mark", {"bool": {"test": {"const": "café x"}, "op": "word", "values": [{"const": "cafe"}], "case": "exact", "tokenizer": "letters_digits", "part": "whole", "missing": false}}],
+          ["underscore", {"bool": {"test": {"const": "a_b"}, "op": "word", "values": [{"const": "a"}], "case": "exact", "tokenizer": "letters_digits_underscore", "part": "whole", "missing": false}}],
+          ["folded", {"bool": {"test": {"const": "die STRASSE"}, "op": "word", "values": [{"const": "straße"}], "case": "full", "tokenizer": "letters_digits", "part": "whole", "missing": false}}],
+          ["no_break", {"bool": {"test": {"const": "a b"}, "op": "word", "values": [{"const": "a"}], "case": "exact", "tokenizer": "not_space", "part": "whole", "missing": false}}],
+          ["control", {"bool": {"test": {"const": "a\u001cb"}, "op": "word", "values": [{"const": "a"}], "case": "exact", "tokenizer": "not_space", "part": "whole", "missing": false}}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {"fraction": true, "roman": true, "digit": false, "mark": true, "underscore": false, "folded": true, "no_break": true, "control": false}
+        }
+      ]
+    }
+  ]
+}

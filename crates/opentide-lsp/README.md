@@ -1,10 +1,12 @@
+[![opentide language server: Every query checked as you type.](https://raw.githubusercontent.com/opentidehq/.github/main/assets/readme/language-server.svg)](https://opentide.org)
+
 # opentide language server
 
 Internal to opentide, with no stability promise: depend on [`opentide`](https://docs.rs/opentide), the opentide Rust SDK, instead (its `lsp` feature: `opentide::lsp`).
 
 Native language server for **KQL**, **SPL**, **ES|QL**, **EQL**, **Kibana KQL** (`kuery`), **Lucene**, **Falco** rule conditions, the **CrowdStrike Query Language** (CQL), **YARA**, the **Exabeam Query Language** (`exabeam`), **YARA-L 2.0** (Google Security Operations), the **Datadog log search syntax** (`datadog`, Datadog Cloud SIEM: `.datadog` files), and **Tide YAML** objects.
 
-v1 languages: KQL + SPL + Tide YAML. The Elastic languages cover `configurations.elastic` rules, and Falco covers `configurations.sysdig` (Sysdig Secure and Falco), checked as libsinsp and Falco's rule loader check it ([docs/engine/FALCO.md](../../docs/engine/FALCO.md)). CQL covers `configurations.crowdstrike` (Falcon LogScale and Next-Gen SIEM), checked against CrowdStrike's published grammar and function reference ([docs/engine/CQL.md](../../docs/engine/CQL.md)). The Exabeam Query Language covers `configurations.exabeam` (Exabeam New-Scale SIEM correlation rules) and `system: exabeam` hunts, checked as the specification's reference checker checks it, with Exabeam's Common Information Model ([docs/engine/EXABEAM.md](../../docs/engine/EXABEAM.md)). YARA-L covers `configurations.google_secops` and Google SecOps hunts, checked against Google's UDM field list and function reference ([docs/engine/YARAL.md](../../docs/engine/YARAL.md)). SQL is out of scope. Names use `opentide`, never `otide`.
+The Elastic languages cover `configurations.elastic` rules, and Falco covers `configurations.sysdig` (Sysdig Secure and Falco), checked as libsinsp and Falco's rule loader check it ([docs/engine/FALCO.md](../../docs/engine/FALCO.md)). CQL covers `configurations.crowdstrike` (Falcon LogScale and Next-Gen SIEM), checked against CrowdStrike's published grammar and function reference ([docs/engine/CQL.md](../../docs/engine/CQL.md)). The Exabeam Query Language covers `configurations.exabeam` (Exabeam New-Scale SIEM correlation rules) and `system: exabeam` hunts, checked as the specification's reference checker checks it, with Exabeam's Common Information Model ([docs/engine/EXABEAM.md](../../docs/engine/EXABEAM.md)). YARA-L covers `configurations.google_secops` and Google SecOps hunts, checked against Google's UDM field list and function reference ([docs/engine/YARAL.md](../../docs/engine/YARAL.md)). SQL is out of scope. Names use `opentide`, never `otide`.
 
 ## Product hierarchy
 
@@ -47,7 +49,6 @@ The crates embed catalogs and grammars from the repository root; `scripts/engine
 ## Quick start
 
 ```bash
-# Development (never use `npx convex deploy` here — this is not a Convex app)
 cargo test --workspace
 cargo run -p opentide-lsp -- analyze crates/testdata/workspaces/tide_corpus/objects/rules/rule-0001-sentinel-kql.yaml
 cargo run -p opentide-lsp -- highlight crates/testdata/corpus/kql/take_operator__valid.kql --html > /tmp/kql.html

@@ -35,13 +35,12 @@ fn list(of: &[&str]) -> Value {
     Value::List(of.iter().map(|s| text(s)).collect())
 }
 
-/// What a test gives: `+`, `-`, `?`, or `x` where Unicode's tables are needed.
+/// What a test gives: `+`, `-` or `?`.
 fn gives(of: Testing, tested: &Value, values: Vec<Value>) -> char {
     match test(of, tested, &values) {
-        Some(Truth::True) => '+',
-        Some(Truth::False) => '-',
-        Some(Truth::Unknown) => '?',
-        None => 'x',
+        Truth::True => '+',
+        Truth::False => '-',
+        Truth::Unknown => '?',
     }
 }
 
@@ -138,14 +137,21 @@ fn a_pattern_of_many_wildcards_ends_soon() {
 }
 
 #[test]
-fn letter_case_is_folded_as_asked_or_refused() {
+fn letter_case_is_folded_as_asked() {
     let mut of = plain(Operator::Eq);
     assert_eq!(gives(of, &text("Cmd"), vec![text("cMD")]), '-');
     of.by.case = Case::Ascii;
     assert_eq!(gives(of, &text("Cmd"), vec![text("cMD")]), '+');
     assert_eq!(gives(of, &text("É"), vec![text("é")]), '-');
     of.by.case = Case::Simple;
-    assert_eq!(gives(of, &text("Cmd"), vec![text("cMD")]), 'x');
+    assert_eq!(gives(of, &text("Cmd"), vec![text("cMD")]), '+');
+    assert_eq!(gives(of, &text("É"), vec![text("é")]), '+');
+    assert_eq!(gives(of, &text("ß"), vec![text("SS")]), '-');
+    of.by.case = Case::Full;
+    assert_eq!(gives(of, &text("ß"), vec![text("SS")]), '+');
+    assert_eq!(gives(of, &text("ς"), vec![text("Σ")]), '+');
+    of.by.op = Operator::Suffix;
+    assert_eq!(gives(of, &text("Fuß"), vec![text("S")]), '+');
     of.by.op = Operator::Glob(Wildcards::Star);
     of.by.case = Case::Ascii;
     assert_eq!(gives(of, &text("CMD.exe"), vec![text("cmd*")]), '+');

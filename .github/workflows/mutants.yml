@@ -11,8 +11,8 @@ name: Mutants
 #   still verifies and still passes the tests is a gap in the contract.
 #
 # `plan` lists the mutants of the whole files that fit the night and splits them into shards by
-# each package's measured cost; `shards` runs them, time-boxed; `survivors` files one issue
-# (label `mutants`) per pull request whose new code has a survivor no issue holds. Survivors
+# each package's measured cost; `shards` runs them, time-boxed; `survivors` files one report a
+# run (an issue labelled `mutants`), with every survivor of both kinds no issue holds. Survivors
 # never fail the workflow: a shard's or the report's own error does, and `run-report` keeps the
 # workflow's one issue for it (scripts/ci/run_report.py). Only development's runs
 # file issues and move the bases (the artifacts `mutants-state` and `spec-gaps-state`).
@@ -239,11 +239,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Each kind's shards merged. On development, one issue per pull request whose new code has
-  # survivors that no issue labelled `mutants` holds (open or closed: closing one as
-  # equivalent keeps it closed), and the kind's next base: the head, and the files the night
-  # did not finish, a failed shard's included (none when no shard reported, so the next night
-  # tests the window again).
+  # Each kind's shards merged. On development, one issue with every survivor of both that no
+  # issue labelled `mutants` holds (open or closed: closing one as equivalent keeps it
+  # closed), and each kind's next base: the head, and the files the night did not finish, a
+  # failed shard's included (none when no shard reported, so the next night tests the window
+  # again).
   survivors:
     name: Survivors
     needs: [plan, shards]
@@ -257,7 +257,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      issues: write # an issue per pull request with new survivors
+      issues: write # the night's one report
     env:
       GH_TOKEN: ${{ github.token }}
       # Only development's nights file issues: a Run workflow on another branch tests and
@@ -297,16 +297,7 @@ jobs:
           SHARDS: ${{ needs.plan.outputs.tests-shards }}
         run: |
           python3 scripts/ci/nightly_mutants.py report --shards shards/tests --shard-count "${SHARDS}" \
-            --base "${BASE}" --head "${HEAD_SHA}" --plan mutants-plan --state-dir mutants-state ${FILE_ISSUES:+"${FILE_ISSUES}"}
-      # Only from a report that succeeded: a base moved past issues that were not filed would
-      # lose their survivors. The next night tests the window again.
-      - name: Upload the next night's base
-        if: ${{ always() && steps.tests.outcome == 'success' && github.ref == 'refs/heads/development' && hashFiles('mutants-state/state.json') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mutants-state
-          path: mutants-state/state.json
-          retention-days: 90
+            --base "${BASE}" --head "${HEAD_SHA}" --plan mutants-plan --state-dir mutants-state --known
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() && needs.plan.outputs.spec-shards > 0 }}
         with:
@@ -326,9 +317,23 @@ jobs:
           SHARDS: ${{ needs.plan.outputs.spec-shards }}
         run: |
           python3 scripts/ci/nightly_mutants.py report --kind spec --shards shards/spec --shard-count "${SHARDS}" \
-            --base "${BASE}" --head "${HEAD_SHA}" --plan spec-plan --state-dir spec-state ${FILE_ISSUES:+"${FILE_ISSUES}"}
+            --base "${BASE}" --head "${HEAD_SHA}" --plan spec-plan --state-dir spec-state --known
+      - name: The night's one issue
+        id: file
+        if: ${{ always() && (steps.tests.outcome == 'success' || steps.spec.outcome == 'success') }}
+        run: |
+          python3 scripts/ci/nightly_mutants.py file --tests-state mutants-state --spec-state spec-state ${FILE_ISSUES:+"${FILE_ISSUES}"}
+      # Only from a report that succeeded, once its issue is filed: a base moved past an issue
+      # that was not would lose its survivors. The next night tests the window again.
+      - name: Upload the next night's base
+        if: ${{ always() && steps.tests.outcome == 'success' && steps.file.outcome == 'success' && github.ref == 'refs/heads/development' && hashFiles('mutants-state/state.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-state
+          path: mutants-state/state.json
+          retention-days: 90
       - name: Upload the next spec-gap night's base
-        if: ${{ always() && steps.spec.outcome == 'success' && github.ref == 'refs/heads/development' && hashFiles('spec-state/state.json') != '' }}
+        if: ${{ always() && steps.spec.outcome == 'success' && steps.file.outcome == 'success' && github.ref == 'refs/heads/development' && hashFiles('spec-state/state.json') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: spec-gaps-state

@@ -9,12 +9,15 @@
 use std::collections::HashMap;
 
 use opentide_mir::{DEEPEST, Json};
+use vstd::prelude::*;
 
 use super::{Guide, Hint, Outline, Place, gather, joins, place_of, under};
 
+#[verus_verify]
 impl Guide {
     /// Where each connective and stage of `outline` is in `draft`.
     #[must_use]
+    #[verus_verify(external_body)]
     pub fn of(draft: &Json, outline: &Outline) -> Self {
         let mut parts = Vec::new();
         gather(draft, &mut parts, DEEPEST);

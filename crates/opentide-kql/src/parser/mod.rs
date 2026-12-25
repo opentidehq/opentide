@@ -382,6 +382,29 @@ impl<'i> P<'i> {
         self.expect_name()
     }
 
+    /// Whether the value that ends before the token `n` ahead goes on: an
+    /// operator, a member or an index follows it.
+    pub(crate) fn value_goes_on(&self, n: usize) -> bool {
+        match self.nth(n) {
+            K::DOT
+            | K::L_BRACKET
+            | K::COLON
+            | K::PLUS
+            | K::MINUS
+            | K::STAR
+            | K::SLASH
+            | K::PERCENT
+            | K::CMP_OP
+            | K::SET_OP
+            | K::BETWEEN_OP
+            | K::MATCHES_KW
+            | K::AND_KW
+            | K::OR_KW => true,
+            K::IN_KW => self.nth(n + 1) == K::L_PAREN,
+            _ => false,
+        }
+    }
+
     /// The index, past `n`, of the token after the group that opens at `n`
     /// (`(`, `[` or `{`): `n + 1` for any other token; the end of the input
     /// for a group that never closes.
@@ -485,6 +508,25 @@ impl<'i> P<'i> {
             }
             return self.tabular_item(n + k + 1, close);
         }
+    }
+
+    /// Whether the group that opens at `n` (a `(`) is a table and can be no
+    /// value: it holds a pipe or a source operator, where `(b)` and `(f(1))`
+    /// may be either.
+    pub(crate) fn paren_is_query(&self, n: usize) -> bool {
+        if !self.paren_is_tabular(n) {
+            return false;
+        }
+        let mut from = n + 1;
+        while self.nth(from) == K::L_PAREN {
+            from += 1;
+        }
+        let after = if self.nth(from + 1) == K::L_PAREN {
+            self.after_group(from + 1)
+        } else {
+            from + 1
+        };
+        !self.any_name_at(from) || self.nth(after) != K::R_PAREN
     }
 
     /// Whether the group content that starts at `from` reads as a list of

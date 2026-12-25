@@ -20,7 +20,7 @@ The catalog is `searchbnf`-informed; opentide still owns the grammar. Unknown co
 | Surface | In catalog today | Documented in `docs/engine/spl` | Remaining gap |
 | --- | --- | --- | --- |
 | Commands (`[[commands]]`) | **150** | Search Reference primary names in [commands.md](commands.md) | Detection-relevant + previously missing 32 rare commands. App/SPL2-only remain out of classic scope. |
-| Eval functions (`kind = "eval"`) | **109** | **107** (93 table rows + 14 trig in prose) | Trig now in catalog. Newer portal/SPL2-only names remain out of classic scope. |
+| Eval functions (`kind = "eval"`) | **126** | **107** (93 table rows + 14 trig in prose) | Trig now in catalog. 17 more run on Splunk 10.6.1, five of them undocumented. Other SPL2-only names remain out of scope. |
 | Stats aggregations (`kind = "aggregate"`) | **35** | **35** primary names (+ aliases) | Alias rows `c` / `distinct_count` / `p` / `percentile` added. `sum`/`avg`/`min`/`max` remain **eval** rows only (name-unique lookup). |
 | Functions total | **144** | — | — |
 | Search syntax | not catalogued (grammar partial) | [search-syntax.md](search-syntax.md), [macros.md](macros.md), [subsearches.md](subsearches.md), [comments.md](comments.md) | Knowledge OK; grammar/LSP modeling incomplete — [IMPLEMENTATION-GAPS.md](IMPLEMENTATION-GAPS.md) |
@@ -55,7 +55,7 @@ transpose tstats union uniq untable walklex where xmlkv xmlunescape xpath
 xyseries
 ```
 
-## Eval in catalog (109)
+## Eval in catalog (126)
 
 Includes detection-common and trig: `if` `case` `coalesce` `cidrmatch` `match` `like` `searchmatch` `in` `true` `false` `null` … JSON `json_*` … math `round` `abs` `ceil`/`ceiling` `floor` … `sum` `random` `min` `max` `avg` bitwise `bit_*`, plus trig/hyperbolic `acos` `acosh` `asin` `asinh` `atan` `atan2` `atanh` `cos` `cosh` `hypot` `sin` `sinh` `tan` `tanh`.
 
@@ -103,7 +103,7 @@ App / third-party commands (`dbxquery`, ESCU customs, …) stay out of scope.
 
 Trig / hyperbolic (**done in catalog**): `acos` `acosh` `asin` `asinh` `atan` `atan2` `atanh` `cos` `cosh` `hypot` `sin` `sinh` `tan` `tanh`.
 
-**Still deferred:** newer portal / SPL2-oriented names (e.g. `toarray` `tobool` `tomv` `isarray` `ismv`) — not part of the classic detection dialect.
+**Newer names** (**done in catalog**, [#5109](https://github.com/opentidehq/opentide/issues/5109)): `geohex` `ifnull` `isarray` `isdouble` `isjson` `ismv` `isobject` `json` `json_delete` `json_entries` `json_has_key_exact` `length` `mvreverse` `tobool` `toarray` `toobject` `tomv`. Splunk 10.6.1 runs all of them in SPL; its docs do not list `geohex`, `ifnull`, `isjson`, `length` and `mvreverse`. It also takes `extract(X,Y)`, which returned nothing for any argument tried, so it is left out.
 
 ### 3. Stats alias / dual-kind notes
 

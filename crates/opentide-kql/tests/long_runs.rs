@@ -70,7 +70,7 @@ fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 14] = [
+    let cases: [Case; 15] = [
         ("unclosed strings", |n| {
             format!("T | extend x = {}", "\"a ".repeat(n))
         }),
@@ -101,6 +101,9 @@ fn broken_inputs_are_linear() {
         }),
         ("unclosed calls", |n| {
             format!("T | extend x = {}1", "f(1, ".repeat(n))
+        }),
+        ("unclosed dynamic values", |n| {
+            format!("datatable(a:dynamic)[{}1", "dynamic(1, ".repeat(n))
         }),
         ("empty pipes", |n| format!("T{}", " |".repeat(n))),
         ("unknown operators", |n| {

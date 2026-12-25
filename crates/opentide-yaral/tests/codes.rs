@@ -1006,6 +1006,120 @@ fn review_regressions() {
     );
 }
 
+/// Google, "Correlate data using outer joins": a search keeps the unmatched
+/// rows of one side (#5218); a rule has no such keyword.
+#[test]
+fn outer_joins_belong_to_a_search() {
+    let events = "$e.metadata.event_type = \"USER_LOGIN\"\n";
+    for join in [
+        "left join $e.principal.hostname = $f.principal.hostname\n$f.metadata.event_type = \"USER_LOGOUT\"",
+        "LEFT JOIN $e.principal.hostname = %hosts.name",
+        "right join %hosts.name = $e.principal.hostname",
+        "right join $g.graph.entity.asset.hostname = $e.principal.asset.hostname\n$g.graph.metadata.entity_type = \"ASSET\"",
+    ] {
+        let found = search_codes(&format!("{events}{join}\n"));
+        assert!(found.is_empty(), "{join}: {found:?}");
+        assert_code(
+            &rule(&format!("{EVENTS}\n    {join}"), CONDITION),
+            codes::YARAL_PARSE_ERROR,
+        );
+    }
+    for broken in [
+        "left join $e.principal.hostname",
+        "left join $e.principal.hostname != %hosts.name",
+        "left join $e.principal.hostname = %hosts",
+        "right join \"a\" = $e.principal.hostname",
+        "left join",
+    ] {
+        let found = search_codes(&format!("{events}{broken}\n"));
+        assert!(has(&found, codes::YARAL_PARSE_ERROR), "{broken}: {found:?}");
+    }
+    // The tumbling bound of a search that joins.
+    let long = format!(
+        "{events}$h = $e.principal.hostname\nleft join $e.principal.hostname = %hosts.name\nmatch:\n  $h by 3d\n"
+    );
+    assert!(has(&search_codes(&long), codes::YARAL_MATCH_WINDOW));
+}
+
+/// A join belongs to the events: anywhere else nothing would read it.
+#[test]
+fn a_join_outside_the_events_is_an_error() {
+    let events = "$e.metadata.event_type = \"USER_LOGIN\"\n$h = $e.principal.hostname\n";
+    for join in [
+        "left join $e.principal.hostname = %hosts.name",
+        "cross join $e, $f",
+    ] {
+        for section in [
+            format!("outcome:\n  $c = count($e.metadata.id)\n  {join}\n"),
+            format!("outcome:\n  $c = count($e.metadata.id)\ncondition:\n  {join}\n"),
+        ] {
+            let found = search_codes(&format!("{events}match:\n  $h over 1h\n{section}"));
+            assert!(
+                has(&found, codes::YARAL_PARSE_ERROR),
+                "{section}: {found:?}"
+            );
+        }
+    }
+}
+
+/// The error of a join's side names what may stand there, not what does.
+#[test]
+fn a_wrong_side_of_a_join_says_what_is_expected() {
+    let message = |text: &str| {
+        analyze_with(text, &Context::SEARCH)
+            .diagnostics
+            .into_iter()
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let list = message("left join %hosts = $e.principal.hostname");
+    assert!(list.contains("%table.column"), "{list}");
+    let literal = message("left join \"x\" = $e.principal.hostname");
+    assert!(literal.contains("$e.field"), "{literal}");
+}
+
+/// `nocase` and the list of an `in` end what they belong to (#5219).
+#[test]
+fn nothing_arithmetic_follows_a_comparison() {
+    let events = |line: &str| rule(&format!("{EVENTS}\n    {line}"), CONDITION);
+    for broken in [
+        "$e.principal.hostname = \"x\" nocase + 1",
+        "$e.principal.hostname in %hosts.name * 2",
+        "not $e.principal.hostname = \"x\" nocase / 2",
+    ] {
+        assert_code(&events(broken), codes::YARAL_PARSE_ERROR);
+    }
+    for fine in [
+        "$e.principal.hostname = \"x\" nocase and $e.target.port + 1 > 2",
+        "not $e.principal.hostname in %hosts.name or $e.target.port > 1",
+    ] {
+        assert_clean(&events(fine));
+    }
+}
+
+/// `condition` counts the rows of a data table that `events` reads (#5220).
+#[test]
+fn a_condition_counts_a_data_table() {
+    let text = |table: &str, count: &str| {
+        format!(
+            "rule r {{\n  meta:\n    author = \"a\"\n  events:\n{EVENTS}\n    $h = $e.principal.hostname\n    $h = {table}\n  match:\n    $h over 1h\n  condition:\n    $e and {count}\n}}\n"
+        )
+    };
+    for count in ["#hosts > 0", "#hosts >= 0", "#hosts = 0"] {
+        assert_clean(&text("%hosts.name", count));
+        assert_code(
+            &text("%others.name", count),
+            codes::YARAL_UNDEFINED_VARIABLE,
+        );
+    }
+    // Only its count: a table is not a variable.
+    assert_code(
+        &text("%hosts.name", "$hosts"),
+        codes::YARAL_UNDEFINED_VARIABLE,
+    );
+}
+
 #[test]
 fn window_bounds_are_highlighted_as_constants() {
     let text = rule(

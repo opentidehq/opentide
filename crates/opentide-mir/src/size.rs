@@ -532,9 +532,10 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
     Ok(())
 }
 
-/// Takes the steps of comparing a value with each of these. A pattern may
-/// start at every character; the others read both sides once. What converts them reads
-/// each as a number first.
+/// Takes the steps of comparing a value with each of these. A pattern may start
+/// at every character; the others read both sides once, and look each character
+/// up in Unicode's tables where they fold it or cut words. What converts them
+/// reads each as a number first.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -548,6 +549,9 @@ pub(crate) fn hold_test(
     let plain =
         matches!(by.op, Operator::Eq) && by.convert.is_none() && matches!(by.case, Case::Exact);
     let converts = by.convert.is_some() || matches!(by.op, Operator::Cidr);
+    // A character looked up costs what some ten copied ones do.
+    let looks_up =
+        matches!(by.op, Operator::Word(..)) || matches!(by.case, Case::Simple | Case::Full);
     let elements = many(tested);
     let whole = long(tested);
     // A text that is searched is copied once for all of them, and a list of
@@ -558,7 +562,8 @@ pub(crate) fn hold_test(
             by.op,
             Operator::Contains | Operator::Glob(_) | Operator::Prefix | Operator::Suffix
         );
-    let mut sum: u64 = if once { whole / 128 } else { 0 };
+    let copied = if looks_up { 16 } else { 128 };
+    let mut sum: u64 = if once { whole / copied } else { 0 };
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -580,14 +585,14 @@ pub(crate) fn hold_test(
                 .saturating_add(looked.saturating_mul(elements))
         };
         let tried = match by.op {
-            Operator::Glob(_) => whole.saturating_mul(looked),
+            Operator::Glob(_) | Operator::Word(..) => whole.saturating_mul(looked),
             // It makes at most twice as many comparisons as there are characters.
             Operator::Contains => whole.saturating_mul(many(&values[i])).saturating_mul(4),
             _ => 0,
         };
         sum = sum
             .saturating_add(pairs / if converts { 2 } else { 4 })
-            .saturating_add(read / 128)
+            .saturating_add(read / copied)
             .saturating_add(tried / 2048);
         i += 1;
     }
@@ -918,6 +923,11 @@ pub(crate) fn hold_call(
         Function::Trim {
             chars: Some(chars), ..
         } => long(&args[0]).saturating_mul(chars.as_str().len() as u64) / 1024,
+        // Each is looked up in Unicode's tables.
+        Function::Lower { .. }
+        | Function::Upper { .. }
+        | Function::Trim { .. }
+        | Function::Replace { .. } => long(&args[0]) / 32,
         _ => 0,
     };
     // What it makes: a text while it is made has four bytes for a character.

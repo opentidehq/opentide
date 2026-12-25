@@ -16,7 +16,7 @@ CQL is closed source. There is no reference parser to port (Falco has libsinsp) 
 | Data | LogScale built-in fields and tags; Falcon sensor events and fields from redistributable sources only; CrowdStrike Parsing Standard (CPS, ECS-based) fields | `data/catalogs/cql/events.toml`, `data/catalogs/cql/fields.toml` |
 | Correlation rules | the Next-Gen SIEM correlation-rule API (FalconPy, gofalcon, the CrowdStrike Terraform provider) and the `correlate()` reference | `crates/opentide-cql/src/check.rs` (`correlation_rule`) |
 
-CrowdStrike's grammar text is cited, not copied: the grammar is re-derived in `crates/opentide-cql/src/parser.rs` and `src/cql.ungram`, and catalog summaries are written for this repository. Facts (names, parameter names, types, defaults, enums) are generated.
+CrowdStrike's grammar text is cited, not copied: the grammar is re-derived in `crates/opentide-cql/src/grammar.rs`, `src/parser.rs` and `src/cql.ungram`, and catalog summaries are written for this repository. Facts (names, parameter names, types, defaults, enums) are generated.
 
 ## Conformance results
 
@@ -56,6 +56,8 @@ CQL lexes by position. Pipeline steps and filter right-hand sides are *filter* m
 | `foo=m/fisk/i` | `foo` equals the pattern `m/fisk/i` |
 | `a := m/fisk/i` | `a := m / fisk / i`, division of three fields |
 | `a := /fisk/i` | error: there are no regex literals in expressions |
+
+What the parser accepts is stated as a specification in `crates/opentide-cql/src/grammar.rs`, rule by rule, and each function of `parser.rs` is proved to read its rule ([proofs](../internal/proofs.md)): change the two together.
 
 The grammar keeps filter and expression constructs as different node types, so highlighting and checks can tell a field name from a value.
 
@@ -97,7 +99,7 @@ A bare word in an expression is a field reference (or a number); a quoted string
 | negated call | `!cidr(RemoteAddressIP4, subnet=["10.0.0.0/8"])` |
 | assignment | `ratio := bytes / packets`, `host := lower(ComputerName)` |
 | field shorthand | `status =~ in(values=["500", "502"])` (adds `field=status`) |
-| stats shorthand | `[count(), avg(duration)]` |
+| stats shorthand | `[count(), total := sum(bytes)]`: an element assigns a function call and nothing else |
 | case | `case { a=1 | x := "one"; a=2 | x := "two"; * }` |
 | match | `kind match { "a" => x := 1; /b+/ => x := 2; * => * }` |
 | saved search | `$falcon/helper:enrich(field=UserIsAdmin)`, `$"name with spaces"()` |
@@ -113,7 +115,7 @@ The pipe between steps may be left out, as `A B` is shorthand for `A | B`: a cal
 - Strings: `"..."`; `\"`, `\\`, `\n` (the grammar subset), `\t` and `\uXXXX` (createEvents()) and `\xHH` (the stripAnsiCodes() example) are escapes. Another `\` sequence gets a warning; a string bound to a regex parameter is passed to the regex engine as written.
 - Regex literals: `/.../flags` with flags `d` (dot matches newline), `g`, `i`, `m`, `F` (regex engine v2), in any order. `\/` escapes a slash. The body goes to the regex engine and is not CQL.
 - Field names: letters, digits, `#` `%` `&` `.` `@` `\` `^` `_` `~`, Latin-1 letters, and JSON array indexes (`users[0].name`). Tags are field names starting with `#` (`#repo`, `#event_simpleName`). `host-name` is not a field name; quote it.
-- Unquoted patterns add `*` `+` `-` `:` `/`.
+- Unquoted patterns add `*` `+` `-` `:` `/`, but `/` never comes first. A parameter's name is one (`a=?user/name`). In an expression, where `*`, `+` and `/` are operators, the name stops at them, unless it starts with `*`, `+` or `:`.
 - Numbers: integers, decimals, scientific notation. No hex. In an expression, a bare word may start with `+` or `-` (`end=-1h`, `x := +1`).
 
 ## Diagnostics

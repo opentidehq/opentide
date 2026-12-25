@@ -66,22 +66,28 @@ enum Token {
         r"(project-away|project-rename|project-keep|project-reorder|parse-where|parse-kv|mv-expand|mv-apply|make-series|sample-distinct|top-nested|make-graph|graph-match|graph-shortest-paths|graph-to-table|graph-mark-components|top-hitters|granny-asc|granny-desc)"
     )]
     HyphenWord,
+    /// A name that starts with a digit (`5xxErrors`, `3p`, `1d2h`), as Kusto
+    /// reads one wherever a name goes (#5200). A text that is a number or a
+    /// timespan to its end (`1e5`, `0x1F`, `5m`) is that, so this one gives
+    /// way at equal length; `5dayz`, `5M` and a bare `0x` are names.
+    #[regex(r"[0-9]+[A-Za-z_][A-Za-z0-9_]*", priority = 1)]
+    DigitWord,
     /// `!has`, `!in~`, ...: a `!` and a word.
     #[regex(r"![a-z_0-9]+~?")]
     BangWord,
     #[regex(r"hint\.[A-Za-z_][A-Za-z0-9_]*")]
     HintName,
     /// A decimal, or a hexadecimal integer (`0x1F`, `0X1f`: an `int` or a
-    /// `long`, as Kusto reads it). Kusto also takes a bare `0x`, and a real
-    /// with no digit after its dot (`1.`, `1.e3`, #3464). A number that runs
+    /// `long`, as Kusto reads it). Kusto also takes a real with no digit after
+    /// its dot (`1.`, `1.e3`, #3464). A number that runs
     /// into a range's `..` (`1..3`) is read with it, and [`fix_up`] cuts the
     /// `..` off: logos cannot look past the dot.
     #[regex(r"[0-9]+(\.[0-9]*)?([eE][+-]?[0-9]+)?")]
     #[regex(r"[0-9]+\.\.")]
-    #[regex(r"0[xX][0-9A-Fa-f]*")]
+    #[regex(r"0[xX][0-9A-Fa-f]+")]
     Number,
     #[regex(
-        r"[0-9]+(\.[0-9]+)?(days?|d|hours?|hrs?|h|minutes?|min|m|seconds?|sec|s|milliseconds?|ms|microseconds?|tick|ticks)"
+        r"[0-9]+(\.[0-9]+)?(days?|d|hours?|hrs?|h|minutes?|min|m|seconds?|sec|s|milliseconds?|millisec|millis?|ms|microseconds?|microsec|micros?|nanoseconds?|nanosec|nanos?|ticks?)"
     )]
     Timespan,
     /// `"a\"b"`, `'a'`, `@"a""b"`, `@'a''b'`, and the multi-line
@@ -183,6 +189,12 @@ fn fenced(lex: &mut logos::Lexer<'_, Token>, fence: u8) -> bool {
     let (end, closed) = fenced_end(lex.source(), at, fence, &mut lex.extras);
     lex.bump(end - at);
     closed
+}
+
+/// Whether `text` is one timespan (`5m`, `1.5h`), whole.
+pub(crate) fn is_timespan(text: &str) -> bool {
+    let mut lexer = Token::lexer(text);
+    matches!(lexer.next(), Some(Ok(Token::Timespan))) && lexer.span().end == text.len()
 }
 
 /// The type names that start a typed literal.
@@ -332,6 +344,7 @@ fn kind_of(token: Result<Token, ()>, text: &str) -> K {
         Token::Word(true) => K::TYPED_LITERAL,
         Token::Word(false) | Token::HyphenWord => word_kind(text).unwrap_or(K::IDENT),
         Token::BangWord => word_kind(text).unwrap_or(K::ERROR_TOKEN),
+        Token::DigitWord => K::IDENT,
         Token::HintName => K::HINT_NAME,
         Token::Number => K::NUMBER,
         Token::Timespan => K::TIMESPAN,
@@ -2188,7 +2201,7 @@ pub(crate) mod tests {
     #[test]
     fn names_numbers_and_timespans() {
         assert_eq!(
-            kinds("$left Foo_1 1 1.5e3 5m 1.5h 10min 3dx"),
+            kinds("$left Foo_1 1 1.5e3 5m 1.5h 10min 3dx 1.5hx"),
             vec![
                 (K::IDENT, "$left"),
                 (K::IDENT, "Foo_1"),
@@ -2197,7 +2210,8 @@ pub(crate) mod tests {
                 (K::TIMESPAN, "5m"),
                 (K::TIMESPAN, "1.5h"),
                 (K::TIMESPAN, "10min"),
-                (K::TIMESPAN, "3d"),
+                (K::IDENT, "3dx"),
+                (K::TIMESPAN, "1.5h"),
                 (K::IDENT, "x"),
             ]
         );
@@ -2231,11 +2245,32 @@ pub(crate) mod tests {
                 (K::NUMBER, "0x1F"),
                 (K::NUMBER, "0X1f"),
                 (K::NUMBER, "0xFFFFFFFFFFFFFFFF"),
-                (K::NUMBER, "0x"),
-                (K::NUMBER, "0x"),
-                (K::IDENT, "g"),
+                (K::IDENT, "0x"),
+                (K::IDENT, "0xg"),
             ]
         );
+    }
+
+    #[test]
+    fn a_name_may_start_with_a_digit() {
+        // What Kusto reads as a name although it starts with a digit, and the
+        // literals beside them (12.4.1, #5200).
+        let names = "5xxErrors 3p 1e 1ex 0xF_ 5dayz 5hoursx 5mins 5secs 5D 5M 5MS \
+             5w 5_ 5_5 1_000 00a 5in 5and 1d2h 1e5x";
+        for name in names.split_whitespace() {
+            assert_eq!(kinds(name), [(K::IDENT, name)]);
+        }
+        for number in ["1e5", "1E5", "0x1", "0X1F", "007"] {
+            assert_eq!(kinds(number), [(K::NUMBER, number)]);
+        }
+        let units = "d day days h hr hrs hour hours m min minute minutes s sec \
+             second seconds ms milli millis millisec millisecond \
+             milliseconds micro micros microsec microsecond microseconds \
+             nano nanos nanosec nanosecond nanoseconds tick ticks";
+        for unit in units.split_whitespace() {
+            let span = format!("5{unit}");
+            assert_eq!(kinds(&span), [(K::TIMESPAN, span.as_str())]);
+        }
         assert_eq!(
             kinds("1..3 2.x"),
             vec![

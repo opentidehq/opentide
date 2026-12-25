@@ -543,6 +543,10 @@ jobs:
           persist-credentials: false
       - name: Compare the last counted pushes with their budgets
         run: python3 scripts/ci/throughput_drift.py
+      # The tests a pull request leaves to the push are listed by time (.config/nextest.toml).
+      - name: The slow tests' list against the last pushes
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/slow_tests.py --check
 
   # The crate that gives ci.yml's test shards the workspace's features
   # (crates/opentide-ci-anchor/AGENTS.md). ci.yml only warns when it is out of step; this fails, and

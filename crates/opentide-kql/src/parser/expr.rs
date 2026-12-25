@@ -56,6 +56,54 @@ pub(super) fn at_expr_start(p: &P<'_>) -> bool {
         || p.at_open_name()
 }
 
+/// The number of tokens of the literal that starts here, if one does: a run
+/// of strings, a number and the sign that touches it, `datetime(...)`,
+/// `true`.
+fn literal_tokens(p: &P<'_>) -> Option<usize> {
+    match p.current() {
+        K::STRING => {
+            let mut n = 1;
+            while p.nth(n) == K::STRING {
+                n += 1;
+            }
+            Some(n)
+        }
+        K::NUMBER | K::TIMESPAN | K::TYPED_LITERAL | K::BOOLEAN => Some(1),
+        K::MINUS | K::PLUS
+            if matches!(p.nth(1), K::NUMBER | K::TIMESPAN) && p.tokens_touch(0, 1) =>
+        {
+            Some(2)
+        }
+        _ => None,
+    }
+}
+
+/// A literal, where Kusto computes nothing (`place`): `now()` or `1 + 1` in a
+/// row of `datatable` is an error. What stands there is read as an expression
+/// either way.
+pub(super) fn literal(p: &mut P<'_>, place: &str) {
+    // `dynamic(...)` alone is read, so an operator after it is the caller's
+    // error: a look past the group would cost a scan for each one.
+    match p.current() {
+        K::DYNAMIC_KW if p.nth(1) == K::L_PAREN => {
+            dynamic_literal(p);
+            return;
+        }
+        K::TYPEOF_KW if p.nth(1) == K::L_PAREN => {
+            call(p, true);
+            return;
+        }
+        _ => {}
+    }
+    let literal = literal_tokens(p).is_some_and(|n| !p.value_goes_on(n));
+    if !literal && (at_expr_start(p) || p.current() == K::STAR) {
+        p.error(&format!(
+            "{place} is a literal, such as `1`, `\"a\"` or `datetime(2024-01-01)`: Kusto computes nothing there"
+        ));
+    }
+    expr(p);
+}
+
 /// One level of a flat chain: `operand (op operand)*` as one `kind` node.
 fn chain(
     p: &mut P<'_>,
@@ -220,7 +268,7 @@ fn multiplicative(p: &mut P<'_>) -> Option<CompletedMarker> {
 }
 
 /// A sign, once, then a primary: `--a` is an error.
-pub(super) fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
+fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
     if !matches!(p.current(), K::MINUS | K::PLUS) {
         return primary(p);
     }
@@ -230,6 +278,13 @@ pub(super) fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
         p.expected(AN_EXPRESSION);
     }
     Some(p.done(m, K::UNARY_EXPR))
+}
+
+/// [`postfix`], or a sign and one: no binary operator.
+pub(super) fn signed(p: &mut P<'_>) {
+    if unary(p).is_none() {
+        p.expected(AN_EXPRESSION);
+    }
 }
 
 /// A primary expression and its `.member`, `[index]`: no sign and no binary
@@ -365,13 +420,6 @@ fn member_call(p: &mut P<'_>, member: CompletedMarker) -> CompletedMarker {
     p.done(call, K::MEMBER_CALL_EXPR)
 }
 
-/// A range bound of a graph edge, `*1..3`: a signed primary, no operator.
-pub(super) fn graph_bound(p: &mut P<'_>) {
-    if unary(p).is_none() {
-        p.expected(AN_EXPRESSION);
-    }
-}
-
 /// A name token of a graph edge, as a bare token (the edge's own `name`).
 pub(super) fn name_ref_token(p: &mut P<'_>) {
     if p.at(K::QUOTED_IDENT) {
@@ -464,7 +512,9 @@ fn argument(p: &mut P<'_>) {
         p.refuse_reserved(Place::Declared);
         p.bump_any_name();
         p.bump();
-        expr(p);
+        if !table_argument(p) {
+            expr(p);
+        }
         p.done(m, K::NAMED_ARGUMENT);
     } else if matches!(
         p.current(),
@@ -477,9 +527,20 @@ fn argument(p: &mut P<'_>) {
             tabular::tabular_literal(p);
             p.exit();
         }
-    } else {
+    } else if !table_argument(p) {
         expr(p);
     }
+}
+
+/// `f((T | where a == 1))`: a table that no value can be, in parentheses of
+/// its own, for a function's tabular parameter. False where none starts.
+fn table_argument(p: &mut P<'_>) -> bool {
+    let table = p.current() == K::L_PAREN && p.paren_is_query(0);
+    if table && p.enter() {
+        tabular::paren_tabular(p);
+        p.exit();
+    }
+    table
 }
 
 /// `(a, b)`, or `(T | project x)`.
@@ -546,6 +607,21 @@ pub(super) fn dynamic_literal(p: &mut P<'_>) -> CompletedMarker {
     p.done(m, K::DYNAMIC_LITERAL)
 }
 
+/// The types of a typed literal inside `dynamic(...)`: Kusto takes no `int`.
+const JSON_TYPES: &[&str] = &[
+    "bool", "date", "datetime", "decimal", "double", "guid", "int64", "long", "real", "time",
+    "timespan",
+];
+
+/// Those of [`JSON_TYPES`] a `-` may stand before.
+const JSON_SIGNED: &[&str] = &["double", "int64", "long", "real"];
+
+/// Whether the typed literal `text` (`long(1)`) is of one of `types`.
+fn json_type(text: &str, types: &[&str]) -> bool {
+    text.split_once('(')
+        .is_some_and(|(name, _)| types.contains(&name))
+}
+
 fn json_value(p: &mut P<'_>) {
     match p.current() {
         K::L_BRACKET => {
@@ -574,10 +650,26 @@ fn json_value(p: &mut P<'_>) {
             });
             p.done(m, K::JSON_OBJECT);
         }
-        K::STRING | K::MINUS | K::NUMBER | K::BOOLEAN | K::NULL_KW => {
+        K::DYNAMIC_KW if p.nth(1) == K::L_PAREN => {
+            dynamic_literal(p);
+        }
+        K::TYPED_LITERAL if !json_type(p.nth_text(0), JSON_TYPES) => {
+            p.expected("a JSON value");
+        }
+        K::STRING
+        | K::MINUS
+        | K::NUMBER
+        | K::TIMESPAN
+        | K::TYPED_LITERAL
+        | K::BOOLEAN
+        | K::NULL_KW => {
             let m = p.start();
             if p.eat(K::MINUS) {
-                p.expect(K::NUMBER);
+                if p.current() == K::TYPED_LITERAL && json_type(p.nth_text(0), JSON_SIGNED) {
+                    p.bump();
+                } else {
+                    p.expect(K::NUMBER);
+                }
             } else if p.eat(K::STRING) {
                 // Strings side by side are one (`dynamic('a' 'b')`).
                 while p.eat(K::STRING) {}
@@ -590,12 +682,14 @@ fn json_value(p: &mut P<'_>) {
     }
 }
 
-/// `item, item,` up to `close`: a trailing comma is allowed.
+/// `item, item` up to `close`, or nothing: no comma ends the list, as in JSON.
 fn json_items(p: &mut P<'_>, close: K, item: fn(&mut P<'_>)) {
-    while p.current() != close && !p.at_eof() {
-        item(p);
-        if !p.eat(K::COMMA) {
-            break;
+    if p.current() != close && !p.at_eof() {
+        loop {
+            item(p);
+            if !p.eat(K::COMMA) {
+                break;
+            }
         }
     }
     p.expect(close);

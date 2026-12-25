@@ -1,0 +1,3 @@
+// prod:outer_join invalid
+$e1.metadata.event_type = "USER_LOGIN"
+left join $e1.principal.hostname, %assets.hostname

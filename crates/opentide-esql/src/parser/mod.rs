@@ -70,6 +70,52 @@ fn at_kw(p: &mut Parser<'_>, kw: K) -> bool {
             .is_some_and(|w| p.current_text().eq_ignore_ascii_case(w))
 }
 
+/// The words a command reserves among its names: Elasticsearch lexes them as its keywords
+/// wherever they stand in it, and a field of that name needs backticks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reserved {
+    /// None: `KEEP as, with`.
+    Nothing,
+    /// The sources of `FROM` and `TS`: `metadata`, `with`.
+    From,
+    /// The target of `LOOKUP JOIN`: `as`, `join` and `using`.
+    Join,
+    /// `RENAME`: `as`.
+    Rename,
+    /// `ENRICH`: `with`.
+    Enrich,
+    /// `CHANGE_POINT`: `on`, `as`, `by`.
+    ChangePoint,
+    /// `FUSE`: `score`, `key`, `group`, `by`, `with`.
+    Fuse,
+    /// `MMR`: `on`, `limit`.
+    Mmr,
+    /// `SET`: `null`, `true`, `false`.
+    Set,
+}
+
+impl Reserved {
+    /// Whether the current token is one of the words.
+    fn at(self, p: &Parser<'_>) -> bool {
+        if self == Self::Nothing || !is_word(p) {
+            return false;
+        }
+        let text = p.current_text();
+        let any = |words: &[&str]| words.iter().any(|w| text.eq_ignore_ascii_case(w));
+        match self {
+            Self::Nothing => false,
+            Self::From => any(&["metadata", "with"]),
+            Self::Join => any(&["as", "join", "using"]),
+            Self::Rename => any(&["as"]),
+            Self::Enrich => any(&["with"]),
+            Self::ChangePoint => any(&["on", "as", "by"]),
+            Self::Fuse => any(&["score", "key", "group", "by", "with"]),
+            Self::Mmr => any(&["on", "limit"]),
+            Self::Set => any(&["null", "true", "false"]),
+        }
+    }
+}
+
 /// Whether the `n`th token ahead is the keyword `kw` (not recorded as expected).
 fn nth_kw(p: &Parser<'_>, n: usize, kw: K) -> bool {
     kw.keyword_text()
@@ -77,6 +123,16 @@ fn nth_kw(p: &Parser<'_>, n: usize, kw: K) -> bool {
         && [K::WORD, K::SOURCE_TEXT, K::POLICY_PART]
             .map(K::raw)
             .contains(&p.nth(n))
+}
+
+/// Takes the keyword `kw` between two patterns, if the parser is at it: with a quoted name right
+/// after it the word is part of a pattern (``AS`q` ``).
+fn eat_kw_alone(p: &mut Parser<'_>, kw: K) -> bool {
+    if !at_kw(p, kw) || p.nth(1) == K::QUOTED_IDENT.raw() && p.touches(0) {
+        return false;
+    }
+    p.bump_as(kw.raw());
+    true
 }
 
 /// Takes the keyword `kw` if the parser is at it.
@@ -270,7 +326,6 @@ mod tests {
             "FROM a | WHERE x LIKE \"a\"::keyword::text",
             "FROM a | GROK x::keyword \"%{WORD:a}\"",
             "FROM a | DISSECT a.b::keyword \"%{x}\"",
-            "FROM a | DENSE_VECTOR t::keyword",
         ] {
             let t = clean(source);
             assert_eq!(
@@ -327,6 +382,167 @@ mod tests {
             let (tree, errors) = tree(&format!("FROM i | {command}"));
             assert!(errors > 0, "{command}\n{tree}");
         }
+    }
+
+    /// #5221: every verdict here is that of Elastic's reference ES|QL parser.
+    #[test]
+    fn elastic_accepts_these() {
+        for command in [
+            "WHERE a : -1",
+            "WHERE a : + 1.5 OR b : -1 minutes",
+            "WHERE match(a, \"s\", {\"boost\": -1, \"b\": {\"c\": +2}})",
+            "KEEP `my-field`*, a.*`b`c, a`b`",
+            "RENAME a`b` AS c, as`x` AS `as`",
+            "ENRICH p ON a`b` WITH x`y` = z*`w`, with*",
+            "EVAL x = a::`long`",
+            "MV_EXPAND first",
+            "CHANGE_POINT with ON null AS `on`, first BY a, ?p",
+            "ENRICH _any:with ON a",
+            "ENRICH _any:on ON on WITH b",
+            "ENRICH on:p WITH b",
+            "LOOKUP JOIN a:b ON x",
+            "LOOKUP JOIN metadata ON x",
+            "WHERE x IN ([1, -2.5], [true, false], [\"a\", \"b\"])",
+            "WHERE (a == 1, (b OR c)) IN (FROM d)",
+            "HIGHLIGHT ON limit, `x`*, x*y z, * *, ?p.a*b",
+            "HIGHLIGHT tag = \"b\" ON a* WITH {}",
+            "HIGHLIGHT tag = \"b\" \"q\" ON a.b*",
+            "DENSE_VECTOR",
+            "DENSE_VECTOR x = ",
+            "DENSE_VECTOR \"s\" WITH {}",
+            "DENSE_VECTOR `x` = \"s\"",
+            "DENSE_VECTOR s = \"_v\" ON a, b.c",
+            "DENSE_VECTOR x = ?p, a.b",
+            "MMR a ON b LIMIT 10 WITH {}",
+            "MMR with ON null LIMIT 10",
+            "DISSECT a \"b\" `null` = 1, c = \"d\"",
+            "FUSE `rrf` KEY BY a",
+            "WHERE a == ??p AND ??p.b LIKE ??p AND ??f(a)",
+            "FUSE on SCORE BY null.first KEY BY ?p, `key`",
+        ] {
+            clean(&format!("FROM i | {command}"));
+        }
+        for source in [
+            "FROM metadata*, \"metadata\", metadata-x METADATA _id, _index",
+            "SET `null` = 1; SET on = 2; SET set = {}; FROM a",
+            "PROMQL ()",
+            "PROMQL \"x\" | LIMIT 1",
+        ] {
+            clean(source);
+        }
+    }
+
+    /// #5221: every verdict here is that of Elastic's reference ES|QL parser.
+    #[test]
+    fn elastic_refuses_these() {
+        for command in [
+            "WHERE a : -\"s\"",
+            "WHERE a : --1",
+            "WHERE f({\"a\": -true})",
+            "KEEP a `b`",
+            "KEEP a ?p",
+            "KEEP a?p",
+            "RENAME as `x` AS b",
+            "EVAL x = a::\"long\"",
+            "ENRICH with",
+            "ENRICH with ON a",
+            "ENRICH _any: p",
+            "ENRICH _any :p",
+            "ENRICH _any/**/:p",
+            "ENRICH _any:",
+            "ENRICH _any:| LIMIT 1",
+            "ENRICH a:b:c",
+            "CHANGE_POINT ?p",
+            "CHANGE_POINT a.?p",
+            "CHANGE_POINT a.by",
+            "CHANGE_POINT a ON as",
+            "CHANGE_POINT a AS b, on",
+            "LOOKUP JOIN ON a",
+            "LOOKUP JOIN as ON a",
+            "LOOKUP JOIN using ON a",
+            "LOOKUP JOIN join ON a",
+            "LOOKUP JOIN a join ON a",
+            "LOOKUP JOIN a:as ON a",
+            "LOOKUP JOIN a::data ON x",
+            "WHERE x IN ([1, \"s\"])",
+            "WHERE x IN ([true, 1])",
+            "WHERE x IN ([\"s\", \"t\", false])",
+            "WHERE (a OR b, c) IN (FROM d)",
+            "WHERE (NOT a, c) IN (FROM d)",
+            "WHERE (a IS NULL, c) IN (FROM d)",
+            "HIGHLIGHT ON on",
+            "HIGHLIGHT ON a, with",
+            "HIGHLIGHT ON a.first",
+            "HIGHLIGHT ON a*5",
+            "HIGHLIGHT ON , *",
+            "HIGHLIGHT ON .*",
+            "HIGHLIGHT ON 1*",
+            "FUSE by",
+            "FUSE WITH {} KEY BY a",
+            "FUSE KEY BY score",
+            "FUSE KEY BY a, b.with",
+            "FUSE GROUP BY by",
+            "HIGHLIGHT ON a b",
+            "HIGHLIGHT ON a`b`",
+            "HIGHLIGHT tag = b",
+            "DENSE_VECTOR 1",
+            "DENSE_VECTOR (x)",
+            "DENSE_VECTOR a, \"s\"",
+            "DENSE_VECTOR \"s\", \"s\"",
+            "DENSE_VECTOR a::keyword",
+            "DENSE_VECTOR \"s\" ON a",
+            "DENSE_VECTOR s.t = \"_v\" ON a",
+            "RENAME a AS`q`b",
+            "ENRICH p ON a WITH`q`n = b",
+            "LIMIT ??p",
+            "WHERE a : ??p",
+            "WHERE f({\"k\": ??p})",
+            "WHERE a RLIKE (\"a\", ??p)",
+            "RERANK ??p ON a",
+            "MMR ON a LIMIT 1 minutes",
+            "MMR ON a LIMIT ?p",
+            "MMR ON a LIMIT 1.5",
+            "MMR ON a LIMIT",
+            "MMR ON limit LIMIT 1",
+            "MMR ON a.on LIMIT 1",
+            "MMR limit ON a LIMIT 1",
+            "COMPLETION a WITH null",
+        ] {
+            let (tree, errors) = tree(&format!("FROM i | {command}"));
+            assert!(errors > 0, "{command}\n{tree}");
+        }
+        for source in [
+            "FROM metadata",
+            "FROM metadata METADATA _id",
+            "FROM a, METADATA _id",
+            "FROM a:metadata",
+            "FROM with",
+            "FROM a:with",
+            "TS a METADATA with",
+            "FROM a METADATA metadata",
+            "TS a METADATA _id, Metadata",
+            "PROMQL",
+            "SET null = 1; FROM a",
+            "SET a.b = 1; FROM a",
+            "PROMQL | LIMIT 1",
+        ] {
+            let (tree, errors) = tree(source);
+            assert!(errors > 0, "{source}\n{tree}");
+        }
+    }
+
+    /// Elasticsearch's builder refuses what its grammar takes: a suffix with no field.
+    #[test]
+    fn a_suffix_needs_a_field() {
+        assert!(tree("FROM i | DENSE_VECTOR s = \"_v\" ON").1 > 0);
+    }
+
+    /// `` `a`b* `` is one pattern of two tokens.
+    #[test]
+    fn a_quoted_name_and_a_star_are_one_pattern() {
+        let t = clean("FROM i | KEEP `a`b*, c");
+        assert_eq!(t.matches(" ID_PATTERN@").count(), 2, "{t}");
+        assert!(!t.contains("QUOTED_IDENTIFIER@"), "{t}");
     }
 
     #[test]

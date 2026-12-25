@@ -1511,3 +1511,113 @@ fn an_argument_is_named_by_any_name_the_published_grammar_takes() {
         assert!(!crate::parses(query), "{query}");
     }
 }
+
+/// Each binary operator's place: `*`, `/` and `%` before `+` and `-`, and those before the
+/// comparisons.
+#[test]
+fn each_operator_binds_at_its_level() {
+    /// The text of the query's innermost binary expression.
+    fn innermost(query: &str) -> String {
+        let (root, parse) = parser::parse(query);
+        assert!(parse.errors.is_empty(), "{query}: {:?}", parse.errors);
+        root.descendants()
+            .filter(|node| node.kind() == syntax::SyntaxKind::BINARY_EXPRESSION)
+            .last()
+            .map(|node| node.text().to_string())
+            .unwrap_or_default()
+    }
+    for tight in ["*", "/", "%"] {
+        for loose in ["+", "-"] {
+            let query = format!("x := a {loose} b {tight} c");
+            assert_eq!(innermost(&query), format!("b {tight} c"), "{query}");
+        }
+    }
+    for add in ["+", "-"] {
+        for compare in ["==", "!=", "<", "<=", ">", ">=", "<=>"] {
+            let query = format!("x := a {compare} b {add} c");
+            assert_eq!(innermost(&query), format!("b {add} c"), "{query}");
+        }
+    }
+}
+
+/// A parameter's name is an unquoted pattern (#5295). In an expression, where `* + /` are
+/// operators, it is one only where it starts as no field name does.
+#[test]
+fn a_parameter_name_is_an_unquoted_pattern() {
+    let names = |query: &str| -> Vec<String> {
+        let (root, parse) = parser::parse(query);
+        assert!(parse.errors.is_empty(), "{query}");
+        root.descendants_with_tokens()
+            .filter(|n| n.kind() == K::PARAMETER_NAME_TOKEN)
+            .map(|n| n.to_string())
+            .collect()
+    };
+    for (query, name) in [
+        ("a=?*", "*"),
+        ("a=?+a", "+a"),
+        ("a=?:a", ":a"),
+        ("a=?-a", "-a"),
+        ("a=?a/b", "a/b"),
+        ("a=?a*b+c:d | b=1", "a*b+c:d"),
+        ("a>?a/b", "a/b"),
+        ("?a/b", "a/b"),
+        ("k match { ?a/b => * }", "a/b"),
+        ("$q(x=?a/b)", "a/b"),
+        ("x := ?*", "*"),
+        ("x := ?+a/b", "+a/b"),
+        ("x := ?a-b", "a-b"),
+        ("x := ?a*(b)", "a"),
+        ("x := ?a/b/c", "a"),
+        ("f(x=?a+1)", "a"),
+    ] {
+        assert_eq!(names(query), [name], "{query}");
+    }
+    assert!(!crate::parses("a=?/b"));
+}
+
+/// An array element assigns a function call, or it is an error that says so (#5296).
+#[test]
+fn an_array_element_assigns_a_call() {
+    for query in [
+        "[x := 1]",
+        "[count(), x := a+b]",
+        "[x := a]",
+        "groupBy(a, function=[x := \"b\"])",
+    ] {
+        let errors = parser::parse(query).1.errors;
+        assert_eq!(errors.len(), 1, "{query}: {errors:?}");
+        assert!(
+            errors[0]
+                .message
+                .starts_with("`:=` in an array takes a function call"),
+            "{query}: {errors:?}"
+        );
+    }
+    for query in [
+        "[x := count()]",
+        "groupBy(a, function=[x := count(), sum(b)])",
+        "x := 1",
+    ] {
+        assert!(crate::parses(query), "{query}");
+    }
+}
+
+/// Verdicts that a change to the grammar and the parser together could turn with no proof
+/// failing: the proof only says that the two agree.
+#[test]
+fn verdicts_the_grammar_alone_decides() {
+    for (query, parses) in [
+        ("x := (a b: c)", true),
+        ("x match { !f() => * }", true),
+        ("$a(x=/r/)", false),
+        ("a=?{and=1}", false),
+        ("true <=> a", false),
+        // `case` is on CrowdStrike's list of reserved words: quote it.
+        ("case = 1", false),
+        ("\"case\" = 1", true),
+    ] {
+        assert_eq!(crate::parses(query), parses, "{query}");
+    }
+    // A `$` alone lacks its name and its `(`, which is all there is to say.
+    assert_eq!(parser::parse("$").1.errors.len(), 2);
+}

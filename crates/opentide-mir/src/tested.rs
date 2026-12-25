@@ -13,8 +13,6 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::truth::{all, any, not};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means, one as formal_one};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Case;
 use opentide_semantics::words::{Elements, Quantor};
 
 use crate::compared::{Comparison, compare_ready, ready};
@@ -46,8 +44,8 @@ pub struct Testing {
 verus! {
 
 /// Whether these are the options of a test in an environment.
-pub open spec fn is_test(of: Testing, e: Env, p: means::Test) -> bool {
-    &&& is_of(of.by, e, p)
+pub open spec fn is_test(of: Testing, e: Env, own: Map<Text, Text>, p: means::Test) -> bool {
+    &&& is_of(of.by, e, own, p)
     &&& of.matches == taken(e, p.matches)
     &&& of.elements == taken(e, p.elements)
     &&& of.negated == taken(e, p.negated)
@@ -172,16 +170,14 @@ proof fn lemma_one_more(
 
 } // verus!
 
-/// One value with several others; `None` where the letter case takes Unicode's
-/// tables.
+/// One value with several others.
 #[verus_spec(r =>
     ensures
-        r is None ==> by.case is Simple || by.case is Full,
-        r matches Some(r) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_of(by, e, p) ==> r == together(how, #[trigger] each(
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_of(by, e, own, p) ==> r == together(how, #[trigger] each(
                 e, own, p, value_of(*tested), values_of(*against))),
 )]
-fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) -> Option<Truth> {
+fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) -> Truth {
     let folded = ready(by, tested);
     let mut out = none(how);
     let mut i: usize = 0;
@@ -202,17 +198,17 @@ fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) 
             folded matches Some(f) ==> is_ready(by, value_of(*tested), f@),
             t == value_of(*tested),
             all == values_of(*against),
-            forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, p)
+            forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, own, p)
                 ==> out == together(how, #[trigger] each(e, own, p, t, all.take(i as int))),
         decreases against@.len() - i,
     ))]
     while i < against.len() {
-        let here = compare_ready(by, &folded, tested, &against[i])?;
+        let here = compare_ready(by, &folded, tested, &against[i]);
         proof_decl! { let ghost was = out; }
         out = two(how, out, here);
         proof! {
             assert forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(
-                by, e, p) implies out == together(how, #[trigger] each(
+                by, e, own, p) implies out == together(how, #[trigger] each(
                     e, own, p, t, all.take(i + 1))) by {
                 assert(here == formal::compare(e, own, p, t, all[i as int]));
                 assert(was == together(how, each(e, own, p, t, all.take(i as int))));
@@ -222,7 +218,7 @@ fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) 
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    Some(out)
+    out
 }
 
 verus! {
@@ -404,9 +400,8 @@ pub open spec fn by_element(
 /// together.
 #[verus_spec(r =>
     ensures
-        r is None ==> by.case is Simple || by.case is Full,
-        r matches Some(r) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_of(by, e, p) ==> r == together(over, #[trigger] by_element(
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_of(by, e, own, p) ==> r == together(over, #[trigger] by_element(
                 e, own, p, how, values_of(*items), values_of(*against))),
 )]
 fn elements(
@@ -415,7 +410,7 @@ fn elements(
     over: Quantor,
     items: &Vec<Value>,
     against: &Vec<Value>,
-) -> Option<Truth> {
+) -> Truth {
     let mut out = none(over);
     let mut i: usize = 0;
     proof_decl! {
@@ -434,17 +429,17 @@ fn elements(
             i <= items@.len(),
             tested == values_of(*items),
             with == values_of(*against),
-            forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, p)
+            forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, own, p)
                 ==> out == together(over, #[trigger] by_element(
                     e, own, p, how, tested.take(i as int), with)),
         decreases items@.len() - i,
     ))]
     while i < items.len() {
-        let here = matching(by, how, &items[i], against)?;
+        let here = matching(by, how, &items[i], against);
         out = two(over, out, here);
         proof! {
             assert forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(
-                by, e, p) implies out == together(over, #[trigger] by_element(
+                by, e, own, p) implies out == together(over, #[trigger] by_element(
                     e, own, p, how, tested.take(i + 1), with)) by {
                 reveal(by_element);
                 let some = by_element(e, own, p, how, tested.take(i as int), with);
@@ -456,7 +451,7 @@ fn elements(
         i += 1;
     }
     proof! { assert(tested.take(i as int) =~= tested); }
-    Some(out)
+    out
 }
 
 verus! {
@@ -536,22 +531,20 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: means::Test, tested: Means,
 
 } // verus!
 
-/// What the comparisons of a test give; `None` where the letter case takes
-/// Unicode's tables.
+/// What the comparisons of a test give.
 #[verus_spec(r =>
     ensures
-        r is None ==> of.by.case is Simple || of.by.case is Full,
-        r matches Some(r) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_test(of, e, p) ==> r == #[trigger] compared(
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_test(of, e, own, p) ==> r == #[trigger] compared(
                 e, own, p, value_of(*tested), values_of(*against)),
 )]
-fn outcome(of: Testing, tested: &Value, against: &Vec<Value>) -> Option<Truth> {
+fn outcome(of: Testing, tested: &Value, against: &Vec<Value>) -> Truth {
     proof! { reveal(compared); }
     match (tested, of.elements) {
         (Value::List(items), Elements::Any | Elements::All) => {
             proof! { assert(values_of(*items).len() == items@.len()); }
             if items.is_empty() {
-                return Some(Truth::Unknown);
+                return Truth::Unknown;
             }
             let over = if matches!(of.elements, Elements::Any) {
                 Quantor::Any
@@ -565,16 +558,14 @@ fn outcome(of: Testing, tested: &Value, against: &Vec<Value>) -> Option<Truth> {
     }
 }
 
-/// A test's value; `None` where its letter case takes Unicode's tables, which
-/// this crate does not have.
+/// A test's value.
 #[verus_spec(r =>
     ensures
-        r is None ==> of.by.case is Simple || of.by.case is Full,
-        r matches Some(r) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
-            #[trigger] is_test(of, e, p) ==> r == #[trigger] formal::test(
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_test(of, e, own, p) ==> r == #[trigger] formal::test(
                 e, own, p, value_of(*tested), values_of(*values)),
 )]
-pub fn test(of: Testing, tested: &Value, values: &Vec<Value>) -> Option<Truth> {
+pub fn test(of: Testing, tested: &Value, values: &Vec<Value>) -> Truth {
     proof! {
         assert forall|e: Env, own: Map<Text, Text>, p: means::Test| true implies
             #[trigger] formal::test(e, own, p, value_of(*tested), values_of(*values)) == {
@@ -597,13 +588,13 @@ pub fn test(of: Testing, tested: &Value, values: &Vec<Value>) -> Option<Truth> {
     let tested = one(tested);
     let against = spread(values, of.elements);
     if matches!(tested, Value::Missing) && has_missing(&against) {
-        return Some(of.both_missing);
+        return of.both_missing;
     }
-    let out = outcome(of, tested, &against)?;
-    Some(match (out, of.negated) {
+    let out = outcome(of, tested, &against);
+    match (out, of.negated) {
         (Truth::Unknown, _) => of.missing,
         (Truth::True, true) => Truth::False,
         (Truth::False, true) => Truth::True,
         (out, false) => out,
-    })
+    }
 }

@@ -1,0 +1,35 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T | sample hint.strategy=shuffle 5 | consume decodeblocks=true\")"
+---
+SOURCE_FILE@0..62
+  QUERY@0..62
+    TABULAR_EXPRESSION@0..62
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      KEYWORD_OPERATOR@4..34
+        SAMPLE_KW@4..10 "sample"
+        WHITESPACE@10..11 " "
+        HINT_OPTION@11..32
+          HINT_NAME@11..24 "hint.strategy"
+          EQ@24..25 "="
+          OPTION_VALUE@25..32
+            IDENT@25..32 "shuffle"
+        WHITESPACE@32..33 " "
+        LITERAL@33..34
+          NUMBER@33..34 "5"
+      WHITESPACE@34..35 " "
+      PIPE@35..36 "|"
+      WHITESPACE@36..37 " "
+      KEYWORD_OPERATOR@37..62
+        CONSUME_KW@37..44 "consume"
+        WHITESPACE@44..45 " "
+        OPERATOR_OPTION@45..62
+          IDENT@45..57 "decodeblocks"
+          EQ@57..58 "="
+          OPTION_VALUE@58..62
+            BOOLEAN@58..62 "true"

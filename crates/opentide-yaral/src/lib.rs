@@ -34,6 +34,8 @@ mod check;
 pub mod inspect;
 // `assist`'s path before ADR 0017's layout (#2239), kept for its callers.
 pub use assist as editor;
+#[cfg(verus_keep_ghost)]
+mod grammar;
 mod highlight;
 // The lexer: public but hidden, as the kinds, for the crate's corpus test (`tests/`). Not an
 // API.

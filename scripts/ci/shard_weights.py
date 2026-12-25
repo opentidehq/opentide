@@ -8,10 +8,8 @@ of its test targets on the runner's four cores (sccache caches no test binary, s
 for its own) plus its tests on eight threads: those a pull request runs (`minutes`), or all
 (`push`).
 `scripts/ci/changes.py` packs the affected crates into shards by these weights. A stale weight only
-unbalances the shards; a crate missing from the file weighs DEFAULT.
-
-On stderr, each test of SLOW seconds or more that a pull request runs: make it faster, or leave it
-to the push in the `pr` profile (.config/nextest.toml).
+unbalances the shards; a crate missing from the file weighs DEFAULT. `binary_minutes` and
+`binary_push` hold the same for each test binary of the crates `changes.py` splits.
 """
 
 from __future__ import annotations
@@ -28,11 +26,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-#: A test this slow or slower is the `pr` profile's to leave out (.config/nextest.toml).
-SLOW = 30.0
 #: The runner's cores (compiles) and nextest's threads (tests).
 CORES = 4
 THREADS = 8
+#: The crates split over several shards: `changes.SPLIT`'s, which reads this script's output.
+SPLIT = ("opentide-cli",)
 
 #: Whether a filter holds a test: its binary's id (`crate::target`) and its name.
 Filter = Callable[[str, str], bool]
@@ -127,35 +125,57 @@ def test_times(junits: Iterable[str], kept: Filter) -> Iterator[tuple[str, str, 
                 yield binary, name, float(case.get("time") or 0)
 
 
-def test_seconds(junits: Iterable[str], kept: Filter) -> dict[str, float]:
-    """Each crate's tests on THREADS threads, in seconds: their total over THREADS, or the
-    longest one when that is longer."""
+def crate_of(binary: str) -> str:
+    """The crate of a test binary's id."""
+    return binary.split("::")[0]
+
+
+def whole(binary: str) -> str:
+    """The binary itself: what a split crate is weighed by."""
+    return binary
+
+
+def test_seconds(
+    junits: Iterable[str], kept: Filter, part: Callable[[str], str] = crate_of
+) -> dict[str, float]:
+    """Each crate's (or other *part* of a binary's id) tests on THREADS threads, in seconds:
+    their total over THREADS, or the longest one when that is longer."""
     total: dict[str, float] = defaultdict(float)
     longest: dict[str, float] = defaultdict(float)
     for binary, _, seconds in test_times(junits, kept):
-        crate = binary.split("::")[0]
-        total[crate] += seconds
-        longest[crate] = max(longest[crate], seconds)
-    return {crate: max(total[crate] / THREADS, longest[crate]) for crate in total}
+        key = part(binary)
+        total[key] += seconds
+        longest[key] = max(longest[key], seconds)
+    return {key: max(total[key] / THREADS, longest[key]) for key in total}
 
 
-def compile_seconds(timing_html: str) -> dict[str, float]:
-    """Each workspace crate's test targets' compile on CORES cores, in seconds."""
+def compile_seconds(timing_html: str, part: Callable[[str], str] = crate_of) -> dict[str, float]:
+    """Each workspace crate's (or other *part* of a binary's id) test targets' compile on CORES
+    cores, in seconds."""
     found = re.search(r"const UNIT_DATA = (\[.*?\]);\n", timing_html, re.DOTALL)
     if found is None:
         raise SystemExit("no UNIT_DATA in the cargo timing report")
     seconds: dict[str, float] = defaultdict(float)
     for unit in json.loads(found.group(1)):
         if "(test)" in unit.get("target", ""):
-            seconds[unit["name"]] += unit["duration"] / CORES
+            named = re.match(r' (\S+) "test"', unit["target"])
+            binary = f"{unit['name']}::{named[1]}" if named else unit["name"]
+            seconds[part(binary)] += unit["duration"] / CORES
     return dict(seconds)
 
 
-def weights(junits: Iterable[str], timing_html: str, kept: Filter) -> dict[str, float]:
-    """Minutes per crate, rounded to a hundredth."""
-    tests, compiles = test_seconds(junits, kept), compile_seconds(timing_html)
+def weights(
+    junits: Iterable[str], timing_html: str, kept: Filter, part: Callable[[str], str] = crate_of
+) -> dict[str, float]:
+    """Minutes per crate (or other *part* of a binary's id), rounded to a hundredth."""
+    tests, compiles = test_seconds(junits, kept, part), compile_seconds(timing_html, part)
     crates = sorted(set(tests) | set(compiles))
     return {c: round((tests.get(c, 0.0) + compiles.get(c, 0.0)) / 60, 2) for c in crates}
+
+
+def split(binaries: dict[str, float]) -> dict[str, float]:
+    """Those of the crates whose binaries `changes.py` deals out to several shards."""
+    return {b: minutes for b, minutes in binaries.items() if crate_of(b) in SPLIT}
 
 
 def main(argv: list[str]) -> int:
@@ -167,14 +187,10 @@ def main(argv: list[str]) -> int:
     tables = {
         "minutes": weights(junits, timing, kept),
         "push": weights(junits, timing, every_test),
+        "binary_minutes": split(weights(junits, timing, kept, whole)),
+        "binary_push": split(weights(junits, timing, every_test, whole)),
     }
     print(json.dumps(tables, indent=2, sort_keys=True))
-    for binary, name, seconds in sorted(test_times(junits, kept), key=lambda test: -test[2]):
-        if seconds >= SLOW:
-            print(
-                f"slow, and a pull request runs it: {seconds:.0f} s {binary} {name}",
-                file=sys.stderr,
-            )
     return 0
 
 

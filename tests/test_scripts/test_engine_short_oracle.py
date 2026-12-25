@@ -65,7 +65,8 @@ def test_the_alphabets_read_and_stay_small(short: ModuleType) -> None:
         count = sum(
             len(c.frames) * sum(len(c.tokens) ** n for n in range(1, c.length + 1)) for c in found
         )
-        assert count < 1_000_000, language
+        # KQL's 1.4 million take under two minutes on four processors (#5222).
+        assert count < 2_000_000, language
 
 
 def test_a_frame_without_its_place_is_refused(short: ModuleType, tmp_path: Path) -> None:

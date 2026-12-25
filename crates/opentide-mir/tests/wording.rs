@@ -45,11 +45,11 @@ fn lengths_and_parts_count_in_their_unit() {
 
 #[test]
 fn trims_the_ends_asked_for() {
-    let is = |side| shown(&trim(&text("xyaxbyx"), "xy", side));
+    let is = |side| shown(&trim(&text("xyaxbyx"), Some("xy"), side));
     assert_eq!(is(TextSide::Both), "axb");
     assert_eq!(is(TextSide::Start), "axbyx");
     assert_eq!(is(TextSide::End), "xyaxb");
-    assert_eq!(shown(&trim(&text("xx"), "x", TextSide::Both)), "");
+    assert_eq!(shown(&trim(&text("xx"), Some("x"), TextSide::Both)), "");
 }
 
 #[test]
@@ -68,17 +68,42 @@ fn splits_and_joins() {
 #[test]
 fn replaces_all_or_the_first() {
     let is = |of, what, case, first| {
-        replace_text(&text(of), &text(what), &text("<>"), case, first).map(|v| shown(&v))
+        shown(&replace_text(
+            &text(of),
+            &text(what),
+            &text("<>"),
+            case,
+            first,
+        ))
     };
-    assert_eq!(is("aAa", "a", Case::Exact, false).as_deref(), Some("<>A<>"));
-    assert_eq!(
-        is("aAa", "a", Case::Ascii, false).as_deref(),
-        Some("<><><>")
-    );
-    assert_eq!(is("baab", "a", Case::Exact, true).as_deref(), Some("b<>ab"));
-    assert_eq!(is("aaa", "aa", Case::Exact, false).as_deref(), Some("<>a"));
-    assert_eq!(is("ab", "", Case::Exact, false).as_deref(), Some("ab"));
-    assert_eq!(is("ab", "a", Case::Full, false), None);
+    assert_eq!(is("aAa", "a", Case::Exact, false), "<>A<>");
+    assert_eq!(is("aAa", "a", Case::Ascii, false), "<><><>");
+    assert_eq!(is("baab", "a", Case::Exact, true), "b<>ab");
+    assert_eq!(is("aaa", "aa", Case::Exact, false), "<>a");
+    assert_eq!(is("ab", "", Case::Exact, false), "ab");
+}
+
+#[test]
+fn replaces_what_folds_to_the_value() {
+    let is = |of, what, case| {
+        shown(&replace_text(
+            &text(of),
+            &text(what),
+            &text("<>"),
+            case,
+            false,
+        ))
+    };
+    assert_eq!(is("STRASSE Straße", "straße", Case::Full), "<> <>");
+    assert_eq!(is("STRASSE Straße", "straße", Case::Simple), "STRASSE <>");
+    // The value may be shorter or longer than what it replaces.
+    assert_eq!(is("aﬁb", "FI", Case::Full), "a<>b");
+    assert_eq!(is("afib", "ﬁ", Case::Full), "a<>b");
+    // A part of a character's folding is no part of the text.
+    assert_eq!(is("aßa", "s", Case::Full), "aßa");
+    assert_eq!(is("sß", "ss", Case::Full), "s<>");
+    assert_eq!(is("ßs", "sss", Case::Full), "<>");
+    assert_eq!(is("ÉÉ", "é", Case::Ascii), "ÉÉ");
 }
 
 #[test]
