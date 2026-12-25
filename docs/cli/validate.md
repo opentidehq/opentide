@@ -323,6 +323,7 @@ The `schema` check holds each block's [`exclusions`](../usage/concepts/exclusion
 | `exclusion_query` | error | The query with its exclusions fails the platform's offline check, and the query alone does not |
 | `exclusion_expiring` | warning | `expires` is within `warn_before` (14 days by default) |
 | `exclusion_expired` | warning | `expires` is past |
+| `exclusion_field_unknown` | warning | A condition's `field` is not in the platform's catalogue, where opentide has one ([what is looked up](diagnostics.md#exclusion_field_unknown)) |
 | `exclusion_unused` | warning | An entry of `exclusions.toml` targets no rule block |
 
 `exclusion_not_a_filter`, `exclusion_operator_unsupported`, `exclusion_query` and the clash with a `let` of the query need the compiled query: they are reported for rules a deploy would compile, once the run has no other error, and not by the editor. A date never fails a run: the two warnings pass `--strict` too.

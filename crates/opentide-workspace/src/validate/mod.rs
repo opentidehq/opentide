@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
-//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `carbon_black_tenant_watchlist_shared`, `bitdefender_name_duplicate`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, the `exclusion_*` errors (warnings `exclusion_expiring`, `exclusion_expired`, `exclusion_unused`), every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
+//! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `carbon_black_tenant_watchlist_shared`, `bitdefender_name_duplicate`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, the `exclusion_*` errors (warnings `exclusion_field_unknown`, `exclusion_expiring`, `exclusion_expired`, `exclusion_unused`), every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
 //! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `tenant_duplicate_name`, `tenant_name_padded`, `exclusions.toml`'s `exclusion_invalid`, `exclusion_targets`, `exclusion_duplicate`, `exclusion_missing_expiry`, `exclusion_field`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
@@ -268,6 +268,7 @@ pub const VALIDATION_CODES: &[&str] = &[
     "exclusion_expired",
     "exclusion_expiring",
     "exclusion_field",
+    "exclusion_field_unknown",
     "exclusion_invalid",
     "exclusion_let",
     "exclusion_lifetime",
@@ -1916,6 +1917,7 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     graph.exclusions.base = std::sync::Arc::new(
         ws.lifetime_base(options.compile_check.and_then(CompileCheck::read_base)),
     );
+    graph.exclusions.declared = exclusions::declared_datasets(resolved.get("visibility"));
     let work = run.work();
     let object_workers = workers(work.len());
     let id_workers = if run.has(Check::IdUniqueness) {
@@ -2828,7 +2830,7 @@ impl<'a> Run<'a> {
             self.displaced_uuid_issues(graph, issues);
         }
         if checks.schema {
-            self.exclusion_file_findings(graph, issues, warnings);
+            self.exclusion_file_findings(work, graph, issues, warnings);
         }
         // What only the compiled query shows of an exclusion, whatever else
         // failed: deploy would refuse the rule's tenants for it.
@@ -2850,6 +2852,7 @@ impl<'a> Run<'a> {
     /// The findings of `exclusions.toml` against the workspace's rules.
     fn exclusion_file_findings(
         &self,
+        work: &[Subject<'_>],
         graph: &Graph<'_>,
         issues: &mut Vec<Diagnostic>,
         warnings: &mut Vec<Diagnostic>,
@@ -2865,11 +2868,18 @@ impl<'a> Run<'a> {
         let rules: Vec<(&str, Node<'_>)> = rules.collect();
         let (fs, root) = (self.fs, self.root);
         let shown = |path: &str| exclusions::shown_file(path);
+        let selected: Option<HashSet<&str>> =
+            (!self.scope.is_full()).then(|| work.iter().map(|subject| subject.uuid).collect());
         let (errors, found) = exclusions::file_issues(
             &graph.exclusions,
             rules.iter().copied(),
             self.ws.configuration().resolved.get("platforms"),
             &shown,
+            &|uuid| {
+                selected
+                    .as_ref()
+                    .is_none_or(|selected| selected.contains(uuid))
+            },
         );
         let relative = |mut diagnostic: Diagnostic| {
             if let Some(path) = diagnostic.file_path.clone() {
@@ -3455,6 +3465,8 @@ impl Workspace {
             tenants: exclusions::configured_tenants(resolved.get("platforms"), &enabled),
             file: std::sync::Arc::clone(&resolved.exclusions),
             sysdig_rule_sources: std::sync::Arc::clone(&resolved.sysdig_rule_sources),
+            declared: exclusions::declared_datasets(resolved.get("visibility")),
+            fields: std::sync::Arc::default(),
         }
     }
 
@@ -3535,6 +3547,7 @@ impl Workspace {
             pairs(),
             self.configuration().resolved.get("platforms"),
             &|path| exclusions::shown_file(path),
+            &|_| true,
         );
         findings.extend(warnings);
         findings.extend(exclusions::entry_query_issues(
