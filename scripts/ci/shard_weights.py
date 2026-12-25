@@ -9,9 +9,6 @@ for its own) plus its tests on eight threads: those a pull request runs (`minute
 (`push`).
 `scripts/ci/changes.py` packs the affected crates into shards by these weights. A stale weight only
 unbalances the shards; a crate missing from the file weighs DEFAULT.
-
-On stderr, each test of SLOW seconds or more that a pull request runs: make it faster, or leave it
-to the push in the `pr` profile (.config/nextest.toml).
 """
 
 from __future__ import annotations
@@ -28,8 +25,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-#: A test this slow or slower is the `pr` profile's to leave out (.config/nextest.toml).
-SLOW = 30.0
 #: The runner's cores (compiles) and nextest's threads (tests).
 CORES = 4
 THREADS = 8
@@ -169,12 +164,6 @@ def main(argv: list[str]) -> int:
         "push": weights(junits, timing, every_test),
     }
     print(json.dumps(tables, indent=2, sort_keys=True))
-    for binary, name, seconds in sorted(test_times(junits, kept), key=lambda test: -test[2]):
-        if seconds >= SLOW:
-            print(
-                f"slow, and a pull request runs it: {seconds:.0f} s {binary} {name}",
-                file=sys.stderr,
-            )
     return 0
 
 
