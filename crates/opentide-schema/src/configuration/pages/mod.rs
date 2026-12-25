@@ -356,6 +356,7 @@ mod tests {
             when: "the table is new".to_owned(),
             level: Level::Info,
             engine_note: false,
+            no_visibility: false,
         }];
         let text = page.markdown(&entry);
         assert!(text.contains("\n\nThe catalogue's sentence.\n\n"), "{text}");

@@ -225,7 +225,8 @@ fn an_unknown_table_is_one_finding_and_a_warning_once_the_workspace_declares_its
         assert_eq!(found[0]["path"], COPY);
         assert_eq!(
             found[0]["help"],
-            "declare it once: a [[logsources]] entry with name = \"Mystery_CL\" and system = \"sentinel\" in visibility.toml"
+            "declare it once: a [[logsources]] entry with name = \"Mystery_CL\" and system = \"sentinel\" in visibility.toml \
+             (https://opentide.org/docs/cli/lint-rules/kql_unknown_table/)"
         );
         let plan = Cli::at(ws).run(&["lint", "--plan", RULE]).stdout;
         let rows: Vec<&str> = plan.lines().filter(|row| row.contains(UNKNOWN)).collect();
