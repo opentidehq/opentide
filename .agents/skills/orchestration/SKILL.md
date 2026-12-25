@@ -165,7 +165,9 @@ sessions held 32 of the 47 open issues, and none had an assignee.
   it. A bug goes on the next release unless its fix is too large or too risky for it; a feature goes
   on the release that has room for it, never on one whose scope is closed. An epic is on the release
   of its last sub-issue. When none fits, take the most sensible one and say so in the issue. Move
-  the issue when its fix moves. Other repositories: the specifications' milestones are named for the
+  the issue when its fix moves. The line `Scope: locked` in a milestone's description closes a
+  release: the nightly then books its survivors and other findings on the release after it
+  (`scripts/ci/run_report.py`). Other repositories: the specifications' milestones are named for the
   opentide release that implements them (`opentide 2.0.0`), the rest use their own versions.
 - **Check** after claiming. Assigning is not a lock: if another session holds an older **live**
   claim (not "Released") on the same work, that session keeps it. Delete your comment and leave the

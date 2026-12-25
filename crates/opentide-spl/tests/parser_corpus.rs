@@ -332,7 +332,11 @@ fn table_verdicts_are_pinned() {
         ("index=a | sort desc", true),
         ("index=a | head", true),
         ("index=a | head 5", true),
-        ("index=a | head x", false),
+        // What the condition may be is the analysis's business.
+        ("index=a | head x", true),
+        ("index=a | head limit=5 (x > 5 OR y=1) null=t", true),
+        ("index=a | head 5 6", false),
+        ("index=a | tail limit=5", true),
         ("index=a | tail 5", true),
         ("index=a | tail 5 6", false),
         ("index=a | rex", false),

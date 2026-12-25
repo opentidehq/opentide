@@ -25,6 +25,7 @@ use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_more_rows, lemma_no_rows, rows_give};
 use crate::scope::{Here, Scope};
+use crate::work::compare_with;
 
 verus! {
 
@@ -241,6 +242,9 @@ pub(crate) fn every<'a>(
     if found.len() < h.wanted.len() {
         let step = h.slots[h.wanted[found.len()]].step;
         w.budget.compare(h.tables[step].len())?;
+        if !found.is_empty() {
+            compare_with(w.budget, &found[0].of.key, h.tables[step].len())?;
+        }
     }
     every_here(w, h, p, found, on)
 }

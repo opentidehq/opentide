@@ -17,4 +17,4 @@ source_file@0..20
         letters@15..19 "user"
         :@19..20 ":"
 errors:
-11: a comparison takes a number
+11: `AND` is an operator, not a value: put it in double quotes to search for it

@@ -77,6 +77,7 @@ pub fn analyze(source: &str) -> AnalyzeResult {
         &mut diagnostics,
     );
     rejects(&index, &lines, &mut diagnostics);
+    crate::arguments::collect(&index.nodes, &broken, &lines, &mut diagnostics);
     crate::types::collect(&index.nodes, &lines, &mut diagnostics);
     crate::cim::collect(source, catalog, &lines, &mut diagnostics);
     crate::declared::collect(source, catalog, &lines, &mut diagnostics);

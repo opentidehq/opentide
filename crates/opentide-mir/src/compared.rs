@@ -3,6 +3,8 @@
 use std::cmp::Ordering;
 
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::read_network;
@@ -126,12 +128,44 @@ pub(crate) fn said(b: bool) -> Truth {
         r == (a@ == b@),
 )]
 pub(crate) fn same_text(a: &[char], b: &str) -> bool {
-    let b = characters(b);
-    proof! {
-        assert(a@.skip(0) =~= a@);
-        assert(a@.take(a@.len() as int) =~= a@);
+    // It isn't copied, so this costs no more than the part they share.
+    let mut rest = b.chars();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            rest.obeys_prophetic_iter_laws(),
+            i <= a@.len(),
+            i <= b@.len(),
+            rest.remaining() == b@.skip(i as int),
+            a@.take(i as int) == b@.take(i as int),
+        decreases a@.len() - i,
+    ))]
+    loop {
+        proof! {
+            assert(a@.len() == i ==> a@.take(i as int) =~= a@);
+            assert(b@.len() == i ==> b@.take(i as int) =~= b@);
+        }
+        match rest.next() {
+            None => return i == a.len(),
+            Some(c) => {
+                proof! { assert(c == b@[i as int]); }
+                if i == a.len() {
+                    return false;
+                }
+                if a[i] != c {
+                    proof! { assert(a@[i as int] != b@[i as int]); }
+                    return false;
+                }
+                proof! {
+                    assert(a@.take(i + 1) =~= a@.take(i as int).push(c));
+                    assert(b@.take(i + 1) =~= b@.take(i as int).push(c));
+                    assert(b@.skip(i as int).skip(1) =~= b@.skip(i + 1));
+                    assert(b@.skip(i as int).drop_first() =~= b@.skip(i + 1));
+                }
+                i += 1;
+            }
+        }
     }
-    a.len() == b.len() && starts_at(a, 0, b.as_slice())
 }
 
 /// A value as a boolean; `missing` when it does not convert.
@@ -475,8 +509,48 @@ fn conversion_of(by: Comparison) -> Option<As> {
     }
 }
 
-/// One value with one other: `Unknown` when it is undecided, and `None` where
-/// the letter case takes Unicode's tables.
+verus! {
+
+/// A value whose letter case counts is folded to what it is.
+proof fn lemma_as_it_is(v: Means)
+    ensures
+        formal_folded(Case::Exact, opentide_semantics::value::one(v))
+            == opentide_semantics::value::one(v),
+{
+    lemma_one_twice(v);
+}
+
+} // verus!
+
+/// Whether two values are the same as they are. Neither is copied.
+#[verus_spec(r =>
+    requires
+        by.op is Eq,
+        by.convert is None,
+        by.case is Exact,
+    ensures
+        forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_of(by, e, p) ==> r == #[trigger] formal::compare(
+                e, own, p, value_of(*a), value_of(*b)),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the contract reads it")
+)]
+fn same(by: Comparison, a: &Value, b: &Value) -> Truth {
+    proof! {
+        lemma_as_it_is(value_of(*a));
+        lemma_as_it_is(value_of(*b));
+    }
+    let (a, b) = (one(a), one(b));
+    if is_nothing(a) || is_nothing(b) {
+        return Truth::Unknown;
+    }
+    said(same_key(a, b))
+}
+
+/// The same as [`compare`], of values that are converted, folded or searched:
+/// both are copied.
 #[verus_spec(r =>
     ensures
         r is None ==> by.case is Simple || by.case is Full,
@@ -484,7 +558,7 @@ fn conversion_of(by: Comparison) -> Option<As> {
             #[trigger] is_of(by, e, p) ==> t == #[trigger] formal::compare(
                 e, own, p, value_of(*a), value_of(*b)),
 )]
-pub fn compare(by: Comparison, a: &Value, b: &Value) -> Option<Truth> {
+fn compare_copies(by: Comparison, a: &Value, b: &Value) -> Option<Truth> {
     let (a, b) = (one(a), one(b));
     if is_nothing(a) || is_nothing(b) {
         return Some(Truth::Unknown);
@@ -509,4 +583,20 @@ pub fn compare(by: Comparison, a: &Value, b: &Value) -> Option<Truth> {
             _ => Some(Truth::False),
         },
     }
+}
+
+/// One value with one other: `Unknown` when it is undecided, and `None` where
+/// the letter case takes Unicode's tables.
+#[verus_spec(r =>
+    ensures
+        r is None ==> by.case is Simple || by.case is Full,
+        r matches Some(t) ==> forall|e: Env, own: Map<Text, Text>, p: means::Test|
+            #[trigger] is_of(by, e, p) ==> t == #[trigger] formal::compare(
+                e, own, p, value_of(*a), value_of(*b)),
+)]
+pub fn compare(by: Comparison, a: &Value, b: &Value) -> Option<Truth> {
+    if let (Operator::Eq, None, Case::Exact) = (by.op, by.convert, by.case) {
+        return Some(same(by, a, b));
+    }
+    compare_copies(by, a, b)
 }
