@@ -191,6 +191,9 @@ cidr
 cidr-of-one-address
   reads events: every column
   decides events: ip
+coded-texts
+  reads events: no column
+  decides events: no column
 compare-auto
   reads events: every column
   decides events: n
@@ -198,6 +201,9 @@ concat-missing-open
   reads events: x
   decides events: x
 constant-map
+  reads events: no column
+  decides events: no column
+dates-in-a-format
   reads events: no column
   decides events: no column
 duration-as-text
@@ -278,6 +284,9 @@ group-on-empty-row
 group-two-keys-every
   reads events: t u
   decides events: t u
+hash
+  reads events: no column
+  decides events: no column
 hop
   reads events: $time
   decides events: $time
@@ -590,3 +599,6 @@ write-changes-nothing
 zone-as-an-offset
   reads events: $time
   decides events: $time
+zone-changes
+  reads events: no column
+  decides events: no column
