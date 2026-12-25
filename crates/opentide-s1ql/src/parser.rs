@@ -109,6 +109,8 @@ pub(crate) const PIPE_IN_GROUP: &str =
 #[verus_verify]
 pub(crate) const NO_PIPE: &str = "a subquery is a query with a pipe that ends in the column to match: `field in (filter | group 1 by field)`";
 #[verus_verify]
+pub(crate) const NO_COMMA: &str = "a list is literals with commas between them, and a subquery is a query with a pipe: `field in ('a', 'b')`, `field in (filter | group 1 by field)`";
+#[verus_verify]
 pub(crate) const STRAY_ARROW: &str = "a lambda is written `func(x) -> expression`";
 
 /// The toolkit's kinds for S1QL.
@@ -230,8 +232,8 @@ pub struct Ctx {
     /// The stage computes values (it is not a filter): `any(…)` is the aggregate, a call, and a
     /// name before a parenthesis is a call whatever stands between them.
     pub computes: bool,
-    /// The stage names values (`let`, `columns`): a pipeline in parentheses is read there, for the
-    /// check that refuses it to say why.
+    /// The stage names values (`let`, `columns`, `group`): a pipeline in parentheses is read there,
+    /// for the check that refuses it to say why.
     pub names: bool,
 }
 
