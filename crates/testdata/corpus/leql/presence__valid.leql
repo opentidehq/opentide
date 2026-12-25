@@ -1,0 +1,2 @@
+# prod:presence valid
+where(obj.field1/)

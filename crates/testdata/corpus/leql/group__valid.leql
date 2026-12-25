@@ -1,0 +1,2 @@
+# prod:group valid
+where((a = 1))

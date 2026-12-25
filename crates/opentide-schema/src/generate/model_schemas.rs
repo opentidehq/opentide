@@ -27,14 +27,14 @@ use crate::configuration::models::{
     DatadogConfiguration, DeploymentConfiguration, DocumentationConfiguration,
     ElasticConfiguration, ExabeamConfiguration, GoogleSecopsConfiguration, GraylogConfiguration,
     HarfangLabConfiguration, MicrosoftDefenderConfiguration, PathsConfiguration,
-    PlatformConfiguration, SentinelConfiguration, SentinelOneConfiguration, SharingConfiguration,
-    SplunkConfiguration, SysdigConfiguration, VisibilityConfig,
+    PlatformConfiguration, Rapid7Configuration, SentinelConfiguration, SentinelOneConfiguration,
+    SharingConfiguration, SplunkConfiguration, SysdigConfiguration, VisibilityConfig,
 };
 use crate::objects::objective::{ObjectiveV1_0, ObjectiveV1_1};
 use crate::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
     ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, MicrosoftDefenderConfig,
-    SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
+    Rapid7Config, SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
 };
 use crate::objects::rule::{RuleConfigurations, RuleV1_0, RuleV1_1};
 use crate::objects::threat::{ThreatVectorV1_0, ThreatVectorV1_1};
@@ -44,7 +44,7 @@ pub const FOLDER: &str = "data/catalogs/tide/models";
 
 /// Every schema's name: an object revision's identifier, `configurations` (a rule's platform
 /// blocks), `platform::<id>` (one block), and a configuration file's router key.
-pub const NAMES: [&str; 43] = [
+pub const NAMES: [&str; 45] = [
     "rule::1.0",
     "rule::1.1",
     "threat::1.0",
@@ -66,6 +66,7 @@ pub const NAMES: [&str; 43] = [
     "platform::exabeam",
     "platform::google_secops",
     "platform::datadog",
+    "platform::rapid7",
     "paths.toml",
     "deployment.toml",
     "visibility.toml",
@@ -87,6 +88,7 @@ pub const NAMES: [&str; 43] = [
     "platforms/exabeam.toml",
     "platforms/google_secops.toml",
     "platforms/datadog.toml",
+    "platforms/rapid7.toml",
     "platforms/*.toml",
 ];
 
@@ -158,6 +160,9 @@ fn text(name: &str) -> Option<&'static str> {
         "platform::google_secops" => {
             opentide_dataset::text!("data/catalogs/tide/models/platform.google_secops.json")
         }
+        "platform::rapid7" => {
+            opentide_dataset::text!("data/catalogs/tide/models/platform.rapid7.json")
+        }
         "platform::datadog" => {
             opentide_dataset::text!("data/catalogs/tide/models/platform.datadog.json")
         }
@@ -224,6 +229,9 @@ fn text(name: &str) -> Option<&'static str> {
         "platforms/datadog.toml" => opentide_dataset::text!(
             "data/catalogs/tide/models/configuration.platforms.datadog.json"
         ),
+        "platforms/rapid7.toml" => {
+            opentide_dataset::text!("data/catalogs/tide/models/configuration.platforms.rapid7.json")
+        }
         "platforms/*.toml" => {
             opentide_dataset::text!("data/catalogs/tide/models/configuration.platforms.json")
         }
@@ -282,6 +290,7 @@ pub fn derived(name: &str) -> Option<Schema> {
         "platform::exabeam" => derive::<ExabeamConfig>(),
         "platform::google_secops" => derive::<GoogleSecopsConfig>(),
         "platform::datadog" => derive::<DatadogConfig>(),
+        "platform::rapid7" => derive::<Rapid7Config>(),
         "paths.toml" => derive::<PathsConfiguration>(),
         "deployment.toml" => derive::<DeploymentConfiguration>(),
         "visibility.toml" => derive::<VisibilityConfig>(),
@@ -303,6 +312,7 @@ pub fn derived(name: &str) -> Option<Schema> {
         "platforms/exabeam.toml" => derive::<ExabeamConfiguration>(),
         "platforms/google_secops.toml" => derive::<GoogleSecopsConfiguration>(),
         "platforms/datadog.toml" => derive::<DatadogConfiguration>(),
+        "platforms/rapid7.toml" => derive::<Rapid7Configuration>(),
         "platforms/*.toml" => derive::<PlatformConfiguration>(),
         _ => return None,
     })

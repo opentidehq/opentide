@@ -1,0 +1,2 @@
+# prod:timeslice_clause valid
+where(status=404) calculate(count) timeslice(30m)

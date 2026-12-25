@@ -12,6 +12,10 @@
 //! one. Deploy writes the lowercase canonical UUID, and markers are compared
 //! exactly: a UUID held in another case is not the rule's marker.
 //!
+//! [`with_marker`] writes a description that ends with its marker line:
+//! proved, [`description_uuid`] reads it back as that uuid, whatever the
+//! description (`lemma_with_marker_read_back`).
+//!
 //! Proved with Verus (#4262, `.agents/skills/verus/SKILL.md`), for every text
 //! and listing: [`description_uuid`] is `last_marker`, the plain reading of the
 //! rule above, and what it gives is a piece of the text (`lemma_marker_within`);
@@ -104,6 +108,19 @@ pub fn description_uuid(text: &str) -> Option<&str> {
     }
     proof! { reveal_strlit("opentide: "); }
     None
+}
+
+/// *description* with the marker line of *uuid* below it, a blank line
+/// between. [`description_uuid`] reads it back.
+#[must_use]
+#[verus_spec(r => ensures r@ == marked(description@, uuid@))]
+pub fn with_marker(description: &str, uuid: &str) -> String {
+    let mut out = String::new();
+    out.push_str(description);
+    out.push_str("\n\n");
+    out.push_str(&description_line(uuid));
+    proof! { assert(out@ =~= marked(description@, uuid@)); }
+    out
 }
 
 /// The UUID of the marker line *line* is, when it is one.
@@ -519,6 +536,7 @@ proof fn lemma_line_read(b: Seq<u8>, bounds: Seq<(usize, usize)>, i: int, line: 
         let prev = bounds[i - 1].1 as int;
         assert(bounds[(i - 1) + 1].0 == bounds[i - 1].1 + line_break_len(b, prev));
         let before = decode_utf8(b.take(prev));
+        assert(vstd::utf8::is_char_boundary(b, bounds[i - 1].0 as int));
         valid_utf8_split(b, prev);
         assert(b[..prev] =~= b.take(prev));
         decode_utf8_encode_utf8(b.take(prev));
@@ -700,15 +718,42 @@ pub proof fn lemma_marker_read_back(before: Seq<char>, uuid: Seq<char>)
     assert(line.skip(10) =~= uuid);
 }
 
+/// What [`with_marker`] writes.
+pub open spec fn marked(description: Seq<char>, uuid: Seq<char>) -> Seq<char> {
+    description + "\n\n"@ + marker_line(uuid)
+}
+
+/// What [`with_marker`] writes reads back as its uuid, whatever the
+/// description.
+pub proof fn lemma_with_marker_read_back(description: Seq<char>, uuid: Seq<char>)
+    requires
+        shaped(uuid, false),
+    ensures
+        last_marker(marked(description, uuid)) == Some(uuid),
+{
+    reveal_strlit("\n\n");
+    let before = description + "\n\n"@;
+    assert(before.last() == '\n');
+    lemma_marker_read_back(before, uuid);
+}
+
 } // verus!
 
 #[cfg(test)]
 mod tests {
     use super::{
         Marked, description_line, description_marks, description_uuid, ids_marked, is_uuid,
+        with_marker,
     };
 
     const U: &str = "abcdef01-0000-4000-8003-00000000005a";
+
+    #[test]
+    fn a_written_marker_reads_back() {
+        for description in ["", "Finds X.", "a\r\nb\n", "opentide: "] {
+            assert_eq!(description_uuid(&with_marker(description, U)), Some(U));
+        }
+    }
 
     #[test]
     fn the_line_is_the_prefix_and_the_uuid() {

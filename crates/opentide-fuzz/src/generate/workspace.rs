@@ -837,7 +837,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("workspace.rs"),
-            0xf786_a158_d8a6_086b,
+            0xe92e_7b70_aa51_57a6,
             |written| {
                 for seed in 0..300 {
                     written.add(&drawn(&spread(seed)));
@@ -1109,7 +1109,7 @@ mod tests {
     /// of the spread. A change to what the generators draw moves these numbers.
     #[test]
     fn a_single_object_draws_no_choice_of_a_second_to_share_its_uuid() {
-        for (seed, consumed) in [(52, 545), (65, 244)] {
+        for (seed, consumed) in [(52, 412), (65, 330)] {
             let bytes = spread(seed);
             let mut u = Unstructured::new(&bytes);
             let workspace = workspace(&mut Draw::new(&mut u));

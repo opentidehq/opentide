@@ -45,6 +45,7 @@ pub(super) fn payload(platform: PlatformId, block: &Json, unit: &Unit) -> Vec<(S
         | PlatformId::Exabeam
         | PlatformId::GoogleSecops
         | PlatformId::Harfanglab
+        | PlatformId::Rapid7
         | PlatformId::SentinelOne => {}
     }
     all.0

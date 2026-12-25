@@ -1,0 +1,47 @@
+{
+  "rule_set": "CDR",
+  "rrn": "rrn:cba:eu:00000000-0000-4000-8000-000000000000:detection-rule:9UB6ZVX1HZKF",
+  "rrn_revision": "rrn:cba:eu:00000000-0000-4000-8000-000000000000:detection-rule:version:618SUH4W5NXL",
+  "obsolete": false,
+  "invalid": false,
+  "create_date": "2026-12-24T02:08:40.992595Z",
+  "last_modified_date": "2026-12-24T02:08:40.992595Z",
+  "activated_date": "2026-12-24T02:08:40.992595Z",
+  "state": {
+    "value": "ACTIVE"
+  },
+  "event_types": ["ingress_auth"],
+  "assessment": [],
+  "rule": {
+    "schema": 2,
+    "name": "VPN spray",
+    "description": "One source address fails to log in to the VPN as twenty or more different accounts within ten minutes.\n\nopentide: 00000000-0000-4000-8003-000000000137",
+    "rule_action": "OFF",
+    "priority_level": "CRITICAL",
+    "recommendation": "Block the source address at the VPN gateway and reset the accounts it reached.",
+    "condition": {
+      "type": "LEQL",
+      "value": "from(event_type = \"ingress_auth\")where(result ISTARTS-WITH \"FAILED\" AND service = \"VPN\")"
+    },
+    "tactics": [],
+    "techniques": [
+      {
+        "code": "T1110",
+        "name": "Brute Force",
+        "sub_techniques": []
+      }
+    ],
+    "labels": [],
+    "throttle": {
+      "count": 10,
+      "timespan": "1m"
+    },
+    "threshold": {
+      "condition": "10..100",
+      "timespan": "10m",
+      "group_by": ["source_ip"],
+      "count_by": ["account"],
+      "dynamic_priority_levels": {}
+    }
+  }
+}

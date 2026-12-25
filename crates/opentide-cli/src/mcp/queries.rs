@@ -57,6 +57,8 @@ const fn builtin_default_language(platform: PlatformId) -> &'static str {
         // A whole YARA text, under the platform's profile (harfanglab-1.0 1.2,
         // bitdefender-1.0).
         PlatformId::Harfanglab | PlatformId::Bitdefender => "yara",
+        // Not an engine of `validate query` yet (#5159).
+        PlatformId::Rapid7 => "leql",
     }
 }
 
@@ -807,6 +809,7 @@ mod tests {
             ("exabeam", "exabeam"),
             ("google_secops", "yaral"),
             ("datadog", "datadog"),
+            ("rapid7", "leql"),
         ];
         assert_eq!(expected.len(), opentide_schema::platforms::COUNT);
         for (platform, language) in expected {

@@ -1,0 +1,23 @@
+  #enabled: false
+  #name: 
+  schema: platform::rapid7::1.0
+  status: 
+  #flags:
+    #- 
+  #tenants:
+    #- 
+  #contributors:
+    #- 
+  query: |
+    ...
+  #action: alert
+  #priority: info
+  #recommendation: 
+  #threshold:
+    #min: 3
+    #max: 3
+    #within: 
+    #group_by:
+      #- 
+    #count_by:
+      #- 

@@ -296,7 +296,7 @@ fn profile_of(platform: PlatformId) -> Option<&'static Profile> {
         PlatformId::Exabeam => Some(&crate::exabeam::DRIFT),
         PlatformId::GoogleSecops => Some(&crate::google_secops::audit::DRIFT),
         PlatformId::Datadog => Some(&crate::datadog::DRIFT),
-        PlatformId::Crowdstrike | PlatformId::Bitdefender => None,
+        PlatformId::Crowdstrike | PlatformId::Bitdefender | PlatformId::Rapid7 => None,
     }
 }
 

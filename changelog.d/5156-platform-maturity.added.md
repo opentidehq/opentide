@@ -1,0 +1,3 @@
+- **opentide says which platforms are beta** ([#5156](https://github.com/opentidehq/opentide/issues/5156)). A beta platform is built from the vendor's documentation and was never checked on a tenant.
+  - `opentide info --json` and the MCP resource `opentide://platforms` print each platform's `maturity`, `stable` or `beta`, and a beta platform's `reason`
+  - `validate` and `deploy` log one `platform_beta` line for each beta platform they work on, at the information level: not a warning, and no change to `--strict` or the exit code

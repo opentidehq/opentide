@@ -3735,6 +3735,7 @@ dependencies = [
  "opentide-esql",
  "opentide-exabeam",
  "opentide-kql",
+ "opentide-leql",
  "opentide-lower",
  "opentide-lucene",
  "opentide-s1ql",
@@ -4099,6 +4100,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-leql"
+version = "1.5.2"
+dependencies = [
+ "insta",
+ "opentide-core",
+ "opentide-highlight",
+ "opentide-parse",
+ "opentide-spec",
+ "proptest",
+ "regex-syntax",
+ "rowan",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "toml",
+ "vstd",
+]
+
+[[package]]
 name = "opentide-lower"
 version = "1.5.2"
 dependencies = [
@@ -4295,6 +4316,7 @@ dependencies = [
  "opentide-datadog",
  "opentide-dataset",
  "opentide-kql",
+ "opentide-leql",
  "opentide-schema-derive",
  "proptest",
  "regex",
@@ -4426,6 +4448,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
+ "tracing",
  "url",
  "vstd",
 ]

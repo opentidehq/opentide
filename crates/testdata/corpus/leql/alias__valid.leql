@@ -1,0 +1,2 @@
+# prod:alias valid
+select(hostname as host) where(a)

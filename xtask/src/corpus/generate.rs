@@ -1754,7 +1754,8 @@ mod tests {
     fn the_generated_corpus_holds_every_platform_by_default() {
         assert_eq!(super::Options::new(1).platforms, vocab::PLATFORMS);
         let mut named = vocab::PLATFORMS.to_vec();
-        let mut table = opentide_schema::platforms::ids();
+        // Those opentide deploys to: Rapid7 joins with its connector (#5161).
+        let mut table = opentide_schema::platforms::ids_where(|platform| platform.deploys);
         named.sort_unstable();
         table.sort_unstable();
         assert_eq!(named, table, "the generator names every platform once");

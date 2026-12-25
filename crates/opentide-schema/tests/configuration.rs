@@ -436,7 +436,7 @@ fn configuration_bundled_files_are_the_folder_and_the_models() {
         .map(|path| path.as_str().unwrap())
         .collect();
     // The recorded table lists what 0.23.0 shipped; the files added since are listed here.
-    let added_since_oracle = ["backtest.toml"];
+    let added_since_oracle = ["backtest.toml", "platforms/rapid7.toml"];
     let without_added: Vec<&str> = every
         .iter()
         .copied()

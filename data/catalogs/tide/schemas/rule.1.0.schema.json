@@ -5553,6 +5553,189 @@
       ],
       "type": "object"
     },
+    "Rapid7Config": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "enum": [
+                "alert",
+                "investigation",
+                "notable",
+                "assess"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a match does: alert (CREATES_ALERTS), investigation (CREATES_INVESTIGATIONS), notable (TRACKS_NOTABLE_EVENTS), assess (ASSESS_ACTIVITY). OFF comes only from a DISABLEMENT status. Rapid7's own default when the field is left out is CREATES_INVESTIGATIONS (OpenAPI RuleAction); deploy always sends it.",
+          "markdownDescription": "What a match does: `alert` (`CREATES_ALERTS`), `investigation`\n(`CREATES_INVESTIGATIONS`), `notable` (`TRACKS_NOTABLE_EVENTS`), `assess`\n(`ASSESS_ACTIVITY`). `OFF` comes only from a `DISABLEMENT` status. Rapid7's own default\nwhen the field is left out is `CREATES_INVESTIGATIONS` (OpenAPI `RuleAction`); deploy\nalways sends it."
+        },
+        "contributors": {
+          "description": "Platform contributors.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "enabled": {
+          "default": false,
+          "description": "Whether this platform block is active.",
+          "type": "boolean"
+        },
+        "exclusions": {
+          "description": "Matches this block's query leaves out, per tenant and until a date.",
+          "items": {
+            "$ref": "#/$defs/Exclusion"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "flags": {
+          "description": "Platform flags.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "name": {
+          "default": "",
+          "description": "Platform-specific rule name.",
+          "type": "string"
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "info, low, medium, high or critical, sent as priority_level. Not used with notable or assess. Rapid7's INHERITED is never sent.",
+          "markdownDescription": "`info`, `low`, `medium`, `high` or `critical`, sent as `priority_level`. Not used with\n`notable` or `assess`. Rapid7's `INHERITED` is never sent."
+        },
+        "query": {
+          "description": "The whole LEQL rule: from(event_type = …) then one where(…). Sent as match_value.",
+          "markdownDescription": "The whole LEQL rule: `from(event_type = …)` then one `where(…)`. Sent as `match_value`.",
+          "type": "string"
+        },
+        "recommendation": {
+          "description": "Advice shown on each detection. White space is collapsed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema": {
+          "description": "Platform schema identifier, for example platform::sentinel::1.0.",
+          "markdownDescription": "Platform schema identifier, for example `platform::sentinel::1.0`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "Deployment status of this platform block, from the statuses in deployment.toml. Required: the deploy planner selects on it.",
+          "markdownDescription": "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+          "type": "string"
+        },
+        "tenants": {
+          "description": "Target tenant identifiers.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "threshold": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rapid7Threshold"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Detect on the N-th match within a window, instead of on every match."
+        }
+      },
+      "required": [
+        "status",
+        "query"
+      ],
+      "type": "object"
+    },
+    "Rapid7Threshold": {
+      "additionalProperties": false,
+      "properties": {
+        "count_by": {
+          "description": "One key: count distinct values instead of events.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "group_by": {
+          "description": "Up to 3 keys: a separate window for each distinct set of values.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "The last detection comes on the N-th matching event, 1 to 5,000.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min": {
+          "description": "The first detection comes on the N-th matching event, 1 to 5,000.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "within": {
+          "description": "The window, <n>m or <n>h, at most 24h. Sent as timespan, in the form of Rapid7's examples (24h, 5m).",
+          "markdownDescription": "The window, `<n>m` or `<n>h`, at most `24h`. Sent as `timespan`, in the form of Rapid7's\nexamples (`24h`, `5m`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "within"
+      ],
+      "type": "object"
+    },
     "ResponseProcedure": {
       "additionalProperties": false,
       "properties": {
@@ -5778,6 +5961,18 @@
           ],
           "description": "Microsoft Defender custom detection (platform::microsoft_defender::1.0).",
           "markdownDescription": "Microsoft Defender custom detection (`platform::microsoft_defender::1.0`)."
+        },
+        "rapid7": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rapid7Config"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Rapid7 SIEM custom detection rule (platform::rapid7::1.0, beta).",
+          "markdownDescription": "Rapid7 SIEM custom detection rule (`platform::rapid7::1.0`, beta)."
         },
         "sentinel": {
           "anyOf": [

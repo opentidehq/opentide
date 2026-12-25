@@ -34,6 +34,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "sentinel",
       "tenants": []
     },
@@ -50,6 +51,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "microsoft_defender",
       "tenants": []
     },
@@ -66,6 +68,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "splunk",
       "tenants": []
     },
@@ -82,6 +85,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "sentinel_one",
       "tenants": []
     },
@@ -98,6 +102,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "crowdstrike",
       "tenants": []
     },
@@ -114,6 +119,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "harfanglab",
       "tenants": []
     },
@@ -130,6 +136,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "carbon_black_cloud",
       "tenants": []
     },
@@ -146,6 +153,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "elastic",
       "tenants": []
     },
@@ -162,6 +170,7 @@ exit: 0
         "mode": "native",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "sysdig",
       "tenants": []
     },
@@ -178,6 +187,7 @@ exit: 0
         "mode": "unsupported",
         "state": "unsupported"
       },
+      "maturity": "stable",
       "name": "bitdefender",
       "tenants": []
     },
@@ -194,6 +204,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "graylog",
       "tenants": []
     },
@@ -210,6 +221,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "exabeam",
       "tenants": []
     },
@@ -226,6 +238,7 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "google_secops",
       "tenants": []
     },
@@ -242,7 +255,26 @@ exit: 0
         "mode": "inline",
         "state": "available"
       },
+      "maturity": "stable",
       "name": "datadog",
+      "tenants": []
+    },
+    {
+      "backtest": {
+        "fidelity": null,
+        "state": "unsupported"
+      },
+      "can_deploy": false,
+      "can_query": false,
+      "can_validate": false,
+      "enabled": false,
+      "exclusions": {
+        "mode": "inline",
+        "state": "pending"
+      },
+      "maturity": "beta",
+      "name": "rapid7",
+      "reason": "built from Rapid7's published sources alone: no request has been sent to a Rapid7 organisation",
       "tenants": []
     }
   ],

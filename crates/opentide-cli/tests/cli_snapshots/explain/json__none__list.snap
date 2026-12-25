@@ -1821,6 +1821,94 @@ exit: 0
       "meaning": "A range compares a value of the wrong type."
     },
     {
+      "code": "leql_bad_cidr",
+      "meaning": "A LEQL `IP()` stands outside a key-value condition, or is not an IPv4 block with a prefix from /1 to /32."
+    },
+    {
+      "code": "leql_bad_negation",
+      "meaning": "A LEQL `!` stands before an operator family, or `NOT` before `=`, `>`, `<` or `==`."
+    },
+    {
+      "code": "leql_bad_regex",
+      "meaning": "A LEQL regular expression is one RE2 refuses, or has a flag other than `i`."
+    },
+    {
+      "code": "leql_catalogue_not_synced",
+      "meaning": "The LEQL event type, key and value checks did not run: no Rapid7 catalogue is synced, or the event type is not known."
+    },
+    {
+      "code": "leql_clause_in_rule",
+      "meaning": "A Rapid7 detection rule's query or exception uses `select`, `groupby`, `calculate`, `having`, `sort`, `limit` or `timeslice`, or an exception uses `from`."
+    },
+    {
+      "code": "leql_clause_order",
+      "meaning": "LEQL clauses are out of the reference's order (`where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`), or one is written twice."
+    },
+    {
+      "code": "leql_groupby_keys",
+      "meaning": "A LEQL `groupby` takes more than 5 keys."
+    },
+    {
+      "code": "leql_having",
+      "meaning": "A LEQL `having` names a function with a key that the query does not calculate."
+    },
+    {
+      "code": "leql_implicit_and",
+      "meaning": "Two terms of a Rapid7 detection rule or exception have no `AND` or `OR` between them."
+    },
+    {
+      "code": "leql_keyword_in_rule",
+      "meaning": "A Rapid7 detection rule's query or exception searches by keyword: a word, a string or a regular expression with no key."
+    },
+    {
+      "code": "leql_loose_in_rule",
+      "meaning": "A Rapid7 detection rule uses `loose`, which Rapid7 documents for searches only."
+    },
+    {
+      "code": "leql_not_precedence",
+      "meaning": "A LEQL `NOT` stands before an `OR` that no parentheses close: Rapid7 does not document which binds first."
+    },
+    {
+      "code": "leql_parse_error",
+      "meaning": "The LEQL query does not parse: an unbalanced bracket or quote, a missing operator or value, an unknown clause or function, a `limit` or percentile out of range, a second `from`, `where` or `select`, or a `from` in a search."
+    },
+    {
+      "code": "leql_rule_needs_from",
+      "meaning": "A Rapid7 detection rule's query has no `from(event_type = …)`."
+    },
+    {
+      "code": "leql_rule_needs_where",
+      "meaning": "A Rapid7 detection rule's query or exception has no `where(…)` that tests a key."
+    },
+    {
+      "code": "leql_select",
+      "meaning": "A LEQL `select` is not the first clause, or stands with `groupby` or `calculate`."
+    },
+    {
+      "code": "leql_timeslice",
+      "meaning": "A LEQL `timeslice` is neither 1 to 200 intervals nor a positive number of `s`, `m`, `h` or `d`."
+    },
+    {
+      "code": "leql_type_mismatch",
+      "meaning": "A LEQL condition compares a text key with `>` or `<`, or `IP()` with a key that is not an address."
+    },
+    {
+      "code": "leql_unknown_event_type",
+      "meaning": "A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue."
+    },
+    {
+      "code": "leql_unknown_key",
+      "meaning": "A LEQL key is not listed by the schema of the query's event type."
+    },
+    {
+      "code": "leql_unknown_value",
+      "meaning": "A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it."
+    },
+    {
+      "code": "leql_value_case",
+      "meaning": "A LEQL `=` or `IN` value is in the closed list of its key only in another letter case."
+    },
+    {
       "code": "lookback_long",
       "meaning": "The Elastic rule's lookback exceeds an hour; it is added to the interval, not the whole window."
     },
@@ -2139,6 +2227,34 @@ exit: 0
     {
       "code": "query_unverified",
       "meaning": "`validate query --live` could not verify a query, because the tenant answered its check with a server error or a rate limit."
+    },
+    {
+      "code": "rapid7_action",
+      "meaning": "The `action` of a `rapid7` block is not one Rapid7 takes."
+    },
+    {
+      "code": "rapid7_assess_expires",
+      "meaning": "A `rapid7` rule with `action: assess` does not stay on."
+    },
+    {
+      "code": "rapid7_count_by",
+      "meaning": "A `rapid7` threshold counts distinct values of more than one key."
+    },
+    {
+      "code": "rapid7_group_by",
+      "meaning": "A `rapid7` threshold groups by too many keys."
+    },
+    {
+      "code": "rapid7_priority",
+      "meaning": "The priority of a `rapid7` rule, written or derived, is one Rapid7 does not take."
+    },
+    {
+      "code": "rapid7_threshold",
+      "meaning": "The counts of a `rapid7` threshold are not ones Rapid7 takes."
+    },
+    {
+      "code": "rapid7_window",
+      "meaning": "The window of a `rapid7` threshold is not one Rapid7 takes."
     },
     {
       "code": "recommended_field_missing",
@@ -3241,13 +3357,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "807 diagnostic codes",
+  "message": "836 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 807
+    "codes": 836
   }
 }
 

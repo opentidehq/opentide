@@ -177,6 +177,7 @@ pub fn lands(platform: PlatformId, block: Option<&Json>) -> Option<Lands> {
         | PlatformId::Bitdefender
         | PlatformId::Exabeam
         | PlatformId::Datadog
+        | PlatformId::Rapid7
         | PlatformId::GoogleSecops
         | PlatformId::Graylog => Lands::Events,
     })
@@ -828,7 +829,7 @@ impl<'t> Language<'t> {
             PlatformId::SentinelOne => Some(Self::S1ql(opentide_s1ql::Context::RULE)),
             PlatformId::Sysdig => Some(Self::Falco(&target.falco)),
             PlatformId::Harfanglab => Some(Self::Sigma),
-            PlatformId::Bitdefender => None,
+            PlatformId::Bitdefender | PlatformId::Rapid7 => None,
         }
     }
 

@@ -1060,7 +1060,8 @@ fn every_built_in_platform_has_a_case() {
     let mut covered: Vec<&str> = platforms().iter().map(|case| case.platform).collect();
     covered.sort_unstable();
     covered.dedup();
-    let mut built_in = opentide_schema::platforms::ids();
+    // Those opentide deploys to: there is nothing to verify on the others.
+    let mut built_in = opentide_schema::platforms::ids_where(|platform| platform.deploys);
     built_in.sort_unstable();
     assert_eq!(covered, built_in);
 }

@@ -1,0 +1,2 @@
+# prod:query invalid
+where(result = DENIED) nothing

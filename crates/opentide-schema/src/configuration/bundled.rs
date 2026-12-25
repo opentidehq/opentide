@@ -5,7 +5,7 @@
 /// Every bundled `.toml` file, by its path relative to the folder, in the
 /// order they are read: sorted by name, the `platforms/` folder in its
 /// place.
-pub const FILES: [(&str, opentide_dataset::TextFn); 22] = [
+pub const FILES: [(&str, opentide_dataset::TextFn); 23] = [
     ("backtest.toml", || {
         opentide_dataset::text!("src/opentide/data/configurations/backtest.toml")
     }),
@@ -54,6 +54,9 @@ pub const FILES: [(&str, opentide_dataset::TextFn); 22] = [
         opentide_dataset::text!(
             "src/opentide/data/configurations/platforms/microsoft_defender.toml"
         )
+    }),
+    ("platforms/rapid7.toml", || {
+        opentide_dataset::text!("src/opentide/data/configurations/platforms/rapid7.toml")
     }),
     ("platforms/sentinel.toml", || {
         opentide_dataset::text!("src/opentide/data/configurations/platforms/sentinel.toml")

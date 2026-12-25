@@ -68,10 +68,14 @@ fn constraint_codes_read_every_model_that_reports_one() {
             "objects/platform/harfanglab/mod.rs",
             "objects/platform/microsoft_defender.rs",
             "objects/platform/mod.rs",
+            "objects/platform/rapid7.rs",
             "objects/platform/sentinel.rs",
             "objects/platform/splunk.rs",
             "objects/platform/sysdig.rs",
             "objects/response.rs",
+            // The one finding that needs the rule beside the block:
+            // `rapid7_priority` of a derived INFO.
+            "objects/rule.rs",
         ],
         "a model reports a constraint code: add its codes to platform::constraint_codes"
     );

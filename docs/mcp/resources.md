@@ -80,7 +80,8 @@ Run `opentide generate schemas` or `opentide generate templates` in your reposit
     "can_validate": true,
     "can_query": true,
     "backtest": { "state": "available", "fidelity": "replayed" },
-    "exclusions": { "mode": "inline", "state": "available" }
+    "exclusions": { "mode": "inline", "state": "available" },
+    "maturity": "stable"
   }
 ]
 ```

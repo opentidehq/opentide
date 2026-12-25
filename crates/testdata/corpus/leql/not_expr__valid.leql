@@ -1,0 +1,2 @@
+# prod:not_expr valid
+where(a = 1 AND NOT (b = 2))

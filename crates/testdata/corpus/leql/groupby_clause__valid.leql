@@ -1,0 +1,2 @@
+# prod:groupby_clause valid
+groupby(destination_user, result, service, source_asset_address) calculate(count)

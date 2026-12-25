@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use opentide_schema::platforms::{
-    BacktestSupport, ExclusionSupport, ExternalId, PLATFORMS, Platform,
+    BacktestSupport, ExclusionSupport, ExternalId, Maturity, PLATFORMS, Platform,
 };
 
 fn read(relative: &str) -> String {
@@ -131,6 +131,62 @@ fn platform(id: &str) -> &'static Platform {
         .iter()
         .find(|p| p.id == id)
         .expect("a registry platform")
+}
+
+/// The product's name as the docs write it: a beta platform's says so.
+fn product(p: &Platform) -> String {
+    match p.maturity {
+        Maturity::Stable => p.label.to_owned(),
+        Maturity::Beta { .. } => format!("{}{BETA}", p.label),
+    }
+}
+
+/// What follows the product name of a beta platform.
+const BETA: &str = " (beta)";
+
+/// What is wrong with the two places a platform's page names its product, the
+/// frontmatter's `title` and the `# ` heading, for a platform of `maturity`.
+fn page_maturity_wrong(page: &str, text: &str, maturity: Maturity) -> Vec<String> {
+    let beta = matches!(maturity, Maturity::Beta { .. });
+    let mut wrong = Vec::new();
+    for prefix in ["title: ", "# "] {
+        let Some(name) = text.lines().find_map(|line| line.strip_prefix(prefix)) else {
+            wrong.push(format!("{page}: no {prefix:?} line"));
+            continue;
+        };
+        if name.ends_with(BETA) != beta {
+            wrong.push(format!(
+                "{page}: {prefix:?} is {name:?}, the registry says {}",
+                maturity.name()
+            ));
+        }
+    }
+    wrong
+}
+
+#[test]
+fn each_platform_s_page_says_beta_exactly_when_the_registry_does() {
+    let mut wrong = Vec::new();
+    for p in PLATFORMS {
+        let page = format!("docs/usage/platforms/{}.md", p.id.replace('_', "-"));
+        wrong.extend(page_maturity_wrong(&page, &read(&page), p.maturity));
+    }
+    check(&wrong);
+}
+
+#[test]
+fn a_page_is_held_to_its_maturity_in_both_directions() {
+    let beta = Maturity::Beta { reason: "x" };
+    let said = "---\ntitle: Acme (beta)\n---\n\n# Acme (beta)\n";
+    let silent = "---\ntitle: Acme\n---\n\n# Acme\n";
+    assert_eq!(page_maturity_wrong("p", said, beta), Vec::<String>::new());
+    assert_eq!(
+        page_maturity_wrong("p", silent, Maturity::Stable),
+        Vec::<String>::new()
+    );
+    assert_eq!(page_maturity_wrong("p", silent, beta).len(), 2);
+    assert_eq!(page_maturity_wrong("p", said, Maturity::Stable).len(), 2);
+    assert_eq!(page_maturity_wrong("p", "", beta).len(), 2);
 }
 
 /// The names a page may give a registry language, any of which will do.
@@ -302,7 +358,7 @@ fn agents_md_s_platforms_table_and_counts_are_the_registry_s() {
                 ));
             }
         };
-        expect(1, "product", row.cell(1) == p.label);
+        expect(1, "product", row.cell(1) == product(p));
         expect(2, "deploy", (row.cell(2) == "✅") == p.deploys);
         expect(
             3,
@@ -477,7 +533,7 @@ fn validate_md_s_offline_and_live_tables_are_the_registry_s() {
     let words = |n: usize| {
         [
             "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-            "eleven", "twelve", "thirteen", "fourteen",
+            "eleven", "twelve", "thirteen", "fourteen", "fifteen",
         ]
         .get(n)
         .copied()
@@ -642,7 +698,7 @@ fn the_backtest_counts_word_available_and_pending_apart() {
 fn count_word(n: usize) -> &'static str {
     [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-        "eleven", "twelve", "thirteen", "fourteen",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen",
     ]
     .get(n)
     .copied()
@@ -689,6 +745,7 @@ fn prose_names(platform: &str) -> &'static [&'static str] {
         "exabeam" => &["Exabeam"],
         "google_secops" => &["Google SecOps", "Google Security Operations"],
         "datadog" => &["Datadog"],
+        "rapid7" => &["Rapid7"],
         other => panic!("no prose name for the registry platform {other:?}: add one here"),
     }
 }

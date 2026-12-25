@@ -6,7 +6,7 @@
 //! takes the rule's UUID): issues 04a to
 //! 04c replace the body of their own files and touch no other. Harfanglab,
 //! Sysdig and Bitdefender have no backtest, and answer
-//! [`Unsupported::Platform`] for good. What no backtest replays on a platform
+//! [`Unsupported::Platform`] for good; so does Rapid7 until it has one. What no backtest replays on a platform
 //! that has one (a rule's kind) is [`unsupported`]'s, checked before dispatch.
 
 use std::time::Duration;
@@ -115,7 +115,7 @@ pub enum Unsupported {
     /// The function that extracts it is not filled in yet.
     #[error(transparent)]
     NotModelled(#[from] NotModelled),
-    /// The platform has no backtest (HarfangLab, Sysdig, Bitdefender), or the
+    /// The platform has no backtest (HarfangLab, Sysdig, Bitdefender, Rapid7), or the
     /// plugin platform has none: its rules are `unsupported`.
     #[error("{0} has no backtest")]
     Platform(PlatformId),
@@ -185,6 +185,7 @@ pub fn read(
         PlatformId::SentinelOne => sentinel_one::read(block, tenant_setup),
         PlatformId::Splunk => splunk::read(rule_uuid, block, tenant_setup),
         PlatformId::Sysdig => sysdig::read(block, tenant_setup),
+        PlatformId::Rapid7 => Err(Unsupported::Platform(PlatformId::Rapid7)),
     }
 }
 
@@ -203,6 +204,7 @@ pub fn level(
 ) -> Result<Level, Unsupported> {
     match platform {
         PlatformId::Bitdefender => Err(outside()),
+        PlatformId::Rapid7 => Err(Unsupported::Platform(PlatformId::Rapid7)),
         PlatformId::Harfanglab => harfanglab::level(block),
         PlatformId::Sysdig => {
             let mut level = sysdig::level();
@@ -235,7 +237,7 @@ fn on_the_agent() -> Level {
 mod tests {
     use super::*;
 
-    /// Each platform's file answers for itself: the three that have no backtest
+    /// Each platform's file answers for itself: the four that have no backtest
     /// are unsupported; the other eleven are filled in, so an empty block is
     /// missing what each needs, which is not "not modelled". (Tested in their
     /// own files and `tests/backtest_extract_{a,b,c}.rs`.)
@@ -245,6 +247,7 @@ mod tests {
             PlatformId::Harfanglab,
             PlatformId::Sysdig,
             PlatformId::Bitdefender,
+            PlatformId::Rapid7,
         ];
         for platform in without {
             assert_eq!(

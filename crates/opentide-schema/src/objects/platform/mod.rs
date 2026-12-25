@@ -30,6 +30,7 @@ pub mod crowdstrike;
 pub mod datadog;
 pub mod deprecation;
 pub mod microsoft_defender;
+pub mod rapid7;
 /// Elastic Security durations: `opentide_core::duration`, the grammar the
 /// language server's advisories share.
 pub use opentide_core::duration as durations;
@@ -74,6 +75,7 @@ pub use google_secops::advisories::Advisory;
 pub use graylog::GraylogConfig;
 pub use harfanglab::HarfangLabConfig;
 pub use microsoft_defender::MicrosoftDefenderConfig;
+pub use rapid7::Rapid7Config;
 pub use sentinel::SentinelConfig;
 pub use sentinel_one::SentinelOneConfig;
 pub use splunk::SplunkConfig;
@@ -303,6 +305,7 @@ pub const PLATFORM_CONFIG_MODELS: [Registered; crate::platforms::COUNT] = [
     registered::<ExabeamConfig>(PlatformId::Exabeam, "ExabeamConfig"),
     registered::<GoogleSecopsConfig>(PlatformId::GoogleSecops, "GoogleSecopsConfig"),
     registered::<DatadogConfig>(PlatformId::Datadog, "DatadogConfig"),
+    registered::<Rapid7Config>(PlatformId::Rapid7, "Rapid7Config"),
 ];
 
 const fn registered<T: PlatformBlock>(platform: PlatformId, model: &'static str) -> Registered {
@@ -337,6 +340,7 @@ pub const LEGACY_KEYS: &[(&str, LegacyKeys)] = &[
     ("ExabeamConfig", &[]),
     ("GoogleSecopsConfig", &[]),
     ("DatadogConfig", &[]),
+    ("Rapid7Config", &[]),
 ];
 
 /// The legacy keys of `model` ([`LEGACY_KEYS`]); a model that declares none
@@ -505,6 +509,7 @@ pub fn constraint_codes() -> impl Iterator<Item = &'static str> {
         .chain(graylog::constraint_codes())
         .chain(exabeam::constraint_codes())
         .chain(datadog::constraint_codes())
+        .chain(rapid7::constraint_codes())
         .chain(microsoft_defender::CONSTRAINT_CODES)
         .chain([exclusion::INVALID, opentide_core::codes::EXCLUSION_FIELD])
         .chain(sentinel::CONSTRAINT_CODES)
@@ -551,6 +556,7 @@ pub fn block_advisories(
     found.extend(microsoft_defender::advisories(rule));
     found.extend(google_secops::advisories::advisories(rule));
     found.extend(datadog::advisories(rule));
+    found.extend(rapid7::advisories(rule));
     found.extend(harfanglab::advisories(rule));
     found.extend(splunk::advisories(rule));
     found
@@ -943,6 +949,8 @@ pub enum PlatformConfig {
     Graylog(GraylogConfig),
     /// `datadog`.
     Datadog(DatadogConfig),
+    /// `rapid7`.
+    Rapid7(Rapid7Config),
 }
 
 /// Why [`parse_platform_config`] refused a block.
@@ -990,6 +998,7 @@ pub fn parse_platform_config(platform: &str, node: Node<'_>) -> Result<PlatformC
         PlatformId::GoogleSecops => read(node, PlatformConfig::GoogleSecops),
         PlatformId::Graylog => read(node, PlatformConfig::Graylog),
         PlatformId::Datadog => read(node, PlatformConfig::Datadog),
+        PlatformId::Rapid7 => read(node, PlatformConfig::Rapid7),
     }
 }
 

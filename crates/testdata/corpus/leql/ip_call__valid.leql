@@ -1,0 +1,2 @@
+# prod:ip_call valid
+where(destination_address = IP(192.168.0.0/24))

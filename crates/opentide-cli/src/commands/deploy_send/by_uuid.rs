@@ -530,7 +530,8 @@ fn by_uuid_platform(platform: &str) -> Result<PlatformId, Raised> {
             | PlatformId::Graylog
             | PlatformId::Exabeam
             | PlatformId::GoogleSecops
-            | PlatformId::Datadog,
+            | PlatformId::Datadog
+            | PlatformId::Rapid7,
         ) => Err(not_by_uuid(platform)),
         None => Err(super::unknown_platform(platform)),
     }

@@ -1,0 +1,2 @@
+# prod:select_clause valid
+select (hostname as host, process.name as process, "process.exe_file.hashes.sha256" as sha256hash ) where ("suspicious event")

@@ -63,7 +63,8 @@ pub fn platform_field_syntax(platform: PlatformId, field: &[&str]) -> Option<Fie
         | PlatformId::Sysdig
         | PlatformId::Bitdefender
         | PlatformId::Exabeam
-        | PlatformId::GoogleSecops => None,
+        | PlatformId::GoogleSecops
+        | PlatformId::Rapid7 => None,
     }
 }
 
@@ -82,7 +83,8 @@ const fn has_field_syntax(platform: PlatformId) -> bool {
         | PlatformId::Sysdig
         | PlatformId::Bitdefender
         | PlatformId::Exabeam
-        | PlatformId::GoogleSecops => false,
+        | PlatformId::GoogleSecops
+        | PlatformId::Rapid7 => false,
     }
 }
 

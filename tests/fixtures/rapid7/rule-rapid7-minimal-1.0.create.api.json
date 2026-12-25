@@ -1,0 +1,19 @@
+{
+  "method": "POST",
+  "url": "https://eu.api.insight.rapid7.com/idr/v1/rules/create",
+  "headers": {
+    "X-Api-Key": "$RAPID7_API_KEY",
+    "Content-Type": "application/json",
+    "Accept-version": "strong-force-preview"
+  },
+  "body": {
+    "name": "LSASS memory dumped with comsvcs.dll",
+    "description": "rundll32 calls the MiniDump export of comsvcs.dll, the usual way to dump LSASS memory without a tool on disk.\n\nopentide: 00000000-0000-4000-8003-000000000138",
+    "rule_action": "CREATES_ALERTS",
+    "priority_level": "HIGH",
+    "techniques": [
+      "T1003.001"
+    ],
+    "match_value": "from(event_type = process_start_event)\nwhere(process.exe_path ICONTAINS \"rundll32.exe\" AND process.cmd_line ICONTAINS-ALL [\"comsvcs\", \"minidump\"])"
+  }
+}

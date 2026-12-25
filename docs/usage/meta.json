@@ -23,6 +23,7 @@
     "platforms/carbon-black-cloud",
     "platforms/google-secops",
     "platforms/datadog",
+    "platforms/rapid7",
     "platforms/graylog",
     "platforms/exabeam",
     "platforms/harfanglab",

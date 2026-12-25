@@ -211,7 +211,8 @@ pub const fn keys(platform: PlatformId) -> Option<Keys> {
         | PlatformId::Bitdefender
         | PlatformId::Exabeam
         | PlatformId::GoogleSecops
-        | PlatformId::Datadog => return None,
+        | PlatformId::Datadog
+        | PlatformId::Rapid7 => return None,
     };
     Some(Keys { client, keys })
 }

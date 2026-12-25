@@ -1,0 +1,3 @@
+# prod:from_clause invalid
+from(entry_type = "process_start_event")
+where(a = b)

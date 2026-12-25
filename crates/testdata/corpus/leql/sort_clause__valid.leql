@@ -1,0 +1,2 @@
+# prod:sort_clause valid
+groupby(source_asset_address) calculate(count) sort(desc) limit(350)

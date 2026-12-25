@@ -114,6 +114,11 @@ pub enum LanguageId {
     /// `.yaml`, which are Tide's.
     #[serde(rename = "sigma", alias = "opentide-sigma")]
     Sigma,
+    /// LEQL, the Log Entry Query Language of Rapid7 SIEM (leql-1.0): the
+    /// custom detection rules of `configurations.rapid7` and `.leql` files.
+    /// Not yet in [`Self::QUERY_LANGUAGES`]: its hosts are not wired.
+    #[serde(rename = "leql", alias = "opentide-leql")]
+    Leql,
 }
 
 impl LanguageId {
@@ -135,6 +140,7 @@ impl LanguageId {
             Self::Datadog => "datadog",
             Self::S1ql => "s1ql",
             Self::Sigma => "sigma",
+            Self::Leql => "leql",
         }
     }
 
@@ -156,6 +162,7 @@ impl LanguageId {
             "datadog" | "opentide-datadog" | "Datadog" => Some(Self::Datadog),
             "s1ql" | "opentide-s1ql" | "S1QL" => Some(Self::S1ql),
             "sigma" | "opentide-sigma" | "Sigma" => Some(Self::Sigma),
+            "leql" | "opentide-leql" | "LEQL" => Some(Self::Leql),
             _ => None,
         }
     }
@@ -5128,6 +5135,67 @@ pub mod codes {
             => "A `frequency: NRT` rule's query is one Defender documents it cannot run continuously: it reads more than one table or a table outside the NRT list, joins, unions, uses externaldata, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`.";
         // microsoft_defender_xdr_schedule is retired (#3500; opentide-cli's
         // `explain::RETIRED`); its constant stays below, outside the table.
+
+        // --- Rapid7 SIEM's block (platform rapid7-1.0).
+        RAPID7_ACTION = "rapid7_action"
+            => "A Rapid7 action is not alert, investigation, notable or assess.";
+        RAPID7_PRIORITY = "rapid7_priority"
+            => "A Rapid7 priority is not info, low, medium, high or critical, is set with notable or assess, or is info with investigation.";
+        RAPID7_THRESHOLD = "rapid7_threshold"
+            => "A Rapid7 threshold has neither min nor max, one that is not a whole number from 1 to 5000, or min above max.";
+        RAPID7_WINDOW = "rapid7_window"
+            => "A Rapid7 threshold's within is not a whole number of minutes or hours, or is above 24h.";
+        RAPID7_GROUP_BY = "rapid7_group_by"
+            => "A Rapid7 group_by has more than 3 keys.";
+        RAPID7_COUNT_BY = "rapid7_count_by"
+            => "A Rapid7 count_by has more than 1 key.";
+        RAPID7_ASSESS_EXPIRES = "rapid7_assess_expires"
+            => "A Rapid7 rule with action assess switches itself off after 7 days.";
+        // --- LEQL (Rapid7 SIEM, specs/languages/leql-1.0.md).
+        LEQL_PARSE_ERROR = "leql_parse_error"
+            => "The LEQL query does not parse: an unbalanced bracket or quote, a missing operator or value, an unknown clause or function, a `limit` or percentile out of range, a second `from`, `where` or `select`, or a `from` in a search.";
+        LEQL_RULE_NEEDS_FROM = "leql_rule_needs_from"
+            => "A Rapid7 detection rule's query has no `from(event_type = …)`.";
+        LEQL_RULE_NEEDS_WHERE = "leql_rule_needs_where"
+            => "A Rapid7 detection rule's query or exception has no `where(…)` that tests a key.";
+        LEQL_CLAUSE_IN_RULE = "leql_clause_in_rule"
+            => "A Rapid7 detection rule's query or exception uses `select`, `groupby`, `calculate`, `having`, `sort`, `limit` or `timeslice`, or an exception uses `from`.";
+        LEQL_KEYWORD_IN_RULE = "leql_keyword_in_rule"
+            => "A Rapid7 detection rule's query or exception searches by keyword: a word, a string or a regular expression with no key.";
+        LEQL_IMPLICIT_AND = "leql_implicit_and"
+            => "Two terms of a Rapid7 detection rule or exception have no `AND` or `OR` between them.";
+        LEQL_BAD_NEGATION = "leql_bad_negation"
+            => "A LEQL `!` stands before an operator family, or `NOT` before `=`, `>`, `<` or `==`.";
+        LEQL_BAD_CIDR = "leql_bad_cidr"
+            => "A LEQL `IP()` stands outside a key-value condition, or is not an IPv4 block with a prefix from /1 to /32.";
+        LEQL_BAD_REGEX = "leql_bad_regex"
+            => "A LEQL regular expression is one RE2 refuses, or has a flag other than `i`.";
+        LEQL_GROUPBY_KEYS = "leql_groupby_keys"
+            => "A LEQL `groupby` takes more than 5 keys.";
+        LEQL_TIMESLICE = "leql_timeslice"
+            => "A LEQL `timeslice` is neither 1 to 200 intervals nor a positive number of `s`, `m`, `h` or `d`.";
+        LEQL_SELECT = "leql_select"
+            => "A LEQL `select` is not the first clause, or stands with `groupby` or `calculate`.";
+        LEQL_HAVING = "leql_having"
+            => "A LEQL `having` names a function with a key that the query does not calculate.";
+        LEQL_UNKNOWN_VALUE = "leql_unknown_value"
+            => "A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it.";
+        LEQL_VALUE_CASE = "leql_value_case"
+            => "A LEQL `=` or `IN` value is in the closed list of its key only in another letter case.";
+        LEQL_UNKNOWN_EVENT_TYPE = "leql_unknown_event_type"
+            => "A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue.";
+        LEQL_UNKNOWN_KEY = "leql_unknown_key"
+            => "A LEQL key is not listed by the schema of the query's event type.";
+        LEQL_TYPE_MISMATCH = "leql_type_mismatch"
+            => "A LEQL condition compares a text key with `>` or `<`, or `IP()` with a key that is not an address.";
+        LEQL_NOT_PRECEDENCE = "leql_not_precedence"
+            => "A LEQL `NOT` stands before an `OR` that no parentheses close: Rapid7 does not document which binds first.";
+        LEQL_CLAUSE_ORDER = "leql_clause_order"
+            => "LEQL clauses are out of the reference's order (`where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`), or one is written twice.";
+        LEQL_LOOSE_IN_RULE = "leql_loose_in_rule"
+            => "A Rapid7 detection rule uses `loose`, which Rapid7 documents for searches only.";
+        LEQL_CATALOGUE_NOT_SYNCED = "leql_catalogue_not_synced"
+            => "The LEQL event type, key and value checks did not run: no Rapid7 catalogue is synced, or the event type is not known.";
 
         // --- Datadog Cloud SIEM.
 

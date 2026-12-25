@@ -3272,6 +3272,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "name": "Microsoft Defender"
           }
         },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
+          }
+        },
         "sentinel": {
           "platform": {
             "description": "Microsoft Sentinel delivers intelligent security analytics\nand threat intelligence across the enterprise. With Microsoft Sentinel, you\nget a single solution for attack detection, threat visibility, proactive\nhunting, and threat response.",
@@ -3608,6 +3615,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "name": "Microsoft Defender"
           }
         },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
+          }
+        },
         "sentinel": {
           "platform": {
             "description": "Microsoft Sentinel delivers intelligent security analytics\nand threat intelligence across the enterprise. With Microsoft Sentinel, you\nget a single solution for attack detection, threat visibility, proactive\nhunting, and threat response.",
@@ -3915,6 +3929,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "name": "Microsoft Defender"
           }
         },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
+          }
+        },
         "sentinel": {
           "platform": {
             "description": "Microsoft Sentinel delivers intelligent security analytics\nand threat intelligence across the enterprise. With Microsoft Sentinel, you\nget a single solution for attack detection, threat visibility, proactive\nhunting, and threat response.",
@@ -4212,6 +4233,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "name": "Microsoft Defender"
           }
         },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
+          }
+        },
         "sentinel": {
           "platform": {
             "description": "Microsoft Sentinel delivers intelligent security analytics\nand threat intelligence across the enterprise. With Microsoft Sentinel, you\nget a single solution for attack detection, threat visibility, proactive\nhunting, and threat response.",
@@ -4503,6 +4531,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "description": "Microsoft Defender XDR custom detection rules, deployed through the\nMicrosoft Graph beta custom detection API. The rules query advanced hunting across\nDefender for Endpoint, Office 365, Identity and Cloud Apps.\n",
             "enabled": false,
             "name": "Microsoft Defender"
+          }
+        },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
           }
         },
         "sentinel": {
@@ -4871,6 +4906,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "name": "Microsoft Defender"
           }
         },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
+          }
+        },
         "sentinel": {
           "platform": {
             "colour": 1,
@@ -5176,6 +5218,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "name": "Microsoft Defender"
           }
         },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
+          }
+        },
         "sentinel": {
           "platform": {
             "description": "Microsoft Sentinel delivers intelligent security analytics\nand threat intelligence across the enterprise. With Microsoft Sentinel, you\nget a single solution for attack detection, threat visibility, proactive\nhunting, and threat response.",
@@ -5471,6 +5520,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "description": "Microsoft Defender XDR custom detection rules, deployed through the\nMicrosoft Graph beta custom detection API. The rules query advanced hunting across\nDefender for Endpoint, Office 365, Identity and Cloud Apps.\n",
             "enabled": false,
             "name": "Microsoft Defender"
+          }
+        },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
           }
         },
         "sentinel": {
@@ -5772,6 +5828,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "description": "Microsoft Defender XDR custom detection rules, deployed through the\nMicrosoft Graph beta custom detection API. The rules query advanced hunting across\nDefender for Endpoint, Office 365, Identity and Cloud Apps.\n",
             "enabled": false,
             "name": "Microsoft Defender"
+          }
+        },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
           }
         },
         "sentinel": {
@@ -6142,6 +6205,13 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
             "description": "Microsoft Defender XDR custom detection rules, deployed through the\nMicrosoft Graph beta custom detection API. The rules query advanced hunting across\nDefender for Endpoint, Office 365, Identity and Cloud Apps.\n",
             "enabled": false,
             "name": "Microsoft Defender"
+          }
+        },
+        "rapid7": {
+          "platform": {
+            "description": "Custom detection rules of Rapid7 SIEM (InsightIDR).",
+            "enabled": false,
+            "name": "Rapid7 SIEM"
           }
         },
         "sentinel": {

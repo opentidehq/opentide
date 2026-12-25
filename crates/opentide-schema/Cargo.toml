@@ -44,6 +44,8 @@ assets = ["src/opentide/data/vocabulary"]
 reflect = []
 
 [dependencies]
+# The `rapid7` block's `query` (profile `rule`).
+opentide-leql.workspace = true
 opentide-dataset.workspace = true
 # A Datadog message is read by the template lexer of the Datadog crate (`datadog_message_template`).
 opentide-datadog.workspace = true

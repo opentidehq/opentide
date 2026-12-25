@@ -1,0 +1,2 @@
+# prod:where_clause valid
+where(response_time>25 OR containerID=14)

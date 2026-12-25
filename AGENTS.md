@@ -154,7 +154,7 @@ fuzzing and mutation testing, and never gates. [`.github/AGENTS.md`](.github/AGE
 
 ## Platforms
 
-Fourteen built-in platforms. Their one source of truth is the registry,
+Fifteen built-in platforms. Their one source of truth is the registry,
 [`crates/opentide-schema/src/platforms.rs`](crates/opentide-schema/src/platforms.rs) (`PLATFORMS`): the
 command line, the connectors and MCP read it, and `opentide info --json` prints it. Change a
 capability there, never in a list of names.
@@ -175,8 +175,9 @@ capability there, never in a list of names.
 | `exabeam` | Exabeam New-Scale SIEM | ✅ | ✅ | ✅ | Exabeam Query Language (`.exabeam`) | Exabeam Query Language | available (replayed) | available (inline) |
 | `google_secops` | Google Security Operations | ✅ | ✅ | ✅ | YARA-L 2.0 (`.yaral`, `.yl2`) | YARA-L 2.0 | available (native) | available (inline) |
 | `datadog` | Datadog Cloud SIEM | ✅ | ✅ | ✅ | Datadog search syntax (`.datadog`) | Datadog search syntax (Logs Search) | available (estimated) | available (inline) |
+| `rapid7` | Rapid7 SIEM (beta) | — | ✅ | `supported: false` | — | — | no | no (target: inline) |
 
-All 14 deploy; 11 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 13 compile exclusions (0 pending, 1 takes none).
+All 14 deploy; 11 have a tenant check, 14 an offline engine, 12 `opentide query`, 11 `opentide backtest` (0 pending). 13 compile exclusions (1 pending, 1 takes none).
 A check a platform does not have is `supported: false`, never a fake pass. HarfangLab's tenant check takes
 its Sigma rules; a YARA rule is left out and said so.
 

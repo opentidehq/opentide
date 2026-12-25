@@ -293,6 +293,7 @@ Pointing a tenant at another workspace starts a new measurement, but changing on
 | `exabeam` | available (replayed) |
 | `google_secops` | available (native) |
 | `datadog` | available (estimated) |
+| `rapid7` | no |
 
 `opentide info --json` prints the same as `platforms[].backtest`, and `opentide doctor` shows it. For methods, limits and permissions, see [each platform](../usage/concepts/alert-budgets.md#platforms).
 

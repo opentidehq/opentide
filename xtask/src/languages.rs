@@ -55,6 +55,10 @@ pub struct Registry {
 pub const NOT_QUERY_LANGUAGES: &[(&str, &str)] = &[
     ("TideYaml", "the Tide object files themselves"),
     ("Config", "opentide's configuration TOML"),
+    (
+        "Leql",
+        "Rapid7's LEQL: the engine crate only, until its hosts are wired (#5159)",
+    ),
 ];
 
 /// One thing a query language must have.

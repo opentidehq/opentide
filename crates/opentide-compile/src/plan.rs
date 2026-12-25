@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::models::DEFAULT_MAX_CHANGED_RULES;
-use opentide_schema::platforms::PlatformKey;
+use opentide_schema::platforms::{Platform, PlatformId, PlatformKey};
 use opentide_schema::tree::{NodeRef, Value};
 use opentide_workspace::FileSystem;
 
@@ -610,6 +610,36 @@ fn refused_for_vendor_ids(
         }
     }
     false
+}
+
+/// Leaves out of `selection` each built-in platform opentide does not deploy to
+/// yet, with a warning saying so, never silently; and logs `platform_beta` for
+/// each beta platform the selection names, one line a run. What a deploy and
+/// its dry run call once on what they selected.
+pub fn leave_undeployable(selection: &mut Selection) {
+    opentide_workspace::info::log_beta_platforms(selection.platforms.keys().map(String::as_str));
+    let mut left = Vec::new();
+    selection.platforms.retain(|platform, rules| {
+        let Some(row) = PlatformId::parse(platform).map(Platform::of) else {
+            return true;
+        };
+        if row.deploys {
+            return true;
+        }
+        let detail = format!(
+            "opentide does not deploy to {} yet: {} rule(s) left out",
+            row.label,
+            rules.len()
+        );
+        tracing::warn!(
+            system = platform.to_uppercase().as_str(),
+            detail = detail.as_str(),
+            "platform_not_deployable"
+        );
+        left.push(detail);
+        false
+    });
+    selection.warnings.append(&mut left);
 }
 
 /// The rule files of `scope`, read with `read`, selected for the run.

@@ -35,6 +35,7 @@ Every platform is part of opentide: there is nothing else to install. Open your 
 | [Exabeam New-Scale SIEM](../platforms/exabeam.md) | `exabeam` | yes | yes | yes | yes | Exabeam Query Language | available (replayed) | available (inline) |
 | [Google Security Operations](../platforms/google-secops.md) | `google_secops` | yes | yes | yes | yes | YARA-L 2.0 | available (native) | available (inline) |
 | [Datadog Cloud SIEM](../platforms/datadog.md) | `datadog` | yes | yes | yes | yes | Datadog search | available (estimated) | available (inline) |
+| [Rapid7 SIEM (beta)](../platforms/rapid7.md) | `rapid7` | no | no | no | no | LEQL | no | no (target: inline) |
 
 ### What the columns mean
 

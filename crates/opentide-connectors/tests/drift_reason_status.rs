@@ -393,6 +393,8 @@ const ROWS: &[Row] = &[
 fn every_platform_has_a_row() {
     let missing: Vec<&str> = opentide_schema::platforms::PLATFORMS
         .iter()
+        // A platform opentide does not deploy to has no drift to read.
+        .filter(|platform| platform.deploys)
         .map(|platform| platform.id)
         .filter(|id| {
             !ROWS.iter().any(|row| row.id == *id) && !support::SCRIPTED_STATUS_ROWS.contains(id)

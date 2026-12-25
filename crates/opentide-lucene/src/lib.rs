@@ -137,7 +137,8 @@ impl Dialect {
                 | PlatformId::Bitdefender
                 | PlatformId::Exabeam
                 | PlatformId::GoogleSecops
-                | PlatformId::Datadog,
+                | PlatformId::Datadog
+                | PlatformId::Rapid7,
             )
             | None => Dialect::Elastic,
         }

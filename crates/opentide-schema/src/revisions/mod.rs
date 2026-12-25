@@ -123,6 +123,7 @@ pub const REVISIONS: &[Revision] = &[
         Kind::Platform,
         "MicrosoftDefenderConfig",
     ),
+    revision("platform::rapid7::1.0", Kind::Platform, "Rapid7Config"),
     revision("platform::sentinel::1.0", Kind::Platform, "SentinelConfig"),
     revision(
         "platform::sentinel_one::1.0",

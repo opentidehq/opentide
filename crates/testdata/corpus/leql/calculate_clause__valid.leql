@@ -1,0 +1,2 @@
+# prod:calculate_clause valid
+where(total_bytes>2000) calculate(SUM:total_bytes)

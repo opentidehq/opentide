@@ -1,0 +1,100 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "type": "object",
+ "description": "A made-up door event, shaped like an event-type schema.",
+ "$defs": {
+  "Visitor": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "badge": {
+     "type": "string",
+     "pattern": "\\d+"
+    }
+   }
+  }
+ },
+ "properties": {
+  "timestamp": {
+   "type": "string",
+   "format": "date-time",
+   "description": "When it happened"
+  },
+  "badge_holder": {
+   "type": "string",
+   "x-isAttributed": true,
+   "x-aliases": [
+    "holder",
+    "who"
+   ],
+   "description": "Who held the badge"
+  },
+  "result": {
+   "type": "string",
+   "enum": [
+    "GRANTED",
+    "DENIED_BAD_PIN",
+    "DENIED_EXPIRED",
+    "UNKNOWN"
+   ],
+   "description": "What the reader decided"
+  },
+  "reader_ip": {
+   "type": "string",
+   "oneOf": [
+    {
+     "format": "ipv4"
+    },
+    {
+     "format": "ipv6"
+    }
+   ]
+  },
+  "attempts": {
+   "type": "string",
+   "pattern": "\\d+"
+  },
+  "forced": {
+   "type": "string",
+   "pattern": "true|false"
+  },
+  "note": {
+   "type": "string"
+  },
+  "door": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "zone": {
+     "type": "string",
+     "enum": [
+      "LOBBY",
+      "VAULT"
+     ]
+    }
+   }
+  },
+  "tags": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "visitors": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/Visitor"
+   }
+  },
+  "source_json": {
+   "type": "object"
+  },
+  "custom_data": {
+   "type": "object"
+  }
+ }
+}

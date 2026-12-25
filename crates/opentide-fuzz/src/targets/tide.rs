@@ -911,7 +911,7 @@ mod tests {
 
     #[test]
     fn the_validation_runs_the_query_engines_and_the_compile_check() {
-        // Seed 4's rule has a KQL block, 196's a block that compiles to nothing.
+        // Seed 4's rule has a KQL block, 454's a block that compiles to nothing.
         let kql = semantic_run(&with_query(4, "\"T | where (\"")).expect("runs");
         let codes: Vec<&str> = kql
             .validation
@@ -921,7 +921,7 @@ mod tests {
             .map(|i| i.code.as_str())
             .collect();
         assert!(codes.contains(&"kql_parse_error"), "{codes:?}");
-        let empty = semantic_run(&with_query(196, "\"T | where (\"")).expect("runs");
+        let empty = semantic_run(&with_query(454, "\"T | where (\"")).expect("runs");
         let codes: Vec<&str> = empty
             .validation
             .report

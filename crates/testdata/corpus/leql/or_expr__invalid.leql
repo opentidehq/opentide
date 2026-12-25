@@ -1,0 +1,2 @@
+# prod:or_expr invalid
+where(a = 1 OR)

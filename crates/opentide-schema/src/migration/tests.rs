@@ -105,6 +105,7 @@ fn empty_configurations() -> RuleConfigurations {
         google_secops: None,
         graylog: None,
         datadog: None,
+        rapid7: None,
     }
 }
 

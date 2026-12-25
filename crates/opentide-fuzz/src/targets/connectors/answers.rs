@@ -117,6 +117,14 @@ fn adc() -> &'static str {
     path
 }
 
+/// The platforms that have a connector to answer.
+fn deploying() -> Vec<PlatformId> {
+    PlatformId::ALL
+        .into_iter()
+        .filter(|platform| opentide_schema::platforms::Platform::of(*platform).deploys)
+        .collect()
+}
+
 fn setup_of(platform: PlatformId) -> Setup {
     let keys: &[&str] = match platform {
         PlatformId::Sentinel => &["azure_client_secret"],
@@ -127,7 +135,8 @@ fn setup_of(platform: PlatformId) -> Setup {
         PlatformId::SentinelOne | PlatformId::Harfanglab | PlatformId::Sysdig => &["api_token"],
         PlatformId::Elastic | PlatformId::Bitdefender => &["api_key"],
         PlatformId::Datadog => &["api_key", "app_key"],
-        PlatformId::GoogleSecops => &[],
+        // Rapid7 has no connector yet (#5161): `deploying` leaves it out.
+        PlatformId::GoogleSecops | PlatformId::Rapid7 => &[],
     };
     let mut table = match platform {
         PlatformId::Sentinel => concat!(
@@ -167,6 +176,7 @@ fn setup_of(platform: PlatformId) -> Setup {
             "endpoint = \"https://chronicle.invalid\"\n"
         ),
         PlatformId::Datadog => "site = \"datadoghq.eu\"\n",
+        PlatformId::Rapid7 => "region = \"eu\"\n",
     }
     .to_owned();
     // The credentials go in before any table: a key after `[stream_ids]`
@@ -328,6 +338,7 @@ fn draw_task(
             | PlatformId::SentinelOne
             | PlatformId::Crowdstrike
             | PlatformId::Datadog
+            | PlatformId::Rapid7
             | PlatformId::Graylog
             | PlatformId::Bitdefender
             | PlatformId::Harfanglab
@@ -648,7 +659,7 @@ fn leaked(secrets: &[String], text: &str) {
 /// # Panics
 /// When a check fails.
 pub fn answers(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-    let platform = *u.choose(&PlatformId::ALL)?;
+    let platform = *u.choose(&deploying())?;
     let setup = setup_of(platform);
     let registry = builtin_with(&setup.env);
     let Some(connector) = registry.get(platform.as_str()) else {
@@ -759,7 +770,7 @@ mod tests {
 
     #[test]
     fn every_platform_has_a_setup_that_parses() {
-        for platform in PlatformId::ALL {
+        for platform in deploying() {
             let setup = setup_of(platform);
             let parsed: Result<Object, _> = toml::from_str(&setup.table);
             assert!(parsed.is_ok(), "{platform}: {:?}", parsed.err());
@@ -913,7 +924,7 @@ mod tests {
 
     #[test]
     fn only_google_secops_signs_in_with_the_adc_file() {
-        for platform in PlatformId::ALL {
+        for platform in deploying() {
             let setup = setup_of(platform);
             let named = setup.env.get("GOOGLE_APPLICATION_CREDENTIALS");
             let planted = setup.secrets.contains(&secret("adc_client_secret"));

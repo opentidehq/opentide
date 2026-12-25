@@ -9,12 +9,13 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::FromNode;
+use crate::error::{ErrorKind, PathSegment};
 use crate::objects::any::Any;
 use crate::objects::metadata::{ObjectMetadata, ObjectReferences, RuleMetadata};
 use crate::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
     ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, MicrosoftDefenderConfig,
-    PlatformBlock, SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
+    PlatformBlock, Rapid7Config, SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
 };
 use crate::objects::response::RuleResponse;
 use crate::pins::Pins;
@@ -91,6 +92,10 @@ pub struct RuleConfigurations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[garde(dive)]
     pub datadog: Option<DatadogConfig>,
+    /// Rapid7 SIEM custom detection rule (`platform::rapid7::1.0`, beta).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(dive)]
+    pub rapid7: Option<Rapid7Config>,
 }
 
 impl RuleConfigurations {
@@ -117,6 +122,7 @@ impl RuleConfigurations {
             self.exabeam.as_ref().map(PlatformBlock::status),
             self.google_secops.as_ref().map(PlatformBlock::status),
             self.datadog.as_ref().map(PlatformBlock::status),
+            self.rapid7.as_ref().map(PlatformBlock::status),
         ];
         Self::PLATFORMS
             .iter()
@@ -195,10 +201,10 @@ revisions! {
 
     /// Code-first detection rule with registry-backed delegation helpers.
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
-    #[from_node(model = "DetectionRule", after = "harfanglab_rule_problem")]
+    #[from_node(model = "DetectionRule", after = "rule_problems")]
     #[serde(deny_unknown_fields)]
     #[garde(context(Pins))]
-    #[garde(custom(garde_harfanglab_rule_problem))]
+    #[garde(custom(garde_rule_problems))]
     #[schemars(rename = "DetectionRule")]
     pub struct RuleV1_0 {
         @0,
@@ -211,10 +217,10 @@ revisions! {
 
     /// Detection rule schema ``rule::1.1`` with optional ``metadata.reviewed``.
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
-    #[from_node(model = "DetectionRule_v1_1", after = "harfanglab_rule_problem")]
+    #[from_node(model = "DetectionRule_v1_1", after = "rule_problems")]
     #[serde(deny_unknown_fields)]
     #[garde(context(Pins))]
-    #[garde(custom(garde_harfanglab_rule_problem))]
+    #[garde(custom(garde_rule_problems))]
     #[schemars(rename = "DetectionRule_v1_1")]
     pub struct RuleV1_1 {
         @0,
@@ -227,14 +233,22 @@ revisions! {
     }
 }
 
-/// The rule fields the HarfangLab YARA rule-name check reads.
+/// The rule fields the checks across a rule and a block read.
 trait NamedRule {
     fn name(&self) -> &str;
     fn uuid(&self) -> &str;
     fn harfanglab(&self) -> Option<&HarfangLabConfig>;
+    fn rapid7(&self) -> Option<&Rapid7Config>;
+    fn severity(&self) -> &str;
 }
 
 impl NamedRule for RuleV1_0 {
+    fn rapid7(&self) -> Option<&Rapid7Config> {
+        self.configurations.as_ref()?.rapid7.as_ref()
+    }
+    fn severity(&self) -> &str {
+        self.alert_severity()
+    }
     fn name(&self) -> &str {
         &self.name
     }
@@ -247,6 +261,12 @@ impl NamedRule for RuleV1_0 {
 }
 
 impl NamedRule for RuleV1_1 {
+    fn rapid7(&self) -> Option<&Rapid7Config> {
+        self.configurations.as_ref()?.rapid7.as_ref()
+    }
+    fn severity(&self) -> &str {
+        self.alert_severity()
+    }
     fn name(&self) -> &str {
         &self.name
     }
@@ -286,6 +306,46 @@ fn garde_harfanglab_rule_problem<R: NamedRule>(rule: &R, _pins: &Pins) -> garde:
         rule.harfanglab(),
     ) {
         Some(message) => Err(crate::objects::checks::Violation::value_error(message).into_garde()),
+        None => Ok(()),
+    }
+}
+
+/// An investigation whose priority the rule's severity would derive as
+/// `INFO` ([`crate::objects::platform::rapid7::derived_problem`]).
+fn rapid7_derived<R: NamedRule>(rule: &R) -> Option<&'static str> {
+    crate::objects::platform::rapid7::derived_problem(rule.rapid7()?, rule.severity())
+}
+
+/// The checks across a rule and its blocks, each reported.
+fn rule_problems<R: NamedRule>(
+    rule: &R,
+    node: crate::tree::Node<'_>,
+    cx: &mut crate::from_node::Context,
+) -> bool {
+    let harfanglab = harfanglab_rule_problem(rule, node, cx);
+    let Some(message) = rapid7_derived(rule) else {
+        return harfanglab;
+    };
+    let key = |key: &str| PathSegment::Key(key.to_owned());
+    let at = node
+        .get("configurations")
+        .and_then(|configurations| configurations.get("rapid7"))
+        .unwrap_or(node);
+    cx.at(key("configurations"), |cx| {
+        cx.at(key("rapid7"), |cx| {
+            cx.at(key("priority"), |cx| {
+                cx.error(ErrorKind::Constraint("rapid7_priority"), message, at);
+            });
+        });
+    });
+    false
+}
+
+/// garde: [`rule_problems`] on a rule built in memory.
+fn garde_rule_problems<R: NamedRule>(rule: &R, pins: &Pins) -> garde::Result {
+    garde_harfanglab_rule_problem(rule, pins)?;
+    match rapid7_derived(rule) {
+        Some(message) => Err(garde::Error::new(format!("rapid7_priority: {message}"))),
         None => Ok(()),
     }
 }

@@ -122,7 +122,11 @@ fn the_published_deploy_schema_accepts_every_dry_run_document() {
     let validator = jsonschema::validator_for(&published_schema(ws)).expect("a valid schema");
 
     let mut lists = Vec::new();
-    for platform in opentide_schema::platforms::PLATFORMS {
+    // A platform opentide does not deploy to has no payload (#5161).
+    for platform in opentide_schema::platforms::PLATFORMS
+        .iter()
+        .filter(|platform| platform.deploys)
+    {
         let id = platform.id;
         let doc = document(
             ws,

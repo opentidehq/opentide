@@ -22,6 +22,8 @@ opentide-esql.workspace = true
 opentide-kql.workspace = true
 # `syntax_tree`: the Splunk risk-index read of the backtest's unsupported kinds (#3716).
 opentide-spl.workspace = true
+# `same_query` and `from_parts`: how a Rapid7 read is compared and its live check asked.
+opentide-leql.workspace = true
 # The alert level of the detection MIR, which every platform's block is read into (#4523).
 opentide-lower.workspace = true
 opentide-schema.workspace = true

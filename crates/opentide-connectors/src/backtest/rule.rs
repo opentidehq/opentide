@@ -167,7 +167,10 @@ pub fn language_of(platform: PlatformId, language: Option<&str>) -> Option<Langu
             Some("kuery" | "kql") | None => Some(LanguageId::Kuery),
             Some(_) => None,
         },
-        PlatformId::Harfanglab | PlatformId::Sysdig | PlatformId::Bitdefender => None,
+        PlatformId::Harfanglab
+        | PlatformId::Sysdig
+        | PlatformId::Bitdefender
+        | PlatformId::Rapid7 => None,
     }
 }
 

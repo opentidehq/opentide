@@ -461,7 +461,8 @@ fn required_together(platform: PlatformId) -> &'static [&'static str] {
     match platform {
         PlatformId::Crowdstrike | PlatformId::Exabeam => &["client_id", "client_secret"],
         PlatformId::Datadog => &["api_key", "app_key"],
-        PlatformId::Sentinel
+        PlatformId::Rapid7
+        | PlatformId::Sentinel
         | PlatformId::MicrosoftDefender
         | PlatformId::Splunk
         | PlatformId::CarbonBlackCloud
@@ -711,7 +712,8 @@ pub const fn default_host(platform: PlatformId) -> Option<&'static str> {
         | PlatformId::Graylog
         | PlatformId::Exabeam
         | PlatformId::GoogleSecops
-        | PlatformId::Datadog => None,
+        | PlatformId::Datadog
+        | PlatformId::Rapid7 => None,
     }
 }
 

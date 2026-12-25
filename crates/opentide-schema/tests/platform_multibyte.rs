@@ -106,7 +106,23 @@ fn template() -> Value {
                 "outcome": "$risk_score = 40",
                 "condition": "$e"
             },
-            "datadog": datadog()
+            "datadog": datadog(),
+            "rapid7": rapid7()
+        }
+    })
+}
+
+/// A Rapid7 block with a threshold and every free text.
+fn rapid7() -> Value {
+    json!({
+        "enabled": true, "status": "STAGING",
+        "name": "Failed VPN logins",
+        "query": "from(event_type = ingress_auth)where(result = \"FAILED\")",
+        "action": "investigation", "priority": "high",
+        "recommendation": "Block the address.",
+        "threshold": {
+            "min": 2, "max": 9, "within": "10m",
+            "group_by": ["source_ip"], "count_by": ["account"]
         }
     })
 }

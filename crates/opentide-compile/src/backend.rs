@@ -128,6 +128,7 @@ fn key(platform: PlatformId) -> &'static [Part] {
         PlatformId::Exabeam => &[ExabeamApi, Login("client_id")],
         PlatformId::GoogleSecops => &[Name("instance", None)],
         PlatformId::Datadog => &[DatadogApi, Login("api_key")],
+        PlatformId::Rapid7 => &[Name("region", None), Login("api_key")],
     }
 }
 

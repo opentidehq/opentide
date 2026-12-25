@@ -395,7 +395,8 @@ pub fn check(root: &Path, table: &[Row]) -> std::io::Result<Vec<String>> {
                 problems.push(format!("{slug}: {id} is no platform of the registry"));
             }
         }
-        for platform in PLATFORMS {
+        // A duty is a deploy's: a platform opentide does not deploy to owes none.
+        for platform in PLATFORMS.iter().filter(|platform| platform.deploys) {
             let id = platform.id;
             let mut cells = row.cells.iter().filter(|(held, _)| *held == id);
             let (Some(&(_, cell)), None) = (cells.next(), cells.next()) else {

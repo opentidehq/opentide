@@ -173,7 +173,9 @@ pub fn platform_field_language(platform: PlatformId, field: &[&str]) -> Option<L
             }
             _ => None,
         },
-        PlatformId::Elastic => None,
+        // LEQL is not one of the analysis languages yet (#5159): the block's
+        // model checks the query.
+        PlatformId::Elastic | PlatformId::Rapid7 => None,
     }
 }
 
@@ -3376,7 +3378,10 @@ threat:
             // PowerQuery, the search profile of S1QL.
             PlatformId::SentinelOne => Some(LanguageId::S1ql),
             // Sysdig's query is a block's `condition`, never a hunt's.
-            PlatformId::Sysdig | PlatformId::Harfanglab | PlatformId::Bitdefender => None,
+            PlatformId::Sysdig
+            | PlatformId::Harfanglab
+            | PlatformId::Bitdefender
+            | PlatformId::Rapid7 => None,
         };
         for platform in PlatformId::ALL {
             assert_eq!(

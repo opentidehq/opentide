@@ -172,7 +172,8 @@ pub(super) const fn derives(platform: PlatformId) -> bool {
         | PlatformId::Graylog
         | PlatformId::Exabeam
         | PlatformId::GoogleSecops
-        | PlatformId::Datadog => false,
+        | PlatformId::Datadog
+        | PlatformId::Rapid7 => false,
     }
 }
 

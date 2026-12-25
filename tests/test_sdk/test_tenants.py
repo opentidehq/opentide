@@ -93,7 +93,7 @@ def test_a_workspace_lists_its_tenants_in_file_order() -> None:
 
 
 def test_the_platforms_and_what_each_can_do() -> None:
-    assert len(platforms()) == 14
+    assert len(platforms()) == 15
     assert capabilities("sysdig") == Capabilities(deploy=True, live_validation=False, query=False)
     assert capabilities("bitdefender") == Capabilities(
         deploy=True, live_validation=False, query=False
@@ -101,6 +101,8 @@ def test_the_platforms_and_what_each_can_do() -> None:
     assert capabilities("graylog") == Capabilities(deploy=True, live_validation=True, query=True)
     assert capabilities("exabeam") == Capabilities(deploy=True, live_validation=True, query=True)
     assert capabilities("datadog") == Capabilities(deploy=True, live_validation=True, query=True)
+    # Rapid7 SIEM has no connector yet.
+    assert capabilities("rapid7") == Capabilities(deploy=False, live_validation=False, query=False)
     assert capabilities("nowhere") is None
 
 

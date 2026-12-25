@@ -807,7 +807,8 @@ pub fn fields(platform: &str) -> &'static [Field] {
         PlatformId::Harfanglab => HARFANGLAB,
         PlatformId::Sysdig => SYSDIG,
         // A rule is one text, compiled from the block's parts ([`REFUSED`]).
-        PlatformId::GoogleSecops => &[],
+        // Not deployed yet, so nothing drifts.
+        PlatformId::GoogleSecops | PlatformId::Rapid7 => &[],
     }
 }
 

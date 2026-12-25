@@ -1,0 +1,79 @@
+---
+source: crates/opentide-leql/tests/trees.rs
+expression: "opentide_leql::debug_tree(query)"
+---
+QUERY@0..89
+  WHERE_CLAUSE@0..36
+    WHERE_KW@0..5 "where"
+    L_PAREN@5..6 "("
+    OR_EXPR@6..35
+      CONDITION@6..21
+        KEY_LIST@6..10
+          KEY@6..7
+            WORD@6..7 "a"
+          COMMA@7..8 ","
+          WHITESPACE@8..9 " "
+          KEY@9..10
+            WORD@9..10 "b"
+        WHITESPACE@10..11 " "
+        OPERATOR@11..17
+          NOT_KW@11..14 "NOT"
+          WHITESPACE@14..15 " "
+          IN_KW@15..17 "IN"
+        WHITESPACE@17..18 " "
+        LIST@18..21
+          L_BRACK@18..19 "["
+          LITERAL@19..20
+            WORD@19..20 "x"
+          R_BRACK@20..21 "]"
+      WHITESPACE@21..22 " "
+      OR_KW@22..24 "OR"
+      WHITESPACE@24..25 " "
+      NOT_EXPR@25..35
+        NOT_KW@25..28 "NOT"
+        WHITESPACE@28..29 " "
+        GROUP@29..35
+          L_PAREN@29..30 "("
+          AND_EXPR@30..34
+            PRESENCE@30..32
+              KEY@30..31
+                WORD@30..31 "c"
+              SLASH@31..32 "/"
+            WHITESPACE@32..33 " "
+            KEYWORD_SEARCH@33..34
+              WORD@33..34 "d"
+          R_PAREN@34..35 ")"
+    R_PAREN@35..36 ")"
+  WHITESPACE@36..37 " "
+  GROUPBY_CLAUSE@37..47
+    GROUPBY_KW@37..44 "groupby"
+    L_PAREN@44..45 "("
+    KEY@45..46
+      WORD@45..46 "e"
+    R_PAREN@46..47 ")"
+  WHITESPACE@47..48 " "
+  CALCULATE_CLAUSE@48..67
+    CALCULATE_KW@48..57 "calculate"
+    L_PAREN@57..58 "("
+    FUNCTION_CALL@58..66
+      FUNCTION_NAME@58..64 "unique"
+      COLON@64..65 ":"
+      KEY@65..66
+        WORD@65..66 "f"
+    R_PAREN@66..67 ")"
+  WHITESPACE@67..68 " "
+  HAVING_CLAUSE@68..89
+    HAVING_KW@68..74 "having"
+    L_PAREN@74..75 "("
+    FUNCTION_CALL@75..83
+      FUNCTION_NAME@75..81 "unique"
+      COLON@81..82 ":"
+      KEY@82..83
+        WORD@82..83 "f"
+    WHITESPACE@83..84 " "
+    OPERATOR@84..85
+      GT@84..85 ">"
+    WHITESPACE@85..86 " "
+    LITERAL@86..88
+      WORD@86..88 "20"
+    R_PAREN@88..89 ")"

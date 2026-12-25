@@ -1,0 +1,2 @@
+# prod:loose_modifier valid
+where(user=admin, loose)

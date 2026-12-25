@@ -1,0 +1,2 @@
+# prod:not_expr invalid
+where(NOT)x

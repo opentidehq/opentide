@@ -47,6 +47,8 @@ indexmap = { workspace = true, features = ["serde"] }
 # Each object file is read and parsed on its own thread.
 rayon.workspace = true
 serde_json.workspace = true
+# Log lines, which the host writes (`platform_beta`).
+tracing.workspace = true
 # `rules unreviewed`: review instants and the window (the date library
 # opentide-schema checks `metadata.reviewed` with).
 jiff.workspace = true

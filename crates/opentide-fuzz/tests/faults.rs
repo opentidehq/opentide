@@ -50,7 +50,7 @@ fn compiled(outcome: &Outcome) -> Vec<String> {
 }
 
 /// The seed every mutation starts from validates and compiles a payload for
-/// every built-in platform: the fuzzer reaches each platform's compile.
+/// every platform opentide deploys to: the fuzzer reaches each one's compile.
 #[test]
 fn the_template_validates_and_compiles_a_payload_for_every_platform() {
     let run = semantic_run(&seed("template.yaml")).unwrap();
@@ -62,6 +62,7 @@ fn the_template_validates_and_compiles_a_payload_for_every_platform() {
     assert_eq!(run.dry_run.exit_code, 0);
     let platforms: Vec<String> = opentide_schema::platforms::PLATFORMS
         .iter()
+        .filter(|platform| platform.deploys)
         .map(|platform| platform.id.to_owned())
         .collect();
     assert_eq!(compiled(&run.dry_run), platforms);
@@ -176,7 +177,10 @@ fn nested_aliases_past_the_budget_are_refused_and_within_it_compile() {
     );
     assert_eq!(
         compiled(&run.dry_run).len(),
-        opentide_schema::platforms::PLATFORMS.len()
+        opentide_schema::platforms::PLATFORMS
+            .iter()
+            .filter(|platform| platform.deploys)
+            .count()
     );
 }
 

@@ -255,6 +255,12 @@ verified = [
   # `commands::deploy_send::phases`: nothing is taken away after a failed phase;
   # `commands::deploy_order`: each entry once, after what it needs.
   "opentide-cli",
+  # `quoted`: the string scan is the reference one, and an exclusion's value
+  # reads back or is refused exactly when no quote style writes it; `number`:
+  # integers, `IP()` blocks and `timeslice` never wrap; `closed`: a value is
+  # outside a closed list exactly when none passes; `same`: deploy's token
+  # equality; `tiling`: the parser's input tiles its source (leql-1.0, #5157).
+  "opentide-leql",
 ]
 
 # The workspace crates with no verified module, each with its verdict on the

@@ -1,0 +1,44 @@
+---
+source: crates/opentide-leql/tests/trees.rs
+expression: "opentide_leql::debug_tree(query)"
+---
+QUERY@0..87
+  FROM_CLAUSE@0..31
+    FROM_KW@0..4 "from"
+    L_PAREN@4..5 "("
+    EVENT_TYPE_KW@5..15 "event_type"
+    WHITESPACE@15..16 " "
+    EQ@16..17 "="
+    WHITESPACE@17..18 " "
+    LITERAL@18..30
+      WORD@18..30 "ingress_auth"
+    R_PAREN@30..31 ")"
+  WHITESPACE@31..32 "\n"
+  WHERE_CLAUSE@32..87
+    WHERE_KW@32..37 "where"
+    L_PAREN@37..38 "("
+    AND_EXPR@38..86
+      CONDITION@38..66
+        KEY_LIST@38..44
+          KEY@38..44
+            WORD@38..44 "result"
+        WHITESPACE@44..45 " "
+        OPERATOR@45..57
+          ISTARTS_WITH_KW@45..57 "ISTARTS-WITH"
+        WHITESPACE@57..58 " "
+        LITERAL@58..66
+          STRING@58..66 "\"FAILED\""
+      WHITESPACE@66..67 " "
+      AND_KW@67..70 "AND"
+      WHITESPACE@70..71 " "
+      CONDITION@71..86
+        KEY_LIST@71..78
+          KEY@71..78
+            WORD@71..78 "service"
+        WHITESPACE@78..79 " "
+        OPERATOR@79..80
+          EQ@79..80 "="
+        WHITESPACE@80..81 " "
+        LITERAL@81..86
+          STRING@81..86 "\"VPN\""
+    R_PAREN@86..87 ")"

@@ -164,6 +164,7 @@ impl SetupPlatformsArgs {
             PlatformId::Exabeam => self.exabeam,
             PlatformId::GoogleSecops => self.google_secops,
             PlatformId::Datadog => self.datadog,
+            PlatformId::Rapid7 => self.rapid7,
         };
         PlatformId::ALL
             .into_iter()

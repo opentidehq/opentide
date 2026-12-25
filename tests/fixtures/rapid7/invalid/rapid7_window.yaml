@@ -1,0 +1,24 @@
+# rapid7_window: a window longer than 24 hours
+name: Rapid7 invalid block, rapid7_window
+metadata:
+  uuid: 00000000-0000-4000-8003-000000001409
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-24"
+  modified: "2026-12-24"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  Must fail with rapid7_window.
+response:
+  alert_severity: Medium
+configurations:
+  rapid7:
+    schema: platform::rapid7::1.0
+    status: PRODUCTION
+    query: |
+      from(event_type = ingress_auth)
+      where(result ISTARTS-WITH "FAILED")
+    threshold:
+      min: 5
+      within: 2d

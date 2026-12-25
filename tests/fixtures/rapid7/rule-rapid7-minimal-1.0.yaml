@@ -1,0 +1,23 @@
+name: LSASS memory dumped with comsvcs.dll
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000138
+  schema: rule::1.0
+  version: 1
+  created: "2026-12-24"
+  modified: "2026-12-24"
+  tlp: clear
+  author: Detection Engineering
+description: |
+  rundll32 calls the MiniDump export of comsvcs.dll, the usual way to dump
+  LSASS memory without a tool on disk.
+techniques:
+- T1003.001
+response:
+  alert_severity: High
+configurations:
+  rapid7:
+    schema: platform::rapid7::1.0
+    status: PRODUCTION
+    query: |
+      from(event_type = process_start_event)
+      where(process.exe_path ICONTAINS "rundll32.exe" AND process.cmd_line ICONTAINS-ALL ["comsvcs", "minidump"])

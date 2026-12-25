@@ -1,0 +1,2 @@
+# prod:groupby_clause invalid
+groupby(a,) calculate(count)

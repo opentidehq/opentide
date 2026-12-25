@@ -1,0 +1,2 @@
+# prod:key_list invalid
+where(all(key1, key2 IN [v])

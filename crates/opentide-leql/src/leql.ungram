@@ -1,0 +1,99 @@
+// The tree of a LEQL query (specs/languages/leql-1.0.md of opentidehq/specifications, and
+// Rapid7's "Components for building a query").
+//
+// Quoted names are the lexer's tokens (src/lexer.rs): `word` is a key, a keyword, a name or an
+// unquoted value; `string` a closed '…', "…" or '''…'''; `regex` a closed /…/ with its
+// flags; `variable` a `${name}`. Clause names, operators and `AND`, `OR`, `NOT`, `ALL`, `IP`,
+// `NOCASE`, `loose` are words the parser re-kinds where its grammar reads them, in any case.
+//
+// Precedence: NOT binds tightest, then AND (written or implied), then OR. A run of ANDs and a
+// run of ORs is each one flat node.
+
+Query = Clause*
+
+Clause =
+  FromClause | SelectClause | WhereClause | GroupbyClause | CalculateClause | HavingClause
+| SortClause | LimitClause | TimesliceClause
+
+// `from(event_type = ingress_auth)`.
+FromClause = 'from' '(' 'event_type' '=' event_type:Literal ')'
+
+// `select(hostname as host, process.name)`.
+SelectClause = 'select' '(' SelectItem (',' SelectItem)* ')'
+
+SelectItem = Key Alias?
+
+Alias = 'as' Key
+
+WhereClause = 'where' '(' Expr (',' LooseModifier)? ')'
+
+GroupbyClause = 'groupby' '(' Key (',' Key)* ')'
+
+CalculateClause = 'calculate' '(' FunctionCall ')'
+
+// `having(count > 15)`, `having(unique:user > 1)`.
+HavingClause = 'having' '(' FunctionCall Operator Value ')'
+
+SortClause = 'sort' '(' order:('asc' | 'desc') ')'
+
+// `limit(100, 20)`.
+LimitClause = 'limit' '(' Literal (',' Literal)* ')'
+
+// `timeslice(60)`, `timeslice(30m)`.
+TimesliceClause = 'timeslice' '(' Literal ')'
+
+Expr =
+  OrExpr | AndExpr | NotExpr | Group | Condition | Presence | KeyComparison | KeywordSearch
+
+OrExpr = Expr ('or' Expr)*
+
+// Juxtaposition is AND in a search. One node.
+AndExpr = Expr ('and'? Expr)*
+
+NotExpr = 'not' operand:Expr
+
+Group = '(' Expr ')'
+
+// `key = value`, `a, b = value`, `ALL(a, b) NOT IN [x]`.
+Condition = keys:KeyList Operator Value (',' LooseModifier)?
+
+// `key/`: the key is present.
+Presence = Key '/'
+
+// `a == b`, `a !== b`: two keys compared.
+KeyComparison = left:Key operator:('==' | '!==') right:Key (',' LooseModifier)?
+
+// A word, a quoted string or a regular expression searched in the whole entry.
+KeywordSearch = term:('word' | 'string' | 'regex')
+
+LooseModifier = 'loose'
+
+KeyList = ('all' '(')? Key (',' Key)* ')'?
+
+Key = name:('word' | 'string')
+
+// `=`, `!=`, `>`, `IN`, `NOT CONTAINS`, `!>`; `NOT =` and `! CONTAINS` parse, and are
+// `leql_bad_negation`.
+Operator =
+  negation:('not' | '!')?
+  symbol:('=' | '!=' | '>' | '>=' | '<' | '<=' | '!>' | '!>=' | '!<' | '!<=' | '!==' | '=='
+  | 'in' | 'iin' | 'contains' | 'icontains' | 'starts_with' | 'istarts_with' | 'contains_any'
+  | 'icontains_any' | 'contains_all' | 'icontains_all' | 'starts_with_any' | 'istarts_with_any')
+
+Value = Literal | Regex | Variable | IpCall | NocaseCall | List
+
+Literal = text:('word' | 'string')
+
+Regex = 'regex'
+
+Variable = 'variable'
+
+// `IP(192.168.0.0/16)`.
+IpCall = 'ip' '(' block:Literal ')'
+
+NocaseCall = 'nocase' '(' value:Value ')'
+
+List = '[' Value (',' Value)* ']'
+
+// `count`, `bytes`, `sum:key`, `percentile(95):key`.
+FunctionCall = 'function' ('(' percentile:Literal ')')? (':' Key)?
