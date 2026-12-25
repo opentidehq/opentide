@@ -164,8 +164,6 @@ enum Cmd {
     Join,
     /// `ENRICH policy ON field WITH …`.
     Enrich,
-    /// `HIGHLIGHT query ON names WITH {…}`.
-    Highlight,
     /// `FILLNULL value ON names`.
     FillNull,
     /// `FORK`: every `(` opens a branch of processing commands.
@@ -178,7 +176,7 @@ enum Cmd {
 struct Frame {
     mode: Mode,
     cmd: Cmd,
-    /// The parentheses of the command's own operands open here (`HIGHLIGHT f(x)`): not
+    /// The parentheses of the command's own operands open here (`FILLNULL f(x)`): not
     /// those of a subquery, which starts a frame of its own.
     parens: u16,
 }
@@ -223,12 +221,13 @@ fn mode_of(word: &str, query: bool, top: bool) -> Option<Frame> {
         "enrich" => frame(Mode::Policy, Cmd::Enrich),
         "lookup" | "left" | "right" | "full" => frame(Mode::JoinKw, Cmd::Other),
         "fork" => expr(Cmd::Fork),
-        "highlight" => expr(Cmd::Highlight),
         "fillnull" => expr(Cmd::FillNull),
         "where" | "eval" | "sort" | "limit" | "stats" | "inline" | "inlinestats" | "dissect"
         | "grok" | "mv_expand" | "change_point" | "completion" | "rerank" | "sample" | "fuse"
         | "uri_parts" | "registered_domain" | "user_agent" | "ip_location" | "metrics_info"
-        | "ts_info" | "ts_collapse" | "dedup" | "mmr" | "dense_vector" => expr(Cmd::Other),
+        | "ts_info" | "ts_collapse" | "dedup" | "mmr" | "dense_vector" | "highlight" => {
+            expr(Cmd::Other)
+        }
         _ => None,
     }
 }
@@ -530,7 +529,12 @@ impl Modes<'_> {
                     }),
                 }
             }
-            K::POLICY_PART if self.seen > 1 && (word("on") || word("with")) => {
+            // After its mode and the colon a policy may have either name: `ENRICH _any:on`.
+            K::POLICY_PART
+                if self.seen > 1
+                    && (word("on") || word("with"))
+                    && !crate::cut(self.source, 0, self.pos - text.len()).ends_with(':') =>
+            {
                 kind = K::WORD;
                 self.set(Frame {
                     mode: Mode::Names,
@@ -538,7 +542,7 @@ impl Modes<'_> {
                     parens: 0,
                 });
             }
-            K::SOURCE_TEXT if cmd == Cmd::Join && self.seen > 1 && word("on") => {
+            K::SOURCE_TEXT if cmd == Cmd::Join && word("on") => {
                 kind = K::WORD;
                 self.set(Frame {
                     mode: Mode::Expr,
@@ -555,7 +559,7 @@ impl Modes<'_> {
                         parens: 0,
                     });
                 }
-                Mode::Expr if matches!(cmd, Cmd::FillNull | Cmd::Highlight) && word("on") => {
+                Mode::Expr if cmd == Cmd::FillNull && word("on") => {
                     // At the command's own level: in a subquery too (#3604), not
                     // inside its operands' parentheses.
                     if self.frame.parens == 0 {
@@ -565,13 +569,6 @@ impl Modes<'_> {
                             parens: 0,
                         });
                     }
-                }
-                Mode::Names if cmd == Cmd::Highlight && word("with") => {
-                    self.set(Frame {
-                        mode: Mode::Expr,
-                        cmd: Cmd::Other,
-                        parens: 0,
-                    });
                 }
                 Mode::Expr => self.after_in = word("in"),
                 _ => {}
@@ -2612,29 +2609,6 @@ mod tests {
                 )
             })
             .collect()
-    }
-
-    /// `WITH` ends the names of a `HIGHLIGHT`: `*` is part of a name before it, an operator after.
-    #[test]
-    fn with_ends_the_names_of_a_highlight() {
-        let source = "FROM a | HIGHLIGHT \"q\" ON b*2 WITH b*2";
-        let texts: Vec<&str> = kinds(source).into_iter().map(|(_, text)| text).collect();
-        assert_eq!(
-            texts,
-            [
-                "FROM",
-                "a",
-                "|",
-                "HIGHLIGHT",
-                "\"q\"",
-                "ON",
-                "b*2",
-                "WITH",
-                "b",
-                "*",
-                "2"
-            ]
-        );
     }
 
     /// Elasticsearch's white space.

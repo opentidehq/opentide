@@ -318,9 +318,27 @@ paths = [
 
 [[esql]]
 id = "esql-short-like-number"
-reason = "@elastic/esql reads any constant after `LIKE`. Elasticsearch's pattern is a string or a parameter, so `LIKE -1` is an error in ours."
+reason = "@elastic/esql reads a number with its sign after `LIKE`, and Elasticsearch then refuses it: a pattern is a text. In ours a sign is an operator there, so `LIKE -1` is a syntax error."
 ours = "rejects"
 short = [' like - 1$']
+
+[[esql]]
+id = "esql-short-completion-endpoint"
+reason = "As esql-8.19-only-forms: `COMPLETION prompt WITH endpoint` is 8.19's and 9.1's, and ours reads it with an esql_unavailable warning."
+ours = "accepts"
+short = ['^from i \| completion .+ with (a|\?p|limit)( ,.*)?$']
+
+[[esql]]
+id = "esql-short-dense-vector-text"
+reason = "@elastic/esql reads names after the text of `DENSE_VECTOR \"s\" a`, and Elasticsearch's builder refuses them: a text is the whole input. So it does names left out after `= \"s\" ON`. Ours refuses both at once."
+ours = "rejects"
+short = ['dense_vector (\S+ = )?"s" (a|\?p|limit|on$)']
+
+[[esql]]
+id = "esql-short-set-unit"
+reason = "@elastic/esql's `SET` reads any word after a number as a time unit (`SET a = 1 on`). No setting takes such a unit, and ours reserves the words of an expression there too."
+ours = "rejects"
+short = ['^set \S+ = 1 (on|with);']
 
 [[eql]]
 id = "eql-short-pipe-argument"
