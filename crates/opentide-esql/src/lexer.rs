@@ -697,10 +697,15 @@ fn is_white_space_at(b: &[u8], i: usize) -> bool {
 }
 
 /// Whether `c` is one of the bytes of `set`.
-#[verus_verify]
+#[verus_spec(r => ensures r == set@.contains(c))]
 fn in_set(set: &[u8], c: u8) -> bool {
     let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(decreases set.len() - i))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= set@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] set@[k] != c,
+        decreases set.len() - i,
+    ))]
     while i < set.len() {
         if set[i] == c {
             return true;
@@ -712,9 +717,14 @@ fn in_set(set: &[u8], c: u8) -> bool {
 
 /// Whether the character at char boundary `i` of `b` belongs to an index
 /// pattern: not white space, and none of ``:"=|,[]/()``.
-#[verus_verify]
+#[verus_spec(r => ensures r == source_plain_at(b@, i as int))]
 fn plain_at(b: &[u8], i: usize) -> bool {
-    i < b.len() && !(b[i] < 0x80 && in_set(b":\"=|,[]/()", b[i])) && !is_white_space_at(b, i)
+    i < b.len()
+        && !matches!(
+            b[i],
+            b':' | b'"' | b'=' | b'|' | b',' | b'[' | b']' | b'/' | b'(' | b')'
+        )
+        && !is_white_space_at(b, i)
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its
@@ -1359,6 +1369,7 @@ fn tok_at(s: &str, pos: usize) -> Option<(K, bool, bool, usize)> {
         pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
+        end == text_ref(s.spec_bytes(), pos as int, stop@, ws),
         old(reads)@ <= final(reads)@,
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
@@ -1370,6 +1381,7 @@ fn take_text(s: &str, pos: usize, stop: &[u8], ws: bool) -> usize {
     let mut i = pos;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            text_ref(b@, i as int, stop@, ws) == text_ref(b@, pos as int, stop@, ws),
             old(reads)@ <= reads@,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
@@ -1379,6 +1391,7 @@ fn take_text(s: &str, pos: usize, stop: &[u8], ws: bool) -> usize {
             old(reads)@ <= reads@,
             reads@ <= old(reads)@ + 4 * (i - pos),
         ensures
+            i == text_ref(b@, pos as int, stop@, ws),
             old(reads)@ <= reads@,
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
@@ -1409,6 +1422,7 @@ fn take_text(s: &str, pos: usize, stop: &[u8], ws: bool) -> usize {
         pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
+        end == spaces_ref(s.spec_bytes(), pos as int),
         old(reads)@ <= final(reads)@,
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
@@ -1420,6 +1434,7 @@ fn take_spaces(s: &str, pos: usize) -> usize {
     let mut i = pos;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            spaces_ref(b@, i as int) == spaces_ref(b@, pos as int),
             old(reads)@ <= reads@,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
@@ -1450,6 +1465,7 @@ fn take_spaces(s: &str, pos: usize) -> usize {
         pos <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
+        end == source_ref(s.spec_bytes(), pos as int),
         old(reads)@ <= final(reads)@,
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
@@ -1461,6 +1477,7 @@ fn source_text_at(s: &str, pos: usize) -> usize {
     let mut i = pos;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            source_ref(b@, i as int) == source_ref(b@, pos as int),
             old(reads)@ <= reads@,
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
@@ -1470,6 +1487,7 @@ fn source_text_at(s: &str, pos: usize) -> usize {
             old(reads)@ <= reads@,
             reads@ <= old(reads)@ + 12 * (i - pos),
         ensures
+            i == source_ref(b@, pos as int),
             old(reads)@ <= reads@,
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
@@ -1508,6 +1526,10 @@ fn source_text_at(s: &str, pos: usize) -> usize {
 /// after its last backtick, again at the backtick that ends it, and so on.
 /// It reads at most two bytes per character it steps over, so at most
 /// `2 * (end - pos) + 12` bytes, and 12 when it finds no end (`reads`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scan, with the proof of its end and of its reads"
+)]
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
@@ -1518,6 +1540,7 @@ fn source_text_at(s: &str, pos: usize) -> usize {
         forall|k: int| last <= k < s.spec_bytes().len() ==> #[trigger] s.spec_bytes()[k] != 0x60u8,
         last > 0 ==> s.spec_bytes()[last - 1] == 0x60u8,
     ensures
+        opt(r) == backquoted_ref(s.spec_bytes(), pos + 1, false, None),
         old(reads)@ <= final(reads)@,
         r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
@@ -1567,6 +1590,13 @@ fn quoted_identifier_at(s: &str, pos: usize, last: usize) -> Option<usize> {
             !stopped && end is None && i > pos + 1 ==> forall|k: int|
                 pos + 3 <= k < i ==> #[trigger] bytes[k] != 0x60u8,
             !stopped ==> (any == (i > pos + 1)),
+            !stopped ==> backquoted_ref(bytes, pos + 1, false, None) == backquoted_ref(
+                bytes,
+                i as int,
+                any,
+                opt(end),
+            ),
+            stopped ==> backquoted_ref(bytes, pos + 1, false, None) == opt(end),
             !stopped ==> reads@ <= old(reads)@ + 2 * (i - pos - 1),
             stopped ==> reads@ <= old(reads)@ + 2 * (match end {
                 Some(e) => e - pos,
@@ -1623,6 +1653,11 @@ fn quoted_identifier_at(s: &str, pos: usize, last: usize) -> Option<usize> {
             i += lead_width_of(b[i]);
         }
         any = true;
+    }
+    proof! {
+        if !stopped {
+            lemma_backquoted_rest(bytes, i as int, any, opt(end));
+        }
     }
     end
 }
@@ -1715,6 +1750,8 @@ impl Scans {
         scans_ok(*old(scans), s.spec_bytes(), pos as int),
         block_ok(*old(scans), s.spec_bytes().len() as int, pos as int),
     ensures
+        r matches Some(len) ==> closes_at(s.spec_bytes(), pos + len - 2),
+        r is None ==> forall|j: int| pos + 2 <= j ==> !#[trigger] closes_at(s.spec_bytes(), j),
         r matches Some(len) ==> 4 <= len <= s.spec_bytes().len() - pos && is_char_boundary(
             s.spec_bytes(),
             pos + len,
@@ -1763,6 +1800,11 @@ fn block_at(s: &str, pos: usize, scans: &mut Scans) -> Option<usize> {
             Some(len)
         }
         None => {
+            proof! {
+                assert forall|j: int| pos + 2 <= j implies !#[trigger] closes_at(b@, j) by {
+                    assert(!closes_at(rest@, j - pos));
+                }
+            }
             scans.no_block_close = true;
             None
         }
@@ -2323,6 +2365,113 @@ spec fn tq_read(t: Triple, b: Seq<u8>, start: int) -> int {
 /// (#4808, `crates/testdata/oracles/esql/`).
 pub open spec fn elastic_white_at(b: Seq<u8>, i: int) -> bool {
     0 <= i < b.len() && (b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0A || b[i] == 0x0D)
+}
+
+/// Whether the character at `i` belongs to an index pattern on its own: not
+/// white space, and none of `:"=|,[]/()`.
+pub open spec fn source_plain_at(b: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i < b.len()
+    &&& !(b[i] == 0x3A || b[i] == 0x22 || b[i] == 0x3D || b[i] == 0x7C || b[i] == 0x2C || b[i]
+        == 0x5B || b[i] == 0x5D || b[i] == 0x2F || b[i] == 0x28 || b[i] == 0x29)
+    &&& !elastic_white_at(b, i)
+}
+
+/// Where the text from `i` ends: at the first ASCII byte of `stop`, at the
+/// first white space when `ws`, or at the end.
+pub open spec fn text_ref(b: Seq<u8>, i: int, stop: Seq<u8>, ws: bool) -> int
+    decreases
+            if i < b.len() {
+                b.len() - i
+            } else {
+                0
+            },
+{
+    if !(0 <= i < b.len()) || (b[i] < 0x80 && stop.contains(b[i])) || (ws && elastic_white_at(
+        b,
+        i,
+    )) {
+        i
+    } else {
+        text_ref(b, i + lead_width(b[i]), stop, ws)
+    }
+}
+
+/// Where the white space from `i` ends.
+pub open spec fn spaces_ref(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if elastic_white_at(b, i) {
+        spaces_ref(b, i + lead_width(b[i]))
+    } else {
+        i
+    }
+}
+
+/// Where the index pattern from `i` ends: plain characters, and a `/` with
+/// the plain character after it, unless that is `*`.
+pub open spec fn source_ref(b: Seq<u8>, i: int) -> int
+    decreases
+            if i < b.len() {
+                b.len() - i
+            } else {
+                0
+            },
+{
+    if source_plain_at(b, i) {
+        source_ref(b, i + lead_width(b[i]))
+    } else if 0 <= i < b.len() && b[i] == 0x2F && source_plain_at(b, i + 1) && b[i + 1] != 0x2A {
+        source_ref(b, i + 1 + lead_width(b[i + 1]))
+    } else {
+        i
+    }
+}
+
+/// The end of the longest quoted identifier read on from `i`, `end` the
+/// longest so far and `any` whether it has a character yet: a backtick ends
+/// one that has, and one written twice is a character.
+pub open spec fn backquoted_ref(b: Seq<u8>, i: int, any: bool, end: Option<int>) -> Option<int>
+    decreases
+            if i < b.len() {
+                b.len() - i
+            } else {
+                0
+            },
+{
+    if !(0 <= i < b.len()) {
+        end
+    } else if b[i] == 0x60 {
+        let end = if any {
+            Some(i + 1)
+        } else {
+            end
+        };
+        if i + 1 < b.len() && b[i + 1] == 0x60 {
+            backquoted_ref(b, i + 2, true, end)
+        } else {
+            end
+        }
+    } else {
+        backquoted_ref(b, i + lead_width(b[i]), true, end)
+    }
+}
+
+/// Past the last backtick, the reading finds no other end.
+proof fn lemma_backquoted_rest(b: Seq<u8>, i: int, any: bool, end: Option<int>)
+    requires
+        0 <= i,
+        forall|k: int| i <= k < b.len() ==> #[trigger] b[k] != 0x60u8,
+    ensures
+        backquoted_ref(b, i, any, end) == end,
+    decreases
+            if i < b.len() {
+                b.len() - i
+            } else {
+                0
+            },
+{
+    if i < b.len() {
+        lemma_backquoted_rest(b, i + lead_width(b[i]), true, end);
+    }
 }
 
 // The modes, opaque: `token` reads their mode, `follow` moves them on.

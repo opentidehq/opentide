@@ -2017,6 +2017,11 @@ fn word_kind_at(s: &str, start: usize, end: usize, call: bool) -> K {
         pos < s.spec_bytes().len(),
         scans_ok(*old(scans), s.spec_bytes(), pos as int),
     ensures
+        opt(r) == (if s.spec_bytes()[pos as int] == 0x22u8 || s.spec_bytes()[pos as int] == 0x27u8 {
+            string_ref(s.spec_bytes(), s.spec_bytes()[pos as int], in_search, pos as int)
+        } else {
+            None::<int>
+        }),
         r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             e as int,
@@ -2597,6 +2602,7 @@ fn run_memo_at(s: &str, q: usize, class: u8, memo: &mut RunMemo) -> usize {
         old(memo).triple != usize::MAX ==> old(memo).triple <= pos + 3,
         old(memo).gap_lo <= old(memo).gap_hi ==> old(memo).gap_lo < pos,
     ensures
+        tick_opt(r) == tick_ref(s.spec_bytes(), pos as int),
         tick_memo_ok(s.spec_bytes(), *final(memo)),
         r matches Some(t) ==> pos < t.1 <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
@@ -2637,6 +2643,12 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
     }
     proof! { *reads = Ghost(reads@ + 1); }
     if run - pos >= 3 {
+        proof! {
+            assert(triple_at(b@, pos as int));
+            if memo.triple <= pos + 3 {
+                lemma_no_triple(b@, pos + 3);
+            }
+        }
         if memo.triple <= pos + 3 {
             return None;
         }
@@ -2650,6 +2662,8 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
                 n == s.spec_bytes().len(),
                 b@ == s.spec_bytes(),
                 pos + 3 <= j <= n,
+                triple_at(b@, pos as int),
+                first_triple(b@, j as int) == first_triple(b@, pos + 3),
                 forall|p: int| pos + 3 <= p < j ==> !#[trigger] triple_at(b@, p),
                 reads@ <= old(reads)@ + 1 + (run - pos) + 3 * (j - pos - 3),
                 run - pos <= 6,
@@ -2667,6 +2681,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
                         n == s.spec_bytes().len(),
                         b@ == s.spec_bytes(),
                         j <= end <= n,
+                        ticks_end(b@, end as int) == ticks_end(b@, j as int),
                         end > j ==> b@[end - 1] == 0x60u8,
                     decreases n - end,
                 ))]
@@ -2735,6 +2750,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
             n == s.spec_bytes().len(),
             b@ == s.spec_bytes(),
             after <= close <= n,
+            next_tick(b@, close as int) == next_tick(b@, after as int),
             forall|k: int| after <= k < close ==> b@[k] != 0x60u8,
             reads@ <= old(reads)@ + 1 + (run - pos) + (after - pos) + (close - after),
         decreases n - close,
@@ -2770,6 +2786,10 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
 /// the part is read to its end once. A start is at or past the memo's
 /// (`old(part).lo <= pos`).
 #[expect(
+    clippy::too_many_lines,
+    reason = "one scan, with the proof of its end and of its reads"
+)]
+#[expect(
     clippy::many_single_char_names,
     reason = "byte-scan names, as the reference scans it is held to"
 )]
@@ -2782,6 +2802,7 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
         part_memo_ok(s.spec_bytes(), *old(part)),
         old(part).lo <= old(part).hi ==> old(part).lo <= pos,
     ensures
+        end == term_ref(s.spec_bytes(), pos as int, pos as int, cap as int),
         pos <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
         part_memo_ok(s.spec_bytes(), *final(part)),
@@ -2802,12 +2823,15 @@ fn term_text_end(s: &str, pos: usize, cap: usize, part: &mut PartMemo) -> usize 
             *part == *old(part),
             part_memo_ok(s.spec_bytes(), *old(part)),
             old(part).lo <= old(part).hi ==> old(part).lo <= pos,
+            term_ref(b@, i as int, pos as int, cap as int)
+                == term_ref(b@, pos as int, pos as int, cap as int),
         invariant_except_break
             reads@ <= old(reads)@ + 5 * (i - pos),
         ensures
             pos <= i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
             *part == *old(part),
+            i == term_ref(b@, pos as int, pos as int, cap as int),
             reads@ <= old(reads)@ + 5 * (i - pos) + 4,
         decreases n - i,
     ))]
@@ -2847,6 +2871,9 @@ fn term_text_end(s: &str, pos: usize, cap: usize, part: &mut PartMemo) -> usize 
                     part_memo_ok(s.spec_bytes(), *old(part)),
                     old(part).lo <= old(part).hi ==> old(part).lo <= pos,
                     old(part).hi <= i,
+                    i - pos <= cap,
+                    term_ref(b@, i as int, pos as int, cap as int)
+                        == term_ref(b@, pos as int, pos as int, cap as int),
                 ensures
                     j < n,
                     b@[j as int] == 0x22u8,
@@ -2906,6 +2933,7 @@ fn term_text_end(s: &str, pos: usize, cap: usize, part: &mut PartMemo) -> usize 
         run_memo_ok(s.spec_bytes(), 5, *old(memo)),
         old(memo).lo <= old(memo).hi ==> old(memo).lo <= pos,
     ensures
+        opt(r) == callword_ref(s.spec_bytes(), pos as int),
         run_memo_ok(s.spec_bytes(), 5, *final(memo)),
         r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
@@ -2942,6 +2970,7 @@ fn callword_end(s: &str, pos: usize, memo: &mut RunMemo) -> Option<usize> {
         pos < s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), pos as int),
     ensures
+        opt(r) == ident_ref(s.spec_bytes(), pos as int),
         r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             e as int,
@@ -2968,11 +2997,13 @@ fn ident_end(s: &str, pos: usize) -> Option<usize> {
             b@ == s.spec_bytes(),
             pos < i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
+            segments_ref(b@, i as int) == segments_ref(b@, run_end(b@, 1, pos + 1)),
         invariant_except_break
             reads@ <= old(reads)@ + (i - pos),
         ensures
             pos < i <= n,
             is_char_boundary(s.spec_bytes(), i as int),
+            i == segments_ref(b@, run_end(b@, 1, pos + 1)),
             reads@ <= old(reads)@ + (i - pos) + 1,
         decreases n - i,
     ))]
@@ -3202,6 +3233,7 @@ fn template_at(s: &str, pos: usize, memo: &mut NoTemplate, probe: &mut RunMemo) 
         run_memo_ok(s.spec_bytes(), 2, *old(memo)),
         old(memo).lo <= old(memo).hi ==> old(memo).lo <= pos,
     ensures
+        opt(r) == prefix_field_ref(s.spec_bytes(), pos as int),
         run_memo_ok(s.spec_bytes(), 2, *final(memo)),
         r matches Some(e) ==> pos < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
@@ -3964,6 +3996,13 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
         part_memo_ok(s.spec_bytes(), *old(part)),
         old(part).lo <= old(part).hi ==> old(part).lo <= pos,
     ensures
+        callword_ref(s.spec_bytes(), pos as int) is Some ==> r is None,
+        r matches Some(len) ==> pos + len == term_ref(
+            s.spec_bytes(),
+            pos as int,
+            pos as int,
+            usize::MAX as int,
+        ),
         run_memo_ok(s.spec_bytes(), 5, *final(call)),
         part_memo_ok(s.spec_bytes(), *final(part)),
         old(part).hi <= final(part).hi <= s.spec_bytes().len(),
@@ -4552,6 +4591,169 @@ spec fn part_memo_ok(b: Seq<u8>, m: PartMemo) -> bool {
         &&& m.hi <= b.len()
         &&& forall|k: int|
             m.lo <= k < m.hi && #[trigger] b[k] == 0x22u8 ==> part_close(b, k + 1) is None
+    }
+}
+
+/// The first three backticks at or after `j`.
+pub open spec fn first_triple(b: Seq<u8>, j: int) -> Option<int>
+    decreases b.len() - j,
+{
+    if j < 0 || j + 2 >= b.len() {
+        None
+    } else if triple_at(b, j) {
+        Some(j)
+    } else {
+        first_triple(b, j + 1)
+    }
+}
+
+/// There are none where none starts.
+proof fn lemma_no_triple(b: Seq<u8>, j: int)
+    requires
+        forall|p: int| p >= j ==> !#[trigger] triple_at(b, p),
+    ensures
+        first_triple(b, j) is None,
+    decreases b.len() - j,
+{
+    if 0 <= j && j + 2 < b.len() {
+        lemma_no_triple(b, j + 1);
+    }
+}
+
+/// Where the run of backticks from `i` ends.
+pub open spec fn ticks_end(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && b[i] == 0x60u8 {
+        ticks_end(b, i + 1)
+    } else {
+        i
+    }
+}
+
+/// The first backtick at or after `i`, or the end.
+pub open spec fn next_tick(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && b[i] != 0x60u8 {
+        next_tick(b, i + 1)
+    } else {
+        i
+    }
+}
+
+/// The comment (`true`) or macro (`false`) that starts at `p`, and its end. A comment opens with
+/// three backticks and ends with the first three after them and the backticks that follow. A
+/// macro is one backtick, a name and a backtick; or one, a name, `(`, anything but a backtick up
+/// to a `)`, and a backtick.
+pub open spec fn tick_ref(b: Seq<u8>, p: int) -> Option<(bool, int)> {
+    if triple_at(b, p) {
+        match first_triple(b, p + 3) {
+            Some(j) => Some((true, ticks_end(b, j))),
+            None => None,
+        }
+    } else if p < 0 || p >= b.len() || b[p] != 0x60u8 {
+        None
+    } else {
+        let name = run_end(b, 0, p + 1);
+        let close = next_tick(b, name);
+        if name == p + 1 || name >= b.len() {
+            None
+        } else if b[name] == 0x60u8 {
+            Some((false, name + 1))
+        } else if b[name] == 0x28u8 && close < b.len() && close > name + 1 && b[close - 1]
+            == 0x29u8 {
+            Some((false, close + 1))
+        } else {
+            None
+        }
+    }
+}
+
+/// A tick scan's answer as the specification's.
+pub open spec fn tick_opt(r: Option<(bool, usize)>) -> Option<(bool, int)> {
+    match r {
+        Some(t) => Some((t.0, t.1 as int)),
+        None => None,
+    }
+}
+
+/// The end of the call word at `p`: letters and `_`, then `()`.
+pub open spec fn callword_ref(b: Seq<u8>, p: int) -> Option<int> {
+    let e = run_end(b, 5, p);
+    if e > p && e + 1 < b.len() && b[e] == 0x28u8 && b[e + 1] == 0x29u8 {
+        Some(e + 2)
+    } else {
+        None
+    }
+}
+
+/// The end of the tstats prefix field at `p`: name characters, `.` and `*`, then `=`.
+pub open spec fn prefix_field_ref(b: Seq<u8>, p: int) -> Option<int> {
+    let e = run_end(b, 2, p);
+    if e > p && e < b.len() && b[e] == 0x3Du8 {
+        Some(e + 1)
+    } else {
+        None
+    }
+}
+
+/// Where the dotted segments from `i` end: a `.` and a run of class `1`, as many as there are.
+pub open spec fn segments_ref(b: Seq<u8>, i: int) -> int
+    decreases
+            if i < b.len() {
+                b.len() - i
+            } else {
+                0
+            },
+{
+    if 0 <= i < b.len() && b[i] == 0x2Eu8 && run_end(b, 1, i + 1) > i + 1 {
+        segments_ref(b, run_end(b, 1, i + 1))
+    } else {
+        i
+    }
+}
+
+/// The end of the identifier at `p`: a letter or `_`, a run of class `1`, then dotted segments.
+pub open spec fn ident_ref(b: Seq<u8>, p: int) -> Option<int> {
+    if 0 <= p < b.len() && class_takes(5, b[p]) {
+        Some(segments_ref(b, run_end(b, 1, p + 1)))
+    } else {
+        None
+    }
+}
+
+/// Where the raw text of a directive that starts at `start` ends, read from `i`: before the
+/// first `)`, `|`, white space or `"` that opens no quoted part, outside the quoted parts; or
+/// once more than `cap` bytes are read.
+pub open spec fn term_ref(b: Seq<u8>, i: int, start: int, cap: int) -> int
+    decreases
+            if i < b.len() {
+                b.len() - i
+            } else {
+                0
+            },
+    when 0 <= i
+    via term_ref_ends
+{
+    if i >= b.len() || i - start > cap || b[i] == 0x29u8 || b[i] == 0x7Cu8 {
+        i
+    } else if b[i] == 0x22u8 {
+        match part_close(b, i + 1) {
+            Some(j) => term_ref(b, j + 1, start, cap),
+            None => i,
+        }
+    } else if white_space_at(b, i) {
+        i
+    } else {
+        term_ref(b, i + lead_width(b[i]), start, cap)
+    }
+}
+
+#[via_fn]
+proof fn term_ref_ends(b: Seq<u8>, i: int, start: int, cap: int) {
+    if i < b.len() {
+        lemma_part_stop(b, i + 1);
     }
 }
 
