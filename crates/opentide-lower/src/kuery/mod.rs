@@ -161,7 +161,7 @@ fn alerting(s: Session<'_>, context: Context<'_>, part: Option<&Part>) -> Result
     ensures
         views(r@) == meaning::sources(indices@),
 )]
-fn sources(indices: &[&str]) -> Vec<String> {
+pub(crate) fn sources(indices: &[&str]) -> Vec<String> {
     if indices.is_empty() {
         let all = vec!["events".to_owned()];
         proof! { assert(views(all@) =~= seq!["events"@]); }
@@ -198,7 +198,7 @@ fn sources(indices: &[&str]) -> Vec<String> {
     ensures
         r == meaning::hold_ecs(indices@),
 )]
-fn indices_are_ecs(indices: &[&str]) -> bool {
+pub(crate) fn indices_are_ecs(indices: &[&str]) -> bool {
     opentide_ecs::indices_are_ecs(indices)
 }
 
@@ -301,7 +301,7 @@ spec fn keeps(p: means::Plan, context: Context<'_>, part: Option<&Part>) -> bool
 }
 
 /// One plan is found by its name.
-proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
+pub(crate) proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
     ensures
         member(seq![(name, of)], name) == Some(of),
 {
@@ -517,7 +517,7 @@ fn split(name: &str) -> Vec<String> {
 verus! {
 
 /// Every value of the row.
-proof fn lemma_row_worth(w: World, of: Term, at: Scope)
+pub(crate) proof fn lemma_row_worth(w: World, of: Term, at: Scope)
     requires
         forall|x: means::Term| #[trigger] says_term(of.formal(), x) ==> x == means::Term::Row,
     ensures
@@ -539,7 +539,7 @@ proof fn lemma_row_worth(w: World, of: Term, at: Scope)
     ensures
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> true_when(w, r, at, there(v)),
 )]
-fn is_there(of: &Term) -> Predicate {
+pub(crate) fn is_there(of: &Term) -> Predicate {
     let r = Predicate::present(of.again());
     proof! {
         assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) implies true_when(w, r, at, there(v)) by {
@@ -688,7 +688,7 @@ fn joined(of: &[String]) -> String {
     ensures
         r == (a@ == b@),
 )]
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a == b
 }
 
@@ -741,14 +741,14 @@ fn element_of(depth: usize) -> String {
     ensures
         forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> box_of(p, name@, args@),
 )]
-fn boxed(name: &str, args: Vec<Term>) -> Predicate {
+pub(crate) fn boxed(name: &str, args: Vec<Term>) -> Predicate {
     Predicate::settle(Predicate::truth(pure(name, args)))
 }
 
 verus! {
 
 /// Whether a plan is every event of some indices.
-spec fn reads_all(p: means::Plan, names: Seq<Seq<char>>) -> bool {
+pub(crate) open(crate) spec fn reads_all(p: means::Plan, names: Seq<Seq<char>>) -> bool {
     p matches means::Plan::Source { names: of, clock, window } && of == names && clock
         == means::Choice::Set(Clock::Time) && window is Run
 }
@@ -1985,7 +1985,7 @@ const fn order_of(order: reading::Order) -> Order {
     ensures
         r == meaning::ascii(text@),
 )]
-fn ascii(text: &str) -> bool {
+pub(crate) fn ascii(text: &str) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
             iter.seq() == text@,
@@ -2005,7 +2005,7 @@ fn ascii(text: &str) -> bool {
     ensures
         r == text@.contains(of),
 )]
-fn has_char(text: &str, of: char) -> bool {
+pub(crate) fn has_char(text: &str, of: char) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
             iter.seq() == text@,

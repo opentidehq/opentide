@@ -19,8 +19,8 @@ use vstd::prelude::*;
 use super::boxed;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    a_word, in_a_row, like_word, matched, middle, never_in_a_word, whole_word, word_expression,
-    worded, words_of,
+    self, a_word, in_a_row, like_word, matched, middle, never_in_a_word, whole_word,
+    word_expression, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -72,6 +72,10 @@ fn is(c: char) -> Option<Is> {
 
 /// Whether a letter is another's in some case that the index keeps apart: it lowers
 /// a text letter by letter, which makes `ς` and `σ`, or `µ` and `μ`, two.
+#[verus_spec(r =>
+    ensures
+        r == meaning::folds_apart(c),
+)]
 pub fn folds_apart(c: char) -> bool {
     matches!(c, 'İ' | 'ı' | 'ſ' | 'µ' | 'ẞ' | '\u{212a}' | '\u{212b}')
         || matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}')
@@ -110,11 +114,33 @@ fn cut(text: &str) -> Option<Vec<&str>> {
 }
 
 /// Whether a text surely has no word.
+#[verus_spec(r =>
+    ensures
+        r == (words_of(text@) == Some(Seq::<Seq<char>>::empty())),
+)]
 pub fn none(text: &str) -> bool {
-    cut(text).is_some_and(|words| words.is_empty())
+    let words = each_word(text);
+    proof! {
+        if words is Some {
+            let all = words->Some_0;
+            let own = all@.map_values(|word: String| word@);
+            assert(own.len() == all@.len());
+            assert(all@.len() == 0 ==> own =~= Seq::empty());
+        }
+    }
+    match words {
+        Some(words) => words.is_empty(),
+        None => false,
+    }
 }
 
 /// Whether a text may have no word: no character of it is surely in one.
+// unproved(library): what Unicode calls a letter
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::unsure(text@),
+)]
 pub fn doubtful(text: &str) -> bool {
     !text
         .chars()
@@ -122,8 +148,12 @@ pub fn doubtful(text: &str) -> bool {
 }
 
 /// Whether a text is one word, or nothing, by itself.
+#[verus_spec(r =>
+    ensures
+        r == (text@.len() == 0 || whole_word(text@)),
+)]
 pub fn plain(text: &str) -> bool {
-    text.is_empty() || cut(text).is_some_and(|words| words == [text])
+    text.chars().next().is_none() || whole(text)
 }
 
 /// The words of a text, each by itself.

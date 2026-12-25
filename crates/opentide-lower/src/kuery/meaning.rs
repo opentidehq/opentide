@@ -477,6 +477,19 @@ pub open spec fn matched(e: Env, own: Map<Text, Text>, v: Value, pattern: Text) 
 /// character that is not followed. Measured (`_analyze`), and not stated here.
 pub uninterp spec fn words_of(text: Text) -> Option<Seq<Text>>;
 
+/// Whether a text may have no word, by its characters: none of them is surely in
+/// one.
+pub uninterp spec fn unsure(text: Text) -> bool;
+
+/// Whether a character is "a letter that has two lower-case forms": the index
+/// lowers a text letter by letter, which keeps `ς` and `σ` apart.
+pub open spec fn folds_apart(c: char) -> bool {
+    ||| c == 'İ' || c == 'ı' || c == 'ſ' || c == 'µ' || c == 'ẞ'
+    ||| c == '\u{212a}' || c == '\u{212b}'
+    ||| '\u{370}' <= c <= '\u{3ff}'
+    ||| '\u{1f00}' <= c <= '\u{1fff}'
+}
+
 /// Some words with a space between them.
 pub open spec fn in_a_row(words: Seq<Text>) -> Text
     decreases words.len(),
