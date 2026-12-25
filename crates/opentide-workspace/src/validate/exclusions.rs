@@ -74,13 +74,15 @@ impl Default for Context {
     }
 }
 
-/// The datasets `visibility`, the merged `visibility.toml`, declares. `None`
-/// where it declares none or does not read, which is the `configuration`
-/// check's finding.
+/// The datasets `visibility`, the merged `visibility.toml`, declares, joined
+/// with those in use, so that a host's own (an editor's unsaved
+/// `visibility.toml`, a browser's supplied one) still count: a column either
+/// declares is known. `None` where the file declares none or does not read,
+/// which is the `configuration` check's finding; those in use stay.
 pub fn declared_datasets(visibility: Option<Node<'_>>) -> Option<Arc<DeclaredDatasets>> {
     let text = toml::to_string(&Json::from_node(visibility?)).ok()?;
     let declared = DeclaredDatasets::from_visibility(&text).ok()?;
-    (!declared.is_empty()).then(|| Arc::new(declared))
+    (!declared.is_empty()).then(|| Arc::new(datasets::current().union(&declared)))
 }
 
 /// The `[[tenants]]` names of each of `enabled` in the merged `platforms`
