@@ -95,7 +95,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 43] = [
+pub const FIXED: [Fixed; 44] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -592,5 +592,21 @@ pub const FIXED: [Fixed; 43] = [
                   push 2: rename 2 a
                   push 1: delete file a
                   merge 1",
+    },
+    Fixed {
+        bug: "A pull request that renamed a rule again put production's rule in a policy no \
+              state named, so it ran on after its disable (#4941).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 1: edit live a
+                  push 2: rename 3 a
+                  merge 2
+                  push 1: rename 2 a
+                  close 1
+                  daily cleanup
+                  push 3: disable a
+                  merge 3",
     },
 ];

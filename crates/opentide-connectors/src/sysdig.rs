@@ -3235,7 +3235,11 @@ async fn undo(
 /// each desired policy that still lacks it, and only when every join has
 /// landed is the old rule retired (sysdig-1.1, Replacement). A *tuning* joins
 /// none, whatever the block is now: its name is the tuned rule's, which would
-/// start to run (#4626). Nothing is done without one pending.
+/// start to run (#4626). Nor does a rule the block has another name or kind
+/// than, in a run that keeps it (row 3c): [`replace`] follows, whose rule joins
+/// them, and nothing is retired between the two. The rule may be production's,
+/// and the binding of the rule that takes its place would not say where it was
+/// put. Nothing is done without one pending.
 async fn finish(
     client: &Client<'_>,
     rule: &RuleDeploy,
@@ -3256,7 +3260,8 @@ async fn finish(
     let targets = async {
         let wanted = policy_refs(joins(rule))?;
         check_policies(client, rule, &wanted, outcome).await?;
-        if tuning {
+        let renamed = name != rule.name || tuning != rule.tuning;
+        if tuning || (client.kept.is_some() && renamed) {
             return Ok(Vec::new());
         }
         replacement_targets(client, rule).await
