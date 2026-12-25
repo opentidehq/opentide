@@ -47,7 +47,12 @@ const LISTS: usize = 4;
 #[verus_spec(r =>
     ensures
         r@.len() == all@.len(),
-        forall|i: int| 0 <= i < r@.len() ==> comes(#[trigger] r@[i], dialect, condition_say(searches@, all@, i)),
+        forall|i: int|
+            0 <= i < r@.len() ==> comes(
+                #[trigger] r@[i],
+                dialect,
+                condition_say(searches@, all@, i),
+            ),
         final(s).named() == old(s).named(),
 )]
 pub(super) fn conditions(
@@ -64,7 +69,12 @@ pub(super) fn conditions(
             n <= all@.len(),
             out@.len() == n,
             many == meaning::too_many(searches@, all@),
-            forall|i: int| 0 <= i < n ==> comes(#[trigger] out@[i], dialect, condition_say(searches@, all@, i)),
+            forall|i: int|
+                0 <= i < n ==> comes(
+                    #[trigger] out@[i],
+                    dialect,
+                    condition_say(searches@, all@, i),
+                ),
             s.named() == old(s).named(),
         decreases all@.len() - n
     ))]
@@ -213,7 +223,8 @@ pub(super) fn reached(searches: &[Search], pattern: Option<&str>) -> Vec<usize> 
             forall|i: int|
                 0 <= i < out@.len() ==> {
                     &&& (#[trigger] out@[i]) < n
-                    &&& out@[i] == meaning::reached(searches@.take(n as int), pattern_text(pattern))[i]
+                    &&& out@[i]
+                        == meaning::reached(searches@.take(n as int), pattern_text(pattern))[i]
                 },
         decreases searches@.len() - n
     ))]
@@ -305,7 +316,10 @@ fn expression(
         }
         Expr::Or(at, parts) => {
             let made = expressions(s, dialect, searches, parts, deep + 1);
-            proof_decl! { let ghost (made_are, each) = (made@, parts_say(searches@, parts@, (deep + 1) as nat)); }
+            proof_decl! {
+                let ghost made_are = made@;
+                let ghost each = parts_say(searches@, parts@, (deep + 1) as nat);
+            }
             let any = Predicate::some_of(made);
             let r = put(s, any, *at);
             proof! {
@@ -319,7 +333,10 @@ fn expression(
         }
         Expr::And(at, parts) => {
             let made = expressions(s, dialect, searches, parts, deep + 1);
-            proof_decl! { let ghost (made_are, each) = (made@, parts_say(searches@, parts@, (deep + 1) as nat)); }
+            proof_decl! {
+                let ghost made_are = made@;
+                let ghost each = parts_say(searches@, parts@, (deep + 1) as nat);
+            }
             let all = Predicate::all(made);
             let r = put(s, all, *at);
             proof! {
@@ -400,7 +417,12 @@ fn unlowered(s: &Session<'_>, at: ByteSpan) -> Predicate {
 #[verus_spec(r =>
     ensures
         r@.len() == parts@.len(),
-        forall|i: int| 0 <= i < r@.len() ==> comes(#[trigger] r@[i], dialect, expression_say(searches@, parts@[i], deep as nat)),
+        forall|i: int|
+            0 <= i < r@.len() ==> comes(
+                #[trigger] r@[i],
+                dialect,
+                expression_say(searches@, parts@[i], deep as nat),
+            ),
         final(s).named() == old(s).named(),
     decreases parts@,
 )]
@@ -417,7 +439,12 @@ fn expressions(
         invariant
             n <= parts@.len(),
             out@.len() == n,
-            forall|i: int| 0 <= i < n ==> comes(#[trigger] out@[i], dialect, expression_say(searches@, parts@[i], deep as nat)),
+            forall|i: int|
+                0 <= i < n ==> comes(
+                    #[trigger] out@[i],
+                    dialect,
+                    expression_say(searches@, parts@[i], deep as nat),
+                ),
             s.named() == old(s).named(),
         decreases parts@.len() - n
     ))]
@@ -565,7 +592,8 @@ fn search(s: &Session<'_>, dialect: Dialect, of: &Of, deep: usize) -> Predicate 
                     n <= fields@.len(),
                     made@.len() == n,
                     each == entries_say(fields@),
-                    forall|i: int| 0 <= i < n ==> comes(#[trigger] made@[i], dialect, nth_say(each, i)),
+                    forall|i: int|
+                        0 <= i < n ==> comes(#[trigger] made@[i], dialect, nth_say(each, i)),
                 decreases fields@.len() - n
             ))]
             while n < fields.len() {
@@ -616,7 +644,8 @@ fn search(s: &Session<'_>, dialect: Dialect, of: &Of, deep: usize) -> Predicate 
                     items@.len() != 1,
                     items@.len() > 1 ==> deep < LISTS && below == deep + 1,
                     each == items_say(items@, below),
-                    forall|i: int| 0 <= i < n ==> comes(#[trigger] made@[i], dialect, nth_say(each, i)),
+                    forall|i: int|
+                        0 <= i < n ==> comes(#[trigger] made@[i], dialect, nth_say(each, i)),
                 decreases items@.len() - n
             ))]
             while n < items.len() {
@@ -683,7 +712,6 @@ spec fn of_parts(searches: Seq<Search>, parts: Seq<Expr>) -> Seq<nat> {
 // `meaning` writes the sequences it joins with closures of its own, which the prover takes for
 // other sequences than those written here. That what has the same items joins to the same is said
 // of every one, so that it is found for those too.
-
 /// What `all` of the same outcomes comes to.
 proof fn lemma_all_alike(of: Seq<May>)
     ensures
@@ -825,9 +853,12 @@ proof fn lemma_or(searches: Seq<Search>, of: Expr, parts: Vec<Expr>, deep: nat)
         of matches Expr::Or(_, p) && p == parts,
         deep < DEEP,
     ensures
-        forall|q: Asked, f|
-            #[trigger] any_say(parts@.len(), parts_say(searches, parts@, deep + 1))(q)(f)
-                ==> expression_say(searches, of, deep)(q)(f),
+        forall|q: Asked, f| #[trigger]
+            any_say(parts@.len(), parts_say(searches, parts@, deep + 1))(q)(f) ==> expression_say(
+                searches,
+                of,
+                deep,
+            )(q)(f),
 {
     let each = parts_say(searches, parts@, deep + 1);
     assert forall|q: Asked, f| #[trigger] any_say(parts@.len(), each)(q)(f) implies expression_say(
@@ -845,9 +876,12 @@ proof fn lemma_and(searches: Seq<Search>, of: Expr, parts: Vec<Expr>, deep: nat)
         of matches Expr::And(_, p) && p == parts,
         deep < DEEP,
     ensures
-        forall|q: Asked, f|
-            #[trigger] all_say(parts@.len(), parts_say(searches, parts@, deep + 1))(q)(f)
-                ==> expression_say(searches, of, deep)(q)(f),
+        forall|q: Asked, f| #[trigger]
+            all_say(parts@.len(), parts_say(searches, parts@, deep + 1))(q)(f) ==> expression_say(
+                searches,
+                of,
+                deep,
+            )(q)(f),
 {
     let each = parts_say(searches, parts@, deep + 1);
     assert forall|q: Asked, f| #[trigger] all_say(parts@.len(), each)(q)(f) implies expression_say(
@@ -865,8 +899,8 @@ proof fn lemma_name(searches: Seq<Search>, of: Expr, name: Text, n: int, deep: n
         of matches Expr::Name(word) && word.text@ == name,
         meaning::is_named(searches, name, n),
     ensures
-        forall|q: Asked|
-            #[trigger] expression_say(searches, of, deep)(q) == meaning::search(q, searches[n].of, 0),
+        forall|q: Asked| #[trigger]
+            expression_say(searches, of, deep)(q) == meaning::search(q, searches[n].of, 0),
 {
     let m = choose|m: int| meaning::is_named(searches, name, m);
     assert(meaning::is_named(searches, name, m));
@@ -887,12 +921,7 @@ spec fn picked_say(searches: Seq<Search>, places: Seq<int>) -> Each {
 
 /// What a selector says: of the searches that its pattern reaches, all or one, and a product's
 /// answer where it reaches none.
-spec fn selector(
-    q: Asked,
-    searches: Seq<Search>,
-    pattern: Option<Text>,
-    every: bool,
-) -> May {
+spec fn selector(q: Asked, searches: Seq<Search>, pattern: Option<Text>, every: bool) -> May {
     let places = meaning::reached(searches, pattern);
     let says = outcomes(q, places.len(), picked_say(searches, places));
     if places.len() == 0 {
@@ -920,8 +949,9 @@ proof fn lemma_selector(
     deep: nat,
 )
     requires
-        of matches Expr::Selector { every: e, pattern: p, .. } && e == every
-            && meaning::pattern_of(p) == pattern,
+        of matches Expr::Selector { every: e, pattern: p, .. } && e == every && meaning::pattern_of(
+            p,
+        ) == pattern,
     ensures
         forall|q: Asked| #[trigger]
             expression_say(searches, of, deep)(q) == selector(q, searches, pattern, every),
@@ -1026,10 +1056,8 @@ proof fn lemma_every(of: Of, fields: Vec<Field>, deep: nat)
     requires
         of matches Of::Every(_, f) && f == fields,
     ensures
-        forall|q: Asked, f|
-            #[trigger] all_say(fields@.len(), entries_say(fields@))(q)(f) ==> search_say(of, deep)(
-                q,
-            )(f),
+        forall|q: Asked, f| #[trigger]
+            all_say(fields@.len(), entries_say(fields@))(q)(f) ==> search_say(of, deep)(q)(f),
 {
     hide(meaning::entry_says);
     let each = entries_say(fields@);
@@ -1067,11 +1095,8 @@ proof fn lemma_either_many(of: Of, items: Vec<Of>, deep: nat, below: nat)
         items@.len() > 1 ==> deep < LISTS && below == deep + 1,
         items@.len() <= 1 ==> below == deep,
     ensures
-        forall|q: Asked, f|
-            #[trigger] any_say(items@.len(), items_say(items@, below))(q)(f) ==> search_say(
-                of,
-                deep,
-            )(q)(f),
+        forall|q: Asked, f| #[trigger]
+            any_say(items@.len(), items_say(items@, below))(q)(f) ==> search_say(of, deep)(q)(f),
 {
     let each = items_say(items@, below);
     assert forall|q: Asked, f| #[trigger] any_say(items@.len(), each)(q)(f) implies search_say(
