@@ -63,6 +63,7 @@ use crate::value::Value;
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{amount_of, columns_of, names_of, plan_of, term_of};
+use crate::work::compare_key;
 
 /// The points of a `fill`.
 #[verus_verify]
@@ -679,6 +680,7 @@ fn add_points(
     grid: &Grid,
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
+    compare_key(w.budget, own, of_input.0.len())?;
     let there = points_of(p, of_input.0, of_input.1, own);
     let mut out: Vec<Line> = Vec::new();
     let mut k: u64 = 0;

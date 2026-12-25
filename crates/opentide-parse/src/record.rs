@@ -74,12 +74,12 @@ pub(crate) struct Recorder {
 
 #[verus_verify]
 impl Recorder {
-    /// No events, no node open.
+    /// No events, no node open, and room for `events` of them.
     #[verus_spec(r => ensures r.inv(), r.errors() == Seq::<ErrorKind>::empty())]
-    pub(crate) fn new() -> Self {
+    pub(crate) fn with_room(events: usize) -> Self {
         proof_with! { eff: Ghost(Seq::empty()) }
         let r = Recorder {
-            events: Vec::new(),
+            events: Vec::with_capacity(events),
             frames: vec![Frame {
                 pos: 0,
                 child: NONE,

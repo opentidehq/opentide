@@ -35,11 +35,11 @@ use crate::keyed::all_again;
 #[cfg(verus_keep_ghost)]
 use crate::picks::numbers_of;
 use crate::picks::order;
+#[cfg(verus_keep_ghost)]
+use crate::sorting::{below, first};
 use crate::standing::{Way, in_order};
 #[cfg(verus_keep_ghost)]
-use crate::standing::{
-    below, by_place, first, lemma_sorted, lemma_stands, places_of, runs, stands,
-};
+use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs, stands};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};

@@ -22,7 +22,7 @@ use crate::given::{Ended, Environment, Lacks};
 use crate::scope::{Here, Scope};
 
 /// The steps an evaluation may take when nobody says how many. A step is a
-/// plan, a term, a test or 4 KB made: this many take some seconds.
+/// plan, a term, a test or 1 KB made: this many take some seconds.
 #[verus_verify]
 pub const DEFAULT_BUDGET: u64 = 20_000_000;
 
@@ -115,7 +115,7 @@ impl Budget {
             r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
     {
         self.leave(self.held().saturating_add(bytes))?;
-        self.spend(bytes / 4096)
+        self.spend(bytes / 1024)
     }
 
     /// Takes the steps of making this many rows, which take memory too.

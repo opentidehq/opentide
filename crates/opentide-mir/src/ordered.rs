@@ -40,9 +40,11 @@ use crate::rows::{lemma_more_rows, lemma_no_rows, rows_give};
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
 use crate::scope::{Here, Scope};
+#[cfg(verus_keep_ghost)]
+use crate::sorting::{below, first};
 use crate::standing::{Way, in_order};
 #[cfg(verus_keep_ghost)]
-use crate::standing::{below, by_place, first, lemma_sorted, lemma_stands, places_of, runs};
+use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs};
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};

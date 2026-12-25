@@ -627,7 +627,7 @@ fn keep_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
         }
     };
     proof_decl! { let ghost parted = grouping_of(found); }
-    let Grouping { groups, alone } = found;
+    let Grouping { groups, alone, .. } = found;
     let groups = last_first(groups);
     let stay = of_groups(w, p, (&ways, of), rows, &groups, at);
     proof_decl! { let ghost then = to_stood(stay); }
