@@ -395,7 +395,8 @@ impl Kql<'_> {
                     return Expressed::Value(term, ty);
                 }
                 let table = self.tabular(&body, env);
-                self.scalar(table)
+                let text = self.text(of.syntax()).to_owned();
+                self.scalar(table, &text)
             }
             Expr::NameRef(of) => {
                 let Some(name) = of.name() else {
@@ -427,7 +428,8 @@ impl Kql<'_> {
         }
     }
 
-    /// An expression nobody lowers: a box over the whole row.
+    /// An expression nobody lowers: a box over the whole row. Its type is not
+    /// known, so `parse_json` of it has to read a text.
     fn lost(&self, node: &opentide_kql::SyntaxNode, name: &str) -> Expressed {
         let text = self.text(node).to_owned();
         Expressed::Value(
@@ -436,7 +438,7 @@ impl Kql<'_> {
                 Why::Unsupported,
                 vec![BoxArgument::Of(Term::text(&text)), BoxArgument::Row],
             )),
-            Type::Dyn,
+            Type::Unknown,
         )
     }
 
@@ -457,7 +459,7 @@ impl Kql<'_> {
             }
             Some(Bound::Tabular(..) | Bound::Plan(..)) => {
                 let table = self.table_named(name, at, env);
-                self.scalar(table)
+                self.scalar(table, name)
             }
             Some(Bound::Function(..)) => self.function(name, at, &[], env, row),
             Some(Bound::Root) | None => Expressed::Value(
@@ -481,7 +483,7 @@ impl Kql<'_> {
         if !self.may_expand() {
             return Expressed::Value(
                 Term::boxed(Boxed::new(name, Why::Unsupported, vec![BoxArgument::Row])),
-                Type::Dyn,
+                Type::Unknown,
             );
         }
         self.enter(name, at);
@@ -495,12 +497,12 @@ impl Kql<'_> {
     }
 
     /// The first column of a table's one row.
-    fn scalar(&mut self, table: Table) -> Expressed {
+    fn scalar(&mut self, table: Table, text: &str) -> Expressed {
         let Some((name, ty)) = table.columns.first().cloned() else {
-            return Expressed::Value(
-                Term::boxed(Boxed::new("toscalar", Why::Unsupported, vec![])),
-                Type::Dyn,
-            );
+            // No plan reads the table, so the box says what is in it.
+            let text = vec![BoxArgument::Of(Term::text(text))];
+            let of = Boxed::new("toscalar", Why::Unsupported, text);
+            return Expressed::Value(Term::boxed(of), Type::Unknown);
         };
         let plan = format!("scalar::{}", self.number());
         let plan = self.s.plan(&plan, table.plan, true);
@@ -701,7 +703,7 @@ impl Kql<'_> {
                         Why::Unsupported,
                         vec![BoxArgument::Of(a), BoxArgument::Of(b)],
                     )),
-                    Type::Dyn,
+                    Type::Unknown,
                 );
             }
         };
@@ -1435,11 +1437,21 @@ impl Kql<'_> {
                 }
                 Some(Expressed::Value(Term::call("concat", parts), Type::Str))
             }
-            // The digits are a whole number that the query writes.
-            ("round", [value, digits]) if whole_of(&self.term(digits, env, row).0).is_none() => {
-                let value = self.term(value, env, row).0;
+            ("round", [value, digits]) => {
+                // Read once: a call in a call would double with each level.
+                let (value, ty) = self.term(value, env, row);
                 let digits = self.term(digits, env, row).0;
-                Some(self.not_lowered(name, vec![value, digits], Type::Real))
+                // The digits are a whole number that the query writes.
+                if whole_of(&digits).is_none() {
+                    return Some(self.not_lowered(name, vec![value, digits], Type::Real));
+                }
+                let value = if ty.is_number() {
+                    value
+                } else {
+                    self.converted(value, ty, Type::Real)
+                };
+                let made = self.made("function", name, vec![(value, None), (digits, None)]);
+                Some(Expressed::Value(made, Type::Real))
             }
             ("bin" | "floor", [value, width]) => {
                 let (value, ty) = self.term(value, env, row);
@@ -1449,7 +1461,8 @@ impl Kql<'_> {
                 } else {
                     (value, ty)
                 };
-                // A text or a time is no width: Kusto refuses it, and no term holds it.
+                // A text is no width: Kusto refuses it. It takes a time, which no term
+                // holds as one.
                 let no_width = width
                     .as_constant()
                     .is_some_and(|(of, _)| matches!(of.kind, Is::List(_) | Is::Null));
@@ -1651,7 +1664,7 @@ impl Kql<'_> {
         let Some((definition, scope)) = self.entered(name, args, None, env, row) else {
             return Expressed::Value(
                 Term::boxed(Boxed::new(name, Why::Unsupported, vec![BoxArgument::Row])),
-                Type::Dyn,
+                Type::Unknown,
             );
         };
         self.expanded(name, at, |kql| match definition.body() {
@@ -1661,11 +1674,12 @@ impl Kql<'_> {
                     return Expressed::Value(term, ty);
                 }
                 let table = kql.tabular(&body, &scope);
-                kql.scalar(table)
+                let text = kql.text(body.syntax()).to_owned();
+                kql.scalar(table, &text)
             }
             _ => Expressed::Value(
                 Term::boxed(Boxed::new(name, Why::Unsupported, vec![])),
-                Type::Dyn,
+                Type::Unknown,
             ),
         })
     }

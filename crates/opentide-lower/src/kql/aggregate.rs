@@ -295,7 +295,7 @@ impl Kql<'_> {
         }
         of.push(BoxArgument::Row);
         let of = Boxed::new(name, Why::Unsupported, of);
-        Expressed::Value(Term::boxed(of), Type::Dyn)
+        Expressed::Value(Term::boxed(of), Type::Unknown)
     }
 
     /// The columns an item gives: several, for `arg_max(t, a, b)`.
