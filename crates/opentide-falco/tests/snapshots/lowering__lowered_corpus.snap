@@ -2,4 +2,4 @@
 source: crates/opentide-falco/tests/lowering.rs
 expression: "digest(parts.into_iter().flat_map(|(_, lines)| lines))"
 ---
-18051 texts, FNV-1a 5358e261c9706852
+18055 texts, FNV-1a 0eef5147b8a2c24c

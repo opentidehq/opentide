@@ -417,13 +417,15 @@ fn byte(bytes: &[u8], at: usize) -> Option<u8> {
 #[verus_spec(r => ensures (r is Some) == g::stopped(bytes@, from as int, to as int))]
 fn stop_in(bytes: &[u8], from: usize, to: usize) -> Option<usize> {
     let mut at = from;
+    let end = if to < bytes.len() { to } else { bytes.len() };
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= at,
+            end == if to < bytes@.len() { to as int } else { bytes@.len() as int },
             forall|k: int| from <= k < at && k < bytes@.len() ==> !g::stop(#[trigger] bytes@[k]),
-        decreases to - at,
+        decreases end - at,
     ))]
-    while at < to && at < bytes.len() {
+    while at < end {
         if matches!(bytes[at], 11 | 12) {
             proof! {
                 reveal(g::stopped);
@@ -824,10 +826,12 @@ impl<'i> P<'i> {
         }
     }
 
-    /// Records that libsinsp's descent is too deep, unless it failed before.
+    /// Records that libsinsp's descent is too deep, unless it failed before: only
+    /// where it is at the limit, or enters its last frame.
     #[verus_spec(
         requires
             sound(*old(self)),
+            old(self).refusal is None ==> old(self).depth + 1 >= LIBSINSP_MAX_DEPTH,
         ensures
             held(*final(self)),
             final(self).tree == old(self).tree,
@@ -1229,7 +1233,7 @@ fn leads(p: &P<'_>) -> bool {
         reveal(g::leads);
     }
     (word(p, "and") || word(p, "or"))
-        && matches!(byte_after(p), Some(b' ' | b'\t' | b'\n' | b'\r' | b'('))
+        && matches!(byte_after(p), Some(b) if libsinsp_blank(b) || b == b'(')
 }
 
 /// `parse_or`; after `lead`, the condition goes on from libsinsp's loop of
@@ -2821,11 +2825,18 @@ mod tests {
         assert_eq!(texts.len(), 41_371);
     }
 
-    /// libsinsp's `lex_blank` skips a backspace, so a tuning may start with
-    /// one, as any condition may.
+    /// libsinsp's `lex_blank` skips a backspace.
     #[test]
-    fn a_tuning_may_start_with_a_backspace() {
-        for text in ["\u{8}or m", " \u{8} and (m)", "or m", "\u{8}m"] {
+    fn a_backspace_is_a_blank_before_and_after_a_tunings_keyword() {
+        for text in [
+            "\u{8}or m",
+            " \u{8} and (m)",
+            "or m",
+            "\u{8}m",
+            "and\u{8}m",
+            "or\u{8}(m)",
+            " and\u{8}not m",
+        ] {
             assert_eq!(debug_refusal(text), None, "{text:?}");
         }
         for text in ["\u{b}or m", "\u{8}or (", "\u{8})"] {

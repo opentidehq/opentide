@@ -177,8 +177,7 @@ pub(crate) open spec fn accepts(x: Text, tunes: bool) -> bool {
 #[verifier::opaque]
 pub(crate) open spec fn leads(x: Text, i: int) -> bool {
     &&& word(x, i, "and"@) || word(x, i, "or"@)
-    &&& byte(x.b, end(x, i)) matches Some(c) && (c == 0x20 || c == 0x09 || c == 0x0a || c == 0x0d
-        || c == 0x28)
+    &&& byte(x.b, end(x, i)) matches Some(c) && (blank(c) || c == 0x28)
 }
 
 /// A tuning: `parse_or` and `parse_and` after the tuned rule's condition.

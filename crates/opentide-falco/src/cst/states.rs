@@ -104,12 +104,16 @@ pub(super) open spec fn gated(new: P<'_>, old: P<'_>) -> bool {
     &&& lost(old) || failed(new) == !reached(old)
 }
 
-/// One frame deeper.
+/// One frame deeper, or at the limit.
 pub(super) open spec fn entered(new: P<'_>, old: P<'_>) -> bool {
     &&& follows(new, old)
     &&& new.tree == old.tree
     &&& new.end == old.end
-    &&& lost(old) || cut(new) || !failed(new) && new.depth == old.depth + 1
+    &&& lost(old) || if cut(new) {
+        old.depth + 1 >= LIBSINSP_MAX_DEPTH
+    } else {
+        !failed(new) && new.depth == old.depth + 1
+    }
 }
 
 /// One frame up.

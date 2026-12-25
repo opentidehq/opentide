@@ -525,7 +525,7 @@ pub(crate) fn leading_bool_op(text: &str) -> Option<(usize, usize)> {
     let start = text.len() - rest.len();
     for kw in ["and", "or"] {
         if let Some(after) = rest.strip_prefix(kw)
-            && after.starts_with([' ', '\t', '\n', '\r', '('])
+            && after.starts_with([' ', '\t', '\u{8}', '\n', '\r', '('])
         {
             return Some((start, start + kw.len()));
         }
