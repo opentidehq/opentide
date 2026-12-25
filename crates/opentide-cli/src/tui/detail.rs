@@ -964,6 +964,37 @@ mod tests {
     }
 
     #[test]
+    fn each_severity_has_its_place_its_colour_and_its_count() {
+        let order = ["error", "warning", "advisory", "note", "other"];
+        assert_eq!(order.map(rank), [0, 1, 2, 3, 4]);
+        let colours = order.map(|severity| severity_style(severity).fg);
+        assert_eq!(
+            colours,
+            [
+                Some(Color::Red),
+                Some(Color::Yellow),
+                Some(Color::Magenta),
+                Some(Color::Blue),
+                None
+            ]
+        );
+        let findings: Vec<Finding> = [(1, "error"), (2, "warning"), (3, "advisory"), (4, "note")]
+            .into_iter()
+            .flat_map(|(count, severity)| std::iter::repeat_n(severity, count))
+            .map(|severity| Finding {
+                severity: severity.into(),
+                ..finding(Some(8), None, From::LanguageServer)
+            })
+            .collect();
+        let shown: Vec<&Finding> = findings.iter().collect();
+        let lines = findings_summary(&shown, Path::new("ws"), Path::new("ws"));
+        assert_eq!(
+            plain(&lines[0]),
+            "✗ 1  ! 2  ! 3  · 4  on line 8  · n next finding, p previous"
+        );
+    }
+
+    #[test]
     fn a_long_line_folds_with_the_underline_on_its_own_text() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("long.yaml");

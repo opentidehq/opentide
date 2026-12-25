@@ -3070,4 +3070,39 @@ mod tests {
             "{done:?}"
         );
     }
+
+    /// Without a lint run no file name was judged: a change of name reaches no
+    /// file where `lint.toml` turns the file names off, and cannot be told where
+    /// it does not.
+    #[test]
+    fn a_change_of_name_reaches_no_file_name_that_is_not_checked() {
+        for (lint_toml, reached) in [
+            ("[filenames]\nenabled = false\n", Some(vec![])),
+            ("[filenames]\nenabled = true\n", None),
+        ] {
+            let object = |name: &str| {
+                format!("name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n")
+            };
+            let fs = Arc::new(MemoryFs::new());
+            fs.write("/ws/.opentide/configurations/lint.toml", lint_toml);
+            let path = PathBuf::from("/ws/objects/rules/1.yaml");
+            fs.write(&path, object("One"));
+            let mut ws = Workspace::open(
+                Arc::clone(&fs) as Arc<dyn FileSystem>,
+                Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from("/ws")),
+                        cwd: PathBuf::from("/ws"),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap();
+            let _ = ws.has_duplicate_ids();
+            let _ = ws.validate_vocabularies();
+            fs.write(&path, object("Uno"));
+            let done = ws.invalidate(&[Change::changed(&path)]).unwrap();
+            assert_eq!(done.renamed.map(|to| to.restemmed), reached, "{lint_toml}");
+        }
+    }
 }

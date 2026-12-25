@@ -268,6 +268,68 @@ mod lint {
         assert_eq!(report.outcome.as_deref(), Some("1 finding in 1 file"));
     }
 
+    /// A comment's findings follow the file `--fix` renames.
+    #[test]
+    fn a_comment_counts_in_a_file_that_fix_renames() {
+        let fs = workspace();
+        fs.write(
+            "/ws/objects/rules/rule-0001.yaml",
+            format!(
+                "name: Sentinel KQL Rule\n\
+                 metadata: # opentide:allow metadata_recommended -- one team\n  uuid: {U1}\n\
+                 configurations: {{}} # opentide:allow recommended_fields\nresponse: {{}}\n"
+            ),
+        );
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        let path = "objects/rules/sentinel-kql-rule.yaml";
+        assert_eq!(report.fixed, 1);
+        let mut found = codes(&report);
+        found.sort_unstable();
+        assert_eq!(
+            found,
+            [("allow_reason_missing", path), ("filename_mismatch", path)]
+        );
+        let allowed: Vec<(&str, &str, usize)> = report
+            .allowed
+            .iter()
+            .map(|one| (one.finding.path(), one.reason.as_str(), one.comment_line))
+            .collect();
+        assert!(!allowed.is_empty());
+        for one in allowed {
+            assert_eq!(one, (path, "one team", 2));
+        }
+    }
+
+    /// A lint that needs the declared tables may have been skipped, so its
+    /// comment is not called unused; one that reads the file alone was run.
+    #[test]
+    fn a_comment_on_a_lint_that_may_be_skipped_is_not_unused() {
+        for (code, expected) in [
+            ("kql_table_not_declared", None),
+            ("name_missing", Some("allow_unused")),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                rule(U1, "A").replacen(
+                    "name: A",
+                    &format!("name: A # opentide:allow {code} -- why"),
+                    1,
+                ),
+            );
+            let report = run(&fs, &LintConfig::default(), &options());
+            let found: Vec<&str> = report.findings.iter().map(LintFinding::code).collect();
+            assert_eq!(found, expected.into_iter().collect::<Vec<_>>(), "{code}");
+        }
+    }
+
     #[test]
     fn fix_renames_through_the_writer_and_reports_where_the_file_went() {
         let fs = workspace();
@@ -1682,6 +1744,128 @@ mod lint {
         assert!(!report.outcome_ok);
     }
 
+    /// The queries check's engine, standing in: one code, as a warning and as a note.
+    struct Both(&'static str);
+
+    impl opentide_workspace::lint::LintQueryCheck for Both {
+        fn check(
+            &self,
+            _: &Path,
+            relative: &str,
+            uuid: Option<&str>,
+            _: &str,
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            let found = [Severity::Warning, Severity::Info].map(|severity| {
+                let engine = opentide_workspace::Diagnostic::new(self.0, severity, "finding");
+                LintFinding::from_engine(relative, uuid, engine)
+            });
+            Ok(found.into())
+        }
+    }
+
+    /// What the engine reports as a note is the lint's note case: its level is the
+    /// case's, and the outcome counts each level by its name.
+    #[test]
+    fn a_note_of_the_engine_has_the_level_of_the_note_case() {
+        let fs = workspace();
+        fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        let run = |code: &'static str, lint_toml: &str| {
+            let engine = Both(code);
+            let options = LintOptions {
+                checks: vec![LintCheck::Queries],
+                query_check: Some(&engine),
+                ..options()
+            };
+            run(&fs, &config(lint_toml), &options)
+        };
+        let report = run("lucene_bare_term", "");
+        let mut levels: Vec<&str> = report.findings.iter().map(LintFinding::severity).collect();
+        levels.sort_unstable();
+        assert_eq!(levels, ["info", "warning"]);
+        // A lint without a note case has one level, whatever the engine said.
+        let report = run(
+            "kql_unscoped_search",
+            "[codes]\nkql_unscoped_search = \"advisory\"\n",
+        );
+        assert_eq!(report.outcome.as_deref(), Some("2 findings in 1 file"));
+    }
+
+    /// The outcome counts advisories, one or several.
+    #[test]
+    fn the_outcome_names_advisories_in_the_plural() {
+        let outcome = |codes: &'static [&'static str]| {
+            let fs = workspace();
+            fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+            let engine = Engine(codes);
+            let options = LintOptions {
+                checks: vec![LintCheck::Queries],
+                query_check: Some(&engine),
+                ..options()
+            };
+            let lint_toml = "[codes]\nkql_unscoped_search = \"advisory\"\nkql_table_not_declared = \"advisory\"\n\
+                             kql_join_summarize_before_project = \"warning\"\n";
+            run(&fs, &config(lint_toml), &options).outcome.unwrap()
+        };
+        assert_eq!(
+            outcome(&["kql_unscoped_search", "kql_join_summarize_before_project"]),
+            "2 findings in 1 file · 1 warning, 1 advisory"
+        );
+        assert_eq!(
+            outcome(&[
+                "kql_unscoped_search",
+                "kql_table_not_declared",
+                "kql_join_summarize_before_project"
+            ]),
+            "3 findings in 1 file · 1 warning, 2 advisories"
+        );
+    }
+
+    /// A field path names a platform only under `configurations`.
+    #[test]
+    fn the_platform_of_a_finding_is_its_blocks() {
+        use opentide_workspace::lint::levels::block_platform;
+        let path = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
+        for (keys, platform) in [
+            (&["configurations", "splunk", "query"][..], Some("splunk")),
+            (&["configurations", "splunk"], Some("splunk")),
+            (&["configurations"], None),
+            (&["metadata", "tlp"], None),
+            (&[], None),
+        ] {
+            assert_eq!(block_platform(&path(keys)), platform, "{keys:?}");
+        }
+    }
+
+    /// Only a condition on the priority makes a rule's levels follow another file.
+    #[test]
+    fn levels_follow_objectives_where_a_condition_reads_the_priority() {
+        use opentide_workspace::lint::levels::Levels;
+        for (condition, follows) in [
+            ("objective_priority = [\"High\"]", true),
+            ("severity = [\"High\"]", false),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/.opentide/configurations/lint.toml",
+                format!("[[overrides]]\nname = \"it\"\nconditions = {{ {condition} }}\ncodes = {{ performance = \"off\" }}\n"),
+            );
+            let workspace = Workspace::open(
+                Arc::new(fs) as Arc<dyn FileSystem>,
+                opentide_workspace::Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from(ROOT)),
+                        cwd: PathBuf::from(ROOT),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap();
+            let levels = Levels::of_configuration(&workspace);
+            assert_eq!(levels.follows_objectives(), follows, "{condition}");
+        }
+        assert!(!Levels::default().follows_objectives());
+    }
+
     #[test]
     fn names_taken_by_the_uuid_prefix_take_a_counter() {
         let fs = workspace();
@@ -2096,6 +2280,64 @@ mod lint {
         );
     }
 
+    /// The workspace of [`readers`] with these files in its configuration folder.
+    fn configured(files: &[(&str, &str)]) -> Workspace {
+        let fs = Arc::new(readers());
+        for (path, text) in files {
+            fs.write(format!("/ws/.opentide/configurations/{path}"), *text);
+        }
+        let roots = RootOptions {
+            repo: Some(ROOT.into()),
+            cwd: ROOT.into(),
+            ..RootOptions::default()
+        };
+        Workspace::open(fs, opentide_workspace::Options { roots }).unwrap()
+    }
+
+    /// `--plan` knows it too, and has one row for the lint, not one for each case.
+    #[test]
+    fn a_plan_has_an_unknown_table_at_the_level_the_workspace_gives_it() {
+        let row = |files: &[(&str, &str)]| {
+            let file = Path::new("/ws/objects/rules/a.yaml");
+            let plan = configured(files).lint_plan(&LintConfig::default(), file, None);
+            let plan = plan.unwrap();
+            let lints = plan.blocks[0].lints.iter();
+            lints
+                .filter(|lint| lint.code == "kql_unknown_table")
+                .map(|lint| (lint.level, lint.from.clone()))
+                .collect::<Vec<_>>()
+        };
+        let none = "default: the workspace has no visibility.toml".to_owned();
+        assert_eq!(row(&[]), [("info", none)]);
+        assert_eq!(
+            row(&[("visibility.toml", "")]),
+            [("warning", "default".to_owned())]
+        );
+    }
+
+    /// The levels a host asks for know whether the workspace has a
+    /// `visibility.toml`, or are told that it supplies one.
+    #[test]
+    fn an_unknown_table_is_a_note_for_a_host_until_there_is_a_visibility_toml() {
+        use opentide_workspace::lint::Levels;
+        let level = |levels: &Levels| {
+            let found = levels.level_of(None, "kql_unknown_table", false, &[], None);
+            found.unwrap().level.name()
+        };
+        let levels = |files: &[(&str, &str)]| Levels::of_configuration(&configured(files));
+        let settings = ("lint.toml", "[codes]\nkql_unknown_table = \"advisory\"\n");
+        assert_eq!(level(&levels(&[])), "info");
+        assert_eq!(level(&levels(&[("visibility.toml", "")])), "warning");
+        assert_eq!(level(&levels(&[settings])), "advisory");
+        assert_eq!(level(&levels(&[]).supplied(true)), "warning");
+        assert_eq!(level(&levels(&[]).supplied(false)), "info");
+        // Supplying none takes nothing from a workspace that has one, and
+        // supplying one leaves the settings.
+        let has = levels(&[("visibility.toml", "")]);
+        assert_eq!(level(&has.supplied(false)), "warning");
+        assert_eq!(level(&levels(&[settings]).supplied(true)), "advisory");
+    }
+
     /// The language server's lint (#926): `lint_file`'s findings on the
     /// files it names, or on every object file, in one run that reads the
     /// objects from the workspace's own parse.
@@ -2140,6 +2382,10 @@ mod lint {
         assert_eq!(shown(&on_disk), expected);
         assert_eq!(
             shown(&workspace.editor_lint(Some(std::slice::from_ref(&v2)), None)),
+            expected
+        );
+        assert_eq!(
+            shown(&workspace.lint_file(&LintConfig::default(), &v2, None)),
             expected
         );
         // A run over every file places its findings in the parse's text: no

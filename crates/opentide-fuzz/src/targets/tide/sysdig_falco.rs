@@ -866,10 +866,7 @@ fn rule_hovers(text: &str, files: &[(String, String)], snapshots: Option<&Tenant
             .as_str()
             .map(str::to_owned);
         let expected = expected_hover(question, what);
-        if !hover
-            .as_deref()
-            .is_some_and(|hover| documents(hover, &expected))
-        {
+        if !documents(hover.as_deref().unwrap_or_default(), &expected) {
             known::fail(
                 "sysdig_falco_workspace_hover",
                 &format!(

@@ -768,6 +768,148 @@ mod tests {
         assert!(text.contains("\"soc\": \"2\""), "{text}");
     }
 
+    /// Commits the shard of `lab`'s id `ids.0`, then of `ids.1`.
+    fn two_commits(root: &Path, ids: (&str, &str)) {
+        git_in(root, &["init", "-q"]);
+        write(
+            root,
+            &shard(&format!("{{\"crowdstrike\": {{\"lab\": \"{}\"}}}}", ids.0)),
+        );
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        write(
+            root,
+            &shard(&format!("{{\"crowdstrike\": {{\"lab\": \"{}\"}}}}", ids.1)),
+        );
+        git_in(root, &["commit", "-qam", "ours"]);
+    }
+
+    /// A shard the replay cannot write fails the run with the system's words.
+    #[test]
+    fn a_shard_that_cannot_be_written_fails_the_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        two_commits(root, ("1", "2"));
+        // A folder stands where the tip's shard goes.
+        let tip = root.join(DEPLOYMENT_STATES).join(format!("{UUID}.json"));
+        std::fs::remove_file(&tip).unwrap();
+        std::fs::create_dir(&tip).unwrap();
+        let refused = std::fs::write(&tip, "x").unwrap_err();
+        let failed = report(root, &no_env(), "HEAD");
+        assert_eq!(failed.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            failed.outcome.message,
+            format!("Could not replay HEAD: {refused}")
+        );
+    }
+
+    /// A root key this version does not read, added by the commit, reaches
+    /// the tip's shard; one the tip already has keeps the tip's value.
+    #[test]
+    fn a_root_key_the_commit_added_reaches_the_tips_shard() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        two_commits(root, ("1", "2"));
+        let with = |keys: &str| {
+            shard("{\"crowdstrike\": {\"lab\": \"3\"}}")
+                .replace("\"schema\"", &format!("{keys}, \"schema\""))
+        };
+        write(root, &with("\"added\": \"ours\", \"held\": \"ours\""));
+        git_in(root, &["commit", "-qam", "keys"]);
+        write(root, &with("\"held\": \"tip\""));
+        replay(root, &no_env(), "HEAD").unwrap();
+        let text =
+            std::fs::read_to_string(root.join(DEPLOYMENT_STATES).join(format!("{UUID}.json")))
+                .unwrap();
+        let found: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(found["added"], "ours", "{text}");
+        assert_eq!(found["held"], "tip", "{text}");
+    }
+
+    /// An inflight record the commit holds that is not UTF-8 fails the
+    /// replay, naming it: nothing is guessed.
+    #[test]
+    fn an_inflight_record_that_is_not_utf8_fails_the_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git_in(root, &["init", "-q"]);
+        git_in(root, &["commit", "-qm", "base", "--allow-empty"]);
+        let relative = format!("{RECORDS}/{UUID}.json");
+        std::fs::create_dir_all(root.join(RECORDS)).unwrap();
+        std::fs::write(root.join(&relative), b"\xff").unwrap();
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "ours"]);
+        let ReplayError::State(error) = replay(root, &no_env(), "HEAD").unwrap_err() else {
+            panic!("a record that does not read");
+        };
+        assert_eq!(error.code, "deployment_state_shape");
+        assert_eq!(error.message, format!("{relative} is not UTF-8"));
+    }
+
+    /// A macros record the commit created is added beside what the tip's own
+    /// record holds: the commit had nothing before, so it removes nothing.
+    #[test]
+    fn a_macros_record_the_commit_added_keeps_the_tips_own_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let relative = format!("{MACROS_RECORDS}/prod.json");
+        let path = root.join(&relative);
+        let file = |name: &str, number: u64| {
+            let text = format!(
+                "{{\"entries\": [{{\"app\": \"search\", \"arity\": 0, \"changes\": [{{\"number\": {number}, \"platform\": \"github\", \"recorded_at\": \"2026-12-21T10:00:00+00:00\", \"url\": \"https://example.test/{number}\"}}], \"name\": \"{name}\", \"owner\": \"nobody\", \"sharing\": \"app\"}}], \"schema\": \"splunk.macros.inflight::1.0\", \"tenant\": \"prod\"}}\n"
+            );
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+        };
+        git_in(root, &["init", "-q"]);
+        git_in(root, &["commit", "-qm", "base", "--allow-empty"]);
+        file("mine", 1);
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "ours"]);
+        // The tip: another run's record, without this run's.
+        file("theirs", 2);
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(result.written, [relative]);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let held: Vec<String> =
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["name"].as_str().unwrap().to_owned())
+                .collect();
+        assert_eq!(held, ["mine", "theirs"]);
+    }
+
+    /// A Falco state file whose last entry this run removed is deleted, and
+    /// reported as removed.
+    #[test]
+    fn a_falco_state_file_the_replay_empties_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let relative = ".opentide/states/sysdig-falco/eu3.json";
+        let path = root.join(relative);
+        let file = || {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                &path,
+                "{\"entries\": [{\"append\": false, \"id\": \"1\", \"kind\": \"list\", \"name\": \"a\"}], \"schema\": \"sysdig.falco.state::1.0\", \"tenant\": \"eu3\"}\n",
+            )
+            .unwrap();
+        };
+        git_in(root, &["init", "-q"]);
+        file();
+        git_in(root, &["add", "-A"]);
+        git_in(root, &["commit", "-qm", "base"]);
+        git_in(root, &["rm", "-q", relative]);
+        git_in(root, &["commit", "-qm", "ours"]);
+        file();
+        let result = replay(root, &no_env(), "HEAD").unwrap();
+        assert_eq!(result.removed, [relative]);
+        assert_eq!(result.written, Vec::<String>::new());
+        assert!(!path.exists());
+    }
+
     /// The Sysdig Falco state files replay by entry: this run's new entry is
     /// set, its removed one is removed, the tip's other entries stay.
     #[test]

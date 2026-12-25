@@ -3,8 +3,15 @@
 
 use super::reserved::{self, Place};
 use super::{P, expr, tabular};
+#[cfg(verus_keep_ghost)]
+use super::{bad, reads, ready, within};
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::TokenSet;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::group_follows;
+use vstd::prelude::*;
 
 /// `SourceFile = (LetStatement | QueryParametersStatement | Query ';'?)* ControlCommand?`:
 /// Kusto takes several queries, each ended by a `;` when a statement follows
@@ -207,29 +214,25 @@ pub(super) fn parameter(p: &mut P<'_>) {
 }
 
 /// A scalar type, or `(*)` or `(col: type, ...)` for a table.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::type_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 0nat,
+)]
 pub(super) fn type_(p: &mut P<'_>) {
     let m = p.start();
-    if p.current() == K::L_PAREN {
+    if matches!(p.current(), K::L_PAREN) {
         let table = p.start();
         p.bump();
         if !p.eat(K::STAR) {
-            loop {
-                let column = p.start();
-                p.expect_name_at(Place::Declared);
-                p.expect(K::COLON);
-                if p.enter() {
-                    type_(p);
-                    p.exit();
-                }
-                p.done(column, K::TABLE_COLUMN);
-                if !p.eat(K::COMMA) {
-                    break;
-                }
-            }
+            columns(p);
         }
         p.expect(K::R_PAREN);
         p.done(table, K::TABLE_TYPE);
-    } else if p.current() == K::DYNAMIC_KW {
+    } else if matches!(p.current(), K::DYNAMIC_KW) {
         p.bump();
     } else {
         scalar_type_name(p, false);
@@ -237,12 +240,67 @@ pub(super) fn type_(p: &mut P<'_>) {
     p.done(m, K::TYPE);
 }
 
+/// `col: type, ...`: at least one column.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::columns(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 2nat,
+)]
+fn columns(p: &mut P<'_>) {
+    proof_decl! { let ghost whole = g::columns(old(p)@.toks, old(p)@.pos); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            ready(*p),
+            within(p@, old(p)@, whole, g::columns(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            reads(p@, old(p)@, whole),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof_decl! { let ghost turn = p@; }
+        let column = p.start();
+        p.expect_name_at(Place::Declared);
+        p.expect(K::COLON);
+
+        if p.enter() {
+            type_(p);
+            p.exit();
+        }
+        p.done(column, K::TABLE_COLUMN);
+        proof! { assert(reads(p@, turn, g::column(turn.toks, turn.pos))); }
+        if !p.eat(K::COMMA) {
+            break;
+        }
+    }
+}
+
+/// The message for a `name` that is no type.
+#[verus_verify(external_body)]
+fn no_type(name: &str) -> String {
+    format!("`{name}` is not a type")
+}
+
 /// A scalar type's name, or "expected a name": `datatable(a: foo)` is an
 /// error, as Kusto knows no type `foo`; `find` takes a few more
 /// ([`reserved::is_type`]). The name is read either way.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, if g::name(old(p)@.toks, old(p)@.pos) && g::scalar_type(g::text(old(p)@.toks, old(p)@.pos), find) {
+            Some(old(p)@.pos + 1)
+        } else {
+            None
+        }),
+)]
 pub(super) fn scalar_type_name(p: &mut P<'_>, find: bool) {
     if p.name_at(0) && !reserved::is_type(p.nth_text(0), find) {
-        let message = format!("`{}` is not a type", p.nth_text(0));
+        let message = no_type(p.nth_text(0));
         p.error(&message);
     }
     p.expect_name();
@@ -267,3 +325,9 @@ fn control_command(p: &mut P<'_>) {
     }
     p.done(m, K::CONTROL_COMMAND);
 }
+
+verus! {
+
+broadcast use group_follows;
+
+} // verus!

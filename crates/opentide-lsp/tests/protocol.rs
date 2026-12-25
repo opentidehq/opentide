@@ -1463,6 +1463,47 @@ fn a_finding_is_allowed_with_a_comment_the_quick_fix_writes() {
     );
 }
 
+/// A file outside every folder the editor opened follows the `lint.toml` of the
+/// workspace its `objects/` is in; one that does not parse is offered no comment.
+#[test]
+fn a_comment_is_offered_as_the_lint_toml_around_a_loose_file_says() {
+    let elsewhere = workspace("allow-comment-elsewhere", false);
+    let scratch = workspace("allow-comment-loose", false);
+    let root = &scratch.0;
+    std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+    let uri = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    let offered = |text: &str| {
+        let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": file_uri(&elsewhere.0) }));
+        open(&mut lsp, &uri, "opentide-yaml", text);
+        let published = published_for(&mut lsp, &uri);
+        assert!(!published.is_empty());
+        let answer = lsp.request(
+            "textDocument/codeAction",
+            json!({ "textDocument": { "uri": uri },
+                    "range": { "start": { "line": 0, "character": 0 },
+                               "end": { "line": 999, "character": 0 } },
+                    "context": { "diagnostics": published } }),
+        );
+        let actions = answer["result"].as_array().unwrap().iter();
+        actions
+            .filter(|action| is_allow(action))
+            .map(|action| action["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let named = "Allow filename_mismatch with a comment".to_owned();
+    let rule = fixture(RULE);
+    assert!(offered(&rule).contains(&named));
+    assert_eq!(offered("name: [unclosed\n"), Vec::<String>::new());
+    std::fs::write(
+        root.join(".opentide/configurations/lint.toml"),
+        "[[overrides]]\nname = \"names\"\nconditions = { kinds = [\"rule\"] }\n\
+         codes = { filename_mismatch = \"warning\" }\nallow = false\n",
+    )
+    .unwrap();
+    let refused = offered(&rule);
+    assert!(!refused.contains(&named), "{refused:?}");
+}
+
 /// `allow = false` in `lint.toml`: the editor offers no comment, and one that is
 /// there does nothing. Nor is one offered for an error of `validate`.
 #[test]
@@ -1781,6 +1822,111 @@ fn a_workspace_pull_with_nothing_changed_is_answered_from_the_last_report() {
     );
     pull(&mut lsp, json!([]));
     assert_eq!(hits(&mut lsp), 3);
+}
+
+/// The level of a rule's lint can follow its objective, another file: an edit
+/// of the objective's priority changes what the next pull says of the closed
+/// rule, for a client that watches files and one that does not.
+#[test]
+fn a_workspace_pull_follows_a_level_that_reads_the_objective() {
+    let scratch = workspace("pull-objective-priority", true);
+    let root = &scratch.0;
+    let rule = fixture(RULE).replace("SecurityEvent\n", "search \"powershell\"\n");
+    std::fs::write(root.join("objects/rules/rule-1.0.yaml"), rule).unwrap();
+    std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+    std::fs::write(
+        root.join(".opentide/configurations/lint.toml"),
+        "[codes]\nkql_unscoped_search = \"info\"\n\n[[overrides]]\nname = \"urgent\"\n\
+         conditions = { objective_priority = [\"High\"] }\n\
+         codes = { kql_unscoped_search = \"error\" }\n",
+    )
+    .unwrap();
+    let uri = file_uri(&root.join("objects/objectives/objective-1.0.yaml"));
+    let objective = fixture(OBJECTIVE);
+    let lower = objective.replace("priority: High", "priority: Low");
+    assert_ne!(objective, lower);
+    for watches in [true, false] {
+        let mut workspace = json!({ "diagnostics": { "refreshSupport": true } });
+        if watches {
+            workspace["didChangeWatchedFiles"] = json!({ "dynamicRegistration": true });
+        }
+        let capabilities = json!({
+            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+            "workspace": workspace
+        });
+        let (mut lsp, _) =
+            start(json!({ "capabilities": capabilities, "rootUri": file_uri(root) }));
+        open(&mut lsp, &uri, "opentide-yaml", &objective);
+        let severity = |lsp: &mut Lsp| {
+            let report = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+            let items = report["result"]["items"].as_array().unwrap().clone();
+            items
+                .iter()
+                .filter(|item| item["uri"].as_str().unwrap().ends_with("rule-1.0.yaml"))
+                .flat_map(|item| item["items"].as_array().unwrap())
+                .find(|found| found["code"] == "kql_unscoped_search")
+                .unwrap_or_else(|| panic!("{report}"))["severity"]
+                .clone()
+        };
+        assert_eq!(severity(&mut lsp), 1, "watches: {watches}");
+        lsp.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": 2 },
+                    "contentChanges": [{ "text": lower }] }),
+        );
+        assert_eq!(severity(&mut lsp), 4, "watches: {watches}");
+    }
+}
+
+/// A query file has the levels of its workspace's `lint.toml`.
+#[test]
+fn an_open_query_has_the_levels_of_lint_toml() {
+    let scratch = workspace("query-levels", true);
+    let root = &scratch.0;
+    let settings = root.join(".opentide/configurations/lint.toml");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let query = "search \"powershell\"\n| where TimeGenerated > ago(1h)\n";
+    for (level, severity) in [("error", Some(1)), ("advisory", Some(3)), ("off", None)] {
+        std::fs::write(
+            &settings,
+            format!("[codes]\nkql_unscoped_search = \"{level}\"\n"),
+        )
+        .unwrap();
+        let uri = file_uri(&root.join("queries/hunt.kql"));
+        let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": file_uri(root) }));
+        open(&mut lsp, &uri, "kql", query);
+        let published = published_for(&mut lsp, &uri);
+        let found = published
+            .iter()
+            .find(|found| found["code"] == "kql_unscoped_search")
+            .and_then(|found| found["severity"].as_i64());
+        assert_eq!(found, severity, "{level}: {published:#?}");
+    }
+}
+
+/// `opentide/analyze` of a Tide text whose file is in no object folder of the
+/// workspace reports the engine's findings alone: `validate` checks no such
+/// file. Without a workspace the text is one object's workspace of its own.
+#[test]
+fn analyze_of_a_file_beside_the_objects_checks_no_reference() {
+    let scratch = workspace("analyze-beside", false);
+    let beside = file_uri(&scratch.0.join("notes/rule.yaml"));
+    for (root, uri, checked) in [
+        (json!(file_uri(&scratch.0)), beside.as_str(), false),
+        (Value::Null, "untitled:rule.yaml", true),
+    ] {
+        let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": root }));
+        let answer = lsp.request(
+            "opentide/analyze",
+            json!({ "language": "opentide-yaml", "text": fixture(RULE), "uri": uri }),
+        );
+        let codes = codes_of(answer["result"]["diagnostics"].as_array().unwrap());
+        assert_eq!(
+            codes.contains(&"invalid_ref".to_owned()),
+            checked,
+            "{codes:?}"
+        );
+    }
 }
 
 /// The codes of the diagnostics a workspace pull reports for the closed rule.

@@ -93,7 +93,7 @@ analyze_external = 1809937
 analyze_external_allocations = 5023
 parse_corpus = 2769480
 parse_corpus_allocations = 5840
-parse_external = 782313
+parse_external = 768397
 parse_external_allocations = 1002
 
 [exabeam]
@@ -117,13 +117,13 @@ parse_external = 7158313
 parse_external_allocations = 11219
 
 [kql]
-analyze_corpus = 12286929
-analyze_corpus_allocations = 27914
-analyze_external = 35525514
-analyze_external_allocations = 71481
-parse_corpus = 2822884
+analyze_corpus = 12246448
+analyze_corpus_allocations = 27917
+analyze_external = 35398358
+analyze_external_allocations = 71506
+parse_corpus = 2765874
 parse_corpus_allocations = 4882
-parse_external = 9679331
+parse_external = 9575094
 parse_external_allocations = 4653
 
 [kuery]

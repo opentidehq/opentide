@@ -102,10 +102,18 @@ kinds! {
 
 impl SyntaxKind {
     /// The keyword spelled `word` in any case.
+    // unproved(library): vstd has no contract for `str::eq_ignore_ascii_case`; a test tries every
+    // keyword and case
     pub fn from_keyword(word: &str) -> Option<Self> {
+        // Two words of one length rarely start alike: the first letter spares most comparisons.
+        let first = word.as_bytes().first()?.to_ascii_lowercase();
         KEYWORD_KINDS
             .iter()
-            .find(|(text, _)| word.eq_ignore_ascii_case(text))
+            .find(|(text, _)| {
+                text.len() == word.len()
+                    && text.as_bytes().first() == Some(&first)
+                    && word.eq_ignore_ascii_case(text)
+            })
             .map(|&(_, kind)| kind)
     }
 }

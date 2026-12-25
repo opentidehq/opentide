@@ -4,7 +4,7 @@
 //!
 //! A check gives such a finding a [`Subject`] and returns it for every place.
 //! The run judges each place on its own block, takes out the ones a comment
-//! allows, and [`fold`] makes one finding of the places that are left. Which of
+//! allows, and `fold` makes one finding of the places that are left. Which of
 //! them gives it its level is [`level::highest`]'s, which is proved.
 
 use std::collections::HashSet;
@@ -80,24 +80,30 @@ impl Place {
 /// How many other places a code frame names before it counts the rest.
 const SHOWN_PLACES: usize = 3;
 
+/// A finding at one place, and where it is among the run's findings: nowhere for
+/// one in a file the run does not report on.
+type Found = (LintFinding, Option<usize>);
+
 /// `findings` with one finding for each code and key in place of those that have
-/// a [`Subject`], after the others and with its places in the order of their
-/// files. `elsewhere` are the places in the files the run does not report on. A
-/// block that is met twice is one place. None of them is off, or allowed.
+/// a [`Subject`]: where the one it is shown at was, with its places in the order
+/// of their files. `elsewhere` are the places in the files the run does not
+/// report on. A block that is met twice is one place. None of them is off, or
+/// allowed.
 // unproved(pending #5360)
 pub(super) fn fold(findings: Vec<LintFinding>, elsewhere: Vec<LintFinding>) -> Vec<LintFinding> {
     let (shared, mut out): (Vec<_>, Vec<_>) = findings
         .into_iter()
-        .partition(|finding| finding.subject.is_some());
-    let shared = shared.into_iter().map(|finding| (finding, true));
-    let elsewhere = elsewhere.into_iter().map(|finding| (finding, false));
-    let mut places: Vec<(LintFinding, bool)> = shared.chain(elsewhere).collect();
+        .enumerate()
+        .partition(|(_, finding)| finding.subject.is_some());
+    let shared = shared.into_iter().map(|(at, finding)| (finding, Some(at)));
+    let elsewhere = elsewhere.into_iter().map(|finding| (finding, None));
+    let mut places: Vec<Found> = shared.chain(elsewhere).collect();
     // A narrowed run reads the files it reports on first: the order is the same
     // as a whole run's.
     places.sort_by(|(a, _), (b, _)| a.entry.path.cmp(&b.entry.path));
-    let mut subjects: IndexMap<(String, String), Vec<(LintFinding, bool)>> = IndexMap::new();
+    let mut subjects: IndexMap<(String, String), Vec<Found>> = IndexMap::new();
     let mut met: HashSet<(String, String, String, Option<String>)> = HashSet::new();
-    for (finding, selected) in places {
+    for (finding, at) in places {
         let Some(subject) = &finding.subject else {
             continue;
         };
@@ -105,10 +111,7 @@ pub(super) fn fold(findings: Vec<LintFinding>, elsewhere: Vec<LintFinding>) -> V
         let (code, key) = (entry.code.clone(), subject.key.clone());
         let block = block_platform(&entry.field_path).map(str::to_owned);
         if met.insert((code.clone(), key.clone(), entry.path.clone(), block)) {
-            subjects
-                .entry((code, key))
-                .or_default()
-                .push((finding, selected));
+            subjects.entry((code, key)).or_default().push((finding, at));
         }
     }
     out.extend(
@@ -116,13 +119,15 @@ pub(super) fn fold(findings: Vec<LintFinding>, elsewhere: Vec<LintFinding>) -> V
             .into_iter()
             .filter_map(|((_, key), places)| one(key, places)),
     );
-    out
+    out.sort_by_key(|(at, _)| *at);
+    out.into_iter().map(|(_, finding)| finding).collect()
 }
 
 /// The finding `places` make together: the first one in a file the run reports
-/// on, at the highest of their levels, with every place.
+/// on, at the highest of their levels, with every place. With it, where that one
+/// is among the run's findings.
 // unproved(pending #5360)
-fn one(key: String, mut places: Vec<(LintFinding, bool)>) -> Option<LintFinding> {
+fn one(key: String, mut places: Vec<Found>) -> Option<(usize, LintFinding)> {
     let needs = places
         .iter()
         .filter_map(|(finding, _)| finding.subject.as_ref())
@@ -134,7 +139,8 @@ fn one(key: String, mut places: Vec<(LintFinding, bool)>) -> Option<LintFinding>
         .collect();
     let (highest, _) = places.get(level::highest(&levels, needs)?)?;
     let (severity, from) = (highest.diagnostic.severity, highest.level_from.clone());
-    let shown = places.iter().position(|(_, selected)| *selected)?;
+    let mut selected = places.iter().enumerate();
+    let (shown, at) = selected.find_map(|(shown, (_, at))| Some((shown, (*at)?)))?;
     let all: Vec<Place> = places
         .iter()
         .map(|(finding, _)| Place::of(finding))
@@ -160,7 +166,7 @@ fn one(key: String, mut places: Vec<(LintFinding, bool)>) -> Option<LintFinding>
         .map(|(place, _)| place.diagnostic)
         .collect();
     finding.places = all;
-    Some(finding)
+    Some((at, finding))
 }
 
 #[cfg(test)]
@@ -189,6 +195,26 @@ mod tests {
             key: text("key").to_owned(),
             needs,
         })
+    }
+
+    /// The report keeps its order: a finding on the workspace stands where the
+    /// place it is shown at stood.
+    #[test]
+    fn a_shared_finding_keeps_the_place_of_the_one_it_is_shown_at() {
+        let shared = |path: &str| {
+            let place = json!({"path": path, "platform": "sentinel", "line": 1, "key": "X", "level": "info"});
+            finding(&place, 1)
+        };
+        let own = |path: &str| LintFinding {
+            subject: None,
+            ..shared(path)
+        };
+        let folded = fold(
+            vec![own("c"), shared("b"), own("d"), shared("a"), own("e")],
+            vec![],
+        );
+        let order: Vec<&str> = folded.iter().map(LintFinding::path).collect();
+        assert_eq!(order, ["c", "d", "a", "e"]);
     }
 
     /// The specifications repository's cases (`fixtures/linting/workspace/`).

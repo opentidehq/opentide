@@ -115,13 +115,17 @@ fn in_query_file(ws: &Path) -> Option<opentide_core::Severity> {
 
 /// What the MCP server's `validate_query` answers for the query.
 fn in_mcp(ws: &Path, query: &str) -> Value {
+    in_mcp_on(ws, query, "sentinel")
+}
+
+fn in_mcp_on(ws: &Path, query: &str, platform: &str) -> Value {
     let shown = ws.to_string_lossy().into_owned();
     let env = Env::from_pairs([
         ("OPENTIDE_REPO_ROOT", shown.clone()),
         ("OPENTIDE_TIDE_WORKSPACE", shown),
     ]);
     let server = Server::new(env, Some(ws.to_path_buf()), None, "1.0.0", None);
-    let arguments = json!({"query": query, "platform": "sentinel"});
+    let arguments = json!({"query": query, "platform": platform});
     let Answer::Result(result) = server.call("validate_query", arguments.as_object().unwrap())
     else {
         panic!("validate_query: not a result");
@@ -423,6 +427,135 @@ fn an_override_reaches_the_editor_by_every_fact_of_the_rule() {
             "{conditions}"
         );
     }
+}
+
+/// The rule of [`rule`] with `block` after its Sentinel one.
+fn with_block(ws: &Path, block: &str) {
+    write(ws, RULE, &format!("{}{block}", rule()));
+}
+
+const DEFENDER: &str =
+    "  microsoft_defender:\n    status: PRODUCTION\n    query: |\n      search \"powershell\"\n";
+const GRAYLOG: &str = "  graylog:\n    status: PRODUCTION\n    query: powershell\n";
+
+#[test]
+fn an_override_on_a_platform_reaches_that_block_alone() {
+    let scratch = workspace(&format!(
+        "[codes]\n{CODE} = \"info\"\n\n[[overrides]]\nname = \"it\"\n\
+         conditions = {{ platforms = [\"sentinel\"] }}\ncodes = {{ {CODE} = \"advisory\" }}\n"
+    ));
+    let ws = scratch.path();
+    with_block(ws, DEFENDER);
+    let (_, report) = lint(ws, &[]);
+    let levels: Vec<(&str, &str)> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == CODE)
+        .map(|finding| {
+            let platform = finding["field_path"][1].as_str().unwrap();
+            (platform, finding["severity"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        levels,
+        [("sentinel", "advisory"), ("microsoft_defender", "info")]
+    );
+}
+
+#[test]
+fn a_priority_reaches_the_objective_and_what_opentide_lsp_analyze_prints() {
+    let scratch = workspace(&format!(
+        "[[overrides]]\nname = \"it\"\nconditions = {{ objective_priority = [\"High\"] }}\n\
+         codes = {{ metadata_recommended = \"advisory\", {CODE} = \"error\" }}\n"
+    ));
+    let ws = scratch.path();
+    let (_, report) = lint(ws, &[]);
+    let found = report["findings"].as_array().unwrap().iter();
+    let on_objective = found
+        .clone()
+        .find(|found| found["code"] == "metadata_recommended" && found["path"] == OBJECTIVE)
+        .unwrap();
+    assert_eq!(on_objective["severity"], "advisory", "{report}");
+    let text = std::fs::read_to_string(ws.join(RULE)).unwrap();
+    let analysis = analyzed(&text, LanguageId::TideYaml);
+    let shown = opentide_lsp::server::validate_file(ws, &ws.join(RULE), &text, &analysis);
+    let shown = shown.iter().find(|found| found.code == CODE).unwrap();
+    assert_eq!(shown.severity, opentide_core::Severity::Error);
+}
+
+#[test]
+fn a_condition_on_a_tenant_or_status_that_is_not_there_is_an_error() {
+    for (conditions, near) in [
+        ("tenants = [\"lve\"]", "live"),
+        ("status = [\"PRODUCTON\"]", "PRODUCTION"),
+    ] {
+        let scratch = workspace(&format!(
+            "[[overrides]]\nname = \"it\"\nconditions = {{ {conditions} }}\ncodes = {{ {CODE} = \"off\" }}\n"
+        ));
+        let ws = scratch.path();
+        let validated = Cli::at(ws).run(&["--json", "validate", "--check", "configuration"]);
+        let report = validated.json().to_string();
+        assert!(report.contains("lint_unknown_selector"), "{report}");
+        assert!(report.contains(near), "{report}");
+        let (code, report) = lint(ws, &[]);
+        assert_eq!(code, 2, "{report}");
+        assert_eq!(report["failure"]["code"], "lint_unknown_selector");
+    }
+}
+
+#[test]
+fn mcp_shows_a_note_of_the_engine_as_a_note_and_offers_the_live_check() {
+    let scratch = workspace("");
+    let ws = scratch.path();
+    let answer = in_mcp_on(ws, "user:alice bob", "graylog");
+    let found = &answer["diagnostics"][0];
+    assert_eq!(found["code"], "lucene_bare_term", "{answer}");
+    assert_eq!(found["severity"], "note", "{answer}");
+    let live = &answer["next_actions"][0];
+    assert_eq!(live["tool"], "validate_query", "{answer}");
+    assert_eq!(live["arguments"]["live"], true, "{answer}");
+    assert_eq!(live["arguments"]["platform"], "graylog", "{answer}");
+}
+
+#[test]
+fn a_plan_lists_a_case_with_a_level_of_its_own_and_judges_the_file_once() {
+    // The levels of `code` in the block of `platform`.
+    let levels = |report: &Value, platform: &str, code: &str| -> Vec<String> {
+        let blocks = report["blocks"].as_array().unwrap();
+        let block = blocks
+            .iter()
+            .find(|block| block["platform"] == platform)
+            .unwrap();
+        let lints = block["lints"].as_array().unwrap().iter();
+        lints
+            .filter(|lint| lint["code"] == code)
+            .map(|lint| lint["level"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let scratch = workspace(
+        "[[overrides]]\nname = \"names\"\nconditions = { platforms = [\"sentinel\"] }\n\
+         codes = { filename_mismatch = \"off\" }\n",
+    );
+    let ws = scratch.path();
+    with_block(ws, GRAYLOG);
+    let (_, report) = lint(ws, &["--plan", RULE]);
+    // The note case is listed after the lint's own level, a lint with one level once.
+    assert_eq!(
+        levels(&report, "graylog", "lucene_bare_term"),
+        ["warning", "info"]
+    );
+    assert_eq!(levels(&report, "sentinel", CODE), ["warning"]);
+    // A file name is the whole object's, in the part of every block.
+    for platform in ["sentinel", "graylog"] {
+        let own = levels(&report, platform, "filename_mismatch");
+        assert_eq!(own, ["off"], "{platform}");
+        // ECS is Elastic's.
+        assert!(levels(&report, platform, "ecs_unknown_field").is_empty());
+    }
+    write(ws, LINT, "[codes]\nlucene_bare_term = \"error\"\n");
+    let (_, report) = lint(ws, &["--plan", RULE]);
+    assert_eq!(levels(&report, "graylog", "lucene_bare_term"), ["error"]);
 }
 
 #[test]

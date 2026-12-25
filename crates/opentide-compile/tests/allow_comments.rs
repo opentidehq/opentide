@@ -165,7 +165,9 @@ fn no_payload_changes_with_the_comments_of_its_rule() {
     ] {
         let mut marked = plain.clone();
         for (path, text) in &mut marked {
-            if path.starts_with("objects/rules") {
+            // A rule may keep its query in a file of its own beside it.
+            if path.starts_with("objects/rules") && path.extension().is_some_and(|it| it == "yaml")
+            {
                 let (with_comments, count) = commented(text);
                 let read = read(&load(&with_comments).unwrap());
                 assert_eq!(read.len(), count, "{}", path.display());

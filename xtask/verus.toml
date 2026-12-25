@@ -61,7 +61,8 @@ verified = [
   "opentide-eql",
   # `columns`: KEEP and DROP patterns match as the reference glob (#2635);
   # `lexer`: a nested comment ends on a `*/`, or none follows (#2667);
-  # `check`: string values and the escape quick fix agree with the check (#2670).
+  # `check`: string values and the escape quick fix agree with the check (#2670);
+  # `parser`: accepts exactly the queries `grammar` does (#5188).
   "opentide-esql",
   # `check`: the tables' scopes, each node's parent and the functions over
   # it, read from an abstract preorder (#2671).
@@ -290,6 +291,8 @@ enforce = false
 opentide-analysis = 1
 opentide-cli = 9
 opentide-core = 5
+opentide-esql = 3
+opentide-kql = 4
 opentide-lsp = 7
 opentide-schema = 25
 opentide-workspace = 17
@@ -745,9 +748,6 @@ baseline = [
   "crates/opentide-esql/src/ecs.rs",
   "crates/opentide-esql/src/highlight.rs",
   "crates/opentide-esql/src/lib.rs",
-  "crates/opentide-esql/src/parser/commands.rs",
-  "crates/opentide-esql/src/parser/expressions.rs",
-  "crates/opentide-esql/src/parser/processing.rs",
   "crates/opentide-esql/src/tree.rs",
   "crates/opentide-esql/src/version.rs",
   "crates/opentide-exabeam/src/assist.rs",
@@ -794,17 +794,11 @@ baseline = [
   "crates/opentide-kql/src/inspect.rs",
   "crates/opentide-kql/src/lib.rs",
   "crates/opentide-kql/src/output.rs",
-  "crates/opentide-kql/src/parser/expr.rs",
-  "crates/opentide-kql/src/parser/mod.rs",
-  "crates/opentide-kql/src/parser/reserved.rs",
-  "crates/opentide-kql/src/parser/statement.rs",
-  "crates/opentide-kql/src/parser/tabular.rs",
   "crates/opentide-kql/src/perf.rs",
   "crates/opentide-kql/src/rows_model.rs",
   "crates/opentide-kql/src/schema.rs",
   "crates/opentide-kql/src/schema/new_tree.rs",
   "crates/opentide-kql/src/shape.rs",
-  "crates/opentide-kql/src/syntax.rs",
   "crates/opentide-kql/src/syntax_util.rs",
   "crates/opentide-kuery/src/assist.rs",
   "crates/opentide-kuery/src/highlight.rs",
