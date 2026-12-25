@@ -1084,6 +1084,7 @@ fn unsupported(
 /// second; *target* deleted is taken out, so a later lookup does not adopt a
 /// definition that is no longer there; *target* answered not found (*gone*)
 /// has the tenant listed again.
+// unproved(pending #5277)
 fn noted(
     listings: &Listings<Vec<Listed>>,
     tenant: &str,

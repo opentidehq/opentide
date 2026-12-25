@@ -739,6 +739,7 @@ fn marked(platform: &SentinelOne) -> &Listings<Held> {
 /// Trusted for one thing: a closure that returns the future of an `async fn`
 /// that borrows, as the load does, is what this Verus stops on (an internal
 /// error, "ill-typed AIR code"). The promise is `proving`'s own, word for word.
+// unproved(library): Verus stops on the closure's borrowing future; its contract is `proving`'s own.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

@@ -123,6 +123,7 @@ impl<S: Guarded> Turns<S> {
 
     /// The turn, once nobody else has it, and after all that was *seen*. A
     /// holder that was dropped has given it back.
+    // unproved(library): it waits on tokio's `Mutex`; its contract is trusted (docs/internal/proofs.md).
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires

@@ -879,6 +879,8 @@ fn holds_since<T: Listed>(doubted: &[(String, Moment)], begun: Begun, listing: &
 /// # Errors
 ///
 /// *load*'s.
+// unproved(library): it names an answer by its load, a fact no Rust value holds; its contract is
+// trusted (docs/internal/proofs.md).
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     requires

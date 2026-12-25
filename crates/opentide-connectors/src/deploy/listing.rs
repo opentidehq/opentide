@@ -179,6 +179,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[verus_verify]
 impl<T: Listed> Slot<T> {
     /// No listing yet.
+    // unproved(no-decision): it puts a new `State` behind a new lock, and both are proved.
     fn new() -> Self {
         let state = State::new();
         proof_decl! { let ghost start = state; }
@@ -219,6 +220,7 @@ impl<T: Listed> Tenants<T> {
     }
 
     /// The slot of *tenant*.
+    // unproved(library): a map behind std's `Mutex`; its contract is trusted (docs/internal/proofs.md).
     #[verus_verify(external_body)]
     #[verus_spec(r => ensures of(self, tenant@, *r))]
     fn slot(&self, tenant: &str) -> Arc<Slot<T>> {
@@ -233,6 +235,7 @@ impl<T: Listed> Tenants<T> {
 #[verus_verify]
 impl<T: Listed> Listings<T> {
     /// None yet.
+    // unproved(no-decision): it puts a new clock behind a new lock, and both are proved.
     fn new() -> Self {
         let loads = Loads::new();
         proof_decl! { let ghost start = loads; }

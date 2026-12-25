@@ -151,6 +151,7 @@ pub(super) type Cache = Listings<Listed>;
 
 /// The run's listing of *client*'s tenant. A failure of the tenant or an interrupt is returned
 /// and not kept.
+// unproved(pending #5277)
 async fn listing(client: Client<'_>, cache: &Cache) -> Result<Arc<Listed>, DeployError> {
     let load = || async move {
         match list(client).await {
@@ -164,6 +165,7 @@ async fn listing(client: Client<'_>, cache: &Cache) -> Result<Arc<Listed>, Deplo
 
 /// Keeps *tenant*'s listing of the run in step with a file the run wrote: *id* leaves it, and
 /// *file*, the one created under that id, takes its place. An incomplete listing stays one.
+// unproved(pending #5277)
 fn noted(cache: &Cache, tenant: &str, id: &str, file: Option<YaraFile>) {
     match file {
         Some(file) => cache.record(tenant, id, file),
@@ -183,6 +185,7 @@ pub fn tenant_state() -> TenantState {
 /// completely, with the files the run created since and without those it deleted. It never lists:
 /// `None` before a rule needed the listing, while the first one is being read, and after one that
 /// was not complete.
+// unproved(pending #5277)
 #[must_use]
 pub fn listed(state: &TenantState, tenant: &str) -> Option<Arc<Vec<YaraFile>>> {
     let listing = complete(state, tenant)?;
@@ -191,6 +194,7 @@ pub fn listed(state: &TenantState, tenant: &str) -> Option<Arc<Vec<YaraFile>>> {
 }
 
 /// [`listed`], as the run keeps it.
+// unproved(pending #5277)
 pub(super) fn complete(state: &TenantState, tenant: &str) -> Option<Arc<Listed>> {
     let cache = state.get::<AssertUnwindSafe<Cache>>()?;
     cache.0.kept(tenant).filter(|listed| listed.is_ok())
@@ -363,6 +367,7 @@ fn lookup_failed(message: String) -> DeployError {
 
 /// The lookup by marker *uuid*: the ids of the listed files that carry it in the tenant's
 /// *source*.
+// unproved(pending #5277)
 async fn find(
     client: Client<'_>,
     cache: &Cache,
@@ -428,6 +433,7 @@ async fn proven_gone(
 /// # Errors
 ///
 /// The tenant's failure while listing, or an interrupt.
+// unproved(pending #5277)
 pub(super) async fn not_proven_gone(
     client: Client<'_>,
     cache: &Cache,
@@ -495,6 +501,7 @@ impl Marked {
 /// # Errors
 ///
 /// The tenant's failure while listing, or an interrupt.
+// unproved(pending #5277)
 pub(super) async fn marked_files(
     client: Client<'_>,
     cache: &Cache,
@@ -549,6 +556,7 @@ pub(super) fn drift_source(cx: TenantContext<'_>) -> Result<Option<String>, Audi
 /// Drift's lookup by marker *uuid* in *source*: `unreadable` (`harfanglab_rule_lookup_failed`)
 /// with no source or a listing that is not complete, `unreadable` (`harfanglab_rule_duplicated`)
 /// with several candidates. It reads the listing once per tenant per run, as deploy does.
+// unproved(pending #5277)
 pub(super) async fn drift_find(
     client: Client<'_>,
     cache: &Cache,
@@ -574,6 +582,7 @@ pub(super) async fn drift_find(
 /// holds it in no source, as deploy's [`proven_gone`]. A listing that still holds it, in any
 /// source, one that is not complete, and a tenant with no YARA source are `unreadable`
 /// (`harfanglab_rule_lookup_failed`).
+// unproved(pending #5277)
 pub(super) async fn drift_gone(
     client: Client<'_>,
     cache: &Cache,

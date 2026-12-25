@@ -40,6 +40,7 @@ pub fn left_yara_files(files: &[YaraFile], uuid: &str, yara_source: Option<&str>
 /// source, else an information event of that name with the file's id. Nothing when the run has
 /// no complete listing ([`yara::listed`] never lists), and nothing when the tenant's settings do
 /// not read: the check never fails the rule.
+// unproved(pending #5277)
 #[must_use]
 pub fn report(
     cx: TenantContext<'_>,
