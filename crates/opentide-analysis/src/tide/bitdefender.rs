@@ -871,9 +871,8 @@ mod tests {
         );
         assert_eq!(labels("    actions:\n      isolate: "), ["true"]);
         for action in ["kill_process", "quarantine"] {
-            let rest = format!(
-                "    actions:\n      {action}:\n        include_parent: true\n        "
-            );
+            let rest =
+                format!("    actions:\n      {action}:\n        include_parent: true\n        ");
             assert_eq!(labels(&rest), ["include_children"], "{action}");
         }
     }
