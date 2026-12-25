@@ -77,6 +77,7 @@ pub(crate) fn quote_item(item: &str) -> String {
 
 /// Falco's `resolve_list` (`rule_loader_compiler.cpp`): every occurrence of
 /// the list's name between delimiters becomes its items, quoted, comma-joined.
+// unproved(no-decision): `resolve` does it; this keeps that it stopped
 pub(crate) fn resolve_list(t: &mut Expanded, name: &str, items: &[String]) {
     if !t.offsets.resolve(name, items, MAX_EXPANDED, &mut t.budget) {
         t.too_long = true;
@@ -321,6 +322,7 @@ impl Lists {
         self.loaded.held.len()
     }
 
+    // unproved(no-decision): the name of the list at a place
     fn name(&self, i: usize) -> Option<&str> {
         self.loaded.held.get(i).map(|h| h.name.as_str())
     }
@@ -529,6 +531,8 @@ fn workspace_lists(ctx: &Context) -> Vec<(String, Vec<String>)> {
 
 /// The definitions of lists as Falco would read them for the rule, a name as
 /// often as it is defined or appended to.
+// unproved(vendor): which definitions a rule reaches, and in what order, is
+// Falco's loading order and Sysdig's resolution
 fn definitions_in_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
     // The default lists in their load order, then the block's in block order
     // (a block list of a default's name replaces it in place).
@@ -611,6 +615,8 @@ pub(crate) fn expand_lists(text: &str, ctx: &Context) -> Expanded {
 /// Falco's `parse_condition` as far as the lists go: each list's name is
 /// replaced once, in load order, in quoted text too. It stops, `too_long`,
 /// where the text would grow past [`MAX_EXPANDED`].
+// unproved(library): the lists are kept behind `OnceLock`; each name is
+// replaced by `resolve`, which is proved
 fn expand_with(text: &str, lists: &Lists) -> Expanded {
     let mut t = Expanded::new(text);
     for i in 0..lists.len() {
