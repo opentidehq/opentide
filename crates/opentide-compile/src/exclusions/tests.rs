@@ -937,6 +937,8 @@ fn an_exabeam_raw_is_one_filter_expression() {
         assert_eq!(fault(raw).map(|(code, _)| code), Some(code), "{raw}");
     }
     assert_eq!(fault("user:\"a\" OR NOT host:null"), None);
+}
+
 /// Kusto rejects an unknown column in `where`, also on a table whose other
 /// columns opentide does not know (#5016).
 #[test]
