@@ -1,98 +1,136 @@
 ---
 title: opentide share
-description: Publish Tide objects to a MISP destination as one Event per object.
+description: Publish your threats, objectives and rules to MISP, one Event per object.
 ---
 
 # opentide share
 
-Publishes threat, objective, and rule documents to the destinations in `.opentide/configurations/sharing.toml`. `opentide share` is `opentide share push`.
+`share` publishes objects from your repository to MISP. Use it to give your catalogue to a partner or a sharing community. It deploys nothing to any detection platform.
 
-Sharing is not deployment. A MISP block is not a detection platform, and CrowdStrike or HarfangLab query validation is unchanged.
+## Set up a destination
+
+Add a block to `.opentide/configurations/sharing.toml`:
+
+```toml title=".opentide/configurations/sharing.toml"
+[[misp]]
+name = "misp-prod"
+enabled = true
+url = "https://misp.example.org"
+api_key = "${MISP_API_KEY}"
+max_tlp = "amber"
+```
+
+Then check what would be sent, and send it:
+
+```bash
+opentide share preview
+opentide share push
+```
+
+`preview` sends nothing and writes nothing, and does not need the API key set.
+
+Each object needs a publishing organisation: its `metadata.organisation.uuid` (configure it with [`setup --org`](./setup.md#repository-and-platforms)), or the block's `organisation_uuid`. It must be the organisation of the API key.
+
+### Block settings
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `name` | Required | Used with `--target` |
+| `url`, `api_key` | Required | `api_key` is a `${VARIABLE}`. A literal key is warned about, never printed |
+| `max_tlp` | Required | Highest TLP shared: `clear`, `green`, `amber`, `amber+strict` or `red` |
+| `enabled` | `false` | Include the block in runs |
+| `object_types` | All three | `threat`, `objective`, `rule` |
+| `rule_statuses` | `["PRODUCTION"]` | Which rules are shared |
+| `organisation_uuid` | From the object | Publishing organisation |
+| `publish` | `false` | Publish each Event after writing it |
+| `verify_ssl` | `true` | Check the server certificate |
+
+Requests time out after 30 seconds and use your environment's proxy and CA settings. The [MISP sharing spec](/docs/specifications/specs/sharing/misp-1.0/) says how TLP maps to MISP distribution.
 
 ## Commands
 
-```bash
-opentide share push
-opentide share preview
-opentide share status
-opentide share retract
-opentide share targets
-```
-
 | Command | Effect |
 |---------|--------|
-| `push` | Create or update one MISP Event per selected object |
-| `preview` | Same decision as push, with no request and no ledger write. An unset API key does not block it. `push --dry-run` is the same command |
-| `status` | Compare the local ledger with the current object. No remote call |
-| `retract` | Unpublish the matched event. `--delete --yes` removes the event and the ledger line. Objects deleted from the repository are found through the ledger: `--type` matches the schema the ledger recorded, and `--file` never matches them |
-| `targets` | List integration, name, enabled, `max_tlp`, and URL. The API key is never printed |
+| `share` or `share push` | Create or update one Event per object |
+| `share preview` | What `push` would do, with no request. Same as `push --dry-run` |
+| `share status` | Compare the local record with the objects. No request |
+| `share retract` | Unpublish an Event; `--delete --yes` removes it |
+| `share targets` | List destinations. Keys are never printed |
 
-## Options
+`retract` also finds objects you deleted from the repository, through the local record. Use `--type` or `--uuid` for those; `--file` cannot match them.
+
+### Options
 
 | Flag | Commands | Purpose |
 |------|----------|---------|
-| `--target` | push, preview, status, retract | Block `name`. Repeatable. Omitted means every enabled block |
-| `--uuid` | push, preview, status, retract | Limit to these object UUIDs |
-| `--type` | push, preview, status, retract | `threat`, `objective`, or `rule` |
-| `--file` | push, preview, status, retract | Limit to these files |
+| `--target` | push, preview, status, retract | Block name (repeatable). Default: every enabled block |
+| `--uuid`, `--type`, `--file` | push, preview, status, retract | Narrow the objects |
 | `--dry-run` | push | Preview |
-| `--publish` / `--no-publish` | push | Override the block `publish` flag for this run |
-| `--workers` | push, preview, retract | Parallel workers for one destination. Default `1` |
-| `--changed` | push | Share only objects the default-branch CI diff changed. `opentide share --changed` is the same flag |
-| `--since COMMIT` | push | With `--changed`: diff from this full commit SHA, branch, `origin/<branch>` or `refs/...` name (a tag is `refs/tags/<tag>`) instead of the push's baseline. Also runs outside CI |
-| `--delete` | retract | Delete the remote event |
-| `--yes` | retract | Required with `--delete` |
+| `--publish` / `--no-publish` | push | Override the block's `publish`. `--publish` also publishes unchanged, unpublished Events |
+| `--workers` | push, preview, retract | Parallel workers. Default `1` |
+| `--changed` | push | Only objects changed by the last push |
+| `--since <commit>` | push | With `--changed`: where the diff starts |
+| `--delete`, `--yes` | retract | Delete the Event. `--delete` needs `--yes` |
 
-Only files placed directly in the configured threat, objective, and rule directories are objects. A file in a subfolder is never shared, by a full push or by `--changed`, and the payload's `warnings` names it.
+## Which objects are shared
 
-Filters only narrow the selection. A disabled block named by `--target`, or no enabled block, is a preflight failure (exit `1`). An unknown `--target` is a usage error: it exits `2` with `failure.code` `usage_invalid_choice` and the closest configured name in `failure.suggestion`, and the document keeps `preflight: "scope_no_match"` and `records: []`. `max_tlp` is the ceiling: `red` shares TLP:RED, and there is no `--allow-tlp-red`.
+A rule is shared when at least one enabled platform block has a status in `rule_statuses`. The rule's top-level `status` counts only when no enabled block has one. Objects above `max_tlp` are skipped, not failed.
 
-`--changed` starts where the default-branch `opentide deploy --strategy RELEASE` diff starts: the first parent of the commit that triggered the run (`GITHUB_SHA`, `BUILD_SOURCEVERSION`), or on GitLab `CI_COMMIT_BEFORE_SHA` when it is set and not all zeros, else `CI_COMMIT_SHA`'s first parent. It ends at the checkout's `HEAD`, not at the triggering commit. When the triggering commit is the repository's first, it has no parent, so every file up to `HEAD` counts as added. The [generated share job](../usage/workflows/ci-cd.md) checks out the default branch's tip after the production deploy, so the range also holds that deploy's write-back. In a checkout of the triggering commit the range is the deploy's. `--since COMMIT` replaces the start; the range still ends at `HEAD`. It keeps `.yaml` and `.yml` files that sit directly in the configured threat, objective, and rule directories. Added and modified files are included. Deletions are ignored, and a deletion does not retract. It runs on a push to the default branch in GitHub Actions, GitLab CI, or Azure Pipelines. On a pull request it is a preflight failure and makes no request; outside those three it is one too, unless `--since` names the start. `--since` without `--changed` is a usage error (exit `2`). An empty diff exits `0`. With no `--target` and no enabled block, `--changed` also exits `0`. A disabled `--target` is still `scope_no_match` (exit `1`); an unknown one exits `2` with `preflight: "scope_no_match"` kept.
+- Only files directly in the threat, objective and rule folders are shared. A file in a subfolder is skipped with a warning.
+- Each object is validated first; one with errors fails.
+- Filters only narrow the selection. They never bring back a disabled block.
+
+### Exclusions stay private
+
+The shared text is your file as written, comments included, except for [rule exclusions](./exclusions.md):
+
+- An exclusion that names `tenants` is removed, with the comments above it.
+- Other exclusions are shared, without their `ticket`.
+- `exclusions.toml` is never shared.
+
+<Callout type="warn" title="Comments are shared">
+Do not name a customer or other private detail in comments inside an object file.
+</Callout>
+
+A rule whose exclusions cannot be removed cleanly, such as through a YAML anchor, fails with `private_exclusions` and is not sent. An Event an older opentide sent with private exclusions is replaced by the next `share push`; `--changed` replaces it only if the rule file changed.
+
+## Share only what changed
 
 ```bash
 opentide share push --changed
-opentide share push --changed --since <commit-sha>   # from that commit to HEAD
+opentide share push --changed --since <commit-sha>
 ```
 
-A rule passes a block's `rule_statuses` (default `["PRODUCTION"]`) when an enabled platform block (`configurations.<platform>` with `enabled: true`) has a status in that list. The root `status` counts only when no enabled platform block has one. A rule that does not pass is `skipped_status`.
+The diff runs from the start of the push to `HEAD`, as the production deploy sees it. It includes added and modified files; deleting a file does not retract anything.
 
-Block statuses are the ones deploy uses and promotion rewrites, so once promotion's write-back has landed, a rule whose enabled block reads `PRODUCTION` is shared even though its root `status` still reads `STAGING`. Every enabled block counts, including blocks for platforms the repository has not enabled, which deploy skips. The generated CI share job runs after the production deploy and reads the default branch's tip, which holds promotion's write-back, so a rule that deploy promoted is shared in the same run.
+- It runs on a push to the default branch in GitHub Actions, GitLab CI or Azure Pipelines.
+- On a pull request, or elsewhere without `--since`, it fails before sending anything.
+- `--since` takes a full commit SHA, a branch, `origin/<branch>` or `refs/...`. Short SHAs and `HEAD~1` are refused.
+- `--since` without `--changed` exits `2`.
+- Nothing changed, or no enabled block, exits `0`.
 
-`push --publish` (or a block with `publish = true`) publishes an event whose content is unchanged but which is still unpublished, and reports it as `updated`; `preview` predicts the same from the ledger.
+`setup ci --sharing` adds a job that runs this [after the production deploy](../usage/workflows/ci-cd-options.md#share-after-the-production-deploy).
 
-At a terminal, each target lists one row per object, like a deploy plan: `+ create`, `~ update`, `○ unchanged`, `× retract`, `○ skip` with a short reason (`TLP above max_tlp`, `type not shared`, `status not shared`), or `✗ fail`. A preview says `dry run, nothing is sent` beside the target and uses the planned words; a preview with a failure keeps both, since it still sent nothing. `status` says `local ledger, no remote call` and uses them too: it compares each object with the ledger only (`create` where the ledger has no line for it, `update` where it changed since), so its outcome reads `Status of 3 objects for misp-prod · 2 to create, 1 unchanged`, and `share preview` is what checks what a push would do; `push` uses `created`, `updated`, … The JSON `action` values are the sharing spec's and do not change. With no `sharing.toml` target at all, `share targets` ends in `Skipped: No sharing target is configured` and `preview` and `push` fail with that message (`scope_no_match`); both add `help: add a [[misp]] block to .opentide/configurations/sharing.toml`.
+## Local record
 
-`push` and `preview` validate each object that passes the type, status, and TLP filters. `sharing-config` runs as part of loading `sharing.toml`. A literal API key is a warning and is replaced with `[REDACTED]` if it would otherwise appear.
-
-### Exclusions in a shared rule
-
-A shared document is the file as it is written, comments included, with one exception: a rule's [exclusions](./exclusions.md).
-
-- An exclusion that names `tenants` is one organisation's own. It is taken out, with the comments above it.
-- An exclusion without `tenants` is part of the detection and is shared, without its `ticket`.
-- `exclusions.toml` is configuration. Sharing never exports an entry of it.
-
-The file on disk does not change. A rule whose exclusions cannot be taken out as it is written, for example a list that another block repeats through a YAML anchor, is `failed` with the reason `private_exclusions` and is not sent. Other comments are shared as they are, so do not name a customer in them.
-
-An event that an earlier opentide sent with these entries is replaced by the next `opentide share push`. `push --changed` replaces it only when the rule's file changed.
-
-### Talking to MISP
-
-Every share command speaks MISP's REST API itself ([the implementation](./json-output.md#the-implementation)): the key in `Authorization`, JSON both ways, a 30 s timeout, TLS as `verify_ssl` says, the proxy and CA bundles the environment names, and an `opentide/<version>` User-Agent. A `push --changed` reads its diff without the `git` program, from the start the table above gives (a short SHA or `HEAD~1` names no commit there).
-
-## State
-
-Successful creates, updates, and retractions are recorded in `.opentide/states/sharing.jsonl`. Skips and failures leave the file unchanged. `preview` writes nothing. Setup gitignores `.opentide/states/sharing.jsonl` only: the file is a cache, while `.opentide/states/deployment/` holds [deployment state](../usage/concepts/deployment-state.md) that must be committed.
+Creates, updates and retractions are recorded in `.opentide/states/sharing.jsonl`. It is a cache that setup adds to `.gitignore`. Do not ignore `.opentide/states/deployment/`, which [must be committed](../usage/concepts/deployment-state.md).
 
 ## Exit codes
 
-Share uses two codes in addition to the [global exit codes](./exit-codes.md):
-
 | Code | Meaning |
 |-----:|---------|
-| `0` | No object failed. Skips are not failures, so a run that only skips exits `0` |
-| `1` | Preflight failure, or at least one object failed for a reason other than authentication or connectivity, and nothing succeeded |
-| `2` | Every object failure is authentication or connectivity, and nothing succeeded |
-| `3` | At least one object succeeded and at least one failed |
+| `0` | No object failed. Skipped objects are not failures |
+| `1` | A setup problem (no enabled block, invalid file), or every object failed for other reasons |
+| `2` | Every failure is authentication or connectivity, and nothing succeeded |
+| `3` | Some objects succeeded and some failed |
 
-With `--json`, the document includes `records`: one entry per object UUID and block, with `action`, `reason` on skips and failures, and `remote_event_id` when MISP assigned one.
+A `--target` that does not exist is a usage error: exit `2`, `usage_invalid_choice`, with the closest name. A disabled `--target` exits `1` (`scope_no_match`).
+
+With `--json`, `records` has one entry per object and block: `action`, `reason` for skips and failures, and `remote_event_id`.
+
+## Related
+
+- [Configuration](../usage/configuration.md)
+- [Sharing spec](/docs/specifications/specs/sharing/)
+- [CI/CD](../usage/workflows/ci-cd.md)
+- [Exit codes](./exit-codes.md)

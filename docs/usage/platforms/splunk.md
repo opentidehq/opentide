@@ -1,51 +1,152 @@
 ---
 title: Splunk Enterprise Security
-description: Splunk Enterprise Security rules in opentide. Set up a tenant, write a rule, and what is checked.
+description: Connect a Splunk instance, write a saved search, manage search macros, and see what opentide deploys.
 ---
 
 # Splunk Enterprise Security
 
-## Splunk's renamed rules
+A rule with a `splunk` block becomes a Splunk saved search, written in SPL. With Enterprise Security it can also raise notable events and risk.
 
-Splunk names a saved search after its rule's title, with ` - Rule` for a correlation search, so a renamed rule, or one that gains or loses ` - Rule`, is written under a new name. Its `search` is the block's `query` as written, with nothing appended, and its `description` is the rule's, with a last line `opentide rule <uuid>` that names the rule.
+| At a glance | Splunk |
+|-------------|--------|
+| `--platform` | `splunk` |
+| Query language | SPL |
+| Offline check | yes |
+| Live check (`--live`) | yes |
+| `opentide query` | yes |
+| Backtest | available (replayed) |
+| Exclusions | available (inline) |
 
-- **After each write.** Once a rule's saved search is written, the deploy lists the saved searches of the tenant's app that name the rule (one request), and deletes every one under another name that counts as opentide's: a saved search that carries the rule's marker, is in the tenant's app, and is owned by `nobody` or by the account opentide's token signs in as. opentide writes through `/servicesNS/nobody/<app>/`, but Splunk records that account (`admin`, say) as the owner of what it creates. When the listing holds a copy of another owner, the deploy asks `GET /services/authentication/current-context` once per tenant for that account (read-only, and only then); if that fails, it logs a warning and deletes `nobody`'s copies alone. A copy that another user owns, a saved search shared from another app, and one that only mentions the UUID elsewhere in its description are left alone. **A clone an analyst made in Splunk Web while signed in as the token's own account counts as opentide's** (a clone keeps the description and its marker, and is owned by whoever cloned it), so the next deploy of the rule deletes it. Give opentide's token a dedicated Splunk user if analysts' copies must survive: their clones, owned by their own users, are then never touched.
-- **A saved search a person made is never replaced or deleted.** Before it writes, the deploy reads the saved search under the rule's name. When the last line of its description is not `opentide rule <uuid>`, a person made it, or removed the line: the rule fails with `splunk_saved_search_name_taken` and nothing is written. Rename the rule, or rename or delete the saved search. To hand the saved search to the rule, make `opentide rule <uuid>`, with the rule's UUID, the last line of its description in Splunk, then deploy again. A saved search that carries another rule's marker is replaced, so two rules can swap names in one push.
-- **When a rule is retired.** A rule whose status maps to `DELETION` deletes its saved search under its name now, unless that one carries another rule's marker (a rule that took the name) or none (a person's; the run warns `splunk_saved_search_not_the_rules`), then the copies the same way, so a rule renamed and retired in one commit leaves nothing behind.
-- **In a run that cannot persist state.** A CI run that cannot persist state deletes no copy production may own ([deployment](https://github.com/opentidehq/specifications/blob/main/specs/deployment.md#in-a-run-that-cannot-persist-state) 1.21, [splunk-1.0](https://github.com/opentidehq/specifications/blob/main/specs/platforms/splunk-1.0.md#pull-request-staging) 1.10). That is a CI run without `--persist-state-externally` that is either a pull or merge request run, or a push run without `RELEASE`:
-  - **On a tenant that accepts `RELEASE`**, it deletes none. A copy under an earlier name is production's: it is left and the row warns `deployment_state_shard_kept`, and the production run deletes it after the merge. The exception is a name the [inflight id record](../../cli/deploy-state.md#pull-request-runs-the-inflight-id-record) bound for this change alone, such as an earlier rename in the same pull request, when the run reads the target branch's tip. That copy is not deleted in the run either: it moves to the record's `duplicates`, and [`deploy retire-staging`](../../cli/deploy-cleanup.md#deploy-retire-staging) deletes it. It moves there too when the change renames the rule back to a name production deploys: the record then binds nothing on the tenant. With the tip unread the record keeps the name, and the copy is left with `deployment_state_shard_kept` like production's.
-  - **On a `PREVIEW`-only tenant**, a pull or merge request run deletes only the copy under the name the record binds for this change, alone or with changes that have merged (a change the record marks merged, whose copy is the tenant's state, which the rename moves: the new name is then this change's own copy, deleted if it closes without merging, and the next pull request that touches the rule stages it again), and one the record lists under `duplicates`. When Splunk refuses that delete, the rule fails, the record binds the new name and lists the old one under `duplicates`, and the next run or the staging cleanup deletes it. Every other copy is left and the row warns `splunk_renamed_search_kept`. That covers another open change's copy, and an orphan no record holds, which you delete in Splunk. A deletion's or `--prune` retirement's cleanup is limited further, to the name this change alone holds.
-  - **When the record's binding also lists another open change**, that change still uses the copy under the old name, so the run does not rename the rule. It writes nothing, leaves the binding as it is, and reports the row `skipped` with `splunk_renamed_search_kept`. The dry run plans that row `kept: true` with the reason, and the bulk guard does not count it. The rename is staged by the first run in which no other open change holds the binding. A record that cannot be read is treated the same way, since what it binds is not known.
-- **Reported.** The result row lists the deleted names under `removed`, and the dry run's note says the deletes will happen; the listing and the deletes are not in the dry run's plan, since only the tenant knows its saved searches.
-- **Failures.** A copy that cannot be listed or deleted fails the rule with `splunk_renamed_search_not_deleted`, which leads the row's `error` (`splunk_renamed_search_not_deleted: saved search …`). The message says the new saved search was written, names the copy and the ones already deleted, and `removed` still lists those. The next deploy of the rule finds the copy again.
-- **Saved searches without the line.** Those from 0.28.1 and earlier have no `opentide rule` line, nor has one whose first deploy, by 1.0.0 to 1.4.1, failed right after creating it. A deploy takes them for a person's. Add the line to the description of each one the rule should keep, or delete it in Splunk and let the deploy create it again.
-- **A deleted rule file** is retired by a `RELEASE` run with `--prune` from the run that deleted it: its saved search under its last name, unless it is not the rule's ([Deleted rule files](../../cli/deploy-cleanup.md#deleted-rule-files)), then every copy that carries its marker ([Deleted rule files](../../cli/deploy-cleanup.md#deleted-rule-files)).
+## Connect a tenant
 
-## Splunk search macros
+A tenant is one Splunk instance. Create the platform file:
 
-An organisation's Splunk search macros are the top-level `[[macros]]` of `.opentide/configurations/platforms/splunk.toml`, beside its `[[tenants]]` ([Splunk's search macros](#splunks-search-macros), [splunk-macros-1.0](/docs/specifications/specs/platforms/splunk-macros-1.0/)). A macro is its app, its name and its argument count: deploy writes the stanza `name(n)` (`name` with no argument) through `servicesNS/nobody/<app>/configs/conf-macros`, the app being the entry's `app`, else the tenant's (`$SPLUNK_APP` and the like read from the environment, `search` when it is empty). Deploy keeps each macro it wrote in the tenant's state file, `.opentide/states/splunk-macros/<tenant>.json` ([Deployment state](../concepts/deployment-state.md#splunk-macros-state)), written after each macro. The tenant's token needs the capability `admin_all_objects` (the `admin` role or a role granted it) to write macros: a token that writes saved searches but lacks it gets a `403` on every macro write, reported as `splunk_macro_failed`. An entry the file's checks refuse (the `configuration` check's codes, or a definition that does not parse, `splunk_macro_definition`), an unreadable state file (`deployment_state_shape`) or a create the snapshot shows taken (`splunk_macro_name_taken`) refuses the whole run before anything is sent, to every platform it deploys, a dry run included. A run that does not open a Splunk tenant does not read the file: one whose `--platform` names another platform, and a narrowed run that sends no rule to a Splunk tenant and names no macro.
+```bash
+opentide setup platforms --splunk --yes
+```
 
-Per tenant, a run:
+It writes `.opentide/configurations/platforms/splunk.toml` with a commented-out tenant. Fill one in:
 
-1. creates and updates the macros, a macro after the macros it calls;
-2. sends the saved searches; a rule whose search calls a macro that failed on the tenant, directly or through another macro, is not sent (`splunk_macro_failed`);
-3. with `--retire-definitions`, deletes the macros that left the file, a caller before the macros it calls. As for Falco definitions, a run that cannot persist state leaves production's macro and warns `deployment_state_shard_kept`.
+```toml title=".opentide/configurations/platforms/splunk.toml"
+[[tenants]]
+name = "prod"
+[tenants.setup]
+url = "$SPLUNK_URL"
+port = "8089"
+token = "$SPLUNK_TOKEN"
+app = "search"
+```
 
-A **full run** (`--strategy RELEASE`, not narrowed with `--uuid` or `--file`) reconciles every Splunk tenant it opens with the file: each enabled macro of the file for the tenant is created or updated, and a macro the state file records that the file no longer holds for the tenant (removed, `enabled = false`, the tenant dropped, or renamed: a renamed macro is a new one) is reported `splunk_macro_retirable`. A **narrowed run** (`--uuid`, `--file`, or a strategy set without `RELEASE`) writes only the macros its rules' searches call on the tenant, transitively, and retires nothing.
+A `$NAME` value is read from that environment variable when opentide runs. `url` is the host name alone: opentide connects to `https://<url>:<port>`.
 
-A macro that already is what the file says is sent no write. Before a create, deploy reads the stanza: one that exists and the state file does not record is `splunk_macro_name_taken` (adopt it by writing `{app, arity, name, owner: "nobody", sharing}` into the state file), and a create that got no answer or a `5xx` is never sent again (`splunk_macro_unconfirmed`). An update reads the stanza first (`splunk_macro_changed` when its `updated` is not the one the state file records) and again after (`splunk_macro_overwritten`); a recorded macro the tenant lost is created again (`splunk_macro_recreated`). With a committed snapshot (`opentide sync splunk`), the dry run and the deploy also refuse a file macro that would take the stanza of a macro the snapshot holds and the state file does not record (`splunk_macro_name_taken`), before any write.
+A tenant with no `strategies` takes both pull request and production runs. You can add a separate staging tenant: see [Statuses, strategies and tenants](../concepts/statuses-and-strategies.md).
 
-A run that can persist state (a local run, the production job, or `--persist-state-externally`) also reads, on each tenant that accepts `RELEASE`, the tenant's inflight macros record (`.opentide/inflight/splunk-macros/<tenant>.json`, which a pull-request run writes) for ownership ([splunk-macros 1.2](/docs/specifications/specs/platforms/splunk-macros-1.0/)). A macro the record lists and the state file does not is the workspace's, not `splunk_macro_name_taken`, unless the forge reports every change the record lists for it closed (`--change-states`; a change it was not asked about counts as open) and the run's own `splunk.toml` does not define its identity for the tenant. Deploy binds it by its identity (app, name, arity) with the app check, updates it when it differs, and writes it into the state file, also when it is unchanged; it never writes the record. A macro whose changes all closed is [`deploy retire-staging`](../../cli/deploy-cleanup.md#deploy-retire-staging)'s, except one whose identity the default branch defines for a tenant that accepts `RELEASE` (it reached the branch another way, a direct push or another pull request): `deploy retire-staging` leaves it on the tenant and keeps it in the record (`handed to production`), and the next deploy that defines it takes it as its own, updates it and writes it into the state file. The retire after that finds the state file naming it and drops it from the record ([splunk-macros 1.3](/docs/specifications/specs/platforms/splunk-macros-1.0/)). A record that cannot be read refuses the run as a state file out of shape does. A pull-request run and a `PREVIEW`-only tenant do not read the record this way; a pull-request run writes it, as below. Production also reads the record of a `PREVIEW`-only tenant of its instance, as for Falco definitions.
+### Tenant settings
 
-**In a pull or merge request run** ([splunk-macros 1.2, "Pull-request staging"](/docs/specifications/specs/platforms/splunk-macros-1.0/)) the tenant's inflight macros record holds what a staging run writes, as for [Falco definitions](./sysdig.md#falco-macros-and-lists). A macro the state file binds is handled as in any run. One the record lists is bound by its identity whatever its changes, updated when it differs, and the run adds its change to the entry and logs `splunk_macro_adopted` (logged only). On a `PREVIEW`-only tenant of production's instance, one that only production's state file binds is bound too. A recorded macro the tenant lost is created again (`splunk_macro_recreated`). A stanza neither file names is `splunk_macro_name_taken`, which names the tenant and says what to do, and a read of the stanza that fails is `splunk_macro_lookup_failed`; neither writes anything. A create is recorded with the run's change and the stanza's `updated`. A run whose CI metadata names no change cannot record a create (`deployment_state_unpersisted`). A push run without `RELEASE` records nowhere: it creates a macro it does not find, unrecorded, and its next run fails `splunk_macro_name_taken`. Two open pull requests that stage the same macro write it in turn, and the last run's definition stays.
+| Key | What it does |
+|-----|--------------|
+| `url`, `port`, `token` | Required. The management port is usually `8089` |
+| `app` | The app that holds the saved searches. Default `search` |
+| `ssl` | TLS verification. Default `true` |
+| `enterprise_security` | `true` or `false` (default), not a variable. Turns on notable, risk and correlation searches |
+| `actions_enabled` | The alert actions rules may trigger, such as `["notable"]` |
+| `default_actions` | Actions for a rule that configures none |
+| `frequency_scheduling` | Which minute a `frequency` runs at: `random` (default), `current` or `custom` |
+| `allow_skew`, `schedule_offset` | Adjust each `lookback` for late runs: a percentage, and whole minutes |
 
-A macro is never deleted as a side effect. `--retire-definitions` deletes one only when the tenant has a committed snapshot (`splunk_macro_unverified`), no rule of the run failed on it (`splunk_macro_retire_skipped`), Splunk lets it be removed (`splunk_macro_managed`), and nothing calls it: no workspace rule that deploys to the tenant, no macro of the file, no macro of the snapshot the run does not retire too, and, read just before the `DELETE`, no other stanza of the tenant (`splunk_macro_in_use`).
+The commented example also shows `correlation_searches`. opentide does not read it.
 
-The dry run and `--json` show one row per macro and tenant in `changes` (and in `results`, once sent), with `kind` (`splunk_macro`), `app`, `name`, `arity`, `action` (`create`, `update`, `unchanged`, `retirable` or `retire`) and, for a macro that left the file, `callers` (what calls it, from the workspace and the snapshot: the file's macros, then the snapshot's, then the rules, a macro the file and the snapshot both hold listed once). A row has no `uuid`: its `id` is `splunk_macro/<app>/<stanza>` (`splunk_macro/search/corp_hosts(1)`).
+### Permissions
 
-## Splunk's `advanced` table
+The `token` is a Splunk authentication token. Its user must be able to read, create, edit and delete saved searches in the app. [Search macros](#splunks-search-macros) also need the `admin_all_objects` capability.
 
-A Splunk block's `advanced` table sets `savedsearches.conf` keys that no other field of the block sets, such as the parameters of a custom alert action:
+Give opentide a dedicated Splunk user. It may delete copies of a rule that its own user owns: see [renamed rules](#splunks-renamed-rules). Splunk also stops running a saved search when the account that created it is removed.
+
+Check that the token works:
+
+```bash
+opentide doctor --live
+```
+
+## Write a rule
+
+Add a `splunk` block to a rule file:
+
+```yaml title="objects/rules/windows-audit-log-cleared.yaml"
+configurations:
+  splunk:
+    status: STAGING
+    query: |
+      index=windows EventCode=1102
+      | stats count by host, user
+    scheduling:
+      schedule:
+        frequency: 1h
+      timerange:
+        lookback: 1h
+    trigger:
+      condition: number of events
+      comparator: greater than
+      threshold: 0
+```
+
+```bash
+opentide validate --strict
+```
+
+The search is sent as you wrote it. opentide appends only the rule's [exclusions](../concepts/exclusions.md).
+
+### Keys you set most
+
+| Key | What it does |
+|-----|--------------|
+| `query` | The SPL. Required |
+| `scheduling.schedule.frequency` or `cron` | When the search runs. `cron` wins |
+| `scheduling.timerange.lookback` | How far back each run reads: `90m`, `24h`, `7d` |
+| `scheduling.timerange.earliest`, `latest` | Raw Splunk times. `earliest` wins over `lookback` |
+| `trigger.condition`, `comparator`, `threshold` | When results raise an alert |
+| `trigger.severity` | Splunk severity 1 to 6, see [severity](#severity) |
+| `trigger.type` | `once`, or unset: one alert per run. Any other value: one per result |
+| `trigger.throttling` | Suppress repeats by `fields` for a `duration` |
+| `actions.notable`, `actions.risk`, `actions.email` | What the alert does. Notable and risk need `enterprise_security` |
+| `actions.allowed` | Narrow the tenant's actions for this rule. `[]` allows none |
+| `correlation_search` | Force the Enterprise Security correlation search on or off |
+
+A rule triggers the actions of `actions_enabled` that it configures, or else the `default_actions`. The [Splunk specification](/docs/specifications/specs/platforms/splunk-1.0/) lists every key.
+
+### Schedules
+
+`frequency` takes `Nm`, `Nh` or `Nd`, at most `60m`, `24h` or `30d`. It becomes a cron expression.
+
+- A value that does not divide its hour or day, such as `45m` or `5h`, runs unevenly. It warns `splunk_frequency_uneven`.
+- A value over the limit is an error, `splunk_frequency`.
+- Use `cron` for any other schedule, such as weekly.
+- With `frequency_scheduling = "custom"`, set `scheduling.schedule.custom_time`, such as `09h15`.
+- A `cron_schedule` in [`advanced`](#splunks-advanced-table) is sent instead. Then only a `frequency` that is not `Nm`, `Nh` or `Nd` is reported.
+
+### Severity
+
+Without `trigger.severity`, opentide maps `response.alert_severity`. Splunk Web shows each one level higher:
+
+| `response.alert_severity` | Sent | Splunk Web shows |
+|---------------------------|------|------------------|
+| `Informational` | 2 | Low |
+| `Low` | 3 | Medium |
+| `Medium` | 4 | High |
+| `High` | 5 | Critical |
+| `Critical` | 6 | no name |
+
+To get Splunk's own level, set `trigger.severity`.
+
+### Real-time searches
+
+Set `scheduling.type: Real Time`. The search keeps running and each matching event raises an alert. It holds one search slot while enabled.
+
+`timerange.lookback` is the window it watches, and `schedule` only says when Splunk starts it. Leave `earliest` and `latest` out: a time that does not start with `rt` stops the rule from ever running (`splunk_real_time_bounds`).
+
+### Splunk's `advanced` table
+
+`advanced` sets any `savedsearches.conf` key that no other field sets, such as a custom alert action's parameters:
 
 ```yaml
 configurations:
@@ -54,23 +155,21 @@ configurations:
     advanced:
       action.misp_alert_create_event.param.title: "Canary token triggered"
       action.misp_alert_create_event.param.distribution: 0
-      action.misp_alert_create_event.param.tags:
 ```
 
-`opentide deploy` sends each key as written: a `null` value as the empty value, a boolean as `1` or `0`, any other value as text. A list or table is refused, as `savedsearches.conf` cannot hold one, and so is a blank key. A key the block also sets (`alert_threshold`, `cron_schedule`) takes the `advanced` value. A modifier in `platforms/splunk.toml` edits the table as `advanced."<key>"` before the rule compiles ([Modifiers](../configuration.md#splunks-modifiers)). An action whose parameters are set here is triggered when it is in the tenant's `[tenants.setup] actions_enabled`. The table is left out of the generated templates and of editor completion.
+- A `null` value is sent empty, a boolean as `1` or `0`. Lists, tables and blank keys are refused.
+- A key that another field also sets takes the `advanced` value.
+- Removing a key here does not remove it from Splunk. Clear it there.
+- To trigger an action configured here, list it in `actions_enabled`.
+- Templates and editor completion leave the table out.
 
-## Splunk's saved search
+To change a key for one tenant only, use a [modifier](../configuration.md#splunks-modifiers).
 
-The saved search's `search` is the block's `query` as you wrote it, trimmed, with nothing appended: `opentide query --rule` and `validate query --live` send the same text. Its `description` is the rule's, followed by a last line, `opentide rule <uuid>`, that names the rule, so a deploy can find and delete the saved search an earlier name of the rule left ([Splunk's renamed rules](#splunks-renamed-rules)). opentide writes `alert.managedBy` empty, Splunk's default; set it, or any other `savedsearches.conf` key, in the `advanced` table.
+### Splunk's search macros
 
-Through 0.28.1 every search ended with `| eval MDR_UUID="<uuid>", MDR_status="<status>"` and a call to the `soc_macro_auto_mdr_mapping(MDR_UUID)` macro, and `alert.managedBy` held the rule's `response.responders` (else `[deployment] default_responders`). Such a saved search has no `opentide rule` line, so [add it](#splunks-renamed-rules) before you deploy the rule again. Deployed again, it loses all three: its `search` is replaced and its `alert.managedBy` emptied. A dashboard, lookup or alert that reads `MDR_UUID` or `MDR_status` from its results needs another source, such as an `eval` in the rule's own `query`.
+Define your organisation's macros as `[[macros]]` in `splunk.toml`, beside the tenants. `deploy` writes them to Splunk and `validate` expands your rules' calls.
 
-## Splunk's search macros
-
-An organisation's Splunk search macros are the top-level `[[macros]]` of `.opentide/configurations/platforms/splunk.toml`, beside its `[[tenants]]` ([splunk-macros-1.0](/docs/specifications/specs/platforms/splunk-macros-1.0/)). Each entry is one `macros.conf` stanza: `name` (without an argument count: the stanza `corp_hosts(1)` comes from `args`), `args` (the argument names, in order), `definition`, and optionally `iseval`, `validation`, `errormsg`, `description`, `app` (the tenant's `app` when left out), `sharing` (`app`, the default, or `global`; `private` is refused), the `tenants` it is defined on, and `enabled` (default `true`):
-
-```toml
-# .opentide/configurations/platforms/splunk.toml
+```toml title=".opentide/configurations/platforms/splunk.toml"
 [[macros]]
 name = "corp_hosts"
 args = ["site"]
@@ -80,8 +179,202 @@ sharing = "global"
 tenants = ["prod"]
 ```
 
-A macro is its name, its argument count and its app: `corp_hosts` and `corp_hosts(1)` are different macros. `opentide validate` checks the entries (its `configuration` check: [`splunk_macro_config`](../../cli/diagnostics.md#splunk_macro_config), `splunk_macro_tenant`, `splunk_macro_name`, `splunk_macro_args`, `splunk_macro_duplicate`, `splunk_macro_cycle`) and parses each definition and `validation` on its own (its `queries` check: `splunk_macro_definition`).
+| Key | What it is |
+|-----|------------|
+| `name`, `args` | Name without the argument count, and argument names in order. These give the stanza `corp_hosts(1)` |
+| `definition` | The SPL the macro expands to |
+| `app` | Default: the tenant's `app` |
+| `sharing` | `app` (default) or `global`. `private` is refused |
+| `tenants` | The tenants it is defined on |
+| `enabled` | Default `true` |
 
-A backtick call in a Splunk rule's `query` resolves, for each tenant the rule deploys to (its `tenants`, else every Splunk tenant), in the tenant's `app`: against the file's enabled entries (the app's own, then a global one), then the tenant's snapshot (`.opentide/catalogs/splunk/<tenant>/macros.json`, when one is committed), then, only without a snapshot, the bundled catalogue of the macros Splunk's apps ship. A call that resolves nowhere is `splunk_macro_unknown` (an error with a snapshot, a warning without), one with another argument count `splunk_macro_arity`, one the file defines for other tenants only `splunk_macro_not_deployed`, one shared only in another app `splunk_macro_not_visible`, and a malformed call `splunk_macro_call`. The resolved calls are then expanded, recursively, with each `$arg$` replaced by the call's argument (an `iseval` macro becomes a placeholder string), and the SPL engine checks the expanded search: an error inside an expansion is `splunk_macro_expansion` at the call, naming the macro; a cycle is `splunk_macro_cycle`, more than 16 nested expansions, or an expansion past the search's budget (10000 expanded calls or 1 MiB added, which a macro calling another many times reaches quickly), `splunk_macro_depth`. These checks run only when the workspace defines a macro or holds a Splunk snapshot; otherwise a call is left as written. The editor reports the same and adds completion, hover and go to definition ([Splunk search macros](../../cli/lsp.md#splunk-search-macros)).
+`iseval`, `validation`, `errormsg` and `description` are optional too. A macro is identified by app, name and argument count, so `corp_hosts` and `corp_hosts(1)` differ. Every key is in the [macros specification](/docs/specifications/specs/platforms/splunk-macros-1.0/).
 
-`opentide deploy` writes the macros to each tenant they are defined on, before the saved searches that call them and a macro after the macros it calls, and keeps them in `.opentide/states/splunk-macros/<tenant>.json`: a full `RELEASE` run reconciles every macro of the file, a narrowed run writes only the macros its rules call, and a macro that left the file is reported `splunk_macro_retirable` until `deploy --retire-definitions` deletes it ([Splunk search macros](#splunk-search-macros)). `opentide sync splunk` reads each tenant's app and global macros into the snapshot `.opentide/catalogs/splunk/<tenant>/` ([sync splunk](../../cli/sync.md#sync-splunk)), which the checks above resolve against and which a retire needs.
+A call in a rule's `query` resolves for each tenant, in this order:
+
+1. Your `[[macros]]`: the app's own, then a global one.
+2. The tenant's snapshot, when one is committed. [`opentide sync splunk`](../../cli/sync.md#sync-splunk) writes it.
+3. Only without a snapshot: the macros Splunk's own apps ship.
+
+These checks run only when you define a macro or have a snapshot. Otherwise calls are left as written.
+
+<details>
+<summary>Macro diagnostic codes</summary>
+
+Problems in the `[[macros]]` entries:
+
+- `splunk_macro_config`, `splunk_macro_tenant`, `splunk_macro_name`, `splunk_macro_args`
+- `splunk_macro_duplicate`, `splunk_macro_cycle`
+- `splunk_macro_definition`: the definition or `validation` does not parse
+
+Problems with a call in a rule:
+
+| Code | Meaning |
+|------|---------|
+| `splunk_macro_unknown` | Resolves nowhere. An error with a snapshot, a warning without |
+| `splunk_macro_arity` | Wrong number of arguments |
+| `splunk_macro_not_deployed` | Defined for other tenants only |
+| `splunk_macro_not_visible` | Shared only in another app |
+| `splunk_macro_call` | Malformed call |
+| `splunk_macro_expansion` | The expanded search has an error |
+| `splunk_macro_cycle` | Macros call each other |
+| `splunk_macro_depth` | More than 16 levels, 10,000 expanded calls or 1 MiB added |
+
+Your editor shows the same findings, with completion, hover and go to definition: see [Splunk search macros in the editor](../../cli/lsp.md#splunk-search-macros).
+
+</details>
+
+## What opentide checks
+
+### Offline
+
+`opentide validate` parses the SPL with your macros expanded. No tenant is needed.
+
+It also refuses an empty `query`, unknown keys such as `search` or `cron_schedule`, and the [schedule](#schedules) errors above.
+
+### On the tenant
+
+```bash
+opentide validate query --platform splunk --live
+```
+
+Splunk's own parser checks each query, with macros and lookups. No search job runs. A `401` or `403` fails the whole tenant.
+
+## Deploy
+
+```bash
+opentide deploy --strategy PREVIEW --platform splunk --dry-run
+```
+
+A disabling status sets `disabled = true`. A deleting status deletes the saved search.
+
+### Splunk's saved search
+
+- Its name is the rule's `name`, with ` - Rule` added for a correlation search.
+- Its `search` is your `query`, trimmed, plus exclusions.
+- Its `description` is the rule's, plus a last line `opentide rule <uuid>`.
+- `alert.managedBy` is empty unless you set it in `advanced`.
+
+An update writes only the settings opentide sends, so others keep their value. A saved search someone disabled by hand is enabled again.
+
+<Callout type="warn" title="Keep the marker line">
+The last line `opentide rule <uuid>` is how opentide recognises its saved search. Without it, deploy treats the search as yours and refuses to touch it.
+</Callout>
+
+If a saved search of that name exists without the line, the rule fails with `splunk_saved_search_name_taken`. Rename the rule, or rename or delete the saved search. To hand it over to opentide, add the line to its description.
+
+A saved search with another rule's marker is replaced, so two rules can swap names in one push.
+
+### Splunk's renamed rules
+
+A renamed rule, or one that gains or loses ` - Rule`, is written under the new name. Deploy then deletes its earlier copies in the same app.
+
+A copy is deleted only when it has the rule's marker and is owned by `nobody` or by the token's user. Other users' copies and searches shared from other apps are left alone.
+
+A clone made in Splunk Web by the token's own user counts as opentide's, and is deleted.
+
+- The result row lists deleted names under `removed`. The dry run only notes that deletes will happen.
+- If a copy cannot be deleted, the rule fails with `splunk_renamed_search_not_deleted`. The next deploy retries.
+- A retired rule's saved search and copies are deleted. One under its name that is not the rule's stays (`splunk_saved_search_not_the_rules`).
+- For a deleted rule file, run a `RELEASE` deploy with `--prune`: see [deleted rule files](../../cli/deploy-cleanup.md#deleted-rule-files).
+
+<details>
+<summary>Renames in pull requests and other runs that cannot save state</summary>
+
+This applies to a CI run without `--persist-state-externally` that is a pull or merge request run, or a push run without `RELEASE`. It deletes no copy that production may own.
+
+**On a tenant that accepts `RELEASE`**, it deletes nothing. The old copy stays with a `deployment_state_shard_kept` warning, and the production run deletes it after the merge.
+
+A name that only this pull request staged is different. It goes to the [inflight record](../../cli/deploy-state.md#pull-request-runs-the-inflight-id-record), and [`deploy retire-staging`](../../cli/deploy-cleanup.md#deploy-retire-staging) deletes it.
+
+**On a `PREVIEW`-only tenant**, the run deletes only the copy it recorded for this change. Other copies stay, with `splunk_renamed_search_kept`. Delete copies no record holds in Splunk.
+
+If another open pull request uses the old name, nothing is renamed. The row is `skipped` with `splunk_renamed_search_kept` until that pull request merges or closes.
+
+</details>
+
+<details>
+<summary>Saved searches without the marker line</summary>
+
+A saved search deployed by 0.28.1 or earlier has no marker. So has one whose first deploy, with 1.0.0 to 1.4.1, failed just after creating it.
+
+Deploy refuses them. Add the line to each one you want to keep, or delete it and let deploy create it again.
+
+</details>
+
+### Splunk search macros
+
+`deploy` writes macros to each tenant they are defined on. It writes a macro after the macros it calls, and all macros before the saved searches.
+
+| Run | Macros it writes |
+|-----|------------------|
+| `--strategy RELEASE`, not narrowed | All of the file's, for each tenant it opens |
+| `--uuid`, `--file`, or without `RELEASE` | Only those its rules call, directly or indirectly |
+
+- A rule that calls a macro that failed is not sent (`splunk_macro_failed`).
+- A macro that already matches is not written.
+- A macro removed from the file is reported `splunk_macro_retirable`. A renamed macro counts as removed.
+- A `RELEASE` run that is not narrowed deletes retirable macros with `--retire-definitions`. Without it, nothing is deleted.
+
+Deploy records each macro in `.opentide/states/splunk-macros/<tenant>.json`. Commit that file: see [Splunk macros state](../concepts/deployment-state.md#splunk-macros-state).
+
+An invalid entry, an unreadable state file, or a name the snapshot shows is taken refuses the whole run. Nothing is sent to any platform, even in a dry run.
+
+#### When a macro fails
+
+| Code | Meaning |
+|------|---------|
+| `splunk_macro_failed` | The write failed, often a `403` for a missing `admin_all_objects` |
+| `splunk_macro_name_taken` | Splunk has a macro of this name that opentide did not create. [Adopt it](../concepts/deployment-state.md#splunk-macros-state) in the state file |
+| `splunk_macro_unconfirmed` | A create got no answer or a `5xx`. It is not sent again |
+| `splunk_macro_changed` | Someone changed the macro since opentide last wrote it |
+| `splunk_macro_overwritten` | The macro changed again while opentide wrote it |
+| `splunk_macro_recreated` | The tenant had lost the macro, so it was created again |
+
+<details>
+<summary>What --retire-definitions checks before it deletes</summary>
+
+It deletes a macro only when all of these hold:
+
+| Condition | Code when it does not |
+|-----------|------------------------|
+| The tenant has a committed snapshot | `splunk_macro_unverified` |
+| No rule of the run failed on the tenant | `splunk_macro_retire_skipped` |
+| Splunk allows removing it | `splunk_macro_managed` |
+| Nothing calls it: no rule, macro or other object | `splunk_macro_in_use` |
+
+A run that cannot save state leaves production's macro and warns `deployment_state_shard_kept`.
+
+</details>
+
+<details>
+<summary>Macros in pull request runs</summary>
+
+A pull or merge request run records the macros it writes in `.opentide/inflight/splunk-macros/<tenant>.json`.
+
+- It creates and updates macros that the state file or this record binds. It logs `splunk_macro_adopted` for the latter.
+- A macro neither file names is `splunk_macro_name_taken`. A failed read is `splunk_macro_lookup_failed`. Neither writes anything.
+- A run whose CI metadata names no change cannot create one (`deployment_state_unpersisted`).
+- A push run without `RELEASE` records nothing, so its next run fails with `splunk_macro_name_taken`.
+- Two open pull requests that stage the same macro overwrite each other. The last run wins.
+
+Later runs that can save state, such as production, read the record too. `deploy retire-staging` removes macros of closed pull requests, except those the default branch now defines for production.
+
+</details>
+
+In `--json` and the dry run, each macro has a row with `kind` `splunk_macro`, `app`, `name`, `arity` and `action`. The id is `splunk_macro/<app>/<stanza>`.
+
+## Backtest
+
+```bash
+opentide backtest --platform splunk
+```
+
+The result is `replayed`, or `estimated` for a real-time search. A backtest can use its own [read-only role](../concepts/alert-budgets.md#splunks-read-only-role); risk-based detections [cannot be backtested](../concepts/alert-budgets.md#what-cannot-be-backtested).
+
+## Related
+
+- [Exclusions](../concepts/exclusions.md): leave expected matches out of a rule
+- [Deployment state](../concepts/deployment-state.md)
+- [Configuration: Splunk modifiers](../configuration.md#splunks-modifiers)
+- [Splunk specification](/docs/specifications/specs/platforms/splunk-1.0/)

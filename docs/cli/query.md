@@ -1,11 +1,13 @@
 ---
 title: opentide query
-description: Run a read-only query on one, several or all tenants of a platform and get the rows back, from a query you type or from a rule.
+description: Run a read-only query on your tenants and see the rows.
 ---
 
 # opentide query
 
-Runs a read-only query on a platform's tenants and prints the rows. Use it to try a detection against real telemetry without leaving the terminal: the query you are writing, or the query a rule deploys.
+`query` runs a query on a platform's tenants and prints the rows. Use it to try a detection against real telemetry: a query you type, or the one a rule deploys.
+
+## Run a query
 
 ```bash
 opentide query --platform sentinel 'SecurityEvent | where EventID == 4688 | take 20'
@@ -14,94 +16,63 @@ opentide query --platform elastic --language eql --index 'logs-*' 'process where
 opentide --json query --platform microsoft_defender --file objects/rules/suspicious-lsass.yaml
 ```
 
-`opentide validate query --live` checks that a query runs; `opentide query` returns what it finds.
+[`validate query --live`](./validate-query.md) only checks that a query runs. `query` returns what it finds.
 
-## Arguments and options
+## Options
 
-| Input | Purpose |
-|-------|---------|
-| `[QUERY]` | The query, in the platform's language. `-` reads it from stdin |
-| `--platform` | Required. `sentinel`, `microsoft_defender`, `splunk`, `sentinel_one`, `crowdstrike`, `harfanglab`, `carbon_black_cloud`, `elastic`, `graylog`, `exabeam`, `google_secops` (a YARA-L search through `udmSearch`; `--rule` is not supported) or `datadog` (a search through Logs Search; `--rule` runs each `queries[].query`). `sysdig` has no query runner, and `bitdefender` has no query runner either: each exits `2` (`usage_invalid_value`) |
-| `--tenant` | A configured tenant name (repeatable), or `all`. Default: the only tenant configured |
-| `--rule` | Run the query this rule (by UUID) deploys to the platform |
-| `--file` | Run the query of the rule in this YAML file, saved or not: a path from the current directory or the repository root |
-| `--query-file` | Read the query from this file |
-| `--since` | Look back this far from `--to` or now: `15m`, `24h`, `7d`, `PT1H`. Default `24h` |
-| `--from`, `--to` | An explicit window: ISO-8601 (a time without an offset is UTC), or a time relative to now as Datadog writes one, `now` or `now-` and a duration as `--since` takes it (`now-7d`, `now-15m`, `now-PT1H`), on every platform. `--since` and `--from` exclude each other. Through 1.2 only ISO-8601 was taken |
-| `--limit` | Rows per tenant, 1–5000. Default `100` |
+Give exactly one query: the `[QUERY]` argument (`-` reads stdin), `--query-file`, `--rule` or `--file`.
+
+| Option | What it does |
+|--------|--------------|
+| `--platform` | Required. `sentinel`, `microsoft_defender`, `splunk`, `sentinel_one`, `crowdstrike`, `harfanglab`, `carbon_black_cloud`, `elastic`, `graylog`, `exabeam`, `google_secops` or `datadog`. `sysdig` has no query runner and `bitdefender` has no query runner |
+| `--tenant <name>` | A configured tenant, repeatable, or `all` |
+| `--rule <uuid>` | Run the query this rule deploys |
+| `--file <path>` | Run the query of the rule in this file, saved or not |
+| `--query-file <path>` | Read the query from a file |
+| `--since <time>` | Look back this far: `15m`, `24h`, `7d`, `PT1H`. Default `24h` |
+| `--from`, `--to` | An exact window: ISO-8601 (UTC if no offset) or relative, like `now-7d` |
+| `--limit <n>` | Rows per tenant, 1 to 5000. Default `100` |
 | `--language` | Elastic only: `esql` (default), `eql`, `lucene` or `kuery` |
-| `--index` | Elastic index pattern, CrowdStrike repository, Graylog stream alias or Datadog log index (repeatable) |
-| `--timeout` | Seconds to wait for an asynchronous search (SentinelOne, Carbon Black, CrowdStrike). Default `120` |
-| `--columns` | Comma-separated columns the table shows |
-| `--format` | `table` (default), `jsonl` or `csv`. `--json` prints the [envelope](./json-output.md) instead |
+| `--index` | Elastic index, CrowdStrike repository, Graylog stream or Datadog index. Repeatable |
+| `--timeout <s>` | Seconds to wait for a search (SentinelOne, Carbon Black, CrowdStrike). Default `120` |
+| `--columns` | Comma-separated columns to show |
+| `--format` | `table` (default), `jsonl` or `csv` |
 
-Give exactly one query: `QUERY`, `--query-file`, `--rule` or `--file`.
+`--since` and `--from` cannot be used together. `--rule` is not supported for Google SecOps or HarfangLab.
 
-## Tenants
+### Choose a tenant
 
-`query` reads the tenants from the workspace: outside one it exits `1` with `workspace_not_found`, as [`new`](./new.md) does. The query runs on the tenants `--tenant` names, in the order the platform file lists them. With no `--tenant`, a platform with one tenant uses it; with several, the command exits `2` and lists them, so a query never reaches a production tenant you did not name. `--tenant all` runs on every tenant. A rule's own `tenants` list and the tenants' `strategies` do not restrict a query.
+With one tenant configured, `query` uses it. With several, you must name one, or pass `--tenant all`. Otherwise it exits `2` and lists them, so you never reach production by accident.
 
-Each tenant runs independently: one that refuses the query or cannot be reached is reported, and the others still return their rows.
+Each tenant runs on its own: if one fails, the others still return rows. A rule's `tenants` list and a tenant's `strategies` do not limit a query.
 
-## What runs on each platform
+## Run a rule's query
 
-| Platform | API | Language | Window | Limit |
-|----------|-----|----------|--------|-------|
-| Sentinel | Log Analytics `query_workspace` | KQL | `timespan` | appends `\| take N+1` unless the query ends in `take`/`limit` |
-| Defender | Graph `runHuntingQuery` | KQL | `Timespan` interval, at most 30 days | as Sentinel |
-| Splunk | one-shot search job (no saved search) | SPL; a query not starting with `\|` gets `search` | `earliest_time`/`latest_time` | `count` |
-| SentinelOne | PowerQuery `dv/events/pq`, polled with `pq-ping` | PowerQuery | `fromDate`/`toDate` | appends `\| limit N+1` |
-| Carbon Black | process search | Lucene | `time_range` | `rows` |
-| CrowdStrike | Next-Gen SIEM query job, stopped on timeout | CQL | `start`/`end` | appends `\| head(limit=N+1)` |
-| HarfangLab | telemetry API | a source and `field=value` filters (below) | `@event_create_date`; `first_seen` for `binary` | `limit` |
-| Elastic | ES\|QL `_query`, EQL `_eql/search`, Lucene `_search` | `--language` | `@timestamp` range filter | `LIMIT`, `size` |
-| Elastic `kuery` | detection rule preview | KQL | the rule's look-back | the rule's `max_signals` |
-| Graylog | `POST /api/search/messages`, newest first; `--index` names stream aliases | Lucene (Graylog dialect) | `timerange`, absolute | `limit` |
-| Exabeam | Search `POST /search/v2/events`, synchronous | Exabeam Query Language, as the `filter` | `startTime`/`endTime` | `limit`, at most 3,000 |
-| Google SecOps | Chronicle `udmSearch`, `queryDialect=YL2` | YARA-L 2.0 | `timeRange.startTime`/`timeRange.endTime` | `limit`, at most 10,000 |
-| Datadog | Logs Search `POST /api/v2/logs/events/search`, paged by `meta.page.after`; `--index` names log indexes | Datadog search syntax (`filter.query`) | `filter.from`/`filter.to` | `page.limit`, at most 5,000 a page; `--limit` + 1 in all, over the pages |
+`--rule` and `--file` send what `deploy` would send, including the tenant's exclusions. `sent` in the JSON shows the result.
 
-One row past `--limit` is requested, so a result knows when more matched: `truncated` is `true` and the table says `more matched; raise --limit`.
-
-**Elastic KQL.** Kibana runs KQL only inside detection rules, so a `kuery` query is previewed as a rule and the rows are the alerts the preview raised, with the alert bookkeeping (`kibana.*`) removed. Each result carries a warning saying so. ES|QL, EQL and Lucene return events directly. EQL and Lucene search `--index`, else the rule's `index` or data view, else the tenant's `setup.index`.
-
-**HarfangLab.** The telemetry API filters one source by fields; it has no query language. A query names the source, then filters the API applies as given:
-
-```text illustrative
-processes process_name=powershell.exe agent.hostname=WS01
-dns requested_name=example.org
-processes pid__gte=1000 commandline__exact=whoami
-```
-
-Sources: `processes`, `binary`, `network`, `eventlog`, `dns`, `windows_authentications`, `linux_authentications`, `macos_authentications`. The window is read on `@event_create_date`, and the rows come newest first by it; a binary record has no event date, so `binary` reads the window on `first_seen` and orders by it (`first_seen__gte`, `first_seen__lte`, `ordering=-first_seen`). The window's two bounds, `ordering`, `limit` and `offset` are set from `--since`, `--from`, `--to` and `--limit`, and a query that gives one is refused. A field given twice is refused too, since keeping one value would drop the other: give each field once.
-
-HarfangLab ignores a filter it does not know, a misspelled one included, and answers rows it did not filter. A HarfangLab 6.3.25 tenant also ignores the text lookups `__icontains`, `__contains`, `__startswith`, `__in` and `__regex`, so a query that gives one is refused, naming it, before any search; an exact value, `__exact`, and a range such as `pid__gte` work. Every other filter is checked by name against the `filters.wildcard` list the tenant's answer gives: a filter it names, or an `__exact`, `__gte`, `__lte`, `__gt` or `__lt` lookup on a field it names (`commandline__exact` when it names `commandline`). Any other suffix, a misspelled lookup such as `commandline__icontain` included, counts as unlisted. The list is not every filter the tenant takes (`pid` works and is not in it), so a filter it lacks keeps the rows, and the result carries a warning naming each such filter: check that the rows match. When the answer lists no filters, the warning names every filter given. A `*` in a value is not a wildcard: HarfangLab looks for the character itself, and a query that found no row with one in a value warns, naming the filter. The `filters` shape and the `first_seen` window are confirmed on a HarfangLab 6.3.25 tenant ([#4216](https://github.com/opentidehq/opentide/issues/4216)).
-
-A HarfangLab rule is a Sigma or YARA rule the agents evaluate, so `--rule` refuses it: pass a telemetry query instead.
-
-**CrowdStrike.** The API client needs the `NGSIEM: Read` and `NGSIEM: Write` scopes (deploy's correlation-rule scope is not enough): [CrowdStrike's API reference](https://developer.crowdstrike.com/api-reference/collections/ngsiem/) lists Write for starting and stopping a search job and Read for reading its results. With Read alone the search is refused with a `403` when it starts. A tenant without Falcon Next-Gen SIEM can answer the same `403` with both scopes granted. The query itself changes nothing on the tenant. The repository is `search-all` unless `--index` names another, such as `investigate_view`.
-
-**Defender.** The app registration needs `ThreatHunting.Read.All`.
-
-
-**Exabeam.** The query is sent as the search `filter`, with `fields: ["*"]`, or the columns a `SELECT` names. The API key needs **Search, Analyze and Export**. Exabeam returns at most 3,000 rows: a larger `--limit` is capped, with a warning. The search is synchronous and has no cancel, so a search that outlives `--timeout` is abandoned by closing the connection. Nothing is saved on the tenant.
-## Rules
-
-`--rule` and `--file` send the query `deploy` would send:
-
-- Sentinel, Defender, Splunk, SentinelOne, CrowdStrike, Graylog, Carbon Black Cloud, Exabeam and Datadog: the query with the exclusions that apply to each tenant (the rule's and those of `exclusions.toml`), compiled as deploy compiles them; `sent` shows the result.
-- Splunk: the block's `query`, as written, then the exclusions above; deploy appends nothing else to it.
-- SentinelOne correlation rules: each sub-query, as its own result labelled `sub-query 1`, `sub-query 2`… The correlation itself is not applied, and each result says so.
-- Carbon Black: the lines of a multiline query joined with spaces.
-- Elastic: the rule's language (`esql`, `eql`, or `kuery`/`lucene` for the other types) and its index or data view. For `threshold`, `new_terms` and `threat_match` rules only the event query runs, and a rule's `filters` are not applied, nor the exclusions deploy adds to them (an `esql` rule's query holds its exclusions); the result says so in each case; `machine_learning` rules have no query.
-- Graylog: the event definition's Lucene query, on the block's `streams` (else the tenant's), each alias resolved through the tenant's `stream_ids`. A block's `aggregation` and `stream_categories` are not applied.
-- Exabeam: each sequence's filter, as its own result labelled `sequence 1`, `sequence 2`… when the rule has several. The condition, windows and grouping are not applied, and a result whose sequence has them says so.
+| Platform | What runs |
+|----------|-----------|
+| Splunk | The block's `query`, plus exclusions |
+| SentinelOne correlation | Each sub-query as `sub-query 1`, `sub-query 2`. The correlation is not applied |
+| Carbon Black | The query's lines joined with spaces |
+| Elastic | The rule's language and index or data view |
+| Graylog | The query on the block's `streams`, else the tenant's |
+| Exabeam | Each sequence's filter, as `sequence 1`, `sequence 2` |
+| Datadog | Each `queries[].query` |
 
 `--language` and `--index` override the rule's own.
 
+<details><summary>What is left out of a rule's query</summary>
+
+- Elastic `threshold`, `new_terms` and `threat_match` rules run the event query only. `filters` and their exclusions are not applied, and the result says so. `machine_learning` rules have no query.
+- Graylog's `aggregation` and `stream_categories` are not applied.
+- Exabeam's condition, windows and grouping are not applied, and the result says so.
+
+</details>
+
 ## Output
 
-Without `--json`, each tenant prints its name, the row count and a table of up to eight columns; `--columns` picks others. Warnings (a partial result, a preview) go to stderr. The outcome line counts the rows:
+Each tenant shows its name, row count and a table of up to eight columns. Warnings go to stderr. An illustrative run:
 
 ```text illustrative
 lab  2 rows
@@ -113,9 +84,13 @@ lab  2 rows
 ✓ 2 rows from 1 splunk tenant
 ```
 
-`--format jsonl` writes one JSON object per row and `--format csv` one line per row, each with a `_tenant` column (and `_label` for a rule with several queries). Nested values are JSON. Only rows reach stdout; an error goes to stderr.
+One row more than `--limit` is requested, so a full result says `more matched; raise --limit` (`truncated: true` in JSON).
 
-With `--json`, for a Splunk tenant (sample values):
+`--format jsonl` and `csv` write only rows to stdout, with a `_tenant` column, and `_label` for rules with several queries.
+
+<details><summary>The JSON result</summary>
+
+Illustrative, for a Splunk tenant:
 
 ```json illustrative
 {
@@ -147,22 +122,94 @@ With `--json`, for a Splunk tenant (sample values):
 }
 ```
 
-A failed tenant has `status: "failed"`, `error` and, when the platform gave one, `detail` (the parser's message). `sent` appears when the query sent differs from the one given. `partial` is `true` when rows may be missing because the platform stopped early or could not read everything (a time-out, a failed shard or cluster, an error beside the rows, a warning on the search), and the reason is among the tenant's `warnings`. SentinelOne, HarfangLab and Google SecOps have no such signal that opentide reads: there `false` says only that none was seen. An answer that does not hold the platform's list of results fails the tenant, it is never 0 rows; Google SecOps leaves empty fields out, so its `{}` is 0 rows. For a rule, `rule` replaces `query`: `{uuid, name, queries}`.
+- A failed tenant has `status: "failed"`, `error` and sometimes `detail` (the parser's message).
+- `sent` appears when the query sent differs from yours. For a rule, `rule` (`uuid`, `name`, `queries`) replaces `query`.
+- `partial: true` means rows may be missing, and `warnings` says why. SentinelOne, HarfangLab and Google SecOps give no such signal.
+- An answer without a result list fails the tenant. Google SecOps's `{}` is 0 rows.
+
+</details>
 
 ## Exit codes
 
-| Code | When |
+| Exit | When |
 |------|------|
-| `0` | Every tenant answered, rows or none |
-| `1` | A tenant refused the query or could not be reached; the others' rows are still printed |
-| `2` | The call could not run: no query or two, an unknown rule, tenant or language, a bad window, no tenant configured, a query file or stdin of 4 GiB or more (`4294967295` bytes: the text is too large) |
+| `0` | Every tenant answered, with or without rows |
+| `1` | A tenant refused the query or could not be reached. The others' rows are still printed |
+| `2` | The call could not run: no query or two, an unknown rule, tenant or language, a bad window, or no tenant configured |
 
-## Safety
+A query file or stdin of 4 GiB or more also exits `2`.
 
-The command reads telemetry and saves no search or rule. Splunk runs a one-shot job. CrowdStrike's job is stopped when the command stops waiting. SentinelOne PowerQuery and Carbon Black process searches have no cancel call: a search that outlives `--timeout` finishes on the tenant and expires there. An Elastic `kuery` query writes its preview alerts to `.preview.alerts-security.alerts-<space>`, as a preview in Kibana does; Kibana cleans that index up itself, and creates it when a preview first raises an alert, so on a Kibana where none has, the query reports `0 rows`. Credentials come from the platform file, as for `deploy`; an unset `$VAR` refuses the tenant before anything is sent. Rows are telemetry: nothing is written to disk unless you redirect stdout.
+## What runs on each platform
+
+| Platform | Query language | Notes |
+|----------|----------------|-------|
+| Sentinel | KQL | Adds `\| take N+1` unless the query ends in `take` or `limit` |
+| Defender | KQL | Window at most 30 days. Needs `ThreatHunting.Read.All` |
+| Splunk | SPL | A one-off search job. `search` is added unless the query starts with `\|` |
+| SentinelOne | PowerQuery | Adds `\| limit N+1` |
+| Carbon Black | Lucene | Process search |
+| CrowdStrike | CQL | Adds `\| head(limit=N+1)`. See [below](#crowdstrike) |
+| HarfangLab | Source and filters | See [below](#harfanglab) |
+| Elastic | ES\|QL, EQL, Lucene or KQL | See [below](#elastic-kql) |
+| Graylog | Lucene (Graylog) | Newest first. `--index` names stream aliases |
+| Exabeam | Exabeam Query Language | At most 3,000 rows. See [below](#exabeam) |
+| Google SecOps | YARA-L 2.0 | At most 10,000 rows |
+| Datadog | Datadog search syntax | `--index` names log indexes |
+
+### HarfangLab
+
+HarfangLab has no query language. Name a source, then filters that its telemetry API applies as written:
+
+```text illustrative
+processes process_name=powershell.exe agent.hostname=WS01
+dns requested_name=example.org
+processes pid__gte=1000 commandline__exact=whoami
+```
+
+Sources are `processes`, `binary`, `network`, `eventlog`, `dns`, `windows_authentications`, `linux_authentications` and `macos_authentications`. HarfangLab rules are Sigma or YARA, so `--rule` is refused.
+
+<Callout type="warn" title="HarfangLab ignores filters it does not know">
+A misspelt filter returns unfiltered rows. Read the warnings, and check that the rows match.
+</Callout>
+
+- A `*` in a value is not a wildcard.
+- `__icontains`, `__contains`, `__startswith`, `__in` and `__regex` are refused. Use an exact value, `__exact`, or a range such as `pid__gte`.
+- Give each field once. Set the window with `--since` or `--from`, not with `ordering`, `limit` or `offset`.
+
+<details><summary>How filters are checked, and the time window</summary>
+
+A filter is checked against the tenant's list of filters (`filters.wildcard`), including `__exact`, `__gte`, `__lte`, `__gt` and `__lt` on a listed field. The list is not complete, so an unlisted filter keeps the rows with a warning. A `*` that finds nothing warns too.
+
+The window is read on `@event_create_date`, newest first. `binary` has no event date and uses `first_seen`.
+
+</details>
+
+### Elastic KQL
+
+Kibana runs KQL only inside detection rules. So a `kuery` query is previewed as a rule: the rows are the alerts it raised, without `kibana.*` fields, with a warning.
+
+ES|QL, EQL and Lucene return events. EQL and Lucene search `--index`, else the rule's index, else the tenant's `setup.index`.
+
+### CrowdStrike
+
+The API client needs `NGSIEM: Read` and `NGSIEM: Write`. With `Read` only, you get a `403`, as does a tenant without Next-Gen SIEM. The repository is `search-all` unless `--index` names another.
+
+See [CrowdStrike's API reference](https://developer.crowdstrike.com/api-reference/collections/ngsiem/).
+
+### Exabeam
+
+The query is sent as the search `filter`, with all fields, or the columns a `SELECT` names. The API key needs **Search, Analyze and Export**. A larger `--limit` is capped, with a warning.
+
+## What it changes on the tenant
+
+`query` reads telemetry and saves no search or rule. It writes rows to disk only if you redirect them. Credentials come from the platform file, and an unset `$VAR` stops that tenant before anything is sent.
+
+- SentinelOne, Carbon Black and Exabeam searches cannot be cancelled: after `--timeout`, they may finish on the tenant.
+- An Elastic `kuery` preview writes alerts to `.preview.alerts-security.alerts-<space>`, which Kibana cleans up. On a Kibana that has no such index yet, it reports `0 rows`.
 
 ## Related
 
-- [`opentide validate query`](./validate.md) — check that rule queries run, in CI
-- MCP [`run_query`](../mcp/tools.md#run_query) — the same query from an agent
-- [SDK workspace](../sdk/workspace.md) — the same from Python
+- [`opentide validate query`](./validate-query.md): check rule queries in CI
+- MCP [`run_query`](../mcp/tools.md#run_query): the same from an agent
+- [SDK workspace](../sdk/workspace.md): the same from Python
+- [`opentide backtest`](./backtest.md): replay a rule over history

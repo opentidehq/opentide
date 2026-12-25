@@ -1,54 +1,90 @@
 ---
 title: Configuration
-description: What lives in .opentide/configurations/ — enabling platforms, credentials, deployment statuses, promotion, and visibility.
+description: Set up platforms, tenants, statuses and checks with the TOML files in .opentide/configurations/.
 ---
 
 # Configuration
 
-opentide ships sensible defaults inside the package. Your repository customises them under `.opentide/configurations/`. This guide is the practical tour of that directory; the normative merge rules live in the [Configuration spec](/docs/specifications/specs/configuration/).
+opentide ships with defaults. You change them with TOML files in `.opentide/configurations/`, and write only the keys you want to change.
 
-## How configuration is layered
+## The files
 
-opentide deep-merges configuration from several sources. Later layers win; nested tables merge, scalars replace.
+| File | What it sets | When you need it |
+|------|--------------|------------------|
+| [`platforms/<platform>.toml`](#platform-files) | Which platforms are on, their tenants and modifiers | Before you deploy or query |
+| [`deployment.toml`](#statuses-and-deployment) | Statuses, promotion, bulk limit, responder teams | To change how rules move to production |
+| [`visibility.toml`](#log-sources-and-assets) | Your log sources, assets and external detectors | To check queries against your own tables |
+| [`lint.toml`](#lint) | Lint checks, required metadata, file names | To match your house style |
+| [`backtest.toml`](#backtest-budget) | How many alerts a rule may raise | To gate noisy rules |
+| [`exclusions.toml`](#exclusions) | Exclusions shared by many rules | To leave out a scanner or service account everywhere |
+| [`drift.toml`](#the-drift-policy) | Whether the repository or the tenant wins | To fix drift automatically |
+| [`sharing.toml`](#sharing-destinations) | MISP instances to publish to | To share objects |
+| [`documentation.toml`](#documentation-pages) | What `generate docs` writes | To change the generated pages |
+| [`organisation.toml`](#organisation) | Your organisation's id and name | Written by `setup --org` |
+| [`paths.toml`](#paths) | Where objects and output folders are | If your layout differs |
 
-```mermaid
-flowchart LR
-  bundled["1 · Package defaults<br/>(bundled in the wheel)"] --> platforms["2 · Bundled platform configs"]
-  platforms --> client["3 · Your workspace<br/>.opentide/configurations/"]
-  client --> parent["4 · Parent instance<br/>(nested workspaces)"]
-```
+`opentide setup` creates the platform files. You add the others when you need them. The package also ships a `resources.toml`, which you do not set.
 
-The parent instance is the `.opentide/configurations/` folder directly above your workspace's folder (`../.opentide/configurations/`). When there is one, its files are layered last, so on a key both set, the parent wins; a workspace whose parent folder has no `.opentide/configurations/` reads layers 1 to 3 alone. An invalid file in the parent stops a command as one of your own does, and names the parent's path. Every command reads it, `--repo` included. A folder `GIT_CEILING_DIRECTORIES` lists is never read as a parent.
-
-You only ever edit **layer 3** — your workspace. You override just the keys you care about; everything else falls through to the package defaults.
-
-```
+```text
 .opentide/configurations/
-├── paths.toml              # workspace directory layout
-├── deployment.toml         # statuses, promotion + the bulk-change guard
-├── visibility.toml         # what is exposed/deployed
-├── documentation.toml      # `opentide generate docs` settings
-├── drift.toml              # the direction in which `opentide drift` findings are resolved
-├── lint.toml               # `opentide lint` checks and required metadata
-├── backtest.toml           # the alert budget: limits, overrides, exceptions
-├── exclusions.toml         # exclusions shared by the rules they target
-├── organisation.toml       # the organisation `opentide new` writes (from `setup --org`)
+├── deployment.toml
+├── visibility.toml
 └── platforms/
     ├── sentinel.toml
     └── splunk.toml
 ```
 
+## Rules for every file
+
+### Check your files
+
+```bash
+opentide validate --check configuration
+```
+
+A misspelt key or a wrong value fails every command that reads the file. The message names the file and key, such as `deployment.toml is invalid: promotion.enabeld: unknown key`. Values are never printed.
+
+Your editor can complete and check these files with [`opentide lsp`](../cli/lsp.md#configuration-files).
+
+`global.toml`, `schema.toml` and `systems/` are no longer read. They fail with `retired_configuration_file`, which names the replacement.
+
 <Callout type="warn">
-Do not put vocabulary files here, and do not try to extend a vocabulary locally. Vocabularies are canonical in the [specifications](/docs/specifications/specs/vocabularies/format/) and are **not** locally extensible: a missing entry is added upstream, never injected from your repository.
-
-`threat.surface` is covered by that rule like every other vocabulary. Earlier releases harvested an extra surface value from a `visibility.toml` asset that named a technology, so an instance could effectively invent one; that no longer happens, and it was never a supported mechanism. A technology the catalogue does not yet name is [proposed upstream](https://github.com/opentidehq/specifications) — which is what makes a surface value mean the same thing in every opentide instance. Where a local system needs naming, the asset itself is the place for it.
-
-Two fields are deliberately **not** vocabularies, because their values are per-organisation rather than shared: `response.responders` (your alert handling teams) and `configurations.<platform>.status` (your deployment statuses). Both are *configuration enums* — you declare the allowed values in `deployment.toml`, the generated schema offers them in your editor, and `validate` holds authored objects to them. Declaring none leaves the field unconstrained.
+Do not add vocabulary files here. [Vocabularies](/docs/specifications/specs/vocabularies/format/) cannot be extended locally: propose a missing value [upstream](https://github.com/opentidehq/specifications). For your own teams and statuses, use `deployment.toml`.
 </Callout>
 
-## Enabling a platform
+### How configuration is layered
 
-A platform is loaded only when it is enabled in your workspace config. Create one file per platform under `platforms/`:
+Later layers win:
+
+1. The package defaults.
+2. The bundled platform files.
+3. Your `.opentide/configurations/`.
+4. A parent folder's `.opentide/configurations/`, for a workspace nested inside another.
+
+Tables merge key by key. A single value or a list **replaces** the earlier one, so repeat every entry of a list you change.
+
+<details>
+<summary>Exceptions, and the parent folder</summary>
+
+Some lists merge by `name` instead:
+
+| List | An entry with the same name |
+|------|-----------------------------|
+| `[[misp]]` in `sharing.toml` | Is updated key by key. Lists inside it are replaced |
+| `[[overrides]]` and `[[exceptions]]` in `backtest.toml` | Is replaced whole, in place |
+| `[[exclusions]]` in `exclusions.toml` | Is replaced whole, in place |
+
+The parent is the `.opentide/configurations/` folder directly above your workspace folder. It wins over yours, also under `--repo`. An invalid file there stops the command and names the parent's path.
+
+A folder listed in `GIT_CEILING_DIRECTORIES` is never read as a parent.
+
+</details>
+
+## Platform files
+
+Each platform has one file, `platforms/<platform>.toml`. `opentide setup platforms` writes it with a commented example that lists the keys the platform takes.
+
+### Enabling a platform
 
 ```toml
 # .opentide/configurations/platforms/sentinel.toml
@@ -56,18 +92,17 @@ A platform is loaded only when it is enabled in your workspace config. Create on
 enabled = true
 ```
 
-Confirm what the engine actually loaded:
+A platform is used only when it is enabled. See what opentide loaded:
 
 ```bash
-opentide info
-opentide --json info --platform sentinel
+opentide info --platform sentinel
 ```
 
-See [Platforms](./concepts/platforms.md) for the capability matrix and the exact `--platform` identifiers.
+The [platforms page](./concepts/platforms.md) lists the identifiers and what each platform supports.
 
-## Credentials
+### Credentials
 
-Deploying rules or running live query checks needs platform credentials. Keep secrets out of the repo — reference environment variables from the platform TOML and inject them at runtime (locally via a `.env` you never commit, in CI via secrets).
+Add a tenant (one instance of a platform) with a `[[tenants]]` entry. Name an environment variable for each secret.
 
 ```toml
 # .opentide/configurations/platforms/sentinel.toml
@@ -77,7 +112,7 @@ enabled = true
 [[tenants]]
 name = "Primary"
 description = "Production Sentinel workspace"
-strategies = ["RELEASE"]   # omit to accept PREVIEW and RELEASE
+strategies = ["RELEASE"]
 
 [tenants.setup]
 resource_group = "rg-soc"
@@ -89,69 +124,78 @@ azure_client_id = "$AZURE_CLIENT_ID"
 azure_client_secret = "$AZURE_CLIENT_SECRET"
 ```
 
-A `setup` value that is `$NAME` or `${NAME}` as a whole, `NAME` being letters, digits and underscores, is read from that environment variable. Any other value is used as written, one that starts with `$` (a secret such as `$uP3r-S3cret!`) included. Releases through 0.21.0 read any value that starts with `$` from the variable named by the rest; when a variable of exactly that name is set (`$AZ-SECRET` and a variable `AZ-SECRET`), it is still read, with a warning to rename it: a later release will use the value as written.
+Set the variables in your shell, or as [CI secrets](./workflows/ci-cd.md#secrets). Never commit a secret. `opentide doctor` shows which variables are unset, and `opentide doctor --live` signs in to each tenant.
 
-### A read-only credential for backtests
+A value is read from the environment only when the whole value is `$NAME` or `${NAME}`. Anything else is used as written, such as the secret `$uP3r-S3cret!`.
 
-A backtest should not need a deploy credential in CI. A tenant may carry a `[tenants.backtest]` table holding a separate credential that replaces the tenant's `setup` credentials for backtests, and for backtests alone. A deploy, a query and a drift run never read it.
+<details>
+<summary>A variable name with other characters</summary>
+
+A name is letters, digits and underscores. A value such as `$AZ-SECRET` is still read from a variable of exactly that name, with a warning. Rename it: a later release will use the value as written.
+
+</details>
+
+#### A read-only credential for backtests
+
+A `[tenants.backtest]` table holds a second credential, used only by backtests. CI then needs no write access to measure a rule.
 
 ```toml
-[[tenants]]
-name = "Primary"
-
-[tenants.setup]
-resource_group = "rg-soc"
-workspace_name = "soc-sentinel"
-workspace_id = "$AZURE_WORKSPACE_ID"
-azure_tenant_id = "$AZURE_TENANT_ID"
-azure_subscription_id = "$AZURE_SUBSCRIPTION_ID"
-azure_client_id = "$AZURE_CLIENT_ID"
-azure_client_secret = "$AZURE_CLIENT_SECRET"
-
 [tenants.backtest]
 azure_client_id = "$AZURE_RO_CLIENT_ID"
 azure_client_secret = "$AZURE_RO_CLIENT_SECRET"
 ```
 
-- **The keys are the platform's own credential keys**, such as `api_token`, `api_key`, `client_secret` or `azure_client_secret`, each a `$NAME` or `${NAME}` placeholder. A literal value is refused (`backtest_invalid_value`), and the message names the key, never the value. A key that is not a credential (`url`, `workspace_id`) is `backtest_unknown_key`: those stay the `setup`'s.
-- **The table supplies the credential; it is not merged with the `setup`'s.** On Sentinel and Microsoft Defender it holds the whole credential for its `auth` mode (the table's own `auth`, else the `setup`'s): a client id and a client secret, or a client id and one OpenID Connect token source. The `setup`'s secret, token and audience are never used for a backtest, so a deploy token cannot sign in a read-only run. An incomplete credential is an error naming the missing key, and so is a table that sets only a client or tenant id. CrowdStrike and Exabeam take `client_id` and `client_secret` together, and Datadog `api_key` and `app_key` together; elsewhere the one secret key is replaced. The settings (URLs, workspace ids, region) stay the `setup`'s. A tenant with no table, or an empty one, uses its `setup` credentials.
-- **A read-only credential is recommended, not required, and is never assumed.** With one, CI holds no write scope. Elastic's rule preview is tried with whichever credential the backtest has: a tenant that refuses it for privilege (HTTP 403) is replayed instead, and the result's fidelity says so; a rule with no replay (on Elastic, Kibana KQL and EQL sequences) is `unsupported`, with the reason; a credential the tenant does not accept (HTTP 401) is `unreachable`. Datadog's historical job creates an object, so it runs only with `native_jobs`.
-- **`native_jobs`** (Datadog only, default `false`) lets a backtest run a Datadog historical job, the one write a backtest may make. It needs a credential that may write, so it has no effect beside a read-only one. On any other platform it is `backtest_unknown_key`, naming the platform; a value that is not a boolean is `backtest_invalid_value`.
-- **An unset variable** is reported by name: a backtest of that tenant does not run and lists the variables to set.
+- **Credential keys only.** URLs and workspace ids still come from `[tenants.setup]`.
+- **Variables only.** A literal value is refused (`backtest_invalid_value`), and any other key is `backtest_unknown_key`.
+- **A whole credential.** It is not merged with the `setup` credential. An incomplete one is an error that names the missing key.
+- **Optional.** Without it, or with an empty table, the backtest uses the `setup` credential.
 
-<Callout type="info">
-Exact connection keys differ per platform. The commented `[[tenants]]` template that `opentide setup platforms` writes into `.opentide/configurations/platforms/<name>.toml` lists the keys a platform expects; `opentide info --platform <name>` shows the tenants it configures. Never commit real secrets — see [CI/CD](./workflows/ci-cd.md#secrets) for injecting them in pipelines.
-</Callout>
+<details>
+<summary>Which keys go together, and what a refused credential does</summary>
 
-If you sit behind an outbound proxy, pass it on the command, or set `OPENTIDE_PROXY`. Either wins over `HTTP_PROXY` and `HTTPS_PROXY`; omitting both leaves those variables as they are. Hosts listed in `NO_PROXY` are still reached directly, so an internal tenant can bypass the proxy that a cloud tenant needs ([global options](../cli/global-options.md#proxy)).
+| Platform | The table holds |
+|----------|-----------------|
+| Sentinel, Microsoft Defender | A client id and a client secret, or a client id and one OpenID Connect token source |
+| CrowdStrike, Exabeam | `client_id` and `client_secret` |
+| Datadog | `api_key` and `app_key` |
+| Others | The one secret key |
 
-The proxy of a request is, in this order: `--proxy`, `OPENTIDE_PROXY`, the variable of the request's scheme (`https_proxy` for an `https://` tenant, `http_proxy` for an `http://` one), then `all_proxy`. Of each variable the lower-case spelling is read first, then the upper-case one (`https_proxy`, then `HTTPS_PROXY`), as curl reads them. `no_proxy`, else `NO_PROXY`, is a comma-separated list of hosts reached directly: `*` for every host, a host name or an IP address, an address range in CIDR notation (`10.0.0.0/8` covers `10.1.2.3`), or a domain (`example.com` and `.example.com` both cover `api.example.com`). An entry with a port (`splunk.internal:8089`, `[fd00::7]:8089`) covers that host on that port only, as curl and Go read it; a URL without a port has its scheme's (443 for `https://`, 80 for `http://`). A proxy written without a scheme (`proxy.internal:8080`) is an HTTP proxy. Requests use HTTP/2 when the tenant or its gateway offers it during the TLS handshake, else HTTP/1.1. The same retirement covers platform tenant config, not only `[cve].proxy`: a `proxy` key under `[tenants.setup]` or in `deployment.toml` `[proxy]` fails the command and names `opentide --proxy`.
+On Sentinel and Defender the table's own `auth` applies, else the one in `setup`.
 
-```bash
-opentide --proxy http://user:pass@proxy.internal:8080 validate --strict
-```
+- Elastic's rule preview runs with this credential. On HTTP 403 the rule is replayed instead, and the result says so.
+- Where there is no replay (Kibana KQL, EQL sequences), the result is `unsupported`.
+- HTTP 401 gives `unreachable`.
+- An unset variable is named, and that tenant is not measured.
 
-### Microsoft Entra ID: a client secret or OpenID Connect
+`native_jobs = true` (Datadog only, default `false`) lets a backtest run a historical job. That creates an object, so it needs a credential that may write.
 
-A Sentinel or Microsoft Defender tenant signs in to Entra ID with its app registration, and `auth` chooses how it proves who it is. Both are supported equally; pick the one your pipeline can offer.
+</details>
 
-| `auth` | The tenant proves itself with | Keys (Sentinel, with `azure_` before each; Defender as written) |
-|--------|-------------------------------|------|
-| `client_secret` (the default) | The app registration's client secret | `client_secret` |
-| `oidc` | An OpenID Connect token an identity provider issues, so no secret is stored (workload identity federation) | exactly one of `federated_token`, `federated_token_file`, or `oidc_request_url` with `oidc_request_token`; `oidc_audience` is optional |
+#### Microsoft Entra ID: a client secret or OpenID Connect
 
-Leave `auth` out and a tenant signs in with its secret, as before. A key of the other choice is an error (`opentide validate` names it), so a tenant never has two credentials in play.
+A Sentinel or Defender tenant signs in with an app registration. `auth` says how it proves who it is:
 
-For `auth = "oidc"`, the token comes from where your CI system or platform puts it:
+| `auth` | What you set |
+|--------|--------------|
+| `client_secret` (default) | The app's client secret |
+| `oidc` | An OpenID Connect token from your CI or cluster, so no secret is stored |
 
-| Key | Where the token is | Typical use |
-|-----|--------------------|-------------|
-| `oidc_request_url` and `oidc_request_token` | GitHub Actions' OIDC endpoint. opentide requests a token from it at every sign-in, for the audience `api://AzureADTokenExchange` unless `oidc_audience` says another | GitHub Actions, set from the job's `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`; the job needs `permissions: id-token: write` |
-| `federated_token` | The token itself, in a variable | GitLab CI's `id_tokens`, or any identity provider that hands your job a token |
-| `federated_token_file` | A file that holds the token, read again at every sign-in | Kubernetes workload identity (`AZURE_FEDERATED_TOKEN_FILE`) |
+A key that belongs to the other choice is an error. With `oidc`, set exactly one token source:
+
+| Keys | Use it in |
+|------|-----------|
+| `oidc_request_url` and `oidc_request_token` | GitHub Actions. The job needs `permissions: id-token: write` |
+| `federated_token` | GitLab `id_tokens`, or any job that receives a token |
+| `federated_token_file` | Kubernetes workload identity (`AZURE_FEDERATED_TOKEN_FILE`) |
+
+`oidc_audience` is optional. It defaults to `api://AzureADTokenExchange` for a requested token.
+
+Sentinel keys start with `azure_` (`azure_oidc_request_url`), except `auth`. Defender keys are written as above.
+
+<Tabs items={['Sentinel', 'Microsoft Defender']} groupId="entra">
+<Tab value="Sentinel">
 
 ```toml
-# .opentide/configurations/platforms/sentinel.toml, in a GitHub Actions job
 [tenants.setup]
 resource_group = "rg-soc"
 workspace_name = "soc-sentinel"
@@ -164,8 +208,10 @@ azure_oidc_request_url = "$ACTIONS_ID_TOKEN_REQUEST_URL"
 azure_oidc_request_token = "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 ```
 
+</Tab>
+<Tab value="Microsoft Defender">
+
 ```toml
-# .opentide/configurations/platforms/microsoft_defender.toml
 [tenants.setup]
 tenant_id = "$AZURE_TENANT_ID"
 client_id = "$AZURE_CLIENT_ID"
@@ -174,74 +220,48 @@ oidc_request_url = "$ACTIONS_ID_TOKEN_REQUEST_URL"
 oidc_request_token = "$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 ```
 
-The identity ids are not secrets. opentide exchanges the token for an access token the same way for every platform, over the tenant's own client (its `ssl` setting, CA bundle and proxy). The GitHub request URL must be `https`, because the request token is sent to it. The access token is kept until shortly before it expires, as with a secret; the OpenID Connect token is requested or read again only when a new access token is needed, so a renewed file is picked up.
+</Tab>
+</Tabs>
 
-On the Entra side, add a **federated credential** to the app registration the tenant names (Entra admin center, the app, *Certificates & secrets*, *Federated credentials*), with the identity provider's issuer, the subject your job presents and the audience `api://AzureADTokenExchange`. For GitHub Actions the issuer is `https://token.actions.githubusercontent.com` and the subject is `repo:<owner>/<repo>:ref:refs/heads/main` for a branch, `repo:<owner>/<repo>:pull_request` for a pull request, or `repo:<owner>/<repo>:environment:<name>` for a job with an `environment:`. A federated credential matches an exact subject, so add one per subject a job can present (Entra's flexible federated credentials can match a claims expression instead; see Microsoft's documentation), and check the token's real `sub` claim before you add them (an organisation can customise it). The app registration needs the same role assignments and API permissions it needs with a secret: nothing about the permissions changes with `auth`. When Entra refuses the token (`AADSTS70025`, for one, means the app has no federated credential), the error says to check the credential's issuer, subject and audience.
+Then add a **federated credential** to the app: Entra admin center, your app, *Certificates & secrets*, *Federated credentials*. Its audience is `api://AzureADTokenExchange`, and the app keeps the same roles and API permissions.
 
-### TLS verification
+For GitHub Actions the issuer is `https://token.actions.githubusercontent.com`. The subject must match the job exactly, so add one per kind of job:
 
-Each tenant's `ssl` decides whether opentide verifies that tenant's TLS certificate. It defaults to `true`. Set `ssl = false` for a tenant whose certificate your machine does not trust, such as an on-premises Splunk with a self-signed certificate; prefer trusting its CA (see [CI/CD → Behind a proxy or a private CA](./workflows/ci-cd-options.md#behind-a-proxy-or-a-private-ca)) and keeping `ssl = true`. The setting is per tenant and covers every request opentide makes to that tenant, sign-in included (the Entra ID token request for Sentinel and Defender, the OAuth token for CrowdStrike), so one run can reach a cloud tenant with verification and an internal one without.
+| Job | Subject |
+|-----|---------|
+| A branch | `repo:<owner>/<repo>:ref:refs/heads/main` |
+| A pull request | `repo:<owner>/<repo>:pull_request` |
+| A job with `environment:` | `repo:<owner>/<repo>:environment:<name>` |
+
+If Entra refuses the token (for example `AADSTS70025`: no federated credential), check the issuer, subject and audience. An organisation can change the `sub` claim, so check a real token.
+
+<details>
+<summary>How the tokens are used</summary>
+
+opentide exchanges the token for an access token over the tenant's own connection (`ssl`, CA bundle, proxy). The GitHub request URL must be `https`. The access token is kept until shortly before it expires, and a renewed token file is picked up then.
+
+</details>
+
+#### TLS verification
+
+opentide verifies each tenant's certificate. For a certificate your machine does not trust, [trust its CA](./workflows/ci-cd-options.md#behind-a-proxy-or-a-private-ca) if you can.
 
 ```toml
-[[tenants]]
-name = "On-premises"
 [tenants.setup]
-ssl = false            # or "$SPLUNK_SSL", set to true or false
+ssl = false
 url = "$SPLUNK_URL"
 port = "8089"
 app = "search"
 token = "$SPLUNK_TOKEN"
 ```
 
-`ssl` takes `true` or `false`; from an environment variable, `true`/`false`, `yes`/`no`, `on`/`off` or `1`/`0` in any case. Any other value fails to load and names the tenant. An `ssl = "$VAR"` whose variable is unset fails before the first request, naming the tenant and the variable.
-
-### Timeouts and answer limits
-
-Each request to a tenant has a timeout: 120 seconds, or `--timeout` for `opentide query`, `--check-timeout` for `validate --live`. It waits that long to connect, then that long again for the answer to start, and each read of the answer's body must bring data within it. A request also has an overall deadline: the connect timeout plus four timeouts, 10 minutes by default, 75 minutes with `--timeout 900`. A platform call with a longer timeout of its own (HarfangLab, Graylog, Exabeam) uses that one instead. An answer that keeps sending a little at a time stops at the deadline: the request fails as a timeout (`tenant_timeout`) whose message names the deadline: `… sent no complete answer within 600s`. An answer whose body is larger than 64 MiB fails the request (`tenant_answer_invalid`, `the answer's body (… bytes) is larger than 64 MiB`) before or while it is read, so it never fills the memory. Neither limit has a setting. Under `opentide serve` (the WASI build, where the editor makes the requests), a request ends instead after twice its timeout and 5 seconds, and the 64 MiB cap holds on the body the editor answers with.
-
-### Retries
-
-Every platform retries a request the same way, and only when sending it twice is safe. A request whose connection could not be made (DNS, refused, the proxy, the connect timeout) never reached the tenant and is sent again whatever its method. A certificate the tenant's TLS settings refuse (untrusted, expired, for another host) is reported at once: it would be refused again. A `GET`, `HEAD`, `OPTIONS`, `PUT` or `DELETE` is also sent again after an HTTP 408, 429, 502, 503 or 504, except Sysdig's `PUT`, which updates a rule with the version the tenant held and is sent once. A request the tenant did not answer within its timeout is not sent again. A `POST` or `PATCH`, which creates rules and starts searches, is sent once: the tenant may have acted on a request its gateway answered with an error, so deploy never creates a rule twice. Up to three retries, waiting 0.5, 1 and 2 seconds, or what a 429 or 503 asks in `Retry-After` (seconds or a date, at most 120 seconds). When the retries run out, the last answer is reported. Bitdefender GravityZone, Exabeam, Google Security Operations and Datadog Cloud SIEM wait out their own rate limits instead ([Platforms](./concepts/platforms.md)). Datadog waits the seconds a 429's `X-RateLimit-Reset` gives, three resends at most and never more than 120 seconds; its reads and deletes follow the policy above for connections and gateway errors, and its `POST` and `PUT` (which carries the rule's `version`) are sent once. There is no setting for it.
-
-## Deployment statuses and strategies
-
-Every rule's platform block `status` must match a status defined in the merged `deployment.toml` (the rule's root `status` is informational: deploy and promotion read each platform block's `status`). That is the only constraint — statuses are a configurable set, not a fixed lifecycle, and opentide does not enforce an order between them. Each status maps to a **strategy**, and the strategy alone decides what deploy does. opentide ships this default set; none of these names is special:
-
-| Default status | Strategy | What it does |
-|--------|----------|--------------|
-| `DESIGN` | `INERT` | Functional design only — never deployed |
-| `DEVELOPMENT` | `PREVIEW` | Under technical implementation |
-| `IMPROVING` | `PREVIEW` | Qualified, being refined |
-| `STAGING` | `PREVIEW` | Deployed to staging for operational testing |
-| `ACCEPTANCE` | `PREVIEW` | Production-ready; analyst validating alert + playbook |
-| `PRODUCTION` | `RELEASE` | Live production deployment |
-| `DISABLED` | `DISABLEMENT` | Present but inactive |
-| `REMOVED` | `DELETION` | Removed from platforms |
-
-`INERT` never deploys. A `PREVIEW` run (`opentide deploy --strategy PREVIEW`, the pull or merge request job) deploys `PREVIEW` rules. A `RELEASE` run (`--strategy RELEASE`, the default-branch job) deploys `RELEASE` rules and disables or deletes `DISABLEMENT` and `DELETION` ones. Both deploy `UNIVERSAL` rules. Each rule goes to the tenants whose `strategies` accept the run's strategy. [Statuses, strategies and tenants](./concepts/statuses-and-strategies.md) explains this with worked examples.
-
-You can add or rename statuses by overriding `deployment.toml`:
-
-```toml
-# .opentide/configurations/deployment.toml
-[[statuses]]
-name = "PILOT"
-description = "Limited rollout to a pilot workspace"
-strategy = "PREVIEW"
-```
-
-A `PREVIEW` run deploys a `PILOT` rule, exactly as it deploys a `DEVELOPMENT` one.
-
-Full field contract: [Deployment spec](/docs/specifications/specs/deployment/).
+`ssl = false` applies to that tenant only, sign-in included. It takes `true` or `false`, or a variable holding `true`/`false`, `yes`/`no`, `on`/`off` or `1`/`0`. Another value, or an unset variable, fails and names the tenant.
 
 ### Which tenants a rule reaches
 
-A tenant's `name` must be the only one of its platform file and have no white space at either end: otherwise every command that reads the platform files refuses the configuration ([`tenant_duplicate_name`](../cli/diagnostics.md#tenant_duplicate_name), [`tenant_name_padded`](../cli/diagnostics.md#tenant_name_padded)). Two names that differ by letter case are two tenants.
-
-A tenant in a platform file lists the strategies it accepts, `PREVIEW`, `RELEASE`, or both (the default when `strategies` is omitted). `strategies = "PREVIEW"` means the one strategy, as `strategies = ["PREVIEW"]` does; any other value, or a name that is not `PREVIEW` or `RELEASE`, fails when the configuration loads, naming the file and key. `manual = true` keeps a tenant to the rules that name it under their block's `tenants`.
+A tenant takes the runs named in `strategies`: `PREVIEW` (pull requests), `RELEASE` (your default branch), or both.
 
 ```toml
-# .opentide/configurations/platforms/sentinel.toml
 [[tenants]]
 name = "Test"
 strategies = ["PREVIEW"]
@@ -251,9 +271,13 @@ name = "Primary"
 strategies = ["RELEASE"]
 ```
 
-## Modifiers
+- Omit `strategies` to accept both. A single string such as `"PREVIEW"` also works.
+- `manual = true` keeps a tenant to the rules that list it under `tenants`.
+- Names are unique in the file and have no leading or trailing space ([`tenant_duplicate_name`](../cli/diagnostics.md#tenant_duplicate_name), [`tenant_name_padded`](../cli/diagnostics.md#tenant_name_padded)). Names that differ by case are different tenants.
 
-A platform file's `[[modifiers]]` change a rule's block for the tenants a deploy sends it to, without editing the rule: a lower severity in staging, a title prefix on a test tenant, no Splunk actions for a noisy rule. Each modifier has a guard, `conditions`, and one or more tables of edits.
+### Modifiers
+
+A modifier changes a rule's block for some rules or tenants at deploy time, without editing the rule.
 
 ```toml
 # .opentide/configurations/platforms/sentinel.toml
@@ -268,26 +292,49 @@ alert.severity = "Informational"
 alert.title = "[Staging] "
 ```
 
-**Conditions.** `status` (the rule's status), `tenants` (the tenant's name) and `flags` (one of the rule's block `flags`) are lists, and a modifier applies when every condition it gives holds. `default = true`, alone, applies the modifier to every rule on every tenant. A status or tenant the configuration does not define, an empty list, `default` beside another condition, and a modifier with no `conditions` are errors.
+`[modifiers.conditions]` picks the rules. Every condition you give must hold:
 
-**Edits.** Each table's keys are paths into the platform's block, written as TOML nests them: `alert.title` is the `title` of the block's `alert`.
+| Condition | Holds when |
+|-----------|------------|
+| `status` | The block's status is listed |
+| `tenants` | The tenant's name is listed |
+| `flags` | One of the block's `flags` is listed |
+| `default = true` | Always. Use it alone |
+
+The other tables make the edits. Keys follow the block: `alert.title` is the `title` under `alert`.
 
 | Table | What it does |
 |-------|--------------|
-| `set` | Writes the value. |
-| `fill` | Writes the value only where the block has none: the field is absent or `null`. An empty string is a value. |
-| `prefix`, `suffix` | Adds text before or after a free-text field; an unset field reads as empty. |
-| `unset` | Removes the field: `<field> = true`. A field the block requires cannot be unset. |
+| `set` | Writes the value |
+| `fill` | Writes it only where the field is absent or `null`. An empty string counts as a value |
+| `prefix`, `suffix` | Adds text before or after a free-text field |
+| `unset` | Removes a field: `<field> = true`. A required field cannot be removed |
 
-A value is written as given: the text `x::long` is that text, `NONE` is the word NONE. Every path and value is checked against the block's model by `opentide validate` and the language server, and again by `opentide deploy`, which refuses to send anything while a modifier is wrong. An unknown field (the message lists the block's fields), a value of the wrong type or outside its choices, a `prefix` on a field that is not free text, two edits of one field in one modifier, an empty table, and a modifier with no edit are errors. `status`, `enabled`, `flags`, `tenants` and `schema` decide where a rule goes and cannot be edited. Modifiers apply in file order, each one's edits to what the ones before it left.
+Modifiers apply in file order. Run `opentide validate` before you deploy: it checks every rule as each tenant receives it.
 
-`opentide validate` also checks each rule's block as each tenant receives it, after that tenant's modifiers: a modifier that leaves a valid rule invalid on a tenant (a `frequency` longer than the `lookback` there) fails with [`modifier_invalid_block`](../cli/diagnostics.md#modifier_invalid_block), which names the tenant and the modifiers applied. A deploy does not repeat this check: run `validate` before it.
+<details>
+<summary>What is checked, and the errors you can get</summary>
 
-A plugin platform's block has no model for opentide to read, so its paths are not checked; the guard and the operations' rules still are.
+`validate`, your editor and `deploy` check every path and value. `deploy` sends nothing while a modifier is wrong. These are errors ([`modifier_invalid`](../cli/diagnostics.md#modifier_invalid)):
 
-### Splunk's modifiers
+- An unknown status, tenant or field, or a value of the wrong type
+- An empty list or table, or a modifier with no `conditions` or no edit
+- `default` beside another condition
+- A `prefix` on a field that is not free text
+- Two edits of one field in one modifier
+- An edit of `status`, `enabled`, `flags`, `tenants` or `schema`
 
-Splunk's own settings are block fields like any other: `scheduling.timerange.latest`, `trigger.severity`. A `savedsearches.conf` key that no field sets goes under [`advanced`](./platforms/splunk.md#splunks-advanced-table), quoted, and `actions.allowed` narrows the tenant's `actions_enabled` (`[]` for none):
+A value is written as given, so `NONE` is the word NONE.
+
+`validate` also fails with [`modifier_invalid_block`](../cli/diagnostics.md#modifier_invalid_block) when a modifier leaves a rule invalid on one tenant. `deploy` does not repeat that check.
+
+Field paths of a plugin platform are not checked.
+
+</details>
+
+#### Splunk's modifiers
+
+A `savedsearches.conf` key that no block field sets goes under [`advanced`](./platforms/splunk.md#splunks-advanced-table), quoted. `actions.allowed` narrows the tenant's `actions_enabled`, and `[]` means none.
 
 ```toml
 # .opentide/configurations/platforms/splunk.toml
@@ -308,9 +355,10 @@ actions.allowed = []
 trigger.severity = 1
 ```
 
-### The `modifications` table (removed)
+<details>
+<summary>Rewrite a `modifications` table (opentide 1.2.0 and earlier)</summary>
 
-Through 1.2.0 a modifier held one `modifications` table of dotted keys, with `prefix::` and `suffix::` markers in the value. It is refused with [`modifier_legacy_syntax`](../cli/diagnostics.md#modifier_legacy_syntax), which names the rewrite; nothing deploys until the file is rewritten:
+The old table is refused with [`modifier_legacy_syntax`](../cli/diagnostics.md#modifier_legacy_syntax), and nothing deploys until you rewrite it.
 
 | Before | Now |
 |--------|-----|
@@ -318,107 +366,98 @@ Through 1.2.0 a modifier held one `modifications` table of dotted keys, with `pr
 | `alert.title = "prefix::[Staging] "` | `[modifiers.prefix]` `alert.title = "[Staging] "` |
 | `name = "suffix:: (test)"` | `[modifiers.suffix]` `name = " (test)"` |
 | `field = "NONE"`, or a `null` | `[modifiers.unset]` `field = true` |
-| Splunk: `"alert.expires" = "7d"` | `[modifiers.set]` `advanced."alert.expires" = "7d"`, or the field that sets the key: `scheduling.expires = "7d"` |
-| Splunk: a `default = true` modifier, which filled the keys the rule left unset | `[modifiers.fill]` on the same paths |
-| Splunk: `allowed_actions = ["notable"]`, or `false` | `[modifiers.set]` `actions.allowed = ["notable"]`, or `[]` |
+| Splunk `"alert.expires" = "7d"` | `[modifiers.set]` `advanced."alert.expires"`, or `scheduling.expires` |
+| Splunk `default = true` modifier | `[modifiers.fill]` on the same paths |
+| Splunk `allowed_actions = ["notable"]` or `false` | `[modifiers.set]` `actions.allowed = ["notable"]` or `[]` |
 
-Any other mistake in a modifier is reported as [`modifier_invalid`](../cli/diagnostics.md#modifier_invalid).
+</details>
 
-## Bulk changes
+## Statuses and deployment
 
-`[deployment]` holds what a deploy does on its own. Today that is one key, `max_changed_rules`: the most rules one deploy may create, update, disable or delete on one tenant. A deploy over it stops before it sends anything, so a migration or reformat that changes every rule file does not reach a tenant unnoticed. The default is 50, and `0` turns the guard off.
+`deployment.toml` sets your rule statuses and what a deploy may do.
+
+### Deployment statuses and strategies
+
+Each platform block in a rule has a `status`. The status maps to a **strategy**, which decides what deploy does. The defaults:
+
+| Status | Strategy | What deploy does |
+|--------|----------|------------------|
+| `DESIGN` | `INERT` | Nothing |
+| `DEVELOPMENT`, `IMPROVING`, `STAGING`, `ACCEPTANCE` | `PREVIEW` | Deploys on a `--strategy PREVIEW` run |
+| `PRODUCTION` | `RELEASE` | Deploys on a `--strategy RELEASE` run |
+| `DISABLED` | `DISABLEMENT` | Disables the rule on a `RELEASE` run |
+| `REMOVED` | `DELETION` | Deletes the rule on a `RELEASE` run |
+
+A fifth strategy, `UNIVERSAL`, deploys on both runs. The names are yours to change, and no order between statuses is enforced. See [Statuses, strategies and tenants](./concepts/statuses-and-strategies.md).
+
+To add a status, list **all** of them: your `[[statuses]]` replace the default list.
 
 ```toml
 # .opentide/configurations/deployment.toml
-[deployment]
-max_changed_rules = 50
+[[statuses]]
+name = "DEVELOPMENT"
+description = "Being built"
+strategy = "PREVIEW"
+
+[[statuses]]
+name = "PILOT"
+description = "Limited rollout to a pilot workspace"
+strategy = "PREVIEW"
+
+[[statuses]]
+name = "PRODUCTION"
+description = "Live"
+strategy = "RELEASE"
 ```
 
-`opentide deploy --allow-bulk` or `OPENTIDE_ALLOW_BULK=1` goes on anyway, and `--all` is exempt, except for its `--prune` retirements; see [Bulk changes](../cli/deploy.md#bulk-changes).
+`promotion_target` and every modifier condition must name a status in your list.
 
-## Promotion
+### Promotion
 
-Promotion rewrites a rule's status directly to `promotion_target` — it is a single jump, not a step through intermediate statuses.
+Promotion moves merged rules to production for you.
 
 ```toml
-# .opentide/configurations/deployment.toml
 [promotion]
 enabled = true
 promotion_target = "PRODUCTION"
 ```
 
-`opentide setup --no-promotion` or `--promotion-target <STATUS>` writes this table, with or without `--ci`; see [setup](../cli/setup.md#default-callback-flags).
+This is the default. A `RELEASE` run on your default branch rewrites each changed rule's status straight to `promotion_target`, then deploys it. Rules already in a `RELEASE`, `DISABLEMENT` or `DELETION` status are left alone.
 
-There is no separate promote command. Edit a rule's `status` in YAML for deliberate changes. When promotion is enabled, the default-branch `opentide deploy --strategy RELEASE` job applies the promotion target to each changed rule whose status maps to a strategy other than `RELEASE`, `DISABLEMENT`, or `DELETION`, then deploys it. See [`deploy`](../cli/deploy.md) and the [detection-as-code workflow](./workflows/detection-as-code.md#status-and-deployment-strategy).
+`opentide setup --no-promotion` or `--promotion-target <STATUS>` writes this table. [When a run promotes](./concepts/statuses-and-strategies.md) has the details.
 
-## Deployment plans (removed)
+### Bulk changes
 
-opentide 0.17.0 removed deployment plans: `--plan`, `DEPLOYMENT_PLAN`, and the tenant `deployment` key fail with a message naming the replacement. A run now names the strategy it deploys with `--strategy`, and a tenant lists the strategies it accepts. The [migration table](./concepts/statuses-and-strategies.md#moving-from-deployment-plans-016-and-earlier) maps each old value.
-
-## Unknown keys are errors
-
-Each file is checked against its model when a command reads it, after your file is merged onto the package default (`drift.toml` has none: it is checked as `drift_policy_invalid`, below). A misspelt key, a value of the wrong type, or a strategy outside the enum fails the command and names the file and key, for example `deployment.toml is invalid: promotion.enabeld: unknown key`. The value itself is never printed, so a credential in a tenant `setup` table stays out of logs. The JSON Schema of each file, for editor completion and hover, is generated from the same models; see [Configuration models](../sdk/configuration.md).
-
-## The drift policy
-
-`.opentide/configurations/drift.toml` (contract `drift.policy::1.0`) sets, ahead of a run, the direction in which a finding of [`opentide drift`](../cli/drift.md) is resolved: `tenant` (the repository is right, and the tenant is realigned with it), `repository` (the tenant is right, and the workspace is updated to hold what it holds) or `report` (the finding is only reported, the default). The file is optional: without it, `default = "report"` and there are no rules.
+A deploy that would create, update, disable or delete more rules than this on one tenant stops before it sends anything.
 
 ```toml
-default = "report"                 # report | tenant | repository
-inflight_max_age = 14              # days after which an inflight shard is stale
-
-[[policy]]
-kind = "rule"                      # the repository wins for every rule …
-direction = "tenant"
-
-[[policy]]
-kind = "rule"                      # … except a Splunk search tuned by hand in production
-platform = "splunk"
-tenant = "splunk-prod"
-fields = ["search"]
-direction = "repository"
-
-[[policy]]
-kind = "sysdig_policy_name"
-direction = "repository"
+[deployment]
+max_changed_rules = 50
 ```
 
-| Key | Type | Required | Meaning |
-|-----|------|:--------:|---------|
-| `default` | string | no | `report`, `tenant` or `repository`: the direction of a difference no rule matches. Default `report` |
-| `inflight_max_age` | integer | no | Days after which an inflight shard is stale, at least 1. Default 14 |
-| `[[policy]]` | array of tables | no | The rules |
-| `policy.kind` | string | yes | An object kind: `rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name` or `splunk_search_macro` |
-| `policy.platform` | string | no | A platform identifier. Narrows the rule |
-| `policy.tenant` | string | no | A tenant name. Narrows the rule |
-| `policy.fields` | array of strings | no | Path patterns, as a difference's `path` is written (`queries[0].query`, `properties.enabled`): `[]` matches any one list index and `*` any one key (`action.*`). A pattern covers a path it matches and everything below it, so `fields = ["queries"]` takes `queries[0].query`. Narrows the rule |
-| `policy.direction` | string | yes | `report`, `tenant` or `repository` |
+The default is `50`, and `0` turns the limit off. To go ahead once, use `--allow-bulk` or `OPENTIDE_ALLOW_BULK=1` ([Bulk changes](../cli/deploy.md#bulk-changes)).
 
-- **The most specific rule wins.** Each difference takes the direction of the most specific rule that matches it. Specificity, highest first: `fields`, then `tenant`, then `platform`, then `kind` alone, then `default`. A rule is as specific as the highest of the narrowing keys it sets. A rule with `fields` matches only a difference that has a path, so a missing, lingering or not deployed object, which carries no field, takes the direction of the kind, platform and tenant. A rule of `report` is a rule like any other: it wins over the less specific ones and gives the difference no direction.
-- **Rules must not overlap.** Two rules of the same specificity that could match one difference are an error, whatever their directions: the same `kind`; each of `platform` and `tenant` unset in either rule or equal in both; and, for rules with `fields`, a pattern of one and a pattern of the other that both cover some path (`items[]` and `items[0]`, `a.*` and `a.b`, `queries` and `queries[0].query`). Rules of different specificity may overlap, which is how an exception is written.
-- **`platform` is a platform identifier**, as `--platform` takes it (lower case: `splunk`, not `Splunk`), a plugin platform included. A kind other than `rule` (`sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name`) belongs to `sysdig` and cannot name another platform. A tenant name is not checked against the platform files. `kind`, `platform` and `tenant` do not take an empty string. `fields` must name at least one pattern (`fields = []` is refused), and no pattern may be empty: `fields = [""]` would cover every path.
-- **One direction for a kind.** `sysdig_policy_name` is `repository` only, because opentide never renames a policy, so a rule that sets `tenant` for it is an error. A `default` that a kind does not support is not: that kind's findings have no direction.
-- **Where it applies.** `opentide drift` prints each difference's `direction` under the policy (`null` for `report`), and `opentide drift fix` resolves each finding by it. `opentide drift fix --to tenant|repository` sets the direction for the whole run, whatever the file's rules say; the file's `inflight_max_age` still applies, and a policy with a fault still stops the run. `inflight_max_age` is the days after which `opentide drift` treats an inflight shard as stale.
-- **Layering.** The file is layered like every configuration file: a table merges key by key and an array replaces what was there, so a later layer's `default` and `inflight_max_age` replace the earlier ones and its `[[policy]]` list replaces the earlier list whole; a layer that sets no `policy` keeps the earlier list. Every check runs on each layer's file on its own, so an overlap or a bad value in a file a later layer overrides is still an error. There is no package default: without any `drift.toml`, `default = "report"` and there are no rules. A fault is reported at the file it is in.
+### Responder teams
 
-A file that cannot be read (its permissions, bytes that are not UTF-8), TOML that does not parse (reported at its line and column), an unknown key, a `direction` or `default` outside the three words, a rule without `kind` or `direction`, an unknown kind or platform, an `inflight_max_age` below 1, a `fields` entry that is not a path pattern, and two overlapping rules are all `drift_policy_invalid`, never `config_parse`, and each is reported at its line and column. [`opentide validate`](../cli/validate.md) reports it in its `configuration` check, and so do `opentide validate --watch` and the editor (`opentide lsp start`, in an open `drift.toml`); `opentide drift` and `opentide drift fix` stop with exit `2` before they read a tenant. See [`drift_policy_invalid`](../cli/diagnostics.md).
+Declare your alert handling teams to limit what `response.responders` accepts. With none declared, any value is allowed.
 
-## Visibility and documentation
+```toml
+default_responders = "soc-tier2"
 
-- `visibility.toml` declares the assets, log sources and external detectors of your environment; a rule's signals name its log sources. It is validated by a generated `visibility` schema.
-- `documentation.toml` tunes `opentide generate docs` output (which folders, which sections). CVE links and optional API enrichment use [CIRCL Vulnerability-Lookup](https://vulnerability.circl.lu); see [`generate docs`](../cli/generate.md).
+[[responders]]
+name = "soc-tier2"
+description = "Tier 2 analysts"
+```
+
+Keep `default_responders` above every `[[...]]` table, or TOML reads it as part of that table.
+
+## Log sources and assets
+
+`visibility.toml` declares what your environment collects: assets, log sources and external detectors. A rule's signals name its log sources.
 
 ### The datasets a log source fills
 
-A log source is **one dataset**, and its `name` is that dataset: the KQL table (or workspace function) for `sentinel` and `microsoft_defender`, the sourcetype for `splunk`, the index pattern or data stream for `elastic`. (A `graylog` log source is the exception: its `name` is a label and only its columns count.) The query checks (`opentide validate`, `opentide validate query`, `opentide lint`, `opentide lsp start` and `opentide tui`) then know that name, so a custom table is not reported as unknown, and a log source can list the dataset's columns so the checks know them too.
-
-| `system` | `name` declares | What it matches in a query |
-|----------|-----------------|----------------------------|
-| `sentinel`, `microsoft_defender` | a KQL table or workspace function | The names a KQL query reads: a pipeline's first source, a `union` leg, a `join` or `lookup` right side |
-| `splunk` | a sourcetype | `sourcetype=` |
-| `elastic` | an index pattern or data stream | A rule's `index`, a threat match's `index`, ES\|QL `FROM` |
-| `graylog` | any label, such as the stream it fills | Nothing: a Graylog query names no dataset, so only the log source's `columns` are used |
-| any other | nothing | — |
+A log source is **one dataset**, and its `name` is that dataset. Query checks then know your own tables.
 
 ```toml
 # .opentide/configurations/visibility.toml
@@ -426,89 +465,75 @@ A log source is **one dataset**, and its `name` is that dataset: the KQL table (
 name = "Contoso_Audit_CL"
 description = "Administrative audit events from the Contoso connector."
 system = "sentinel"
-tenants = ["Production"]
 
 [logsources.columns]
 TimeGenerated = { type = "datetime" }
 Actor_s = { type = "string", description = "UPN of the account that made the change" }
-
-[[logsources]]
-name = "*_CL"
-description = "Every custom table."
-system = "sentinel"
-
-[[logsources]]
-name = "WinEventLog:Security"          # splunk: the sourcetype
-description = "Security event log of the domain controllers."
-system = "splunk"
-
-[[logsources]]
-name = "logs-endpoint.events.*"        # elastic: the index pattern
-description = "Elastic Defend endpoint data."
-system = "elastic"
-
-[logsources.columns]
-"process.name" = { type = "keyword" }
-
-[[logsources]]
-name = "Windows events"                # graylog: the stream it fills, matched by no query
-description = "Windows events written by the enrichment pipeline."
-system = "graylog"
-
-[logsources.columns]
-vendor_threat_score = { type = "long", description = "Score the enrichment pipeline adds" }
-vendor_raw_message = { type = "text", description = "Unparsed vendor message" }
 ```
 
-- **Keys.** A log source takes `name`, `description` and `system` (required), and `tenants`, `assets`, `references` and `columns`. Any other key fails validation. `name` cannot be empty and is unique per `system`; the same name may appear under two systems (`DeviceEvents` under `sentinel` and `microsoft_defender`).
-- **Signals** name a log source in `data.logsources` as `<name>`, `<system>::<name>` or `<system>::<tenant>::<name>`; a bare name two systems declare refers to both.
-- **Patterns.** `*` matches any run of characters (`*_CL`, `logs-azure.*`). KQL and Elastic names match case-sensitively, Splunk names regardless of case. Splunk indexes and macros and Elastic data views are not declarable.
-- **Opt-in per system.** A system with at least one log source is checked against its names; a system with none is checked as if nothing were declared. The bundled `visibility.toml` declares no log source.
-- **Nothing is generated:** the analysis engine reads `.opentide/configurations/visibility.toml` itself. The language server (`opentide lsp start`, or `opentide-lsp` on its own) reads it again whenever it changes, in the editor before you save or on disk, and checks the open documents again; each CLI run reads it afresh. A quick fix on an undeclared name appends a new log source with that `name`, the system and an empty `description` for you to fill; it never edits another log source.
+| `system` | `name` is | Matched in a query against |
+|----------|-----------|----------------------------|
+| `sentinel`, `microsoft_defender` | A KQL table or workspace function | Tables a query reads, including `union` and `join` |
+| `splunk` | A sourcetype | `sourcetype=` |
+| `elastic` | An index pattern or data stream | `index` and ES\|QL `FROM` |
+| `graylog` | Any label | Nothing. Only its `columns` are used |
 
-How a KQL source name is reported:
+- `name`, `description` and `system` are required. `tenants`, `assets`, `references` and `columns` are optional.
+- A name is unique per `system`.
+- `*` matches any run of characters, as in `*_CL` or `logs-azure.*`. Splunk names ignore case.
+- A signal names a log source as `<name>`, `<system>::<name>` or `<system>::<tenant>::<name>`.
+- Splunk indexes and macros and Elastic data views cannot be declared.
 
-| The name is | Opted in | Report |
-|---|---|---|
-| declared | yes | nothing |
-| known to the engine's catalog, not declared | yes | [`kql_table_not_declared`](../cli/diagnostics.md#kql_table_not_declared), warning |
-| known to the engine's catalog | no | nothing |
-| unknown to the catalog, not declared, a near miss of a known or declared table (one edit for a name of up to seven characters, two for a longer one; a match that differs only in case, `_`, `-` or spaces counts) and not a `_CL` table | either | [`kql_table_misspelt`](../cli/diagnostics.md#kql_table_misspelt), an error under `sentinel`, with the table to use; `microsoft_defender` reports [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table), also an error, with the same suggestion |
-| any other name unknown to the catalog, not declared | either | [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table): a warning under `sentinel`, an error under `microsoft_defender` |
+**Declaring is opt-in per system.** Once a system has one log source, names you did not declare are reported. A system with none is not checked.
 
-A typo that passed `validate` as a warning before (`SecurityEvnt`) therefore fails it under `sentinel`. Correct the name; if the workspace really holds that table or function, declare it as a log source, or run `opentide validate --queries warn` to report it as a warning. Under opt-in a name is checked whatever its case; without, a name that starts with a lowercase letter is checked only when it ends in `_CL`, as it may be a workspace function. Under opt-in, a Splunk sourcetype that is not declared is [`spl_dataset_not_declared`](../cli/diagnostics.md#spl_dataset_not_declared), and an Elastic index pattern that is not declared is [`elastic_dataset_not_declared`](../cli/diagnostics.md#elastic_dataset_not_declared), both warnings; neither has an unknown-dataset error.
+The CLI reads the file on each run. The editor reads it as you type, and offers a quick fix that declares a missing dataset.
+
+<details>
+<summary>How an unknown or undeclared name is reported</summary>
+
+| A KQL name that is | Reported as |
+|--------------------|-------------|
+| Declared | Nothing |
+| A documented table you did not declare | [`kql_table_not_declared`](../cli/diagnostics.md#kql_table_not_declared) warning, once `sentinel` or Defender has a log source |
+| A near miss of a known or declared table | [`kql_table_misspelt`](../cli/diagnostics.md#kql_table_misspelt) error under `sentinel`, [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table) error under `microsoft_defender` |
+| Any other unknown name | [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table): warning under `sentinel`, error under `microsoft_defender` |
+
+A near miss differs by one or two characters, or only in case, `_`, `-` or spaces. `_CL` tables are never treated as near misses. With nothing declared, a name that starts in lowercase is checked only if it ends in `_CL`.
+
+In Splunk and Elastic, an undeclared name is a warning: [`spl_dataset_not_declared`](../cli/diagnostics.md#spl_dataset_not_declared) or [`elastic_dataset_not_declared`](../cli/diagnostics.md#elastic_dataset_not_declared).
+
+`opentide validate --queries warn` reports query errors as warnings while you fix them.
+
+</details>
 
 #### Columns
 
-`columns` is a table keyed by column name, as the platform spells it (quote a name with a dot: `"process.name"`). Each value takes a `type` from the system's type set and an optional `description`; any other key fails validation, and so does `columns` on a system with no type set. Columns on a name with `*` apply to every dataset the name matches.
+`columns` tells the checks a dataset's fields. Each entry has a `type` and an optional `description`. Quote a name with a dot, such as `"process.name"`.
 
 | `system` | Types |
 |----------|-------|
-| `sentinel`, `microsoft_defender` | KQL scalar types: `bool`, `datetime`, `decimal`, `dynamic`, `guid`, `int`, `long`, `real`, `string`, `timespan` |
+| `sentinel`, `microsoft_defender` | `bool`, `datetime`, `decimal`, `dynamic`, `guid`, `int`, `long`, `real`, `string`, `timespan` |
 | `splunk` | `string`, `number`, `boolean` |
-| `graylog` | OpenSearch field types: `boolean`, `byte`, `date`, `double`, `float`, `geo_point`, `integer`, `ip`, `keyword`, `long`, `short`, `text` |
-| `elastic` | Elasticsearch field types: `binary`, `boolean`, `byte`, `constant_keyword`, `date`, `date_nanos`, `double`, `flattened`, `float`, `geo_point`, `half_float`, `integer`, `ip`, `keyword`, `long`, `match_only_text`, `nested`, `object`, `scaled_float`, `short`, `text`, `unsigned_long`, `version`, `wildcard` |
+| `graylog` | `boolean`, `byte`, `date`, `double`, `float`, `geo_point`, `integer`, `ip`, `keyword`, `long`, `short`, `text` |
+| `elastic` | `binary`, `boolean`, `byte`, `constant_keyword`, `date`, `date_nanos`, `double`, `flattened`, `float`, `geo_point`, `half_float`, `integer`, `ip`, `keyword`, `long`, `match_only_text`, `nested`, `object`, `scaled_float`, `short`, `text`, `unsigned_long`, `version`, `wildcard` |
 
-- KQL: a declared table with `columns` is checked like a documented table: a near miss of a declared column is `kql_unknown_column`, an operator the declared type does not support is `kql_type_mismatch`, and hover and completion show the declared columns. On a table the engine's catalog also knows, the declared columns extend the catalog's, and a declared column with a catalog column's name replaces its type and description. A table declared without `columns` is known by name only.
-- Elastic: declared columns are fields the index pattern maps, so `ecs_unknown_field` is not reported for them and `ecs_type_mismatch` uses their declared type; a declared `event.category` or `event.type` gets no `ecs_unknown_value` or `ecs_unexpected_event_type`.
-- Splunk: declared columns are offered in hover and completion where the engine has them, and are not checked.
-- Graylog: the declared fields of every `graylog` log source are fields of the site, whatever the log source's `name`. [`graylog_schema_field`](../cli/diagnostics.md#graylog_schema_field) is not reported for a declared name; the match is exact and case-sensitive, so declaring `Source_IP` does not silence a near miss on `source_ip`. A declared field's type decides [`graylog_analyzed_field`](../cli/diagnostics.md#graylog_analyzed_field): `text` is analysed, any other type is not, even where the Graylog Schema types that name as `text`; `message` and `full_message` stay analysed. Hover shows a declared field as declared (type, log source, description) in place of a schema field of the same name, and completion offers it once. When several log sources declare one name, the first (in file order) wins: its type and description are used.
+Columns on a name with `*` apply to every dataset it matches.
+
+<details>
+<summary>What declared columns change on each platform</summary>
+
+- **KQL:** a near miss of a column is `kql_unknown_column`, and a wrong operator for its type is `kql_type_mismatch`. On a documented table, your columns add to or replace the known ones.
+- **Elastic:** `ecs_unknown_field` is not reported for them, and `ecs_type_mismatch` uses your type. A declared `event.category` or `event.type` gets no value check.
+- **Splunk:** columns appear in hover and completion but are not checked.
+- **Graylog:** columns of every `graylog` log source count, and [`graylog_schema_field`](../cli/diagnostics.md#graylog_schema_field) is not reported for them. Names match exactly. `text` fields are [analysed](../cli/diagnostics.md#graylog_analyzed_field), others are not, but `message` and `full_message` always are. The first declaration of a name wins.
+
+A table declared without `columns` is known by name only.
+
+</details>
 
 #### One source, several tables
 
-A log source is one dataset, so a source such as "Windows Security" that fills two tables is two `[[logsources]]` entries, each with its own `columns`. A signal's `data.logsources` names both:
-
-```toml
-[[logsources]]
-name = "SecurityEvent"
-description = "Windows Security events"
-system = "sentinel"
-
-[[logsources]]
-name = "WindowsEvent"
-description = "Windows Security events"
-system = "sentinel"
-```
+A source such as Windows Security that fills two tables needs two `[[logsources]]` entries. The signal names both:
 
 ```yaml
 data:
@@ -519,17 +544,24 @@ data:
 
 #### Upgrading from 0.20.0
 
-opentide 0.20.0 let one log source list datasets under `tables`, `indexes`, `sourcetypes`, `macros`, `indices`, `data_views` and `ecs`. `visibility::1.0` is corrected in place, and those keys now fail validation, each with a message that says what to do instead. Rewrite `visibility.toml` with one `[[logsources]]` per table, sourcetype or index pattern, named after it (copy the entry's `description`, `system`, `tenants`, `assets` and `references`), remove `indexes`, `macros`, `data_views` and `ecs`, and update the signals' `data.logsources` that named the old entry to the new names:
+The dataset lists `tables`, `indexes`, `sourcetypes`, `macros`, `indices`, `data_views` and `ecs` now fail validation.
+
+<Steps>
+<Step>
+
+### Split each entry
+
+Write one `[[logsources]]` per table, sourcetype or index pattern, and name it after that dataset. Copy the other keys.
 
 ```toml
-# 0.20.0
+# before
 [[logsources]]
 name = "Custom tables"
 description = "Custom connector tables"
 system = "sentinel"
 tables = ["Contoso_Audit_CL", "Fabrikam_Proxy_CL"]
 
-# 0.20.1
+# after
 [[logsources]]
 name = "Contoso_Audit_CL"
 description = "Custom connector tables"
@@ -541,38 +573,53 @@ description = "Custom connector tables"
 system = "sentinel"
 ```
 
+</Step>
+<Step>
+
+### Remove and rename
+
+Delete `indexes`, `macros`, `data_views` and `ecs`. In each signal's `data.logsources`, replace the old names with the new ones.
+
+</Step>
+</Steps>
+
 ## Lint
 
-`lint.toml` tunes [`opentide lint`](../cli/lint.md#configuration): switch a check off, change the severity of its findings, choose which `metadata` keys every object must fill, or keep your own [file naming convention](../cli/lint.md#filename-convention). Generated templates leave those keys uncommented, so a new object and the lint check agree.
+`lint.toml` tunes [`opentide lint`](../cli/lint.md#configuration).
 
 ```toml
 # .opentide/configurations/lint.toml
 [metadata]
-required = ["author"]   # replaces the default ["author", "organisation"]
+# replaces the default ["author", "organisation"]
+required = ["author"]
 severity = "warning"
 
 [filenames]
-enabled = false         # `opentide lint --check filenames` still runs it
-style = "slug"          # the file stem is slugify(name) (default); "name" or "none"
+# `opentide lint --check filenames` still runs it
+enabled = false
 
-[filenames.rules]       # rules only; also [filenames.threats] and [filenames.objectives]
-style = "name"          # the file stem is the rule's name
-pattern = '^\[(SEN|XDR)\]\[.+'   # the whole stem must match this regular expression
+[filenames.rules]
+# the file name must be the rule's name, and match the pattern
+style = "name"
+pattern = '^\[(SEN|XDR)\]\[.+'
 
-[queries.codes]         # one code's severity, over the check's: error, warning, info or off
-kql_join_summarize_before_project = "info"   # a note: `lint --strict` no longer fails on it
+[queries.codes]
+# error, warning, info or off
+kql_join_summarize_before_project = "info"
 kql_unknown_table = "error"
 ```
 
-A `codes` table under any check sets one finding code's severity (or `off`), so one inherited warning can be tamed without silencing its neighbours: see [Severity per code](../cli/lint.md#severity-per-code). A `[filenames.<kind>]` table sets `style` and `pattern` for one kind of object; a key it leaves unset comes from `[filenames]`. See [A convention per object kind](../cli/lint.md#a-convention-per-object-kind).
+- Each check table takes `enabled`, `severity` and a `codes` table ([severity per code](../cli/lint.md#severity-per-code)).
+- `style` is `slug` (default), `name` or `none`. Set it per object kind too ([file names](../cli/lint.md#filename-convention)).
+- Generated templates leave required metadata keys uncommented.
 
-The editor (`opentide lsp start`) reports what `opentide validate` reports; the file-name and metadata recommendations are `opentide lint`'s alone.
+The editor reports what `validate` reports. File name and metadata advice come from `lint` only.
 
 ## Backtest budget
 
-For what a budget is, how overrides and exceptions combine, and how to adopt the gate, read [Alert budgets and backtesting](./concepts/alert-budgets.md); this section is the reference.
+`backtest.toml` says how many alerts a day a rule may raise. [`opentide backtest`](../cli/backtest.md) measures changed rules against it. [Alert budgets](./concepts/alert-budgets.md) explains how to adopt it.
 
-`backtest.toml` is the SOC's alert budget: how many alerts a day a rule may raise, over which window, and which rules and tenants get their own limits. `opentide validate` checks the file, and [`opentide backtest`](../cli/backtest.md) measures a changed rule against it. The bundled default measures and reports, and fails nothing. Turning the gate on is one key:
+By default it only measures and reports. One key makes a breach fail the run:
 
 ```toml
 # .opentide/configurations/backtest.toml
@@ -580,98 +627,112 @@ For what a budget is, how overrides and exceptions combine, and how to adopt the
 breach = "error"
 ```
 
-The whole file, every key at its default where the comment says so:
+`opentide deploy` never reads this file.
+
+A fuller file, with a stricter limit for severe rules and a time-limited exception:
 
 ```toml
 [backtest]
-window = "14d"                 # default; whole UTC days, "1d" to "90d"
-max_queries_per_rule = 200     # default; at least 1
-timeout = "30m"                # default; a positive whole number and m, h or d
-max_exception_days = 90        # default; 1 to 365: the furthest an exception may expire
+window = "14d"
+max_queries_per_rule = 200
+timeout = "30m"
+max_exception_days = 90
 
-[budget]                       # every rule on every tenant, unless an override says otherwise
-daily_mean = 5                 # default; mean alerts a day, a finite number from 0
-daily_peak = 25                # default; alerts on the busiest UTC day, a whole number from 0
-max_increase = 2               # not set by default; alerts a day a change may add over the base
-breach = "error"               # default "warning"; "error" | "warning" | "info" | "off"
-# unmeasured = "error"         # default: as breach; incomplete or unreachable results
-estimated_breach = "warning"   # default: as breach; an over-budget estimate, never above breach
-grandfather = true             # default; a rule already over budget may change if it gets no worse
+[budget]
+daily_mean = 5
+daily_peak = 25
+breach = "error"
 
-[[overrides]]                  # applied top to bottom; each sets only the keys it names
+[[overrides]]
 name = "precise-high"
 conditions = { severity = ["High", "Critical"] }
 daily_mean = 2
 daily_peak = 10
 
-[[exceptions]]                 # a reviewed budget for one rule, with an end
+[[exceptions]]
 name = "DET-1432"
 rule = "9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40"
-tenants = ["sentinel-prod"]    # optional; every tenant when absent
+tenants = ["sentinel-prod"]
 daily_mean = 60
 daily_peak = 150
-reason = "Noisy by design during the Entra ID migration; automated triage closes 95%."
+reason = "Noisy by design during the Entra ID migration."
 owner = "soc-detection"
-expires = 2027-01-15           # the last day it applies
+expires = 2027-01-15
 ```
 
-| Table | Keys |
-|-------|------|
-| `[backtest]` | `window`, `max_queries_per_rule`, `timeout`, `max_exception_days` |
-| `[budget]` | `daily_mean`, `daily_peak`, `max_increase`, `breach`, `unmeasured`, `estimated_breach`, `grandfather` |
-| `[[overrides]]` | `name`, `conditions` (`platforms`, `tenants`, `severity`, `status`, `flags`), and at least one budget key |
-| `[[exceptions]]` | `name`, `rule`, `tenants`, `reason`, `owner`, `expires`, and at least one budget key |
+| `[backtest]` key | Default | Limits |
+|------------------|---------|--------|
+| `window` | `14d` | Whole UTC days, `1d` to `90d` |
+| `max_queries_per_rule` | `200` | At least 1 |
+| `timeout` | `30m` | A whole number with `m`, `h` or `d` |
+| `max_exception_days` | `90` | 1 to 365 |
 
-A level is `"error"`, `"warning"`, `"info"` or `"off"` (lower case). A condition matches when every key it sets matches, and a key matches when any of its values does; an empty `conditions` is an error, not a match-all, because `[budget]` is the match-all. `severity` takes `Informational`, `Low`, `Medium`, `High` or `Critical`, exactly.
+| `[budget]` key | Default | Meaning |
+|----------------|---------|---------|
+| `daily_mean` | `5` | Mean alerts a day |
+| `daily_peak` | `25` | Alerts on the busiest UTC day, a whole number |
+| `max_increase` | not set | Alerts a day a change may add |
+| `breach` | `warning` | What a breach does |
+| `unmeasured` | as `breach` | What an incomplete or unreachable result does |
+| `estimated_breach` | as `breach` | What an over-budget estimate does, never above `breach` |
+| `grandfather` | `true` | A rule already over budget may change if it gets no worse |
 
-**Layers.** `backtest.toml` follows the [layering above](#how-configuration-is-layered), with one difference from the other files: `[backtest]` and `[budget]` merge key by key, and `[[overrides]]` and `[[exceptions]]` merge by `name`, *whole*. An entry whose name an earlier layer (the bundled file, or a parent instance's) already has replaces that entry in its place, so a layer never inherits half of a budget or a stale `reason`; a new name goes after the earlier layers' entries. An inherited entry cannot be removed, only replaced. Unlike [`sharing.toml`](../cli/share.md), the keys of a replaced entry are not merged. `opentide deploy` never reads the file: the budget is a review gate, not a deploy gate.
+A level is `"error"`, `"warning"`, `"info"` or `"off"`.
 
-**Which budget applies.** Each rule on each tenant gets one budget, and the report records where each key came from (`budget.from`):
+- **`[[overrides]]`** takes a `name`, `conditions` and at least one budget key. Conditions are `platforms`, `tenants`, `severity`, `status` and `flags`.
+- **`[[exceptions]]`** takes `name`, `rule`, `reason`, `owner`, `expires` and at least one budget key. `tenants` is optional. It applies through its `expires` day.
+
+`severity` is `Informational`, `Low`, `Medium`, `High` or `Critical`.
+
+<details>
+<summary>Which budget a rule gets</summary>
 
 1. It starts from `[budget]`.
-2. Every `[[overrides]]` entry whose `conditions` match applies, **in file order**. Each sets only the keys it names, and when two matching entries set the same key the later wins. Put broad overrides first and specific ones last. With `precise-high` (severity `High`, mean 2) before `emea-splunk` (platform `splunk`, tenant `splunk-soc-emea`, mean 10), a High-severity Splunk rule on `splunk-soc-emea` gets a mean of 10, because `emea-splunk` comes after; swap the two and severity wins.
-3. The rule's exception for that tenant applies, if it has not expired, the same way. An exception that lists the tenant beats one for every tenant; if it has expired, the one for every tenant applies.
-4. `unmeasured` and `estimated_breach` that no step set follow the resolved `breach`, and `estimated_breach` is lowered to `breach` if it is higher (its source is then `as breach`). A value a step set stays, so `unmeasured = "error"` in `[budget]` does not follow a later override's `breach = "off"`.
+2. Each matching `[[overrides]]` applies in file order, so a later one wins. Put broad ones first.
+3. The rule's exception then applies, if not expired. One that lists the tenant beats one for every tenant.
+4. `unmeasured` and `estimated_breach` that nothing set follow the final `breach`.
 
-The source of each key is `[budget]`, `override <name>`, `exception <name>` or `as breach`. `severity`, `status` and `flags` are read from the rule as the head of the change has it, and `severity` is what deploy sends (`response.alert_severity`). The result depends only on the file, the rule and the tenant, never on the order rules or tenants are read.
+A condition matches when every key matches, and a key matches on any of its values. Empty `conditions` is an error.
 
-An exception with `expires` before today does not apply, and the result carries the note `exception_expired`; on its `expires` day it still applies.
+The report names the source of each key in `budget.from`. An expired exception adds the note `exception_expired`.
 
-**What `validate` checks.** The first table needs only the file; the second needs the workspace's rules and tenants. The first appears in `opentide validate`'s `configuration` check and in the editor; the second in `opentide validate` only:
+A later layer replaces an override or exception with the same `name` whole. An inherited one cannot be removed.
+
+</details>
+
+<details>
+<summary>What `validate` checks in this file</summary>
 
 | Code | When |
 |------|------|
 | `backtest_unknown_key` | A table or key the file does not have |
-| `backtest_invalid_value` | Not valid TOML, or a value of the wrong type or out of range |
-| `backtest_missing_key` | An override without `name` or `conditions`; an exception without `name` or `rule` |
-| `backtest_empty_conditions` | An override with empty `conditions`, or an empty list in them, or no budget key |
-| `backtest_duplicate_name` | Two overrides, or two exceptions, with one `name` in one file |
-| `backtest_exception_incomplete` | An exception without `reason`, `owner` or `expires`, or without a budget key |
-| `backtest_exception_too_long` | `expires` more than `max_exception_days` after today (UTC) |
-| `backtest_exception_expired` (warning) | `expires` is before today (UTC): the exception no longer applies |
+| `backtest_invalid_value` | Invalid TOML, a wrong type or a value out of range |
+| `backtest_missing_key` | An override without `name` or `conditions`, or an exception without `name` or `rule` |
+| `backtest_empty_conditions` | An override with empty conditions or no budget key |
+| `backtest_duplicate_name` | Two overrides or two exceptions share a name |
+| `backtest_exception_incomplete` | An exception without `reason`, `owner`, `expires` or a budget key |
+| `backtest_exception_too_long` | `expires` is more than `max_exception_days` away |
+| `backtest_exception_expired` | Warning: the exception has expired |
+| `backtest_unknown_selector` | A condition names something that does not exist |
+| `backtest_peak_below_mean` | A resolved `daily_peak` is below `daily_mean` |
+| `backtest_exception_overlap` | Two exceptions for one rule cover the same tenants |
+| `backtest_exception_stale` | Warning: the rule or tenant an exception names is not there |
 
-| Code | When |
-|------|------|
-| `backtest_unknown_selector` | A condition names a platform, tenant, status or severity that does not exist |
-| `backtest_peak_below_mean` | The budget resolved for some rule and tenant has `daily_peak` below `daily_mean`; the message names the override or exception that set the larger mean |
-| `backtest_exception_overlap` | Two exceptions for one rule both list a tenant, or both list none, whatever their expiry dates |
-| `backtest_exception_stale` (warning) | An exception names a rule absent from the catalogue, or a tenant the rule does not deploy to: it applies to nothing |
+The last four also need your rules and tenants, so only `opentide validate` reports them, not the editor. Dates are compared with today in UTC.
 
-These run once the file itself reads without an error. The budget is resolved once for each distinct set of overrides and exception that reaches a rule and tenant, so a file with no overrides and no exceptions costs one resolution however many rules there are.
-
-`expires` is the last day an exception applies: one that expires today is not expired, and one that expires exactly `max_exception_days` from today is allowed. The dates are checked against the current date, never a commit date, so a file does not turn red on a day nobody changed it; an expired exception only warns. `opentide explain <code>` describes each one.
+</details>
 
 ## Exclusions
 
-`exclusions.toml` (contract `exclusions.policy::1.0`) holds the [exclusions](concepts/exclusions.md) that are not one rule's: a scanner or a service account that every rule with a flag should leave out. The file is optional. A rule's own `exclusions` stay in its block.
+`exclusions.toml` holds [exclusions](./concepts/exclusions.md) shared by many rules. One rule's own exclusions stay in the rule.
 
 ```toml
 # .opentide/configurations/exclusions.toml
-schema = "exclusions.policy::1.0"   # optional
-
 [settings]
-max_lifetime = "365d"   # the furthest an `expires` may be
-warn_before = "14d"     # when `validate` starts warning that an entry expires
+# the furthest an `expires` may be
+max_lifetime = "365d"
+# when `validate` starts warning that an entry expires
+warn_before = "14d"
 
 [[exclusions]]
 name = "fabrikam-scanner"
@@ -681,42 +742,141 @@ ticket = "FAB-3121"
 expires = 2027-03-31
 
 [exclusions.conditions]
-tenants = ["fabrikam"]
 flags = ["network-scan"]
 
 [[exclusions.match.sentinel]]
 field = "SourceIP"
 cidr = "10.20.0.0/24"
-
-[[exclusions.match.microsoft_defender]]
-field = "RemoteIP"
-cidr = "10.20.0.0/24"
 ```
 
-An entry has a `name`, `reason`, `owner` and `expires`, all required, and may have `ticket` and `enabled`. It has no `raw`, `let` or `tenants` of its own. `match` is a table by platform, because field names differ between platforms, and each of its conditions takes the keys of a rule exclusion's `match`. The entry applies to the platforms `match` names, and only to them.
+`name`, `reason`, `owner` and `expires` are required. `ticket` and `enabled` are optional.
 
-`conditions` picks the rules, as a [modifier](#modifiers)'s guard does. Each is a non-empty list, and all of those given must hold:
+`match` is written per platform, because field names differ. The entry applies only to the platforms it names, and takes the same keys as a rule exclusion's `match`.
+
+`conditions` picks the rules. All that you give must hold, and you need `rules` or `flags`:
 
 | Condition | Holds when |
 |-----------|------------|
-| `rules` | the rule's `metadata.uuid` is listed |
-| `flags` | the block's `flags` share an item with the list |
-| `tenants` | the tenant is listed; each name is a tenant of a platform of `match` |
-| `status` | the block's `status` is listed |
+| `rules` | The rule's `metadata.uuid` is listed |
+| `flags` | The block has one of these `flags` |
+| `tenants` | The tenant is listed |
+| `status` | The block's `status` is listed |
 
-An entry needs `rules` or `flags`: there is no exclusion for every rule of a platform.
+<details>
+<summary>Errors and layering</summary>
 
-Every rule an entry reaches has to [take it](concepts/exclusions.md#which-rules-take-an-exclusion): on a rule that could then alert more, the entry is `exclusion_adds_alerts`, and `rules` or `flags` have to leave the rule out.
+- A rule that could alert **more** with the entry fails as `exclusion_adds_alerts`. Narrow `rules` or `flags` ([which rules take one](./concepts/exclusions.md#which-rules-take-an-exclusion)).
+- A name used by both the rule and this file is `exclusion_duplicate`.
+- Bitdefender, HarfangLab YARA and Elastic `machine_learning` rules take no exclusions. They fail as `exclusion_unsupported` before anything is sent.
+- `[settings]` merge key by key across layers. Entries merge by `name`, whole.
+- While the file has an error, no query that takes exclusions is compiled.
 
-A rule on a tenant gets its own entries, then the file's, each sorted by `name`. A name used in both places for one rule and platform is `exclusion_duplicate`. The plan and `--json` say `source: "workspace"` for an entry of the file. Every platform but Bitdefender compiles exclusions. An entry that applies to a Bitdefender block, a HarfangLab YARA rule or an Elastic `machine_learning` rule fails that rule (`exclusion_unsupported`) before anything is sent.
+A change here changes no rule file. A deploy of changes still includes the rules whose [exclusions differ](../cli/deploy-results.md#exclusions).
 
-The file [layers](#how-configuration-is-layered) as `backtest.toml` does: `[settings]` merges key by key, and `[[exclusions]]` merge by `name`, *whole*. A parent instance's entry with the name of a workspace's replaces it in its place.
+</details>
 
-A change to the file changes no rule file, so a deploy of the changes also takes each rule whose entries differ; see [`deploy`](../cli/deploy-results.md#exclusions). [`opentide validate`](../cli/validate.md#exclusions) checks the file. While it has an error, no query that takes exclusions is compiled.
+## The drift policy
+
+`drift.toml` decides who wins when a tenant differs from your repository. [`opentide drift`](../cli/drift.md) reports the direction, and `drift fix` applies it.
+
+```toml
+# .opentide/configurations/drift.toml
+default = "report"
+inflight_max_age = 14
+
+# the repository wins for every rule
+[[policy]]
+kind = "rule"
+direction = "tenant"
+
+# except a Splunk search tuned by hand in production
+[[policy]]
+kind = "rule"
+platform = "splunk"
+tenant = "splunk-prod"
+fields = ["search"]
+direction = "repository"
+```
+
+| `direction` | Meaning |
+|-------------|---------|
+| `report` | Only report the difference. The default |
+| `tenant` | The repository is right: update the tenant |
+| `repository` | The tenant is right: update the repository |
+
+| Key | Meaning |
+|-----|---------|
+| `default` | Direction when no policy matches |
+| `inflight_max_age` | Days before an inflight record is stale, at least 1. Default `14` |
+| `policy.kind` | Required: `rule`, `sysdig_falco_definition`, `sysdig_policy_membership`, `sysdig_policy_name` or `splunk_search_macro` |
+| `policy.direction` | Required |
+| `policy.platform` | Narrow to a platform identifier, in lower case |
+| `policy.tenant` | Narrow to a tenant name |
+| `policy.fields` | Narrow to fields, such as `queries[0].query` |
+
+The most specific policy wins: `fields`, then `tenant`, then `platform`, then `kind`. The file is optional, and `drift fix --to tenant|repository` overrides it for one run.
+
+Any fault is `drift_policy_invalid`, with line and column. `drift` then stops with exit `2` before it reads a tenant.
+
+<details>
+<summary>Field patterns, overlaps and other limits</summary>
+
+- In `fields`, `[]` matches any list index and `*` any key (`action.*`). A pattern also covers everything below it. `fields = []` and empty patterns are refused.
+- A missing or extra object has no field, so `fields` policies never match it.
+- Two policies of the same specificity that could match one difference are an error.
+- `sysdig_policy_name` takes `repository` only. The `sysdig_` kinds belong to `sysdig`.
+- Tenant names are not checked against platform files.
+- A later layer's `[[policy]]` list replaces the earlier one whole. Each layer is checked on its own.
+
+</details>
+
+## Sharing destinations
+
+`sharing.toml` lists the MISP instances [`opentide share`](../cli/share.md) publishes to. Each instance is one `[[misp]]` block.
+
+```toml
+# .opentide/configurations/sharing.toml
+[[misp]]
+name = "misp-internal"
+enabled = true
+url = "https://misp.example.org"
+api_key = "${MISP_API_KEY}"
+max_tlp = "amber"
+```
+
+| Key | Meaning |
+|-----|---------|
+| `name`, `url`, `api_key` | Required. Name the key as a variable |
+| `max_tlp` | Required: the highest TLP shared (`clear`, `green`, `amber`, `amber+strict`, `red`) |
+| `enabled` | Default `false` |
+| `object_types` | Default: threats, objectives and rules |
+| `rule_statuses` | Default `["PRODUCTION"]` |
+| `organisation_uuid` | The MISP organisation of the events |
+| `publish` | Publish events after writing them. Default `false` |
+| `verify_ssl` | Default `true` |
+
+A `sharing/` folder is not read (`sharing_directory`).
+
+## Documentation pages
+
+`documentation.toml` tunes [`opentide generate docs`](../cli/generate.md).
+
+```toml
+# .opentide/configurations/documentation.toml
+folder_index_pages = true
+
+[flavor]
+default = "github"
+
+[cve]
+retrieve_details = false
+```
+
+`[flavor] default` applies only when opentide cannot tell the flavor from CI or your git remote. `retrieve_details = false` writes CVE links without calling [Vulnerability-Lookup](https://vulnerability.circl.lu).
 
 ## Organisation
 
-`opentide setup --org "Example Corp"` writes `organisation.toml`, the `{uuid, name}` that `opentide new` puts in `metadata.organisation`. The organisation is configured once per repository, in this file, and `new` carries it. The uuid is a fresh UUID v4: replace it with your organisation's own, which `opentide share push` uses as the MISP organisation when a target sets no `organisation_uuid`.
+`organisation.toml` is the organisation `opentide new` writes into new objects. `opentide setup --org "Example Corp"` creates it.
 
 ```toml
 # .opentide/configurations/organisation.toml
@@ -724,14 +884,64 @@ uuid = "6f0a3d6e-52a1-4c43-9a3e-0d8f1c2b7e11"
 name = "Example Corp"
 ```
 
-`new` takes the organisation from this file only, never from objects already written. Edit the file, or run `setup --org` again, and every later `new` uses the result; objects already written keep what they were written with. With no file, or one without a valid `uuid` and `name`, `new` leaves `metadata.organisation` out and warns, saying to run `opentide setup --org "<name>"` or what is wrong with the file. Running `setup` without `--org` leaves the file alone; with `--org` it changes the `name` and keeps the `uuid`, and a `uuid` that is not a UUID is left as written, with a warning.
+`setup` generates a random `uuid`: replace it with your organisation's own. `share push` uses it as the MISP organisation when a target sets no `organisation_uuid`.
+
+Existing objects keep what they were written with. Without a valid file, `new` leaves the organisation out and warns.
 
 ## Paths
 
-`paths.toml` overrides the default workspace layout (where `objects/`, `docs/`, and `.opentide/` live). Most repos never touch it; the defaults are described in the [Workspace spec](/docs/specifications/specs/workspace/).
+`paths.toml` moves the folders opentide reads and writes. Most repositories never need it.
+
+```toml
+# .opentide/configurations/paths.toml
+[paths.objects]
+rule = "detections/rules/"
+```
+
+The defaults are `objects/threats/`, `objects/objectives/`, `objects/rules/`, `docs/` and `.opentide/` ([workspace spec](/docs/specifications/specs/workspace/)).
+
+## Timeouts and retries
+
+These are fixed behaviour, listed so you can explain a slow or failed run.
+
+### Timeouts and answer limits
+
+A request to a tenant times out after 120 seconds. `--timeout` changes it for `opentide query`, and `--check-timeout` for `validate --live`.
+
+Proxies are set on the command line or in the environment: see [Proxy](../cli/global-options.md#proxy).
+
+<details>
+<summary>Exact limits</summary>
+
+- The timeout applies to connecting, to waiting for the answer, and to each read.
+- A whole request may take the connect timeout plus four timeouts: 10 minutes by default. Past that it fails as `tenant_timeout`.
+- HarfangLab, Graylog and Exabeam calls with longer timeouts keep theirs.
+- An answer over 64 MiB fails as `tenant_answer_invalid`.
+- Under `opentide serve` in the editor's WASI build, a request ends after twice its timeout and 5 seconds.
+
+</details>
+
+### Retries
+
+opentide retries only what is safe to send twice, up to three times. None of this has a setting.
+
+- A connection that could not be made is retried for any request. A refused certificate is not.
+- Reads, `PUT` and `DELETE` are retried after HTTP 408, 429, 502, 503 or 504.
+- `POST` and `PATCH` are sent once, so a rule is never created twice.
+- A request that timed out is not sent again.
+
+<details>
+<summary>Waits and platform differences</summary>
+
+Waits are 0.5, 1 and 2 seconds, or what `Retry-After` asks, at most 120 seconds. The last answer is reported.
+
+Sysdig's rule update (`PUT`) is sent once. Bitdefender, Exabeam, Google SecOps and Datadog follow their own [rate limits](./concepts/platforms.md). Datadog waits as `X-RateLimit-Reset` says, resends at most three times, and sends `PUT` once.
+
+</details>
 
 ## Related
 
-- [Configuration spec](/docs/specifications/specs/configuration/) — normative merge order and file contract.
-- [Repository setup](./repository-setup.md) — how `opentide setup` scaffolds this directory.
-- [Troubleshooting](./troubleshooting.md) — "unknown status", "platform not loaded", and other config errors.
+- [Statuses, strategies and tenants](./concepts/statuses-and-strategies.md)
+- [Platforms](./concepts/platforms.md)
+- [Repository setup](./repository-setup.md)
+- [Configuration spec](/docs/specifications/specs/configuration/)

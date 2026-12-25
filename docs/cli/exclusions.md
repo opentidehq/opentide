@@ -1,11 +1,11 @@
 ---
 title: opentide exclusions
-description: List and explain the exclusions, deploy again what an expiry changed, and remove the expired ones.
+description: List your exclusions, see the query a tenant will receive, and bring tenants up to date when one expires.
 ---
 
 # opentide exclusions
 
-`opentide exclusions list` and `explain` show what is written and what a deploy would send; they read the repository only. [`hygiene`](#hygiene) keeps the tenants current.
+An [exclusion](../usage/concepts/exclusions.md) leaves expected matches out of a rule until a date. These commands show which exclusions exist and keep tenants in step when they expire.
 
 ## list
 
@@ -13,92 +13,125 @@ description: List and explain the exclusions, deploy again what an expiry change
 opentide exclusions list
 opentide exclusions list --expiring 30d
 opentide exclusions list --tenant prod --owner detection-engineering
-opentide --json exclusions list --rule "Encoded PowerShell"
 ```
 
-Every entry of the rules' platform blocks and of [`exclusions.toml`](../usage/configuration.md#exclusions), by name, with each rule and platform it targets and, per tenant, whether it applies today and what the [record of applied exclusions](../usage/concepts/deployment-state.md) says the tenant holds.
+It lists every exclusion from your rules and from [`exclusions.toml`](../usage/configuration.md#exclusions): which rules and platforms it targets, and per tenant whether it applies today. It reads the repository only.
 
 | Option | Keeps |
 |--------|-------|
-| `--expiring <n>d` | Enabled entries whose last day is today or within `n` days |
-| `--expired` | Entries past their `expires`. Not with `--expiring` |
-| `--tenant` | Entries that reach the tenant, with only its rows |
-| `--rule` | Entries that target the rule (uuid or name) |
-| `--owner` | Entries of the owner (case ignored) |
+| `--expiring <n>d` | Enabled entries whose last day is within `n` days, today included |
+| `--expired` | Entries past `expires`. Not with `--expiring` |
+| `--tenant` | Entries that reach this tenant |
+| `--rule` | Entries for this rule (uuid or name) |
+| `--owner` | Entries of this owner, ignoring case |
 
-`--json` holds `exclusions`: `name`, `source` (`rule` or `workspace`), `status` (`active`, `expired` or `disabled` today), `owner`, `reason`, `ticket`, `expires`, `tenants` (the ones the entry names; `null` for every tenant) and `targets`. A target has `uuid`, `rule`, `platform`, `mode`, `compiles` with its `reason` when false, and `tenants`: `tenant`, `applies` and `record` (`applied`: the tenant holds this entry; `changed`: another text under its name; `none`). The record keeps what the last deploy wrote, so an expired entry can still read `applied` until the next one.
+`--json` returns an `exclusions` array:
+
+| Key | Meaning |
+|-----|---------|
+| `name`, `owner`, `reason`, `ticket`, `expires` | As written |
+| `source` | `rule` or `workspace` |
+| `status` | `active`, `expired` or `disabled` today |
+| `tenants` | Tenants the entry names, `null` for every tenant |
+| `targets` | `uuid`, `rule`, `platform`, `mode`, `compiles` (with `reason` when false), `tenants` |
+
+Each target tenant has `applies` and `record`: `applied` (the tenant holds this entry), `changed` (other text under its name) or `none`. The record shows the last deploy, so an expired entry can read `applied` until the next one.
 
 ## explain
 
 ```bash
-opentide exclusions explain 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant prod
+opentide exclusions explain "Encoded PowerShell" --tenant prod
 opentide --json exclusions explain "Encoded PowerShell" --tenant prod --platform sentinel
 ```
 
-The rule (by uuid, or by name, case ignored) on one tenant: for each of its platforms that sends it there, the entries that reach the tenant (`applied`, `expired` or `disabled`, with the `filter` as written), and each query's `base` and `compiled` text. Modifiers apply first, then the exclusions, with the compiler deploy uses. `--platform` keeps one platform.
+For one rule (uuid or name) on one tenant, it shows the entries that reach it and the query before and after. It uses the same compiler as deploy. `--platform` keeps one platform. See a [worked example](../usage/concepts/exclusions.md).
 
-A platform whose entries that apply cannot be compiled has an `error`, the query's `compiled` is `null`, and the command exits `1` (status `issues`). `note` says why a block shows no query. An unknown rule or tenant exits `2`.
+| Exit | When |
+|------|------|
+| `0` | Every entry that applies compiles |
+| `1` | One cannot be compiled: the platform has an `error` and `compiled` is `null` |
+| `2` | Unknown rule or tenant |
 
 ## hygiene
 
-[Exclusions](../usage/concepts/exclusions.md) end by date, and a date changes no file. `opentide exclusions hygiene` compares what each tenant holds with the entries that apply today, and the nightly job [`setup ci --exclusions`](../usage/workflows/ci-cd-nightly.md#nightly-exclusions) writes runs it.
+An expiry date changes no file, so nothing redeploys by itself. `hygiene` compares what each tenant holds with what applies today.
 
 ```bash
 opentide exclusions hygiene
 opentide exclusions hygiene --rearm
 opentide exclusions hygiene --remove-expired
 opentide exclusions hygiene --unused 30d
-opentide --json exclusions hygiene --rearm --format markdown --output opentide-reports/exclusions.md
 ```
 
-A (rule, platform, tenant) is **stale** when the record in `.opentide/states/exclusions/` differs from the entries that apply today: a recorded name that no longer applies, an applicable name not recorded, or an entry whose `match`, `raw` or `let` changed. Only rules a `RELEASE` deploy reaches, on tenants that accept `RELEASE`, are deployed again.
+Alone, it only reports, and reads the repository only. A rule on a tenant is **stale** when the recorded exclusions differ from today's: one ended, one is new, or its conditions changed. The [nightly job](../usage/workflows/ci-cd-nightly.md#nightly-exclusions) runs this for you.
 
 | Option | Purpose |
 |--------|---------|
-| `--rearm` | Deploy every stale target, as the next `RELEASE` deploy would: a narrowed deploy from the checkout's tip. It never creates, deletes or promotes a rule. A rule or tenant it cannot bring up to date is `left` or `failed` |
-| `--allow-bulk` | With `--rearm`, deploy more rules than [`max_changed_rules`](../usage/configuration.md) allows. For the first run after an upgrade, when no record exists yet. Without `--rearm` it is a usage error |
-| `--remove-expired` | Delete the expired entries from the rule files and from `exclusions.toml`, leaving the rest of each file as written. It commits nothing |
-| `--forget <platform>/<tenant>/<rule uuid>` | Drop from the record the expired entries of a target that no `RELEASE` deploy reaches, [once you removed them on the tenant](#a-target-no-deploy-reaches). It changes the record only, never a tenant. Repeatable |
-| `--unused <window>` | [List the exclusions that removed nothing](#exclusions-that-removed-nothing) over the last `1d` to `90d`. It backtests every deployed rule, so it reads the tenants and needs their credentials |
-| `--format` | `text` (the default), `markdown` or `json`, as `drift` |
+| `--rearm` | Deploy every stale rule again. It never creates, deletes or promotes a rule |
+| `--allow-bulk` | With `--rearm`, deploy more rules than [`max_changed_rules`](../usage/configuration.md#bulk-changes) allows |
+| `--remove-expired` | Delete expired entries from rule files and `exclusions.toml`. Commits nothing |
+| `--forget <platform>/<tenant>/<rule uuid>` | Drop [a target no deploy reaches](#a-target-no-deploy-reaches) from the record (repeatable) |
+| `--unused <window>` | List [exclusions that removed nothing](#exclusions-that-removed-nothing) over `1d` to `90d` |
+| `--format` | `text` (default), `markdown` or `json` |
 | `--output` | Write the report to a file |
 
-Without `--rearm`, `--remove-expired` and `--forget` the command only reports. It reads a tenant only with `--rearm` or `--unused`.
+`--rearm` and `--unused` connect to tenants and need their credentials. Only rules a `RELEASE` deploy reaches, on tenants that accept `RELEASE`, are deployed again. `--allow-bulk` without `--rearm` is a usage error.
+
+<Callout type="info" title="First run after an upgrade">
+A rule deployed before opentide 1.6 has no record, so its exclusions read as stale. Run `opentide exclusions hygiene --rearm --allow-bulk` once by hand if `max_changed_rules` refuses the run.
+</Callout>
 
 ### A target no deploy reaches
 
-A target is `left` when the record holds an expired entry that no `RELEASE` deploy reaches: the rule is now `STAGING` or deleted from the repository, or no longer names the tenant. The job cannot change that tenant, so it reports the target every night. To clear it:
+A target is `left` when the tenant holds an expired entry but no `RELEASE` deploy reaches it. The rule is now `STAGING`, deleted, or no longer names the tenant.
 
-1. Remove the exclusion from the rule on the tenant, by hand.
-2. On a branch, run `opentide exclusions hygiene --forget "<platform>/<tenant>/<rule uuid>"`, as the report's line for the target gives it. It drops the expired entries of that target from `.opentide/states/exclusions/<rule uuid>.json`, and removes the file when nothing is left.
-3. Commit the record and merge it.
+1. Remove the exclusion on the tenant by hand.
+2. On a branch, run `opentide exclusions hygiene --forget "<platform>/<tenant>/<rule uuid>"`, as the report gives it.
+3. Commit the change to `.opentide/states/exclusions/` and merge it.
 
-A target a deploy does reach is refused (exit `2`): `--rearm` brings it up to date.
+`--forget` changes only the record. It refuses a target a deploy does reach (exit `2`): use `--rearm` for those.
 
 ### Exclusions that removed nothing
 
-`--unused 30d` runs [`opentide backtest --all --as-deployed --exclusions`](./backtest.md#what-each-exclusion-removes) over the window and lists, by owner, the exclusions whose rules raise the same alerts without them. Each is a candidate for deletion.
+`--unused 30d` backtests each deployed rule with and without its exclusions. It lists, by owner, those that removed no alert. The details are in [backtest](./backtest.md#what-each-exclusion-removes).
 
-- **An exclusion is listed only when every rule and tenant it applies to says so.** If it removed an alert anywhere, or covers the same alerts as another exclusion, it is left out. If one tenant could not be measured, it is counted in `not_judged` instead.
-- **It says what happened in this window.** An exclusion for a yearly task removes nothing in most months. Nothing is deleted: ask the owner, then delete the entry or keep it.
-- **It costs one backtest of every rule, and one more for each exclusion.** They stop at `[backtest] timeout`, and what was not reached is not judged. The re-arm runs first and does not wait for them.
-- **It changes neither the status nor the exit code.** When the backtest cannot start, a warning says why and the rest of the report is written.
+- An exclusion is listed only if it removed nothing on every rule and tenant it applies to.
+- One that covers the same alerts as another is left out.
+- One that could not be measured is counted under `not_judged`.
+- A quiet window proves little: a yearly task removes nothing most months. Ask the owner before you delete.
+- It costs one backtest per rule plus one per exclusion, up to `[backtest] timeout`.
+- It never changes the status or exit code.
 
 ### The report
 
-`targets` lists each stale (rule, platform, tenant) with its `differences` (`added`, `removed`, `changed`) and its `result`: `stale` (not deployed, without `--rearm`), `rearmed`, `failed` (with the `error`) or `left`. `expiring` (entries within `warn_before`), `over_lifetime` (further away than `max_lifetime` allows) and `expired` are grouped by `owner`. With `--unused`, `unused` holds the `window`, the exclusions that removed nothing under `owners`, and the number `not_judged`. `open_issue` says whether anything needs a person, an exclusion that removed nothing included. `removed` lists the entries `--remove-expired` took out, by file, and `forgotten` those `--forget` dropped, by target.
+| Key | Holds |
+|-----|-------|
+| `targets` | Stale rule, platform and tenant, with `differences` (`added`, `removed`, `changed`) and `result` |
+| `expiring`, `over_lifetime`, `expired` | Entries by `owner`: ending within `warn_before`, beyond `max_lifetime`, ended |
+| `unused` | With `--unused`: `window`, `owners`, `not_judged` |
+| `open_issue` | Whether something needs a person |
+| `removed`, `forgotten` | What `--remove-expired` and `--forget` took out |
+
+`result` is `stale` (not deployed), `rearmed`, `failed` (with `error`) or `left`.
 
 ### The clean-up branch
 
-The nightly job writes the branch `opentide/exclusions-expired` again each run, from the default branch's tip. It marks its commits with the trailer `Opentide-Exclusions-Hygiene: clean-up` and its own committer. When the branch holds any other commit (a renewal you made on it, a merge of the default branch, an amended or rebased clean-up commit), the job does not push to it and does not close its pull request: it warns in its log and comments on the pull request, or, with none open, on the exclusions issue (GitHub and GitLab). Merge the branch, or delete it to have the job write it again. A branch kept after a squash merge of your commits counts too: delete it.
+The nightly job rewrites the branch `opentide/exclusions-expired` from the default branch on each run. If the branch holds any commit the job did not write, such as your renewal or a merge, it does not push or close the pull request. It comments there, or on the exclusions issue (GitHub and GitLab).
+
+Merge the branch, or delete it so the job writes it again. After a squash merge of your commits, delete it too.
 
 ### Exit codes
 
 | Exit | Status | When |
 |------|--------|------|
-| `0` | `passed` | No target is stale, or every one was deployed again |
-| `1` | `stale` | Without `--rearm`: at least one target is stale (`exclusions_stale`) |
-| `1` | `rearm_failed` | At least one target is `failed` or `left` (`exclusions_rearm_failed`). The report is written |
-| `2` | `error` | Usage, configuration, or an unreadable record (`exclusion_state_unreadable`). Nothing is deployed |
+| `0` | `passed` | Nothing is stale, or everything was deployed again |
+| `1` | `stale` | Without `--rearm`, something is stale (`exclusions_stale`) |
+| `1` | `rearm_failed` | A target is `failed` or `left` (`exclusions_rearm_failed`) |
+| `2` | `error` | Usage, configuration or `exclusion_state_unreadable`. Nothing is deployed |
 
-A rule deployed before opentide 1.6 has no record, so its exclusions are stale until its next deploy. The first `--rearm` deploys them all, and `max_changed_rules` may refuse it: run `opentide exclusions hygiene --rearm --allow-bulk` once by hand.
+## Related
+
+- [Exclusions](../usage/concepts/exclusions.md)
+- [Backtest and nightly jobs](../usage/workflows/ci-cd-nightly.md#nightly-exclusions)
+- [Configuration](../usage/configuration.md#exclusions)
+- [`opentide backtest`](./backtest.md)

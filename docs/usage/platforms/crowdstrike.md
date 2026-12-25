@@ -1,99 +1,174 @@
 ---
 title: CrowdStrike Falcon
-description: CrowdStrike Falcon rules in opentide. Set up a tenant, write a rule, and what is checked.
+description: Connect a Falcon tenant, write a correlation rule in CQL, and deploy it with opentide.
 ---
 
 # CrowdStrike Falcon
 
-## CrowdStrike: the offline CQL checks
+A `crowdstrike` block becomes a Next-Gen SIEM correlation rule in Falcon. Its query is written in CrowdStrike Query Language (CQL), the language of Falcon LogScale.
 
-`opentide validate`, `validate query --platform crowdstrike`, `lint`, [`opentide lsp`](../../cli/lsp.md) and MCP `validate_query` parse `configurations.crowdstrike.query`, a hunt's query with `system: crowdstrike`, and a `.cql` file, following CrowdStrike's published grammar and function reference:
+## At a glance
 
-- A query that does not parse is a `cql_parse_error`.
-- A function call is checked against the function reference: an unknown (`cql_unknown_function`, with the nearest name) or removed function, an unknown, repeated or missing parameter, a second unnamed argument, and a literal outside a parameter's allowed values are errors; a deprecated function is a warning.
-- A correlation rule may not combine `correlate()` with another aggregate function (`cql_correlate_aggregate`), and `<=>` links fields only inside `correlate()`.
-- A `#event_simpleName` no Falcon sensor event has is a warning, with the nearest event name.
+| Topic | CrowdStrike |
+|-------|-------------|
+| `--platform` | `crowdstrike` |
+| Query language | correlation rule (CQL) |
+| Offline query check | yes |
+| Live query check (`--live`) | no |
+| `opentide query` | yes |
+| Backtest | available (replayed) |
+| Exclusions | available (inline) |
 
-Fields, saved searches (`$falcon/...()`), lookup files and repositories live in the tenant, so none is ever reported unknown, and the check cannot tell whether Next-Gen SIEM allows a function in a correlation rule. [Diagnostic codes](../../cli/diagnostics.md) lists every `cql_` code; each finding links [CrowdStrike's CQL reference](https://library.humio.com/crowdstrike-query-language/).
+## Connect a tenant
 
-Every platform but Sysdig answers [`opentide query`](../../cli/query.md), which runs a read-only query on its tenants and returns the rows. CrowdStrike queries run on Next-Gen SIEM. HarfangLab has no query language for telemetry: a query names a telemetry source and field filters, and a HarfangLab rule has no query to run.
-
-`validate query --platform elastic --live` previews the compiled rule in Kibana and runs the Elasticsearch pre-flight (ES|QL `LIMIT 0`, then `_field_caps` on aggregation fields). The same pre-flight runs before every Elastic deploy. Offline, the engine parses Kuery, Lucene, EQL and ES|QL, ES|QL against the stack versions of the block's tenants. See [Validate](./elastic.md#elastic-live-validation-and-deploy).
-
-Sysdig Secure runs Falco. A `sysdig` block is a Falco rule (a condition, its exceptions, and the macros and lists only that rule uses), which deploy creates through the Sysdig Secure runtime API and adds to the runtime policies the block or the tenant names, keeping Sysdig's rule id in [deployment state](../concepts/deployment-state.md). A block declares `schema: platform::sysdig::1.1` (sysdig-1.1); one that still declares `platform::sysdig::1.0` is read under 1.1's rules. A block's `policies` are Sysdig policy ids (`policies: [101]  # opentide runtime detections`), which replace the tenant's for that rule: a name, a quoted number, or anything else that is no integer of at least 1, or an id twice, is refused with `sysdig_policy_id`, and an empty list with `sysdig_policy_required`. A tenant lists the policies a custom rule may join in `[[tenants.setup.policies]]`, one table each with the policy's `id` (an integer of at least 1, distinct within the tenant) and, as labels for readers only, an optional `name` and `description`:
-
-```toml
-[[tenants.setup.policies]]
-id = 101
-name = "opentide runtime detections"
-description = "Custom syscall detections"
-
-[[tenants.setup.policies]]
-id = 102
-name = "opentide cloudtrail"
+```bash
+opentide setup platforms --crowdstrike --yes
 ```
 
-(`policies = [{ id = 101, name = "opentide runtime detections" }, { id = 102 }]` under `[tenants.setup]` reads the same.) A rule whose block names no `policies` joins the tenant's listed policies whose type is the one its source joins (`syscall` joins `falco`, any other source its own name), the type being the tenant's own, not the file's: deploy reads it from the run's one policy listing, and offline (`deploy --dry-run`, `validate`, the editor) from the tenant's snapshot (`opentide sync sysdig`, `.opentide/catalogs/sysdig/<tenant>/`). A listed policy of another type is simply not joined by that rule, which is no error. A rule that would join none is refused before any write with `sysdig_policy_required`, by `deploy` and `deploy --dry-run` and by `doctor --live`; `validate`'s compile check reports it without a snapshot only in the certain case, a tenant that lists no policy at all, and otherwise only where a snapshot gives the types (the editor, with a snapshot only). Anything but a list of such tables is refused with `sysdig_tenant_policies`, the table keyed by policy type of earlier releases (`falco = [{ id = 101 }]`) included, and a `name` the tenant names otherwise is the deploy warning `sysdig_policy_renamed` (`description` is never compared). Deploy expands the block's own macros and lists into the condition and derives the Falco `desc`, `priority`, MITRE tags and a default `output` from the rule. The analysis engine checks the Falco condition offline; Sysdig has no rule preview, so `validate query --platform sysdig --live` reports `supported: false`. `deploy --dry-run` shows the API body. Deploy lists the tenant's runtime policies once per run and reads each policy by id after that. Sysdig applies a policy update that names an old version, so each policy is read just before it is written and read back after; a join or leave that did not hold is tried once more, then fails with `sysdig_policy_write_conflict`. Sysdig answers `200` to a rule update that names an old version and drops it, so a rule update must come back with a higher version and the body sent, or the rule fails with `sysdig_rule_write_dropped`. The rule is compared as sysdig-1.1 normalises it (text with trailing white space ignored, tags as a set, a missing `source` as `syscall`, priority without case, exceptions with Falco's defaults); a rule the tenant already holds as compiled is sent no update, and only its policies are reconciled. Sysdig keeps a rule's name on update, so a renamed rule is replaced, and so is a block that becomes a tuning or stops being one: deploy checks that no other rule has the new name (`sysdig_rule_name_taken`), creates the rule under it and adds it to its policies, and only then takes the old rule out of every policy that holds it and deletes it; a policy that held the old rule by hand is named with `sysdig_policy_unrecorded` and does not get the new one. A replacement that stops after its create is `sysdig_deploy_partial`, the old rule still running, and the next deploy finishes it. A run that cannot persist state, on a tenant that accepts `RELEASE`, creates no rule for a renamed rule under `DISABLEMENT`: unless a rule of the new name already carries its marker, it keeps the recorded rule as it is, warns `deployment_state_shard_kept`, and the production run retires it ([Deploy](../../cli/deploy-results.md#output)). A dry run shows such a rule as `replace (rename)` (`replace (becomes a tuning)` or `replace (no longer a tuning)` under the same name), and `--json`'s row, dry or not, with `replaces` and `replaces_name` ([Output](../../cli/deploy-results.md#output)). Deployment state records, beside the rule's id, the policies deploy put it in ([Sysdig bindings](../concepts/deployment-state.md#the-shard)), and every deploy reconciles against them: the rule joins each policy the block or the tenant wants and leaves each recorded one no longer wanted, so a block whose `policies` move from one policy to another leaves the first; a policy that holds the rule and is in neither list was joined by hand and is left alone (`sysdig_policy_unrecorded`, a warning). A disabled rule leaves every recorded and wanted policy, since Sysdig has no disabled flag and runs a rule only through a policy. A deleted rule (`DELETION`, or `--prune` of a rule whose file is gone) first leaves every policy whose rule names hold it, recorded or not, because Sysdig refuses to delete a rule a policy holds; a policy that joined it after the run listed the policies makes the delete fail with `sysdig_rule_in_use`, and the next deploy finishes it. Since a policy holds rules by name, a delete, like a replacement's retire of the old rule, first asks Sysdig for the rules of that name: another rule that is not a tuning, Sysdig's own included, fails it with `sysdig_rule_name_taken`, and the rule is not taken out of its policies or deleted; a replacement's old rule the answer no longer lists is already gone, and counts as retired with nothing written, while a rule its read found that the answer does not list fails with `sysdig_rule_lookup_failed`. The name and whether the rule is a tuning come from its binding, so a delete or a prune reads no rule. A tuning joins and leaves no policy: the policies that hold its name hold the tuned rule. A `429` is sent again whatever the method, after `Retry-After`, else `X-RateLimit-Reset`, else 5 seconds, three times at most (`sysdig_rate_limited`); a read or a delete a gateway answered (`502`, `503`, `504`) is sent again too, and a create or an update never is. Sysdig has no dry run, so before the first write for a rule deploy checks, from that one listing, that each policy the rule joins exists (`sysdig_policy_missing`), has the type the rule's `source` joins (`sysdig_policy_type_mismatch`), and is not Sysdig-managed (`sysdig_policy_managed`), and warns of one that is disabled (`sysdig_policy_disabled`: the rule deploys but raises no event there); before a create it asks Sysdig whether another rule, Sysdig's own included, already has the name (`sysdig_rule_name_taken`). A failed check writes nothing. `opentide doctor --live` makes the same policy checks of the tenant setup (its `tenant_setup` check), and asks the tenant for a policy of the type each of the workspace's Sysdig rules that name no `policies` joins (`sysdig_policy_required`). A rule with no id in deployment state is found on the tenant before it is created, in every run, a pull request's staging run included: deploy writes the tag `opentide_uuid:<uuid>` last among the rule's tags (also when the block sets `tags`; a tuning has none), looks the rule up with the same `GET /api/secure/rules/groups?name=<name>` the name check sends, and adopts the one custom rule of that name that holds the tag as a whole tag in exact case, is no tuning and no other rule's, recording its id and name as a create's and handling it as a bound rule (`sysdig_rule_adopted`, logged without raising the exit code). Several such rules fail the rule with `sysdig_rule_duplicated`, a lookup that fails with `sysdig_rule_lookup_failed` (nothing is created then), and a disable or delete that finds none is `external_id_missing`. A rule whose recorded id the tenant lost is looked up the same way before it is created again. A tuning is never adopted: it is created unless a custom tuning of its name exists that no deployment state binds (`sysdig_rule_name_taken`, naming them). A rule deployed before this tag existed has none until its next update: with a recorded id it is updated and gains it; without one it reads as taken by name. A create that got no answer, lost its connection once sent, or got a `5xx` is never sent again (`sysdig_create_unconfirmed`); a `400` from Sysdig's server-side validation is `sysdig_rule_invalid`, with Sysdig's message; a refused token or an unreachable tenant stops the tenant (`sysdig_tenant_unauthorized`, `sysdig_tenant_unreachable`). A rule whose writes partly landed (created, but not joined to its policies) fails with `sysdig_deploy_partial`, which lists what was applied and what was not; the next deploy finishes it. An organisation's own Falco macros and lists, and its appends to Sysdig's `user_known_*` and `user_expected_*` hooks, are the top-level `[[macros]]` and `[[lists]]` of `.opentide/configurations/platforms/sysdig.toml`, beside its `[[tenants]]`, each naming the Sysdig tenants it is defined on (a `platforms/sysdig-falco.toml`, where opentide 1.3.0 kept them, is refused with `sysdig_falco_file_moved` and never read): deploy creates and updates them before the rules that name them and deletes an append that left the file after them, keeping each entry's Sysdig id in the tenant's [state file](../concepts/deployment-state.md#sysdig-falco-definitions-state). It never writes an entry Sysdig manages, never adopts one by itself, never sends a create twice, and never deletes a base as a side effect: `opentide deploy --retire-definitions` deletes one after the checks of [Falco macros and lists](./sysdig.md#falco-macros-and-lists). `opentide validate` checks the entries (`sysdig_falco_config`, `sysdig_falco_tenant`, `sysdig_falco_duplicate`, `falco_definition_name`, `falco_append_condition`, `falco_definition_cycle`), and the analysis resolves a rule's bare macro and list names for each tenant the rule deploys to against the block, then that tenant's entries, then its snapshot, or the Falco defaults for a tenant without one (sysdig-1.1 1.13).
+This writes `.opentide/configurations/platforms/crowdstrike.toml` with a commented example. Add a tenant for the Falcon account you deploy to:
 
-The block's `source` is the event source as Sysdig names it: `syscall` (the default), `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`, `guardduty` or `windows`. Each joins the runtime policy type of its name, but `syscall`, which joins `falco` policies. Any other name is an error (`sysdig_source_unknown`): the upstream cloudtrail plugin's `aws_cloudtrail` in particular, which Sysdig stores but never validates nor runs, and which `validate --fix` rewrites to `awscloudtrail` (it applies a suggestion that differs only in case or separators; a near miss, or one with a digit such as `K8s-Audit`, is offered for review). `observation` is refused too (`sysdig_source_managed_only`): only Sysdig's own policies hold those rules. The engine checks the fields of every source a custom rule may name, against the fields Sysdig's field reference serves for it (`data/catalogs/sysdig/fields.toml`): a field of another source, or a typo, is `falco_unknown_field`. `syscall` is libsinsp's fields plus the agent's own; `windows` reads libsinsp's process, file and user fields and names its events' arguments itself (`evt.arg[filename]`); `azure_platformlogs` and `gcp_auditlog` add the fields of Sysdig's reference pages for them; `k8s_audit`, `okta` and `github` are exactly what Sysdig serves, which can be fewer than the upstream plugins have (a `.falco` file keeps the plugins' fields). Sysdig runs no field validator for `azure_platformlogs`, so an unknown field there is a warning, not an error; it validates `awscloudtrail`'s conditions but not its outputs, so an unknown output field there is a warning too. A cloud source's field that takes an argument in Sysdig's rules (`entra.targetResourceOfType.userPrincipalName[User]`) takes one here. A Sysdig block's `syscall` condition is checked as a Sysdig agent runs it: libsinsp's fields plus the agent's own (`proc.hash.sha256`, `dns.*`, `fim.*`, ...), an unknown event type (`evt.type = dns`) as a warning, and a bare name in a value list as a tenant list rather than a value. A raw `.falco` file is plain Falco.
+```toml title=".opentide/configurations/platforms/crowdstrike.toml"
+[[tenants]]
+name = "prod"
 
-[`opentide sync sysdig`](../../cli/sync.md) reads each Sysdig tenant's runtime policies, macros, lists and rule names, read-only, into a sorted snapshot under `.opentide/catalogs/sysdig/<tenant>/`, so that a sync after the tenant changed shows the change as a git diff. The snapshot also gives the event source of each managed rule, which the [`exclusions`](../concepts/exclusions.md) of a tuning compile by. `--check` fails CI when the snapshot is out of date.
+[tenants.setup]
+ssl = true
+# US-1, US-2, EU-1, US-GOV-1 or US-GOV-2
+api = "US-1"
+customer_id = "$CROWDSTRIKE_CUSTOMER_ID"
+client_id = "$CROWDSTRIKE_CLIENT_ID"
+client_secret = "$CROWDSTRIKE_CLIENT_SECRET"
+```
 
-Exabeam New-Scale SIEM takes correlation rules. An `exabeam` block is one rule: one or more `sequences`, each a filter in the Exabeam Query Language (profile `rule`) that triggers on any matching event or on a `threshold` (`count`, `unique_count`, `value`, `max`, `min`, `sum` or `average` with `more_than`, `less_than`, `in` or `not_in`, within a window). Two or more sequences correlate within `correlation.within`, optionally on common fields, in the order they are written. `outcome` is `alert` (the default), `case` or `none`, with an optional `email`, `suppression`, `delay` (7 to 180 minutes) and `schedule`. Durations are a whole number and one unit (`30m`, `4h`, `1d`, and `2w` for `suppression.for`).
+`$NAME` values are read from environment variables, so no secret is stored in the file. `customer_id` is your CID; a checksum suffix such as `-AB` is dropped.
 
-```yaml
+The API client needs these scopes:
+
+| To | Scope |
+|----|-------|
+| Deploy, and `opentide doctor --live` | Correlation rules, read and write |
+| Run `opentide query` or a backtest | `NGSIEM: Read` and `NGSIEM: Write` |
+
+`NGSIEM: Write` is what lets a search start. With `Read` alone, the search is refused with a `403`. A tenant without Falcon Next-Gen SIEM can give the same `403`.
+
+Check the connection with `opentide doctor --live`.
+
+## Write a rule
+
+Add a `crowdstrike` block to a [rule](../concepts/object-model.md):
+
+```yaml title="objects/rules/encoded-powershell.yaml"
 configurations:
-  exabeam:
-    schema: platform::exabeam::1.0
+  crowdstrike:
+    schema: platform::crowdstrike::1.0
     status: STAGING
-    outcome: case
-    sequences:
-      - name: Failed logins from outside
-        query: |
-          activity_type:"app-login" AND outcome:"fail"
-          AND NOT src_ip:[10.0.0.0/8]
-        group_by: [src_ip]
-        threshold:
-          function: unique_count
-          field: user
-          operator: more_than
-          value: 3
-          within: 30m
-    suppression:
-      for: 1h
-      group_by: [src_ip]
+    details:
+      trigger: summary
+      outcome: detection
+    schedule:
+      frequency: 1h
+      lookback: 1h
+    query: |
+      #event_simpleName=ProcessRollup2
+      | FileName=/^powershell\.exe$/i
+      | CommandLine=/\s-(e|enc|encodedcommand)\s/i
 ```
 
-Deploy derives the Exabeam rule name (the block's `name`, else the rule's), the description (whitespace collapsed, then an `ATT&CK:` line and an `opentide: <uuid>` line) and the severity (`none` to `critical`, from `response.alert_severity` unless the block sets it). It creates, updates and deletes through the Correlation Rules API, always sending the whole rule; `DISABLEMENT` is the same `PUT` with `enabled: false`. The rule UUID is kept in [deployment state](../concepts/deployment-state.md). A rule with no id recorded for the tenant is first looked up by its marker, the last non-empty line of the rule's `description` (`opentide: <uuid>`, in exact case), in the tenant's unfiltered rule list (`GET /correlation-rules/v2/rules`, matched client side, one listing a tenant a run), in every run, local, production or a pull request's staging run: none, it is created; one, that rule is adopted, updated, disabled or deleted as a recorded rule is (by its id, with no name check), and its id recorded (`exabeam_rule_adopted`); several, the rule fails naming them and nothing is written (`exabeam_rule_duplicated`); a list that fails, that carries a paging member or a `total` or `count` that is not the number of rules it lists, or that holds rules and no `description` creates nothing (`exabeam_rule_lookup_failed`). A recorded rule whose `PUT` answers `404` is looked up the same way before it is created again. Before a create, deploy checks that no Exabeam rule has the name, case-insensitively, and fails with `exabeam_name_conflict` rather than adopt a rule that holds the name but not the marker; a create with no answer, or a server error, is never sent again (`exabeam_create_unconfirmed`). Requests are paced to 100 a minute across every Exabeam tenant of a run, and a `429` is waited out. A tenant names its API `region` (`us-west`, `us-east`, `ca`, `eu`, `sa`, `sg`, `ch`, `jp`, `au` or `uk`; calls go to `https://api.<region>.exabeam.cloud`), or an `api_url`, and its `client_id` and `client_secret` as `$VAR`s; `test_mode = true` deploys every block that does not set `test_mode` in test mode.
+Then run `opentide validate`.
 
-`opentide validate` checks the block (the `exabeam_*` codes) and two enabled blocks sharing a name (`exabeam_name_duplicate`). It warns, as `opentide lint` does, on `outcome: none` without an `email` (`exabeam_outcome_silent`: nobody is told when the rule triggers) and on a `correlation.within` that is not more than the ordered sequences need, their windows plus a minute between sequences (`exabeam_correlation_window`). `validate query --platform exabeam --live` sends each sequence filter to Exabeam Search over the last 15 minutes: Exabeam has no rule preview, so the condition, windows and grouping are not checked on the tenant. [`opentide query --platform exabeam`](../../cli/query.md) runs a `system: exabeam` hunt through Search, at most 3,000 rows. `deploy --dry-run` shows the create request.
+A correlation rule names no repository or view, so the query selects its data. Start it with a tag filter such as `#event_simpleName`, `#repo` or `#Vendor`.
 
-Google Security Operations (Google SecOps, formerly Chronicle) takes YARA-L 2.0 custom rules. A `google_secops` block carries the rule's sections as keys: `events`, `outcome` and `condition` (and `setup`, `export`) as YARA-L text, written as block scalars, and `match` and `options` as YAML objects. Deploy assembles the rule from them: `rule <name> {`, a `meta` section it derives from the rule (author, description, severity, priority, the ATT&CK `technique` list Google's coverage matrix reads, `opentide_uuid` and `opentide_version`, then the block's own `meta`), then each section under its label. The rule name is the block's `name`, else the rule's title in `snake_case`.
+| Key | What to set |
+|-----|-------------|
+| `details.trigger` | Required. `summary` or `verbose` |
+| `details.outcome` | Required. `detection` or `incident` |
+| `details.severity` | `Informational` to `Critical`. Default: the rule's `response.alert_severity` |
+| `details.name`, `details.description` | Default: the rule's name and description |
+| `details.tactic`, `details.technique` | One value each. Sent only when you set them |
+| `schedule.frequency` | Required. How often the search runs, such as `1h` |
+| `schedule.lookback` | Required. How far back each run searches |
+| `schedule.start`, `schedule.end` | Optional UTC times, such as `2026-04-15T19:00:00Z` |
+| `query` | Required. Sent as written, comments included |
 
-```yaml
-configurations:
-  google_secops:
-    schema: platform::google_secops::1.0
-    status: PRODUCTION
-    run_frequency: LIVE_CUSTOMIZABLE
-    events: |
-      $fail.metadata.event_type = "USER_LOGIN"
-      $fail.security_result.action = "BLOCK"
-      $fail.target.user.userid = $user
-      $success.metadata.event_type = "USER_LOGIN"
-      $success.security_result.action = "ALLOW"
-      $success.target.user.userid = $user
-    match:
-      group_by: [$user]
-      window: 30m
-    outcome: |
-      $risk_score = max(80)
-    condition: |
-      #fail >= 10 and $success
-    options:
-      suppression_window: 1h
+Every key is in the [CrowdStrike block specification](/docs/specifications/specs/platforms/crowdstrike-1.0/).
+
+## What opentide checks
+
+### CrowdStrike: the offline CQL checks
+
+`opentide validate`, `validate query`, `lint`, the editor and MCP `validate_query` parse your CQL without a tenant. They read the block's `query`, hunts with `system: crowdstrike`, and `.cql` files.
+
+| Problem | Code | Level |
+|---------|------|-------|
+| The query does not parse | `cql_parse_error` | error |
+| Unknown or removed function | `cql_unknown_function`, `cql_removed_function` | error |
+| Unknown, repeated or missing parameter | `cql_unknown_parameter`, `cql_duplicate_parameter`, `cql_missing_parameter` | error |
+| A second unnamed argument, or a value the parameter does not allow | `cql_unnamed_argument`, `cql_parameter_value` | error |
+| `<=>` outside `correlate()` | `cql_link_outside_correlate` | error |
+| A rule that mixes `correlate()` with another aggregate function | `cql_correlate_aggregate` | error |
+| Deprecated function | `cql_deprecated_function` | warning |
+| `#event_simpleName` that no Falcon sensor event has | `cql_unknown_event` | warning |
+
+[Diagnostics](../../cli/diagnostics.md) lists every `cql_` code.
+
+Fields, saved searches (`$falcon/...()`), lookup files and repositories live in your tenant, so none is reported as unknown. opentide also cannot tell whether Next-Gen SIEM allows a function in a correlation rule.
+
+A hunt, or a `.cql` file, may combine `correlate()` with other aggregates. To check a file as a rule, run `opentide validate query --platform crowdstrike --file my.cql --position rule`.
+
+### No live check
+
+`opentide validate query --platform crowdstrike --live` reports `supported: false`, sends nothing and exits `1`.
+
+To see how a query behaves on your data, run it. The search is read-only:
+
+```bash
+opentide query --platform crowdstrike '#event_simpleName=ProcessRollup2'
 ```
 
-`condition` is a block scalar on purpose: `condition: #fail >= 10 and $success` as a plain scalar is a YAML comment, loads as null, and fails with `yaral_section_empty`. `opentide validate` checks the block's constraints (`google_secops_rule_name`, `google_secops_severity`, `google_secops_run_frequency`, `google_secops_schedule`, `google_secops_meta_key`) and the sections' structure (`yaral_section_missing`, `yaral_section_empty`, `yaral_section_header`, `yaral_match_shape`, `yaral_match_window`, `yaral_option`), each at its field path, and that no two enabled blocks share a rule name, ignoring case (`google_secops_name_duplicate`). It warns, as `opentide lint` does, when `outcome` assigns no `$risk_score` (Google then gives every detection the instance's default score, 40 for an alert and 15 otherwise unless the instance's settings change them), when a rule matches a producer by a literal `ru_…` id, and on `run_frequency: LIVE` for a rule with two or more event variables, which deploy refuses because Google allows `LIVE` for single-event rules only (write `LIVE_CUSTOMIZABLE`).
+It searches the last 24 hours of the `search-all` view. `--index` names another repository or view. See [`opentide query`](../../cli/query.md).
 
-Deploy goes through the Chronicle API v1 and keeps Google's rule id (`ru_<uuid>`) in [deployment state](../concepts/deployment-state.md); it never lists rules. Every create and every changed text is compiled by `verifyRuleText` first, and an unchanged text is not sent again, so the rule keeps its revision (a new revision is re-initialised for about an hour). A bound rule is read with its deployment, unarchived first when archived, then its text, its `scope` and its run state are each updated only where they differ. A `PREVIEW` rule runs without alerting, `RELEASE` and `UNIVERSAL` alert, `DISABLEMENT` disables, even when the rule's new text fails `verifyRuleText` or its update (the failure is still reported, and an archived rule is left archived), and `DELETION` archives the rule, or deletes it without `force` when the tenant's `deletion = "delete"`, archiving it instead when Google refuses (any 4xx but 401, 403, 404 and 429): deploy never deletes a rule's detections. `runFrequency` is sent only when the block names `run_frequency`: otherwise Google keeps the rule's frequency, or gives a new rule its default, and never moves a rule off a legacy schedule, which it cannot undo. A block `schedule` is compared as Google stores it, and removed from the rule when removed from the block. `data_access_scope` is a data access scope id or its full resource name; a changed or removed one reaches every rule. Credentials are a service-account key, or Application Default Credentials (a service-account key, a gcloud user login or the metadata server), applied with their quota project; a token that cannot be obtained stops the tenant before any request (`google_secops_tenant_unauthorized`). A 429, or a 503 on any call but a create, is waited out (`Retry-After`, else Google's `RetryInfo`, else 5, 15 and 60 seconds, three resends at most); a create is never resent after a 5xx or no answer (`google_secops_create_unconfirmed`). Deploy warns when Google reports a bound rule's execution as limited or paused (`google_secops_rule_execution_limited`) or its compilation as failed (`google_secops_rule_compilation_failed`). It manages custom rules and their deployment only: curated rules, rule exclusions, reference lists, data tables, retrohunts and rule tests stay in the console. `validate query --platform google_secops --live` sends each rule to `verifyRuleText`, which compiles it with the instance's reference lists and data tables and creates nothing, and places each diagnostic on its section key and line. [`opentide query`](../../cli/query.md) runs a YARA-L search through `udmSearch`; `--rule` is not supported. The analysis engine checks the sections offline as the one rule deploy assembles (the `yaral_*` codes: UDM fields and enum values, functions, scope across sections, windows, outcomes, condition shape), in `opentide validate`, in `validate query --platform google_secops` without `--live`, and in editors; a `.yaral` or `.yl2` file is checked with `opentide validate query --file`. Hunts with `system: google_secops` are checked as YARA-L searches. `deploy --dry-run` shows the assembled rule.
+## Deploy
+
+Run `opentide deploy --dry-run --strategy PREVIEW` to see each request first. What happens depends on the [strategy](../concepts/statuses-and-strategies.md) your rule's status maps to.
+
+| Strategy | On Falcon |
+|-------------|-----------|
+| `PREVIEW`, `RELEASE`, `UNIVERSAL` | The rule is created or updated, and active |
+| `DISABLEMENT` | The rule is set inactive |
+| `DELETION` | The rule is deleted |
+
+- **Rule ids.** Falcon assigns them. opentide keeps them in [deployment state](../concepts/deployment-state.md): commit those files.
+- **Unchanged rules.** opentide reads a rule before an update, and writes only when something differs.
+- **Removed values.** Deleting `tactic` or `technique` from the block clears it on the tenant.
+- **Techniques.** The rule's `techniques` and the objective's are never sent.
+- **Contributors.** The block's `contributors`, else the rule's author, go into the rule's comment.
+
+### When a rule already exists on the tenant
+
+Deploy writes `opentide: <uuid>` as the last line of the description. When it has no id for a rule, it looks for that line before it creates one. It never matches by name.
+
+| What it finds | What happens |
+|---------------|--------------|
+| No rule | A new rule is created. For `DISABLEMENT` or `DELETION`, nothing is written (`external_id_missing`) |
+| One rule | opentide takes it over and records its id (`crowdstrike_rule_adopted`) |
+| Several rules | The rule fails and nothing is written (`crowdstrike_rule_duplicated`) |
+| The lookup fails | The rule fails and nothing is written (`crowdstrike_rule_lookup_failed`) |
+
+A recorded rule that someone deleted on the tenant is looked up the same way. The lookup fails on a tenant with more than 10,000 correlation rules.
+
+## Backtest
+
+[`opentide backtest`](../../cli/backtest.md) replays the query with Next-Gen SIEM search jobs, which share your limit of 30 concurrent searches with production. See [Alert budgets](../concepts/alert-budgets.md#platforms).
+
+## Good to know
+
+- Falcon Custom IOA rules are not supported. They are not correlation rules.
+- [`opentide drift`](../../cli/drift.md) reads CrowdStrike rules back, but that read is not yet verified against a tenant.
+- In [exclusions](../concepts/exclusions.md), `cidr` works only as the single condition of an entry.
+
+## Related
+
+- [Exclusions](../concepts/exclusions.md)
+- [Deployment state](../concepts/deployment-state.md)
+- [`opentide query`](../../cli/query.md)
+- [CI/CD](../workflows/ci-cd.md)

@@ -1,179 +1,264 @@
 ---
 title: Deploy state commands
-description: The records a pull request run writes, how a merge folds them in, and the commands that manage them.
+description: Follow a vendor rule id from a pull request to the default branch, and manage the records.
 ---
 
 # Deploy state commands
 
+Some platforms give each rule their own id. These records and commands make sure an id created in a pull request is not lost after the merge.
+
+```mermaid
+flowchart LR
+  PR["Pull request deploy"] --> R["Inflight record"]
+  R --> M["Merge"]
+  M --> F["Release deploy folds it in"]
+  F --> S["Shard"]
+```
+
+- A **shard** is the committed file that holds a rule's ids: [Deployment state](../usage/concepts/deployment-state.md).
+- An **inflight record** is what a pull request run writes instead.
+- The **fold** moves merged ids from records into shards.
+
+The pipelines that [`setup ci`](./setup.md#setup-ci) writes run these commands for you:
+
+| Command | When you need it |
+|---------|------------------|
+| [`deploy change-states`](#deploy-change-states) | Ask your forge which pull requests merged |
+| [`deploy replay-state`](#deploy-replay-state) | Recover ids after a failed CI write-back |
+| [`deploy migrate-state`](#deploy-migrate-state) | Once, if your rule files still hold vendor ids |
+| [`deploy retire-staging`](./deploy-cleanup.md#deploy-retire-staging) | Delete copies of closed pull requests |
+
 ## Pull-request runs: the inflight id record
 
-A pull or merge request run in CI that does not persist state (no `--persist-state-externally`) never writes `.opentide/states/deployment/`: only the production run commits it. On a platform that keeps vendor ids, such a run writes each binding it makes to `.opentide/inflight/deployment/<uuid>.json` (`inflight.deployment::1.0`, the deployment-state specification's "Inflight id record") instead:
+A pull or merge request run in CI does not write `.opentide/states/deployment/`, unless you pass `--persist-state-externally`. It writes `.opentide/inflight/deployment/<uuid>.json` instead:
 
-| The run | Where it writes |
+| The run | What it writes |
 |---|---|
-| creates or adopts a rule | the record binds the tenant to the id, and lists the pull request (`platform`, `number`, `url`, the rule's `metadata.version`, `recorded_at`) |
-| updates or disables a rule through the record's binding | the record lists the pull request on that binding, or refreshes its `version` and `recorded_at` |
-| deletes a rule through the record's binding | the binding goes from the record, and the file once it holds nothing |
-| goes through the shard's binding | nothing: the shard and the record are left as they were |
+| Creates a rule, or takes one over by its marker | The record stores the tenant's id and lists the pull request |
+| Updates or disables through the record | The pull request is listed or refreshed |
+| Deletes through the record | The id is removed, and the file once empty |
+| Uses the shard's id | Nothing |
 
-The run reads the record after the shard: the shard's binding for a platform and tenant wins, and the record's is used only when the shard has none (but for a renamed Sysdig rule, below), so a rerun of the pull request updates the rule it created without a lookup by marker. The pull request comes from the CI platform's metadata, as the inflight shards' `change` (GitHub's event file, GitLab's `CI_MERGE_REQUEST_IID` and `CI_PROJECT_URL`, Azure's pull request id and number, with the URL built from `SYSTEM_COLLECTIONURI`, `SYSTEM_TEAMPROJECT`, `BUILD_REPOSITORY_NAME` and the id, since Azure Pipelines defines no variable for it). An Azure pipeline that builds a GitHub repository (`BUILD_REPOSITORY_PROVIDER` is `GitHub`) records GitHub's pull request, with `platform` `github`: the number is `SYSTEM_PULLREQUEST_PULLREQUESTNUMBER`, never the pull request id, which is GitHub's internal one, and the URL is `https://github.com/<BUILD_REPOSITORY_NAME>/pull/<number>`. One that builds a repository of any other host (Bitbucket, GitHub Enterprise Server) names no pull request. A run whose metadata gives no number or URL writes the shard, as a push or local run does, and logs a warning that names the values its CI platform did not give. The id is logged as `external_id_recorded`, wherever it is written.
+The shard wins over the record. So a rerun updates the rule that it created before.
 
-A Sysdig rule leaves every policy an earlier run put it in that its block no longer names: those its binding lists, and those its record lists for the same rule, also when the run finds the rule by its marker. A production run counts what the record holds for a `PREVIEW`-only tenant of the same backend too. When a pull request adds a policy to the rule the shard binds, the run can't write the shard, so it lists the policy in the record's `joined` section. The next production run then records the policy or takes the rule out of it, also when the pull request closed without merging. A join Sysdig did not answer is listed as well, since it may have landed.
+### Where the pull request number comes from
 
-A Sysdig binding is read and written whole. When the run renames a rule (or a tuning) the shard binds on a tenant that accepts `RELEASE`, it creates the new one, keeps the old one, and the new binding names the old one as `replaces` (`replaces_name`, and `replaces_tuning` for a tuning). A run that reads the record takes that binding over the shard's while its `replaces` is the id the shard binds, so a rerun updates the new rule and does not create it again; it never retires the old one, which a run that persists state does. It keeps the old rule in the same way while no shard binds the rule on a production tenant of the backend, when the tip of the target branch deploys the rule there (under its status, or the one `[promotion]` moves it to), or cannot be read: production's job may have created the rule and not have written its state yet, and the marker does not tell its rule from a pull request's copy. A deletion asks the same ([Deleted rule files](./deploy-cleanup.md#deleted-rule-files)). If production had not created it, the old copy stays until the change merges or closes. When production could not finish a rename of its own, the shard's binding still names the old rule as `replaces`: until production finishes, a pull request run never deletes that rule either, nor any other one the record holds for this rule there, nor takes one out of its policies for another name: any of them may be the one that runs. Such a rule the record no longer binds is listed under `duplicates`. When the pull request renames the rule again, the run leaves the rule it had made on the tenant and lists it under the record's `duplicates`, for `retire-staging` to delete. Renamed back to that name, the rule is taken back the same way: by its marker, or, for a tuning, which carries none, by the record's list and the name the tenant holds it under. The production run takes it back too, when another change's run had taken the record's binding or the merge could not be confirmed, and retires the rule the shard bound. So does a push that takes a merged rename back, with production's former rule, which the merge moved under `displaced`: The rule leaves the policies it was in that the block doesn't name. `retire-staging` keeps it while the default branch deploys its name (but not a tuning whose block is disabled, which production removes). A rule the run deleted or found gone is not listed. On a tenant that accepts only `PREVIEW`, a run that replaces a rule the shard still binds deletes the old one, and the record keeps `replaces` while the shard binds it, so a rerun goes by the new rule; the same for a tuning created in place of a rule of the shard that is gone. A rule to disable (`DISABLEMENT`) that is renamed gets no new rule in such a run, unless a rule of the new name already carries its marker (that one is taken and disabled): after the check that the new name is free, a rule the shard binds is left as it is, in its policies, nothing is written to the tenant or to state, and the row warns `deployment_state_shard_kept`; the production run retires it after merge. Where an earlier run of the change had already created a rule in place of the shard's, a further rename creates none: that rule leaves its policies under the name it holds (a tuning is left as it is), and the shard's stays. It leaves them too when a rule of the further name already carries the marker and is taken and disabled. A block put back under the name of the rule the shard binds, while the record's binding is a rule of the change that replaces it, takes the shard's rule again (updated, or disabled) and retires the change's own rule: out of every policy that holds its name, then deleted (a tuning only deleted); the record then keeps no binding for the change on that tenant, or, while no shard binds the rule, binds the rule taken back with the policies it is in. There the change's own rule stays too when a merged change also lists it, since production may have taken it: it goes to `duplicates`, for `retire-staging` to decide. A retire that fails is `sysdig_deploy_partial` and leaves the binding as it was, so a rerun finishes it. When only merged changes are left on the binding of a rule the run retired, the binding goes too. When another open change also lists that binding, the rule is its staging copy too: it is left, only this change leaves the binding's list, and the row warns `sysdig_rule_shared`, naming the other changes. A block renamed again, to a third name, while another open change (not one the record marks merged) also lists the binding is not deployed under it: nothing is written, the record stays as it is, and the row is `skipped` with the warning `sysdig_rule_shared`; the rename is made on a run after the other change closes, or by production after merge. While no shard binds the rule and production deploys it, every block whose name or kind (a tuning or not) is not the one of the record's rule waits that way, also in a first rename or back under the former name: the change stays on the binding's list. A change that merged counts as open there until a production run has folded the record. A rule under another rule's `displaced` or `duplicates` is never taken: a run that finds only such a rule under the new name fails `sysdig_rule_name_taken`, a renamed tuning's included. [`deploy retire-staging`](./deploy-cleanup.md#deploy-retire-staging) deletes it once its ownership check holds. A rule under its own rule's `displaced` is taken back by a pull request run as by a production run, so a rule can have its former name again before the cleanup has run. A tuning another rule's binding names shares the name; one this rule's own record binds (a pull request's copy) shares it in a pull request run, and a production run takes it over; a binding that is not a tuning's does not make a tuning of that name bound. A Datadog `from: signals` query filters on the id the named rule's record binds, when the shard binds none. A record that cannot be read refuses each of its rule's state-backed deploys, even where the shard binds the tenant, since the run cannot know whether the record binds another id.
+It comes from your CI: the GitHub event file, `CI_MERGE_REQUEST_IID` and `CI_PROJECT_URL` on GitLab, or the Azure pull request variables.
 
-On the six platforms that keep no id (Sentinel, Microsoft Defender, Splunk, HarfangLab, Carbon Black Cloud, Elastic), the record binds each staging tenant to the address the deploy derives for the rule (on a tenant that also accepts `RELEASE`, only an address production does not deploy there, below): the Sentinel analytics rule id and the HarfangLab Sigma, Carbon Black Cloud and Elastic rule ids (the rule's UUID), the Defender detection-rule id (`opentide-<uuid>`), and the Splunk saved-search name (with ` - Rule` for a correlation search). A HarfangLab YARA file has no derived address: HarfangLab gives it its own id, which the deployment state keeps. The binding lets the staging cleanup delete a closed change's copy there. A rerun lists the pull request on that binding again. When the address changes (a Splunk rule renamed, say), the new one is bound with this run's change only, and the old one moves to the record's `duplicates` for that tenant, so the cleanup still finds the copy left under the old name; nothing bound is dropped. A rule that failed after its saved search was written (Splunk takes several requests) is recorded too. Another open change that had deployed the old address binds its own again on its next run. The same holds when a HarfangLab rule changes its kind: a rule turned from `sigma` to `yara` leaves its Sigma rule, and one turned from `yara` to `sigma` its file, under `duplicates`, and the file is the rule's to take back when it turns to `yara` again. A record whose `duplicates` lists the address it binds on the same tenant is refused. A delete in the run (a Carbon Black Cloud report whose status turns deployment off) removes the binding when it names the deleted address. On a tenant that accepts `RELEASE`, the address is recorded only when production does not deploy it there. The run reads every rule file at the tip of the target branch once, in the rules folder the tip's own configuration names (`refs/remotes/origin/<branch>`, the branch `GITHUB_BASE_REF`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` or `SYSTEM_PULLREQUEST_TARGETBRANCH` names), routes each as a `RELEASE` run would, under its status and the one `[promotion]` moves it to (a merged rule whose production run failed is still production's; a rule whose status deletes it is not), and collects the addresses production deploys on each tenant, under the pull request's configuration and under the tip's `.opentide/configurations` (their tenants' `[[modifiers]]` and Splunk `enterprise_security` included). The tip's configuration is resolved on its own, as the workspace's folder, with no parent instance. An address in that set is production's, whatever file holds the rule there: a rule the pull request moved to another file, and another rule that derives the same address (two Splunk rules of the same name), both record nothing. An address not in the set is the pull request's own and is recorded. An address the record already holds that production now deploys there (a rule of the same Splunk name merged since the last run) is production's: the binding is removed, with its changes, so the cleanup never deletes it. When the tip cannot be read (no target branch, the remote branch not fetched, a workspace outside its repository, a tip configuration that does not resolve, a rules folder outside the workspace, a tip rule whose status maps to no strategy or whose modifier does not apply), nothing is recorded on a tenant that accepts `RELEASE`, and the run warns `derived_address_tip_unread` once. A rule file at the tip that does not load says nothing of what production deploys for the rule it names: that rule alone is not recorded on a tenant that accepts `RELEASE`, a rename there keeps the search or report under the old name, and the same warning names the file. A single tip rule that cannot be routed is enough: recording stops on every tenant that accepts `RELEASE` for the whole run, not only for that rule's address: a staging copy left behind can be removed by hand, a deleted production rule cannot. A `PREVIEW`-only tenant still records. The CI job must fetch the target branch for the comparison. A workspace in a folder of its repository reads its own folder at the tip.
+- An Azure pipeline that builds a GitHub repository records the GitHub pull request number.
+- One that builds any other host, such as Bitbucket or GitHub Enterprise Server, names no pull request.
+- Without a number or URL, the run writes the shard, like a local run, and warns which values are missing.
 
-The dry run of a pull or merge request run (`deploy --dry-run` in the same CI) reads the record the same way, so a rule the record binds is planned an `update` (or a `delete`), never `adopt`; a record that cannot be read fails its rule's preview, with the state's code. `--persist-state-externally` makes the dry run, as the deploy, read the shard alone.
+The new id is logged as `external_id_recorded`.
 
-A lookup by marker never adopts an id any record binds to another rule, as it never adopts one another rule's shard binds; nor an id under a record's `displaced` or `duplicates`, which the staging cleanup deletes, for any rule (a Sysdig rule may take back one its own record lists under `duplicates` or, in a run that writes the shard or the record, `displaced`; a HarfangLab rule, a YARA file its own record lists under `duplicates` while the record binds no other file there). A record that cannot be read fails the lookup (the rule's row is `failed` and names the file), as an unreadable shard does: the run cannot know the id found is not another rule's.
+### Platforms that keep no id
+
+Sentinel, Microsoft Defender, Splunk, HarfangLab (Sigma rules), Carbon Black Cloud and Elastic address a rule by its UUID or title. The record keeps that address, so [`retire-staging`](./deploy-cleanup.md#deploy-retire-staging) can delete the test copy. A renamed address keeps the old one listed under `duplicates`.
+
+On a tenant that accepts `RELEASE`, an address is recorded only when production does not deploy it there. The run checks the rule files at the tip of the target branch, so **your CI job must fetch that branch**.
+
+<details>
+<summary>When the target branch cannot be read</summary>
+
+The run warns `derived_address_tip_unread` once and records nothing on `RELEASE` tenants. This happens when:
+
+- There is no target branch, or it was not fetched.
+- The workspace or its rules folder is outside the repository.
+- The tip's configuration does not resolve.
+- A tip rule's status maps to no strategy, or a modifier does not apply. One such rule stops recording for the whole run.
+
+A tip rule file that does not load stops recording for that rule only. A copy left behind can be removed by hand. `PREVIEW`-only tenants still record.
+
+</details>
+
+A record that cannot be read fails its rule's deploy and its dry run. With `--persist-state-externally`, both read the shard only.
+
+Sysdig renames and policy changes have extra rules ([Sysdig](../usage/platforms/sysdig.md)).
 
 ## Folding the inflight id records
 
-A pull or merge request run writes the ids it creates to `.opentide/inflight/deployment/<uuid>.json`, not to the shard. A `RELEASE` run on a push in CI folds every such record into its shard before it plans, so production updates the rule the pull request created instead of creating a second one (the deployment-state specification's "On merge (fold)"). For each binding of a tenant that accepts `RELEASE`:
+A `RELEASE` run on a push in CI folds every record into its shard before it plans. Production then updates the rule the pull request created. Only tenants that accept `RELEASE` are folded:
 
-| The change that holds it | The fold |
+| The change that holds the id | What happens |
 |---|---|
-| merged, the shard has no binding, and the workspace has the rule with a block for that tenant | moves the id into the shard (`inflight_folded`) |
-| merged, the shard has no binding, and the workspace does not have the rule for that tenant (the pull request took it back before it merged, or it merged after the commit this push deploys), or the rule may be in a file that does not read | stays in the record. The push that has the rule moves it, and the staging cleanup deletes the copy once the default branch does not have the rule; `--prune` does not, since production never had it |
-| merged, and the shard binds the same id | drops it from the record |
-| merged according to `--change-states`, and the shard binds another id (for a Sysdig rule, only when the workspace has the rule under the record's name) | the record's id goes into the shard, and the shard's moves under the record's `displaced` (`inflight_displaced`, a warning): the staging cleanup deletes it |
-| merged according to `--change-states`, a Sysdig rule whose `replaces` is the shard's id, and the workspace has the rule under that name | the record's binding goes into the shard with its `replaces`, and nothing is displaced: production's next run finishes the replacement, retiring the shard's former rule (`inflight_folded`) |
-| merged by the version fallback only, and the shard binds another id | the shard is kept, and the record's id moves under `duplicates` (`inflight_duplicate`, a warning), but for a Sysdig rule the workspace does not have under its name while another open pull request holds it (below); a Sysdig entry there loses its `replaces`, `replaces_name` and `replaces_tuning`, since the staging cleanup only deletes it |
-| merged, a Sysdig rule, and the shard binds an id the record lists under `duplicates` (production took that rule back while a pull request's run wrote the record) | the shard is kept, its id leaves `duplicates`, and the record's id moves there (`inflight_duplicate`, a warning) |
-| merged, a Sysdig rule the workspace does not have under the record's name and kind (the pull request took its rename back before it merged), and the shard binds another id | the shard is kept, and the record's id moves under `duplicates` (`inflight_duplicate`, a warning): the staging cleanup deletes it. While another open pull request holds that id, it stays in the record as that pull request's. The name is read under the status `[promotion]` moves the rule to; with promotion off, a status the push's strategies do not deploy is not production's. |
-| merged, a Sysdig rule the push cannot read (its file does not parse, the rules folder does not read, its status maps to no strategy, or a modifier or the block is refused), and the shard binds another id | the shard keeps its id, and the record keeps its id and its open and merged changes, with the warning `sysdig_production_name_unread` and the reason: the next push that reads the rule decides |
-| merged, a Sysdig rule that replaces the one the shard binds, while the shard's binding still `replaces` an older one (production had not finished a rename) | the shard takes the record's binding, and the older rule is listed under `duplicates` (`inflight_duplicate`, a warning), since nothing else names it |
-| open, closed, or not known | stays in the record |
+| Merged, the shard has no id | The id moves into the shard (`inflight_folded`) |
+| Merged, same id in the shard | Dropped from the record |
+| Merged per `--change-states`, another id in the shard | The record's id wins. The old one is listed as `displaced` (`inflight_displaced`) |
+| Merged by version only, another id in the shard | The shard wins. The record's id is listed as `duplicates` (`inflight_duplicate`) |
+| Open, closed or unknown | Stays in the record |
 
-A binding of a tenant that does not accept `RELEASE` stays in the record. A record left holding nothing is deleted.
+`retire-staging` deletes `displaced` and `duplicates` ids later. A record left empty is deleted.
 
-On the six platforms that keep no id, a merged change's address is dropped from the record only when the workspace the push deploys derives the same address on that tenant, routed under the strategies the push runs (`--strategy PREVIEW --strategy RELEASE` deploys `PREVIEW` rules to a tenant taking both), under its status or the one `[promotion]` moves it to: production owns the copy now, and keeps it when the push then fails. A status that deletes the rule makes no address production's. If your pipeline never promotes (it passes `--skip-promotion`, say), set `[promotion] enabled = false`: with promotion on, a rule the default branch holds at a staging status counts as production's, and a closed pull request's edit of it is not cleaned up. A workspace rule that cannot be routed counts every address as production's, so the fold drops the address rather than hand production's copy to the cleanup, and the run warns `derived_address_production_unread` once, with the reason: a staging copy left on its tenant that way is removed by hand. Otherwise (the rule was renamed, or no longer reaches that tenant) the address moves under `duplicates` (`inflight_duplicate`, a warning), and the staging cleanup deletes the pull request's copy.
+An id also stays in the record when the rule is not in the workspace for that tenant. This happens when the pull request removed the rule, or it merged after the pushed commit. `--prune` leaves it alone.
 
-**Whether a change merged.** Without `--change-states`, opentide asks no forge: a change counts as merged when the default branch holds the rule at the `metadata.version` the change deployed (the version fallback), and such a change never displaces the shard's binding. With `--change-states FILE`, the file says, and only a change it says is `merged` displaces:
+On platforms that keep no id, the address leaves the record when your workspace deploys the same one. Otherwise it moves to `duplicates`.
+
+<Callout type="warn" title="Turn promotion off if you never promote">
+If your pipeline always passes `--skip-promotion`, set `[promotion] enabled = false`. Otherwise a rule at a staging status on the default branch counts as production's. A closed pull request's edit of it is then not cleaned up.
+</Callout>
+
+A workspace rule whose status maps to no strategy, or cannot be routed, makes the fold drop every address. The run warns `derived_address_production_unread` once. Remove the leftover test copy by hand.
+
+### How opentide knows a change merged
+
+Without `--change-states`, a change counts as merged when the default branch holds the rule at the `metadata.version` it deployed. Such a change never displaces the shard's id. With the file, the file decides:
 
 ```json
 {"github": {"41": "merged", "7": "closed"}, "gitlab": {"12": "open"}}
 ```
 
-| Key | Value |
+| Part | Value |
 |---|---|
-| the forge | `github`, `gitlab` or `azure`: an object of that forge's changes |
-| a change | its pull request number or merge request IID, a whole number from 1 written in plain digits, as a string |
-| its state | `merged` (merged into the repository's default branch), `open`, or `closed` (closed without merging, or merged into another branch) |
+| Forge | `github`, `gitlab` or `azure` |
+| Change | The pull or merge request number, as a string of digits from 1 |
+| State | `merged` (into the default branch), `open`, or `closed` (closed unmerged, or merged elsewhere) |
 
-A change the file does not name is not known: the version fallback decides, and it never displaces. A file that cannot be read, is not JSON, names another forge, or holds another key or state fails the run before anything is folded or sent (`change_states_invalid`). [`deploy retire-staging`](./deploy-cleanup.md#deploy-retire-staging) reads the same file.
+A change the file does not name falls back to the version rule. A file that cannot be read, or has another forge, key or state, fails the run before anything is sent (`change_states_invalid`).
 
-**The name-keyed records.** The same pass folds each tenant's Sysdig Falco record (`.opentide/inflight/sysdig-falco/<tenant>.json`) into `.opentide/states/sysdig-falco/<tenant>.json` and each Splunk macros record (`.opentide/inflight/splunk-macros/<tenant>.json`) into `.opentide/states/splunk-macros/<tenant>.json`, entry by entry (`inflight_folded` with the entry's `kind`, `name` and `append`, or `app`, `name` and `arity`). A change of these records is merged only by `--change-states` or an earlier fold's mark. The generated production job passes `--change-states` when the forge answers; without it, an entry is folded only once an earlier fold marked its change merged:
+### Macros and lists
 
-| An entry, on a tenant that accepts `RELEASE` | The fold |
-|---|---|
-| merged, and the state file has no entry of its key | moves it into the state file |
-| merged, and the state file has the same id (Sysdig) or the same key (Splunk) | drops it from the record and leaves the state file as it is: production's own deploy writes it |
-| merged according to `--change-states`, a Sysdig entry, and the state file has another id | the record's id goes into the state file, and the former id under the record's root `displaced` (`inflight_displaced`, a warning): the staging cleanup deletes it |
-| merged only by an earlier fold's mark, a Sysdig entry, and the state file has another id | stays in the record |
-| open, or not known | stays in the record; a change `--change-states` reports closed leaves its `changes` |
-| closed according to `--change-states`, every change it lists | stays in the record with its changes, none marked merged (`abandoned`): [`deploy retire-staging`](./deploy-cleanup.md#deploy-retire-staging) deletes it, or, when the default branch defines its key for a tenant that accepts `RELEASE`, hands it to production, whose next deploy takes it into the state file |
+The same pass folds the [Sysdig Falco](../usage/concepts/deployment-state.md#sysdig-falco-definitions-state) and [Splunk macro](../usage/concepts/deployment-state.md#splunk-macros-state) records into their state files. These have no version. A change counts as merged only by `--change-states`, or because an earlier fold marked it so.
 
-A change of these records carries no `version`, so there is no version fallback: without `--change-states`, a change is merged only if an earlier fold marked it so. An entry of a tenant that does not accept `RELEASE` stays in the record, its changes marked, keeping its newest merged change (by `recorded_at`) and every open one. A Sysdig displacement is written in the same order as a shard's: the record as it was with the former id under `displaced`, then the state file, then the record as folded; a Splunk macro reaches the state file before the record lets go of it. A write that fails fails the run as a record that cannot be folded does; when the state file's write fails, the record keeps the former id it staged under `displaced`, so the staging cleanup still finds it.
+When every change on an entry closed, [`retire-staging`](./deploy-cleanup.md#deploy-retire-staging) deletes it. If the default branch still defines it, the next production deploy takes it over instead.
 
-**A record that cannot be folded** (it does not read, or its shard does not) is left as it was and logged as `inflight_fold_failed` at error. Its rule fails on every platform that keeps state, with `inflight_fold_failed`, since planning it from the shard alone could create a second copy of the rule the record binds; the other rules deploy, and the run exits `1`, even when it deploys nothing (a push that changed no rule file, a run that stops before it sends). A name-keyed record that cannot be folded (it, or its tenant's state file, does not read) is left as it was too. On a tenant that accepts `RELEASE`, the run then reads it for ownership ([Sysdig Falco definitions](../usage/platforms/sysdig.md#falco-macros-and-lists), [Splunk search macros](../usage/platforms/splunk.md#splunk-search-macros)) and is refused before anything is sent, with the state's code (`deployment_state_shape`), as for a state file out of shape. A `PREVIEW`-only tenant's record is not read that way: it fails the run as above, but no rule. `--json` lists each such record under `data.inflight_fold_failed`: `object_uuid` for an inflight id record or `record` (its path) for a name-keyed one, with `code` and `message`; a run that failed for no other reason carries the code `inflight_fold_failed`.
+### When a record cannot be folded
 
-**The dry run.** `deploy --dry-run` folds the same way, under the same condition (a `RELEASE` run on a push in CI, with `--change-states` and the push's own routing alike), but in memory: it plans from the shards and state files as the fold leaves them, so a rule a merged pull request created reads `update`, as the push's deploy sends it, and nothing under `.opentide/` is written. Every part of the plan reads the folded state: the rules, the Falco definitions and Splunk macros, the retirements of deleted rule files (`--prune`, `retirable`), the deletes row 3c keeps, and the bulk guard. It reads `--change-states` once, so a file that reads only once (a pipe) answers the fold and the name-keyed records' ownership alike. On a push that promotes, it folds over the workspace as it is before the promotion, as the deploy does, and plans from the promoted workspace with the fold's writes on top. Its log names what the deploy would do: `inflight_would_fold`, `inflight_would_displace` and `inflight_would_duplicate` for the deploy's `inflight_folded`, `inflight_displaced` and `inflight_duplicate`. A record that cannot be folded fails the dry run as it fails the deploy: the rule's preview fails with `inflight_fold_failed`, a name-keyed record fails a plan that otherwise passes (exit `1`, code `inflight_fold_failed`), and `--json` lists each under `inflight_fold_failed`. A fold that cannot write (a read-only checkout) fails the deploy, but not its dry run, which writes nothing.
+The record stays, and the log says `inflight_fold_failed`. Its rule fails on every platform that saves state, so no second copy is made. Other rules deploy, and the run exits `1`.
 
-**The order of the writes.** When a binding displaces the shard's, the record is first saved with the shard's id listed under `displaced` (the record's own binding still there), then the shard, then the record as folded. Whichever write fails, the displaced id is bound by the shard or listed in the record, so the staging cleanup never loses track of it.
+A bad macro or list record stops the run before anything is sent, on a `RELEASE` tenant. `--json` lists bad records under `data.inflight_fold_failed`, with `code` and `message`.
 
-## deploy migrate-state
-
-Moves vendor rule ids off rule files into [deployment state](../usage/concepts/deployment-state.md). Run it once, in every workspace whose rule files still carry vendor ids (`rule_id`, `rule_id_bundle` or `rule_id::<tenant>`), as an earlier release wrote them for the platforms that keep ids (SentinelOne, CrowdStrike, HarfangLab, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog). It calls no vendor API and deploys nothing.
-
-```bash
-opentide deploy migrate-state
-opentide --json deploy migrate-state
-```
-
-What it does:
-
-1. **Refuses a gitignored destination.** If git ignores `.opentide/states/deployment/` (the `.opentide/states/` line older setups wrote does), it exits `1` with `deployment_state_ignored`, names the ignore line, and edits nothing. Replace that line with `.opentide/states/sharing.jsonl`; the command does not edit `.gitignore` itself.
-2. **Scans every `.yaml` and `.yml` file under `objects/rules/`, subfolders included**, for `rule_id`, `rule_id_bundle` and `rule_id::<tenant>` at the root of each platform block.
-3. **Writes the ids of the platforms that keep them (SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog) to `.opentide/states/deployment/<uuid>.json` first**, flushed to disk, and only then removes the keys from the YAML. An id that is not of the platform's shape (a Graylog id is 24 lower-case hex digits) is `external_id_shape`. Comments, key order and whitespace are kept: only the id lines go.
-4. **Drops the keys of every other platform.** Microsoft Defender (whose rule id is `opentide-` and the rule's UUID), Sentinel, Splunk, HarfangLab (no earlier release recorded one of its ids in a rule file), Carbon Black Cloud and Elastic have no vendor id to move, so their keys are removed and printed as `external_id_unused` (platform, tenant, value, file), not stored.
-5. **Leaves a rule untouched and exits `1`** when a tenant is mapped twice or to a different id than the shard already holds (`external_id_conflict`), or when a value is not a usable id (`external_id_shape`: not a string or integer, an empty tenant or id, or a SentinelOne id that is not a plain decimal like `12345`). Other rules still migrate.
-
-It exits `0` after a migration, after a second run with nothing left to move, and when the only findings are `external_id_unused` warnings. It exits `1` when any rule fails or git ignores the deployment state directory. If the command stopped after writing a shard and before editing the rule, the next run finds the two agree and finishes the edit.
-
-It runs through the same deployment-state code as a deploy: the same shards, edits, warnings, document and exit codes. On a terminal its log lines are one unstyled line each.
-
-<Callout type="warn">
-The migration is done when it is committed. Commit the edited rules together with every new file under `.opentide/states/deployment/`. A deploy from a checkout that has the stripped rules but not the shards creates a second live rule for every one of them.
-</Callout>
-
-## deploy replay-state
-
-Replays one commit's deployment-state changes onto the checkout. The production job that [`setup ci`](./setup.md#setup-ci) writes runs it in its [write-back](../usage/workflows/ci-cd-deploys.md#production-write-back): when its rule files, a shard or an inflight record conflict with a merge or a record a staging run published during the deploy, the job resets to the default branch's tip, runs `opentide deploy replay-state "$state_commit"` with the commit that recorded the deploy, commits what it changed and pushes, so no vendor id is lost. The staging job does the same with its [inflight records](../usage/workflows/ci-cd-deploys.md#staging-records) when another run changed the same record. You need it by hand only to do the same after a failed write-back left a state commit on `refs/opentide/deployment-state/<commit>`. It calls no vendor API and deploys nothing.
-
-```bash
-opentide deploy replay-state HEAD
-opentide --json deploy replay-state "$state_commit"
-```
-
-`<state_commit>` is a commit in the checkout, written as `git rev-parse` reads it: its id or a prefix of it, a reference (`HEAD`, a branch, `refs/opentide/deployment-state/<commit>`), a reflog entry (`HEAD@{1}`, `main@{yesterday}`), the branch checked out before (`@{-1}`), a branch's upstream (`@{u}`, mapped through the remote's fetch refspec as git maps it) or a message search (`:/fix` from every reference, `<rev>^{/fix}` from `<rev>`; the pattern is a Rust regular expression, where `.` does not match a newline), each with parent steps if you like (`HEAD~1`, `<commit>^`). Refused: `@{push}` (name the remote branch, `origin/<branch>`), ranges (`a..b`), files (`HEAD:path`, `:path`) and trees, which name no single commit. opentide reads the repository itself, so the runner does not need the `git` program; `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CEILING_DIRECTORIES` choose the checkout as they do for git. Only what it changed under `.opentide/states/deployment/` against its first parent is applied, per platform and tenant, so the ids other runs recorded since are kept (the state files of Sysdig's Falco macros and lists, `.opentide/states/sysdig-falco/`, and of Splunk's search macros, `.opentide/states/splunk-macros/`, are replayed the same way, entry by entry, and the [applied exclusions](./deploy-results.md#exclusions), `.opentide/states/exclusions/`, a whole tenant's list at a time, with no conflict; `written` and `removed` list them too):
-
-- a binding the commit added or changed is set on the checkout's shard;
-- a binding the commit removed is removed, and a shard left with no binding is deleted;
-- every binding the commit did not touch keeps the checkout's value.
-
-When the checkout's shard holds another id for a binding the commit changed, the commit's id is kept and a `deployment_state_conflict <shard> <platform>/<tenant>: kept "<id>", the default branch had "<id>"` line is printed (`warnings` and `conflicts` in `--json`), so the duplicate remote rule can be removed by hand. The command stages and commits nothing.
-
-The inflight records a pull-request run publishes (`.opentide/inflight/deployment/`, `.opentide/inflight/sysdig-falco/`, `.opentide/inflight/splunk-macros/`) are replayed too, per binding and per change, as the staging job needs when its publish meets a record another run changed (deployment-state "Concurrency"):
-
-- a change the commit added or updated joins the checkout's list; a change on both sides keeps the newer `version`, then `recorded_at`, and stays `merged` if either side says so. A change the commit's parent held that the checkout no longer holds stays out: another run (a retire, a fold) removed it;
-- a change the commit removed is removed, and a binding left with no change is removed. When the checkout still binds an id there, that id moves to `duplicates`, for the staging cleanup to delete, unless the commit itself took it out of its record (a retire deleted it). A Splunk macro has no id to move: a `deployment_state_conflict <record> <app>/<name>(<arity>)` line says it is no longer recorded, and it stays on the tenant until it is removed by hand;
-- a binding the commit set to another id takes it, with the commit's changes even when another run (a fold) removed them all. When the checkout holds a third id there, the commit's is kept, the other moves to the record's `duplicates` (one already under `displaced` stays there), and a `deployment_state_conflict <record> <platform>/<tenant>: kept "<id>", the default branch had "<id>" (moved to duplicates)` line is printed; a Sysdig Falco entry names its `<kind>/<name>`. A Sysdig binding moved to `duplicates` loses its `replaces`, so the rule it was replacing (whose retire has not run or failed, as on a `PREVIEW`-only tenant) is listed there on its own, unless the kept binding is that rule or still replaces it;
-- a binding the checkout set to another id since the commit's parent, which the commit did not rebind, keeps the changes that other run renewed there, even when the commit removed them (a fold of the old id): they belong to the new id;
-- a binding whose id the commit kept, changing only what the record holds beside it (a Sysdig rule's policies, a Falco entry's version, a Splunk macro's sharing), takes the commit's values while the checkout binds the same id; a checkout bound to another id keeps its own, with no conflict;
-- an id the commit added to `displaced` or `duplicates` is added, one it took out is taken out, and neither list keeps the id the binding holds;
-- a policy the commit added to a rule under `joined` is added, and one it took out is taken out.
-
-A record side that does not read fails the command (exit `1`); nothing is guessed.
-
-`--json` returns `state_commit`, `written` and `removed` (the paths of the shards and inflight records), and `conflicts`, with their counts under `summary`. It exits `0` after a replay, conflicts included, and `1` when git cannot read the commit or a shard or record does not parse. Through 1.0.0-rc.5 the command was hidden from `--help` and printed one line of text whatever the output mode.
+A dry run folds in memory and writes nothing. It logs `inflight_would_fold`, `inflight_would_displace` and `inflight_would_duplicate`. A record that fails the deploy fails the dry run too.
 
 ## deploy change-states
 
-Asks the forge for the state of every pull or merge request the inflight id records name, and writes the answers as a [`--change-states`](#folding-the-inflight-id-records) file for [`deploy retire-staging`](./deploy-cleanup.md#deploy-retire-staging) and for the fold of a `RELEASE` [`deploy`](#folding-the-inflight-id-records). The `staging_cleanup` job that [`setup ci`](./setup.md#setup-ci) writes runs it before the retire on its schedule ([Staging cleanup](../usage/workflows/ci-cd-deploys.md#staging-cleanup)), and the production job before its preview and deploy ([Production write-back](../usage/workflows/ci-cd-deploys.md#production-write-back)). It deploys, deletes and commits nothing.
+Asks your forge for the state of every pull or merge request that the records name. It writes the answers to a file for `--change-states`. It deploys, deletes and commits nothing.
 
 ```bash
 opentide deploy change-states --output change-states.json
 opentide --json deploy change-states --forge gitlab --output change-states.json
 ```
 
-| Option | Description |
-|--------|-------------|
-| `--output FILE` | The file to write, relative to the working directory. Required. A path inside the workspace's `.opentide/` folder (in any letter case, links resolved) is refused before anything is asked, and nothing is written or removed (`change_states_output_refused`, exit `1`) |
-| `--forge FORGE` | `github`, `gitlab` or `azure`: the forge to ask. Default: the CI's (GitHub Actions, GitLab CI, Azure Pipelines; `github` on an Azure pipeline that builds a GitHub repository). Outside CI, the command without it is refused (`change_forge_unknown`) |
+| Option | What it does |
+|--------|--------------|
+| `--output FILE` | Required. A path inside `.opentide/` is refused (`change_states_output_refused`) |
+| `--forge FORGE` | `github`, `gitlab` or `azure`. Default: your CI's. Required outside CI (`change_forge_unknown`) |
 
-It reads every `changes` list of the records under `.opentide/inflight/deployment/`, `.opentide/inflight/sysdig-falco/` and `.opentide/inflight/splunk-macros/`, keeps the changes of that forge, and asks for each number once, in order. A change every record that names it marks `merged` is not asked again, so a default branch renamed since cannot make its old base read `closed`; one entry not marked merged is enough to ask it. Each request is a `GET`, sent with a read token, the job's own where it has one, and `User-Agent: opentide/<version>`:
+### Tokens
 
-| Forge | Request | Token | Variables |
-|---|---|---|---|
-| `github` | `GET {GITHUB_API_URL}/repos/{owner}/{repo}/pulls/{number}` | `GITHUB_TOKEN` (`Authorization: Bearer`) | `GITHUB_API_URL` (default `https://api.github.com`), `GITHUB_REPOSITORY` |
-| `github`, on an Azure pipeline that builds a GitHub repository (`BUILD_REPOSITORY_PROVIDER` is `GitHub`) | The same | `OPENTIDE_FORGE_TOKEN` (`Authorization: Bearer`), a GitHub token that reads the repository's pull requests: the pipeline holds none of its own | `GITHUB_API_URL` (default `https://api.github.com`), `BUILD_REPOSITORY_NAME` |
-| `gitlab` | `GET {CI_API_V4_URL}/projects/{CI_PROJECT_ID}/merge_requests/{iid}` | `OPENTIDE_FORGE_TOKEN` when set (`PRIVATE-TOKEN`), else `CI_JOB_TOKEN` (`JOB-TOKEN`) | `CI_API_V4_URL`, `CI_PROJECT_ID` |
-| `azure` | `GET {SYSTEM_COLLECTIONURI}{SYSTEM_TEAMPROJECT}/_apis/git/repositories/{BUILD_REPOSITORY_ID}/pullrequests/{number}?api-version=7.1` | `SYSTEM_ACCESSTOKEN` (`Authorization: Bearer`) | `SYSTEM_COLLECTIONURI`, `SYSTEM_TEAMPROJECT`, `BUILD_REPOSITORY_ID` |
+| Forge | Token | Other variables |
+|---|---|---|
+| GitHub | `GITHUB_TOKEN` | `GITHUB_REPOSITORY`, `GITHUB_API_URL` |
+| GitHub repository built by Azure | `OPENTIDE_FORGE_TOKEN`, a GitHub token | `BUILD_REPOSITORY_NAME`, `GITHUB_API_URL` |
+| GitLab | `OPENTIDE_FORGE_TOKEN` if set, else `CI_JOB_TOKEN` | `CI_API_V4_URL`, `CI_PROJECT_ID` |
+| Azure | `SYSTEM_ACCESSTOKEN` | `SYSTEM_COLLECTIONURI`, `SYSTEM_TEAMPROJECT`, `BUILD_REPOSITORY_ID` |
 
-A token is sent over `https` only (or to this machine). Each change number is a path segment of its own, read from the record as a JSON whole number from 1; a record whose change of that forge holds anything else fails the run before a request is sent.
+The token needs read access only. After a `401` or `403`:
 
-| Forge's answer | Written |
+- GitHub: grant `pull-requests: read`.
+- GitLab: set `OPENTIDE_FORGE_TOKEN` to a `read_api` token.
+
+### What it writes
+
+| The forge says | Written |
 |---|---|
-| Open (`open`, `opened`, `active`) | `open` |
-| Merged (`merged`, `completed`) into the default branch | `merged` |
-| Merged into another branch (a stacked pull request) | `closed` |
-| Closed without merging (`closed`, `abandoned`) | `closed` |
-| A passing state (GitLab `locked`, Azure DevOps `notSet`) | Left out, and reported in `unanswered` with a `change_state_unknown` warning |
+| Open | `open` |
+| Merged into the default branch | `merged` |
+| Merged into another branch, or closed unmerged | `closed` |
+| A passing state (GitLab `locked`, Azure `notSet`) | Left out, listed in `unanswered` |
+| `404` | Left out, listed in `not_found` with a `change_not_found` warning |
 
-The default branch is the one `deploy retire-staging` takes for the tip: `OPENTIDE_DEFAULT_BRANCH`, else the CI's, else the branch `refs/remotes/origin/HEAD` names. A forge's answer never names it. A merged change with no default branch known fails the run, and so does an answer for another number than the one asked: nothing is guessed. A change the forge answers HTTP 404 for (deleted, or a number from another repository) is left out of the file, as a passing state is, and reported in `not_found` with the record that names it and a `change_not_found` warning: it is never written `closed`, and is left to the age rule (`inflight_max_age`). When every change asked answers 404, the command first asks for the repository itself (GitHub `GET /repos/{owner}/{repo}`, GitLab `GET /projects/:id`, Azure DevOps the repository by id): a token that may not see the repository gets 404 for everything, so if that request fails too the run fails, writes no file, and names the token (and, on GitLab or an Azure pipeline that builds a GitHub repository, `OPENTIDE_FORGE_TOKEN`). Each request times out after 30 seconds. A 429 or 5xx is sent again, up to three times, after the wait its `Retry-After` asks. The questions stop after 5 minutes in all, mid-request included, and the run then writes no file.
+The default branch is `OPENTIDE_DEFAULT_BRANCH`, else your CI's, else `origin/HEAD`. Changes already marked merged are not asked again.
 
-The file is all or nothing: it is written only once every change is answered, checked against the rules of `--change-states`, and renamed into place whole. Any fault (a record that does not read, a variable that is not set, a request that fails or answers anything but HTTP 200 or 404 once its retries are spent, an answer that does not read, Ctrl-C, even after the last answer) writes no file and removes the change-states file `--output` names, so no stale answer is left (`change_states_unanswered`, exit `1`). A file there that is not a change-states file is left as it is, and the message says so. The cleanup then runs `retire-staging` without `--change-states`. An HTTP 401 or 403 says what the token needs: on GitHub, `pull-requests: read`; on GitLab, it names `OPENTIDE_FORGE_TOKEN`, a `read_api` token to set when the job token may not read merge requests; on an Azure pipeline that builds a GitHub repository, it names the same variable, there a GitHub token.
+The file is written only when every change was answered. On any failure, no file is written, and an old file at `--output` is removed (`change_states_unanswered`, exit `1`). The cleanup then runs without it.
 
-`--json` returns `forge`, `path`, `states` (number to state), `unanswered` (numbers) and `not_found` (`number`, `record`), with `summary` counting `merged`, `open`, `closed`, `unanswered` and `not_found`. It exits `0` when the file was written, `1` otherwise.
+<details>
+<summary>Limits and retries</summary>
+
+- Requests are `GET`s with a 30 second timeout. A `429` or `5xx` is retried up to three times.
+- Questions stop after 5 minutes in all, and then no file is written.
+- A token is sent over `https` only, or to this machine.
+- If every change answers `404`, opentide checks it can see the repository. If not, the run fails and names the token.
+- A file at `--output` that is not a change-states file is left as it is.
+
+</details>
+
+`--json` returns `forge`, `path`, `states`, `unanswered`, `not_found` and a `summary`. It exits `0` when the file was written.
+
+## deploy migrate-state
+
+Moves vendor rule ids out of rule files into deployment state. Run it once if your rules still hold `rule_id`, `rule_id_bundle` or `rule_id::<tenant>`. It calls no vendor API and deploys nothing.
+
+```bash
+opentide deploy migrate-state
+opentide --json deploy migrate-state
+```
+
+<Callout type="warn" title="Commit the result">
+Commit the edited rules together with every new file under `.opentide/states/deployment/`. A deploy with the edited rules but without those files creates a second live rule for each.
+</Callout>
+
+It does this:
+
+1. Stops, editing nothing, if git ignores `.opentide/states/deployment/` (`deployment_state_ignored`). Replace that line in `.gitignore` with `.opentide/states/sharing.jsonl`.
+2. Scans every `.yaml` and `.yml` file under `objects/rules/`, subfolders included.
+3. Saves the ids of SentinelOne, CrowdStrike, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog, then removes the lines from the YAML. Comments and order are kept.
+4. Removes the keys of other platforms, which need no id. It warns `external_id_unused`.
+
+A rule is left untouched, and the run exits `1`, when:
+
+- A tenant is mapped twice, or to a different id than the shard holds (`external_id_conflict`).
+- A value is not a usable id (`external_id_shape`). For example, a SentinelOne id must be a plain number, and a Graylog id 24 lower-case hex digits.
+
+It exits `0` after a migration, or when there is nothing to move. If it stopped half way, run it again.
+
+## deploy replay-state
+
+Applies one commit's deployment-state changes to your checkout. The production job runs it when its [write-back](../usage/workflows/ci-cd-deploys.md#production-write-back) conflicts with a merge, so no id is lost.
+
+Run it by hand only if that write-back failed and left a commit on `refs/opentide/deployment-state/<commit>`:
+
+```bash
+opentide deploy replay-state HEAD
+opentide --json deploy replay-state "$state_commit"
+```
+
+It calls no vendor API, deploys nothing, and does not stage or commit.
+
+### What it applies
+
+Only what the commit changed against its first parent. Ids that other runs recorded since are kept:
+
+- An id the commit added or changed is set. An id it removed is removed.
+- If your checkout has another id for one the commit changed, the commit's id wins. It prints `deployment_state_conflict` with both ids, so you can delete the duplicate rule by hand.
+- Sysdig, Splunk macro, exclusion and inflight files are replayed too.
+
+A file that cannot be read fails the command (exit `1`); nothing is guessed.
+
+`--json` returns `state_commit`, `written`, `removed`, `conflicts` and a `summary`. It exits `0` after a replay, conflicts included.
+
+<details>
+<summary>Which commit names it accepts</summary>
+
+Anything that names one commit for `git rev-parse`: an id or prefix, `HEAD`, a branch, a reference, a reflog entry such as `HEAD@{1}`, `@{-1}`, `@{u}`, or a `:/message` search, each with `~1` or `^`. Ranges, files, trees and `@{push}` are refused (name `origin/<branch>` instead).
+
+The search pattern is a Rust regular expression. The `git` program is not needed, and `GIT_DIR` and `GIT_WORK_TREE` work as for git.
+
+</details>
+
+<details>
+<summary>How inflight records are merged</summary>
+
+- A change the commit added joins the list. For a change on both sides, the newer version wins, and `merged` is kept.
+- A change the commit removed is removed. An id still bound then moves to `duplicates`, for cleanup.
+- If your checkout has a third id, the commit's wins and the other moves to `duplicates`, with `deployment_state_conflict`.
+- A Splunk macro has no id. It is no longer recorded, so remove it from the tenant by hand.
+- Additions and removals in `displaced`, `duplicates` and Sysdig's `joined` are replayed.
+
+</details>
+
+## Related
+
+- [`opentide deploy`](./deploy.md)
+- [Deleted and renamed rules](./deploy-cleanup.md)
+- [Deployment state](../usage/concepts/deployment-state.md)
+- [CI/CD deploys](../usage/workflows/ci-cd-deploys.md)

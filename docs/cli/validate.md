@@ -1,12 +1,12 @@
 ---
 title: opentide validate
-description: Object validation (schema, UUIDs, uniqueness, configuration, queries) and platform query validation.
+description: Check that your threats, objectives and rules are correct and will deploy.
 moved:
-  --live: /docs/cli/validate-query/#--live
+  --live: /docs/cli/validate-query/#check-on-your-tenants-with---live
   a-403-from-log-analytics-or-graylog: /docs/cli/validate-query/#a-403-from-log-analytics-or-graylog
-  datadog-live-validation: /docs/usage/platforms/datadog/#datadog-live-validation
+  datadog-live-validation: /docs/usage/platforms/datadog/#on-your-tenant
   elastic-live-validation-and-deploy: /docs/usage/platforms/elastic/#elastic-live-validation-and-deploy
-  exabeam-live-validation: /docs/usage/platforms/exabeam/#exabeam-live-validation
+  exabeam-live-validation: /docs/usage/platforms/exabeam/#on-your-tenant
   harfanglab-live-validation: /docs/usage/platforms/harfanglab/#harfanglab-live-validation
   offline-the-analysis-engine: /docs/cli/validate-query/#offline-the-analysis-engine
   query-validation: /docs/cli/validate-query/#query-validation
@@ -20,49 +20,17 @@ moved:
 
 # opentide validate
 
-Validates detection objects and their queries: does the catalogue deploy? `validate` reports what a platform or opentide would reject. Style that would not stop a deploy (a slow query shape, a missing recommended key) is [`opentide lint`](./lint.md)'s.
+`validate` checks your objects and their queries, so you learn what a platform would reject before you deploy. Style that would not stop a deploy is the job of [`opentide lint`](./lint.md).
 
-## Object validation (default)
+## Run it
+
+Run it from anywhere inside your workspace. It needs no credentials.
 
 ```bash
 opentide validate
-opentide validate --strict
-opentide validate --file objects/rules/example.yaml
-opentide validate --uuid <uuid> --uuid <uuid2>
-opentide validate --type rule
-opentide validate --check schema
-opentide validate --fix
-opentide validate --fix --dry-run
-opentide validate --watch
-opentide validate --queries warn
-opentide validate --queries off
-opentide validate --check queries
 ```
 
-### Options
-
-| Flag | Purpose |
-|------|---------|
-| `--check` | Run a single check: `id-uniqueness`, `uuid-format`, `schema`, `configuration`, `cve`, `sharing-config`, `queries` |
-| `--queries` | How the `queries` check reports a query the platform would reject: `error` (the default), `warn` (a warning: the run passes unless `--strict`) or `off` (queries are not checked). See [Queries](#queries) |
-| `--file` | Validate one YAML file — repo-relative path, absolute path, or bare file name (see [Selecting a file](#selecting-a-file)). Repeatable: each `--file` adds a file to the scope |
-| `--uuid` | Validate specific UUIDs (repeatable) |
-| `--type` | Filter by object type (repeatable) |
-| `--strict` | Treat warnings as failures (exit `1`), except `platform_not_enabled`, and fail a full run that finds no detection objects ([Which workspace was checked](#which-workspace-was-checked)) |
-| `--allow-empty` | With `--strict` (refused without it): pass a full run that finds no detection objects in a workspace. A folder that is not a workspace still fails. The commit hook `opentide setup hooks` writes passes it, so a new repository commits before its first object |
-| `--fix` | Apply every safe fix, then validate again (see [Fixing typos](#fixing-typos---fix)) |
-| `--dry-run` | With `--fix`: print the edits as a unified diff and change nothing |
-| `--watch` | Validate again each time an object file is saved, until Ctrl-C (see [Watching](#watching---watch)) |
-| `--format` | `text` (code frames, the default), `sarif` (SARIF 2.1.0 for code scanning) or `codequality` (GitLab Code Quality). See [Reports and CI annotations](#reports-and-ci-annotations) |
-| `--output` | Write the `--format` report to this file and still print the code frames. Without it the report is all of stdout. Required with `--json`. Needs `--format sarif` or `codequality`: with `text` it exits `2` |
-
-`--strict` fails warning runs with exit `1`. Without it, warnings are reported in output and the process still exits `0`. One warning is an exception, which `--strict` reports without failing: `platform_not_enabled` (see [Platforms this workspace has not enabled](#platforms-this-workspace-has-not-enabled)). The Microsoft Defender advisories `microsoft_defender_no_entities` and `microsoft_defender_impacted_asset_identifier` fail it like any other warning, and the limits Graph enforces on an alert, `microsoft_defender_custom_details_limit` and `microsoft_defender_placeholder_limit`, are errors. Validation failures in `--json` mode include the complete report before the process exits.
-
-`configuration` runs by default on a full run. It checks every merged configuration file the CLI reads (`paths.toml`, `deployment.toml`, `visibility.toml`, `documentation.toml`, and each built-in `platforms/<id>.toml`) against its [model](../sdk/configuration.md), so a misspelt key fails `validate` instead of the next `deploy` or `generate docs`. Each issue's `context.file` names the file and `field_path` the key, for example `unknown_key` at `promotion.enabeld` in `deployment.toml`. A `visibility.toml` log source is one dataset, named by its `name`; a 0.20.0 dataset key (`tables = [...]`, `ecs`) fails with a message that says what to do instead ([upgrading from 0.20.0](../usage/configuration.md#upgrading-from-0200)). A platform file's `[[modifiers]]` are read as a deploy reads them: a 1.2.0 `modifications` table is [`modifier_legacy_syntax`](./diagnostics.md#modifier_legacy_syntax), any other fault [`modifier_invalid`](./diagnostics.md#modifier_invalid), and the `schema` check reports a rule a modifier leaves invalid on one tenant as [`modifier_invalid_block`](./diagnostics.md#modifier_invalid_block) ([Modifiers](../usage/configuration.md#modifiers)). A malformed `[[responders]]` entry and an undeclared visibility asset are warnings, as the loaders skip them; a run narrowed with `--file`, `--uuid` or `--type` skips this check unless `--check configuration` asks for it. Values are never printed.
-
-`sharing-config` is off unless you pass `--check sharing-config`. It checks the merged `sharing.toml`: required MISP fields, block names, unknown keys, `max_tlp`, organisation UUIDs, object types, and a `sharing/` configuration directory. `opentide share push` runs the same check. A literal API key is a warning and is never printed.
-
-Without `--json`, each issue and warning prints as a code frame, grouped by file and ordered by line: `severity[code]: message`, the path with `:line:column`, the line from the file, highlighted, with the value underlined (a line longer than 400 characters is shown in part around the value, with `…` where it goes on), and `help` and `note` lines. One line then counts them: `✓ 3 objects valid · 0.9s`, or `✗ 2 errors in 1 file · 3 objects checked · 0.9s` on stderr. A note (a finding worth knowing that is not wrong) prints only with the global [`--verbose`](./global-options.md): without it the line still counts the notes and is followed by the same command with `--verbose`. `--json` and the reports always include notes, `validate query` prints them the same way, and `--watch` shows every finding. A typo in a vocabulary value:
+A passing run prints one line, such as `✓ 3 objects valid · 0.9s`. A failing run shows each problem in its file, with what to run next. This sample is illustrative:
 
 ```text illustrative
 error[vocab_unknown]: "clearr" is not a TLP value
@@ -79,47 +47,229 @@ error[vocab_unknown]: "clearr" is not a TLP value
 → opentide validate · check again
 ```
 
-The sample is illustrative because the outcome line carries the run time. A failed run ends with what to run next, the page of the first finding's code and `validate` again; `--json` lists them under `next_actions`. A value that differs from an allowed one only in case or in its separators (`AMBER`, `localised_incident`) gets a `safe` fix. On a terminal, a long message wraps between words and a long path is shortened in the middle with `…`. Paths are relative to the current directory when you run inside it, otherwise to the workspace; in a terminal they are links your editor opens (`OPENTIDE_LINKS=file|vscode|cursor|none` picks the scheme). `opentide explain <code>` prints what a code means and how to fix it; [Diagnostic codes](./diagnostics.md) lists them all.
-
-One cause is one finding: a dangling reference such as `detection_model` is reported as `invalid_ref` only, not also as `vocab_unknown`.
-
-### Reports and CI annotations
+The most common variations:
 
 ```bash
-opentide validate --strict --format sarif --output opentide-reports/validate.sarif
-opentide validate --format codequality > gl-code-quality-report.json
+# Fail on warnings too (use this in CI)
+opentide validate --strict
+# Check one file
+opentide validate --file objects/rules/example.yaml
+# Fix safe typos
+opentide validate --fix
 ```
 
-`--format sarif` writes SARIF 2.1.0: one run whose rules are the [diagnostic codes](./diagnostics.md), each with its `opentide explain` page as help, and one result per finding with its region (columns count Unicode code points), the object's UUID as its logical location and, for a vocabulary typo, its fix. `--format codequality` writes the Code Climate JSON GitLab reads from `artifacts:reports:codequality`. Paths are relative to the CI checkout when opentide runs in CI, else to the workspace. A finding that names no file is left out of both. The exit code is the same as without `--format`.
+## Exit codes
 
-In a GitHub Actions or Azure Pipelines job, each finding is also written to stdout as an annotation (`::error file=…,line=…,col=…,title=<code>::<message>`, or `##vso[task.logissue …]`), and the outcome line and a table of findings go to the job summary; GitLab gets the summary as `opentide-reports/summary.md`. `--json` turns these off. See [CI/CD](../usage/workflows/ci-cd-options.md#annotations-summaries-and-reports).
+| Exit | Meaning |
+|------|---------|
+| `0` | Passed. Warnings are listed but do not fail the run |
+| `1` | Findings (`failure.code` `issues_found`), or warnings under `--strict` |
+| `2` | The command line is wrong, such as two flags that contradict each other |
 
-### Diagnostic fields
+`--strict` lets one warning through: [`platform_not_enabled`](#platforms-this-workspace-has-not-enabled).
 
-Each entry of `report.issues` and `report.warnings` keeps its keys (`yaml_line` stays zero-based, `file_path` stays absolute) and gains:
+## Options
 
-| Key | Value |
-|-----|-------|
-| `path` | The file, relative to the workspace, with `/` separators. `null` when no file is at fault |
-| `line` | One-based line of what the frame points at. `null` when unknown. Not always `yaml_line + 1`: for a block value (a mapping or a list) it is the line of the key, where `yaml_line` is the block's first child; for a missing field it is the key of the mapping the field belongs in |
-| `column`, `end_column` | One-based columns of the value (of the key, for a block, a missing field or an unknown key); `end_column` is just past the last character, on `end_line`. Columns count Unicode code points (`🔥` is one column), not UTF-16 code units. Best effort, `null` when unknown |
-| `end_line` | One-based line of the span's last character: the span runs from (`line`, `column`) up to (`end_line`, `end_column`). Equal to `line` for a span on one line, which is every finding but a `queries` finding over several lines of a query (a block scalar). A span whose last character is a line break (a KQL bracket left open at the end of a line) ends on that line. `null` when `line` is |
-| `help` | What to do, in prose (`did you mean "clear"?`), or `null` |
-| `fix` | `null`, or `{ "safe": bool, "edits": [{ "line", "column", "end_line", "end_column", "replacement" }] }`: replace the text from (`line`, `column`) up to (`end_line`, `end_column`). Every suggested value gets a fix. `safe` is `true` only when the two values spell the same word (they differ in case, spaces, `-` or `_`) and neither has a digit, so an ATT&CK id, a UUID or `clearr` → `clear` is left for a person or an agent to confirm. A reference fix is never safe |
-| `explain` | `opentide explain <code>` |
+| Flag | What it does |
+|------|--------------|
+| `--check <name>` | Run one [check](#what-gets-checked) only |
+| `--file <path>` | Check one file. Repeatable. See [Selecting a file](#selecting-a-file) |
+| `--uuid <uuid>` | Check one object. Repeatable |
+| `--type <type>` | Check only `rule`, `threat` or `objective`. Repeatable |
+| `--strict` | Fail on warnings, and fail a full run that finds no objects |
+| `--allow-empty` | With `--strict`: pass a workspace that has no objects yet |
+| `--queries <mode>` | Report rejected queries as `error` (default), `warn` or `off`. See [Queries](#queries) |
+| `--fix` | [Apply safe fixes](#fix-typos-with---fix), then validate again |
+| `--dry-run` | With `--fix`: print the edits and change nothing |
+| `--watch` | [Validate again on each save](#watch-files-while-you-edit) |
+| `--format <name>` | `text` (default), `sarif` or `codequality`. See [Reports](#reports-and-ci-annotations) |
+| `--output <file>` | Write the report to a file and still print the findings |
 
-`summary` counts `objects`, `errors`, `warnings`, `files` (files with an error), `warning_files` (files with a warning) and `fixable` (the values `--fix` would replace). A run that fails on its findings has `failure.code` `issues_found`.
+`--allow-empty` is refused without `--strict`. It still fails on a folder that is not a workspace.
 
-### Fixing typos: `--fix`
+## What gets checked
 
-`--fix` applies the fixes whose `safe` is `true` (see [Diagnostic fields](#diagnostic-fields)), such as `clear` for `tlp: Clear` or `Data Breach` for `Data-Breach`, and never one whose `safe` is `false`: `clear` for `clearr`, an ATT&CK id, a reference (`invalid_ref`). A person or an agent decides those. When a run finds safe fixes, its outcome line counts them (`2 fixable with --fix`) and its next step is the same command with `--fix`, also in `next_actions`.
+| Check | What it verifies | Runs by default |
+|-------|------------------|:---------------:|
+| `id-uniqueness` | No two objects share a UUID | yes |
+| `uuid-format` | UUIDs are well formed | yes |
+| `schema` | Each object matches its schema, vocabularies and references | yes |
+| `configuration` | The files under `.opentide/configurations/` | yes |
+| `queries` | Every query, offline, in its own language | yes |
+| `cve` | Each `threat.cve` identifier exists | no |
+| `sharing-config` | `sharing.toml`, before a `share push` | no |
+
+One cause is one finding. A broken `detection_model` reference is reported as `invalid_ref` only.
+
+### Queries
+
+The `queries` check reads every query and hunt in the selected objects. It reports queries the platform would reject, such as `kql_parse_error` or `spl_unknown_command`. It also reports a `//` comment in a folded (`>`) query that hides the lines after it (`query_folded_comment`).
+
+It needs no tenant and nothing extra to install. It is the same check as [`validate query`](./validate-query.md). Slow or deprecated query styles are [`lint`](./lint.md#queries) findings.
+
+```bash
+opentide validate --check queries --file objects/rules/example.yaml
+```
+
+| `--queries` | A rejected query | The run |
+|-------------|------------------|---------|
+| `error` (default) | An error | Fails with exit `1` |
+| `warn` | A warning | Passes, unless `--strict` |
+| `off` | Not checked | The other checks decide |
+
+Use `warn` while you fix an existing catalogue. `--queries` with another `--check`, or `--check queries --queries off`, exits `2`.
+
+A placeholder query (`...`) written by [`opentide new`](./new.md) is not checked here. [`lint`](./lint.md#placeholders) reports it.
+
+If the query checker cannot load, the run fails with `engine_unavailable` in every mode but `off`.
+
+### What a platform compiler needs
+
+Some platform requirements are not in the schema. So for Sentinel, Elastic and Sysdig, `validate` also compiles each rule, exactly as `deploy --dry-run` does.
+
+A rule the compiler rejects fails with the same code, such as `compile_missing_field`:
+
+```text illustrative
+error[compile_missing_field]: configurations.sentinel.grouping.alert is missing
+   ╭─▶ objects/rules/lsass-access.yaml:41:5
+   │
+41 │     grouping:
+   │     ━━━━━━━━
+   │
+   ╰─ help: Sentinel deploy requires incident grouping (grouping.alert.enabled)
+```
+
+Only rules a deploy would compile are compiled:
+
+- The platform is enabled.
+- The status deploys (`PREVIEW`, `RELEASE`, `UNIVERSAL` or `DISABLEMENT` strategy). `DESIGN` and `REMOVED` rules are skipped.
+- The run has no other error.
+
+Microsoft Defender adds findings of its own. `microsoft_defender_no_entities` and `microsoft_defender_impacted_asset_identifier` are warnings. `microsoft_defender_custom_details_limit` and `microsoft_defender_placeholder_limit` are errors.
+
+### Configuration files
+
+The `configuration` check reads `paths.toml`, `deployment.toml`, `visibility.toml`, `documentation.toml` and each `platforms/<id>.toml`. It catches a misspelt key before the next `deploy` or `generate docs`, such as `unknown_key` at `promotion.enabeld`. Values are never printed.
+
+A run narrowed with `--file`, `--uuid` or `--type` skips it, unless you pass `--check configuration`.
+
+<details><summary>Modifier, responder and visibility findings</summary>
+
+- Platform `[[modifiers]]` are read as a deploy reads them. An old `modifications` table is [`modifier_legacy_syntax`](./diagnostics.md#modifier_legacy_syntax).
+- Any other modifier fault is [`modifier_invalid`](./diagnostics.md#modifier_invalid).
+- A rule that a modifier leaves invalid on a tenant is [`modifier_invalid_block`](./diagnostics.md#modifier_invalid_block), from the `schema` check.
+- A malformed `[[responders]]` entry and an undeclared visibility asset are warnings.
+- A `visibility.toml` log source is one dataset, named by its `name`.
+
+See [Modifiers](../usage/configuration.md#modifiers).
+
+</details>
+
+### Sharing configuration
+
+`opentide validate --check sharing-config` checks `sharing.toml`, as `opentide share push` does. It covers required MISP fields, block names, unknown keys, `max_tlp`, organisation UUIDs, object types and a `sharing/` directory.
+
+A literal API key is a warning and is never printed.
+
+### CVE check
+
+The CVE check is opt-in, so that a plain `validate` works offline.
+
+```bash
+opentide validate --check cve
+```
+
+It looks up each identifier on [CIRCL Vulnerability-Lookup](https://vulnerability.circl.lu). An unknown identifier fails. It accepts:
+
+- CVE (`CVE-2024-3094`)
+- GitHub Security Advisories (`GHSA-rxwq-x6h5-x525`)
+- GCVE (`GCVE-0-2024-3094` is stored as `CVE-2024-3094`)
+
+If the service is unreachable, you get one `cve_lookup_unavailable` warning per threat, which fails `--strict`. Set `[cve] base_url` and `timeout` (seconds) in `documentation.toml`, and pass `--proxy` for a proxy. A setting of the wrong type fails with exit `1`.
+
+### Exclusions
+
+The `schema` check verifies each rule's [exclusions](../usage/concepts/exclusions.md) and the entries of [`exclusions.toml`](../usage/configuration.md#exclusions). The `configuration` check covers faults in the file itself. Expiry dates only warn, even under `--strict`.
+
+<details><summary>Exclusion codes</summary>
+
+| Code | What is wrong |
+|------|---------------|
+| `exclusion_invalid` | An entry has the wrong shape, such as a missing key or two operators |
+| `exclusion_field` | `field` is not a field name in the query language |
+| `exclusion_duplicate` | Two entries share a `name` |
+| `exclusion_targets` | An `exclusions.toml` entry names neither `rules` nor `flags` |
+| `exclusion_unknown_tenant` | `tenants` names a tenant the platform does not configure |
+| `exclusion_missing_expiry` | A tenant entry, or any `exclusions.toml` entry, has no `expires` |
+| `exclusion_lifetime` | `expires` is further away than `max_lifetime` (365 days by default) |
+| `exclusion_unsupported` | The platform cannot compile exclusions |
+| `exclusion_adds_alerts` | The rule's form cannot show that the entry only removes alerts |
+| `exclusion_operator_unsupported` | The platform cannot compile this operator or value without case |
+| `exclusion_let` | A `let` has no usable name or value, or clashes |
+| `exclusion_not_a_filter` | `raw` does more than remove rows |
+| `exclusion_query` | The query fails only once the exclusions are added |
+| `exclusion_expiring` | Warning: `expires` is within `warn_before` (14 days) |
+| `exclusion_expired` | Warning: `expires` is past |
+| `exclusion_unused` | Warning: an `exclusions.toml` entry targets no rule |
+
+- Beside an entry, a Sysdig block's own exception name may not start with `opentide_` (`exclusion_duplicate`).
+- `max_lifetime` counts from the HEAD commit's date, or from today without a commit.
+- `exclusion_invalid` also covers a `cidr` with host bits or `/0`, both or neither of `match` and `raw`, and `false_positive`.
+- `exclusion_not_a_filter`, `exclusion_operator_unsupported`, `exclusion_query` and `let` clashes need the compiled query. The editor does not report them.
+
+See [which rules take an exclusion](../usage/concepts/exclusions.md#which-rules-take-an-exclusion) and [what each platform compiles](../usage/concepts/exclusions.md#what-each-platform-compiles).
+
+</details>
+
+### Schema identifier
+
+Each object is checked against the revision its `metadata.schema` names, so different revisions pass side by side.
+
+| `metadata.schema` | Result |
+|-------------------|--------|
+| Missing | `schema_missing` |
+| Names another object type | `schema_validation` |
+| Not registered, such as `rule::9.9` | `schema_validation`, then checked against the newest revision without the unknown-key check |
+
+### Platforms this workspace has not enabled
+
+A rule may have a block for a platform you have not enabled, such as an imported Splunk rule. The block is still validated. A valid one passes with a `platform_not_enabled` warning:
+
+```text illustrative
+warning[platform_not_enabled]: this block will not deploy while splunk is disabled in this workspace
+   ╭─▶ objects/rules/imported.yaml:24:3
+   │
+23 │ configurations:
+24 │   splunk:
+   │   ━━━━━━
+   │
+   ╰─ help: enable splunk with 'opentide setup platforms --splunk'
+
+✓ 3 objects valid · 1 query · 1 warning · 0.9s
+```
+
+The warning does not fail `--strict`. [`deploy`](./deploy.md) and live `validate query` skip the platform until you enable it. A key that is not a platform (`configurations.splnk`) fails.
+
+### Vendor rule ids
+
+`rule_id`, `rule_id_bundle` and `rule_id::<tenant>` are not allowed in a rule (`external_id_in_rule`). Vendor ids live in [deployment state](../usage/concepts/deployment-state.md). Move them with [`opentide deploy migrate-state`](./deploy-state.md#deploy-migrate-state).
+
+A full run also checks the files in `.opentide/states/deployment/`, including those of deleted rules. A broken one fails with a `deployment_state_*` code.
+
+## Fix typos with `--fix`
+
+`--fix` corrects values that differ from an allowed one only in case, spaces, `-` or `_`. It changes `Clear` to `clear`, or `Data-Breach` to `Data Breach`.
+
+It never guesses. A value like `clearr`, an ATT&CK id or a broken reference is left for you.
+
+Preview first:
 
 ```bash
 opentide validate --fix --dry-run
 opentide validate --fix
 ```
 
-`--fix --dry-run` prints the edits as a unified diff, then the findings no safe fix resolves, and writes nothing. The files are unchanged, so the run exits `1` while they have errors. With `tlp: Clear` in the tutorial rule:
+The preview prints the edits as a diff and writes nothing. It exits `1` while errors remain:
 
 ```text output-of="opentide validate --fix --dry-run" exit=1 state=vocabulary-case
 --- a/objects/rules/sentinel-kql-rule.yaml
@@ -136,27 +286,26 @@ opentide validate --fix
 → opentide validate --fix · apply 1 safe fix
 ```
 
-`--fix` writes the safe fixes, validates again and prints a `fixed:` line per value, then the findings that are left. Only the replaced value changes in each file: comments, quoting, key order, indentation and line endings stay as they were. Each edit is checked against the file as it is now, not as validation read it. The text it replaces must still be one the fix is safe for, so a value you saved over the typo in the meantime is kept. The file must still parse and differ in that value alone. Otherwise the edit is left out and its finding stays. Each file is written to a temporary file beside it and moved into place, so a write that fails (a full disk, a quota) leaves the original whole. A file that changed between the check and the write is left alone, with a warning. A second run has nothing to apply. The outcome line says what it fixed and what is left:
+A real run prints a `fixed:` line per value, then the findings that are left:
 
 ```text illustrative
 fixed: objects/rules/sentinel-kql-rule.yaml:8:8 "Clear" → "clear"
-fixed: objects/threats/simulated-actor.yaml:9:8 "Clear" → "clear"
 
-error[invalid_ref]: Unknown objective or signal reference "00000000-0000-4000-8002-DEADBEEF0000"
-   ╭─▶ objects/rules/sentinel-kql-rule.yaml:17:18
-   │
-16 │ techniques: [T1059]
-17 │ detection_model: 00000000-0000-4000-8002-DEADBEEF0000   # the objective from step 4
-   │                  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ no object has this id
-   │
-   ╰─ help: opentide info objectives lists the ones that exist
-
-✗ 1 error in 1 file · fixed 2 values in 2 files · 3 objects checked · 1.8s
+✓ Fixed 1 value in 1 file · 3 objects valid · 1.8s
 ```
 
-The sample is illustrative because it carries the run time. When nothing is left, the line is `✓ Fixed 2 values in 2 files · 3 objects valid · 1.8s` and the run exits `0`. When a file cannot be written, a `warning:` line names it and the outcome line says `could not write 1 fix`. `--fix` honours `--file`, `--uuid`, `--type` and `--check`: it fixes what that run found.
+Only the value changes: comments, quoting, key order, indentation and line endings stay. `--fix` honours `--file`, `--uuid`, `--type` and `--check`.
 
-With `--json` the document is the second run's, so `report` holds what is left, and it gains `fixed` and `summary.fixed`:
+<details><summary>What --fix does when a file is busy or cannot be written</summary>
+
+- If you saved over the value while it ran, your value is kept.
+- A file that no longer parses, or would change in any other way, is left alone.
+- Each file is written to a temporary file and moved into place, so a failed write keeps the original.
+- A file that cannot be written gets a `warning:` line, and the run says `could not write 1 fix`.
+
+</details>
+
+With `--json`, `report` holds what is left, and the document gains `fixed`:
 
 ```bash
 opentide --json validate --fix
@@ -178,28 +327,102 @@ opentide --json validate --fix
 }
 ```
 
-Under `--dry-run` the document is the first run's, with `would_fix` (the same entries) and `diff` (the text above) instead of `fixed`.
+Under `--dry-run`, you get `would_fix` and `diff` instead of `fixed`.
 
-### Watching: `--watch`
+## Watch files while you edit
 
 ```bash
 opentide validate --watch
 ```
 
-`--watch` validates once, then looks at the modification times of the object files every 0.5 seconds and validates again after a save. A save that keeps the UUIDs in the file re-checks that file alone. Every object is re-checked instead, since other objects' findings may change with it, when a file is added or removed, when a UUID or reference in it changes, and when its object enters or leaves the catalogue: the file stops or starts parsing, or loses its `uuid`. Each run reports the whole workspace, findings from files it did not re-check included.
+The command checks again each time you save an object file. Stop it with Ctrl-C (exit `0`). It reports the whole workspace on each run.
 
-In a terminal the findings and the outcome line are redrawn in place, with a footer naming the file it re-checked and how to stop. In plain output (a pipe, `NO_COLOR`, `TERM=dumb`, CI) each run prints the findings it produced and one outcome line, and nothing is redrawn. Ctrl-C stops it with exit `0`. `--watch` honours `--file`, `--uuid`, `--type`, `--check` and `--strict`; with a narrowed scope every run re-checks that scope. It cannot be combined with `--fix` or `--format` (exit `2`, `failure.code` `usage_error`).
+- It honours `--file`, `--uuid`, `--type`, `--check` and `--strict`.
+- It cannot be combined with `--fix` or `--format` (`usage_error`, exit `2`).
+- It is refused with `--json`, under a coding agent or with `OPENTIDE_OUTPUT=agent` (`usage_watch_needs_tty`, exit `2`).
 
-`--watch` never ends, so it is refused where nobody watches: under `--json`, a coding agent or `OPENTIDE_OUTPUT=agent`. It exits `2` at once with `failure.code` `usage_watch_needs_tty`, and the next step is `opentide validate`.
+<details><summary>What gets re-checked</summary>
 
-Filename conventions and recommended metadata are **not** schema errors — use [`opentide lint`](./lint.md).
+A save that keeps the file's UUIDs re-checks that file only. Everything is re-checked when a file is added or removed, a UUID or reference changes, or a file stops or starts parsing.
 
-### One JSON shape for every invocation
+In a terminal the output is redrawn in place. In a pipe or CI, each run prints its findings and one outcome line.
 
-`--json` emits the same document whichever way you invoke validation. The full
-report is always under `report`, and `checks` always maps a check name to that
-check's verdict. Passing `--check` narrows `checks` to the one check you asked
-for and adds `check` naming it; it does **not** move the report.
+</details>
+
+## Find out which files are checked
+
+### Which workspace was checked
+
+The CLI walks up from your folder to the [workspace root](./global-options.md#repository-root-resolution). The `--json` document names it under `workspace`. If it is the wrong one, `cd` into yours or pass `--repo`.
+
+A full run that finds no objects passes, but says where it looked:
+
+```text illustrative
+✓ Validation passed, but no detection objects were found under ./
+```
+
+With `--strict` it fails with exit `1`, so a CI job pointed at the wrong folder cannot pass. The commit hook from `opentide setup` adds `--allow-empty`. The CI pipelines it writes do not, so they fail until you add your first object.
+
+A run narrowed with `--file`, `--uuid` or `--type` that matches nothing fails with `scope_no_match`, or `file_not_found`.
+
+### Selecting a file
+
+| `--file` value | What it selects |
+|----------------|-----------------|
+| Relative path (`objects/rules/rule.yaml`) | That file, resolved from your folder or the workspace root |
+| Absolute path | That file |
+| Bare file name (`rule.yaml`) | Every object file with that name |
+
+Every `--file` value must select an object. If one does not, the run fails, even when the others pass. A path that does not exist is `file_not_found`; a path that is not an object file is `scope_no_match`.
+
+### Files in subfolders
+
+Only files directly in an object folder are objects. `objects/rules/team-a/rule.yaml` is not checked, documented or deployed.
+
+You get a `nested_object_file` warning, which fails `--strict`. Move the file up to make it an object.
+
+### Files that are not valid YAML
+
+A broken file is a `yaml_parse` error with the line and column where reading stopped. It is reported whatever `--check` you pass, and no other check sees the file.
+
+## Read a finding
+
+Each finding shows `severity[code]: message`, the path with `:line:column`, and the line itself. `help` and `note` lines follow. Run `opentide explain <code>` to learn what a code means, or see [Diagnostic codes](./diagnostics.md).
+
+- Notes are not problems. They print only with [`--verbose`](./global-options.md), but `--json` and reports always include them.
+- Paths are relative to your folder, or else to the workspace.
+- In a terminal, paths are links. `OPENTIDE_LINKS=file|vscode|cursor|none` picks what opens them.
+
+## Reports and CI annotations
+
+```bash
+opentide validate --strict --format sarif --output opentide-reports/validate.sarif
+opentide validate --format codequality > gl-code-quality-report.json
+```
+
+| `--format` | Use it for |
+|------------|------------|
+| `sarif` | SARIF 2.1.0, for code scanning |
+| `codequality` | GitLab `artifacts:reports:codequality` |
+
+- Without `--output`, the report is all of stdout. With `--json`, `--output` is required.
+- `--output` with `--format text` exits `2`.
+- The exit code is the same as without `--format`.
+- Findings that name no file are left out of the report.
+
+In GitHub Actions and Azure Pipelines, each finding is also an annotation, and a table goes to the job summary.
+
+GitLab gets `opentide-reports/summary.md`. `--json` turns both off. See [Annotations, summaries and reports](../usage/workflows/ci-cd-options.md#annotations-summaries-and-reports).
+
+<details><summary>What a SARIF report holds</summary>
+
+One run, with a rule per [diagnostic code](./diagnostics.md) and a result per finding. Each result has its region (columns count Unicode code points), the object's UUID and, for a typo, its fix.
+
+</details>
+
+## Use the JSON output
+
+`--json` returns the same document whether or not you pass `--check`. The findings are always under `report`, and `checks` maps each check to its verdict.
 
 ```bash
 opentide --json validate --check schema
@@ -221,205 +444,35 @@ opentide --json validate --check schema
 }
 ```
 
-So one expression reads the issue list regardless of invocation:
-
 ```bash
-opentide --json validate                  | jq '.report.issues'
-opentide --json validate --check schema   | jq '.report.issues'
+opentide --json validate | jq '.report.issues'
 ```
 
-!!! warning "Changed in 0.13.0"
+### Diagnostic fields
 
-    `--check` previously returned a different document from a bare `validate`:
-    the report was placed under `issues` (so the list was at `issues.issues`)
-    and a legacy `errors` map, keyed by UUID, was emitted alongside it. Neither
-    appeared on a bare run, so a consumer could not parse both the same way.
-    Both paths now emit the shape above. Read `report.issues` instead of
-    `issues.issues`, and replace `errors` with `report.issues`, which carries
-    the same failures with their field paths, codes and line numbers.
+Each entry of `report.issues` and `report.warnings` has these keys:
 
-### Which workspace was checked
+| Key | Value |
+|-----|-------|
+| `path` | File, relative to the workspace. `null` if no file is at fault |
+| `file_path` | The same file, absolute |
+| `line`, `column` | One-based start of the value. `null` if unknown |
+| `end_line`, `end_column` | One-based end. `end_column` is just past the last character |
+| `yaml_line` | Zero-based line |
+| `help` | What to do, or `null` |
+| `fix` | `null`, or `{ safe, edits }` |
+| `explain` | The `opentide explain` command for the code |
 
-Run from anywhere inside the detection workspace: the CLI walks up to it (see [Repository root resolution](./global-options.md#repository-root-resolution)). The JSON payload names the directory it read objects from under `workspace`.
+- Columns count Unicode code points, so `🔥` is one column.
+- For a block value or a missing field, `line` points at the key, so it can differ from `yaml_line + 1`.
+- `edits` is a list of `{ line, column, end_line, end_column, replacement }`.
+- `summary` counts `objects`, `errors`, `warnings`, `files`, `warning_files` and `fixable`. A query run adds `queries`.
 
-An empty catalogue is not an error by default. A full run that checked no objects still passes with exit `0`, but says where it looked:
+From Python, use `Workspace.open(".").validate()`: see [SDK workspace](../sdk/workspace.md#validate).
 
-```text illustrative
-✓ Validation passed, but no detection objects were found under ./
-```
+## Related
 
-With `--strict` it fails, with exit `1` and `failure.code` `issues_found`, so a CI job or hook pointed at the wrong folder, or run outside the workspace, does not pass every commit:
-
-```text illustrative
-✗ Validation failed: no detection objects were found under ./, and --strict requires at least one
-```
-
-A run narrowed by `--check` is not an empty catalogue, and keeps exit `0`; one narrowed by `--file`, `--uuid` or `--type` that matches nothing fails with `scope_no_match` (`file_not_found` for a `--file` path that does not exist), with or without `--strict`. The failed run's next step is `opentide new rule`, or `opentide setup` where there is no workspace. `--watch --strict` shows such a pass as failed, and `--format` without `--output` prints the reason on stderr. A repository just scaffolded by `opentide setup` has no object yet. The commit hook setup writes runs `validate --strict --allow-empty`, so the scaffold commits; the CI pipelines it writes run `validate --strict`, so their validate jobs fail until the first object is added, which is the point: an empty workspace in CI is a misconfigured job. The SDKs' `validate(strict=True)` report findings only, and an empty workspace has none.
-
-The directory is relative to the one you run in (`./`, `./detections`, `../`), or absolute when it is elsewhere.
-
-If that path is not your workspace, `cd` into it or pass `--repo`.
-
-### Files in subfolders
-
-An object is a `.yaml` or `.yml` file placed directly in its folder (`objects/rules/rule.yaml`). A file in a subfolder (`objects/rules/team-a/rule.yaml`) is not an object: `validate` does not index or check it, and neither do `share`, `lint`, `deploy`, docs or exports. `validate` reports each such file once as a `nested_object_file` warning at its path:
-
-```text illustrative
-objects/rules/team-a/rule.yaml is in a subfolder of objects/rules and is not an object instance: it is not indexed, validated, shared, documented or deployed (opentide reads only files directly in objects/rules; see https://github.com/opentidehq/opentide/issues/584)
-```
-
-Move the file up into its object folder to make it an object. `--strict` fails on this warning. Through 0.17.2 `validate`, `share`, `lint`, docs and exports read subfolders too, while `deploy` skipped them.
-
-### Selecting a file
-
-`--file` matches like this:
-
-| Target | Matches |
-|--------|---------|
-| Repo-relative path (`objects/rules/rule.yaml`, `./objects/rules/rule.yaml`) | That file only. It is resolved from the working directory and from the repository root, so it also works from outside the repo or with `--repo`. |
-| Absolute path | That file only. |
-| Bare file name (`rule.yaml`) | Every object file with that name, in any object folder. |
-
-A path never falls back to its file name. A path with no file on disk fails with `file_not_found` (the path is in `context.targets`); a path that exists but names no object file fails with `scope_no_match`. A path to a file in a subfolder names no object: it fails with `scope_no_match` and the file's `nested_object_file` warning.
-
-Every `--file` target must select at least one object. A target that matches nothing fails the run with a `scope_no_match` issue (`file_not_found` when the path does not exist) naming that target (`context.targets`), even when the other targets matched and validated cleanly. Through 0.14.2 the run failed only when no target matched at all, so a mistyped or quoted path beside a valid one passed without being validated.
-
-Every issue reports the `file_path` of the object it concerns, so issues from two files that share a name stay apart when a bare file name selects both.
-
-### Unparseable object files
-
-An object file that is not valid YAML is reported as a `yaml_parse` issue against that path (exit `1`, and a complete report in `--json` mode) instead of raising a parser traceback. The message and the frame name the line and column where the parser stopped, and a note says what it was reading and where that started (`while parsing a flow sequence that starts at line 8, column 8`). It is reported once: `validate` does not also log it. The file is not indexed, so no other check can see it — the issue is emitted regardless of `--check`.
-
-### Schema identifier
-
-The `schema` check validates each object against the revision its `metadata.schema` names, so `rule::1.0` and `rule::1.1` rules validate side by side. An object without `metadata.schema` fails with `schema_missing` at that field. An identifier that names another object type (a rule declaring `threat::1.0`) fails with `schema_validation` at that field. So does an identifier that is not registered (`rule::9.9`, `RULE::1.1`), and the object is then also checked against the newest revision of its type, without the unknown-key check, so its other findings still show: `metadata.schema: unknown schema identifier: "rule::9.9"; checked against rule::1.1, the newest rule revision, without the unknown-key check`. Through 0.15.0 an object without `metadata.schema` was checked against the newest revision of its type, and a rule declaring another type's identifier was checked as that type.
-
-### Vendor rule ids
-
-`rule_id`, `rule_id_bundle` and `rule_id::<tenant>` are not keys of any platform block. A rule that still carries one fails the `schema` check with `external_id_in_rule` at that field. Vendor ids belong in [deployment state](../usage/concepts/deployment-state.md); move them with [`opentide deploy migrate-state`](./deploy-state.md#deploy-migrate-state). A full-workspace run also checks every `*.json` under `.opentide/states/deployment/`, including orphan shards whose rule was deleted, and fails each unusable one with its `deployment_state_*` code (a non-canonical file name, a second file for the same rule, or a tenant key with surrounding spaces included). A run narrowed with `--file`, `--uuid` or `--type` checks the shards of the selected rules only. A rule without a shard is fine.
-
-### Platforms this workspace has not enabled
-
-A rule may carry a block for a platform this workspace has not enabled, for example a rule imported from a repository that deploys to Splunk. The block is still validated against that platform's model: an empty `query`, an unknown key, or a missing required field fails, and so does a key that is not a platform (`configurations.splnk`). A well-formed block passes with one `platform_not_enabled` warning per disabled platform, at `configurations.<platform>`:
-
-```text illustrative
-warning[platform_not_enabled]: this block will not deploy while splunk is disabled in this workspace
-   ╭─▶ objects/rules/imported.yaml:24:3
-   │
-23 │ configurations:
-24 │   splunk:
-   │   ━━━━━━
-   │
-   ╰─ help: enable splunk with 'opentide setup platforms --splunk'
-
-✓ 3 objects valid · 1 query · 1 warning · 0.9s
-```
-
-In `--json` mode a line naming it is in `warnings`, and the structured finding (with `context.platform`) is in `report.warnings`. The warning does not fail `--strict`, which the generated commit hook and CI run, so an imported rule can be committed before its platform is enabled. [Deploy](./deploy.md) and live `validate query` skip a disabled platform until `opentide setup platforms` enables it, whatever the block's own `enabled` says.
-
-### Exclusions
-
-The `schema` check holds each block's [`exclusions`](../usage/concepts/exclusions.md), and the entries of [`exclusions.toml`](../usage/configuration.md#exclusions) against the rules they target. What the file gets wrong on its own (its shape, `exclusion_targets`, `exclusion_missing_expiry`, a name twice, a `field`) is the `configuration` check's:
-
-| Code | Severity | When |
-|------|----------|------|
-| `exclusion_invalid` | error | An entry's shape is wrong: a missing or unknown key, a condition without exactly one operator, both or neither of `match` and `raw`, a `cidr` network with host bits or a `/0`, `false_positive` (a `rule::1.x` has no list it names an entry of), or the form before exclusions 1.0 (`query`, `tenant`) |
-| `exclusion_field` | error | A condition's `field` is not a field name of the block's language |
-| `exclusion_duplicate` | error | Two entries of a block, or of `exclusions.toml`, have one `name`, or an entry of the file that targets a block has the name of one of its own, or, beside an entry, a Sysdig block's own exception has a name that starts with `opentide_` |
-| `exclusion_targets` | error | An entry of `exclusions.toml` has neither `rules` nor `flags` in its `conditions` |
-| `exclusion_unknown_tenant` | error | `tenants` names a tenant the enabled platform does not configure |
-| `exclusion_missing_expiry` | error | An entry with `tenants`, or any entry of `exclusions.toml`, has no `expires` |
-| `exclusion_lifetime` | error | `expires` is more than `max_lifetime` (365 days by default) after the HEAD commit's date (today without a commit) |
-| `exclusion_unsupported` | error | An enabled, unexpired entry is on a platform that compiles none |
-| `exclusion_adds_alerts` | error | An enabled, unexpired entry is on a rule whose form does not show that it can only remove alerts ([which rules take one](../usage/concepts/exclusions.md#which-rules-take-an-exclusion)) |
-| `exclusion_operator_unsupported` | error | An operator or a value the platform cannot compile, or not without case ([per platform](../usage/concepts/exclusions.md#what-each-platform-compiles)) |
-| `exclusion_let` | error | A `let` has no usable name or value, two values for one tenant, or a name the query declares |
-| `exclusion_not_a_filter` | error | `raw` does more than remove rows, or is not of the platform's form |
-| `exclusion_query` | error | The query with its exclusions fails the platform's offline check, and the query alone does not |
-| `exclusion_expiring` | warning | `expires` is within `warn_before` (14 days by default) |
-| `exclusion_expired` | warning | `expires` is past |
-| `exclusion_unused` | warning | An entry of `exclusions.toml` targets no rule block |
-
-`exclusion_not_a_filter`, `exclusion_operator_unsupported`, `exclusion_query` and the clash with a `let` of the query need the compiled query: they are reported for rules a deploy would compile, once the run has no other error, and not by the editor. A date never fails a run: the two warnings pass `--strict` too.
-
-### What a platform compiler needs
-
-A rule that validates must deploy. Some of a platform's requirements are not in its schema: Sentinel builds no alert rule without `grouping.alert`, without `scheduling.frequency` and `scheduling.lookback` unless `scheduling.nrt` is true, or with `alert.suppression: true`. The `schema` check therefore compiles each rule for every enabled platform that opentide compiles offline (Sentinel, Elastic and Sysdig), exactly as `deploy --dry-run` does, and fails a rule the compiler rejects with the dry run's code, message and help (`compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, ...):
-
-```text illustrative
-error[compile_missing_field]: configurations.sentinel.grouping.alert is missing
-   ╭─▶ objects/rules/lsass-access.yaml:41:5
-   │
-41 │     grouping:
-   │     ━━━━━━━━
-   │
-   ╰─ help: Sentinel deploy requires incident grouping (grouping.alert.enabled)
-```
-
-`field_path` names the key at fault; when the key is missing, the frame is the nearest block the file has, and `context.platform` names the platform. Only a rule a deploy would compile is compiled: its block's status deploys (`PREVIEW`, `RELEASE`, `UNIVERSAL` or `DISABLEMENT` strategy), and its platform is enabled. A `DESIGN` (inert) rule, a `REMOVED` rule and a block for a disabled platform are not. Rules are compiled once the run has no other error, so a malformed rule, or one that names an object that failed to load, is reported once, for its cause.
-
-### CVE check
-
-`opentide validate --check cve` looks up each `threat.cve` identifier on [CIRCL Vulnerability-Lookup](https://vulnerability.circl.lu) (`GET /api/vulnerability/{id}`). Unknown IDs (empty JSON body) fail the check. Links in generated docs use the same aggregator: `https://vulnerability.circl.lu/vuln/{id}`.
-
-Accepted identifiers:
-
-- CVE (`CVE-2024-3094`)
-- GitHub Security Advisories (`GHSA-rxwq-x6h5-x525`)
-- GCVE, including GNA 0 which maps to CVE (`GCVE-0-2024-3094` is stored as `CVE-2024-3094`)
-
-The check no longer scrapes NVD through `mitrecve`. If Vulnerability-Lookup is unreachable, those identifiers are reported in one `cve_lookup_unavailable` warning per threat rather than as invalid (a warning, which fails `--strict`). Each identifier is asked once per run; `[cve] base_url` and `timeout` in `documentation.toml` choose the instance and how long to wait (a positive number of seconds), and `--proxy` the proxy. A `[cve]` setting of the wrong type fails the run with exit `1`, naming it.
-
-### Queries
-
-```bash
-opentide validate
-opentide validate --queries warn
-opentide validate --queries off
-opentide validate --check queries --file objects/rules/example.yaml
-```
-
-The `queries` check is one of the default checks. It reads every query the selected objects carry (each platform block's `query`, and hunts) and checks it offline with the analysis engine, in its own language: the check [`validate query`](./validate-query.md#offline-the-analysis-engine) runs, inside `validate`. `--check queries` runs it alone. It honours `--file`, `--uuid`, `--type`, `--strict`, `--watch` and `--fix` (no query finding has a safe fix).
-
-It reports the engine's errors: a query the platform would reject (`kql_parse_error`, `spl_unknown_command`, `esql_unavailable`, ...), or one that deploys other than it reads, as a `//` comment in a folded (`>`) query that comments out the lines after it (`query_folded_comment`). They join `report.issues` at their place in the file and print as code frames with the rest; `context` names the `language`, the `platform` and the engine's `position`. The engine's warnings and notes (slow query shapes, deprecated commands) are style, which [`opentide lint`](./lint.md#queries) reports. `summary.queries` counts the queries checked, and the outcome line says it: `✓ 6 objects valid · 4 queries · 1.2s`.
-
-`--queries` sets how a rejected query is reported:
-
-| `--queries` | A rejected query | The run |
-|-------------|------------------|---------|
-| `error` (default) | An error in `report.issues` | Fails (exit `1`) |
-| `warn` | A warning in `report.warnings`, with `context.reported_as_warning` and a frame note | Passes, unless `--strict` |
-| `off` | Not checked: `checks` and `summary` have no `queries` entry | The other checks decide |
-
-`warn` is for a catalogue that has to keep validating while its queries are fixed; `off` validates everything but the queries. `--queries` with `--check` other than `queries` exits `2`, as does `--check queries --queries off`: the run would ignore the one or contradict the other. A failed run's `validate · check again` step keeps the mode.
-
-A query `opentide new` wrote as a placeholder (`...`, marked `# opentide:placeholder`) is not sent to the engine, so the file validates as [`opentide new`](./new.md) promises; [`opentide lint`](./lint.md#placeholders) reports each placeholder, and `lint --strict` in CI fails until it is replaced.
-
-When the engine does not load, the check reports one `engine_unavailable` error and the run fails, whatever `--queries` says but `off`: the check never skips. The engine ships with `pip install opentide`; there is no extra to install.
-
-### Default checks
-
-When no `--check` is specified, the pipeline runs:
-
-- `id-uniqueness`
-- `uuid-format`
-- `schema` (includes vocabulary, cross-object references and [what a platform compiler needs](#what-a-platform-compiler-needs))
-- `configuration` (the merged files under `.opentide/configurations/`, against their models)
-- `queries` (every query, offline, with the analysis engine; `--queries off` leaves it out)
-
-CVE lookup is **opt-in**: pass `--check cve`. It is not part of the default CLI pipeline so offline `opentide validate` stays deterministic.
-
-## SDK equivalent
-
-```python
-from opentide import Workspace
-
-validation = Workspace.open(".").validate()
-print(not validation.failed, len(validation.report["issues"]))
-```
-
-See [SDK workspace](../sdk/workspace.md#validate).
-
-## Source
-
-`crates/opentide-cli/src/commands/validate.rs`, `crates/opentide-cli/src/commands/validate_query.rs`, `crates/opentide-cli/src/commands/validate_live.rs`, `crates/opentide-workspace/` (the checks)
+- [`opentide validate query`](./validate-query.md): check queries, offline or on your tenants
+- [`opentide lint`](./lint.md): style and conventions
+- [Diagnostic codes](./diagnostics.md)
+- [CI/CD](../usage/workflows/ci-cd.md)
