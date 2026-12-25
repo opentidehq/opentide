@@ -1,7 +1,7 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-465 queries: 167 with neither, 291 with a box, 45 with an open value
+465 queries: 166 with neither, 292 with a box, 45 with an open value
    199  box _version (closed)
     38  box TO_STRING (unsupported)
     30  box DISSECT (unsupported)
@@ -15,6 +15,7 @@ source: crates/opentide-lower/tests/common/mod.rs
      9  box MV_MIN (unsupported)
      8  box COMPLETION (closed)
      8  box TO_INTEGER (unsupported)
+     7  box FIELD_EXTRACT (unsupported)
      7  box ST_DISTANCE (unsupported)
      7  box ST_X (unsupported)
      7  box ST_Y (unsupported)

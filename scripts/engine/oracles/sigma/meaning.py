@@ -53,6 +53,8 @@ BACKENDS = {"eql": EqlBackend, "esql": ESQLBackend}
 
 
 def reference():
+    # It reads `mir_regex.py` beside it.
+    sys.path.append(str(REFERENCE.parent))
     spec = importlib.util.spec_from_file_location("mir_reference", REFERENCE)
     module = importlib.util.module_from_spec(spec)
     sys.modules["mir_reference"] = module
