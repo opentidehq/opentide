@@ -1620,7 +1620,7 @@ Actor_s = { type = "string" }
     fn a_union_holds_each_field_declaration_once() {
         let fields = |name: &str| {
             DeclaredDatasets::from_visibility(&format!(
-                "[[logsources]]\nname = \"{name}\"\nsystem = \"elastic\"\n\
+                "[[logsources]]\nname = \"{name}\"\nsystem = \"graylog\"\n\
                  [logsources.columns.{name}_field]\ntype = \"keyword\"\n"
             ))
             .unwrap()
