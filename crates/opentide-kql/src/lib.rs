@@ -4471,6 +4471,13 @@ pub fn coverage_probe(value: u32) -> u32 {
     value + 1
 }
 
+/// Temporary: generic, and only another crate's test calls it (#5271).
+#[doc(hidden)]
+pub fn coverage_probe_generic<T: Into<u64>>(value: T) -> u64 {
+    let wide = value.into();
+    wide + 1
+}
+
 #[cfg(test)]
 mod coverage_probe_tests {
     #[test]
