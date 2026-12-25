@@ -4078,6 +4078,7 @@ pub mod node;
 pub mod platform;
 pub mod re2;
 pub mod splunk_macros;
+pub mod stitched;
 pub mod suggest;
 pub mod sysdig;
 pub mod text;

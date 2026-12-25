@@ -1,0 +1,1 @@
+- **A generated rule page keeps tenants' exclusions private** ([#4466](https://github.com/opentidehq/opentide/issues/4466)). It shows the exclusions that apply on every tenant in full. For those that name `tenants` and those of `exclusions.toml`, it gives only how many each tenant has.

@@ -266,6 +266,7 @@ impl Run<'_> {
                 phases: args.phases.clone(),
                 no_base: args.no_base,
                 as_deployed: args.as_deployed,
+                exclusions: args.exclusions,
                 plan: args.plan,
                 calibrate: args.calibrate,
                 samples: args.samples.clone(),

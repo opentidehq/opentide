@@ -1087,20 +1087,22 @@ impl World {
     }
 
     /// The ids the default branch's deployment state names on *tenant*, and
-    /// the addresses its rules derive when the platform keeps no id.
+    /// the addresses its rules derive when the platform keeps no id. A rule the
+    /// branch retired derives none: no later job goes by its file.
     fn named(&self, tenant: Tenant) -> BTreeSet<String> {
         let mut named = self.recorded(tenant, &["platforms", "displaced", "duplicates"]);
         named.extend(self.replaced(tenant));
         named.extend(self.listed(SHARDS, tenant, &["platforms"]));
+        let kept = || (self.main.values()).filter(|rule| rule.status != Status::Removed);
         if let Address::Derived(address) = self.pipeline.platform.address
             && tenant.takes_releases()
         {
-            named.extend(self.main.values().map(address));
+            named.extend(kept().map(address));
         }
         if let Address::Mixed(address) = self.pipeline.platform.address
             && tenant.takes_releases()
         {
-            named.extend(self.main.values().filter_map(address));
+            named.extend(kept().filter_map(address));
         }
         named
     }

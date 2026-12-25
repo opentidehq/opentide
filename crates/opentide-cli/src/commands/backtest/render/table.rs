@@ -1,6 +1,6 @@
 //! `--format table`: one row per result above level `off`, then the grouping
 //! keys of `--samples N` (the table and the JSON are the only places they
-//! print).
+//! print) and what each exclusion removed (`--exclusions`).
 //!
 //! ```text
 //! rule                     tenant         status  alerts/day  peak  budget  base  fidelity
@@ -16,7 +16,9 @@
 
 use opentide_compile::backtest::{BacktestResult, Breach};
 
-use super::{breached, flat, key_text, limit_text, listed, mean_text, measured, reproduce};
+use super::{
+    breached, effect_text, flat, key_text, limit_text, listed, mean_text, measured, reproduce,
+};
 use crate::render::table::{Column, Table};
 
 /// The table, its footer and the samples, as text ending in a newline.
@@ -74,6 +76,28 @@ pub fn render(results: &[BacktestResult]) -> String {
         ));
         for sample in &result.samples {
             lines.push(format!("  {:>6}  {}", sample.alerts, key_text(sample)));
+        }
+    }
+    for result in &rows {
+        let Some(effects) = result
+            .exclusions
+            .as_ref()
+            .filter(|effects| !effects.is_empty())
+        else {
+            continue;
+        };
+        lines.push(String::new());
+        lines.push(format!(
+            "Exclusions, {} on {}:",
+            flat(&result.rule.name),
+            flat(&result.tenant)
+        ));
+        for effect in effects {
+            lines.push(format!(
+                "  {}: {}",
+                flat(&effect.entry.name),
+                effect_text(effect, flat, flat)
+            ));
         }
     }
     let mut text = lines.join("\n");

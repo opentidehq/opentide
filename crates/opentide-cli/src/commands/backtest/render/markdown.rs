@@ -19,7 +19,9 @@ use opentide_core::escape::{self, Escapes};
 
 use super::prose;
 use super::sparkline::sparkline;
-use super::{Report, breached, flat, limit_text, listed, mean_text, measured, reproduce};
+use super::{
+    Report, breached, effect_text, flat, limit_text, listed, mean_text, measured, reproduce,
+};
 use crate::commands::drift::markdown::code;
 
 /// The first line of every report: a pipeline that keeps one comment finds it
@@ -176,6 +178,14 @@ fn section(report: &Report, result: &BacktestResult) -> String {
         }
     }
     cut_read_line(&mut out, measurement);
+    for effect in result.exclusions.iter().flatten() {
+        let _ = writeln!(
+            out,
+            "- Exclusion {}: {}",
+            code(&effect.entry.name),
+            effect_text(effect, code, prose)
+        );
+    }
     if !measurement.notes.is_empty() {
         let notes: Vec<&str> = measurement.notes.iter().map(|note| note.name()).collect();
         let _ = writeln!(out, "- Notes: {}", notes.join(", "));

@@ -34,6 +34,7 @@ pub mod drift_fix_repository;
 pub mod exclusions;
 pub mod exclusions_hygiene;
 pub(crate) mod explain;
+pub(crate) mod explain_query;
 pub mod extract;
 pub(crate) mod findings;
 pub(crate) mod generate;

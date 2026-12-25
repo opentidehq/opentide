@@ -379,6 +379,32 @@ fn a_policy_lost_with_the_state_makes_no_report_a_lie() {
     assert!(broken.is_none(), "{}", broken.unwrap());
 }
 
+/// A pull request puts a rule on the tenant again that the branch retired, and
+/// the state is lost. Nothing names that copy any more: not the branch's file
+/// either, where a rule's address comes from it, since the rule is retired.
+#[test]
+fn a_copy_of_a_retired_rule_is_lost_with_the_state() {
+    let history = "push 1: new a
+                   push 1: retire a
+                   merge 1
+                   push 3: edit a
+                   lose the state";
+    let platforms = [
+        &SENTINEL,
+        &MICROSOFT_DEFENDER,
+        &SPLUNK,
+        &ELASTIC,
+        &HARFANGLAB,
+        &CARBON_BLACK_CLOUD,
+    ];
+    for platform in platforms {
+        for layout in platform.layouts() {
+            let broken = broken(platform, layout, &ops::history(history));
+            assert!(broken.is_none(), "{}: {}", platform.id, broken.unwrap());
+        }
+    }
+}
+
 /// A pull request makes a rule again that a person deleted, and closes. While
 /// production's shard is lost, the cleanup leaves that copy to production, and
 /// the record forgets it (docs/cli/deploy.md, "deploy retire-staging", 3). The

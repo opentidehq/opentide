@@ -8,6 +8,7 @@
 use opentide_core::Severity;
 use opentide_core::codes;
 use opentide_core::escape::{self, Escapes};
+use opentide_core::stitched::Stitched;
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 use opentide_spl::{SyntaxKind, SyntaxNode};
 
@@ -19,10 +20,9 @@ const QUOTED: Escapes = Escapes {
     named: &[('\\', '\\'), ('"', '"')],
 };
 
-pub(super) fn assemble(base: &str, terms: &[Term<'_>]) -> String {
-    let mut query = base.trim_end().to_owned();
-    super::stages(&mut query, "| search NOT (", " OR ", terms);
-    query
+pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
+    let around = ["| search NOT (", " OR ", ")"];
+    super::stages(Stitched::around(base), base, around, terms)
 }
 
 pub(super) fn predicate(condition: &Condition) -> Result<String, Refusal> {

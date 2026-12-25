@@ -1,0 +1,103 @@
+---
+source: crates/opentide-lower/tests/explain.rs
+---
+## T | where a > 1 | project a, b = a + 1
+rows of T
+where
+  a as int > 1
+set b = (a + 1)
+keep a
+
+## T | where s startswith 'svc-' and s !startswith_cs 'x' or not(s has 'y' and n != 2)
+rows of T
+where
+  any of
+    all of
+      s as string starts with "svc-" (any case of a to z)
+      s as string does not start with "x" (true without a value)
+    not
+      s as string has the word "y" (any case of a to z) and n as int != 2 (true without a value)
+
+## T | where s in~ ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc')
+rows of T
+where
+  s as string is any of (any case of a to z)
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "cccccccccccccccccccccccccccccc"
+
+## T | where s !in ('a', 'b') and s matches regex 'x.*'
+rows of T
+where
+  all of
+    s as string is not any of ["a", "b"] (true without a value)
+    s as string matches "x.*" (dialect: re2)
+
+## T | summarize n = count(), ips = make_set(ip) by user, bin(t, 5m) | where n > 10
+rows of T
+group by
+  user
+  t = (if type_of(t) = "time" then bin(t) (width: 5m, origin: 1970-01-01T00:00:00Z), else bin(t) (width: 5m))
+  n = count()
+  ips = set(ip) (elements: each, max: 1048576 by default)
+  (missing key: same)
+where
+  n > 10
+
+## T | summarize count()
+rows of T
+group of all rows
+  count_ = count()
+  (on empty: row)
+
+## T | extend r = geo_info_from_ip_address('1.1.1.1'), k = iff(a == 1, 'x', 'y')
+rows of T
+set
+  r = <geo_info_from_ip_address("1.1.1.1"), not computed>
+  k = (if a as int = 1 then "x", else "y")
+
+## T | top 5 by a
+rows of T
+set order::1 = a
+keep the first 5 by order::1 downwards (missing: last)
+drop order::1
+
+## T | take 5
+rows of T
+keep the first 5, which the engine picks
+
+## T | join kind=leftanti (U | where b == 2) on a
+join
+  kind: anti
+  left
+    rows of T
+  right
+    rows of U
+    where
+      b as int = 2
+  on: [[a, a]]
+  missing key: same
+
+## union T, U | where a == 1
+union
+  input 0
+    rows of T
+  input 1
+    rows of U
+where
+  a as int = 1
+
+## let u = T | where a == 1; u | join kind=inner u on a
+let::u
+  rows of T
+  where
+    a as int = 1
+main
+  join
+    kind: inner
+    left
+      rows of the plan let::u
+    right
+      rows of the plan let::u
+    on: [[a, a]]
+    missing key: same
+    names: {a: a1}

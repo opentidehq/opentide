@@ -13,6 +13,7 @@
 use opentide_core::Severity;
 use opentide_core::codes;
 use opentide_core::escape::{self, Escapes};
+use opentide_core::stitched::Stitched;
 use opentide_esql::SyntaxKind;
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 
@@ -24,28 +25,9 @@ const QUOTED: Escapes = Escapes {
     named: &[('\\', '\\'), ('"', '"')],
 };
 
-pub(super) fn assemble(base: &str, terms: &[Term<'_>]) -> String {
-    let matched: Vec<&str> = terms
-        .iter()
-        .filter_map(|term| match term {
-            Term::Matched(text) => Some(text.as_str()),
-            Term::Raw(_) | Term::Clause(_) => None,
-        })
-        .collect();
-    let mut query = base.trim_end().to_owned();
-    if !matched.is_empty() {
-        query.push_str(&format!(
-            "\n| WHERE NOT COALESCE({}, false)",
-            matched.join(" OR ")
-        ));
-    }
-    for term in terms {
-        if let Term::Raw(raw) = term {
-            query.push('\n');
-            query.push_str(raw.trim());
-        }
-    }
-    query
+pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
+    let around = ["| WHERE NOT COALESCE(", " OR ", ", false)"];
+    super::stages(Stitched::around(base), base, around, terms)
 }
 
 pub(super) fn predicate(condition: &Condition) -> Result<String, Refusal> {

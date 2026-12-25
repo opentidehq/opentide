@@ -584,6 +584,7 @@ pub(crate) fn graded(
         exception: verdict.exception,
         samples: Vec::new(),
         cause: None,
+        exclusions: None,
         measurement,
     };
     Ok(BacktestResult {

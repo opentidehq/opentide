@@ -496,7 +496,9 @@ fn each_tenants_exclusions_end_its_events() {
             &Vocabularies::bundled(),
             &workspace.configuration().resolved,
         )
-        .unwrap();
+        .unwrap()
+        // Before the exclusion expires, whatever the date.
+        .with_today(jiff::civil::date(2027, 1, 1));
         let index = workspace.index().clone();
         let cx = owned.context(&index);
         let object = index.get("rule", uuid).unwrap();

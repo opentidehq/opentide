@@ -17,7 +17,7 @@ use std::path::Path;
 use opentide_compile::exclusions::{self as compiled, Status as Applies, hygiene};
 use opentide_compile::rule::Rule;
 use opentide_compile::rule_query::{RuleQuery, rule_queries};
-use opentide_compile::{Owned, modifiers, plan};
+use opentide_compile::{Owned, plan};
 use opentide_schema::configuration::exclusions::WorkspaceExclusion;
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
@@ -208,35 +208,6 @@ fn configured(owned: &Owned, platform: PlatformId) -> Vec<String> {
         .collect()
 }
 
-/// Whether the `tenants` of `block` take `tenant`: every one when it names
-/// none.
-fn takes(block: Option<&Json>, tenant: &str) -> bool {
-    match block.and_then(|block| block.get("tenants")) {
-        Some(Json::Array(listed)) if !listed.is_empty() => {
-            listed.iter().any(|name| name.as_str() == Some(tenant))
-        }
-        _ => true,
-    }
-}
-
-/// `rule` as `tenant` of `platform` is sent it: with the platform's modifiers.
-fn for_tenant(
-    owned: &Owned,
-    rule: &Rule,
-    platform: PlatformId,
-    tenant: &str,
-) -> Result<Rule, String> {
-    let key = PlatformKey::new(platform.as_str());
-    modifiers::rule_for_tenant(
-        modifiers::of_platform(&owned.config, &key),
-        &key,
-        rule,
-        tenant,
-    )
-    .map(std::borrow::Cow::into_owned)
-    .map_err(|error| format!("rule {} on tenant '{tenant}': {}", rule.uuid, error.reason))
-}
-
 /// The `exclusions` a block writes.
 fn written(rule: &Rule, platform: PlatformId) -> Option<&Json> {
     rule.block(platform.as_str())
@@ -307,13 +278,12 @@ fn own_entries(
                 continue;
             }
         };
-        let tenants = configured(owned, platform);
+        let tenants = compiled::reached(&owned.config, rule, platform);
         for exclusion in entries {
             let content = content_of(items, &exclusion.name);
             let rows = tenants
                 .iter()
-                .filter(|tenant| takes(rule.block(platform.as_str()), tenant))
-                .filter_map(|tenant| {
+                .filter_map(|(tenant, _)| {
                     let status = compiled::status(&exclusion, Some(tenant), today)?;
                     Some((
                         tenant.clone(),
@@ -377,18 +347,15 @@ fn file_targets(
         for platform in blocks(rule) {
             let mut targeted = on(rule, platform).is_some();
             let mut tenants = Vec::new();
-            for tenant in configured(owned, platform) {
+            for (tenant, sent) in compiled::reached(&owned.config, rule, platform) {
                 // A modifier may change the status or flags the guard reads.
-                let sent = match for_tenant(owned, rule, platform, &tenant) {
+                let sent = match sent {
                     Ok(sent) => sent,
                     Err(error) => {
                         warnings.push(error);
                         continue;
                     }
                 };
-                if !takes(sent.block(platform.as_str()), &tenant) {
-                    continue;
-                }
                 let Some((exclusion, content)) = on(&sent, platform) else {
                     continue;
                 };
@@ -717,16 +684,14 @@ pub(crate) fn explanation(
         if only.is_some_and(|only| only != platform.as_str()) {
             continue;
         }
-        let tenants = configured(owned, platform);
-        known.extend(tenants.iter().cloned());
-        if !tenants.iter().any(|name| name == tenant) {
+        known.extend(configured(owned, platform));
+        let Some((_, sent)) = compiled::reached(&owned.config, rule, platform)
+            .into_iter()
+            .find(|(name, _)| name == tenant)
+        else {
             continue;
-        }
-        let sent = for_tenant(owned, rule, platform, tenant)
-            .map_err(|error| refused("modifier_failed", "--tenant", error))?;
-        if !takes(sent.block(platform.as_str()), tenant) {
-            continue;
-        }
+        };
+        let sent = sent.map_err(|error| refused("modifier_failed", "--tenant", error))?;
         let (row, error) = explain_platform(owned, &sent, platform, tenant);
         platforms.push(row);
         errors.extend(error);
