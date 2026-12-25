@@ -1,0 +1,1 @@
+- **Datadog deploys no longer create a rule twice** ([#5354](https://github.com/opentidehq/opentide/issues/5354)). It could happen when Datadog failed a create it had in fact made while other rules were deploying.
