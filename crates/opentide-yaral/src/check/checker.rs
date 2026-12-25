@@ -993,7 +993,7 @@ impl<'s> Checker<'s> {
     ) {
         match node.kind() {
             K::FUNCTION_CALL => {
-                let name = self.function_name(node);
+                let name = Self::function_name(node);
                 let aggregate = Functions::cached()
                     .get(&name)
                     .is_some_and(|f| f.aggregation || name.starts_with("window."));

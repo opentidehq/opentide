@@ -294,6 +294,22 @@ fn opens_nothing(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) 
     })
 }
 
+/// Whether a comment of the EQL `text` runs on to a later close, where there is one:
+/// Elasticsearch nests comments, and reads `/* a /* b */` as one that holds a `/*`, or, with
+/// another close after it, as one that holds the comment `/* b */` (#5052).
+fn runs_on(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) -> bool {
+    lexemes.iter().any(|l| {
+        let token = cut(text, l.start, l.end);
+        let inner = token.matches(open).count().saturating_sub(1);
+        if !token.starts_with(open) || inner == 0 {
+            return false;
+        }
+        let more = format!("{token}{}", format!(" {close}").repeat(inner));
+        super::lexeme_spans(LanguageId::Eql, &more)
+            .is_none_or(|read| read.first().is_none_or(|first| first.end != token.len()))
+    })
+}
+
 /// The rewrites of `text` that apply.
 pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -> Vec<Rewrite> {
     let mut out = Vec::new();
@@ -334,10 +350,10 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
     }
     // The close of a comment put in would close an opening mark before it, which
     // the lexer reads as text while nothing closes it (`*/*`, #4868).
-    if let Some((open, close)) = comments
-        .block
-        .filter(|marks| !opens_nothing(text, lexemes, *marks))
-    {
+    if let Some((open, close)) = comments.block.filter(|marks| {
+        !(opens_nothing(text, lexemes, *marks)
+            || language == LanguageId::Eql && runs_on(text, lexemes, *marks))
+    }) {
         let edits = gaps
             .iter()
             .map(|gap| Edit::insert(gap.end, format!("{open} {body} {close} ")));
@@ -1061,6 +1077,25 @@ mod tests {
         }
         let regex = "a = /x\\/*y/ | count()";
         assert!(names(LanguageId::Cql, regex).contains(&"block_comments"));
+    }
+
+    /// #5052: the close of a comment put in ended the nested comment before it, as it does in
+    /// Elasticsearch.
+    #[test]
+    fn a_nested_eql_comment_that_a_later_close_ends_gets_no_block_comment() {
+        for text in [
+            "/*/*/**/*/ ",
+            "any where /* a /* b */ true",
+            "/* /* a */ /* */ true",
+        ] {
+            let names = names(LanguageId::Eql, text);
+            assert!(!names.contains(&"block_comments"), "{text}: {names:?}");
+            assert!(names.contains(&"line_comments"), "{text}: {names:?}");
+        }
+        for text in ["any where /* a */ true", "any where /* a /* b */ c */ true"] {
+            let names = names(LanguageId::Eql, text);
+            assert!(names.contains(&"block_comments"), "{text}: {names:?}");
+        }
     }
 
     /// #4870, #4871, #4872: without the `\n`, a backtick alone finds another.

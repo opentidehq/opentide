@@ -94,6 +94,16 @@ kinds! {
 
 use SyntaxKind as K;
 
+/// The text of a dotted name, such as a `FUNCTION_NAME`, without the blanks and the comments
+/// between its parts.
+pub(crate) fn name_text(name: &SyntaxNode) -> String {
+    name.children_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+        .filter(|t| !matches!(t.kind(), K::WHITESPACE | K::COMMENT))
+        .map(|t| t.text().to_owned())
+        .collect()
+}
+
 impl SyntaxKind {
     /// Whether this is a token kind: the kinds below `ERROR`.
     #[cfg(test)]

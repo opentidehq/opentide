@@ -32,6 +32,8 @@ pub fn name_is_taken(why: &str) -> bool {
         "bitdefender_name_conflict",
         // Graph's words for a display name or alert title another rule holds.
         "with this name, title, or rule ID already exists",
+        // GravityZone's for an update; deploy gives a create's a code.
+        "A custom rule with this name already exists",
     ];
     codes.iter().any(|code| why.contains(code))
 }
