@@ -1229,7 +1229,8 @@ pub open spec fn asks_every(sort: Sort, sign: Sign) -> bool {
 }
 
 /// Whether a side stands so beside the constants: the modifier says beside how
-/// many of them. Without one it is one of them, and for `!=` every one.
+/// many of them. Without one it is one of them, and for `!=` every one. No
+/// operator of a list field takes a modifier, so an empty list asks for none.
 pub open spec fn compared(
     q: Asked,
     sort: Sort,
@@ -1240,7 +1241,7 @@ pub open spec fn compared(
 ) -> bool {
     let (not, every) = (op.sign is Ne, asks_every(sort, op.sign));
     let beside = |cs: Seq<Value>, each: bool|
-        if sort.may_be_empty && every {
+        if sort.may_be_empty && every && op.modifier is None {
             !(v is Missing) && forall|i: int|
                 0 <= i < listed(v).len() ==> stands(
                     q,

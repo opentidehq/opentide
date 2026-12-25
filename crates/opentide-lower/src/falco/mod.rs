@@ -17,6 +17,7 @@ mod list;
 pub mod meaning;
 mod number;
 mod pattern;
+mod stand;
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
