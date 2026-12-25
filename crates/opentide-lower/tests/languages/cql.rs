@@ -416,6 +416,7 @@ fn group_by_beside_an_aggregate_is_read_to_a_depth() {
             ("groupBy(o, function=[top(a), groupBy(f)])", true),
             ("groupBy(o, function=[head(1), groupBy(f)])", true),
             ("groupBy(o, function=[sort(a), groupBy(f)])", true),
+            ("groupBy(o, function=[groupBy(a), groupBy(f)])", true),
         ],
     );
 }
