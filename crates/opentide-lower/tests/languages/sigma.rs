@@ -258,6 +258,9 @@ fn what_is_refused_is_a_question() {
         assert_eq!(lowered.gave_up, None, "{entry}");
         let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
         let entry_says = &module["plans"]["main"]["where"];
-        assert!(entry_says["truth"]["box"].is_string(), "{entry}: {entry_says}");
+        assert!(
+            entry_says["truth"]["box"].is_string(),
+            "{entry}: {entry_says}"
+        );
     }
 }
