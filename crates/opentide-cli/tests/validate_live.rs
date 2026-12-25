@@ -1956,7 +1956,11 @@ fn a_stalled_tenant_stops_the_tenants_not_yet_started() {
 /// Runs `validate query --platform datadog --live --file …` in `ws` with the
 /// Datadog keys set.
 fn datadog_files(ws: &Path, files: &[&str]) -> Live {
-    let env = Env::from_pairs([("DD_API_KEY", "api"), ("DD_APP_KEY", "app")]);
+    let env = Env::from_pairs([
+        ("DD_API_KEY", "api"),
+        ("DD_APP_KEY", "app"),
+        ("OTHER_TOKEN", SECRET),
+    ]);
     let never = || false;
     run(
         &Args {
@@ -2474,7 +2478,7 @@ fn a_slow_datadog_query_file_and_hunt_are_found() {
     std::fs::write(
         ws.path().join("objects/rules/a.yaml"),
         format!(
-            "name: Failed logins\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+            "name: Failed logins {SECRET}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
              created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: d.\n\
              response:\n  alert_severity: High\n  procedure:\n    searches:\n      - purpose: \
              p\n        system: datadog\n        query: source:okta\nconfigurations:\n  datadog:\n    \
@@ -2512,7 +2516,8 @@ fn a_slow_datadog_query_file_and_hunt_are_found() {
             "objects/rules/a.yaml",
             15,
             Json::str(uuid),
-            "Failed logins",
+            // A secret in the rule's name never reaches the annotation.
+            "Failed logins ***: The query ran for 1.5s",
         ),
     ] {
         let live = datadog_files(ws.path(), files);
