@@ -1,0 +1,12 @@
+---
+source: crates/opentide-lower/tests/languages/../common/mod.rs
+---
+200 cases: 146 ran on both evaluators, 54 on the reference only
+     1  fit yaral:hop_step
+     9  function DateFormat
+     2  function Decoding
+     1  function Hash
+    18  function LetterCase
+     4  function RealFunction
+    19  function Regex
+     1  function Zone

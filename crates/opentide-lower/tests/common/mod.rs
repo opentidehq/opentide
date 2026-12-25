@@ -1,11 +1,14 @@
 //! What every language's lowering is held to: its profile against its
 //! catalogue ([`census`]), its rows against cases ([`cases`]), and its code
-//! against real queries ([`corpus`]).
+//! against real queries ([`corpus`]). A case's rows are those of the reference
+//! evaluator ([`run`]) and of the proved one ([`evaluate`]).
 #![expect(
     clippy::unwrap_used,
     clippy::panic,
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
+
+pub mod evaluate;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -204,9 +207,10 @@ fn run_part(cases: &[(&Case, Value)]) -> Vec<String> {
     lines
 }
 
-/// Every case gives its rows, and `tests/snapshots/` holds its module. The rows
-/// of the profile without a case are in the snapshot too: that list only
-/// shrinks.
+/// Every case gives its rows on both evaluators, and `tests/snapshots/` holds
+/// its module. The rows of the profile without a case are in the snapshot too:
+/// that list only shrinks. So is the number of cases that the proved evaluator
+/// can't answer.
 pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused>) {
     let cases = read_cases(&profile.language);
     let mut covered = BTreeSet::new();
@@ -228,7 +232,13 @@ pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused
         }
         run_on.push((case, module));
     }
-    let wrong = run(&run_on);
+    let (wrong, tally) = std::thread::scope(|scope| {
+        let proved = scope.spawn(|| evaluate::run(&run_on));
+        let mut wrong = run(&run_on);
+        let (said, tally) = proved.join().unwrap();
+        wrong.extend(said);
+        (wrong, tally)
+    });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let without: BTreeSet<String> = profile
         .rows()
@@ -237,6 +247,7 @@ pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused
         .filter(|name| !covered.contains(name))
         .collect();
     let without: Vec<String> = without.into_iter().collect();
+    snapshot(&profile.language, "evaluated", &tally.table());
     snapshot(&profile.language, "modules", &modules);
     snapshot(
         &profile.language,

@@ -1,0 +1,7 @@
+---
+source: crates/opentide-lower/tests/languages/../common/mod.rs
+---
+106 cases: 67 ran on both evaluators, 39 on the reference only
+    10  function LetterCase
+    14  function Regex
+    16  function Words

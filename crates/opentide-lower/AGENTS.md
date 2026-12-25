@@ -54,8 +54,12 @@ specification is silent.
 - `census`: the profile answers the ten questions, and every entry of the catalogue has a row or is
   excused with a reason; every row is a well-formed part of a module.
 - `cases`: `tests/cases/<language>.json` has queries, a log for each and the rows it gives, which the
-  specification's reference evaluator finds too. An open value that a case does not answer has to
-  give the same rows for each candidate. Write a case where a wrong lowering would give other rows:
+  specification's reference evaluator and `opentide_mir::evaluate` find too. An open value that a case
+  does not answer has to give the same rows for each candidate. `<language>__evaluated.snap` counts
+  the cases that `evaluate` can't answer yet, by what it lacks: those run on the reference only, and a
+  change that raises a count needs a reason. No module says what order its engine picks, so a case
+  whose rows depend on a pick is wrong: use `any_order` for a list, and a query that leaves one row to
+  keep for a limit without a sort. Write a case where a wrong lowering would give other rows:
   a missing field, the other letter case, a second value, a tie, an edge. `says` is what the rows
   rest on: `measured`, `documented` or `hand`.
 - `corpus`: every query of the corpora lowers, also cut short. The snapshot counts the boxes and open

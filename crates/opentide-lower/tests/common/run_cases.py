@@ -5,7 +5,7 @@
 Reads a list of `{"name", "module", "trace", "environment", "ids" or "rows", "any_order"}` and prints one line for
 each case whose module does not give what the case says, with every choice of the open values that
 the case does not answer. Prints `ran <n>` last, so that a run that stopped early is not taken for one that
-found nothing. It goes when `opentide-mir` can evaluate a module.
+found nothing. The same cases run on `opentide_mir::evaluate` (`evaluate.rs`). This goes when no case needs it.
 
 It does not call the reference's own `check`, which needs a package that is not Python's: `opentide-mir`
 has checked each module by then, and is proved to accept only a well-formed one.

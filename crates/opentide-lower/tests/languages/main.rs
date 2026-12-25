@@ -89,20 +89,32 @@ fn elastic_rules(
 mod runner {
     use std::sync::LazyLock;
 
-    use opentide_lower::form::{Op, Plan, Predicate, Term};
+    use opentide_lower::form::{Keys, Limit, Op, Order, Plan, Predicate, Term};
     use opentide_lower::profile::{Profile, Wrong};
     use opentide_lower::session::Session;
-    use opentide_lower::words::Truth;
+    use opentide_lower::words::{PastKeep, Truth};
 
-    use crate::common::{Case, run};
+    use crate::common::{Case, evaluate, run};
 
     static PROFILE: LazyLock<Result<Profile, Wrong>> =
         LazyLock::new(|| Profile::read(&["profile = \"toy/1\"\nlanguage = \"toy\""]));
 
-    fn said(expected: &str) -> Vec<String> {
+    /// What the reference says of a case, and what the proved evaluator says.
+    fn said(expected: &str) -> [Vec<String>; 2] {
+        said_of(&[1, 2], expected, |plan| plan)
+    }
+
+    /// The same for these values of `x`, with something more after the module's
+    /// filter.
+    fn said_of(x: &[i64], expected: &str, then: impl Fn(Plan) -> Plan) -> [Vec<String>; 2] {
+        let events: Vec<String> = x
+            .iter()
+            .map(|x| format!(r#"{{"fields": {{"x": {x}}}}}"#))
+            .collect();
         let case: Case = serde_json::from_str(&format!(
             r#"{{"name": "one", "query": "x", "covers": [], "says": "hand", "source": "-",
-                "events": [{{"fields": {{"x": 1}}}}, {{"fields": {{"x": 2}}}}], {expected}}}"#
+                "events": [{}], {expected}}}"#,
+            events.join(",")
         ))
         .unwrap();
         let test = Predicate::test(
@@ -113,16 +125,33 @@ mod runner {
         );
         let session = Session::new(PROFILE.as_ref().unwrap(), "x");
         let lowered = session
-            .finish(Plan::source(&["events".to_owned()]).filter(test))
+            .finish(then(Plan::source(&["events".to_owned()]).filter(test)))
             .unwrap();
         let module = serde_json::from_str(&lowered.module.write()).unwrap();
-        run(&[(&case, module)])
+        let cases = [(&case, module)];
+        [run(&cases), evaluate::run(&cases).0]
     }
 
     #[test]
     fn a_right_case_passes() {
-        assert_eq!(said(r#""ids": ["b"]"#), Vec::<String>::new());
-        assert_eq!(said(r#""rows": [{"x": 2}]"#), Vec::<String>::new());
+        for right in [r#""ids": ["b"]"#, r#""rows": [{"x": 2}]"#] {
+            assert_eq!(said(right), [const { Vec::<String>::new() }; 2], "{right}");
+        }
+    }
+
+    #[test]
+    fn a_run_that_fails_is_told_from_one_that_gives_no_row() {
+        // Two rows pass the filter, and one more than this lets through.
+        let fails = |plan: Plan| {
+            plan.keep(Limit::stated(1), Keys::None, Order::default())
+                .past(PastKeep::Fail)
+        };
+        let none = [const { Vec::<String>::new() }; 2];
+        assert_eq!(said_of(&[2, 3], r#""stops": true"#, fails), none);
+        assert_eq!(said_of(&[2], r#""ids": ["a"]"#, fails), none);
+        // A run that fails gives no row, and is still not one without rows.
+        let empty = said_of(&[2, 3], r#""rows": []"#, fails);
+        assert_eq!(empty.map(|of| of.len()), [1, 1]);
     }
 
     #[test]
@@ -133,7 +162,7 @@ mod runner {
             r#""rows": [{"x": 1}]"#,
             r#""stops": true"#,
         ] {
-            assert_eq!(said(wrong).len(), 1, "{wrong}");
+            assert_eq!(said(wrong).map(|of| of.len()), [1, 1], "{wrong}");
         }
     }
 }

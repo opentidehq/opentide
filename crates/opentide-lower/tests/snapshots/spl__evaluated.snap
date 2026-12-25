@@ -1,0 +1,11 @@
+---
+source: crates/opentide-lower/tests/languages/../common/mod.rs
+---
+227 cases: 172 ran on both evaluators, 55 on the reference only
+     5  function DateFormat
+     1  function Hash
+     2  function LetterCase
+     4  function RealFunction
+    36  function Regex
+     5  function Words
+     2  order spl:order
