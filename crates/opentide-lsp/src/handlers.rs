@@ -556,6 +556,8 @@ fn debug_stats(s: &Session) -> Value {
         "textCopies": s.text_copies.get(),
         "docPathKeys": s.doc_path_keys.get(),
         "engineAnalyses": s.engine_analyses.get(),
+        "catalogsStarted": crate::models::test_hooks::STARTED
+            .load(std::sync::atomic::Ordering::Relaxed),
         "catalogsBuilt": crate::models::test_hooks::BUILT
             .load(std::sync::atomic::Ordering::Relaxed),
         "catalogInstalled": opentide_analysis::catalog_is_workspace(),

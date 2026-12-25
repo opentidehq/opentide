@@ -4612,8 +4612,9 @@ mod tests {
 
     /// #4795: a session keeps built the fields of each root's own catalog, so
     /// roots that alternate parse neither again, and no other: not the one a
-    /// root had before, whichever root installed the new one first, nor those
-    /// of folders that went.
+    /// root had before, whichever root installed the new one first, nor one
+    /// kept by a root that went back to the engine's own, nor those of folders
+    /// that went.
     #[test]
     fn a_session_holds_the_fields_of_each_roots_catalog_alone() {
         let _turn = super::installation::turn();
@@ -4642,6 +4643,12 @@ mod tests {
         let third = install(&session, 0, "c");
         assert!(install(&session, 1, "c") == third);
         assert_eq!(session.held_fields.borrow().len(), 2);
+        session.use_field_catalog(Some(0), crate::models::compiled_in());
+        assert!(opentide_highlight::installed_tide_fields().is_none());
+        assert_eq!(
+            session.held_fields.borrow().keys().collect::<Vec<_>>(),
+            [&Some(1)]
+        );
         session.set_folders(Vec::new());
         assert!(session.held_fields.borrow().is_empty());
         opentide_analysis::install_catalog(&opentide_analysis::Catalog::default())

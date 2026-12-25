@@ -5269,8 +5269,16 @@ fn the_bundled_configuration_generates_no_catalog() {
     pull_all(&mut lsp, &texts);
     let typed = counts(&mut lsp);
     assert_eq!(typed["engineAnalyses"], OPEN + 1, "{typed}");
-    assert_eq!(typed["catalogsBuilt"], 0, "{typed}");
-    assert_eq!(typed["catalogInstalled"], false, "{typed}");
+    // The server's own threads work on after the first answers: watched for a
+    // while, whatever they begin.
+    let watched = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < watched {
+        pull_all(&mut lsp, &texts);
+        let later = counts(&mut lsp);
+        assert_eq!(later["catalogsStarted"], 0, "{later}");
+        assert_eq!(later["catalogInstalled"], false, "{later}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// #2169: a configuration of a root's own that changes nothing a catalog reads

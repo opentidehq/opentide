@@ -117,9 +117,8 @@ in `relatedInformation`, and the document `version` on a published set.
 
 `capabilities.experimental.opentide` says who runs the server:
 `{ host: { name, version } | null, engine, catalog: "models" | "host", configurationChecks, configurationSchemas, workspaceUpdates }`. `catalog` is
-`models` when the server generates the Tide field catalogs hover, completion
-and highlighting read from opentide's models for each root's configuration
-(#926), and `host` when the host supplied them; servers before #926 said
+`models` when the Tide field catalogs hover, completion and highlighting read
+come from opentide's models, for each root's configuration (#926), and `host` when the host supplied them; servers before #926 said
 `workspace` or `bundled`. `configurationSchemas` is always `true` since #926.
 `workspaceUpdates` is `true` when the server takes `opentide/didChangeWorkspace`
 (the release after 0.10.0 on); a client of an older server restarts it to give it a new

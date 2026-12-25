@@ -201,9 +201,9 @@ pub fn fields_catalog(version: &str, sources: &Sources) -> Json {
 /// an identifier that names no revision.
 ///
 /// The editor schema's `required` differs from the model's only at the root,
-/// by the keys the family adds ([`root_required`]), so these are the added
-/// keys that are the model's own fields and that it does not require. Read
-/// off the model as it is: an editor asks on every keystroke, and the first
+/// by the keys the family adds (`root_required`), all of them fields of the
+/// model, so these are the added keys the model does not require. Read off
+/// the model as it is: an editor asks on every keystroke, and the first
 /// answer is part of a first diagnostic.
 pub fn recommended_fields(identifier: &str) -> Vec<String> {
     let Some(model) = model_schema(identifier) else {
@@ -216,14 +216,9 @@ pub fn recommended_fields(identifier: &str) -> Vec<String> {
             .and_then(Value::as_array)
             .is_some_and(|keys| keys.iter().any(|required| required == key))
     };
-    let has = |key: &str| {
-        model
-            .get("properties")
-            .is_some_and(|properties| properties.get(key).is_some_and(Value::is_object))
-    };
     let mut found: Vec<String> = root_required(family)
         .iter()
-        .filter(|&&key| has(key) && !requires(key))
+        .filter(|&&key| !requires(key))
         .map(|&key| key.to_owned())
         .collect();
     found.sort();

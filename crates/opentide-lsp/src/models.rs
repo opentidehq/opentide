@@ -162,12 +162,13 @@ impl Generated {
 /// own when they hold the same.
 fn fill(slot: &Slot, config: &NodeRef) -> Arc<Catalog> {
     Arc::clone(slot.get_or_init(|| {
-        let catalog = build(&sources(config));
+        let mut catalog = Arc::new(build(&sources(config)));
         if holds_compiled_in(&catalog) {
-            compiled_in()
-        } else {
-            Arc::new(catalog)
+            catalog = compiled_in();
         }
+        #[cfg(all(debug_assertions, not(fuzzing)))]
+        test_hooks::BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        catalog
     }))
 }
 
@@ -236,11 +237,8 @@ impl FieldCatalog {
 /// with this engine's version.
 fn build(sources: &Sources) -> Catalog {
     #[cfg(all(debug_assertions, not(fuzzing)))]
-    test_hooks::hold();
-    let catalog = generate(sources);
-    #[cfg(all(debug_assertions, not(fuzzing)))]
-    test_hooks::BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    catalog
+    test_hooks::start();
+    generate(sources)
 }
 
 /// Debug builds: what lets a test have the catalogs arrive late (#2169).
@@ -248,16 +246,23 @@ fn build(sources: &Sources) -> Catalog {
 pub(crate) mod test_hooks {
     use std::sync::atomic::AtomicU64;
 
-    /// How many catalogs this process generated (`opentide/__stats`'s
-    /// `catalogsBuilt`).
+    /// How many catalogs this process began to generate (`opentide/__stats`'s
+    /// `catalogsStarted`), held ones included.
+    pub(crate) static STARTED: AtomicU64 = AtomicU64::new(0);
+
+    /// How many it generated and compared with the engine's own
+    /// (`catalogsBuilt`).
     pub(crate) static BUILT: AtomicU64 = AtomicU64::new(0);
 
+    /// Counts a catalog, and holds it.
+    ///
     /// With `OPENTIDE_LSP_HOLD_CATALOGS` set to a path, no catalog is
     /// generated before that path exists (two minutes at most): a test
     /// decides when the catalogs arrive, rather than race the threads that
     /// generate them. (The browser build reads no environment: it never
     /// waits.)
-    pub(crate) fn hold() {
+    pub(crate) fn start() {
+        STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some(path) = std::env::var_os("OPENTIDE_LSP_HOLD_CATALOGS") else {
             return;
         };

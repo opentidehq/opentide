@@ -62,7 +62,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// A session initialized on `root`, its field catalogs loaded.
+    /// A session initialized on `root`.
     pub fn start(root: &Path, capabilities: Capabilities) -> Self {
         let mut client = Self {
             session: MessageSession::new(),
