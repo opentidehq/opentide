@@ -263,6 +263,16 @@ fn a_finding_that_no_comment_may_allow_still_uses_it() {
 }
 
 #[test]
+fn a_finding_before_or_after_the_lines_does_not_use_a_comment() {
+    let text = "a: 1\nb: 2 # opentide:allow query_copied -- why\nc: 3\n";
+    for (line, unused) in [(1, 1), (2, 0), (3, 1)] {
+        let judged = judge(&comments(text), &[found("query_copied", line)], everything);
+        assert_eq!(judged.faults.len(), unused, "{line}");
+        assert_eq!(judged.allowed[0].is_none(), unused == 1, "{line}");
+    }
+}
+
+#[test]
 fn a_finding_of_no_lint_or_without_a_line_is_never_allowed() {
     let first = CATALOGUE.lints.keys().next().unwrap();
     let text = format!("a: 1 # opentide:allow {first} -- why\n");
