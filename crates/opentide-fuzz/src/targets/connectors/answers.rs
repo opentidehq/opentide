@@ -789,7 +789,7 @@ mod tests {
             ("microsoft_defender.rs", PlatformId::MicrosoftDefender),
             ("datadog.rs", PlatformId::Datadog),
             ("carbon_black.rs", PlatformId::CarbonBlackCloud),
-            ("sentinel_one.rs", PlatformId::SentinelOne),
+            ("sentinel_one/listed.rs", PlatformId::SentinelOne),
             ("crowdstrike.rs", PlatformId::Crowdstrike),
             ("bitdefender.rs", PlatformId::Bitdefender),
             ("graylog.rs", PlatformId::Graylog),
