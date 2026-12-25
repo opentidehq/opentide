@@ -352,9 +352,14 @@ fn usage_failures_name_the_option() {
     let ws = workspace(&[]);
     let missing = run(&ws, all(&[]), &[]);
     assert_eq!(missing.exit_code, 2);
-    assert_eq!(missing.usage.unwrap().code, UsageCode::MissingOption);
+    assert_eq!(
+        missing.usage.as_ref().unwrap().code,
+        UsageCode::MissingOption
+    );
+    assert_eq!(missing.usage.unwrap().code.as_str(), "usage_missing_option");
     let typo = run(&ws, all(&["PREVEW"]), &[]);
     let usage = typo.usage.unwrap();
+    assert_eq!(usage.code.as_str(), "usage_invalid_choice");
     assert_eq!(usage.code, UsageCode::InvalidChoice);
     assert_eq!(usage.suggestion.as_deref(), Some("PREVIEW"));
     let removed = run(
@@ -365,7 +370,24 @@ fn usage_failures_name_the_option() {
         },
         &[],
     );
-    assert_eq!(removed.usage.unwrap().code, UsageCode::InvalidValue);
+    let usage = removed.usage.unwrap();
+    assert_eq!(usage.code, UsageCode::InvalidValue);
+    assert_eq!(usage.code.as_str(), "usage_invalid_value");
+}
+
+/// The suggestion is for the first value that is no strategy; with none such,
+/// there is nothing to suggest.
+#[test]
+fn a_strategy_is_suggested_only_for_a_value_that_is_none() {
+    let suggest = |values: &[&str]| {
+        let values: Vec<String> = values.iter().map(|value| (*value).to_owned()).collect();
+        dry_run::strategy_suggestion(&values)
+    };
+    assert_eq!(suggest(&["preview, RELEASE", ""]), None);
+    assert_eq!(
+        suggest(&["release", "preview,PREVEW"]).as_deref(),
+        Some("PREVIEW")
+    );
 }
 
 #[test]
@@ -1037,4 +1059,190 @@ fn an_unreadable_record_fails_the_dry_run_only_where_the_run_records() {
     assert!(text(&refused, "changes").contains("\"fails\":true"));
     let read = outcome(false);
     assert_eq!(read.exit_code, 0, "{}", text(&read, "diagnostics"));
+}
+
+/// A failed plan still says which rule files it did not read.
+#[test]
+fn a_failed_plan_names_the_nested_rule_files_it_left_out() {
+    let ws = workspace(&[
+        (
+            "objects/rules/a.yaml",
+            "name: A\nmetadata:\n  uuid: 00000000-0000-4000-8000-00000000000a\n  schema: rule::1.0\n\
+             description: d\nconfigurations:\n  sentinel:\n    query: x\n",
+        ),
+        ("objects/rules/sub/b.yaml", "name: B\n"),
+    ]);
+    let outcome = run(&ws, all(&["PREVIEW"]), &[]);
+    assert_eq!(outcome.exit_code, 1);
+    let warnings = text(&outcome, "warnings");
+    assert!(warnings.contains("objects/rules/sub/b.yaml"), "{warnings}");
+}
+
+/// A rule the workspace index refuses (its `uuid` is a list) is listed with no
+/// payload, and the warning names its file.
+#[test]
+fn a_rule_the_index_refuses_has_no_payload() {
+    let id = "00000000-0000-4000-8000-00000000000a";
+    let body = rule(id, "microsoft_defender", "STAGING", &defender(""));
+    let ws = workspace(&[
+        (
+            ".opentide/configurations/platforms/microsoft_defender.toml",
+            DEFENDER,
+        ),
+        ("objects/rules/a.yaml", &format!("uuid: [x]\n{body}")),
+    ]);
+    let outcome = run(&ws, all(&["PREVIEW"]), &[]);
+    assert_eq!(text(&outcome, "payloads"), r#"{"microsoft_defender":[]}"#);
+    let warnings = text(&outcome, "warnings");
+    assert!(
+        warnings.contains(
+            "1 object file could not be read: objects/rules/a.yaml; opentide validate shows where"
+        ),
+        "{warnings}"
+    );
+}
+
+/// Object files of any family that do not read are counted and named.
+#[test]
+fn object_files_that_cannot_be_read_are_warned_about() {
+    let ws = workspace(&[
+        ("objects/threats/x.yaml", "a: [1,\n"),
+        ("objects/threats/y.yaml", "b: [1,\n"),
+    ]);
+    let outcome = run(&ws, all(&["PREVIEW"]), &[]);
+    assert_eq!(
+        text(&outcome, "warnings"),
+        r#"["2 object files could not be read: objects/threats/x.yaml, objects/threats/y.yaml; opentide validate shows where"]"#
+    );
+}
+
+/// A run that refused a rule and has nothing left for its `--platform` fails,
+/// and says both.
+#[test]
+fn a_platform_with_nothing_left_after_a_refusal_fails_and_says_so() {
+    let held = rule(
+        "00000000-0000-4000-8000-00000000000a",
+        "microsoft_defender",
+        "STAGING",
+        "    rule_id: 7\n",
+    );
+    let other = rule(
+        "00000000-0000-4000-8000-00000000000b",
+        "sentinel",
+        "STAGING",
+        "",
+    );
+    let narrowed = |files: &[(&str, &str)]| {
+        let ws = workspace(files);
+        run(
+            &ws,
+            Request {
+                platform: Some("microsoft_defender".to_owned()),
+                ..all(&["PREVIEW"])
+            },
+            &[],
+        )
+    };
+    let platforms = [
+        (
+            ".opentide/configurations/platforms/microsoft_defender.toml",
+            DEFENDER,
+        ),
+        (
+            ".opentide/configurations/platforms/sentinel.toml",
+            "[platform]\nenabled = true\n",
+        ),
+        ("objects/rules/b.yaml", other.as_str()),
+    ];
+    let clean = narrowed(&platforms);
+    assert_eq!(clean.exit_code, 0);
+    assert_eq!(
+        text(&clean, "message"),
+        "\"No rules to deploy for this platform\""
+    );
+    let mut files = platforms.to_vec();
+    files.push(("objects/rules/a.yaml", held.as_str()));
+    let refused = narrowed(&files);
+    assert_eq!(refused.exit_code, 1);
+    assert_eq!(text(&refused, "status"), "\"failed\"");
+    assert_eq!(
+        text(&refused, "message"),
+        "\"No rules to deploy for this platform; planning reported rule errors\""
+    );
+}
+
+/// The statuses left out are counted, the most common first.
+#[test]
+fn left_out_statuses_are_listed_by_count() {
+    let block = |n: u8, status: &str| {
+        rule(
+            &format!("00000000-0000-4000-8000-00000000000{n}"),
+            "sentinel",
+            status,
+            "",
+        )
+    };
+    let [a, b, c] = [
+        block(1, "PRODUCTION"),
+        block(2, "DISABLED"),
+        block(3, "DISABLED"),
+    ];
+    let ws = workspace(&[
+        (
+            ".opentide/configurations/platforms/sentinel.toml",
+            "[platform]\nenabled = true\n",
+        ),
+        ("objects/rules/a.yaml", &a),
+        ("objects/rules/b.yaml", &b),
+        ("objects/rules/c.yaml", &c),
+    ]);
+    let outcome = run(
+        &ws,
+        Request {
+            keep_deprecated: Some(true),
+            ..all(&["PREVIEW"])
+        },
+        &[],
+    );
+    assert_eq!(
+        outcome.outcome_line.as_deref(),
+        Some(
+            "No rule has a status PREVIEW deploys · 3 rules left out: 2 in DISABLED, 1 in PRODUCTION"
+        )
+    );
+}
+
+/// The advice names the one status that would deploy the rule, or says that
+/// no configured status does.
+#[test]
+fn the_advice_names_the_statuses_the_workspace_configures() {
+    let status = |name: &str, strategy: &str| {
+        format!("[[statuses]]\nname = \"{name}\"\ndescription = \"d\"\nstrategy = \"{strategy}\"\n")
+    };
+    let file = rule(
+        "00000000-0000-4000-8000-00000000000a",
+        "sentinel",
+        "PRODUCTION",
+        "",
+    );
+    let advice = |deployment: &str| {
+        let ws = workspace(&[
+            (
+                ".opentide/configurations/platforms/sentinel.toml",
+                "[platform]\nenabled = true\n",
+            ),
+            (".opentide/configurations/deployment.toml", deployment),
+            ("objects/rules/a.yaml", &file),
+        ]);
+        text(&run(&ws, all(&["PREVIEW"]), &[]), "advice")
+    };
+    let production = status("PRODUCTION", "RELEASE");
+    assert_eq!(
+        advice(&format!("{production}{}", status("STAGING", "PREVIEW"))),
+        "\"set a platform block's status to STAGING for PREVIEW to deploy it\""
+    );
+    assert_eq!(
+        advice(&production),
+        "\"no configured status deploys with PREVIEW\""
+    );
 }

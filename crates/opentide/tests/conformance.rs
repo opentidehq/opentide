@@ -627,6 +627,43 @@ fn standalone_plan(root: &Path) -> Value {
     })
 }
 
+/// The operations that wait: a client tries again after a gateway's error and a closed connection.
+const RETRIED: [&str; 2] = ["query-lab-gateway", "query-closed"];
+
+/// Leaves the operations of a plan that [`RETRIED`] names, or the others.
+fn keep_operations(plan: &mut Value, retried: bool) {
+    let operations = plan["operations"].as_array_mut().unwrap();
+    operations.retain(|operation| {
+        let name = operation["name"].as_str().unwrap();
+        RETRIED.contains(&name) == retried
+    });
+    assert!(
+        !retried || operations.len() == RETRIED.len(),
+        "one was renamed"
+    );
+}
+
+/// Apart from the others, whose seconds would add up to more than a pull request runs (#5329).
+#[test]
+fn the_rust_runner_writes_the_documents_of_retried_queries() {
+    if std::env::var_os(PLAN_ENV).is_some() {
+        return; // The driven run writes every document, in the test below.
+    }
+    let corpus = common::tide_corpus();
+    let scratch = tempfile::tempdir().unwrap();
+    let mut plan = standalone_plan(corpus.path());
+    keep_operations(&mut plan, true);
+    let stand_ins = start_stand_ins(&mut plan);
+    let written = run_plan(&plan, scratch.path(), false);
+    drop(stand_ins);
+    assert_eq!(written.len(), RETRIED.len());
+    for path in &written {
+        let document: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(document["error"].is_object(), "{document}");
+    }
+}
+
 #[test]
 fn the_rust_runner_writes_every_document() {
     let corpus = common::tide_corpus();
@@ -637,11 +674,11 @@ fn the_rust_runner_writes_every_document() {
             PathBuf::from(std::env::var_os(OUT_ENV).expect("OPENTIDE_CONFORMANCE_OUT")),
             true,
         ),
-        None => (
-            standalone_plan(corpus.path()),
-            scratch.path().to_path_buf(),
-            false,
-        ),
+        None => {
+            let mut plan = standalone_plan(corpus.path());
+            keep_operations(&mut plan, false);
+            (plan, scratch.path().to_path_buf(), false)
+        }
     };
     let diverge = std::env::var_os(DIVERGE_ENV).is_some_and(|v| !v.is_empty());
     let stand_ins = if driven {

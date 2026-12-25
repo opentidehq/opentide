@@ -673,4 +673,97 @@ mod tests {
             Err("the file uses line breaks other than LF or CRLF; remove the keys by hand".into())
         );
     }
+
+    /// A quoted id that runs over two lines goes with both of them.
+    #[test]
+    fn an_id_written_over_two_lines_goes_with_both() {
+        let text =
+            "configurations:\n  splunk:\n    rule_id::prod: \"a\n      b\"\n    enabled: true\n";
+        let (rule, edited) = plan(Path::new("r.yaml"), text);
+        assert!(rule.errors.is_empty(), "{rule:?}");
+        assert_eq!(
+            edited.as_deref(),
+            Some("configurations:\n  splunk:\n    enabled: true\n")
+        );
+    }
+
+    /// A file that says `rule_id` and has no id key in a platform block is
+    /// left alone, with no failure, and needs no uuid.
+    #[test]
+    fn a_file_that_names_rule_id_outside_an_id_key_is_left_alone() {
+        for text in [
+            "name: the rule_id report\n",
+            "name: r\nconfigurations: [rule_id]\n",
+            "configurations:\n  sentinel_one:\n    query: rule_id\n",
+        ] {
+            let (rule, edited) = plan(Path::new("r.yaml"), text);
+            assert!(rule.errors.is_empty(), "{text}: {rule:?}");
+            assert!(rule.removed.is_empty(), "{text}: {rule:?}");
+            assert_eq!(edited, None, "{text}");
+        }
+    }
+
+    /// Ids for a platform that keeps them need a rule uuid.
+    #[test]
+    fn a_uuid_that_is_no_text_or_number_is_refused() {
+        let text = "metadata:\n  uuid: true\nconfigurations:\n  sentinel_one:\n    \
+                    rule_id::prod: 1\n";
+        let (rule, edited) = plan(Path::new("r.yaml"), text);
+        assert_eq!(edited, None);
+        assert_eq!(
+            rule.errors,
+            [(
+                "invalid_uuid",
+                "metadata.uuid true is not a UUID".to_owned()
+            )]
+        );
+    }
+
+    /// The reasons an edit is refused: line breaks it cannot split, a result
+    /// that does not parse, and one that would leave no document.
+    #[test]
+    fn an_edit_that_cannot_be_made_is_refused() {
+        let refused = |text: &str| {
+            let (rule, edited) = plan(Path::new("r.yaml"), text);
+            assert_eq!(edited, None, "{text:?}");
+            let [(code, message)] = rule.errors.as_slice() else {
+                panic!("one failure: {rule:?}");
+            };
+            assert_eq!(*code, "external_id_shape", "{text:?}");
+            message.clone()
+        };
+        assert_eq!(
+            refused("configurations:\r  splunk:\r    rule_id::prod: a\r"),
+            "the file uses line breaks other than LF or CRLF; remove the keys by hand"
+        );
+        // The closing brace goes with the key's line, and the rest does not parse.
+        let unclosed = "configurations:\n  splunk: {query: q,\n    rule_id::prod: a}\n";
+        // The whole document is on the key's line.
+        let one_line = "{configurations: {splunk: {rule_id::prod: a}}}\n";
+        for text in [unclosed, one_line] {
+            assert_eq!(
+                refused(text),
+                "configurations.splunk.rule_id::prod cannot be removed without rewriting other \
+                 content (flow-style block?); remove the keys by hand"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shard_that_cannot_be_read_fails_the_rule() {
+        let uuid = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
+        let fs = crate::MemoryFs::new();
+        fs.write(format!("/ws/.opentide/states/deployment/{uuid}.json"), "{");
+        let text = format!(
+            "metadata:\n  uuid: {uuid}\nconfigurations:\n  sentinel_one:\n    rule_id::prod: 1\n    query: q\n"
+        );
+        let (mut rule, _) = plan(Path::new("r.yaml"), &text);
+        assert!(rule.errors.is_empty(), "{rule:?}");
+        assert!(check_shard(&mut rule, &fs, Path::new("/ws")).is_none());
+        let [(code, message)] = rule.errors.as_slice() else {
+            panic!("one failure: {rule:?}");
+        };
+        assert_eq!(*code, "deployment_state_shape");
+        assert!(message.contains(&format!("{uuid}.json")), "{message}");
+    }
 }

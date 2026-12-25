@@ -8,6 +8,7 @@
 
 use foldhash::HashMap;
 use std::sync::OnceLock;
+use vstd::prelude::*;
 
 opentide_parse::kinds! {
     /// A token or node kind of the KQL tree, spelled as rust-analyzer spells
@@ -297,20 +298,24 @@ opentide_parse::kinds! {
 
 use SyntaxKind as K;
 
+#[verus_verify]
 impl SyntaxKind {
-    /// Whether this is a token kind: the kinds below `ERROR`.
-    pub const fn is_token(self) -> bool {
-        (self as u16) < K::ERROR as u16
-    }
-
     /// Whether a word of this kind is a name where the grammar wants one:
     /// every keyword and word operator (the lexer cannot tell, as the
     /// grammar of a pipe is not the grammar of an expression).
+    #[verus_spec(r => ensures r == crate::grammar::wordy(self.code()))]
     pub const fn is_word(self) -> bool {
         matches!(
             self,
             K::IDENT | K::BOOLEAN | K::NULL_KW | K::CMP_OP | K::SET_OP | K::BETWEEN_OP
         ) || (self as u16 >= K::LET_KW as u16 && self as u16 <= K::REGEX_KW as u16)
+    }
+}
+
+impl SyntaxKind {
+    /// Whether this is a token kind: the kinds below `ERROR`.
+    pub const fn is_token(self) -> bool {
+        (self as u16) < K::ERROR as u16
     }
 
     /// How an error message spells the token the parser expected: its text,

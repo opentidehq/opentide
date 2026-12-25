@@ -27,8 +27,8 @@ use opentide_cli::json::Json;
 use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
 use opentide_connectors::connector::{
-    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, DeployError, DeployOutcome,
-    DeployRequest, Deployer, Expect, Operation, Platform, TenantContext, deploying,
+    Audit, AuditError, AuditRequest, AuditState, Auditor, BoxFuture, DeployError, DeployEvent,
+    DeployOutcome, DeployRequest, Deployer, Expect, Operation, Platform, TenantContext, deploying,
 };
 use opentide_connectors::drift::{Difference, Kind};
 use opentide_connectors::{ConnectorError, Registry};
@@ -60,6 +60,14 @@ struct Stand {
     answers: Mutex<HashMap<String, VecDeque<Answer>>>,
     refuse: Vec<String>,
     begun: AtomicUsize,
+    /// Run once, on the first write: what changes while the run sends.
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The id the tenant gives a written rule.
+    gives: Option<&'static str>,
+    /// What each write says it did.
+    events: Vec<DeployEvent>,
+    /// The expected body of each read.
+    expected: Mutex<Vec<Json>>,
 }
 
 impl Stand {
@@ -72,6 +80,10 @@ impl Stand {
             answers: Mutex::default(),
             refuse: Vec::new(),
             begun: AtomicUsize::new(0),
+            meanwhile: Mutex::default(),
+            gives: None,
+            events: Vec::new(),
+            expected: Mutex::default(),
         }
     }
 
@@ -107,6 +119,10 @@ impl Deployer for Stand {
             .unwrap()
             .push((request.rule_id.clone(), request.operation));
         let refused = self.refuse.contains(&request.rule_id);
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         deploying(async move {
             if refused {
                 Err(ConnectorError::Refused {
@@ -117,7 +133,10 @@ impl Deployer for Stand {
                     status: Some(400),
                 })
             } else {
-                Ok(DeployOutcome::new(None, request.operation))
+                let id = self.gives.map(str::to_owned);
+                let mut done = DeployOutcome::new(id, request.operation);
+                done.events.clone_from(&self.events);
+                Ok(done)
             }
         })
     }
@@ -137,6 +156,7 @@ impl Auditor for Stand {
             .lock()
             .unwrap()
             .push((request.rule_id.clone(), request.expect == Expect::Absent));
+        self.expected.lock().unwrap().push(request.body.clone());
         let answer = {
             let mut answers = self.answers.lock().unwrap();
             match answers.get_mut(&request.rule_id) {
@@ -879,4 +899,107 @@ fn a_failure_of_the_tenant_ends_its_reads_and_leaves_every_rule_unreadable() {
             Some("credentials refused (HTTP 403)")
         );
     }
+}
+
+/// A run a rule failed keeps its failure under `--strict`: an unverified
+/// rule is a warning beside it, not the reason the run failed.
+#[test]
+fn strict_keeps_the_failure_of_a_run_that_already_failed() {
+    let ws = splunk_three();
+    let mut stand = Stand::new("splunk", true).answering(C, vec![Answer::Missing]);
+    stand.refuse = vec!["Second".to_owned()];
+    let (registry, _) = registry(stand);
+    let args = Args {
+        strict: true,
+        pace: recording().0,
+        ..args("splunk")
+    };
+    let (sent, text) = deploy(ws.path(), &args, &registry);
+    assert_eq!(sent.result.status, Status::Failed, "{text}");
+    assert_eq!(sent.result.failure.code.as_deref(), Some("issues_found"));
+    assert!(
+        sent.result
+            .message
+            .as_deref()
+            .unwrap()
+            .starts_with("Deployment failed"),
+        "{:?}",
+        sent.result.message
+    );
+    assert!(
+        sent.result
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("deploy_unverified: ")),
+        "{:?}",
+        sent.result.warnings
+    );
+}
+
+/// The rows' verification and the reason of each.
+fn read_backs(sent: &Sent) -> Vec<(String, String)> {
+    rows(sent)
+        .iter()
+        .map(|row| {
+            let text = |key| {
+                row.get(key)
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            (text("verification"), text("verify_reason"))
+        })
+        .collect()
+}
+
+/// A rule file that stops reading while the run sends: the expected bodies
+/// cannot be compiled, and each row says so instead of being verified.
+#[test]
+fn bodies_that_cannot_be_compiled_after_the_writes_are_unreadable() {
+    let ws = splunk_three();
+    let file = ws.path().join("objects/rules/b.yaml");
+    let stand = Stand::new("splunk", true);
+    *stand.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        std::fs::write(file, "- not a rule\n").unwrap();
+    }));
+    let (registry, stand) = registry(stand);
+    let (sent, text) = deploy(ws.path(), &args("splunk"), &registry);
+    assert!(stand.reads.lock().unwrap().is_empty(), "{text}");
+    let read = read_backs(&sent);
+    assert_eq!(read.len(), 3, "{text}");
+    assert!(
+        read.iter().all(|(verdict, reason)| verdict == "unreadable"
+            && reason.starts_with("the expected bodies could not be compiled: ")
+            && reason.ends_with(B)),
+        "{read:?}"
+    );
+}
+
+/// The stop bound an update left on the rule is part of what the rule is
+/// expected to be, not a difference.
+#[test]
+fn a_stop_bound_the_run_kept_is_expected_of_the_rule() {
+    let block = "  crowdstrike:\n    schema: platform::crowdstrike::1.0\n    status: STAGING\n    \
+                 schedule:\n      frequency: 1h\n      lookback: 2h\n    query: 'aid=*'\n    \
+                 details:\n      trigger: verbose\n      outcome: detection\n";
+    let ws = workspace(
+        "crowdstrike",
+        "api = \"EU-1\"\nclient_id = \"id\"\nclient_secret = \"secret\"\ncustomer_id = \
+         \"0123456789ABCDEF-12\"\n",
+        &[("a.yaml", "Kept", A, block)],
+    );
+    let mut stand = Stand::new("crowdstrike", true);
+    stand.gives = Some("cs-1");
+    let mut kept = DeployEvent::new(opentide_connectors::crowdstrike::STOP_BOUND_KEPT);
+    kept.fields = vec![("stop_on".to_owned(), "2027-01-01T00:00:00Z".to_owned())];
+    stand.events = vec![kept];
+    let (registry, stand) = registry(stand);
+    let (sent, text) = deploy(ws.path(), &args("crowdstrike"), &registry);
+    assert_eq!(verification_counts(&sent), [1, 0, 0, 0], "{text}");
+    let expected = stand.expected.lock().unwrap();
+    let body = expected[0].to_compact();
+    assert!(
+        body.contains("\"stop_on\":\"2027-01-01T00:00:00Z\""),
+        "{body}"
+    );
 }

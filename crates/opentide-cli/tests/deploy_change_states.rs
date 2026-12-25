@@ -1254,3 +1254,291 @@ fn the_command_line_interrupted_removes_the_stale_file() {
     assert_eq!(ran.code, 130, "{}", ran.stderr);
     assert!(!ws.path().join(OUTPUT).exists());
 }
+
+/// The command's code and message.
+fn failure(report: &Report) -> (&str, &str) {
+    let failure = report.outcome.failure.as_ref().unwrap();
+    (failure.code.as_str(), failure.message.as_str())
+}
+
+/// `--forge` names one of three forges: another is refused by name, and no
+/// file is written.
+#[test]
+fn an_unknown_forge_is_refused_by_name() {
+    let ws = workspace();
+    let report = ask(ws.path(), Some("bitbucket"), &[]);
+    assert_eq!(
+        failure(&report),
+        (
+            "change_forge_unknown",
+            "--forge bitbucket: not github, gitlab or azure"
+        )
+    );
+    assert!(!ws.path().join(OUTPUT).exists());
+}
+
+/// A failed run removes the earlier answer; when what is at `--output` does
+/// not read, it says so too and leaves it.
+#[test]
+fn a_failed_run_says_when_the_output_cannot_be_read() {
+    let ws = workspace();
+    std::fs::create_dir_all(ws.path().join(OUTPUT).join("held")).unwrap();
+    let report = ask(ws.path(), Some("bitbucket"), &[]);
+    let (_, message) = failure(&report);
+    assert!(
+        message.starts_with("--forge bitbucket: not github, gitlab or azure; ")
+            && message.contains("change-states.json could not be read ("),
+        "{message}"
+    );
+    assert!(ws.path().join(OUTPUT).join("held").is_dir());
+}
+
+/// The file is written beside `--output` and renamed over it: a rename that
+/// fails is reported, and the partial file is removed.
+#[test]
+fn an_output_that_cannot_be_replaced_leaves_no_partial_file() {
+    let ws = workspace();
+    std::fs::create_dir_all(ws.path().join(OUTPUT).join("held")).unwrap();
+    let report = ask(ws.path(), Some("github"), &[]);
+    let (code, message) = failure(&report);
+    assert_eq!(code, "change_states_unanswered");
+    assert!(
+        message.contains("change-states.json could not be written ("),
+        "{message}"
+    );
+    let left: Vec<_> = std::fs::read_dir(ws.path().join("out"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["change-states.json"]);
+}
+
+/// Records that cannot be listed are not "no change to ask about": the run
+/// fails.
+#[test]
+fn a_records_folder_that_cannot_be_listed_writes_no_file() {
+    let ws = workspace();
+    std::fs::create_dir_all(ws.path().join(".opentide/inflight")).unwrap();
+    std::fs::write(ws.path().join(".opentide/inflight/deployment"), "x").unwrap();
+    write_stale(ws.path());
+    let report = ask(ws.path(), Some("github"), &[]);
+    let message = assert_no_file(&report, ws.path());
+    assert!(
+        message.contains("deployment could not be read ("),
+        "{message}"
+    );
+}
+
+/// Ctrl-C between two questions: no further request is sent and no file is
+/// written.
+#[test]
+fn ctrl_c_between_two_changes_asks_no_more() {
+    let ws = workspace();
+    write_record(
+        ws.path(),
+        UUID,
+        &[change("github", 41), change("github", 42)],
+    );
+    let forge = Stand::new();
+    forge.answer(
+        "/repos/acme/detections/pulls/41",
+        ("authorization", "Bearer gh-token"),
+        &github_pr(41, "closed", false, "main"),
+    );
+    // Asked before the run, then before each change.
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let interrupted = || calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2;
+
+    let api = forge.server.uri();
+    let report = ask_with(
+        ws.path(),
+        Some("github"),
+        &github_env(&api),
+        OUTPUT,
+        &interrupted,
+        Duration::from_secs(300),
+    );
+
+    assert_eq!(forge.requests().len(), 1);
+    let message = assert_no_file(&report, ws.path());
+    assert!(
+        message.contains("interrupted before every change was asked"),
+        "{message}"
+    );
+}
+
+/// The check of the repository, asked when every change is unknown, stops at
+/// the time limit too.
+#[test]
+fn a_repository_that_does_not_answer_in_time_writes_no_file() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    let forge = Stand::new();
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/detections/pulls/41"))
+            .respond_with(ResponseTemplate::new(404)),
+    );
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/detections"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5))),
+    );
+
+    let api = forge.server.uri();
+    let report = ask_with(
+        ws.path(),
+        Some("github"),
+        &github_env(&api),
+        OUTPUT,
+        &|| false,
+        Duration::from_secs(1),
+    );
+
+    let message = assert_no_file(&report, ws.path());
+    assert!(
+        message.contains("not done answering after 1 seconds"),
+        "{message}"
+    );
+}
+
+/// On Azure DevOps a repository the token may not read is said in Azure's
+/// words.
+#[test]
+fn every_change_unknown_on_azure_names_the_build_services_access() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("azure", 12)]);
+    let forge = Stand::new();
+    let repository = format!("/org/project/_apis/git/repositories/{REPOSITORY_ID}");
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path(format!("{repository}/pullrequests/12")))
+            .respond_with(ResponseTemplate::new(404)),
+    );
+    forge.mount(
+        Mock::given(method("GET"))
+            .and(path(repository))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1),
+    );
+
+    let collection = format!("{}/org/", forge.server.uri());
+    let report = ask(
+        ws.path(),
+        Some("azure"),
+        &[
+            ("SYSTEM_COLLECTIONURI", &collection),
+            ("SYSTEM_TEAMPROJECT", "project"),
+            ("BUILD_REPOSITORY_ID", REPOSITORY_ID),
+            ("SYSTEM_ACCESSTOKEN", "az-tok"),
+            ("OPENTIDE_DEFAULT_BRANCH", "main"),
+        ],
+    );
+
+    forge.verify();
+    let message = assert_no_file(&report, ws.path());
+    assert!(
+        message.ends_with(
+            "HTTP 401 for the repository itself: the token may not read it; the build service \
+             account needs read access to the repository"
+        ),
+        "{message}"
+    );
+}
+
+/// A request made from a thread that drives async work is refused by the
+/// runtime: an error, never an empty answer.
+#[test]
+fn a_question_the_runtime_refuses_says_the_request_stopped() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    let forge = Stand::new();
+    let api = forge.server.uri();
+
+    let report = opentide_connectors::runtime::block_on(async {
+        ask(ws.path(), Some("github"), &github_env(&api))
+    })
+    .unwrap();
+
+    assert!(forge.requests().is_empty());
+    let message = assert_no_file(&report, ws.path());
+    assert_eq!(
+        message,
+        "the request for github change 41 stopped unexpectedly"
+    );
+}
+
+/// GitLab's project id is a number; anything else is refused before the
+/// token is sent.
+#[test]
+fn a_gitlab_project_that_is_no_id_sends_no_request() {
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("gitlab", 7)]);
+    let forge = Stand::new();
+    let api = format!("{}/api/v4", forge.server.uri());
+    let report = ask(
+        ws.path(),
+        Some("gitlab"),
+        &[
+            ("CI_API_V4_URL", api.as_str()),
+            ("CI_PROJECT_ID", "acme/detections"),
+            ("CI_JOB_TOKEN", "job-tok"),
+        ],
+    );
+
+    assert!(forge.requests().is_empty());
+    let message = assert_no_file(&report, ws.path());
+    assert_eq!(
+        message,
+        "CI_PROJECT_ID is \"acme/detections\", not a project id"
+    );
+}
+
+/// A forge on another machine is asked through `--proxy`.
+#[test]
+fn a_forge_elsewhere_is_asked_through_the_proxy() {
+    use std::io::{BufRead as _, Write as _};
+
+    let ws = workspace();
+    write_record(ws.path(), UUID, &[change("github", 41)]);
+    // A proxy that notes what it is asked to reach, and refuses it.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
+    let (seen, asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(&stream)
+                .read_line(&mut line)
+                .unwrap();
+            let _ = seen.send(line);
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+        }
+    });
+    let env = Env::from_pairs(
+        github_env("https://forge.example.invalid")
+            .map(|(name, value)| (name.to_owned(), value.to_owned())),
+    );
+
+    let report = report(
+        &Args {
+            forge: Some("github".to_owned()),
+            output: OUTPUT.to_owned(),
+        },
+        &Context {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &env,
+            cwd: ws.path(),
+            proxy: Some(&proxy),
+            interrupted: &|| false,
+            time_limit: Duration::from_secs(1),
+        },
+    );
+
+    assert_eq!(
+        asked.recv_timeout(Duration::from_secs(1)).ok().as_deref(),
+        Some("CONNECT forge.example.invalid:443 HTTP/1.1\r\n")
+    );
+    assert_no_file(&report, ws.path());
+}
