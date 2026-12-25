@@ -201,7 +201,7 @@ Write the comment in one of three places:
 | Alone on a line | The next line that is neither blank nor a comment |
 | On the key that holds a query | The whole query |
 
-- Name several codes with commas: `# opentide:allow kql_wildcard_table, kql_leading_wildcard -- <reason>`. A [group](#groups) is not accepted.
+- Name several codes with commas: `# opentide:allow kql_unscoped_search, kql_leading_wildcard -- <reason>`. A [group](#groups) is not accepted.
 - A comment without a reason allows nothing, and is `allow_reason_missing`. A misspelt code is `allow_code_unknown`.
 - `allow_unused` tells you when the finding is gone, so you can delete the comment. It is not reported when the lint did not run.
 - A finding about something absent is at the nearest key: `metadata` for a missing author, the first line for a missing `response`. One about the file's name is at `name`, and `--fix` does not rename a file whose comment allows it.
@@ -336,6 +336,7 @@ codes = { evasion = "error" }
 - When several entries match, the last one that sets the code decides.
 - An entry in your file replaces the one of the same `name` in a shared configuration folder.
 - `uses` matches nothing yet: opentide does not read what a query does. `lint --verbose` says so.
+- `tenants` applies to nothing in the browser editor, which does not know where a rule deploys.
 - `allow = false` marks a level nobody may lift in the object's own file: an [allow comment](#allow-one-finding) does nothing there.
 
 ### See what applies

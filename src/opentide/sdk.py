@@ -57,9 +57,7 @@ Document = dict[str, Any]
 ValidateCheck = Literal[
     "id-uniqueness", "uuid-format", "schema", "cve", "sharing-config", "configuration", "queries"
 ]
-LintCheckName = Literal[
-    "filenames", "metadata", "recommended", "placeholders", "queries", "rules"
-]
+LintCheckName = Literal["filenames", "metadata", "recommended", "placeholders", "queries", "rules"]
 QueriesMode = Literal["error", "warn", "off"]
 StrategyName = Literal["PREVIEW", "RELEASE"]
 OperationName = Literal["create", "update", "disable", "delete"]
