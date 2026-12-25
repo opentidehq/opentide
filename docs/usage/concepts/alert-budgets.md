@@ -207,7 +207,7 @@ A catalogue that turns the gate on already has noisy rules. Two things keep that
 
 Turning on `breach = "error"` on a catalogue you have never measured is how a gate gets switched off again a week later. Adopt it in this order. Each step is a pull request or a command a person reads; none of them blocks anyone until the last.
 
-1. **Start with the bundled default.** It measures and reports and fails nothing. Run `opentide setup ci`, which adds one backtest step per enabled platform on pull requests ([CI/CD](../workflows/ci-cd.md#backtest-on-pull-requests)), and give each tenant a read-only credential for backtests ([Configuration](../configuration.md#a-read-only-credential-for-backtests)). The first runs are comments on pull requests, not red builds.
+1. **Start with the bundled default.** It measures and reports and fails nothing. Run `opentide setup ci`, which adds one backtest step per enabled platform on pull requests ([CI/CD](../workflows/ci-cd-nightly.md#backtest-on-pull-requests)), and give each tenant a read-only credential for backtests ([Configuration](../configuration.md#a-read-only-credential-for-backtests)). The first runs are comments on pull requests, not red builds.
 2. **Read a week of reports.** Look at three things: which rules are `over` and by how much, how many results are `unreachable` or `incomplete` (a credential nobody set, a retention that is shorter than a rule's lookback), and the fidelity of the platforms you care about. An `unreachable` tenant fails once the gate is on, so fix the credentials now.
 3. **Measure the debt.** `opentide backtest --all` measures every rule against its budget with no base, so nothing is grandfathered: every rule over budget is `over`. That is the list a team burns down. Run it where a person reads it, and write it down.
 
@@ -334,7 +334,7 @@ A Splunk rule is recognised as risk-based from its search, because the block has
 
 - [`opentide backtest`](../../cli/backtest.md): the command, its flags and its output.
 - [Configuration: backtest budget](../configuration.md#backtest-budget): every key of `backtest.toml` and its validation codes.
-- [CI/CD: backtest on pull requests](../workflows/ci-cd.md#backtest-on-pull-requests): the generated step.
+- [CI/CD: backtest on pull requests](../workflows/ci-cd-nightly.md#backtest-on-pull-requests): the generated step.
 - [Statuses, strategies and tenants](./statuses-and-strategies.md): why a rule is measured where its release deploys it.
 - [Platforms](./platforms.md): which platforms can deploy, validate and query.
 - [RFC 0023](https://github.com/opentidehq/specifications/blob/main/rfcs/0023-backtesting-and-alert-budgets.md) and [`specs/backtest.md`](https://github.com/opentidehq/specifications/blob/main/specs/backtest.md): the rationale, the research and the normative text.

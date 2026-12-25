@@ -165,4 +165,4 @@ The command reads telemetry and saves no search or rule. Splunk runs a one-shot 
 
 - [`opentide validate query`](./validate.md) — check that rule queries run, in CI
 - MCP [`run_query`](../mcp/tools.md#run_query) — the same query from an agent
-- [`DetectionRule.run_query`](../sdk/models.md#delegation-methods) — the same from Python
+- [SDK workspace](../sdk/workspace.md) — the same from Python

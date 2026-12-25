@@ -18,14 +18,14 @@ The normative definition is [`specs/deployment-state.md`](https://github.com/ope
 | Path | What it is | Commit it? |
 |------|------------|------------|
 | `.opentide/states/deployment/<uuid>.json` | Vendor rule id for one rule, per platform and tenant | **Yes.** Never gitignore this directory |
-| `.opentide/states/exclusions/<uuid>.json` | The exclusions each tenant holds for one rule ([Exclusions](../../cli/deploy.md#exclusions)) | **Yes.** |
+| `.opentide/states/exclusions/<uuid>.json` | The exclusions each tenant holds for one rule ([Exclusions](../../cli/deploy-results.md#exclusions)) | **Yes.** |
 | `.opentide/states/sharing.jsonl` | Sharing cache ([`opentide share`](../../cli/share.md)) | No. Safe to delete |
 | `.opentide/inflight/` | Preview overlay. Not part of `states/` | Unchanged |
 | `.opentide/cache/deploy.lock` | The lock a deploy holds while it plans and sends. Not part of `states/` | No. Gitignored, safe to delete |
 
 `opentide setup repo` writes `.opentide/states/sharing.jsonl` to `.gitignore`.
 Workspaces created by older releases ignore the whole `.opentide/states/`
-directory: change that line before you deploy (see [0.15.0](../releases.md#0150--16-october-2026) and [`deploy migrate-state`](../../cli/deploy.md#deploy-migrate-state)).
+directory: change that line before you deploy (see [0.15.0](../releases.md#0150--16-october-2026) and [`deploy migrate-state`](../../cli/deploy-state.md#deploy-migrate-state)).
 
 ## The shard
 
@@ -39,7 +39,7 @@ names a saved search after the rule's `name` and keeps no state for it: the
 last line of the saved search's description, `opentide rule <uuid>`, names the
 rule. After writing or retiring a rule, a deploy deletes the other saved
 searches of the tenant's app that end with that line, which an earlier name of
-the rule left ([Splunk's renamed rules](../../cli/deploy.md#splunks-renamed-rules)).
+the rule left ([Splunk's renamed rules](../platforms/splunk.md#splunks-renamed-rules)).
 A saved search without that line is a person's: a deploy never replaces or
 deletes it. One deployed by 0.28.1 or earlier has no such line: add it in
 Splunk, or delete the saved search and deploy again.
@@ -70,7 +70,7 @@ Splunk, or delete the saved search and deploy again.
 
 ## Sysdig Falco definitions state
 
-The organisation's Falco macros and lists for Sysdig (the [`[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`](../../cli/deploy.md#falco-macros-and-lists)) are tenant configuration, not objects: they have no UUID and no shard. Each Sysdig tenant that holds entries has one state file, `.opentide/states/sysdig-falco/<tenant>.json` (`sysdig.falco.state::1.0`), committed with the shards:
+The organisation's Falco macros and lists for Sysdig (the [`[[macros]]` and `[[lists]]` of `platforms/sysdig.toml`](../platforms/sysdig.md#falco-macros-and-lists)) are tenant configuration, not objects: they have no UUID and no shard. Each Sysdig tenant that holds entries has one state file, `.opentide/states/sysdig-falco/<tenant>.json` (`sysdig.falco.state::1.0`), committed with the shards:
 
 ```json
 {
@@ -91,7 +91,7 @@ The organisation's Falco macros and lists for Sysdig (the [`[[macros]]` and `[[l
 
 ## Splunk macros state
 
-The organisation's Splunk search macros (the [`[[macros]]` of `platforms/splunk.toml`](../../cli/deploy.md#splunk-search-macros)) are tenant configuration, not objects: they have no UUID and no shard. Each Splunk tenant that holds macros deploy wrote has one state file, `.opentide/states/splunk-macros/<tenant>.json` (`splunk.macros.state::1.0`), committed with the shards:
+The organisation's Splunk search macros (the [`[[macros]]` of `platforms/splunk.toml`](../platforms/splunk.md#splunk-search-macros)) are tenant configuration, not objects: they have no UUID and no shard. Each Splunk tenant that holds macros deploy wrote has one state file, `.opentide/states/splunk-macros/<tenant>.json` (`splunk.macros.state::1.0`), committed with the shards:
 
 ```json
 {
@@ -116,7 +116,7 @@ For each rule and tenant, before any HTTP call:
 |---|---|---|
 | yes | any | `external_id_in_rule`. The rule is not deployed |
 | no | present | Update (a disabled status is an update), or delete and remove the entry |
-| no | absent | Create, then write the returned id into the shard. On a platform that adopts by marker, the rule is first looked up on the tenant by its marker: one rule found is adopted and its id written, as a create's would be ([Rules found by their marker](../../cli/deploy.md#rules-found-by-their-marker)) |
+| no | absent | Create, then write the returned id into the shard. On a platform that adopts by marker, the rule is first looked up on the tenant by its marker: one rule found is adopted and its id written, as a create's would be ([Rules found by their marker](../../cli/deploy-cleanup.md#rules-found-by-their-marker)) |
 | no | absent, but git ignores the shard directory | `deployment_state_ignored`. Nothing is called |
 | no | absent, the run cannot keep the new id, and the platform is a platform plugin's, which does not adopt by marker (see below) | `deployment_state_unpersisted`. Nothing is called |
 | no | absent, status is a deletion or disablement | `external_id_missing` warning. Nothing is called (on a platform that adopts by marker, the rule is looked up first, and one rule found is disabled or deleted; a deletion in a run that cannot persist state, on a tenant that accepts `RELEASE`, is not looked up and is skipped with `deployment_state_shard_kept`, since the lookup could find the rule the default branch deploys) |
@@ -125,7 +125,7 @@ A delete removes the tenant entry, then the platform when it has no tenants
 left, then the file when it is empty.
 
 A shard is also how a deploy finds a rule whose file was deleted
-([Deleted rule files](../../cli/deploy.md#deleted-rule-files)). Every run warns
+([Deleted rule files](../../cli/deploy-cleanup.md#deleted-rule-files)). Every run warns
 about a shard whose rule no file holds (an `--all` run reads every shard; a
 change-detection run, the shards of the rule files its commits deleted), and a
 `--strategy RELEASE` run with `--prune` deletes each recorded id on its tenant
@@ -157,7 +157,7 @@ an error.
 
 ## Two deploys at once
 
-A deploy that sends holds an exclusive lock on the workspace's state (`.opentide/cache/deploy.lock`) from before it reads the shards to after it writes them. A second deploy of the same checkout waits for the first and then reads its shards, so the two never create the same rule twice. The lock covers one checkout; separate clones and CI runners are serialised by the pipeline's concurrency group. See [Two deploys of one workspace](../../cli/deploy.md#two-deploys-of-one-workspace).
+A deploy that sends holds an exclusive lock on the workspace's state (`.opentide/cache/deploy.lock`) from before it reads the shards to after it writes them. A second deploy of the same checkout waits for the first and then reads its shards, so the two never create the same rule twice. The lock covers one checkout; separate clones and CI runners are serialised by the pipeline's concurrency group. See [Two deploys of one workspace](../../cli/deploy-results.md#two-deploys-of-one-workspace).
 
 ## Commit the shards
 
@@ -174,7 +174,7 @@ replays this run's shard changes onto the tip, pushes them alone and fails the
 job. If the shards still cannot reach the default branch, the job prints them
 and pushes them to `refs/opentide/deployment-state/<commit>` before it fails,
 and every new id is in the log, on its rule's row (`id 4321`). See
-[Production write-back](../workflows/ci-cd.md#production-write-back).
+[Production write-back](../workflows/ci-cd-deploys.md#production-write-back).
 
 ## Creates outside the production job
 
@@ -184,15 +184,15 @@ the id of a rule it creates only on a runner that is thrown away. Every
 built-in platform finds such a rule again on the next run:
 
 - **A platform that keeps vendor ids** writes the id to the
-  [inflight id record](../../cli/deploy.md#pull-request-runs-the-inflight-id-record)
+  [inflight id record](../../cli/deploy-state.md#pull-request-runs-the-inflight-id-record)
   instead of the shard, and writes each rule's opentide marker into what it
   sends: a rerun of the staging job reads the record, or, failing that, looks
   the rule up on the tenant by its marker
-  ([Rules found by their marker](../../cli/deploy.md#rules-found-by-their-marker)),
+  ([Rules found by their marker](../../cli/deploy-cleanup.md#rules-found-by-their-marker)),
   and updates the rule an earlier run created instead of creating a second
   one. Such a platform creates, updates, disables and deletes from a pull
   request as the production job does after merge.
-  [`opentide deploy retire-staging`](../../cli/deploy.md#deploy-retire-staging)
+  [`opentide deploy retire-staging`](../../cli/deploy-cleanup.md#deploy-retire-staging)
   deletes the copy once the change closes without merging, after reading it
   and checking that it is opentide's.
 - **A platform that keeps no id** derives the rule's address from its UUID or
@@ -201,7 +201,7 @@ built-in platform finds such a rule again on the next run:
   the same way.
 
 The generated staging job publishes the inflight records it wrote to the
-default branch ([Staging records](../workflows/ci-cd.md#staging-records)),
+default branch ([Staging records](../workflows/ci-cd-deploys.md#staging-records)),
 where the production job's fold and the staging cleanup read them.
 
 A [platform plugin](../../sdk/platforms.md#platform-plugins) does not adopt by

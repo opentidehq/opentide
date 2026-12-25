@@ -124,7 +124,7 @@ A tenant that accepts `RELEASE` also receives the disables and deletes of a `REL
 | Job | Runs on | Command | Deploys |
 |-----|---------|---------|---------|
 | `deploy_staging` | Pull or merge request | `opentide deploy --strategy PREVIEW` | The changed rules that map to `PREVIEW` or `UNIVERSAL`, to tenants accepting `PREVIEW` |
-| `deploy_production` | Push to the default branch | `opentide deploy --strategy RELEASE --prune` | The changed rules that map to `RELEASE` or `UNIVERSAL`, to tenants accepting `RELEASE`; disables or deletes changed rules that map to `DISABLEMENT` or `DELETION` there, and retires the rules whose file the push deleted ([Deleted rule files](../../cli/deploy.md#deleted-rule-files)) |
+| `deploy_production` | Push to the default branch | `opentide deploy --strategy RELEASE --prune` | The changed rules that map to `RELEASE` or `UNIVERSAL`, to tenants accepting `RELEASE`; disables or deletes changed rules that map to `DISABLEMENT` or `DELETION` there, and retires the rules whose file the push deleted ([Deleted rule files](../../cli/deploy-cleanup.md#deleted-rule-files)) |
 
 The job names are CI job ids. They are not statuses and not strategies.
 
@@ -157,7 +157,7 @@ opentide --json deploy --dry-run --strategy RELEASE --all   # every rule file
 
 ## Live query validation follows the same rules
 
-`opentide validate query --live` checks each rule's query on the tenants a deploy would send it to. Without `--strategy` it checks both `PREVIEW` and `RELEASE` rules, so every rule is checked wherever it is deployed. `--changed` narrows the check to the files a deploy of the same run reads. Rules that map to `DISABLEMENT` or `DELETION` send no query. See [`validate query`](../../cli/validate.md#which-rules-are-checked).
+`opentide validate query --live` checks each rule's query on the tenants a deploy would send it to. Without `--strategy` it checks both `PREVIEW` and `RELEASE` rules, so every rule is checked wherever it is deployed. `--changed` narrows the check to the files a deploy of the same run reads. Rules that map to `DISABLEMENT` or `DELETION` send no query. See [`validate query`](../../cli/validate-query.md#which-rules-are-checked).
 
 ## Moving from deployment plans (0.16 and earlier)
 

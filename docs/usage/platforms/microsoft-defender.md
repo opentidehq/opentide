@@ -1,0 +1,40 @@
+---
+title: Microsoft Defender
+description: Microsoft Defender rules in opentide. Set up a tenant, write a rule, and what is checked.
+---
+
+# Microsoft Defender
+
+## Microsoft Defender techniques
+
+A Microsoft Defender block's `alert.techniques` (technique and sub-technique ids such as `T1528` and `T1059.001`) is sent as the alert template's `tactics`: each technique under the tactics the `att&ck` vocabulary gives it, each sub-technique under its parent, with Stealth and Defense Impairment sent as `DefenseEvasion`. A block that sets none, or an empty list, sends the rule's objective's techniques instead. An id outside Enterprise ATT&CK (Mobile and ICS ids), or one the vocabulary does not know, is left out with a `technique_not_enterprise_left_out` warning in the log naming the rule and the id. When no technique is left, the alert template has no `tactics`. The rule's own `techniques` field is not sent. Defender takes the `att&ck` vocabulary's ids as they are: the Sentinel v18 mapping does not apply. `opentide generate extract defender` imports the tenant's tactics tree into `alert.techniques`, so an extracted rule redeploys with the same ids.
+
+## Microsoft Defender rules
+
+Microsoft Defender rules are custom detections on the Graph **beta** API, `https://graph.microsoft.com/beta/security/rules/detectionRules` ([`platform::microsoft_defender::1.0`](/docs/specifications/specs/platforms/microsoft-defender-1.0/)). The Defender rule id is `opentide-` followed by the rule's `metadata.uuid` in lowercase canonical form (`opentide-8f3c4a7e-…`, 45 characters), so a deploy reads no deployment state and writes none. Graph refuses a rule id that begins with a digit, which a bare UUID does ten times in sixteen; the prefix also marks the rule as opentide's in the portal and in Graph:
+
+| Change | Requests | The tenant's answer |
+|---|---|---|
+| create or update | `GET detectionRules/opentide-<uuid>`, then `PATCH detectionRules/opentide-<uuid>` with the rule unless the tenant already holds it ([Unchanged rules](../../cli/deploy-results.md#unchanged-rules)) | `404` on the `GET` or the `PATCH`: `POST detectionRules` with the rule and its `id`; that create's `409`: one more `PATCH`, which updates the rule when another run created it first, and fails the rule with `microsoft_defender_rule_conflict` when it answers `404` too (another rule most likely holds the display name or the alert title) |
+| disable (`DISABLED`) | `GET detectionRules/opentide-<uuid>`, then `PATCH detectionRules/opentide-<uuid>` with the rule and `status: disabled` unless the tenant already holds it so | Graph's own not-found on the `GET` or the `PATCH` (below): the rule is skipped, `not on the tenant: nothing to disable`, with the `microsoft_defender_rule_absent` warning; any other `404` fails the rule with `microsoft_defender_route_not_found`, nothing written, since the rule may still run |
+| delete (`REMOVED`, `--prune`) | `DELETE detectionRules/opentide-<uuid>` | Graph's own not-found (below): skipped, `no rule opentide-<uuid> on the tenant`; any other `404` (an empty body, an HTML page, a route that echoes the request URI, such as ASP.NET's `No HTTP resource was found that matches the request URI '…'`, or `Resource not found for the segment`) is the route's and fails the rule with `microsoft_defender_route_not_found`, keeping it |
+
+**Graph's own not-found.** A `404` means the rule is missing only when its body is JSON whose `error.message` contains the rule's id, `opentide-<uuid>`, and not its path, `/opentide-<uuid>`, compared case-insensitively ([microsoft-defender 1.11](/docs/specifications/specs/platforms/microsoft-defender-1.0/)). The request path ends in the id, so a route's `404` that echoes the request URI or path names it after a `/`; an HTML or other non-JSON body, or one with no `error.message`, is never the rule's not-found. `opentide drift` and `opentide deploy retire-staging` read a `404` the same way. A create or update goes on to `POST` after any `404`.
+
+The plan counts each active rule as `create or update`; the row of `results` says which it was: `create`, `update` or `unchanged`. Any answer to the `GET` other than `200` or `404` (a `403`, or a `5xx` after retries) fails the rule with `tenant_refused` and writes nothing. When a deploy writes a rule the tenant held, the `microsoft_defender_rule_updated` event names, in `changed`, the paths in Graph's names where the stored rule differed (`changed=schedule.frequency, detectionAction.alertTemplate.entityMappings`), so a change made in the portal is seen before the deploy replaces it. A dry run writes nothing and shows the `PATCH`, which a real run sends only when the stored rule differs; with the tenant's credentials it also reads each rule, as below. A rule that fails with `microsoft_defender_rule_conflict` has the code before its message in the row's `error` (`microsoft_defender_rule_conflict: Graph refused to create …`). Any other answer fails the rule with `tenant_refused`, the status and Graph's message. A deleted rule file is retired by `opentide-<uuid>`, so `--prune` deletes only a rule opentide deployed.
+
+A rule an earlier release created is not under that id: 1.0.0 deployed under the bare uuid (only a uuid that begins with `a` to `f`; Graph refused the others), and 0.x under ids of its own. Deploy does not touch those rules. Before the first deploy with this release, delete them in the Defender portal, or rename both their name and their alert title (deleting is simpler): Graph refuses the create of `opentide-<uuid>` while another rule holds its display name, alert title or id, and keeps them reserved for a disabled rule too, so disabling is not enough. The rule then fails with `microsoft_defender_rule_conflict`. A rule to disable or delete that only exists under its bare uuid reads `not on the tenant: nothing to disable`, or `no rule opentide-<uuid> on the tenant`: that rule may still run under the bare uuid, so delete it in the portal.
+
+**Dry run with credentials.** When every `$NAME` a Microsoft Defender tenant's `setup` names is set, `deploy --dry-run` signs in to that tenant and sends `GET detectionRules/opentide-<uuid>` for each rule it would create, update or disable there, one at a time, and never a write (`PATCH`, `POST` or `DELETE`). It compares the answer with the update the plan shows, as a deploy does ([Unchanged rules](../../cli/deploy-results.md#unchanged-rules)), and the rule's row says what a deploy would do:
+
+| Answer to the `GET` | Active rule | Rule to disable |
+|---------------------|-------------|-----------------|
+| `404` | `+ create` | `○ absent` (a deploy skips it: nothing to disable) |
+| `200`, the tenant holds the rule as sent | `✓ unchanged` | `✓ unchanged` |
+| `200`, the rule differs | `~ update`, then `changes <paths>` | `- disable`, then `changes <paths>` |
+
+In `--json`, the row of `changes` has `outcome` (`create`, `update`, `disable`, `unchanged` or `absent`) and, for an update or a disable, `changed`: the paths in Graph's names that a write would replace, as the deploy's `changed` names them. A rule to delete, and a `--prune` retirement, are not read. The tally still counts the plan's actions. The read needs the same app permission as the deploy (`CustomDetection.ReadWrite.All`), and is retried after a transient answer, as every `GET` is.
+
+A read that fails writes nothing and does not fail the dry run: the rule's row keeps its plan (`+ create or update`, `- disable`) with no `outcome`, and a warning says why: `microsoft_defender_rule_unread: Graph refused to read detection rule opentide-<uuid> on tenant lab: HTTP 403 (…); the plan shows the write without what it would change`. A sign-in that fails warns once for the tenant, and none of its rules is read. Without the credentials the dry run makes no call, and warns that a real deploy would need them.
+
+When no rule the run read has a status mapping to its strategies, the command reports `skipped` with exit `0`. The reserved `deploy metadata` command is hidden and returns a non-zero “not implemented” result rather than reporting false success.

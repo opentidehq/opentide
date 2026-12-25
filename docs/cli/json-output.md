@@ -31,7 +31,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `command` | str | The command that ran: `validate`, `validate query`, `generate docs rules`. Empty when no command was recognised |
 | `duration_ms` | int | Wall time of the command |
 | `exit_code` | int | The process exit code, the same as `$?` |
-| `summary` | object | Counts behind the outcome, such as `files` or `errors`. Empty when the command reports none yet. A `deploy`'s counts its rules by action, `unchanged` included ([deploy](./deploy.md#unchanged-rules)) |
+| `summary` | object | Counts behind the outcome, such as `files` or `errors`. Empty when the command reports none yet. A `deploy`'s counts its rules by action, `unchanged` included ([deploy](./deploy-results.md#unchanged-rules)) |
 | `next_actions` | list | Commands worth running next, as a JSON reader runs them: `[{ "command": "opentide --json lint --fix", "reason": "…" }]` |
 | `failure` | object or null | Why the command did not exit `0`. `null` exactly when `exit_code` is `0` |
 
@@ -61,7 +61,7 @@ Every document carries these keys next to the command's own. From 1.0 on, the en
 | `no_tenant_reached` | 2 | `validate query --live` sent no query because no configured tenant takes the rules |
 | `query_unverified` | 2 | `validate query --live`: no query was rejected and none timed out, but a tenant answered at least one with a server error or a rate limit, which says nothing about the query. `unverified` lists them |
 | `deploy_bulk_refused` | 2 | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to ([Bulk changes](./deploy.md#bulk-changes)); `bulk` names each tenant, its count and the limit |
-| `deploy_unverified` | 1 | `deploy --strict`: a rule the run wrote is not held by its tenant as sent after the verification window; `differences` on its row names the fields ([Verification](./deploy.md#verification)). Without `--strict` it is a warning |
+| `deploy_unverified` | 1 | `deploy --strict`: a rule the run wrote is not held by its tenant as sent after the verification window; `differences` on its row names the fields ([Verification](./deploy-results.md#verification)). Without `--strict` it is a warning |
 | `verify_unreadable` | 1 | `deploy --strict`: a rule the run wrote could not be read back, and none was found different |
 | `exclusions_stale` | 1 | `exclusions hygiene` without `--rearm`: a tenant holds other exclusions than apply today ([exclusions](./exclusions.md#exit-codes)) |
 | `exclusions_rearm_failed` | 1 | `exclusions hygiene --rearm`: at least one target was not deployed again |
@@ -303,7 +303,7 @@ The schemas allow keys they do not name, because new keys are added without noti
 
 ## Placeholders
 
-A value a command cannot know when it prints is a placeholder in its place. `deploy --dry-run` writes them in the requests a deploy would send ([Payloads](./deploy.md#payloads)).
+A value a command cannot know when it prints is a placeholder in its place. `deploy --dry-run` writes them in the requests a deploy would send ([Payloads](./deploy-results.md#payloads)).
 
 A placeholder is `<KIND:NAME>`, where `KIND` is `send-time`, `tenant-read` or `tenant` and `NAME` is lowercase letters, digits and underscores. It can sit anywhere inside a string, alone or among other text, as in `"<send-time:minute> */2 * * *"` or `"<tenant:url>/web/api/v2.1/cloud-detection/rules"`. Find placeholders with the pattern `<(send-time|tenant-read|tenant):[a-z0-9_]+>`, anywhere in every string. Do not test whether a whole string starts with `<` and ends with `>`: that misses the placeholders inside longer strings, and it takes a real value written as markup (a description such as `<b>`) for one.
 

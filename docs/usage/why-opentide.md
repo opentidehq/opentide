@@ -42,8 +42,8 @@ Attackers automate, so detection has to move at machine speed. It cannot when ev
 **What runs without a person today**, with the pipeline [`opentide setup ci`](./workflows/ci-cd.md) writes:
 
 - On every pull request: `validate --strict`, `lint --strict`, the live query check, a [backtest against the alert budget](./concepts/alert-budgets.md) and the staging deploy, each on the platforms and tenants that support it.
-- After the merge: the production deploy, which [reads each rule back](../cli/deploy.md#verification) and reports a tenant that does not hold what was sent.
-- Every night, with `--drift`: a [comparison of the tenants with the repository](./workflows/ci-cd.md#nightly-drift), which reports the rules someone changed in the console.
+- After the merge: the production deploy, which [reads each rule back](../cli/deploy-results.md#verification) and reports a tenant that does not hold what was sent.
+- Every night, with `--drift`: a [comparison of the tenants with the repository](./workflows/ci-cd-nightly.md#nightly-drift), which reports the rules someone changed in the console.
 
 **What waits for a person today** is the merge. Your repository's branch protection and environments decide who approves it.
 

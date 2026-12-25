@@ -86,7 +86,7 @@ CrowdStrike, SentinelOne, Bitdefender and Sysdig are not yet qualified: the plat
 
 ### Splunk search macros
 
-Splunk registers a second kind, `splunk_search_macro`: the search macros of the `[[macros]]` of `platforms/splunk.toml` ([Splunk search macros](./deploy.md#splunk-search-macros)). Its key is `{app, name, arity}` on a tenant, as the tenant's macros state file (`.opentide/states/splunk-macros/<tenant>.json`) keys it, and only the macros that state file records are read: a macro the tenant holds that opentide never deployed (an app's own, a person's) is never compared or fixed, and an entry of the file that the state does not record is `not_deployed`.
+Splunk registers a second kind, `splunk_search_macro`: the search macros of the `[[macros]]` of `platforms/splunk.toml` ([Splunk search macros](../usage/platforms/splunk.md#splunk-search-macros)). Its key is `{app, name, arity}` on a tenant, as the tenant's macros state file (`.opentide/states/splunk-macros/<tenant>.json`) keys it, and only the macros that state file records are read: a macro the tenant holds that opentide never deployed (an app's own, a person's) is never compared or fixed, and an entry of the file that the state does not record is `not_deployed`.
 
 | Part | What drift does |
 |------|-----------------|
@@ -115,7 +115,7 @@ The staging job deploys each pull request with `--strategy PREVIEW`, and [`gener
 - A rule that exists only in a shard (a new rule of an open pull request) is expected on those tenants, and is `inflight` when held. When it is not held, it is no finding.
 - A tenant that accepts `RELEASE`, or both strategies, takes no shard, and neither does a rule whose status maps to `UNIVERSAL`: the pull request's version found there is `drifted`.
 - A shard whose `written_at` is more than `inflight_max_age` days old (14 unless set) is stale: it is not applied, the rule is compared with the committed object alone, and the finding carries the note `stale_inflight`, as a rule that is in sync does. A pull request that closed without merging leaves such a shard until `opentide generate inflight prune` removes it. A `written_at` that does not read counts as stale.
-- On a tenant that accepts only `PREVIEW`, the [inflight id record](./deploy.md#pull-request-runs-the-inflight-id-record) is that tenant's state too: a rule is read under the record's id where the shard binds none there (or where the record replaces the shard's binding), and its finding's `remote_id` is that id. A record that does not read leaves the rule `unreadable` on those tenants, its `reason` the state's message and code; nothing is read for it there. A tenant that accepts `RELEASE` reads the shard alone.
+- On a tenant that accepts only `PREVIEW`, the [inflight id record](./deploy-state.md#pull-request-runs-the-inflight-id-record) is that tenant's state too: a rule is read under the record's id where the shard binds none there (or where the record replaces the shard's binding), and its finding's `remote_id` is that id. A record that does not read leaves the rule `unreadable` on those tenants, its `reason` the state's message and code; nothing is read for it there. A tenant that accepts `RELEASE` reads the shard alone.
 - Drift only reads shards: it never writes or removes one.
 - On such a tenant, drift also reads the name-keyed inflight records (`.opentide/inflight/sysdig-falco/<tenant>.json`, `.opentide/inflight/splunk-macros/<tenant>.json`) after the state file, as a pull-request run does: an entry only the record binds is compared by the record's id or identity, not `not_deployed`; a finding of such an entry that is not in sync carries `inflight_record_staged`. A tenant that accepts `RELEASE` reads its state file alone.
 - The platform's read-back runs again for the shard's expectation, only for a rule the committed expectation rejects.
@@ -331,4 +331,4 @@ The Markdown report adds a table of the fixes, and ends by saying whether anythi
 
 ## In CI
 
-[`opentide setup ci --drift`](./setup.md) adds a nightly run that keeps one issue open while a tenant is out of step: see [Nightly drift](../usage/workflows/ci-cd.md#nightly-drift). The issue step runs only for exit `1` with the report written, and closes the issue only on status `passed`.
+[`opentide setup ci --drift`](./setup.md) adds a nightly run that keeps one issue open while a tenant is out of step: see [Nightly drift](../usage/workflows/ci-cd-nightly.md#nightly-drift). The issue step runs only for exit `1` with the report written, and closes the issue only on status `passed`.

@@ -11,7 +11,7 @@ description: The opentide language server, for editors.
 opentide lsp start
 ```
 
-`opentide lsp` serves editors. On the command line, opentide's own verbs report what the engine finds: [`opentide validate`](./validate.md#queries) the queries a platform would reject, [`opentide validate query`](./validate.md#query-validation) the same for a rule or a query file (`--file hunting/lsass.kql`), and [`opentide lint`](./lint.md#queries) their style. [`opentide tui`](./tui.md#the-language-server) shows the editor's findings for each object as you browse.
+`opentide lsp` serves editors. On the command line, opentide's own verbs report what the engine finds: [`opentide validate`](./validate.md#queries) the queries a platform would reject, [`opentide validate query`](./validate-query.md#query-validation) the same for a rule or a query file (`--file hunting/lsass.kql`), and [`opentide lint`](./lint.md#queries) their style. [`opentide tui`](./tui.md#the-language-server) shows the editor's findings for each object as you browse.
 
 ## lsp start
 
@@ -69,11 +69,11 @@ A sync that changes a snapshot reaches open rules at once when the editor watche
 
 ### Exclusions
 
-The server checks each query of a platform that compiles exclusions (the registry's `exclusions`) as it is deployed: once per distinct set of exclusions that apply to the block's tenants today, compiled as [`opentide deploy`](./deploy.md#exclusions) compiles them. A fault an exclusion causes is on that exclusion (on the block's query, linked to the entry, for one of `exclusions.toml`), an open `exclusions.toml` is checked against the rules it reaches, and the findings are the ones [`opentide validate`](./validate.md#exclusions) reports. An expired entry is greyed out. A code lens over the query counts the exclusions and variants, and `opentide/compiledExclusions` returns each variant.
+The server checks each query of a platform that compiles exclusions (the registry's `exclusions`) as it is deployed: once per distinct set of exclusions that apply to the block's tenants today, compiled as [`opentide deploy`](./deploy-results.md#exclusions) compiles them. A fault an exclusion causes is on that exclusion (on the block's query, linked to the entry, for one of `exclusions.toml`), an open `exclusions.toml` is checked against the rules it reaches, and the findings are the ones [`opentide validate`](./validate.md#exclusions) reports. An expired entry is greyed out. A code lens over the query counts the exclusions and variants, and `opentide/compiledExclusions` returns each variant.
 
 ### Splunk search macros
 
-In a Splunk rule's `configurations.splunk.query`, the server reads the `[[macros]]` of `.opentide/configurations/platforms/splunk.toml` and the tenants' snapshots under `.opentide/catalogs/splunk/<tenant>/`, as [`opentide validate`](./validate.md) does ([Splunk's search macros](../usage/concepts/platforms.md#splunks-search-macros)). Without an entry or a snapshot, nothing below is offered or reported.
+In a Splunk rule's `configurations.splunk.query`, the server reads the `[[macros]]` of `.opentide/configurations/platforms/splunk.toml` and the tenants' snapshots under `.opentide/catalogs/splunk/<tenant>/`, as [`opentide validate`](./validate.md) does ([Splunk's search macros](../usage/platforms/splunk.md#splunks-search-macros)). Without an entry or a snapshot, nothing below is offered or reported.
 
 - **Diagnostics:** each backtick call is resolved for every tenant the rule deploys to, and the search is checked with the calls expanded: [`splunk_macro_unknown`](./diagnostics.md#splunk_macro_unknown), [`splunk_macro_arity`](./diagnostics.md#splunk_macro_arity), [`splunk_macro_not_deployed`](./diagnostics.md#splunk_macro_not_deployed), [`splunk_macro_not_visible`](./diagnostics.md#splunk_macro_not_visible), [`splunk_macro_call`](./diagnostics.md#splunk_macro_call), [`splunk_macro_cycle`](./diagnostics.md#splunk_macro_cycle), [`splunk_macro_depth`](./diagnostics.md#splunk_macro_depth) and [`splunk_macro_expansion`](./diagnostics.md#splunk_macro_expansion), each at the call.
 - **Completion** after a backtick lists the macros the rule's tenants can see, each with its stanza and sharing (`corp_hosts(1) (global)`).

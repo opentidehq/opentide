@@ -169,7 +169,7 @@ splunk (inline)
 ✓ PowerShell connects over SMB on tenant prod
 ```
 
-A rule on a tenant gets its own entries, then the file's, each sorted by `name`. The deployed rule matches what the query matches and no applied entry does. A name used in both homes for one rule and platform is `exclusion_duplicate`. A dry run shows the same on each row of its plan, and the compiled body in `--json` ([deploy](../../cli/deploy.md#exclusions)).
+A rule on a tenant gets its own entries, then the file's, each sorted by `name`. The deployed rule matches what the query matches and no applied entry does. A name used in both homes for one rule and platform is `exclusion_duplicate`. A dry run shows the same on each row of its plan, and the compiled body in `--json` ([deploy](../../cli/deploy-results.md#exclusions)).
 
 ## Fields of an entry
 
@@ -235,7 +235,7 @@ A deploy that saves [deployment state](deployment-state.md) also writes what eac
 
 ## The nightly job
 
-A deployed query does not change by itself, so an expired exclusion stays on a tenant until the rule is deployed again. `opentide setup ci --exclusions` writes a [nightly job](../workflows/ci-cd.md#nightly-exclusions) that runs [`opentide exclusions hygiene`](../../cli/exclusions.md#hygiene): it deploys the stale rules again, keeps one issue about what needs a person, and opens a pull request that deletes the expired entries.
+A deployed query does not change by itself, so an expired exclusion stays on a tenant until the rule is deployed again. `opentide setup ci --exclusions` writes a [nightly job](../workflows/ci-cd-nightly.md#nightly-exclusions) that runs [`opentide exclusions hygiene`](../../cli/exclusions.md#hygiene): it deploys the stale rules again, keeps one issue about what needs a person, and opens a pull request that deletes the expired entries.
 
 Without `--rearm` the command only reports. Before the first deploy there is no record, so every entry is stale, and the command exits `1`:
 

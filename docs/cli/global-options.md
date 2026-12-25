@@ -86,7 +86,7 @@ A proxy that closes a keep-alive connection as opentide reuses it fails the requ
 
 A proxy that forwards the request to the tenant as HTTP/1.0 (tinyproxy does, whatever the client sent) can break an answer the tenant streams: Elasticsearch answers an HTTP/1.0 `POST /_query` with `HTTP/1.0 200 OK` and `Transfer-Encoding: chunked` together, which HTTP/1.1 forbids, and `opentide query` fails with `unexpected transfer-encoding parsed`. The answer is the tenant's, not opentide's to repair: use a proxy that speaks HTTP/1.1 to the tenant (Squid does), or set `NO_PROXY` for that tenant. Deploy, drift and the live checks are not streamed and work through such a proxy.
 
-A `proxy` key under a tenant's `[tenants.setup]`, in `deployment.toml` `[proxy]` or in `[cve]` is retired: the command fails and names `opentide --proxy`. For pipelines behind a proxy, see [CI/CD → Behind a proxy or a private CA](../usage/workflows/ci-cd.md#behind-a-proxy-or-a-private-ca).
+A `proxy` key under a tenant's `[tenants.setup]`, in `deployment.toml` `[proxy]` or in `[cve]` is retired: the command fails and names `opentide --proxy`. For pipelines behind a proxy, see [CI/CD → Behind a proxy or a private CA](../usage/workflows/ci-cd-options.md#behind-a-proxy-or-a-private-ca).
 
 ## Debug
 
@@ -116,7 +116,7 @@ When opentide stops on an unexpected error, `--debug` also prints the traceback,
 | `OPENTIDE_LOG_JSON` | `1` for one JSON object per log line on stderr |
 | `OPENTIDE_VALIDATE_WORKERS` | Most threads `validate` uses: a number, or `auto` |
 | `OPENTIDE_VALIDATE_PARALLEL_THRESHOLD` | Fewest objects before `validate` runs in parallel (default 32) |
-| `OPENTIDE_QUERY_CHECK_TIMEOUT` | Seconds each `validate query --live` check may wait for a tenant's answer, like `--check-timeout` (default 120); see [Slow queries](./validate.md#slow-queries-and-timeouts), and [CI/CD](../usage/workflows/ci-cd.md#a-slow-tenant-the-query-check-timeout) for setting it in a pipeline |
+| `OPENTIDE_QUERY_CHECK_TIMEOUT` | Seconds each `validate query --live` check may wait for a tenant's answer, like `--check-timeout` (default 120); see [Slow queries](./validate-query.md#slow-queries-and-timeouts), and [CI/CD](../usage/workflows/ci-cd-options.md#a-slow-tenant-the-query-check-timeout) for setting it in a pipeline |
 | `OPENTIDE_PROGRESS` | `0` turns terminal progress (OSC 9;4) off; `1` sends it to any terminal in `human` mode. See [Progress in the tab and taskbar](#progress-in-the-tab-and-taskbar). `json` writes progress events on stderr instead, in every mode; see [Progress events](./json-output.md#progress-events) |
 | `CLAUDECODE`, `AI_AGENT`, … | Set by a coding agent: selects `agent` output mode |
 

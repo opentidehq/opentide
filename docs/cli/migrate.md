@@ -17,7 +17,7 @@ opentide migrate carbon-black-report --apply   # drop the Carbon Black Cloud blo
 
 A schema revision (`objective::1.1`, `threat::1.1`) is not a subcommand: a document on the earlier revision keeps validating against the contracts that revision pins. To move a threat to `threat::1.1`, change `metadata.schema` and write `sequence::precedes` where it says `preceeds` (`opentide validate` warns `chaining_relation_deprecated` on `threat::1.0` and names the replacement). The Rust SDK does the same in memory (`TideObject::step`). See [schema revisions](../usage/concepts/schema-revision.md).
 
-For vendor rule ids that 0.14 and earlier kept on rules, see [`deploy migrate-state`](./deploy.md#deploy-migrate-state).
+For vendor rule ids that 0.14 and earlier kept on rules, see [`deploy migrate-state`](./deploy-state.md#deploy-migrate-state).
 
 ## Old Sentinel and Defender exclusions
 
@@ -87,7 +87,7 @@ Values are found by their path through the document, never by key name, so a Sen
 
 ## migrate carbon-black-report
 
-Removes the `report` key from every rule's `carbon_black_cloud` block, in the workspace's rule folder (`paths.toml`'s, else `objects/rules`), and from every `[[modifiers]]` entry of `.opentide/configurations/platforms/carbon_black_cloud.toml` that writes it (an operation table left empty goes too). Since 1.4 each rule deploys as its own report, titled with its `name` and holding its IOC alone, so the block has no `report`; a block that still sets one fails `opentide validate` with [`carbon_black_report_removed`](./diagnostics.md#carbon_black_report_removed) ([Carbon Black Cloud reports](./deploy.md#carbon-black-cloud-reports)).
+Removes the `report` key from every rule's `carbon_black_cloud` block, in the workspace's rule folder (`paths.toml`'s, else `objects/rules`), and from every `[[modifiers]]` entry of `.opentide/configurations/platforms/carbon_black_cloud.toml` that writes it (an operation table left empty goes too). Since 1.4 each rule deploys as its own report, titled with its `name` and holding its IOC alone, so the block has no `report`; a block that still sets one fails `opentide validate` with [`carbon_black_report_removed`](./diagnostics.md#carbon_black_report_removed) ([Carbon Black Cloud reports](../usage/platforms/carbon-black-cloud.md#carbon-black-cloud-reports)).
 
 In a rule, the key's lines, and every line of its value, are deleted; nothing else is rewritten, so comments, key order and line endings survive. In the platform file, the key is removed from its table and the rest of the file is kept as written. Every edited file is parsed again and must read back as the file without the key (a rule as the rule without it, the platform file as the file without it in any modifier); a file that does not match (a block written in flow style, `{query: …, report: …}`, or a CRLF platform file with a string that breaks a line with a lone LF) is left unchanged and reported. A `report` key of another platform's block is left alone.
 

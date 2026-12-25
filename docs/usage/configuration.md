@@ -180,7 +180,7 @@ On the Entra side, add a **federated credential** to the app registration the te
 
 ### TLS verification
 
-Each tenant's `ssl` decides whether opentide verifies that tenant's TLS certificate. It defaults to `true`. Set `ssl = false` for a tenant whose certificate your machine does not trust, such as an on-premises Splunk with a self-signed certificate; prefer trusting its CA (see [CI/CD → Behind a proxy or a private CA](./workflows/ci-cd.md#behind-a-proxy-or-a-private-ca)) and keeping `ssl = true`. The setting is per tenant and covers every request opentide makes to that tenant, sign-in included (the Entra ID token request for Sentinel and Defender, the OAuth token for CrowdStrike), so one run can reach a cloud tenant with verification and an internal one without.
+Each tenant's `ssl` decides whether opentide verifies that tenant's TLS certificate. It defaults to `true`. Set `ssl = false` for a tenant whose certificate your machine does not trust, such as an on-premises Splunk with a self-signed certificate; prefer trusting its CA (see [CI/CD → Behind a proxy or a private CA](./workflows/ci-cd-options.md#behind-a-proxy-or-a-private-ca)) and keeping `ssl = true`. The setting is per tenant and covers every request opentide makes to that tenant, sign-in included (the Entra ID token request for Sentinel and Defender, the OAuth token for CrowdStrike), so one run can reach a cloud tenant with verification and an internal one without.
 
 ```toml
 [[tenants]]
@@ -287,7 +287,7 @@ A plugin platform's block has no model for opentide to read, so its paths are no
 
 ### Splunk's modifiers
 
-Splunk's own settings are block fields like any other: `scheduling.timerange.latest`, `trigger.severity`. A `savedsearches.conf` key that no field sets goes under [`advanced`](./concepts/platforms.md#splunks-advanced-table), quoted, and `actions.allowed` narrows the tenant's `actions_enabled` (`[]` for none):
+Splunk's own settings are block fields like any other: `scheduling.timerange.latest`, `trigger.severity`. A `savedsearches.conf` key that no field sets goes under [`advanced`](./platforms/splunk.md#splunks-advanced-table), quoted, and `actions.allowed` narrows the tenant's `actions_enabled` (`[]` for none):
 
 ```toml
 # .opentide/configurations/platforms/splunk.toml
@@ -712,7 +712,7 @@ A rule on a tenant gets its own entries, then the file's, each sorted by `name`.
 
 The file [layers](#how-configuration-is-layered) as `backtest.toml` does: `[settings]` merges key by key, and `[[exclusions]]` merge by `name`, *whole*. A parent instance's entry with the name of a workspace's replaces it in its place.
 
-A change to the file changes no rule file, so a deploy of the changes also takes each rule whose entries differ; see [`deploy`](../cli/deploy.md#exclusions). [`opentide validate`](../cli/validate.md#exclusions) checks the file. While it has an error, no query that takes exclusions is compiled.
+A change to the file changes no rule file, so a deploy of the changes also takes each rule whose entries differ; see [`deploy`](../cli/deploy-results.md#exclusions). [`opentide validate`](../cli/validate.md#exclusions) checks the file. While it has an error, no query that takes exclusions is compiled.
 
 ## Organisation
 

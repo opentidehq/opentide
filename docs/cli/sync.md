@@ -174,5 +174,5 @@ those of `sync sysdig`, with these codes and Splunk tenants.
 ```
 
 See [Platforms](../usage/concepts/platforms.md) for what a Sysdig block deploys, and
-[Splunk's search macros](../usage/concepts/platforms.md#splunks-search-macros) for the macros a
+[Splunk's search macros](../usage/platforms/splunk.md#splunks-search-macros) for the macros a
 Splunk workspace defines.

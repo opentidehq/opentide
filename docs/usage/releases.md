@@ -965,7 +965,7 @@ opentide validate --strict
 
 **Fixed**
 
-- **`pip install opentide` no longer installs a Typer that crashes it.** Typer 0.29.0 removed private modules opentide's CLI was built on, so `opentide setup` failed with `No module named 'typer._types'`. opentide requires `typer>=0.27.0,<0.29`. See [Troubleshooting](troubleshooting.md#no-module-named-typer_types-after-pip-install).
+- **`pip install opentide` no longer installs a Typer that crashes it.** Typer 0.29.0 removed private modules opentide's CLI was built on, so `opentide setup` failed with `No module named 'typer._types'`. opentide requires `typer>=0.27.0,<0.29`. See [Troubleshooting](troubleshooting.md).
 - **The diagnostic codes reference publishes on opentide.org again.** The `cql_link_outside_correlate` page named the CQL operator `<=>` in plain text, which stopped the docs and release notes from updating.
 
 See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#0241--2026-11-10) for every change.
@@ -998,7 +998,7 @@ opentide validate --strict
 
 **Fixed**
 
-- **A Splunk block's `advanced` table validates and deploys again.** 0.21.0 refused it as a `splunk::2.x` key, which it never was: it is where a rule sets `savedsearches.conf` keys no other field sets, such as `action.misp_alert_create_event.param.*`. A `null` value is sent empty and a boolean as `1` or `0`. See [Splunk's `advanced` table](concepts/platforms.md#splunks-advanced-table).
+- **A Splunk block's `advanced` table validates and deploys again.** 0.21.0 refused it as a `splunk::2.x` key, which it never was: it is where a rule sets `savedsearches.conf` keys no other field sets, such as `action.misp_alert_create_event.param.*`. A `null` value is sent empty and a boolean as `1` or `0`. See [Splunk's `advanced` table](./platforms/splunk.md#splunks-advanced-table).
 
 See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#0240--2026-11-09) for every change.
 
@@ -1435,7 +1435,7 @@ opentide validate --strict
 
 **Fixed**
 
-- **A proxy's page is named, not parsed as Splunk's.** It failed as `xml.etree.ElementTree.ParseError: mismatched tag`, which read as a certificate problem; the error names the Splunk address, the page title, the proxy and `NO_PROXY=<host>` ([Splunk answers with HTML instead of XML behind a proxy](./troubleshooting.md#splunk-answers-with-html-instead-of-xml-behind-a-proxy)).
+- **A proxy's page is named, not parsed as Splunk's.** It failed as `xml.etree.ElementTree.ParseError: mismatched tag`, which read as a certificate problem; the error names the Splunk address, the page title, the proxy and `NO_PROXY=<host>` ([Splunk answers with HTML instead of XML behind a proxy](./troubleshooting.md)).
 - **`uv` installs resolve a current boto3 again.** python-dateutil 3.0.0 led `uv` to install boto3 `0.0.3`, so the Carbon Black SDK failed to import (`No module named 'six.moves'`). opentide requires `boto3>=1.35`; `pip` was not affected.
 
 See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#0172--2026-10-22) for every change.
@@ -1513,8 +1513,8 @@ opentide validate --strict
 **Added**
 
 - **`deploy --dry-run --json` lists the tenants each rule would reach.** Every deploy result names its `strategies`.
-- **`validate query --changed`, `--file` and `--uuid` narrow the live check.** `--changed` checks the rules a deploy of the same run reads, and `--file` and `--uuid` the rules you select ([Which rules are checked](../cli/validate.md#which-rules-are-checked)).
-- **`OPENTIDE_PROXY` sets the global `--proxy`.** Hosts in `NO_PROXY` are reached directly, so one deploy reaches a cloud tenant through the proxy and an internal Splunk without it ([CI/CD → Behind a proxy or a private CA](./workflows/ci-cd.md#behind-a-proxy-or-a-private-ca)).
+- **`validate query --changed`, `--file` and `--uuid` narrow the live check.** `--changed` checks the rules a deploy of the same run reads, and `--file` and `--uuid` the rules you select ([Which rules are checked](../cli/validate-query.md#which-rules-are-checked)).
+- **`OPENTIDE_PROXY` sets the global `--proxy`.** Hosts in `NO_PROXY` are reached directly, so one deploy reaches a cloud tenant through the proxy and an internal Splunk without it ([CI/CD → Behind a proxy or a private CA](./workflows/ci-cd-options.md#behind-a-proxy-or-a-private-ca)).
 
 **Fixed**
 
@@ -2428,7 +2428,7 @@ opentide validate --strict
 
 **Breaking**
 
-- **`threat.impact` and `threat.leverage` are non-empty lists of vocabulary names.** A single string fails with `must be a YAML list of … vocabulary names`, and so does a value or item that joins several names with `;` ([#189](https://github.com/opentidehq/opentide/issues/189)). Give every name its own item and keep them all ([Troubleshooting](./troubleshooting.md#threat-impact--leverage-input-should-be-a-valid-string-must-be-a-yaml-list-or-packs-several-vocabulary-names)).
+- **`threat.impact` and `threat.leverage` are non-empty lists of vocabulary names.** A single string fails with `must be a YAML list of … vocabulary names`, and so does a value or item that joins several names with `;` ([#189](https://github.com/opentidehq/opentide/issues/189)). Give every name its own item and keep them all ([Troubleshooting](./troubleshooting.md)).
 - **SDK: `ThreatBody.impact` and `.leverage` are `list[str]`.** Threat templates, editor schemas (`type: array`, `minItems: 1`) and the explorer bundle carry both fields as lists ([#189](https://github.com/opentidehq/opentide/issues/189)).
 
 **Fixed**
