@@ -54,7 +54,7 @@ and types are kept, changed to Kusto's type names (`boolean` is `bool`,
 
 Microsoft Sentinel (data/catalogs/kql/asim/asim.toml, generated from
 Azure/Azure-Sentinel by scripts/engine/sync_asim_schemas.py; and the columns of its
-KQL validation schemas in data/catalogs/kql/azure-monitor/tables.toml)
+KQL validation and table schemas in data/catalogs/kql/azure-monitor/tables.toml)
 Copyright (c) Microsoft Corporation
 Licensed under the MIT License
 (https://github.com/Azure/Azure-Sentinel/blob/master/LICENSE). Only names,
