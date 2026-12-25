@@ -1583,7 +1583,8 @@ fn nothing(_g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, E
     }
 }
 
-/// What a call gives.
+/// What a call gives. It needs as many arguments as the function takes, and for
+/// a function with a base, one of 2, 8, 10 or 16.
 #[verus_spec(r =>
     requires
         !holds_terms(*f),

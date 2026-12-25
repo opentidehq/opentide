@@ -123,6 +123,8 @@ pub enum Lacks {
     /// A time or a number that 64 bits hold: this one is past them.
     Range,
     /// A module that [`check`](crate::check) accepts: this is none.
+    /// [`evaluate`](crate::evaluate) takes only one that it accepts, so it never
+    /// answers this.
     Module,
 }
 
