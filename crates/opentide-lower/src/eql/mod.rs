@@ -5,7 +5,7 @@
 //! comes out
 
 mod condition;
-mod value;
+pub(crate) mod value;
 
 use std::sync::LazyLock;
 

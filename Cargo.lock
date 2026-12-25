@@ -4098,6 +4098,7 @@ dependencies = [
  "opentide-exabeam",
  "opentide-falco",
  "opentide-kql",
+ "opentide-kuery",
  "opentide-lucene",
  "opentide-mir",
  "opentide-parse",

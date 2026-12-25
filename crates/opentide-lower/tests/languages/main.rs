@@ -10,6 +10,7 @@ mod esql;
 mod exabeam;
 mod falco;
 mod kql;
+mod kuery;
 mod powerquery;
 mod s1ql;
 mod sigma;
