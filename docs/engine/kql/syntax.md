@@ -106,6 +106,8 @@ let Base = materialize(SecurityEvent | where TimeGenerated > ago(1d) | where Eve
 
 Citation: [materialize()](https://learn.microsoft.com/kusto/query/materialize-function)
 
+It must be the whole value of a `let`: Kusto refuses `materialize(T) | take 1` and `join (materialize(T))`.
+
 ## String literals
 
 Citation: [string](https://learn.microsoft.com/kusto/query/scalar-data-types/string)
