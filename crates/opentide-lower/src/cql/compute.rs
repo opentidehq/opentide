@@ -163,7 +163,7 @@ impl Lowerer<'_> {
             return None;
         }
         if call.get("timezone").is_some() {
-            call.literal(self.query, "timezone")?;
+            self.zone(call)?;
         }
         let at = call.at;
         let time = self.time_of(call, cols)?;
@@ -183,15 +183,16 @@ impl Lowerer<'_> {
             return None;
         }
         let at = call.at;
-        // A zone that is written is UTC; without one it is the query's.
-        self.zone(call)?;
-        let written = call.get("timezone").is_some();
+        // Without one it is the query's.
+        let written = match call.get("timezone") {
+            Some(zone) => Some(super::values::zone_of(&zone.literal(self.query)?)?),
+            None => None,
+        };
         let time = self.time_of(call, cols)?;
         let part = |of: &Self, part: &str| {
-            let zone: Choice<&str> = if written {
-                "UTC".into()
-            } else {
-                Choice::any(&of.profile.unknown("time_zone"))
+            let zone: Choice<&str> = match written.as_deref() {
+                Some(zone) => zone.into(),
+                None => Choice::any(&of.profile.unknown("time_zone")),
             };
             let term = Term::call("date_part", vec![time.again()])
                 .with("part", part)

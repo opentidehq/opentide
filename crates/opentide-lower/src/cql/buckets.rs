@@ -50,25 +50,6 @@ impl Spans {
     }
 }
 
-/// How far a zone written `+02:00` is from UTC, in seconds.
-fn offset(zone: &str) -> Option<i64> {
-    if matches!(zone, "UTC" | "Z" | "GMT") {
-        return Some(0);
-    }
-    let (sign, rest) = match zone.split_at_checked(1)? {
-        ("+", rest) => (1, rest),
-        ("-", rest) => (-1, rest),
-        _ => return None,
-    };
-    let (hours, minutes) = rest.split_once(':')?;
-    let two = |of: &str| {
-        (of.len() == 2 && of.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| of.parse::<i64>().ok())
-            .flatten()
-    };
-    Some(sign * (two(hours)? * 3600 + two(minutes)? * 60))
-}
-
 impl Lowerer<'_> {
     /// `bucket()`, or `timeChart()`, whose `series` is the field.
     pub(super) fn bucket(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
@@ -98,7 +79,10 @@ impl Lowerer<'_> {
         };
         let zone = match call.get("timezone") {
             None => None,
-            Some(zone) => Some(offset(&zone.literal(self.query)?)),
+            Some(zone) => {
+                let zone = super::values::zone_of(&zone.literal(self.query)?)?;
+                Some(crate::zone::ahead(&zone))
+            }
         };
         let any = |of: &Self| {
             let any = Term::any(&of.profile.unknown("bucket_origin"));
@@ -248,19 +232,5 @@ impl Lowerer<'_> {
             plan.map(vec![("_bucket".to_owned(), millis)])
                 .with("drop", crate::form::list(vec![crate::form::text("$empty")]))
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::offset;
-
-    #[test]
-    fn a_zone_is_a_distance_from_utc() {
-        assert_eq!(offset("UTC"), Some(0));
-        assert_eq!(offset("+02:00"), Some(7200));
-        assert_eq!(offset("-05:30"), Some(-19_800));
-        assert_eq!(offset("Europe/Copenhagen"), None);
-        assert_eq!(offset("+2"), None);
     }
 }

@@ -5476,5 +5476,113 @@
    "a",
    "c"
   ]
+ },
+ {
+  "name": "contains over a field of no known type reads a number as its text",
+  "query": "my.port contains 62",
+  "with": {
+   "source": "my_plugin"
+  },
+  "covers": [
+   "operator::contains"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/master/userspace/libsinsp/filter_compare.cpp: a rule with an operator on texts over a numeric field is refused, so the field holds texts",
+  "events": [
+   {
+    "fields": {
+     "my.port": 4625
+    },
+    "source": "my_plugin"
+   },
+   {
+    "fields": {
+     "my.port": "4625"
+    },
+    "source": "my_plugin"
+   },
+   {
+    "fields": {
+     "my.port": 17
+    },
+    "source": "my_plugin"
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "startswith over a field of no known type reads a number as its text",
+  "query": "my.port startswith 46",
+  "with": {
+   "source": "my_plugin"
+  },
+  "covers": [
+   "operator::startswith"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/master/userspace/libsinsp/filter_compare.cpp: a rule with an operator on texts over a numeric field is refused, so the field holds texts",
+  "events": [
+   {
+    "fields": {
+     "my.port": 4625
+    },
+    "source": "my_plugin"
+   },
+   {
+    "fields": {
+     "my.port": "4625"
+    },
+    "source": "my_plugin"
+   },
+   {
+    "fields": {
+     "my.port": 17
+    },
+    "source": "my_plugin"
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "glob over a field of no known type reads a number as its text",
+  "query": "my.port glob \"46*\"",
+  "with": {
+   "source": "my_plugin"
+  },
+  "covers": [
+   "operator::glob"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/master/userspace/libsinsp/filter_compare.cpp: a rule with an operator on texts over a numeric field is refused, so the field holds texts",
+  "events": [
+   {
+    "fields": {
+     "my.port": 4625
+    },
+    "source": "my_plugin"
+   },
+   {
+    "fields": {
+     "my.port": "4625"
+    },
+    "source": "my_plugin"
+   },
+   {
+    "fields": {
+     "my.port": 17
+    },
+    "source": "my_plugin"
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]

@@ -31,3 +31,4 @@ pub mod sigma;
 pub mod spl;
 pub mod words;
 pub mod yaral;
+mod zone;

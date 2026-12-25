@@ -112,6 +112,12 @@ impl Value for bool {
         boolean(self)
     }
 }
+impl Value for String {
+    fn json(self) -> Json {
+        text(&self)
+    }
+}
+
 impl Value for &str {
     fn json(self) -> Json {
         text(self)
