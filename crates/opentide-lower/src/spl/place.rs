@@ -1,6 +1,9 @@
 //! Where a part of the expanded search is in the search as it is written.
 //!
-//! Verus: pending #4959
+//! Verus: proved in #4959
+//!
+//! What is proved is `Expanded::source_range` and `Expanded::piece_over`
+//! (`opentide-core`), which this reads into the module's own types.
 
 use opentide_core::ByteSpan;
 use opentide_core::splunk_macros::Expanded;
@@ -17,16 +20,8 @@ impl Places<'_> {
         let Some(expanded) = self.0 else {
             return ByteSpan::new(range.0, range.1);
         };
-        let call = |at: usize| {
-            expanded
-                .pieces
-                .iter()
-                .find(|p| p.chain.len() == 1 && p.range.start < at && at < p.range.end)
-        };
-        let start = expanded.source_offset(range.0);
-        let end =
-            call(range.1).map_or_else(|| expanded.source_offset(range.1), |piece| piece.call.end);
-        ByteSpan::new(start, end.max(start))
+        let (start, end) = expanded.source_range(range.0, range.1);
+        ByteSpan::new(start, end)
     }
 
     /// The macros a range comes from, outermost first.
@@ -34,14 +29,8 @@ impl Places<'_> {
         let Some(expanded) = self.0 else {
             return Vec::new();
         };
-        let inside = |p: &&opentide_core::splunk_macros::Piece| {
-            p.range.start <= range.0 && range.1 <= p.range.end && !p.range.is_empty()
-        };
         expanded
-            .pieces
-            .iter()
-            .filter(inside)
-            .max_by_key(|p| p.chain.len())
+            .piece_over(range.0, range.1)
             .map(|piece| {
                 piece
                     .chain
