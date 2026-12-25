@@ -339,7 +339,7 @@ fn at_scalar_source(p: &P<'_>) -> bool {
 /// `database("d")`, `workspace("w")`, `app("a")`, and those of Azure Monitor
 /// for a table of Resource Graph (`arg("")`) and of Data Explorer
 /// (`adx("https://…/d")`), spelt in lower case.
-const SCOPES: [&str; 6] = ["cluster", "database", "workspace", "app", "arg", "adx"];
+pub(super) const SCOPES: [&str; 6] = ["cluster", "database", "workspace", "app", "arg", "adx"];
 
 /// The index of the token after the table in another scope that starts here
 /// (`database("d").T`, `cluster("c").database("d").f(1)`), if one does.

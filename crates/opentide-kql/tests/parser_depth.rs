@@ -193,6 +193,18 @@ fn nested_function_definitions_stop_at_the_limit() {
     });
 }
 
+/// A function in a function takes one level, so as many fit as the limit holds
+/// but for the innermost value: the proof would pass a parser that takes more.
+#[test]
+fn a_function_in_a_function_takes_one_level() {
+    on_small_stack(|| {
+        let query = |n: usize| format!("{}1{}", "let f = () { ".repeat(n), " }; f()".repeat(n));
+        let most = limit() - 2;
+        assert_eq!(errors(&query(most)), []);
+        assert_eq!(too_deep(&errors(&query(most + 1))), 1);
+    });
+}
+
 /// A table inside an expression takes three levels: the group, the pipeline and
 /// the expression in it. As many fit as the limit holds, and no more.
 #[test]
@@ -211,7 +223,7 @@ fn a_table_in_an_expression_takes_three_levels() {
 /// takes an error that names one as an answer: this holds that none comes early.
 #[test]
 fn a_long_flat_run_hits_no_limit() {
-    let runs: [(&str, &str, &str, &str); 17] = [
+    let runs: [(&str, &str, &str, &str); 23] = [
         ("or", "T | where a", " or a", ""),
         ("sum", "T | where 1 == 1", " + 1", ""),
         ("product", "T | where 1 == 1", " * 1", ""),
@@ -239,6 +251,13 @@ fn a_long_flat_run_hits_no_limit() {
         ("parameters", "let f = (a: int", ", a: int", ") { T }; f(1)"),
         ("body", "let f = () {", "let a = 1;", " a }; f()"),
         ("operators", "T", " | take 1", ""),
+        // Each takes a level and must give it back.
+        ("fork", "T", " | fork (take 1)", ""),
+        ("facet", "T", " | facet by a with (take 1)", ""),
+        ("partition", "T", " | partition by a (take 1)", ""),
+        ("mv-apply", "T", " | mv-apply a on (take 1)", ""),
+        ("join", "T", " | join (U | take 1) on a", ""),
+        ("union", "T", " | union (U | take 1)", ""),
     ];
     on_small_stack(move || {
         // Each member and index is around the one before it: a tree as deep.

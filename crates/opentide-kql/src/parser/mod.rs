@@ -8,7 +8,8 @@
 //!
 //! Proved (docs/internal/proofs.md): the parser accepts exactly the queries
 //! `crate::grammar`, the grammar as a specification, does, but for a parse that
-//! hits a limit. Each function's contract names the rule it reads. Not proved
+//! hits a limit, given which quoted names are read as an index ([`parse`]). Each
+//! function's contract names the rule it reads. Not proved
 //! yet, and trusted to be functions of the tokens: a pipeline's source and its
 //! operators (`source`, `stage`, `table_literal`), and the look-ahead that
 //! tells a table in parentheses from a value (`table_group`, `query_group`).
@@ -62,6 +63,10 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
 /// indexed), as the old grammar read it. After a value it reads an index, and
 /// where the parser wants a name there (`mv-expand kind=array ['x']`) the text
 /// is lexed again with a name.
+///
+/// It lexes five times at most, so a query with more such places than the passes
+/// find is refused though Kusto takes it (#5430). The theorem speaks of the last
+/// pass, for some places: it does not say that none is left.
 #[verus_spec(r =>
     ensures
         exists|index_at: Seq<TextSize>|

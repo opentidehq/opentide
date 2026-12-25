@@ -1827,7 +1827,9 @@ fn the_trusted_reads_of_a_text_are_as_stated() {
     ] {
         assert!(!expr::literal_of(other, "long"), "{other}");
     }
-    for scope in ["cluster", "database", "workspace", "app", "arg", "adx"] {
+    let scopes = ["cluster", "database", "workspace", "app", "arg", "adx"];
+    assert_eq!(tabular::SCOPES, scopes);
+    for scope in scopes {
         for name in [
             scope.to_owned(),
             format!("['{scope}']"),
