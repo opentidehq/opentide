@@ -16,7 +16,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Bytes, byte, bytes_of, digit, digits, letter_or_digit, of_word, permuted, replaced, replaces, six, unit_bytes, wide_bytes,
+    self, Bytes, byte, bytes_of, cased, has_placeholder, is_placeholder, digit, digits, letter_or_digit, of_word, permuted, replaced, replaces, six, unit_bytes, wide_bytes,
     Sym, asks, asks_one, dashed, escapable, is_dash, itself, of_ascii, open_end, open_start, wide,
     written,
 };
@@ -849,15 +849,6 @@ impl Pattern {
 
 verus! {
 
-/// Whether how letter case is ignored can matter for a character or a wildcard.
-pub(super) open spec fn cased(of: Sym) -> bool {
-    match of {
-        Sym::Any => false,
-        Sym::One => true,
-        Sym::Is(c) => ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c as u32 >= 128,
-    }
-}
-
 /// The value begins with that of its first parts.
 proof fn lemma_within(of: Seq<Part>, n: int)
     requires
@@ -1187,6 +1178,11 @@ pub(super) open spec fn all_syms(of: Seq<Pattern>) -> Seq<Seq<Sym>> {
     of.map_values(|one: Pattern| one.syms())
 }
 
+/// Whether no name of a placeholder goes on past a character.
+spec fn ends_name(of: Sym) -> bool {
+    of matches Sym::Is(c) && (c == '%' || escapable(c))
+}
+
 /// Whether a value is another as far as `n`.
 spec fn so_far(of: Seq<Sym>, every: bool, made: Seq<Sym>, n: int) -> bool {
     forall|i: int| 0 <= i < n ==> allowed(of, every, i, #[trigger] made[i])
@@ -1367,6 +1363,80 @@ impl Pattern {
         }
         proof! { assert(self.0@.take(n as int) =~= self.0@); }
         out
+    }
+
+    /// Whether it has a `%name%`.
+    #[verus_spec(r =>
+        ensures
+            r == has_placeholder(self.syms()),
+    )]
+    pub(super) fn has_placeholder(&self) -> bool {
+        let steps = self.steps();
+        proof_decl! { let ghost of = self.syms(); }
+        // The last `%` that a name may follow.
+        let mut last: Option<usize> = None;
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= steps@.len(),
+                of == self.syms(),
+                of == step_syms(steps@),
+                forall|i: int, j: int| j < n ==> !#[trigger] is_placeholder(of, i, j),
+                last matches Some(i) ==> i < n && of[i as int] == Sym::Is('%'),
+                forall|k: int| 0 <= k < n && (last matches Some(i) ==> i < k) ==> #[trigger] of[k] != Sym::Is('%') || last is None && exists|m: int| k < m < n && ends_name(#[trigger] of[m]),
+                last matches Some(i) ==> forall|k: int| i < k < n ==> !ends_name(#[trigger] of[k]),
+            decreases steps@.len() - n
+        ))]
+        while n < steps.len() {
+            proof! { assert(of[n as int] == step_sym(steps@[n as int])); }
+            match steps[n] {
+                Step::Is('%') => {
+                    match last {
+                        Some(i) if i + 1 < n => {
+                            proof! {
+                                assert forall|k: int| i < k < n implies !((#[trigger] of[k]) matches Sym::Is(c) && (c == '%' || escapable(c))) by {
+                                    assert(!ends_name(of[k]));
+                                }
+                                assert(is_placeholder(of, i as int, n as int));
+                            }
+                            return true;
+                        }
+                        _ => {}
+                    }
+                    proof! {
+                        assert forall|i: int| !#[trigger] is_placeholder(of, i, n as int) by {
+                            if is_placeholder(of, i, n as int) {
+                                assert(of[i] == Sym::Is('%'));
+                                if last is None {
+                                    let m = choose|m: int| i < m < n && ends_name(#[trigger] of[m]);
+                                    assert(ends_name(of[m]));
+                                } else if i < last->0 {
+                                    assert(of[last->0 as int] == Sym::Is('%'));
+                                }
+                            }
+                        }
+                    }
+                    last = Some(n);
+                }
+                Step::Is('*' | '?' | '\\') => {
+                    proof! {
+                        assert(ends_name(of[n as int]));
+                        assert forall|i: int| !#[trigger] is_placeholder(of, i, n as int) by {}
+                    }
+                    last = None;
+                }
+                _ => {
+                    proof! {
+                        assert forall|i: int| !#[trigger] is_placeholder(of, i, n as int) by {}
+                    }
+                }
+            }
+            n += 1;
+        }
+        proof! {
+            assert(of.len() == steps@.len());
+        }
+        false
     }
 
     /// The same again, with one step behind it.

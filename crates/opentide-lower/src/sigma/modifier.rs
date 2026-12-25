@@ -73,6 +73,18 @@ pub enum Modifier {
     Other,
 }
 
+/// The two readings of `windash`, and a third that says the second where a value has many dashes.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub enum Reading {
+    /// pySigma's: a `-` or `/` that starts a flag is any of the five, and no other.
+    Flags,
+    /// The specification's: "all possible permutations".
+    Every,
+    /// Every dash of the value and of the field is one and the same.
+    Alike,
+}
+
 verus! {
 
 /// The modifier of a name, as the specification and pySigma have them.

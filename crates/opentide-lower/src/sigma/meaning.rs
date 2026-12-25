@@ -30,7 +30,7 @@ use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::modifier::{Modifier, Size, modifiers};
+use super::modifier::{Modifier, Reading, Size, modifiers};
 
 verus! {
 
@@ -519,16 +519,6 @@ pub open spec fn is_placeholder(of: Seq<Sym>, i: int, j: int) -> bool {
     &&& of[i] == Sym::Is('%') && of[j] == Sym::Is('%')
     &&& forall|k: int|
         i < k < j ==> !((#[trigger] of[k]) matches Sym::Is(c) && (c == '%' || escapable(c)))
-}
-
-/// The two readings of `windash`, and a third that says the second where a value has many dashes.
-pub ghost enum Reading {
-    /// pySigma's: a `-` or `/` that starts a flag is any of the five, and no other.
-    Flags,
-    /// The specification's: "all possible permutations".
-    Every,
-    /// Every dash of the value and of the field is one and the same.
-    Alike,
 }
 
 /// Whether a modifier has something to do with a value. One that has not makes the whole entry a
