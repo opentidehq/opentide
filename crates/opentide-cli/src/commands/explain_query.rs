@@ -108,7 +108,8 @@ struct Asked {
     text: String,
     /// The text that deploy sends, when exclusions were compiled into the query.
     sent: Option<Written>,
-    /// The exclusions that deploy sends beside the query: a Sysdig rule's exceptions.
+    /// The exclusions that deploy sends beside the query: a Sysdig rule's exceptions,
+    /// or one of an Elastic rule's `filters`.
     beside: Option<Written>,
     falco: Definitions,
     /// The macros of the Splunk tenant it runs on.
@@ -515,17 +516,21 @@ impl Of<'_> {
                         .map_err(|findings| exclusions::described(&findings))?;
                     let language = query.language.as_deref().unwrap_or(default);
                     let mut of = one(language, query.text.clone());
-                    // Else they are in the rule's `filters`, which `note` says.
-                    if !query.target.as_ref().is_some_and(Target::is_filters) {
+                    if query.target.as_ref().is_some_and(Target::is_filters) {
+                        of.beside = Some(written).filter(|written| !written.entries.is_empty());
+                    } else {
                         of = excluded(of, written);
                     }
                     // The note is of a search of the query alone: a threshold is in
-                    // the module's alert level.
+                    // the module's alert level, and the exclusions are in the module.
                     let notes = query.note.iter().flat_map(|note| note.split("; "));
                     of.missing.extend(
                         notes
-                            .filter(|note| !note.contains("the threshold logic is not applied"))
-                            .map(str::to_owned),
+                            .filter(|note| {
+                                !note.contains("the threshold logic is not applied")
+                                    && *note != "the rule's exclusions are not applied"
+                            })
+                            .map(|note| note.replace("filters and exclusions", "filters")),
                     );
                     of.label = query.label;
                     all.push(of);
@@ -833,10 +838,18 @@ fn explain(mut asked: Asked) -> Explained {
     };
     let lowered = match &asked.beside {
         None => lowered,
-        Some(beside) => match exclusions::excepted(lowered, beside, &asked.falco) {
-            Ok(lowered) => lowered,
-            Err(why) => return none(asked, format!("its exclusions: {why}")),
-        },
+        Some(beside) => {
+            let made = if asked.platform == Some(PlatformId::Elastic) {
+                let indices: Vec<&str> = asked.elastic.indices.iter().map(String::as_str).collect();
+                exclusions::filtered(lowered, beside, &indices)
+            } else {
+                exclusions::excepted(lowered, beside, &asked.falco)
+            };
+            match made {
+                Ok(lowered) => lowered,
+                Err(why) => return none(asked, format!("its exclusions: {why}")),
+            }
+        }
     };
     if let Some(why) = &lowered.gave_up {
         asked

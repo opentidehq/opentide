@@ -158,9 +158,7 @@ What it does
     not (Computer = "BUILD-01" (any case of a to z))
 ```
 
-With `--json`, `exclusions` lists them, each with its `name` and where it is `from` (`rule` or `workspace`). `query` is the query as its author wrote it, and `sent` is the text that deploy sends, with the exclusions in it. A Sysdig rule's exclusions are exceptions beside its condition, so its `sent` is `null`. In the module, an exclusion's filter has `"from": "rule"` and its name in `via`, and no position, since `query` does not hold it. What `open`, `not_computed` and `limits` find in an exclusion has the name in `exclusion`.
-
-Elastic rules that take exclusions in their `filters` are the exception: those are listed under `missing`.
+With `--json`, `exclusions` lists them, each with its `name` and where it is `from` (`rule` or `workspace`). `query` is the query as its author wrote it, and `sent` is the text that deploy sends, with the exclusions in it. The exclusions of a Sysdig rule are exceptions beside its condition, and those of an Elastic rule that is not `esql` are one of its `filters`, so their `sent` is `null`. In the module, an exclusion's filter has `"from": "rule"` and its name in `via`, and no position, since `query` does not hold it. What `open`, `not_computed` and `limits` find in an exclusion has the name in `exclusion`.
 
 With `--json`, each entry of `queries` also has the `query`, its `platform` and `language`, and the whole `module`. A query without a module has `module: null` and the `reason`. Positions are 1-based, in characters of `query`.
 
