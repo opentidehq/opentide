@@ -8,6 +8,7 @@
 use opentide_schema::configuration::backtest::Level;
 
 use opentide_schema::platforms::Fidelity;
+use vstd::prelude::*;
 
 use super::budget_types::ResolvedBudget;
 use super::result::{Breach, ExceptionRef, Measurement, Note, SkipReason, Status};
@@ -86,6 +87,7 @@ pub struct Graded {
 /// excepts nothing when that is `None`. The budget resolver (#3635) never sets
 /// `without_exception` for a pending or an expired exception, so those are
 /// notes (`exception_pending`, `exception_expired`), never `excepted`.
+// unproved(pending #5281)
 pub fn grade(
     measurement: &Measurement,
     budget: &ResolvedBudget,
@@ -107,53 +109,130 @@ pub fn grade(
         exception: exception_shown(status, budget, context),
     };
 
-    if context.skip.is_some() {
-        return graded(Status::Skipped, Level::Off, Vec::new());
-    }
-    if context.unreachable {
-        return graded(Status::Unreachable, budget.unmeasured, Vec::new());
-    }
-    if context.unsupported || !has_figures(measurement) {
-        return graded(Status::Unsupported, Level::Info, Vec::new());
-    }
+    let no_bound = measurement.is_no_bound();
     let estimated = is_estimated(measurement);
     // A cut read under such a trigger is no bound: it is checked against no
     // limit, so it is neither over, nor excepted, nor grandfathered.
-    let over = if measurement.is_no_bound() {
+    let over = if no_bound {
         Vec::new()
     } else {
         breaches(measurement, budget, base)
     };
-    // A guardrail crossed on a count that is no bound is no evidence either.
-    if measurement.would_deactivate && !measurement.is_no_bound() {
-        let level = level_if_over(budget, estimated).max(Level::Warning);
-        return graded(Status::WouldDeactivate, level, over);
-    }
-    if !measurement.is_no_bound() && is_excepted(measurement, budget, base, context, &over) {
-        let without = budget
-            .without_exception
-            .as_deref()
-            .map_or_else(Vec::new, |without| breaches(measurement, without, base));
-        return graded(Status::Excepted, Level::Info, without);
-    }
-    if !over.is_empty() {
-        let level = level_if_over(budget, estimated && !measurement.is_lower_bound());
-        if is_grandfathered(measurement, budget, base) {
-            return graded(Status::Grandfathered, level.min(Level::Warning), over);
+    let status = first_status(&Facts {
+        skipped: context.skip.is_some(),
+        unreachable: context.unreachable,
+        measured: !context.unsupported && has_figures(measurement),
+        no_bound,
+        would_deactivate: measurement.would_deactivate,
+        excepted: is_excepted(measurement, budget, base, context, &over),
+        over: !over.is_empty(),
+        grandfathered: is_grandfathered(measurement, budget, base),
+        incomplete: is_incomplete(measurement),
+        no_data: has_no_data(measurement),
+    });
+    let level_if_over = |estimated| level_if_over(budget, estimated);
+    let floor = estimated && !measurement.is_lower_bound();
+    match status {
+        Status::Skipped | Status::Within => graded(status, Level::Off, Vec::new()),
+        Status::Unreachable | Status::Incomplete => graded(status, budget.unmeasured, Vec::new()),
+        Status::Unsupported => graded(status, Level::Info, Vec::new()),
+        Status::WouldDeactivate => {
+            graded(status, level_if_over(estimated).max(Level::Warning), over)
         }
-        return graded(Status::Over, level, over);
+        Status::Excepted => {
+            let without = budget
+                .without_exception
+                .as_deref()
+                .map_or_else(Vec::new, |without| breaches(measurement, without, base));
+            graded(status, Level::Info, without)
+        }
+        Status::Grandfathered => graded(status, level_if_over(floor).min(Level::Warning), over),
+        Status::Over => graded(status, level_if_over(floor), over),
+        Status::NoData => graded(status, Level::Warning.min(budget.breach), Vec::new()),
     }
-    if is_incomplete(measurement) {
-        return graded(Status::Incomplete, budget.unmeasured, Vec::new());
+}
+
+/// What decides a status: each is one row's question of the spec's table.
+#[verus_verify]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts, each read by its own row of the table"
+)]
+struct Facts {
+    /// Nothing was to be measured.
+    skipped: bool,
+    /// The tenant could not be queried.
+    unreachable: bool,
+    /// The rule has a backtest, and it counted something.
+    measured: bool,
+    /// The count was cut under a trigger that fewer rows can meet: it may be
+    /// too high as well as too low.
+    no_bound: bool,
+    /// A guardrail was crossed.
+    would_deactivate: bool,
+    /// An exception takes the result back within budget.
+    excepted: bool,
+    /// A limit is breached.
+    over: bool,
+    /// The base was over too, and the head is no worse.
+    grandfathered: bool,
+    /// The count was cut, or the window is under 3 days.
+    incomplete: bool,
+    /// The source had no events.
+    no_data: bool,
+}
+
+/// The first status of the spec's table that applies.
+///
+/// Proved equal to that table ([`table`]). Of what follows from it, and a reader
+/// relies on:
+/// - `within` is said only of a result that was measured, breaches nothing, was
+///   not cut, covers 3 days and had data;
+/// - a breached limit is never reported as anything milder than what the table
+///   allows: `over`, or `would_deactivate`, `excepted` or `grandfathered` when
+///   that is so;
+/// - a count that is no bound is evidence for none of those four;
+/// - nothing is said of a count that was not made.
+#[verus_spec(status =>
+    ensures
+        status == table(facts),
+        status is Within ==> counted(facts) && !facts.incomplete && !facts.no_data && (facts.no_bound
+            || !(facts.over || facts.would_deactivate || facts.excepted)),
+        counted(facts) && !facts.no_bound && facts.over ==> accuses(status),
+        accuses(status) ==> counted(facts) && !facts.no_bound,
+)]
+fn first_status(facts: &Facts) -> Status {
+    if facts.skipped {
+        return Status::Skipped;
     }
-    if has_no_data(measurement) {
-        return graded(
-            Status::NoData,
-            Level::Warning.min(budget.breach),
-            Vec::new(),
-        );
+    if facts.unreachable {
+        return Status::Unreachable;
     }
-    graded(Status::Within, Level::Off, Vec::new())
+    if !facts.measured {
+        return Status::Unsupported;
+    }
+    if !facts.no_bound {
+        if facts.would_deactivate {
+            return Status::WouldDeactivate;
+        }
+        if facts.excepted {
+            return Status::Excepted;
+        }
+        if facts.over {
+            return if facts.grandfathered {
+                Status::Grandfathered
+            } else {
+                Status::Over
+            };
+        }
+    }
+    if facts.incomplete {
+        Status::Incomplete
+    } else if facts.no_data {
+        Status::NoData
+    } else {
+        Status::Within
+    }
 }
 
 /// Whether a measurement counted anything: it has a fidelity (`skipped`,
@@ -342,10 +421,75 @@ fn exception_shown(
 }
 
 /// The command's exit code for the results: 1 when any is at [`Level::Error`],
-/// else 0. The status is not consulted: only the level decides.
+/// else 0. The status is not consulted: only the level decides. Proved: it is 1 exactly
+/// when a result is an error, wherever it is in the list.
+#[verus_spec(code =>
+    ensures
+        code == 1 <==> exists|i: int| 0 <= i < results@.len() && (#[trigger] results@[i]).1 is Error,
+        code == 0 || code == 1,
+)]
 pub fn exit_code(results: &[(Status, Level)]) -> i32 {
-    i32::from(results.iter().any(|(_, level)| *level == Level::Error))
+    let mut next = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            next <= results@.len(),
+            forall|i: int| 0 <= i < next ==> !((#[trigger] results@[i]).1 is Error),
+        decreases results@.len() - next,
+    ))]
+    while next < results.len() {
+        if matches!(results[next].1, Level::Error) {
+            return 1;
+        }
+        next += 1;
+    }
+    0
 }
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// `off`, `info`, `warning` and `error`, as the schema's crate declares them.
+#[verifier::external_type_specification]
+#[expect(dead_code, reason = "the proxy only names the type to the verifier")]
+pub struct ExLevel(Level);
+
+/// Whether there is a count to judge.
+spec fn counted(facts: &Facts) -> bool {
+    !facts.skipped && !facts.unreachable && facts.measured
+}
+
+/// The spec's table (`specs/backtest.md`, The budget), its first row that applies.
+spec fn table(facts: &Facts) -> Status {
+    let bound = !facts.no_bound;
+    if facts.skipped {
+        Status::Skipped
+    } else if facts.unreachable {
+        Status::Unreachable
+    } else if !facts.measured {
+        Status::Unsupported
+    } else if bound && facts.would_deactivate {
+        Status::WouldDeactivate
+    } else if bound && facts.excepted {
+        Status::Excepted
+    } else if bound && facts.over && facts.grandfathered {
+        Status::Grandfathered
+    } else if bound && facts.over {
+        Status::Over
+    } else if facts.incomplete {
+        Status::Incomplete
+    } else if facts.no_data {
+        Status::NoData
+    } else {
+        Status::Within
+    }
+}
+
+/// Whether `status` says the rule raises too much.
+spec fn accuses(status: Status) -> bool {
+    status is WouldDeactivate || status is Excepted || status is Grandfathered || status is Over
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {

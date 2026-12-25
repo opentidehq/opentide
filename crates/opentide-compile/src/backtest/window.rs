@@ -144,6 +144,24 @@ pub(crate) fn back_nanos(t: i128, by: u128) -> i128 {
     }
 }
 
+/// Whether `t` is before the end of a span that starts at `start` and lasts
+/// `lasts` nanoseconds. Proved: exactly `t < start + lasts` in exact
+/// arithmetic, for any `lasts`: a span that outlasts the clock never ends.
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "Verus reasons about `as`; the cast is proved to keep its value"
+)]
+#[verus_spec(r =>
+    requires
+        MIN_NANOS <= start <= MAX_NANOS,
+        MIN_NANOS <= t <= MAX_NANOS,
+    ensures
+        r == (t < start + lasts),
+)]
+pub(crate) fn before_end(start: i128, lasts: u128, t: i128) -> bool {
+    t < start || ((t - start) as u128) < lasts
+}
+
 /// Which of three instants [`clamp_pick`] chose.
 #[verus_verify]
 pub(crate) enum Pick {

@@ -18,6 +18,7 @@ use jiff::Timestamp;
 
 use super::unit::Candidate;
 use crate::backtest::alert_model::Suppression;
+use crate::backtest::window::before_end;
 
 /// The windows now open.
 #[derive(Debug, Default)]
@@ -26,9 +27,14 @@ pub(super) struct Windows {
     opened: BTreeMap<Vec<String>, Timestamp>,
 }
 
-/// Whether a window opened at `start` still covers `t`.
+/// Whether a window opened at `start` still covers `t` ([`before_end`], which is
+/// proved).
 fn covers(start: Timestamp, duration: Duration, t: Timestamp) -> bool {
-    start.checked_add(duration).is_ok_and(|end| t < end)
+    before_end(
+        start.as_nanosecond(),
+        duration.as_nanos(),
+        t.as_nanosecond(),
+    )
 }
 
 impl Windows {

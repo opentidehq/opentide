@@ -105,6 +105,7 @@ pub mod catalogue;
 pub mod exclusions;
 pub mod extract;
 pub mod gate;
+pub mod grid;
 pub mod keys;
 pub mod level;
 pub mod observation;

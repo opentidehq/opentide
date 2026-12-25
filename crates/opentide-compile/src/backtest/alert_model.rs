@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use vstd::prelude::*;
+
 string_enum! {
     /// What one alert is.
     #[derive(Default)]
@@ -26,6 +28,8 @@ string_enum! {
 
 string_enum! {
     /// A result-count operator.
+    #[verus_verify]
+    #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
     pub enum Comparator {
         /// Greater than the threshold.
         Gt => "gt",
@@ -44,6 +48,8 @@ string_enum! {
 
 string_enum! {
     /// What happens to the results past a per-run cap.
+    #[verus_verify]
+    #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
     pub enum Past {
         /// The last alert within the cap is a summary of the rest (Sentinel).
         Summary => "summary",
@@ -56,6 +62,8 @@ string_enum! {
 
 /// A result-count condition per run: Sentinel `trigger.operator` and
 /// `threshold`, Splunk `trigger.comparator` and `threshold`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Trigger {
     /// The comparison of a run's result count with the threshold.
@@ -65,6 +73,8 @@ pub struct Trigger {
 }
 
 /// A per-run cap: at most `n` alerts a run, and what happens past it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Cap {
     /// The most alerts one run raises.
@@ -174,12 +184,24 @@ pub struct AlertModel {
     pub correlation: Option<Correlation>,
 }
 
+#[verus_verify]
 impl Comparator {
     /// Whether more rows can only help a run meet the trigger: `>` and `>=`.
     /// Under `<`, `<=`, `==` and `!=` a run that reads fewer rows can meet it
-    /// as well as miss it.
+    /// as well as miss it. Proved, against what each operator compares.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r <==> only_helped_by_more(self),
+    )]
     pub fn is_monotone(self) -> bool {
+        proof! {
+            // A count and one more that tell each other operator apart.
+            if self is Lt { assert(meets(self, 1, 0) && !meets(self, 1, 1)); }
+            if self is Le { assert(meets(self, 0, 0) && !meets(self, 0, 1)); }
+            if self is Eq { assert(meets(self, 0, 0) && !meets(self, 0, 1)); }
+            if self is Ne { assert(meets(self, 1, 0) && !meets(self, 1, 1)); }
+        }
         matches!(self, Self::Gt | Self::Ge)
     }
 }
@@ -225,6 +247,31 @@ impl AlertModel {
         columns
     }
 }
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// Whether `count` results meet `comparator` `threshold`.
+pub open spec fn meets(comparator: Comparator, threshold: int, count: int) -> bool {
+    match comparator {
+        Comparator::Gt => count > threshold,
+        Comparator::Ge => count >= threshold,
+        Comparator::Lt => count < threshold,
+        Comparator::Le => count <= threshold,
+        Comparator::Eq => count == threshold,
+        Comparator::Ne => count != threshold,
+    }
+}
+
+/// Whether more results never lose an alert under `comparator`: a count that is
+/// a lower bound then gives alerts that are one.
+pub open spec fn only_helped_by_more(comparator: Comparator) -> bool {
+    forall|threshold: int, count: int, more: int|
+        0 <= threshold && 0 <= count <= more && #[trigger] meets(comparator, threshold, count)
+            ==> #[trigger] meets(comparator, threshold, more)
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {

@@ -780,9 +780,8 @@ platform (`Rebase::JobParameter`), or replayed as written with `time_relative_qu
 caller classifies the text with it appended. Sources are counted over the effective window, one query per
 sub-query whose source filter is known.
 
-**Verus.** The chunk tiling is rule 1; it is held by the property test `chunk::tests::the_chunks_tile_the_span`
-and the planner's tiling test, not proved: the loop's bounds are timestamp arithmetic in 128-bit nanoseconds,
-and a proof is a follow-up if the maintainers want one.
+**Verus.** The chunk tiling is rule 1. `opentide_compile::backtest::grid::cuts` is proved to tile a span (#5281);
+the property test `chunk::tests::the_chunks_tile_the_span` and the planner's tiling test hold its callers.
 
 ## 04a. Schedule and alert model: Sentinel, Defender, Splunk, Elastic
 

@@ -29,7 +29,7 @@ use super::schedule::Run;
 use super::window::Window;
 #[cfg(verus_keep_ghost)]
 use super::window::{MAX_NANOS, MIN_NANOS};
-use super::window::{calendar_days_of, day_nanos};
+use super::window::{before_end, calendar_days_of, day_nanos};
 #[cfg(verus_keep_ghost)]
 use super::window::{day_of, spec_calendar_days};
 
@@ -160,6 +160,7 @@ pub fn simulate(
 /// The runs to walk and the rows each reads, as `(run, lo, hi)` into `sorted`
 /// (by time). A streaming model has a run per row in the window, at the row's
 /// time; any other keeps the runs whose time is in `window`, in order of time.
+// unproved(pending #5281)
 fn plan(
     streaming: bool,
     runs: &[Run],
@@ -185,13 +186,104 @@ fn plan(
             .filter(|run| window.contains(run.t))
             .collect();
         ordered.sort_by_key(|run| run.t);
+        let keys: Vec<i128> = sorted.iter().map(|row| row.at.as_nanosecond()).collect();
         for run in ordered {
-            let lo = sorted.partition_point(|row| row.at < run.read_from);
-            let hi = sorted.partition_point(|row| row.at < run.read_to);
-            walk.push((run, lo, hi.max(lo)));
+            let (lo, hi) = read_rows(
+                &keys,
+                run.read_from.as_nanosecond(),
+                run.read_to.as_nanosecond(),
+            );
+            walk.push((run, lo, hi));
         }
     }
     walk
+}
+
+/// The rows a run reads, as `[lo, hi)` into `keys` (each row's time, in
+/// order). Proved: a row is in it exactly when its time is in `[from, to)`, so
+/// no run is given a row it does not read, or misses one it does.
+#[verus_spec(r =>
+    requires
+        in_order(keys@),
+    ensures
+        r.0 <= r.1 <= keys@.len(),
+        forall|i: int|
+            0 <= i < keys@.len() ==> (r.0 <= i < r.1 <==> from <= #[trigger] keys@[i] < to),
+)]
+fn read_rows(keys: &[i128], from: i128, to: i128) -> (usize, usize) {
+    let lo = first_from(keys, from);
+    let hi = first_from(keys, to);
+    // A read that ends before it starts has no rows.
+    (lo, if hi < lo { lo } else { hi })
+}
+
+/// How many of `keys`, which are in order, are before `edge`.
+#[verus_spec(r =>
+    requires
+        in_order(keys@),
+    ensures
+        r <= keys@.len(),
+        forall|i: int| 0 <= i < keys@.len() ==> (i < r <==> #[trigger] keys@[i] < edge),
+)]
+fn first_from(keys: &[i128], edge: i128) -> usize {
+    let (mut low, mut high) = (0, keys.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            low <= high <= keys@.len(),
+            in_order(keys@),
+            forall|i: int| 0 <= i < low ==> #[trigger] keys@[i] < edge,
+            forall|i: int| high <= i < keys@.len() ==> #[trigger] keys@[i] >= edge,
+        decreases high - low,
+    ))]
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if keys[middle] < edge {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// Whether more than `limit` of `keys` (the alerts' times, in order) fall
+/// within `per` of the first of them. Proved: exactly when some alert and the
+/// `limit`th after it are less than `per` apart.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < keys@.len() ==> MIN_NANOS <= #[trigger] keys@[i] <= MAX_NANOS,
+    ensures
+        r <==> exists|i: int|
+            0 <= i && i + limit < keys@.len() && #[trigger] is_burst(keys@, i, limit as int, per as int),
+)]
+fn bursts(keys: &[i128], limit: usize, per: u128) -> bool {
+    let mut first = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            first <= keys@.len(),
+            forall|i: int| 0 <= i < keys@.len() ==> MIN_NANOS <= #[trigger] keys@[i] <= MAX_NANOS,
+            forall|i: int|
+                0 <= i < first && i + limit < keys@.len() ==> !#[trigger] is_burst(
+                    keys@,
+                    i,
+                    limit as int,
+                    per as int,
+                ),
+        decreases keys@.len() - first,
+    ))]
+    while first < keys.len() {
+        if limit >= keys.len() - first {
+            return false;
+        }
+        if before_end(keys[first], per, keys[first + limit]) {
+            proof! {
+                assert(is_burst(keys@, first as int, limit as int, per as int));
+            }
+            return true;
+        }
+        first += 1;
+    }
+    false
 }
 
 /// The alerts per UTC day of the window `[from, to)` from its first day: the
@@ -296,6 +388,16 @@ pub(crate) fn bucket_counts(keys: &[i128], from: i128, to: i128) -> Vec<u32> {
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
+/// Whether `keys` are in order of time.
+spec fn in_order(keys: Seq<i128>) -> bool {
+    forall|i: int, j: int| 0 <= i <= j < keys.len() ==> keys[i] <= keys[j]
+}
+
+/// Whether the alert at `i` and the `limit`th after it are less than `per` apart.
+spec fn is_burst(keys: Seq<i128>, i: int, limit: int, per: int) -> bool {
+    keys[i + limit] < keys[i] + per
+}
+
 /// How many of `keys` (instants, in nanoseconds since the epoch) fall on the
 /// day `first + i` (the alerts of one UTC day of the series).
 pub(crate) open spec fn count_day(keys: Seq<i128>, first: int, i: int) -> nat
@@ -348,6 +450,7 @@ fn bucket(alerts: &[Alert], window: &Window) -> Daily {
 /// UTC day when `per` is a day (CrowdStrike, SecOps), else in any span of
 /// `per` (Exabeam's 5 minutes). A guardrail that is not verified never does
 /// (spec, Platforms).
+// unproved(pending #5281)
 fn crossed(guardrail: &Guardrail, alerts: &[Alert], daily: &Daily) -> bool {
     if !guardrail.verified {
         return false;
@@ -356,15 +459,11 @@ fn crossed(guardrail: &Guardrail, alerts: &[Alert], daily: &Daily) -> bool {
     if guardrail.per == Duration::from_hours(24) {
         return daily.as_slice().iter().any(|count| *count as usize > limit);
     }
-    // The (limit + 1)th alert from any alert, within `per` of it.
-    alerts.iter().enumerate().any(|(i, first)| {
-        alerts.get(i.saturating_add(limit)).is_some_and(|last| {
-            first
-                .at
-                .checked_add(guardrail.per)
-                .is_ok_and(|end| last.at < end)
-        })
-    })
+    let keys: Vec<i128> = alerts
+        .iter()
+        .map(|alert| alert.at.as_nanosecond())
+        .collect();
+    bursts(&keys, limit, guardrail.per.as_nanos())
 }
 
 #[cfg(test)]

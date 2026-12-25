@@ -288,6 +288,8 @@ enforce = false
 # has none. A number rises only by hand, in the pull request that adds the
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
+opentide-compile = 1
+opentide-connectors = 2
 opentide-esql = 3
 opentide-kql = 4
 
@@ -533,7 +535,6 @@ baseline = [
   "crates/opentide-cli/src/tui/panes.rs",
   "crates/opentide-cli/src/tui/text.rs",
   "crates/opentide-cli/src/usage.rs",
-  "crates/opentide-compile/src/backtest/alert_model.rs",
   "crates/opentide-compile/src/backtest/budget.rs",
   "crates/opentide-compile/src/backtest/budget_types.rs",
   "crates/opentide-compile/src/backtest/catalogue.rs",
@@ -553,11 +554,9 @@ baseline = [
   "crates/opentide-compile/src/backtest/extract/splunk.rs",
   "crates/opentide-compile/src/backtest/extract/sysdig.rs",
   "crates/opentide-compile/src/backtest/extract/unsupported.rs",
-  "crates/opentide-compile/src/backtest/gate.rs",
   "crates/opentide-compile/src/backtest/keys.rs",
   "crates/opentide-compile/src/backtest/mod.rs",
   "crates/opentide-compile/src/backtest/observation.rs",
-  "crates/opentide-compile/src/backtest/result.rs",
   "crates/opentide-compile/src/backtest/sample.rs",
   "crates/opentide-compile/src/backtest/schedule.rs",
   "crates/opentide-compile/src/backtest/schedule/civil.rs",
@@ -565,10 +564,8 @@ baseline = [
   "crates/opentide-compile/src/backtest/schedule/mask.rs",
   "crates/opentide-compile/src/backtest/schedule/rrule.rs",
   "crates/opentide-compile/src/backtest/schedule/zone.rs",
-  "crates/opentide-compile/src/backtest/simulate/cap.rs",
   "crates/opentide-compile/src/backtest/simulate/dedup.rs",
   "crates/opentide-compile/src/backtest/simulate/suppress.rs",
-  "crates/opentide-compile/src/backtest/simulate/unit.rs",
   "crates/opentide-compile/src/carbon_black.rs",
   "crates/opentide-compile/src/ci/mod.rs",
   "crates/opentide-compile/src/compiler.rs",
