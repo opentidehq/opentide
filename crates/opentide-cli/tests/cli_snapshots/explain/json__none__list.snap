@@ -1774,7 +1774,7 @@ exit: 0
     },
     {
       "code": "kql_unknown_table",
-      "meaning": "The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known."
+      "meaning": "The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: under Sentinel, whose workspaces hold tables no catalog lists, a note until the workspace has a visibility.toml and then a warning; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known."
     },
     {
       "code": "kql_unknown_value",
