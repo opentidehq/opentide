@@ -25,10 +25,22 @@
 
 use std::time::Duration;
 
-use super::{Extracted, Unsupported};
+use opentide_lower::alert::{
+    Alert, Calendar, Count, Grammar, Schedule as Timing, Setting, Stops, Suppression as Quiet,
+    Unit as Of, When,
+};
+use opentide_lower::form::Unknown;
+use opentide_lower::words::TriggerOp;
+
+use super::{Extracted, Read, Unsupported, no_key};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Comparator, Suppression, Trigger, Unit};
-use crate::backtest::schedule::{Clock, Schedule};
+use crate::backtest::level::Level;
+use crate::backtest::schedule::Clock;
+#[cfg(test)]
+use crate::backtest::{
+    alert_model::{AlertModel, Comparator, Suppression, Trigger, Unit},
+    schedule::Schedule,
+};
 use crate::deploy::send_time;
 use crate::json::Object;
 use crate::splunk::deployed_run_settings;
@@ -99,11 +111,11 @@ impl Deployed<'_> {
 /// `rule_uuid` as `modifiers::rule_for_tenant` returns it for a tenant, with that
 /// tenant's `setup` (`frequency_scheduling`, `allow_skew` and `schedule_offset`
 /// change what deploy writes).
-pub(super) fn extract(
+pub(super) fn read(
     rule_uuid: &str,
     block: &Json,
     tenant_setup: &Json,
-) -> Result<Extracted, Unsupported> {
+) -> Result<Read, Unsupported> {
     let deployed = Deployed {
         settings: deployed_run_settings(rule_uuid, block, tenant_setup)
             .map_err(|error| Unsupported::Kind(error.to_string()))?,
@@ -126,28 +138,30 @@ pub(super) fn extract(
     let mut unverified = Vec::new();
 
     let real_time = |key: &str| deployed.get(key).is_some_and(|text| is_real_time(&text));
-    let schedule = if real_time(EARLIEST) || real_time(LATEST) {
+    let mut missing = Vec::new();
+    let timing = if real_time(EARLIEST) || real_time(LATEST) {
         unverified.push(
             "a real-time search has no runs: each matching event is modelled as raised at its own \
              time, which estimates it"
                 .to_owned(),
         );
-        Schedule::Streaming {
-            delay: Duration::ZERO,
-            clock: Clock::Event,
-        }
+        missing.push("the rolling window of a real-time search".to_owned());
+        Timing::new(When::Stream, None)
     } else {
-        scheduled(&deployed, &mut unverified)?
+        scheduled(&deployed, &mut unverified, &mut missing)?
     };
 
-    let (mut model, append_search) = alert_model(&deployed, &mut unverified)?;
-    if schedule.is_streaming() {
+    let (mut alert, append_search) = alert_of(&deployed, timing, &mut unverified)?;
+    if append_search.is_some() {
+        missing.push("the custom trigger condition, a search over a run's results".to_owned());
+    }
+    if matches!(alert.schedule.when, When::Stream) {
         // A real-time search has no runs, and the simulator walks a streaming
         // rule only when its unit is per event: with any other unit it has
         // nothing to walk and counts no alert, so a real-time rule over its
         // budget would read `within` with 0 alerts.
-        model.unit = Unit::PerEvent;
-        if model.trigger.is_some() || append_search.is_some() {
+        alert.unit = Of::Event;
+        if alert.trigger.is_some() || append_search.is_some() {
             unverified.push(
                 "a real-time search's trigger condition counts results in its rolling window, \
                  which has no runs to count in: it is not applied, so every matching event is \
@@ -157,16 +171,23 @@ pub(super) fn extract(
         }
     }
 
-    Ok(Extracted {
-        schedule,
-        model,
-        retention: None,
-        source_note: None,
-        unverified,
-        not_counted: None,
-        append_search,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+    let level = Level {
+        missing,
+        ..Level::new(alert, Clock::Event)
+    };
+    Ok(Read {
+        extracted: Extracted {
+            schedule: level.schedule(),
+            model: level.model(),
+            retention: None,
+            source_note: None,
+            unverified,
+            not_counted: None,
+            append_search,
+            scope: Vec::new(),
+            reads_tenant_default: false,
+        },
+        level,
     })
 }
 
@@ -180,8 +201,13 @@ fn is_real_time(text: &str) -> bool {
 fn scheduled(
     deployed: &Deployed<'_>,
     unverified: &mut Vec<String>,
-) -> Result<Schedule, Unsupported> {
+    missing: &mut Vec<String>,
+) -> Result<Timing, Unsupported> {
+    let read = unverified.len();
     let (lookback, delay) = span(deployed, unverified)?;
+    // What it says is of a snap, which the runs, each on a whole minute, do not
+    // make true by themselves.
+    missing.extend(unverified.iter().skip(read).cloned());
     let Some(cron) = deployed
         .get("cron_schedule")
         .filter(|_| deployed.switch("is_scheduled") == Some(true))
@@ -204,19 +230,29 @@ fn scheduled(
     // sent at, which no backtest knows: it moves the runs, not how many there are.
     let (minute, hour) = (send_time("minute"), send_time("hour"));
     if cron.contains(&minute) || cron.contains(&hour) {
+        missing.push("the minute and hour of the deploy, which its runs are at".to_owned());
         unverified.push(
             "frequency_scheduling is current, so a deploy writes the minute and hour it is sent \
              at: the runs are modelled from 00:00"
                 .to_owned(),
         );
     }
-    Ok(Schedule::Cron {
-        expression: cron.trim().replace(&minute, "0").replace(&hour, "0"),
-        zone: "UTC".to_owned(),
-        lookback,
-        delay,
-        clock: Clock::Event,
-    })
+    let times = Calendar {
+        grammar: Grammar::Cron,
+        text: cron.trim().replace(&minute, "0").replace(&hour, "0"),
+        zone: Err((
+            Unknown::new(
+                "splunk::cron_zone",
+                "Splunk reads a cron expression in the search head's time zone, which the saved \
+                 search does not name.",
+            ),
+            "UTC".to_owned(),
+        )),
+        start: None,
+    };
+    let mut timing = Timing::new(When::Times(times), Some(Setting::rule(lookback)));
+    timing.delay = Some(Setting::rule(delay));
+    Ok(timing)
 }
 
 /// What each run reads: the span it covers (`earliest` less `latest`, the
@@ -360,20 +396,21 @@ fn relative(path: &str, text: &str, unverified: &mut Vec<String>) -> Result<Rela
     })
 }
 
-/// The alert model, and the search to append to the replayed one.
-fn alert_model(
+/// The alert level, and the search to append to the replayed one.
+fn alert_of(
     deployed: &Deployed<'_>,
+    timing: Timing,
     unverified: &mut Vec<String>,
-) -> Result<(AlertModel, Option<String>), Unsupported> {
+) -> Result<(Alert, Option<String>), Unsupported> {
     // One notable per run that returns a result, or one per result; a deploy
     // that sends no `alert.digest_mode` leaves Splunk's default of 1
     // (specs/backtest.md 1.10).
     let unit = if deployed.switch("alert.digest_mode").unwrap_or(true) {
-        Unit::PerRun
+        Of::Run
     } else {
-        Unit::PerResult
+        Of::Row
     };
-    let mut model = AlertModel::new(unit);
+    let mut alert = Alert::new(timing, unit);
     let mut append_search = None;
 
     let written = deployed.get("alert_type").unwrap_or_default();
@@ -381,7 +418,7 @@ fn alert_model(
     match written.trim().to_ascii_lowercase().as_str() {
         "" | "always" => {}
         "number of events" | "number of results" => {
-            model.trigger = Some(trigger(deployed)?);
+            alert.trigger = Some(trigger(deployed)?);
         }
         "custom" => {
             append_search = Some(
@@ -416,9 +453,11 @@ fn alert_model(
             let period = deployed.get("alert.suppress.period").ok_or_else(|| {
                 Unsupported::Kind(format!("{path} is required with alert.suppress on"))
             })?;
-            model.suppression = Some(Suppression {
-                duration: suppress_period(&path, &period)?,
-                group_by: fields,
+            alert.suppression = Some(Quiet {
+                lasts: Setting::rule(suppress_period(&path, &period)?),
+                by: fields,
+                missing_key: Err(no_key("splunk", "Splunk")),
+                stops: Stops::Alert,
             });
         }
         None if !fields.is_empty() => unverified.push(format!(
@@ -427,20 +466,20 @@ fn alert_model(
         )),
         Some(false) | None => {}
     }
-    Ok((model, append_search))
+    Ok((alert, append_search))
 }
 
 /// `alert_comparator` and `alert_threshold`, of a result-count condition.
-fn trigger(deployed: &Deployed<'_>) -> Result<Trigger, Unsupported> {
+fn trigger(deployed: &Deployed<'_>) -> Result<(TriggerOp, Setting<Count>), Unsupported> {
     let path = deployed.path("alert_comparator", "trigger.comparator");
     let comparator = deployed.get("alert_comparator").ok_or_else(|| {
         Unsupported::Kind(format!("{path} is required with a result-count condition"))
     })?;
     let comparator = match comparator.trim().to_ascii_lowercase().as_str() {
-        "greater than" => Comparator::Gt,
-        "less than" => Comparator::Lt,
-        "equal to" => Comparator::Eq,
-        "not equal to" => Comparator::Ne,
+        "greater than" => TriggerOp::Gt,
+        "less than" => TriggerOp::Lt,
+        "equal to" => TriggerOp::Eq,
+        "not equal to" => TriggerOp::Ne,
         "drops by" | "rises by" => {
             return Err(Unsupported::Kind(format!(
                 "{path} {comparator:?} compares with the previous run's results, which a replay \
@@ -464,10 +503,7 @@ fn trigger(deployed: &Deployed<'_>) -> Result<Trigger, Unsupported> {
         .map_err(|_| Unsupported::Kind(format!("{path} {written:?} is not a whole number")))?;
     let threshold = u64::try_from(threshold)
         .map_err(|_| Unsupported::Kind(format!("{path} {threshold} is below zero")))?;
-    Ok(Trigger {
-        comparator,
-        threshold,
-    })
+    Ok((comparator, Setting::rule(Count(threshold))))
 }
 
 /// `alert.suppress.period`, the value of `path`: a count and `s`, `m`, `h` or
@@ -513,6 +549,14 @@ fn suppress_fields(deployed: &Deployed<'_>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(
+        rule_uuid: &str,
+        block: &Json,
+        tenant_setup: &Json,
+    ) -> Result<Extracted, Unsupported> {
+        read(rule_uuid, block, tenant_setup).map(|read| read.extracted)
+    }
 
     const MINUTE: Duration = Duration::from_mins(1);
     const HOUR: Duration = Duration::from_hours(1);

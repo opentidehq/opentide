@@ -3721,6 +3721,7 @@ dependencies = [
  "opentide-datadog",
  "opentide-esql",
  "opentide-kql",
+ "opentide-lower",
  "opentide-lucene",
  "opentide-schema",
  "opentide-spec",

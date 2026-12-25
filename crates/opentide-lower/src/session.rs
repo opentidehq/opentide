@@ -9,6 +9,7 @@ use std::fmt;
 use opentide_core::ByteSpan;
 use opentide_mir::{Checked, Kind as Is, Problem};
 
+use crate::alert::Alert;
 use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, list, object, text};
 use crate::profile::Profile;
 use crate::seal::{Broken, Connective, Outline, Shape, seal};
@@ -36,6 +37,34 @@ pub struct Lowered {
     /// Why the whole query is one box, where it is: a lowering whose draft
     /// did not keep the query, which is a bug here and never the query's.
     pub gave_up: Option<String>,
+}
+
+impl Lowered {
+    /// The module with the rule around the query, checked again.
+    ///
+    /// # Errors
+    ///
+    /// Why the module cannot say it.
+    pub fn with_alert(&self, alert: Alert) -> Result<Checked, String> {
+        let mut draft = opentide_mir::read_text(&self.module.write())
+            .map_err(|at| format!("the module does not read back at {at}"))?;
+        if let Is::Object(members) = &mut draft.kind {
+            let json = alert.json();
+            match members.iter_mut().find(|(name, _)| name == "alert") {
+                Some((_, of)) => *of = json,
+                None => members.push(("alert".to_owned(), json)),
+            }
+        }
+        Checked::of(draft).map_err(|problems| {
+            problems.first().map_or_else(
+                || "it is not well formed".to_owned(),
+                |one| match &one.name {
+                    Some(name) => format!("{}: {name}", one.says),
+                    None => one.says.to_owned(),
+                },
+            )
+        })
+    }
 }
 
 /// Why a query has no module.
@@ -71,6 +100,7 @@ pub struct Session<'q> {
     bounds: Vec<Json>,
     tokenizers: Vec<(String, String)>,
     left_out: Vec<LeftOut>,
+    alert: Option<Alert>,
     outline: Outline,
     via: Vec<Via>,
     outside: Vec<Option<ByteSpan>>,
@@ -97,6 +127,7 @@ impl<'q> Session<'q> {
             bounds: Vec::new(),
             tokenizers: Vec::new(),
             left_out: Vec::new(),
+            alert: None,
             outline: Outline::default(),
             via: Vec::new(),
             outside: Vec::new(),
@@ -243,6 +274,12 @@ impl<'q> Session<'q> {
         self.plan(&name, plan, false)
     }
 
+    /// The rule around the query: when it runs, and what its rows raise. A query
+    /// of its own has none.
+    pub fn alert(&mut self, alert: Alert) {
+        self.alert = Some(alert);
+    }
+
     /// The module, checked against the query.
     ///
     /// # Errors
@@ -264,10 +301,13 @@ impl<'q> Session<'q> {
             ),
             (
                 "alert",
-                Json {
-                    at: 0,
-                    kind: Is::Null,
-                },
+                self.alert.map_or(
+                    Json {
+                        at: 0,
+                        kind: Is::Null,
+                    },
+                    Value::json,
+                ),
             ),
         ];
         let names = |of: &[String]| list(of.iter().map(|n| text(n)).collect());

@@ -1,0 +1,411 @@
+{
+  "daily_rule_guardrail_is_100": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 100,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1d"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "date_only_start_is_midnight_utc": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "begins": "2026-03-01T00:00:00Z",
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "end_with_an_offset_is_moved_to_utc": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "ends": "2026-03-01T13:00:00Z",
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "frequency_below_the_vendor_bound_is_noted": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "hourly_rule_guardrail_is_50": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "23h59m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1d"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "incident_outcome_counts_like_detection": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "lookback_above_the_vendor_bound_is_noted": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "7d1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "lookback_longer_than_frequency_overlaps": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "15m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "start_alone_opens_the_span": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "begins": "2026-03-01T08:00:00Z",
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "start_and_end_bound_the_runs": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "begins": "2026-03-01T08:00:00Z",
+        "ends": "2026-03-02T09:30:00Z",
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "summary_is_one_outcome_per_run": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "2h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "verbose_is_one_outcome_per_row_capped_at_50": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "engine",
+          "value": 50
+        },
+        "past": "drop"
+      },
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "30m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "30m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "verbose_is_read_in_any_case": {
+    "alert": {
+      "cap": {
+        "n": {
+          "from": "engine",
+          "value": 50
+        },
+        "past": "drop"
+      },
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "crowdstrike::outcomes_per_day",
+            "open": "any",
+            "reason": "The number of outcomes in a day past which Falcon deactivates a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "30m"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "30m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  }
+}

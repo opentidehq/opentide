@@ -14,7 +14,7 @@ use crate::profile::{Lowers, Signature};
 use crate::words::{BoxRows, Case, Truth, Wildcards};
 
 use super::args::{Arg, Call};
-use super::filter::{Cond, RAW, number, parameter_default, regexp};
+use super::filter::{Cond, RAW, number, parameter_default, regexp, text_test};
 use super::text::{self, Pattern};
 use super::{Columns, Flow, Lowerer};
 
@@ -424,7 +424,7 @@ impl Lowerer<'_> {
             Op::Eq(case)
         };
         let read = self.read(&field, cols, call.at).0;
-        let test = Predicate::test(read, op, terms, Truth::False);
+        let test = text_test(read, op, terms, Truth::False);
         Some(if parameter {
             test.from(From::Default)
         } else {
@@ -479,7 +479,7 @@ impl Lowerer<'_> {
                 return Some(self.contains_row(row, &written, call.at));
             }
             let value = self.at(Term::text(&text::glob(&written)), call.at);
-            return Some(Predicate::test(
+            return Some(text_test(
                 row,
                 Op::Glob(self.case(true, "ignore_case"), Wildcards::Star),
                 vec![value],
@@ -490,7 +490,7 @@ impl Lowerer<'_> {
         for field in fields {
             let read = self.read(&field, cols, call.at).0;
             let value = self.at(Term::text(&text::glob(&written)), call.at);
-            let test = Predicate::test(
+            let test = text_test(
                 read,
                 Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
                 vec![value],
@@ -542,7 +542,7 @@ impl Lowerer<'_> {
             "text:endsWith" => Op::Suffix(Case::Exact.into()),
             _ => Op::Contains(Case::Exact.into()),
         };
-        Some(Predicate::test(of, op, vec![value], Truth::False))
+        Some(text_test(of, op, vec![value], Truth::False))
     }
 
     /// `regex()`: a filter, unless `strict=false`, and a column for each

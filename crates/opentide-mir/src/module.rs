@@ -867,7 +867,7 @@ pub enum Function {
     /// The texts one after the other.
     Concat {
         /// The text a missing argument prints. `spread` makes the result missing.
-        missing: Option<String>,
+        missing: Choice<String>,
     },
     /// The text without some characters at its ends.
     Trim {

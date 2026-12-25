@@ -4508,5 +4508,33 @@
     "user": "joe"
    }
   ]
+ },
+ {
+  "name": "free_text_in_backticks_sees_a_number",
+  "query": "\"`4625`\"",
+  "covers": [],
+  "says": "hand",
+  "source": "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value",
+  "events": [
+   {
+    "fields": {
+     "p": 4625
+    }
+   },
+   {
+    "fields": {
+     "p": "x4625"
+    }
+   },
+   {
+    "fields": {
+     "p": 12
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]

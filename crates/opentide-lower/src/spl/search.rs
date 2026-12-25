@@ -353,7 +353,7 @@ impl Lowering<'_> {
         }
         if !globs.is_empty() {
             let op = Op::Glob(any_case(), Wildcards::Star);
-            all.push(Predicate::test(field, op, globs, Truth::False));
+            all.push(Predicate::test(field, op, globs, Truth::False).converted(As::Str));
         }
         all.extend(rest);
         match all.pop() {

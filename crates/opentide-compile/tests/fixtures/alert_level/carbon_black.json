@@ -1,0 +1,70 @@
+{
+  "the_blocks_watchlist_wins": {
+    "alert": {
+      "dedup": {
+        "by": [
+          {
+            "field": "threat_id"
+          }
+        ],
+        "for": null
+      },
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "the_tenants_watchlist_is_the_default": {
+    "alert": {
+      "dedup": {
+        "by": [
+          {
+            "field": "threat_id"
+          }
+        ],
+        "for": null
+      },
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "watchlist_alerts_group_by_threat_id": {
+    "alert": {
+      "dedup": {
+        "by": [
+          {
+            "field": "threat_id"
+          }
+        ],
+        "for": null
+      },
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "without_a_watchlist": {
+    "alert": {
+      "dedup": {
+        "by": [
+          {
+            "field": "threat_id"
+          }
+        ],
+        "for": null
+      },
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  }
+}

@@ -15,8 +15,12 @@ use opentide_schema::platforms::PlatformId;
 
 use super::NotModelled;
 use super::alert_model::AlertModel;
+pub use super::level::Level;
+use super::schedule::Clock;
 use super::schedule::Schedule;
 use crate::Json;
+use opentide_lower::alert::{Alert, Schedule as Timing, Unit as Of, When};
+use opentide_lower::form::Unknown;
 
 mod bitdefender;
 mod carbon_black;
@@ -31,6 +35,7 @@ mod harfanglab;
 mod microsoft_defender;
 mod sentinel;
 mod sentinel_one;
+mod shown;
 mod splunk;
 mod sysdig;
 pub mod unsupported;
@@ -83,6 +88,27 @@ pub struct Extracted {
     pub reads_tenant_default: bool,
 }
 
+/// A block, read once: what its module says, and what a backtest replays.
+#[derive(Clone)]
+pub struct Read {
+    /// The rule's alert level.
+    pub level: Level,
+    /// The backtest's view of it, with what only a backtest asks for.
+    pub extracted: Extracted,
+}
+
+/// That a vendor does not say how a suppression takes an alert without a value in
+/// one of the fields it is grouped by.
+fn no_key(platform: &str, vendor: &str) -> Unknown {
+    Unknown::new(
+        &format!("{platform}::suppression_missing_key"),
+        &format!(
+            "{vendor} does not say whether alerts without a value in a suppression's fields are \
+             suppressed together."
+        ),
+    )
+}
+
 /// Why a block has no schedule and alert model to extract.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Unsupported {
@@ -115,37 +141,94 @@ pub(super) fn bounded(seconds: u128) -> Option<Duration> {
     u64::try_from(seconds).ok().map(Duration::from_secs)
 }
 
-/// The schedule and alert model of `block`, the `platform` block of the rule
-/// `rule_uuid` as `modifiers::rule_for_tenant` returns it for a tenant, with
-/// that tenant's `setup` (`tenant_setup`). The UUID is the deployed rule's:
-/// Splunk's deploy draws a frequency's minute and hour from it.
+/// The schedule and alert model of a rule: [`read`] without its alert level.
+///
+/// # Errors
+///
+/// [`Unsupported`], as [`read`] says.
 pub fn extract(
     platform: PlatformId,
     rule_uuid: &str,
     block: &Json,
     tenant_setup: &Json,
 ) -> Result<Extracted, Unsupported> {
+    read(platform, rule_uuid, block, tenant_setup).map(|read| read.extracted)
+}
+
+/// The alert level of `block`, with its schedule and alert model: the `platform`
+/// block of the rule `rule_uuid` as `modifiers::rule_for_tenant` returns it for a tenant, with
+/// that tenant's `setup` (`tenant_setup`). The UUID is the deployed rule's:
+/// Splunk's deploy draws a frequency's minute and hour from it.
+pub fn read(
+    platform: PlatformId,
+    rule_uuid: &str,
+    block: &Json,
+    tenant_setup: &Json,
+) -> Result<Read, Unsupported> {
     // What no backtest replays is decided in one place, before any platform's
     // file reads the block.
     if let Some(reason) = unsupported::kind(platform, block) {
         return Err(reason);
     }
     match platform {
-        PlatformId::Bitdefender => bitdefender::extract(block, tenant_setup),
-        PlatformId::CarbonBlackCloud => carbon_black::extract(block, tenant_setup),
-        PlatformId::Crowdstrike => crowdstrike::extract(block, tenant_setup),
-        PlatformId::Datadog => datadog::extract(block, tenant_setup),
-        PlatformId::Elastic => elastic::extract(block, tenant_setup),
-        PlatformId::Exabeam => exabeam::extract(block, tenant_setup),
-        PlatformId::GoogleSecops => google_secops::extract(block, tenant_setup),
-        PlatformId::Graylog => graylog::extract(block, tenant_setup),
-        PlatformId::Harfanglab => harfanglab::extract(block, tenant_setup),
-        PlatformId::MicrosoftDefender => microsoft_defender::extract(block, tenant_setup),
-        PlatformId::Sentinel => sentinel::extract(block, tenant_setup),
-        PlatformId::SentinelOne => sentinel_one::extract(block, tenant_setup),
-        PlatformId::Splunk => splunk::extract(rule_uuid, block, tenant_setup),
-        PlatformId::Sysdig => sysdig::extract(block, tenant_setup),
+        PlatformId::Bitdefender => bitdefender::read(block, tenant_setup),
+        PlatformId::CarbonBlackCloud => carbon_black::read(block, tenant_setup),
+        PlatformId::Crowdstrike => crowdstrike::read(block, tenant_setup),
+        PlatformId::Datadog => datadog::read(block, tenant_setup),
+        PlatformId::Elastic => elastic::read(block, tenant_setup),
+        PlatformId::Exabeam => exabeam::read(block, tenant_setup),
+        PlatformId::GoogleSecops => google_secops::read(block, tenant_setup),
+        PlatformId::Graylog => graylog::read(block, tenant_setup),
+        PlatformId::Harfanglab => harfanglab::read(block, tenant_setup),
+        PlatformId::MicrosoftDefender => microsoft_defender::read(block, tenant_setup),
+        PlatformId::Sentinel => sentinel::read(block, tenant_setup),
+        PlatformId::SentinelOne => sentinel_one::read(block, tenant_setup),
+        PlatformId::Splunk => splunk::read(rule_uuid, block, tenant_setup),
+        PlatformId::Sysdig => sysdig::read(block, tenant_setup),
     }
+}
+
+/// The alert level of `block`, as [`read`] takes one: of a rule with no backtest
+/// too, where the MIR has its query.
+///
+/// # Errors
+///
+/// [`Unsupported`]: as [`read`] says, and [`Unsupported::Kind`] for a rule in
+/// YARA, whose query reads a file and no events (RFC 0045 leaves it out).
+pub fn level(
+    platform: PlatformId,
+    rule_uuid: &str,
+    block: &Json,
+    tenant_setup: &Json,
+) -> Result<Level, Unsupported> {
+    match platform {
+        PlatformId::Bitdefender => Err(outside()),
+        PlatformId::Harfanglab => harfanglab::level(block),
+        PlatformId::Sysdig => {
+            let mut level = sysdig::level();
+            level.alert.payload = shown::payload(platform, block, &level.alert.unit);
+            Ok(level)
+        }
+        _ => {
+            let mut level = read(platform, rule_uuid, block, tenant_setup)?.level;
+            level.alert.payload = shown::payload(platform, block, &level.alert.unit);
+            Ok(level)
+        }
+    }
+}
+
+/// Why a YARA rule has no alert level.
+fn outside() -> Unsupported {
+    Unsupported::Kind("a YARA rule reads a file and not events, so it has no module".to_owned())
+}
+
+/// A rule that an agent holds each event to, and that raises an alert for each it
+/// matches.
+fn on_the_agent() -> Level {
+    Level::new(
+        Alert::new(Timing::new(When::Stream, None), Of::Event),
+        Clock::Event,
+    )
 }
 
 #[cfg(test)]

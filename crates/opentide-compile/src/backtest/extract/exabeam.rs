@@ -47,13 +47,21 @@
 
 use std::time::Duration;
 
+use opentide_lower::alert::{
+    Alert, Days, Guardrail as Limit, Hours, Schedule as Timing, Setting, Stops,
+    Suppression as Quiet, Unit as Of, When,
+};
+use opentide_lower::form::Unknown;
 use opentide_schema::objects::platform::exabeam::{
     WEEKDAYS, delay_minutes, duration, recurrence_time_ok,
 };
 
-use super::{Extracted, Unsupported, bounded};
+use super::{Extracted, Read, Unsupported, bounded, no_key};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Correlation, Guardrail, Suppression, Unit};
+use crate::backtest::alert_model::{Correlation, Unit};
+#[cfg(test)]
+use crate::backtest::alert_model::{Guardrail, Suppression};
+use crate::backtest::level::Level;
 use crate::backtest::schedule::{Clock, Mask, Schedule};
 use crate::exabeam::setup_test_mode;
 
@@ -79,9 +87,13 @@ const GUARDRAIL_PER: Duration = Duration::from_mins(5);
 /// The schedule and alert model of `block`, an Exabeam rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (`test_mode` is read from it).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     let delay = delay(block)?;
-    let (expressions, overnight) = recurrences(block)?;
+    let Recurrences {
+        expressions,
+        hours,
+        overnight,
+    } = recurrences(block)?;
     let mask = (!expressions.is_empty()).then(|| Mask {
         expressions,
         zone: "UTC".to_owned(),
@@ -97,13 +109,21 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     }
 
     let mut unverified = Vec::new();
+    let mut missing = Vec::new();
     if mask.is_some() {
+        missing.push(
+            "Exabeam does not say whether a recurrence's `to` is one of its times".to_owned(),
+        );
         unverified.push(
             "whether a recurrence's end is inclusive is not confirmed by a vendor source"
                 .to_owned(),
         );
     }
     if overnight {
+        missing.push(
+            "Exabeam does not say what a recurrence is whose `from` is later than its `to`"
+                .to_owned(),
+        );
         unverified.push(
             "a recurrence whose from is later than its to is read as written (an overnight \
              span); no vendor source confirms it"
@@ -115,37 +135,70 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
          is never reported as would_deactivate; {GUARDRAIL_MATCHES} sequence matches in 5 \
          minutes is not modelled (unverified, RFC 0023 question 16)"
     ));
-    let mut model = if sequences.len() == 1 {
+    let matched = if sequences.len() == 1 {
         single(sequences[0])?
     } else {
         correlated(block, &sequences)?
     };
-    model.suppression = suppression(block)?;
-    model.guardrail = Some(Guardrail {
-        outcomes: GUARDRAIL_TRIGGERS,
-        per: GUARDRAIL_PER,
-        verified: false,
-    });
+    let mut timing = Timing::new(
+        When::Every(Setting::engine(RUN)),
+        Some(Setting::engine(RUN)),
+    );
+    timing.delay = Some(delay);
+    // A row of a query with a threshold or a correlation is one time that it is met.
+    let unit = if matched.is_some() {
+        Of::Row
+    } else {
+        Of::Event
+    };
+    let mut alert = Alert::new(timing, unit);
+    alert.active = hours;
+    alert.suppression = suppression(block)?;
+    alert.guardrails = vec![guardrail()];
+    let level = Level {
+        missing,
+        ..Level::new(alert, Clock::Event)
+    };
+    let mut model = level.model();
+    if let Some((unit, group_by, correlation)) = matched {
+        // The simulator's rows are events, which it correlates itself.
+        model.unit = unit;
+        model.group_by = group_by;
+        model.correlation = Some(correlation);
+    }
+    let mut schedule = level.schedule();
+    if let Schedule::Interval { mask: of, .. } = &mut schedule {
+        *of = mask;
+    }
 
-    Ok(Extracted {
-        schedule: Schedule::Interval {
-            every: RUN,
-            lookback: RUN,
-            delay,
-            clock: Clock::Event,
-            active: None,
-            mask,
-            end_inclusive: false,
+    Ok(Read {
+        extracted: Extracted {
+            schedule,
+            model,
+            retention: Some(RETENTION),
+            source_note: None,
+            unverified,
+            not_counted: not_counted(block, tenant_setup)?,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
         },
-        model,
-        retention: Some(RETENTION),
-        source_note: None,
-        unverified,
-        not_counted: not_counted(block, tenant_setup)?,
-        append_search: None,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+        level,
     })
+}
+
+/// The triggers past which Exabeam stops a rule.
+fn guardrail() -> Limit {
+    Limit {
+        n: Setting::Open(
+            Unknown::new(
+                "exabeam::triggers",
+                "The number of triggers past which Exabeam stops a rule is not confirmed.",
+            ),
+            Some(GUARDRAIL_TRIGGERS),
+        ),
+        per: Setting::engine(GUARDRAIL_PER),
+    }
 }
 
 /// A non-empty string at `key` of `object`.
@@ -191,10 +244,12 @@ fn fields(object: &Json, key: &str) -> Vec<String> {
 /// value as written (an out-of-range one is `validate`'s to report). A value that
 /// is not a string, not minutes or hours, or too long to subtract from a time
 /// is unsupported.
-fn delay(block: &Json) -> Result<Duration, Unsupported> {
+fn delay(block: &Json) -> Result<Setting<Duration>, Unsupported> {
     let written = match block.get("delay") {
-        None | Some(Json::Null) => return Ok(DEFAULT_DELAY),
-        Some(Json::Str(written)) if written.is_empty() => return Ok(DEFAULT_DELAY),
+        None | Some(Json::Null) => return Ok(Setting::default(DEFAULT_DELAY)),
+        Some(Json::Str(written)) if written.is_empty() => {
+            return Ok(Setting::default(DEFAULT_DELAY));
+        }
         Some(Json::Str(written)) => written,
         Some(other) => {
             return Err(Unsupported::Kind(format!(
@@ -207,6 +262,7 @@ fn delay(block: &Json) -> Result<Duration, Unsupported> {
         Unsupported::Kind(format!("delay {written:?} is not a duration in m or h"))
     })?;
     bounded(u128::from(minutes) * 60)
+        .map(Setting::rule)
         .ok_or_else(|| Unsupported::Kind(format!("delay {written:?} is too long")))
 }
 
@@ -267,13 +323,41 @@ fn day_list<T>(
         .collect()
 }
 
-/// The block's `schedule` recurrences as mask expressions (the module's table),
-/// and whether any is overnight (`from` later than `to`).
-fn recurrences(block: &Json) -> Result<(Vec<String>, bool), Unsupported> {
+/// The block's `schedule` recurrences, read.
+#[derive(Default)]
+struct Recurrences {
+    /// As mask expressions (the module's table).
+    expressions: Vec<String>,
+    /// As the hours of an alert level.
+    hours: Vec<Hours>,
+    /// Whether any is overnight (`from` later than `to`).
+    overnight: bool,
+}
+
+/// The number of a weekday's name: 1 is Monday.
+fn number(day: &str) -> u8 {
+    const NAMES: [&str; 7] = [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    (1..=7)
+        .zip(NAMES)
+        .find(|(_, name)| *name == day)
+        .map_or(0, |(number, _)| number)
+}
+
+/// The block's `schedule` recurrences.
+fn recurrences(block: &Json) -> Result<Recurrences, Unsupported> {
     let Some(items) = block.get("schedule").and_then(Json::as_array) else {
-        return Ok((Vec::new(), false));
+        return Ok(Recurrences::default());
     };
     let mut expressions = Vec::new();
+    let mut hours = Vec::new();
     let mut overnight = false;
     for (index, item) in items.iter().enumerate() {
         let from = time(index, "from", item)?;
@@ -282,24 +366,26 @@ fn recurrences(block: &Json) -> Result<(Vec<String>, bool), Unsupported> {
         let times = format!("{from}-{to}");
         let every = text(item, "every")
             .ok_or_else(|| Unsupported::Kind(format!("schedule[{index}].every is required")))?;
-        expressions.push(match every {
-            "day" => format!("day {times}"),
+        let (expression, days) = match every {
+            "day" => (format!("day {times}"), Days::Week((1..=7).collect())),
             "week" => {
                 let days = day_list(index, item, "a weekday name", |day| {
                     let name = day.as_str()?;
                     WEEKDAYS.iter().copied().find(|known| *known == name)
                 })?;
-                format!("week {} {times}", days.join(","))
+                let numbers = days.iter().map(|day| number(day)).collect();
+                (
+                    format!("week {} {times}", days.join(",")),
+                    Days::Week(numbers),
+                )
             }
             "month" => {
                 let last = item.get("last_day").is_some_and(Json::is_true);
-                let mut days: Vec<String> = if item.get("days").is_some_and(|d| !d.is_null()) {
+                let days: Vec<u8> = if item.get("days").is_some_and(|d| !d.is_null()) {
                     day_list(index, item, "a day of the month from 1 to 31", |day| {
-                        day.as_i64().filter(|day| (1..=31).contains(day))
+                        let day = u8::try_from(day.as_i64()?).ok()?;
+                        (1..=31).contains(&day).then_some(day)
                     })?
-                    .iter()
-                    .map(i64::to_string)
-                    .collect()
                 } else if last {
                     Vec::new()
                 } else {
@@ -307,24 +393,46 @@ fn recurrences(block: &Json) -> Result<(Vec<String>, bool), Unsupported> {
                         "schedule[{index}].days is required"
                     )));
                 };
+                let mut names: Vec<String> = days.iter().map(u8::to_string).collect();
                 if last {
-                    days.push("last".to_owned());
+                    names.push("last".to_owned());
                 }
-                format!("month {} {times}", days.join(","))
+                (
+                    format!("month {} {times}", names.join(",")),
+                    Days::Month(days, last),
+                )
             }
-            "days" => format!(
-                "days {}-{} {times}",
-                weekday(index, "first", item)?,
-                weekday(index, "last", item)?
-            ),
+            "days" => {
+                let first = weekday(index, "first", item)?;
+                let last = weekday(index, "last", item)?;
+                let (from, to) = (number(first), number(last));
+                // `friday` to `monday` goes over the end of the week.
+                let days = if from <= to {
+                    (from..=to).collect()
+                } else {
+                    (1..=to).chain(from..=7).collect()
+                };
+                (format!("days {first}-{last} {times}"), Days::Week(days))
+            }
             other => {
                 return Err(Unsupported::Kind(format!(
                     "schedule[{index}].every {other:?} is not day, week, month or days"
                 )));
             }
+        };
+        expressions.push(expression);
+        hours.push(Hours {
+            days,
+            from: from.trim_end_matches('Z').to_owned(),
+            to: to.trim_end_matches('Z').to_owned(),
+            zone: "UTC".to_owned(),
         });
     }
-    Ok((expressions, overnight))
+    Ok(Recurrences {
+        expressions,
+        hours,
+        overnight,
+    })
 }
 
 /// The label of the `index`th sequence: its `name`, else `sequence_<n>`.
@@ -369,15 +477,18 @@ fn unmodelled(index: usize, name: &str, threshold: &Json, why: &str) -> Unsuppor
     ))
 }
 
-/// The model of a rule with one sequence.
-fn single(sequence: &Json) -> Result<AlertModel, Unsupported> {
+/// How a rule's events are correlated into one alert, and for what.
+type Matched = (Unit, Vec<String>, Correlation);
+
+/// The correlation of a rule with one sequence: none without a threshold.
+fn single(sequence: &Json) -> Result<Option<Matched>, Unsupported> {
     let Some(threshold) = sequence
         .get("threshold")
         .filter(|threshold| threshold.as_object().is_some())
     else {
         // Without a threshold the rule triggers on every matching event, a
         // `group_by` or not.
-        return Ok(AlertModel::new(Unit::PerEvent));
+        return Ok(None);
     };
     let name = label(sequence, 0);
     let Some((needed, within)) = count_threshold(threshold) else {
@@ -397,20 +508,20 @@ fn single(sequence: &Json) -> Result<AlertModel, Unsupported> {
     } else {
         Unit::PerGroup
     };
-    Ok(AlertModel {
+    Ok(Some((
+        unit,
         group_by,
-        correlation: Some(Correlation {
+        Correlation {
             labels: vec![name],
             within: span("sequences[0].threshold.within", within, "mhd")?,
             matches_required: needed,
             ordered: false,
-        }),
-        ..AlertModel::new(unit)
-    })
+        },
+    )))
 }
 
-/// The model of a rule with two or more sequences: an ordered correlation.
-fn correlated(block: &Json, sequences: &[&Json]) -> Result<AlertModel, Unsupported> {
+/// The correlation of a rule with two or more sequences: an ordered correlation.
+fn correlated(block: &Json, sequences: &[&Json]) -> Result<Option<Matched>, Unsupported> {
     let correlation = block
         .get("correlation")
         .filter(|correlation| correlation.as_object().is_some())
@@ -437,20 +548,20 @@ fn correlated(block: &Json, sequences: &[&Json]) -> Result<AlertModel, Unsupport
             ));
         }
     }
-    Ok(AlertModel {
-        group_by: fields(correlation, "group_by"),
-        correlation: Some(Correlation {
+    Ok(Some((
+        Unit::PerGroup,
+        fields(correlation, "group_by"),
+        Correlation {
             labels,
             within: span("correlation.within", within, "mhd")?,
             matches_required: 1,
             ordered: true,
-        }),
-        ..AlertModel::new(Unit::PerGroup)
-    })
+        },
+    )))
 }
 
 /// The block's `suppression`.
-fn suppression(block: &Json) -> Result<Option<Suppression>, Unsupported> {
+fn suppression(block: &Json) -> Result<Option<Quiet>, Unsupported> {
     let Some(suppression) = block
         .get("suppression")
         .filter(|suppression| suppression.as_object().is_some())
@@ -459,9 +570,11 @@ fn suppression(block: &Json) -> Result<Option<Suppression>, Unsupported> {
     };
     let held = text(suppression, "for")
         .ok_or_else(|| Unsupported::Kind("suppression.for is required".to_owned()))?;
-    Ok(Some(Suppression {
-        duration: span("suppression.for", held, "mhdw")?,
-        group_by: fields(suppression, "group_by"),
+    Ok(Some(Quiet {
+        lasts: Setting::rule(span("suppression.for", held, "mhdw")?),
+        by: fields(suppression, "group_by"),
+        missing_key: Err(no_key("exabeam", "Exabeam")),
+        stops: Stops::Alert,
     }))
 }
 
@@ -496,6 +609,10 @@ fn not_counted(block: &Json, tenant_setup: &Json) -> Result<Option<String>, Unsu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
     use crate::backtest::alert_model::Dedup;
 
     const MINUTE: Duration = Duration::from_mins(1);

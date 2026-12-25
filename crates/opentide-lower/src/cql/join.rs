@@ -14,6 +14,7 @@ use crate::form::{
 use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
 
 use super::args::{Arg, Call};
+use super::filter::text_test;
 use super::stats::Folds;
 use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE};
 
@@ -571,7 +572,7 @@ impl Lowerer<'_> {
         let held = self.at(Term::field(column, None), at);
         let test = match mode {
             "cidr" => Predicate::test(given, Op::Cidr, vec![held], Truth::False),
-            "glob" => Predicate::test(
+            "glob" => text_test(
                 given,
                 Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
                 vec![held],
@@ -579,7 +580,7 @@ impl Lowerer<'_> {
             ),
             _ => {
                 let case: Option<Choice<Case>> = ignore.then(|| self.case(true, "ignore_case"));
-                Predicate::test(held, Op::Eq(case), vec![given], Truth::False)
+                text_test(held, Op::Eq(case), vec![given], Truth::False)
             }
         };
         self.at(test, at)
