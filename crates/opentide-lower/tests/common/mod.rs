@@ -146,12 +146,13 @@ fn value(module: &Checked) -> Value {
     serde_json::from_str(&module.write()).unwrap()
 }
 
-/// What the evaluator says is wrong with some cases, four parts of them at once.
+/// What the evaluator says is wrong with some cases, four parts of them at once. Each part takes
+/// every fourth case: the slow ones stand together in a file.
 pub fn run(cases: &[(&Case, Value)]) -> Vec<String> {
+    const PARTS: usize = 4;
     std::thread::scope(|scope| {
-        let parts: Vec<_> = cases
-            .chunks(cases.len().div_ceil(4).max(1))
-            .map(|part| scope.spawn(|| run_part(part)))
+        let parts: Vec<_> = (0..PARTS.min(cases.len()))
+            .map(|part| scope.spawn(move || run_part(cases.iter().skip(part).step_by(PARTS))))
             .collect();
         parts
             .into_iter()
@@ -160,11 +161,10 @@ pub fn run(cases: &[(&Case, Value)]) -> Vec<String> {
     })
 }
 
-fn run_part(cases: &[(&Case, Value)]) -> Vec<String> {
+fn run_part<'a>(cases: impl Iterator<Item = &'a (&'a Case, Value)>) -> Vec<String> {
     let reference =
         root().join("crates/testdata/conformance/specifications-mir/scripts/mir_reference.py");
     let given: Vec<Value> = cases
-        .iter()
         .map(|(case, module)| {
             json!({
                 "name": case.name,
@@ -198,7 +198,7 @@ fn run_part(cases: &[(&Case, Value)]) -> Vec<String> {
     let last = lines.pop();
     assert_eq!(
         last,
-        Some(format!("ran {}", cases.len())),
+        Some(format!("ran {}", given.len())),
         "the evaluator stopped early"
     );
     lines
