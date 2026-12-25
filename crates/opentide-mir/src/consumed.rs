@@ -19,7 +19,6 @@ use opentide_semantics::value::Key;
 #[cfg(verus_keep_ghost)]
 use crate::alike::key_if;
 use crate::alike::key_of;
-use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
 use crate::by_order::to_place;
 #[cfg(verus_keep_ghost)]
@@ -29,7 +28,7 @@ use crate::family::agrees;
 use crate::fresh::all_behind;
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
-use crate::given::{ends, lacking};
+use crate::given::{Lacks, ends, lacking};
 use crate::keyed::same_keys;
 use crate::module::Term;
 use crate::past::{Known, Past};
@@ -41,9 +40,9 @@ use crate::readers::{Reader, any_reads};
 use crate::scope::Here;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
-use crate::source::{Event, line};
 #[cfg(verus_keep_ghost)]
-use crate::source::{event_of, seen_of};
+use crate::source::seen_of;
+use crate::source::{Seen, line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of};
 use crate::value::Value;
@@ -51,7 +50,7 @@ use crate::value::Value;
 use crate::value::values_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{module_of, terms_of};
-use crate::work::compare_each;
+use crate::work::{compare_each, look_among};
 
 verus! {
 
@@ -127,17 +126,17 @@ pub open(crate) spec fn keys_for(
 #[verus_spec(r =>
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> agrees(
-            *w, to_place(r), event_key(f, terms_of(*per), event_of(*v))),
+            *w, to_place(r), event_key(f, terms_of(*per), v.means())),
 )]
-fn key_for(w: &Here<'_>, per: &Vec<Term>, v: &Event) -> Result<Vec<Value>, Ended> {
+fn key_for(w: &Here<'_>, per: &Vec<Term>, v: &Seen<'_>) -> Result<Vec<Value>, Ended> {
     let rows = vec![line(v)];
     let r = key_of(w, per, &rows);
     proof! {
         let table = lines_of(rows@);
         assert(table[0] == line_of(rows@[0]));
         assert forall|f: World| #[trigger] suits(*w, f) implies agrees(
-            *w, to_place(r), event_key(f, terms_of(*per), event_of(*v))) by {
-            let own = seq![Tuple { row: event_row(event_of(*v)), behind: Set::empty() }];
+            *w, to_place(r), event_key(f, terms_of(*per), v.means())) by {
+            let own = seq![Tuple { row: event_row(v.means()), behind: Set::empty() }];
             assert(formal::first_row(own) == formal::first_row(table));
             assert(alert_key(f, terms_of(*per), own) == alert_key(f, terms_of(*per), table));
         }
@@ -194,18 +193,18 @@ fn event_keys(
         decreases w.events@.len() - i,
     ))]
     while i < w.events.len() {
-        let v = w.events[i];
+        let v = &w.events[i];
         proof! {
-            assert(all[i as int] == event_of(*v));
+            assert(all[i as int] == v.means());
             lemma_passing(all, is, i as int);
         }
         proof_decl! { let ghost n = all.take(i as int).filter(is).len(); }
-        if any_reads(readers, v.source.as_str()) {
+        if any_reads(readers, v.event().source.as_str()) {
             let k = key_for(w, per, v);
             proof! {
                 assert(is(all[i as int]));
                 assert forall|f: World| #[trigger] suits(*w, f) implies nth_key(f, terms)(n as int)
-                    == event_key(f, terms, event_of(*v)) by {
+                    == event_key(f, terms, v.means()) by {
                     assert(f.run.events == all);
                 }
                 if let Err(why) = to_place(k) {
@@ -253,11 +252,18 @@ pub open(crate) spec fn reaches(f: World, of: Known, time: int) -> bool {
     requires
         keys@.len() == w.events@.len(),
     ensures
-        forall|f: World, time: int| suits(*w, f) && keys_for(keys@, f, per) ==> #[trigger] reaches(
-            f, *of, time) == (r matches Some(at) && time <= at),
+        match r {
+            Ok(r) => forall|f: World, time: int| suits(*w, f) && keys_for(keys@, f, per)
+                ==> #[trigger] reaches(f, *of, time) == (r matches Some(at) && time <= at),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i64> {
-    let ids = all_behind(&of.found.rows);
+fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Result<Option<i64>, Ended> {
+    proof! { use_type_invariant(&of.found); }
+    let ids = match &of.found.events {
+        Some(all) => all.again(),
+        None => all_behind(&of.found.rows, w.budget)?,
+    };
     let mut last: Option<i64> = None;
     let mut i: usize = 0;
     proof_decl! {
@@ -272,7 +278,7 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
             keys@.len() == w.events@.len(),
             all == seen_of(w.events@),
             all.len() == w.events@.len(),
-            ids_of(ids@) == behind(rows_in(of.found)),
+            ids.ids() == behind(rows_in(of.found)),
             has == (|j: int, time: int| keys@[j] is Some && behind(rows_in(of.found)).contains(
                 all[j].id) && time <= all[j].time),
             forall|j: int, time: int| 0 <= j < i && #[trigger] has(j, time) ==> last is Some && time
@@ -281,16 +287,16 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
         decreases w.events@.len() - i,
     ))]
     while i < w.events.len() {
-        let v = w.events[i];
+        let seen = &w.events[i];
+        let v = seen.event();
         let later = match last {
             Some(at) => v.time > at,
             None => true,
         };
         proof! {
-            assert(all[i as int] == event_of(*v));
-            lemma_ids(ids@, v.id@);
+            assert(all[i as int] == seen.means());
         }
-        if later && keys[i].is_some() && has_name(&ids, v.id.as_str()) {
+        if later && keys[i].is_some() && ids.has_all(&seen.behind()) {
             last = Some(v.time);
             proof! {
                 assert(has(i as int, v.time as int));
@@ -322,7 +328,7 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
             }
         }
     }
-    last
+    Ok(last)
 }
 
 /// The same for each alert.
@@ -332,11 +338,18 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
     requires
         keys@.len() == w.events@.len(),
     ensures
-        r@.len() == of@.len(),
-        forall|f: World, i: int, time: int| suits(*w, f) && keys_for(keys@, f, per) && 0 <= i < of@.len()
-            ==> #[trigger] reaches(f, of@[i], time) == (r@[i] matches Some(at) && time <= at),
+        match r {
+            Ok(r) => r@.len() == of@.len() && forall|f: World, i: int, time: int|
+                suits(*w, f) && keys_for(keys@, f, per) && 0 <= i < of@.len() ==> #[trigger] reaches(
+                    f, of@[i], time) == (r@[i] matches Some(at) && time <= at),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn all_last(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Vec<Known>) -> Vec<Option<i64>> {
+fn all_last(
+    w: &Here<'_>,
+    keys: &Vec<Option<Vec<Value>>>,
+    of: &Vec<Known>,
+) -> Result<Vec<Option<i64>>, Ended> {
     let mut out: Vec<Option<i64>> = Vec::with_capacity(of.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -351,10 +364,10 @@ fn all_last(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Vec<Known>) -> Ve
     while i < of.len() {
         proof_with! { Ghost(per) }
         let last = last_of(w, keys, &of[i]);
-        out.push(last);
+        out.push(last?);
         i += 1;
     }
-    out
+    Ok(out)
 }
 
 verus! {
@@ -439,7 +452,7 @@ proof fn lemma_consumed(w: Here, past: Past, f: World, h: History, rule: means::
         0 <= n < w.events@.len(),
         keys.len() == w.events@.len(),
         keys[n] == *key,
-        time == w.events@[n].time,
+        time == w.events@[n].means().time,
         last@.len() == past.known@.len(),
         forall|f: World, i: int, time: int| suits(*w, f) && keys_for(keys, f, rule.consumes->0) && 0 <= i
             < past.known@.len() ==> #[trigger] reaches(f, past.known@[i], time) == (last@[i] matches Some(at)
@@ -540,8 +553,8 @@ pub(crate) fn unconsumed<'a>(
     per: &Vec<Term>,
     readers: &Vec<Reader>,
     past: &Past,
-) -> Result<Vec<&'a Event>, Ended> {
-    let mut out: Vec<&'a Event> = Vec::with_capacity(w.events.len());
+) -> Result<Vec<Seen<'a>>, Ended> {
+    let mut out: Vec<Seen<'a>> = Vec::with_capacity(w.events.len());
     let mut i: usize = 0;
     proof_decl! {
         let ghost all = seen_of(w.events@);
@@ -571,9 +584,10 @@ pub(crate) fn unconsumed<'a>(
     let keys = keys?;
     compare_each(w.budget, &keys, past.known.len())?;
     let last = if some {
+        look_among(w.budget, &past.known, w.events.len())?;
         proof_with! { Ghost(terms) }
         let last = all_last(w, &keys, &past.known);
-        last
+        last?
     } else {
         Vec::new()
     };
@@ -602,18 +616,18 @@ pub(crate) fn unconsumed<'a>(
         decreases w.events@.len() - i,
     ))]
     while i < w.events.len() {
-        let v = w.events[i];
+        let v = &w.events[i];
         let gone = some && {
             proof_with! { Ghost(rule), Ghost(i as int), Ghost(keys@) }
-            let gone = is_consumed(w, past, &last, &keys[i], v.time);
+            let gone = is_consumed(w, past, &last, &keys[i], v.event().time);
             gone
         };
         proof_decl! { let ghost was = seen_of(out@); }
         if !gone {
-            out.push(v);
+            out.push(v.again());
         }
         proof! {
-            assert(all[i as int] == event_of(*v));
+            assert(all[i as int] == v.means());
             assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies seen_of(out@)
                 == all.take(i + 1).filter(|v: Means| !formal::consumed(f, terms, h.known, v)) by {
                 let stays = |v: Means| !formal::consumed(f, terms, h.known, v);
