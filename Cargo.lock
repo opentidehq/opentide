@@ -4184,12 +4184,18 @@ dependencies = [
 name = "opentide-mir"
 version = "1.5.2"
 dependencies = [
+ "base64 0.23.1",
  "insta",
+ "jiff",
+ "jiff-tzdb",
  "opentide-real",
  "opentide-semantics",
  "opentide-spec",
+ "opentide-zones",
+ "percent-encoding",
  "proptest",
  "serde_json",
+ "sha2 0.11.3",
  "vstd",
 ]
 
@@ -4447,6 +4453,15 @@ dependencies = [
  "rowan",
  "serde",
  "toml",
+ "vstd",
+]
+
+[[package]]
+name = "opentide-zones"
+version = "1.5.2"
+dependencies = [
+ "jiff-tzdb",
+ "opentide-semantics",
  "vstd",
 ]
 

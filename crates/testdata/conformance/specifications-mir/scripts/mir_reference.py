@@ -765,16 +765,10 @@ class Run:
             special = {"weekday": at.isoweekday(), "yearday": at.timetuple().tm_yday}
             return special.get(term["part"]) or getattr(at, term["part"], 0)
         if name == "format_time":
-            fraction = f"{value % SECOND:09d}"
-            layout = re.sub(r"%([369])f", lambda m: fraction[: int(m[1])], term["format"])
-            return moment(value, self.option(term.get("zone"), "UTC")).strftime(layout)
+            return format_time(value, term["format"], self.option(term.get("zone"), "UTC"))
         if name == "parse_time":
-            try:
-                at = datetime.strptime(text, re.sub(r"%[369]f", "%f", term["format"]))
-            except ValueError:
-                return self.failed(term)
-            at = at if at.tzinfo else at.replace(tzinfo=clock_of(self.option(term.get("zone"), "UTC")))
-            return Time(calendar.timegm(at.utctimetuple()) * SECOND + at.microsecond * 1000)
+            at = parse_time(text, term["format"], self.option(term.get("zone"), "UTC"))
+            return self.failed(term) if at is None else at
         if name == "format_number":
             return format_number(value, term)
         if name == "parse_json":
@@ -827,8 +821,8 @@ class Run:
         try:
             data = {
                 "url_decode": lambda: percent_decoded(text.replace("+", " ") if self.option(term["plus"]) == "space" else text),
-                "base64_decode": lambda: base64.b64decode(text, validate=True),
-                "hex_decode": lambda: bytes.fromhex(text),
+                "base64_decode": lambda: base64_decoded(text),
+                "hex_decode": lambda: hex_decoded(text),
             }[name]()
             return data.decode(term.get("charset", "utf-8"))
         except (ValueError, binascii.Error):
@@ -1669,6 +1663,103 @@ TEXT_FUNCTIONS = frozenset(
 
 TRIGONOMETRY = frozenset("sin cos tan asin acos atan atan2 exp".split())
 ANY_VALUE = frozenset("coalesce list list_concat list_zip least greatest size index_of slice type_of list_distinct list_sort list_sum list_map list_filter entries get to_json join".split())
+
+
+MONTHS = "January February March April May June July August September October November December".split()
+DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
+LETTERS = re.compile(r"%(?:%|-[mdHI]|[369]f|[A-Za-z])")
+TOGETHER = {"%F": "%Y-%m-%d", "%T": "%H:%M:%S", "%R": "%H:%M", "%D": "%m/%d/%y"}
+
+
+def format_time(at: Time, layout: str, zone: str) -> str:
+    """A time in a format (specs/mir.md#dates-in-a-format)."""
+    t = moment(at, zone)
+    ahead = int(t.utcoffset().total_seconds())
+    yearday, hour = t.timetuple().tm_yday, (t.hour + 11) % 12 + 1
+    made = {
+        "%Y": f"{t.year:04d}", "%y": f"{t.year % 100:02d}", "%m": f"{t.month:02d}", "%d": f"{t.day:02d}",
+        "%H": f"{t.hour:02d}", "%M": f"{t.minute:02d}", "%S": f"{t.second:02d}", "%I": f"{hour:02d}",
+        "%-m": str(t.month), "%-d": str(t.day), "%-H": str(t.hour), "%-I": str(hour),
+        "%p": "AM" if t.hour < 12 else "PM", "%B": MONTHS[t.month - 1], "%b": MONTHS[t.month - 1][:3],
+        "%A": DAYS[t.weekday()], "%a": DAYS[t.weekday()][:3], "%e": f"{t.day:2d}", "%j": f"{yearday:03d}",
+        "%u": str(t.isoweekday()), "%w": str(t.isoweekday() % 7), "%%": "%",
+        "%U": f"{(yearday + 6 - t.isoweekday() % 7) // 7:02d}", "%W": f"{(yearday + 6 - t.weekday()) // 7:02d}",
+        "%z": f"{'-' if ahead < 0 else '+'}{abs(ahead) // 3600:02d}{abs(ahead) // 60 % 60:02d}",
+        **{f"%{n}f": f"{at % SECOND:09d}"[:n] for n in (3, 6, 9)},
+    }  # fmt: skip
+    return LETTERS.sub(lambda m: made[m[0]], re.sub(r"%%|%[FTRD]", lambda m: TOGETHER.get(m[0], m[0]), layout))
+
+
+def parse_time(text: str, layout: str, zone: str) -> Time | None:
+    """The time a text in a format writes, or None (specs/mir.md#dates-in-a-format)."""
+    layout = re.sub(r"%%|%[FTRD]", lambda m: TOGETHER.get(m[0], m[0]), layout)
+    widths = {"%Y": "4", "%-m": "1,2", "%-d": "1,2", "%-H": "1,2", "%-I": "1,2", "%3f": "3", "%6f": "6", "%9f": "9"}
+    parts: dict[str, int] = {}
+    place = 0
+    for piece in re.findall(r"%(?:%|-[mdHI]|[369]f|[A-Za-z])|[^%]", layout, re.DOTALL):
+        letter = piece[-1]
+        if piece[0] != "%" or piece == "%%":
+            shape = re.escape(letter)
+        elif letter in "bB":
+            shape = "|".join(m[:3] if letter == "b" else m for m in MONTHS)
+        else:
+            shape = {"p": "AM|PM", "z": "[+-][0-9]{4}"}.get(letter) or "[0-9]{%s}" % widths.get(piece, "2")
+        found = re.compile(shape).match(text, place)
+        if found is None:
+            return None
+        place, read = found.end(), found[0]
+        if piece[0] != "%" or piece == "%%":
+            continue
+        if letter in "bB":
+            letter, value = "m", 1 + [m[: len(read)] if letter == "b" else m for m in MONTHS].index(read)
+        elif letter == "p":
+            value = int(read == "PM")
+        elif letter == "z":
+            if int(read[1:3]) > 23 or int(read[3:]) > 59:
+                return None
+            value = (-1 if read[0] == "-" else 1) * (int(read[1:3]) * 60 + int(read[3:]))
+        elif letter == "f":
+            letter, value = piece, int(read)
+        else:
+            value = int(read)
+        if parts.setdefault(letter, value) != value:
+            return None
+    if place != len(text):
+        return None
+    if "y" in parts:
+        year = parts["y"] + (1900 if parts["y"] > 68 else 2000)
+        if parts.setdefault("Y", year) != year:
+            return None
+    if not 1 <= parts.get("I", 12) <= 12:
+        return None
+    hour = parts.get("H", parts.get("I", 12) % 12 + 12 * parts.get("p", 0))
+    if ("I" in parts and (hour + 11) % 12 + 1 != parts["I"]) or ("p" in parts and hour // 12 != parts["p"]):
+        return None
+    fractions = {n: parts[f"%{n}f"] for n in (3, 6, 9) if f"%{n}f" in parts}
+    nano = fractions[max(fractions)] * 10 ** (9 - max(fractions)) if fractions else 0
+    if any(nano // 10 ** (9 - n) != f for n, f in fractions.items()):
+        return None
+    try:
+        at = datetime(parts.get("Y", 1970), parts.get("m", 1), parts.get("d", 1), hour, parts.get("M", 0), parts.get("S", 0))
+        ahead = parts["z"] * 60 if "z" in parts else int(at.replace(tzinfo=clock_of(zone)).utcoffset().total_seconds())
+    except (ValueError, OverflowError):
+        return None
+    made = (calendar.timegm(at.timetuple()) - ahead) * SECOND + nano
+    return Time(made) if -(2**63) <= made < 2**63 else None
+
+
+def base64_decoded(text: str) -> bytes:
+    """The bytes of RFC 4648 section 4, whole groups of four characters."""
+    if not re.fullmatch(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?", text):
+        raise ValueError(text)
+    return base64.b64decode(text)
+
+
+def hex_decoded(text: str) -> bytes:
+    """The bytes of pairs of hexadecimal digits, with nothing between them."""
+    if not re.fullmatch(r"(?:[0-9A-Fa-f]{2})*", text):
+        raise ValueError(text)
+    return bytes.fromhex(text)
 
 
 def percent_decoded(text: str) -> bytes:

@@ -1,5 +1,4 @@
 //! A value as text (specs/mir.md, "Values").
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -33,7 +32,7 @@ use crate::write::{hex, integer, number, plain, real, some, string};
         final(out)@ == old(out)@ + last_digits(n as int, many as nat),
     decreases many,
 )]
-fn last(out: &mut String, n: u64, many: u32) {
+pub(crate) fn last(out: &mut String, n: u64, many: u32) {
     if many > 0 {
         last(out, n / 10, many - 1);
         let c = (48 + (n % 10) as u8) as char;
@@ -50,8 +49,8 @@ fn last(out: &mut String, n: u64, many: u32) {
     ensures
         date(days as int) == (r.0 as int, r.1 as int, r.2 as int),
         1000 <= r.0 <= 3000,
-        r.1 <= 20,
-        r.2 <= 400,
+        1 <= r.1 <= 12,
+        1 <= r.2 <= 31,
 )]
 #[expect(clippy::cast_sign_loss, reason = "the day is counted from the year 0")]
 pub(crate) fn date_of(days: i64) -> (u64, u64, u64) {
@@ -312,7 +311,6 @@ pub open spec fn nats(of: Seq<u64>) -> Seq<nat> {
 }
 
 } // verus!
-
 /// How many groups of 0 stand in a row from a place on.
 #[verus_spec(r =>
     requires
@@ -366,7 +364,6 @@ proof fn lemma_joined(of: Seq<Seq<char>>, more: Seq<char>, by: Seq<char>)
 }
 
 } // verus!
-
 /// Writes groups in hexadecimal, from a place up to another, with a colon
 /// between them.
 #[verus_spec(
@@ -626,7 +623,6 @@ proof fn lemma_shown_member(of: Vec<(String, Value)>, i: int)
 }
 
 } // verus!
-
 /// Writes a map as JSON.
 #[verus_spec(
     ensures

@@ -982,11 +982,16 @@ mod tests {
             &[("opentide-semantics", None), ("vstd", None)],
         ),
         (
+            "opentide-zones",
+            &[("opentide-semantics", None), ("vstd", None)],
+        ),
+        (
             "opentide-mir",
             &[
                 ("opentide-real", None),
                 ("opentide-semantics", None),
                 ("opentide-spec", None),
+                ("opentide-zones", None),
                 ("vstd", None),
             ],
         ),

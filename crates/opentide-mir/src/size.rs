@@ -826,6 +826,7 @@ pub(crate) fn keep_run(
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
+#[expect(clippy::too_many_lines, reason = "each function has an arm")]
 pub(crate) fn hold_call(
     budget: &Budget,
     of: &Function,
@@ -851,6 +852,12 @@ pub(crate) fn hold_call(
         Function::Trim {
             chars: Some(chars), ..
         } => long(&args[0]).saturating_mul(chars.as_str().len() as u64) / 1024,
+        // Every byte goes through its rounds, or is decoded.
+        Function::Hash { .. } => long(&args[0]) / 128,
+        Function::Base64Decode { .. }
+        | Function::HexDecode { .. }
+        | Function::UrlDecode { .. }
+        | Function::ParseTime { .. } => long(&args[0]) / 256,
         _ => 0,
     };
     // What it makes: a text while it is made has four bytes for a character.
@@ -904,6 +911,13 @@ pub(crate) fn hold_call(
                 .saturating_add(decimals.unwrap_or(0))
                 .saturating_mul(first),
         ),
+        // No letter writes more than nine characters.
+        Function::FormatTime { format, .. } => (
+            0,
+            (format.as_str().len() as u64)
+                .saturating_mul(9)
+                .saturating_mul(first),
+        ),
         _ => (0, 0),
     };
     if matches!(of, Function::ParseJson { .. }) {
@@ -920,6 +934,11 @@ pub(crate) fn hold_call(
             }
         }
         of if doubles && is_arithmetic(of) => 90,
+        // The format is read again each time, and so is the zone's file.
+        Function::FormatTime { format, .. } | Function::ParseTime { format, .. } => {
+            (format.as_str().len() as u64 / 8).saturating_add(2)
+        }
+        Function::DateDiff { .. } | Function::DatePart { .. } => 2,
         _ => 0,
     };
     let times = if each_element { first } else { 1 };

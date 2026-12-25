@@ -743,6 +743,56 @@ fn many_divisions_lack_budget() {
     ));
 }
 
+/// This many columns, each the same call of an event's text or time.
+fn calls_on_events(many: usize, of: &Json, text: &str, budget: u64) -> Result<(), Lacks> {
+    let set: Vec<Json> = (0..many).map(|i| json!([format!("c{i}"), of])).collect();
+    let map = json!({"node": "map", "input": source(), "set": set});
+    let trace = events(20, |i| {
+        vec![
+            (
+                "at".to_owned(),
+                Value::Time(i64::try_from(i).unwrap() * MINUTE),
+            ),
+            ("t".to_owned(), Value::Str(text.to_owned())),
+        ]
+    });
+    given(&json!({"main": map}), &trace, Some(budget)).map(|_| ())
+}
+
+/// A digest reads every byte many times over, and a format is read again for
+/// each date. A row of an ordinary rule has a few of each.
+#[test]
+fn digests_and_dates_take_the_steps_they_need() {
+    let long = "4a4a".repeat(2_500);
+    let days = "%A".repeat(500);
+    let named = "%B".repeat(500);
+    let month = "January".repeat(500);
+    let zone = "Europe/Paris";
+    let on = |name: &str, with: &Json| {
+        let mut of =
+            json!({"call": name, "args": [field(if name == "format_time" { "at" } else { "t" })]});
+        of.as_object_mut()
+            .unwrap()
+            .extend(with.as_object().unwrap().clone());
+        of
+    };
+    let digest = on("hash", &json!({"algorithm": "sha512"}));
+    let hexadecimal = on("hex_decode", &json!({}));
+    let written = on("format_time", &json!({"format": days, "zone": zone}));
+    let read = on("parse_time", &json!({"format": named, "zone": zone}));
+    for (of, text, budget) in [
+        (&digest, &long, 150_000),
+        (&hexadecimal, &long, 100_000),
+        (&written, &long, 200_000),
+        (&read, &month, 200_000),
+    ] {
+        let many = calls_on_events(100, of, text, budget);
+        assert!(matches!(many, Err(Lacks::Budget)), "{:.80}", of.to_string());
+        let few = calls_on_events(5, of, text, budget);
+        assert!(few.is_ok(), "{:.80}", of.to_string());
+    }
+}
+
 /// Later runs compare every event with every alert that they know.
 #[test]
 fn events_that_known_alerts_consume_lack_budget() {

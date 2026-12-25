@@ -89,9 +89,13 @@ mod columns;
 mod compared;
 mod constant;
 mod consumed;
+mod converted;
+mod dated;
 mod dates;
+mod decoded;
 mod demand;
 mod deviation;
+mod digest;
 mod double;
 mod entered;
 mod evaluate;
@@ -204,6 +208,7 @@ mod wording;
 mod words;
 mod work;
 mod write;
+mod zone;
 
 pub use address::{Network, network};
 pub use arithmetic::{Operation, arithmetic, divide};
@@ -213,7 +218,10 @@ pub use cast::cast;
 pub use check::{Fault, Where, check};
 pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
+pub use dated::{format_time, is_format, is_read_format, parse_time};
 pub use dates::{date_diff, date_part, fixed_zone};
+pub use decoded::{base64_decoded, hex_decoded, url_decoded};
+pub use digest::hash;
 
 pub use budget::{DEFAULT_BUDGET, MOST_NESTED};
 pub use called::call;
@@ -251,3 +259,4 @@ pub use wording::{
     text_length, trim, truncate,
 };
 pub use words::Worded;
+pub use zone::{Clocks, clock_of};

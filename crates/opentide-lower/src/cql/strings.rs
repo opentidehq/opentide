@@ -475,7 +475,7 @@ fn month_pattern(java: &str) -> Option<(String, String, bool)> {
         let (piece, letter) = match (c, run) {
             ('y', 4) => (r"\d{4}", "%Y"),
             ('M', 3) => (MONTHS, "%b"),
-            ('d', 1) => (r"\d{1,2}", "%d"),
+            ('d', 1) => (r"\d{1,2}", "%-d"),
             ('d', 2) => (r"\d{2}", "%d"),
             ('H', 2) => (r"\d{2}", "%H"),
             ('m', 2) => (r"\d{2}", "%M"),

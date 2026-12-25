@@ -3,6 +3,7 @@ source: crates/opentide-mir/tests/fixtures.rs
 expression: "refused.join(\"\\n\")"
 ---
 calendar-without-lookback: a key is missing `lookback`: {"times":[{"in":"cron","
+charset: a charset is UTF-8, UTF-16LE, UTF-16BE or ISO-8859-1: "cp1252"}]]}},"profile":
 constant-address: this constant is not of its type: "10.0.0.0/8","type":"ip"
 constant-time: this constant is not of its type: "2026-02-30T00:00:00Z","
 cron-with-a-start: only an `rrule` has a `start`: {"in":"cron","start":"20
@@ -13,6 +14,9 @@ every-in-a-join: a `list_key` of `every` is for a `group`: {"kind":"inner","left
 every-in-an-open-value: a `list_key` of `every` is for a `group`: {"kind":"inner","left":{
 every-with-a-calendar: a schedule has one of `every`, `times` and `stream`: {"every":"5m","lookback"
 fill-on-empty: a `fill` without keys has no `on_empty`: {"axis":"t","from":{"con
+format-letter: a date's format is expected, whose letters after a `%` this function has: "%Q"}]]}},"profile":"tes
+format-of-nothing: a date's format is expected, whose letters after a `%` this function has: "%Y%"}]]}},"profile":"te
+format-that-is-not-read: a date's format is expected, whose letters after a `%` this function has: "%Y %U"}]]}},"profile":"
 from: a limit is set by rule, default or engine: "vendor","value":5},"nod
 join-one-name-twice: two columns of a `join` get one name: {"kind":"inner","left":{
 letter-case: a key is missing `case`: {"missing":false,"op":"c

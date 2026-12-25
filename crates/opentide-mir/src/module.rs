@@ -7,9 +7,9 @@ use vstd::prelude::*;
 
 use opentide_semantics::truth::Truth;
 use opentide_semantics::words::{
-    Algorithm, As, BoxRows, Case, Clash, Clock, DateCount, DatePart, DateUnit, Depends, Dialect,
-    Dir, DropKeep, Edge, Edges, Elements, Fraction, Grammar, Half, JoinKind, KeepTies, Kind,
-    ListKey, Maps, Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure,
+    Algorithm, As, BoxRows, Case, Charset, Clash, Clock, DateCount, DatePart, DateUnit, Depends,
+    Dialect, Dir, DropKeep, Edge, Edges, Elements, Fraction, Grammar, Half, JoinKind, KeepTies,
+    Kind, ListKey, Maps, Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure,
     OnUrlFail, Over, PastApply, PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus,
     Quantor, Quotient, Repeats, Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole,
     Wildcards, WordPart,
@@ -1105,21 +1105,21 @@ pub enum Function {
         /// What a failure gives.
         on_fail: Choice<OnUrlFail>,
         /// How the bytes are read.
-        charset: Option<String>,
+        charset: Option<Charset>,
     },
     /// A text read as base64.
     Base64Decode {
         /// What a failure gives.
         on_fail: Choice<OnFail>,
         /// How the bytes are read.
-        charset: Option<String>,
+        charset: Option<Charset>,
     },
     /// A text read as hexadecimal.
     HexDecode {
         /// What a failure gives.
         on_fail: Choice<OnFail>,
         /// How the bytes are read.
-        charset: Option<String>,
+        charset: Option<Charset>,
     },
     /// A digest of the text's UTF-8 bytes.
     Hash {

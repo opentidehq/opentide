@@ -144,6 +144,8 @@ verified = [
   "opentide-lower",
   # What those proofs take as given of doubles: its functions are trusted.
   "opentide-real",
+  # And of time zones: the database's files (#5234).
+  "opentide-zones",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and

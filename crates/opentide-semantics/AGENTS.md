@@ -19,6 +19,7 @@ with it.
 | `alert` | the entry: `meaning`, `rows`, `runs`, `eval_term`, `eval_pred`, and the alert level |
 | `meaning`, `nodes`, `sequence`, `aggregate`, `keys` | what a plan, predicate and term give |
 | `function`, `test`, `number`, `text`, `value`, `truth` | the functions, tests and values |
+| `digest`, `coded`, `zone`, `dated` | digests (RFC 1321, FIPS 180-4); coded texts and charsets; the clocks of a zone, from its TZif file (RFC 9636); dates in a format |
 | `env` | traces, environments, runs, scopes, and what stops a row or a run |
 | `module`, `words` | a module, with every default filled in |
 | `part`, `given`, `formed` | the parts of a module: `position`, `well_formed` (every name a term reads is given), `admits`, `extends` |

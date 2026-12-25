@@ -6,8 +6,8 @@ written, run and reviewed: [`.agents/skills/verus/SKILL.md`](../../.agents/skill
 
 ## Place
 
-foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-spec` and
-`opentide-real` (what it takes as given), and `vstd`. No other dependency: a crate that is not proved
+foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-spec`,
+`opentide-real` and `opentide-zones` (what it takes as given), and `vstd`. No other dependency: a crate that is not proved
 would be a hole in this one.
 
 ## Where things are
@@ -44,7 +44,9 @@ would be a hole in this one.
 | `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
 | `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
 | `cast` | a value as another type |
-| `dates`, `printed` | dates in UTC, and numbers in a base, a width and so many decimals |
+| `zone`, `dates`, `dated` | the clocks of a zone, read from its TZif file: `Clocks`, `clock_of`; dates on them, `date_diff` and `date_part`; dates in a format, `format_time` and `parse_time` |
+| `printed` | numbers in a base, a width and so many decimals |
+| `digest`, `decoded` | `hash`; base 64, hexadecimal and URL coding, and bytes as text in a charset |
 | `members` | a value's elements and names: `get`, `entries`, lists put together or side by side, the first, the least |
 | `sums`, `lists` | sums and means, exact in any order; order, repeats, extremes and slices of lists |
 | `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
@@ -55,7 +57,7 @@ would be a hole in this one.
 | `evaluate` | what a module means over a trace, in an environment: `evaluate`, `RaisedAlert` (M9) |
 | `given`, `option`, `picks` | the environment as it is given: `Environment`, and `Lacks`, what a module asks of it that it does not say; options taken; the order the engine picks |
 | `scope`, `family`, `rows` | what a term can read; and the statement every part below is proved by: what is computed here agrees with the definition in every world and scope that these are |
-| `terms`, `columns`, `taken`, `called` | terms and predicates; what a term reads of a row; the options of a test; calls |
+| `terms`, `columns`, `taken`, `called`, `converted` | terms and predicates; what a term reads of a row; the options of a test; calls, those of digests, decodings and dates in a format in `converted` |
 | `boxed` | what the environment answers for a box |
 | `table`, `source`, `grouping`, `by_key`, `by_order`, `ordered`, `standing`, `chosen` | tables, and their rows by key, in order, or picked |
 | `items`, `aggregated`, `aggregates`, `deviation` | aggregates: what they read, in which order, and what they give |
@@ -86,8 +88,9 @@ would be a hole in this one.
 - A proof over the whole module goes by a lemma that `hide`s what it does not need, and a loop by a
   small function of its own: `check`'s functions run into the solver's limit otherwise.
 
-- A function that needs Unicode's tables, a time zone, a hash or a regular expression, and has no
-  proved kernel, ends the evaluation with `Lacks::Function` and its name. It never guesses.
+- A function that needs Unicode's tables, a regular expression, a root, a logarithm or an angle, and
+  has no proved kernel, ends the evaluation with `Lacks::Function` and its name. It never guesses. A
+  zone that the database does not have is `Lacks::Zone`.
 
 ## Test
 
