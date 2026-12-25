@@ -16,7 +16,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use opentide_core::{Diagnostic, LineIndex, codes};
-use opentide_parse::rowan::{GreenTokenData, Language as _, NodeOrToken, TextRange};
+use opentide_parse::rowan::{GreenNodeData, GreenTokenData, Language as _, NodeOrToken, TextRange};
 
 use crate::check::{quoted, shown};
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
@@ -1357,6 +1357,9 @@ fn joined_by_a_blank(before: &SyntaxNode, node: &SyntaxNode) -> Option<Finding> 
     if usize::from(node.text_range().start()).checked_sub(usize::from(end)) != Some(1) {
         return None;
     }
+    if !ends_in_a_backslash(before.green()) {
+        return None;
+    }
     let value = before.last_token()?;
     // A quoted name starts a term of its own.
     if node.first_token()?.kind() == K::STRING_TOKEN {
@@ -1378,6 +1381,16 @@ fn joined_by_a_blank(before: &SyntaxNode, node: &SyntaxNode) -> Option<Finding> 
     })
 }
 
+/// Whether the last token of a node ends in a backslash. Read off the green tree: almost no value
+/// does, and a cursor to its last token would allocate for each one.
+fn ends_in_a_backslash(node: &GreenNodeData) -> bool {
+    let mut last = node.children().next_back();
+    while let Some(NodeOrToken::Node(inner)) = last {
+        last = inner.children().next_back();
+    }
+    matches!(last, Some(NodeOrToken::Token(token)) if token.text().ends_with('\\'))
+}
+
 /// A word with each of its backslashes written twice, as in a quoted string.
 fn twice_escaped(word: &str) -> String {
     word.replace("\\\\", "\\").replace('\\', "\\\\")
@@ -1392,7 +1405,11 @@ fn rex(node: &SyntaxNode) -> Option<Finding> {
             K::STR => pattern = Some(child),
             K::COMMAND_OPTION if option_name(&child).eq_ignore_ascii_case("mode") => {
                 // Splunk takes any other word, `SED` too, for no mode at all.
-                sed = value_of(&child)? == "sed";
+                let mode = value_of(&child)?;
+                if templated(&mode) {
+                    return None;
+                }
+                sed = mode == "sed";
             }
             _ => {}
         }

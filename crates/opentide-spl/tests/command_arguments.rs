@@ -488,6 +488,9 @@ fn rex_needs_a_named_group_or_a_sed_command() {
         r#"| rex mode=sed "s/é/e/g y/ab/cd/ s|a|b|2""#,
         r#"| rex mode=sed "s/\/a/b/""#,
         r#"| rex mode=sed "$expression$""#,
+        r#"| rex mode=$mode$ "s/a/b/""#,
+        r#"| rex mode="sed" "s/a/b/""#,
+        r#"| rex mode=`mode` "s/a/b/""#,
         r#"| rex "$pattern$""#,
     ] {
         assert!(found(query).is_empty(), "{query}: {:?}", found(query));
