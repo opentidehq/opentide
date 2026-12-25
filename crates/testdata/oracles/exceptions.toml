@@ -113,12 +113,6 @@ ours = "rejects"
 short = ['^print x = typeof\(f ?\)']
 
 [[kql]]
-id = "kql-short-materialized-value"
-reason = "Kept on purpose. Ours reads any expression as a query, as Kusto.Language does everywhere but in `materialize(1)`."
-ours = "accepts"
-short = ['^materialize\(1\) ']
-
-[[kql]]
 id = "kql-short-unknown-words"
 reason = "Kept on purpose. Kusto.Language parses any word as the chart of `render` and the type of `typeof`; ours names the ones that exist. `null` and `typeof` are no function names in ours, and `evaluate` and `invoke` find none in Kusto either."
 ours = "rejects"

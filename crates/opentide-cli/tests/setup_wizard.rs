@@ -755,3 +755,129 @@ fn bare_opentide_at_a_terminal_shows_the_home_screen() {
     assert!(printed.contains("opentide setup"), "{printed}");
     assert!(!printed.contains("Usage:"), "{printed}");
 }
+
+/// Each step that writes asks first, naming the target; `n` leaves the
+/// folder as it was and says what was cancelled.
+#[test]
+fn a_declined_confirmation_writes_nothing_and_says_what_was_cancelled() {
+    let cases: [(&[&str], &str, &str); 8] = [
+        (
+            &["setup", "env"],
+            "Write .env.example with OPENTIDE_REPO_ROOT?",
+            "Environment setup cancelled",
+        ),
+        (
+            &["setup", "hooks"],
+            "Configure validate-on-commit hooks?",
+            "Hook setup cancelled",
+        ),
+        (
+            &["setup", "platforms", "--sentinel"],
+            "Write these platform configurations?",
+            "Platform setup cancelled",
+        ),
+        (
+            &["setup", "repo", "--name", "mine"],
+            "Create this repository scaffold?",
+            "Repository setup cancelled",
+        ),
+        (
+            &["setup", "mcp", "--cursor"],
+            "Write these MCP configurations?",
+            "MCP setup cancelled",
+        ),
+        (
+            &["setup", "skills", "--cursor"],
+            "Install these agent skills?",
+            "Agent skills setup cancelled",
+        ),
+        (
+            &["setup", "ci", "github"],
+            "Write this CI/CD configuration?",
+            "CI/CD setup cancelled",
+        ),
+        (
+            &["setup", "--platform", "sentinel"],
+            "Apply this setup?",
+            "Setup cancelled",
+        ),
+    ];
+    for (args, question, cancelled) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = spawn(dir.path(), args);
+        answer(&mut session, &format!("? {question} (Y/n) "), &["n", ENTER]);
+        let (printed, code) = everything(session);
+        assert_eq!(code, 0, "{args:?}: {printed}");
+        assert!(printed.contains("Target: "), "{args:?}: {printed}");
+        assert!(printed.contains(cancelled), "{args:?}: {printed}");
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            0,
+            "{args:?}: {printed}"
+        );
+    }
+}
+
+/// Enter alone, `y` and `yes` all confirm, and the step is then run.
+#[test]
+fn a_confirmed_write_is_made() {
+    let cases: [(&[&str], &str, &[&str], &str); 5] = [
+        (
+            &["setup", "ci", "github"],
+            "Write this CI/CD configuration?",
+            &[ENTER],
+            ".github/workflows/opentide.yml",
+        ),
+        (
+            &["setup", "env"],
+            "Write .env.example with OPENTIDE_REPO_ROOT?",
+            &["Y", ENTER],
+            ".env.example",
+        ),
+        (
+            &["setup", "mcp", "--cursor"],
+            "Write these MCP configurations?",
+            &[" yes ", ENTER],
+            ".cursor/mcp.json",
+        ),
+        (
+            &["setup", "--platform", "sentinel"],
+            "Apply this setup?",
+            &[ENTER],
+            ".opentide/configurations/platforms/sentinel.toml",
+        ),
+        (
+            &["setup", "platforms", "--sentinel"],
+            "Write these platform configurations?",
+            &["y", ENTER],
+            ".opentide/configurations/platforms/sentinel.toml",
+        ),
+    ];
+    for (args, question, keys, written) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = spawn(dir.path(), args);
+        answer(&mut session, &format!("? {question} (Y/n) "), keys);
+        let (printed, code) = everything(session);
+        assert_eq!(code, 0, "{args:?}: {printed}");
+        assert!(dir.path().join(written).is_file(), "{args:?}: {printed}");
+    }
+}
+
+/// `setup skills` with a target asks before it installs.
+#[test]
+fn a_confirmed_skills_install_writes_the_agent_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let (proxy, env) = cassette("skills/catalogue-first", &dir.path().join("ca.pem"));
+    let mut session = spawn_with(&repo, &["setup", "skills", "--generic"], &env);
+    answer(
+        &mut session,
+        "? Install these agent skills? (Y/n) ",
+        &[ENTER],
+    );
+    let (printed, code) = everything(session);
+    assert_eq!(code, 0, "{printed}");
+    assert!(repo.join("AGENTS.md").is_file(), "{printed}");
+    assert!(proxy.verify().is_empty(), "{:?}", proxy.verify());
+}

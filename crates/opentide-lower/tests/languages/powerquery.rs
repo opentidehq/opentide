@@ -120,8 +120,8 @@ fn text(of: &Json) -> String {
 /// What a row says, as text.
 fn described(row: &Row) -> String {
     let lowers = match &row.lowers {
-        Lowers::Term(json) => format!("term {}", text(json)),
-        Lowers::Test(json) => format!("test {}", text(json)),
+        Lowers::Term(json) => format!("term {}", text(json.as_json())),
+        Lowers::Test(json) => format!("test {}", text(json.as_json())),
         Lowers::Code(says) => format!("code {says}"),
         Lowers::Box(signature) => format!("box {signature:?}"),
         Lowers::Nothing(says) => format!("nothing {says}"),

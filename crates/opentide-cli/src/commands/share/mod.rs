@@ -1173,6 +1173,18 @@ mod from_cli_tests {
     }
 
     #[test]
+    fn what_narrows_a_push_is_the_subcommands_when_typed_before_it() {
+        let dry = parse(&["share", "--dry-run", "push"], &["dry_run"]);
+        assert!(dry.dry_run && !dry.changed);
+        let changed = parse(
+            &["share", "--changed", "--since", "abc123", "push"],
+            &["changed", "since"],
+        );
+        assert!(changed.changed && !changed.dry_run);
+        assert_eq!(changed.since.as_deref(), Some("abc123"));
+    }
+
+    #[test]
     fn a_subcommand_takes_its_own_options_and_leaves_the_rest_unset() {
         let args = parse(
             &["share", "retract", "--uuid", "u", "--delete", "--yes"],
@@ -1428,5 +1440,244 @@ mod mask_tests {
             ("completed", 0)
         );
         assert!(payload.warnings.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use std::path::Path;
+
+    use super::{Context, Json, Mode, Payload, Report, run, share_outcome};
+    use crate::commands::result::ExitCode;
+    use crate::env::Env;
+
+    const SHARING: &str = "[[misp]]\nname = \"misp-prod\"\nenabled = true\nurl = \"https://misp.invalid\"\n\
+                           max_tlp = \"amber\"\napi_key = \"${MISP_KEY}\"\n";
+
+    fn put(dir: &Path, relative: &str, text: &str) {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// A workspace with one destination and no object.
+    fn workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), ".opentide/configurations/sharing.toml", SHARING);
+        std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+        dir
+    }
+
+    fn rule(dir: &Path, file: &str, uuid: &str, name: &str) {
+        put(
+            dir,
+            &format!("objects/rules/{file}"),
+            &format!(
+                "name: {name}\nmetadata:\n  uuid: {uuid}\n  schema: rule::1.0\n  version: 1\n  \
+                 created: 2026-01-01\n  modified: 2026-01-02\n  tlp: green\n\
+                 description: A rule.\nconfigurations:\n  sentinel:\n    status: PRODUCTION\n"
+            ),
+        );
+    }
+
+    fn args(words: &[&str]) -> super::Args {
+        use clap::Parser as _;
+        let words = ["opentide", "share"]
+            .into_iter()
+            .chain(words.iter().copied());
+        match crate::tree::Cli::try_parse_from(words).map(|cli| cli.command) {
+            Ok(Some(crate::tree::RootCommand::Share(share))) => {
+                super::Args::from_cli(&share, |_| false)
+            }
+            other => panic!("not a share command: {other:?}"),
+        }
+    }
+
+    fn share(dir: &Path, words: &[&str], variables: &[(&str, &str)]) -> Report {
+        let home = dir.display().to_string();
+        let env = Env::from_pairs(
+            std::iter::once(("HOME", home.as_str())).chain(variables.iter().copied()),
+        );
+        run(
+            &args(words),
+            &Context {
+                command: "share push",
+                repo: None,
+                env: &env,
+                cwd: dir,
+                proxy: None,
+                version: "0",
+            },
+        )
+    }
+
+    fn git(dir: &Path, words: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(words)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "git {words:?}: {status:?}");
+    }
+
+    /// The exit code, the failure's code and the message.
+    fn said(report: &Report) -> (ExitCode, Option<&str>, &str) {
+        (
+            report.outcome.exit_code,
+            report
+                .outcome
+                .failure
+                .as_ref()
+                .map(|failure| failure.code.as_str()),
+            report.outcome.message.as_str(),
+        )
+    }
+
+    #[test]
+    fn a_blank_since_is_refused_before_anything_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = share(dir.path(), &["push", "--changed", "--since", "  "], &[]);
+        assert_eq!(
+            said(&report),
+            (
+                ExitCode::Usage,
+                Some(crate::envelope::code::USAGE_INVALID_VALUE),
+                "--since needs a commit SHA or ref"
+            )
+        );
+        let failure = report.outcome.failure.unwrap();
+        assert_eq!(failure.argument.as_deref(), Some("--since"));
+    }
+
+    #[test]
+    fn changed_is_refused_on_a_pull_request() {
+        let dir = workspace();
+        let report = share(
+            dir.path(),
+            &["push", "--changed"],
+            &[
+                ("GITHUB_ACTIONS", "true"),
+                ("GITHUB_EVENT_NAME", "pull_request"),
+            ],
+        );
+        assert_eq!(
+            said(&report),
+            (
+                ExitCode::Failure,
+                Some("changed_on_pull_request"),
+                "opentide share push --changed does not run on a pull request"
+            )
+        );
+    }
+
+    #[test]
+    fn a_diff_that_cannot_be_read_says_why() {
+        let dir = workspace();
+        let changed = ["push", "--changed", "--since", "HEAD"];
+        let report = share(dir.path(), &changed, &[]);
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        assert_eq!(
+            said(&report),
+            (
+                ExitCode::Failure,
+                Some("changed_diff"),
+                format!("no .git was found from {}", root.display()).as_str()
+            )
+        );
+        git(dir.path(), &["init", "-q"]);
+        let report = share(dir.path(), &changed, &[]);
+        assert_eq!(
+            said(&report),
+            (
+                ExitCode::Failure,
+                Some("changed_diff"),
+                format!(
+                    "The git repository at {} has no commits yet",
+                    root.display()
+                )
+                .as_str()
+            )
+        );
+    }
+
+    #[test]
+    fn a_push_base_that_names_no_commit_is_a_usage_error() {
+        let dir = workspace();
+        git(dir.path(), &["init", "-q"]);
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-qm", "one"]);
+        let report = share(
+            dir.path(),
+            &["push", "--changed"],
+            &[
+                ("GITHUB_ACTIONS", "true"),
+                ("GITHUB_EVENT_NAME", "push"),
+                ("GITHUB_SHA", "HEAD"),
+                ("OPENTIDE_PUSH_BASE", "nowhere"),
+            ],
+        );
+        let (exit, code, message) = said(&report);
+        assert_eq!((exit, code), (ExitCode::Usage, Some("usage_error")));
+        assert!(
+            message.contains("OPENTIDE_PUSH_BASE") && message.contains("nowhere"),
+            "{message}"
+        );
+        assert_eq!(
+            report.outcome.data.get("preflight"),
+            Some(&Json::str("changed_diff"))
+        );
+    }
+
+    #[test]
+    fn file_takes_an_absolute_path() {
+        let dir = workspace();
+        rule(
+            dir.path(),
+            "a.yaml",
+            "00000000-0000-4000-8048-00000000000a",
+            "Alpha",
+        );
+        rule(
+            dir.path(),
+            "b.yaml",
+            "00000000-0000-4000-8048-00000000000b",
+            "Beta",
+        );
+        let file = dir.path().join("objects/rules/b.yaml");
+        let report = share(
+            dir.path(),
+            &["preview", "--file", &file.display().to_string()],
+            &[],
+        );
+        let Some(Json::Array(records)) = report.outcome.data.get("records") else {
+            panic!("{report:?}")
+        };
+        let shared: Vec<&str> = records
+            .iter()
+            .filter_map(|record| record.get("object_uuid").and_then(Json::as_str))
+            .collect();
+        assert_eq!(shared, ["00000000-0000-4000-8048-00000000000b"]);
+    }
+
+    #[test]
+    fn a_run_with_no_record_names_no_target() {
+        let (message, _) = share_outcome(Mode::Status, &[]);
+        assert_eq!(message, "Status of 0 objects for no target");
+    }
+
+    #[test]
+    fn the_outcome_line_is_redacted_too() {
+        let payload = Payload {
+            outcome: Some("denied for s3cret".to_owned()),
+            ..Payload::default()
+        };
+        let payload = payload.redacted(&["s3cret".to_owned()]);
+        assert_eq!(payload.outcome.as_deref(), Some("denied for [REDACTED]"));
     }
 }

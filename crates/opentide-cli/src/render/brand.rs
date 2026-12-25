@@ -126,4 +126,9 @@ mod tests {
         );
         assert_eq!(header("Next", Colour::None).as_plain(), " ≋  Next");
     }
+
+    #[test]
+    fn a_pixel_in_the_lower_row_alone_is_a_lower_half_block() {
+        assert_eq!(grid(&[".B", "BB"], Colour::None)[0].as_plain(), "▄█");
+    }
 }

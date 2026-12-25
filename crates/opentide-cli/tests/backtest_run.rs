@@ -178,6 +178,8 @@ struct Scripted {
     retention_status: Arc<Mutex<Option<u16>>>,
     /// The jobs the tenant says may remain when a run ends.
     leftovers: Arc<Mutex<Vec<String>>>,
+    /// Whether a query the tenant refuses leaves a job behind.
+    refusal_leaves_job: bool,
     /// The platform it stands for.
     platform: &'static str,
 }
@@ -196,6 +198,7 @@ impl Scripted {
             reads_sources: false,
             retention_status: Arc::default(),
             leftovers: Arc::default(),
+            refusal_leaves_job: false,
             platform: "sentinel",
         }
     }
@@ -248,6 +251,9 @@ impl Scripted {
             && self
                 .refused_text
                 .is_some_and(|missing| !text.contains(missing));
+        if refused && self.refusal_leaves_job {
+            self.leftovers.lock().unwrap().push("job-2".into());
+        }
         if refused || self.refusing.lock().unwrap().contains(&tenant) {
             return Err(ConnectorError::Refused {
                 status: None,
@@ -3059,6 +3065,313 @@ fn the_exclusions_of_a_rule_that_was_not_measured_are_unknown() {
     assert!(
         cause.starts_with("the rule was not measured: "),
         "{cause:?}"
+    );
+}
+
+/// A job an exclusion's measurement may have left on the tenant is noted on
+/// the rule's result, as one of the rule's own measurement is.
+#[test]
+fn a_job_an_exclusions_measurement_may_leave_is_noted_on_the_result() {
+    let ws = excluded_workspace(&["needed", "other"], &[]);
+    let mut scripted = Scripted::new(&[(4688, 2)]);
+    scripted.refused_text = Some("\"needed\"");
+    let clean = run(ws.path(), &scripted, &exclusions_args());
+    assert!(!notes_of(&results(&clean)[0]).contains(&"job_may_remain"));
+    scripted.refusal_leaves_job = true;
+    let ws = excluded_workspace(&["needed", "other"], &[]);
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    let notes = notes_of(&results(&report)[0]);
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|note| **note == "job_may_remain")
+            .count(),
+        1,
+        "{notes:?}"
+    );
+}
+
+/// Appends a `[[modifiers]]` entry to the Sentinel platform file.
+fn modifier(ws: &Path, conditions: &str, suffix: &str) {
+    let file = ws.join(".opentide/configurations/platforms/sentinel.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        format!(
+            "{text}\n[[modifiers]]\nname = \"M\"\n[modifiers.conditions]\n{conditions}\n\
+             [modifiers.suffix]\n{suffix}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Why `alert.title = 7` takes no suffix.
+const ON_A_NUMBER: &str =
+    "'alert.title' is not text, so the modifier's prefix or suffix cannot apply to it";
+
+/// The Sentinel block of the query 4688 with `title` as its alert's title.
+fn titled_block(status: &str, title: &str) -> String {
+    sentinel_block(status, 4688).replace("title: A rule", &format!("title: {title}"))
+}
+
+#[test]
+fn a_rule_the_tenants_modifiers_cannot_apply_to_is_unreachable_and_says_why() {
+    let block = titled_block("PRODUCTION", "7")
+        + "    exclusions:\n      - name: busy\n        reason: r\n        owner: soc\n        \
+           match: [{field: Computer, is: busy}]\n";
+    let ws = workspace(&[("a", rule(1, &block))], "");
+    modifier(ws.path(), "default = true", "alert.title = \" (lab)\"");
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    assert_eq!(
+        rows(&report),
+        vec![row(1, "prod", "unreachable", "warning")]
+    );
+    let result = &results(&report)[0];
+    assert_eq!(
+        text(result, "cause"),
+        format!("the tenant's modifiers cannot apply: {ON_A_NUMBER}")
+    );
+    assert_eq!(result.get("exclusions"), None, "no block to read them from");
+    assert_eq!(scripted.total(), 0);
+
+    let planned = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            plan: true,
+            ..exclusions_args()
+        },
+    );
+    let entry = &planned.outcome.data["entries"].as_array().unwrap()[0];
+    assert_eq!(text(entry, "disposition"), "invalid");
+    assert_eq!(text(entry, "reason"), ON_A_NUMBER);
+    let listed = planned
+        .body
+        .iter()
+        .filter_map(|block| match block {
+            opentide_cli::commands::Block::Lines(lines) => Some(lines),
+            _ => None,
+        })
+        .flatten()
+        .map(opentide_cli::render::text::Text::as_plain)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        listed.contains(&format!(
+            "sentinel/prod  Rule 1 ({})  PRODUCTION as RELEASE: invalid: {ON_A_NUMBER}",
+            uuid(1)
+        )),
+        "{listed}"
+    );
+}
+
+/// A `DEVELOPMENT` rule is compiled as released, so a modifier of the released
+/// status that cannot apply stops its measurement.
+#[test]
+fn a_modifier_of_the_released_status_that_cannot_apply_leaves_the_rule_unmeasured() {
+    let ws = workspace(&[("a", rule(1, &titled_block("DEVELOPMENT", "7")))], "");
+    modifier(
+        ws.path(),
+        "status = [\"PRODUCTION\"]",
+        "alert.title = \" (lab)\"",
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..all()
+        },
+    );
+    let result = &results(&report)[0];
+    assert_eq!(text(result, "status"), "unreachable");
+    assert_eq!(
+        text(result, "cause"),
+        format!("the rule does not compile for the tenant: {ON_A_NUMBER}")
+    );
+    assert_eq!(scripted.total(), 0);
+}
+
+/// A base the modifiers cannot apply to is no base: nothing is grandfathered.
+#[test]
+fn a_base_the_modifiers_cannot_apply_to_grandfathers_nothing() {
+    let ws = workspace(&[("a", rule(1, &titled_block("PRODUCTION", "7")))], TIGHT);
+    modifier(ws.path(), "default = true", "alert.title = \" (lab)\"");
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &titled_block("PRODUCTION", "A rule")),
+        );
+    });
+    let scripted = Scripted::new(&[(4688, 6)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..changed()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "over", "error")]);
+    assert_eq!(results(&report)[0].get("base"), Some(&Json::Null));
+}
+
+#[test]
+fn a_plan_of_no_rule_says_so_and_one_that_cannot_be_written_fails() {
+    let scripted = Scripted::new(&[]);
+    let empty = workspace(&[], "");
+    let report = run(
+        empty.path(),
+        &scripted,
+        &Args {
+            plan: true,
+            ..all()
+        },
+    );
+    assert_eq!(report.outcome.status, Status::Skipped);
+    assert_eq!(report.outcome.message, "No rule selected");
+
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    std::fs::create_dir(ws.path().join("taken")).unwrap();
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            plan: true,
+            output: Some("taken".into()),
+            ..all()
+        },
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(failure_code(&report), Some("output_not_written"));
+    let message = &report.outcome.failure.as_ref().unwrap().message;
+    assert!(
+        message.starts_with("taken could not be written: "),
+        "{message}"
+    );
+}
+
+/// The exclusions a modifier writes over the rule's cannot be taken out one by
+/// one, so none is judged.
+#[test]
+fn exclusions_a_modifier_sets_are_unknown() {
+    let ws = excluded_workspace(&["busy"], &[]);
+    let file = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel.toml");
+    let platform = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        format!(
+            "{platform}\n[[modifiers]]\nname = \"M\"\n[modifiers.conditions]\ndefault = true\n\
+             [[modifiers.set.exclusions]]\nname = \"fixed\"\nreason = \"r\"\nowner = \"soc\"\n\
+             match = [{{field = \"Computer\", is = \"fixed\"}}]\n"
+        ),
+    )
+    .unwrap();
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    assert_eq!(effects(&report), [effect("fixed", "unknown", None)]);
+    let found = results(&report)[0].get("exclusions").unwrap();
+    assert_eq!(
+        text(&found.as_array().unwrap()[0], "cause"),
+        "a modifier of the tenant sets the rule's exclusions"
+    );
+}
+
+/// An unchanged rule has no exclusions to judge; one that raises nothing a
+/// budget counts has each `unknown`, and says why.
+#[test]
+fn a_skipped_rule_judges_no_exclusion() {
+    let ws = excluded_workspace(&["busy"], &[]);
+    let edited = std::fs::read_to_string(ws.path().join("objects/rules/a.yaml"))
+        .unwrap()
+        .replace("Rule 1.", "Reworded.");
+    pushed(ws.path(), |ws| write(ws, "objects/rules/a.yaml", &edited));
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            all: false,
+            changed: true,
+            ..exclusions_args()
+        },
+    );
+    assert_eq!(text(&results(&report)[0], "reason"), "unchanged");
+    assert_eq!(results(&report)[0].get("exclusions"), None);
+
+    let ws = workspace(&[], "");
+    write(
+        ws.path(),
+        ".opentide/configurations/platforms/graylog.toml",
+        GRAYLOG,
+    );
+    write(
+        ws.path(),
+        "objects/rules/a.yaml",
+        &rule(
+            1,
+            "  graylog:\n    schema: platform::graylog::1.0\n    status: PRODUCTION\n    query: 'EventID:1'\n    alert: false\n    exclusions:\n      - name: busy\n        reason: r\n        owner: soc\n        match: [{field: host, is: busy}]\n",
+        ),
+    );
+    let report = run_in(
+        ws.path(),
+        &Scripted::new(&[]).on("graylog"),
+        &Args {
+            exclusions: true,
+            ..all()
+        },
+        &[("GRAYLOG_TOKEN", "graylog-secret-value")],
+        false,
+    );
+    let found = results(&report)[0].get("exclusions").unwrap();
+    assert_eq!(
+        text(&found.as_array().unwrap()[0], "cause"),
+        "the rule was not measured: the rule raises nothing that a backtest counts"
+    );
+}
+
+/// A rule whose base does not read is measured, whatever the head holds.
+#[test]
+fn a_rule_whose_base_version_does_not_read_is_measured() {
+    let good = rule(1, &sentinel_block("PRODUCTION", 4688));
+    let ws = workspace(&[("a", format!("{good}broken: [\n"))], "");
+    pushed(ws.path(), |ws| write(ws, "objects/rules/a.yaml", &good));
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let report = run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..changed()
+        },
+    );
+    assert_eq!(rows(&report), vec![row(1, "prod", "within", "off")]);
+    assert!(!scripted.texts("bins").is_empty() || !scripted.texts("rows").is_empty());
+}
+
+#[test]
+fn a_report_that_cannot_be_written_fails_naming_the_file() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", 4688)))], "");
+    std::fs::create_dir(ws.path().join("taken")).unwrap();
+    let report = run(
+        ws.path(),
+        &Scripted::new(&[(4688, 2)]),
+        &Args {
+            output: Some("taken".into()),
+            ..all()
+        },
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(failure_code(&report), Some("output_not_written"));
+    let message = &report.outcome.failure.as_ref().unwrap().message;
+    assert!(
+        message.starts_with("taken could not be written: "),
+        "{message}"
     );
 }
 

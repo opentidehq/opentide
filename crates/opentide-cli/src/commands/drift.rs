@@ -2589,3 +2589,48 @@ mod scope_tests {
 #[cfg(test)]
 #[path = "drift/harfanglab_id_tests.rs"]
 mod harfanglab_id_tests;
+
+#[cfg(test)]
+mod not_compiled_tests {
+    use super::*;
+
+    #[test]
+    fn a_rule_not_compiled_is_warned_about_once_and_only_when_a_finding_carries_it() {
+        let rule = unsupported(&Expected {
+            platform: "datadog".into(),
+            tenant: "eu".into(),
+            uuid: "u-1".into(),
+            name: "n".into(),
+            status: String::new(),
+            action: "update".into(),
+            body: Json::Null,
+            compiled: None,
+            kind: RULE,
+            key: None,
+            policies: None,
+        });
+        let diagnostic = |uuid: Option<&str>| {
+            let mut members = vec![
+                ("platform", Json::str("datadog")),
+                ("message", Json::str("no query")),
+                ("path", Json::str("objects/rules/a.yaml")),
+            ];
+            members.extend(uuid.map(|uuid| ("uuid", Json::str(uuid))));
+            Json::object(members)
+        };
+        let mut payload = Object::new();
+        payload.put(
+            "diagnostics".to_owned(),
+            Json::Array(vec![
+                diagnostic(None),
+                diagnostic(Some("u-2")),
+                diagnostic(Some("u-1")),
+                diagnostic(Some("u-1")),
+            ]),
+        );
+        assert_eq!(
+            not_compiled_warnings(&payload, &[rule]),
+            ["objects/rules/a.yaml: rule not compiled for datadog: no query"]
+        );
+    }
+}

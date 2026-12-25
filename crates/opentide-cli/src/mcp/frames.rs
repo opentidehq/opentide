@@ -813,4 +813,118 @@ mod tests {
         let (_passed, answers) = refused(&format!("{line}\n"), 4096).await;
         assert!(answers.is_empty());
     }
+
+    /// Fills the queue of `frames` behind a pipe nobody reads: the writer
+    /// holds one frame and the queue the rest, so the next one has no room.
+    async fn fill(frames: &mut Frames) -> String {
+        let frame = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
+        for _ in 0..=QUEUE {
+            frames.write_all(frame.as_bytes()).await.unwrap();
+        }
+        frame.repeat(QUEUE + 1)
+    }
+
+    /// One poll of the shutdown, with no one to wake.
+    fn poll_shutdown(frames: &mut Frames) -> Poll<io::Result<()>> {
+        Pin::new(frames).poll_shutdown(&mut Context::from_waker(std::task::Waker::noop()))
+    }
+
+    /// A shutdown waits for room for what is left (the last frame, then the
+    /// close) instead of losing it, and a second one finds nothing to do.
+    #[tokio::test]
+    async fn a_shutdown_of_a_full_queue_waits_and_loses_nothing() {
+        for last in ["", "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}"] {
+            let (writer, mut peer) = tokio::io::duplex(1);
+            let (mut frames, _input, _drain) = pair(writer, tokio::io::empty());
+            let queued = fill(&mut frames).await;
+            frames.write_all(last.as_bytes()).await.unwrap();
+            assert!(poll_shutdown(&mut frames).is_pending(), "{last:?}");
+            let reader = tokio::spawn(async move {
+                let mut text = String::new();
+                peer.read_to_string(&mut text).await.map(|_| text)
+            });
+            frames.shutdown().await.unwrap();
+            assert_eq!(reader.await.unwrap().unwrap(), queued + last);
+            frames.shutdown().await.unwrap();
+        }
+    }
+
+    /// Once the writer has failed, a write is a broken pipe, and a shutdown
+    /// with a line still unfinished says why the writer failed.
+    #[tokio::test]
+    async fn a_writer_that_failed_refuses_later_writes_and_reports_why_at_shutdown() {
+        let (mut frames, _input, _drain) = pair(Refusing, tokio::io::empty());
+        let frame = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
+        frames.write_all(frame).await.unwrap();
+        frames.write_all(b"unfinished").await.unwrap();
+        // Lets the writer task take the frame and end.
+        tokio::task::yield_now().await;
+        let write = frames.write_all(frame).await.unwrap_err();
+        assert_eq!(write.kind(), io::ErrorKind::BrokenPipe);
+        let shutdown = frames.shutdown().await.unwrap_err();
+        assert_eq!(shutdown.to_string(), "closed");
+    }
+
+    /// An answer to an invalid request waits for room in the queue like any
+    /// frame, whether the request ends in a newline or the input ends with it.
+    #[tokio::test]
+    async fn a_refusal_waits_for_room_and_is_then_written() {
+        for request in [format!("{INVALID_WITH_ID}\n"), INVALID_WITH_ID.to_owned()] {
+            let (writer, mut peer) = tokio::io::duplex(1);
+            let (mut frames, mut input, _drain) =
+                pair(writer, io::Cursor::new(request.clone().into_bytes()));
+            let queued = fill(&mut frames).await;
+            let mut passed = String::new();
+            let mut context = Context::from_waker(std::task::Waker::noop());
+            let mut bytes = [0; 64];
+            let mut read = ReadBuf::new(&mut bytes);
+            assert!(
+                Pin::new(&mut input)
+                    .poll_read(&mut context, &mut read)
+                    .is_pending(),
+                "{request:?}"
+            );
+            let reader = tokio::spawn(async move {
+                let mut text = String::new();
+                peer.read_to_string(&mut text).await.map(|_| text)
+            });
+            input.read_to_string(&mut passed).await.unwrap();
+            drop(input);
+            frames.shutdown().await.unwrap();
+            assert_eq!(passed, "", "{request:?}");
+            let written = reader.await.unwrap().unwrap();
+            let answer = written.strip_prefix(&queued).unwrap();
+            let answer: Value = serde_json::from_str(answer).unwrap();
+            assert_eq!(answer["id"], 7, "{request:?}");
+            assert_eq!(answer["error"]["code"], -32600, "{request:?}");
+        }
+    }
+
+    /// The client's stream, failing.
+    struct Unreadable;
+
+    impl AsyncRead for Unreadable {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(io::Error::other("stdin went away")))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_cannot_be_read_is_the_readers_error() {
+        let (writer, _peer) = tokio::io::duplex(64);
+        let (_frames, mut input, _drain) = pair(writer, Unreadable);
+        let error = input.read_to_end(&mut Vec::new()).await.unwrap_err();
+        assert_eq!(error.to_string(), "stdin went away");
+    }
+
+    #[test]
+    fn a_line_that_only_looks_like_an_error_answer_is_left_as_it_is() {
+        for line in [&br#"["error"]"#[..], br#"{"error""#] {
+            assert_eq!(fixed(line), line);
+        }
+    }
 }

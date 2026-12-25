@@ -15,7 +15,7 @@ use opentide_semantics::text::read_pattern;
 use opentide_semantics::value::Text;
 use opentide_semantics::words::{Case, Dialect};
 
-use crate::budget::{Budget, MOST_NESTED};
+use crate::budget::{Budget, DEFAULT_BUDGET, MOST_NESTED};
 use crate::facts::facts_of;
 use crate::given::{Ended, Lacks};
 #[cfg(verus_keep_ghost)]
@@ -475,4 +475,24 @@ pub(crate) fn needed(
             Err(Ended::Lacks(Lacks::Pattern(p.to_owned())))
         }
     }
+}
+
+/// Whether a regular expression is read, so that a lowering makes a box of one
+/// that is not (specs/mir.md, "Regular expressions"). One that takes more steps
+/// than an evaluation has is said not to be.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r ==> read_pattern(dialect, pattern@, flags@, case, asks) is Some,
+)]
+pub fn is_pattern_read(
+    dialect: Dialect,
+    pattern: &str,
+    flags: &str,
+    case: Case,
+    asks: Asks,
+) -> bool {
+    let budget = Budget::new(DEFAULT_BUDGET);
+    let (of, with) = (characters(pattern), characters(flags));
+    matches!(read(dialect, &of, &with, case, asks, &budget), Ok(Some(_)))
 }
