@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every `#anchor` link of docs/ leads to a heading, and every `moved:` entry to where its text went.
+"""Every `#anchor` link of docs/ leads to a heading, every `moved:` entry to where its text went.
 
 A page that is split keeps its old addresses: its frontmatter maps each heading that left to the
 page that has it now (`moved:`), and opentide.org sends a reader of the old address there.
