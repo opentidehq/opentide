@@ -622,6 +622,9 @@ fn load(
             Failure::new(error.code(), message),
         ))
     })?;
+    // One date for the run: the plan's queries and the compiled rule leave out
+    // the same expired exclusions.
+    let owned = owned.with_today(opentide_compile::exclusions::day(cx.now));
     let config = config::load(workspace, cx.now)?;
     Ok((owned, config))
 }
