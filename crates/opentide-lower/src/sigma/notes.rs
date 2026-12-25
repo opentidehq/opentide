@@ -6,8 +6,8 @@
 use opentide_core::ByteSpan;
 use opentide_sigma::rule::{Condition, Document, Expr, Of, Search, What};
 
-use super::detection::{Added, is_for};
-use super::search::{DEEP, first, reached, too_many};
+use super::detection::{Added, for_rule, is_for, too_many};
+use super::search::{DEEP, first, reached};
 use crate::seal::Connective;
 use crate::session::Session;
 
@@ -106,13 +106,24 @@ pub(super) fn tell_left_out(
     rules: &[&Document],
     filters: &[Added<'_>],
 ) {
+    // Each rule that is lowered, and whether it is too large to be lowered with its filters.
+    let sized: Vec<_> = rules
+        .iter()
+        .filter_map(|rule| match &rule.what {
+            What::Detection(of) if rule.action.is_none() => {
+                let theirs = for_rule(filters, rule, &of.logsource);
+                Some((*rule, of, too_many(of, &theirs)))
+            }
+            _ => None,
+        })
+        .collect();
     for document in own {
-        let What::Detection(of) = &document.what else {
+        let Some(&(_, of, many)) = sized
+            .iter()
+            .find(|(rule, ..)| std::ptr::eq(*rule, document))
+        else {
             continue;
         };
-        if document.action.is_some() || !rules.iter().any(|rule| std::ptr::eq(*rule, document)) {
-            continue;
-        }
         if let Some(at) = of.logsource.definition {
             let why = "what must be configured for the log to exist, in words";
             session.leave_out(at, why);
@@ -120,19 +131,33 @@ pub(super) fn tell_left_out(
         if let Some(at) = of.timeframe {
             session.leave_out(at, "only the aggregations of Sigma 1 read a time frame");
         }
-        unused_searches(session, &of.searches, &of.conditions.of, false);
+        unused_searches(session, &of.searches, &of.conditions.of, many, false);
     }
     for added in filters {
-        let read = rules.iter().any(|document| {
-            matches!(&document.what, What::Detection(of)
-                if document.action.is_none() && is_for(added.of, document, &of.logsource))
-        });
+        // Whether each rule that the filter is for is too large: no plan of one has the filter.
+        let readers: Vec<bool> = sized
+            .iter()
+            .filter(|(rule, of, _)| is_for(added.of, rule, &of.logsource))
+            .map(|(.., many)| *many)
+            .collect();
+        let read = !readers.is_empty();
         if added.file.is_some() {
             if read {
                 session.used(added.name.clone());
             }
         } else if read {
-            unused_searches(session, &added.of.searches, &added.of.conditions.of, true);
+            let boxed = readers.iter().all(|many| *many);
+            if let Some(at) = added.of.conditions.at.filter(|_| boxed) {
+                session.leave_out(at, "the rule and its filters are too large to be lowered");
+            }
+            let of = &added.of.conditions.of;
+            unused_searches(
+                session,
+                &added.of.searches,
+                of,
+                boxed || of.len() != 1,
+                true,
+            );
         } else {
             session.leave_out(added.at, "a filter for none of these rules");
         }
@@ -149,18 +174,19 @@ enum Has {
     Yes,
 }
 
-/// Says of each search that is not in the module why. An aggregation in a filter is a box in place
-/// of its condition, and so are several conditions of a filter; `filter` says whose they are.
+/// Says of each search that is not in the module why. `all_boxed` says that no condition is
+/// lowered. An aggregation in a filter is a box in place of its condition; `filter` says whose
+/// they are.
 fn unused_searches(
     session: &mut Session<'_>,
     searches: &[Search],
     conditions: &[Condition],
+    all_boxed: bool,
     filter: bool,
 ) {
     let mut has = vec![Has::No; searches.len()];
-    let many = too_many(searches, conditions) || filter && conditions.len() != 1;
     for condition in conditions {
-        let boxed = many || filter && condition.aggregation.is_some();
+        let boxed = all_boxed || filter && condition.aggregation.is_some();
         note(searches, &condition.expr, 0, boxed, &mut has);
     }
     for (search, has) in searches.iter().zip(has) {

@@ -29,10 +29,10 @@ use crate::words::Dialect;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
-/// The most searches that the names and patterns of a rule's conditions may stand for. Past it,
-/// each condition is a box.
+/// The most searches that the names and patterns of the conditions of a rule and of its filters
+/// may stand for. Past it, each condition of the rule is a box.
 #[verus_verify]
-const MOST: usize = 2_000;
+pub(super) const MOST: usize = 2_000;
 
 /// How deep the operators of a condition may nest: a module nests 64 levels, and each operator
 /// takes two. Past it, what is inside is a box.
@@ -61,14 +61,12 @@ pub(super) fn conditions(
     searches: &[Search],
     all: &[Condition],
 ) -> Vec<Predicate> {
-    let many = too_many(searches, all);
     let mut out = Vec::with_capacity(all.len());
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= all@.len(),
             out@.len() == n,
-            many == meaning::too_many(searches@, all@),
             forall|i: int|
                 0 <= i < n ==> comes(
                     #[trigger] out@[i],
@@ -79,47 +77,40 @@ pub(super) fn conditions(
         decreases all@.len() - n
     ))]
     while n < all.len() {
-        let one = if many {
-            proof_with!(Ghost(dialect));
-            let one = ask_event(s, "condition", Why::Unsupported, all[n].at);
-            proof! {
-                let says = condition_say(searches@, all@, n as int);
-                lemma_of_the_event(one, dialect, "condition"@, says);
-            }
-            one
-        } else {
-            let one = expression(s, dialect, searches, &all[n].expr, 0);
-            proof! {
-                let from = expression_say(searches@, all@[n as int].expr, 0);
-                lemma_comes_wider(one, dialect, from, condition_say(searches@, all@, n as int));
-            }
-            one
-        };
+        let one = expression(s, dialect, searches, &all[n].expr, 0);
+        proof! {
+            let from = expression_say(searches@, all@[n as int].expr, 0);
+            lemma_comes_wider(one, dialect, from, condition_say(searches@, all@, n as int));
+        }
         out.push(one);
         n += 1;
     }
     out
 }
 
-/// Whether the conditions of a rule stand for more searches than are lowered.
+/// How many more searches there is room for after those of some conditions; `None` for too many.
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
 #[verus_spec(r =>
     ensures
-        r == meaning::too_many(searches@, all@),
+        match r {
+            Some(left) => left + meaning::all_stand_for(searches@, all@) == room,
+            None => meaning::all_stand_for(searches@, all@) > room,
+        },
 )]
-pub(super) fn too_many(searches: &[Search], all: &[Condition]) -> bool {
-    let mut room = MOST;
-    let mut n = 0;
-    proof_decl! { let ghost counts = of_conditions(searches@, all@); }
+pub(super) fn room_after_all(searches: &[Search], all: &[Condition], room: usize) -> Option<usize> {
+    proof_decl! { let ghost (given, counts) = (room, of_conditions(searches@, all@)); }
     proof! {
-        lemma_too_many(searches@, all@);
+        lemma_all_stand_for(searches@, all@);
         assert(counts.take(0) =~= Seq::empty());
     }
+    let mut room = room;
+    let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= all@.len(),
             counts == of_conditions(searches@, all@),
-            meaning::too_many(searches@, all@) == (meaning::sum_of(counts) > MOST),
-            meaning::sum_of(counts.take(n as int)) + room == MOST,
+            meaning::all_stand_for(searches@, all@) == meaning::sum_of(counts),
+            meaning::sum_of(counts.take(n as int)) + room == given,
         decreases all@.len() - n
     ))]
     while n < all.len() {
@@ -127,14 +118,11 @@ pub(super) fn too_many(searches: &[Search], all: &[Condition]) -> bool {
             lemma_sum_step(counts, n as int);
             lemma_sum_prefix(counts, n + 1);
         }
-        match room_after(searches, &all[n].expr, room) {
-            Some(left) => room = left,
-            None => return true,
-        }
+        room = room_after(searches, &all[n].expr, room)?;
         n += 1;
     }
     proof! { assert(counts.take(n as int) =~= counts); }
-    false
+    Some(room)
 }
 
 /// How many more searches there is room for after those of an expression; `None` for too many.
@@ -753,10 +741,10 @@ spec fn alike<A>(a: Seq<A>, b: Seq<A>) -> bool {
     a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> #[trigger] a[i] == b[i]
 }
 
-/// What too many searches are, in these words.
-proof fn lemma_too_many(searches: Seq<Search>, all: Seq<Condition>)
+/// What some conditions stand for, in these words.
+proof fn lemma_all_stand_for(searches: Seq<Search>, all: Seq<Condition>)
     ensures
-        meaning::too_many(searches, all) == (meaning::sum_of(of_conditions(searches, all)) > MOST),
+        meaning::all_stand_for(searches, all) == meaning::sum_of(of_conditions(searches, all)),
 {
     let theirs = all.map_values(|c: Condition| meaning::stands_for_many(searches, c.expr));
     assert(theirs =~= of_conditions(searches, all));
@@ -776,7 +764,7 @@ proof fn lemma_of_parts(searches: Seq<Search>, of: Expr, parts: Vec<Expr>)
 }
 
 /// One more number of a sum.
-proof fn lemma_sum_step(of: Seq<nat>, n: int)
+pub(super) proof fn lemma_sum_step(of: Seq<nat>, n: int)
     requires
         0 <= n < of.len(),
     ensures
@@ -786,7 +774,7 @@ proof fn lemma_sum_step(of: Seq<nat>, n: int)
 }
 
 /// The first numbers of a sum are no more than all of them.
-proof fn lemma_sum_prefix(of: Seq<nat>, n: int)
+pub(super) proof fn lemma_sum_prefix(of: Seq<nat>, n: int)
     requires
         0 <= n <= of.len(),
     ensures

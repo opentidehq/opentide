@@ -27,7 +27,9 @@ use super::meaning::{
     is_hex, lower_hex, part_named, product_says, same_id, source_named, sources, text_of, unbraced,
     unhyphened, uuid_of,
 };
-use super::search::conditions;
+use super::search::{MOST, conditions, room_after_all};
+#[cfg(verus_keep_ghost)]
+use super::search::{lemma_sum_prefix, lemma_sum_step};
 use super::what::characters;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -81,6 +83,11 @@ pub(super) open spec fn asked_of(w: World, dialect: Dialect, row: Record) -> Ask
 /// The filters among some, without their names.
 pub(super) open spec fn bare(filters: Seq<Added<'_>>) -> Seq<Filter> {
     filters.map_values(|f: Added<'_>| *f.of)
+}
+
+/// The same of some that are borrowed.
+pub(super) open spec fn bare_of(filters: Seq<&Added<'_>>) -> Seq<Filter> {
+    filters.map_values(|f: &Added<'_>| *f.of)
 }
 
 /// Whether a plan reads the events of a log source: every event where nobody says which they are.
@@ -328,8 +335,15 @@ pub(super) fn detection(
     proof_decl! { let ghost named = s.named(); }
     proof_with!(Ghost(dialect));
     let (source, unknown) = sourced(s, document, &of.logsource);
-    let own = owned(s, dialect, document, of);
-    let all = filtered(s, dialect, document, &of.logsource, filters);
+    let theirs = for_rule(filters, document, &of.logsource);
+    // Every filter is in the plan of every condition: one limit is of all of that.
+    let many = too_many(of, &theirs);
+    let own = owned(s, dialect, document, of, many);
+    let all = if many {
+        Vec::new()
+    } else {
+        filtered(s, dialect, document, &theirs)
+    };
     proof_decl! { let ghost fs = filters_for(bare(filters@), *document, of.logsource); }
     let mut plans: Vec<Plan> = Vec::with_capacity(own.len());
     let mut n = 0;
@@ -343,8 +357,13 @@ pub(super) fn detection(
             (unknown is Some) == (sources(of.logsource) is None),
             unknown matches Some(u) ==> comes(u, dialect, product_say("logsource"@, the_event())),
             forall|i: int|
-                0 <= i < own@.len() ==> comes(#[trigger] own@[i], dialect, own_say(*of, i)),
-            all@.len() == fs.len(),
+                0 <= i < own@.len() ==> comes(#[trigger] own@[i], dialect, own_say(*of, many, i)),
+            many == meaning::too_many(*of, fs),
+            all@.len() == if many {
+                0
+            } else {
+                fs.len()
+            },
             forall|j: int|
                 0 <= j < all@.len() ==> comes(#[trigger] all@[j], dialect, filter_say(fs[j])),
             plans@.len() == n,
@@ -366,14 +385,14 @@ pub(super) fn detection(
             (None, None) => document.at,
         };
         proof! { lemma_rule_parts(*of, fs, n as int, dialect, unknown, own@[n as int], all@); }
-        proof_with!(Ghost(dialect), Ghost(rule_each(*of, fs, n as int)));
+        proof_with!(Ghost(dialect), Ghost(rule_each(*of, many, fs, n as int)));
         let meets = put_together(&unknown, &own[n], &all);
         proof! {
             let parts = parts_of(unknown, own@[n as int], all@);
             lemma_comes_wider(
                 meets,
                 dialect,
-                all_say(parts.len(), rule_each(*of, fs, n as int)),
+                all_say(parts.len(), rule_each(*of, many, fs, n as int)),
                 find_say(*of, fs, n as int),
             );
         }
@@ -550,11 +569,12 @@ fn sourced(s: &Session<'_>, document: &Document, of: &Logsource) -> (Plan, Optio
     }
 }
 
-/// The conditions of a rule: one that nobody knows for a rule without.
+/// The conditions of a rule: one that nobody knows for a rule without, and each a box for a rule
+/// that is too large.
 #[verus_spec(r =>
     ensures
         r@.len() == asks_many(*of),
-        forall|i: int| 0 <= i < r@.len() ==> comes(#[trigger] r@[i], dialect, own_say(*of, i)),
+        forall|i: int| 0 <= i < r@.len() ==> comes(#[trigger] r@[i], dialect, own_say(*of, many, i)),
         final(s).named() == old(s).named(),
 )]
 fn owned(
@@ -562,6 +582,7 @@ fn owned(
     dialect: Dialect,
     document: &Document,
     of: &Detection,
+    many: bool,
 ) -> Vec<Predicate> {
     if of.conditions.of.is_empty() {
         let at = match of.conditions.at {
@@ -575,77 +596,179 @@ fn owned(
                 asked,
                 dialect,
                 product_say("condition"@, the_event()),
-                own_say(*of, 0),
+                own_say(*of, many, 0),
             );
         }
         return vec![asked];
+    }
+    if many {
+        let mut out = Vec::with_capacity(of.conditions.of.len());
+        let mut n = 0;
+        proof_decl! { let ghost named = s.named(); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                many,
+                n <= of.conditions.of@.len(),
+                of.conditions.of@.len() > 0,
+                out@.len() == n,
+                s.named() == named,
+                forall|i: int|
+                    0 <= i < n ==> comes(#[trigger] out@[i], dialect, own_say(*of, many, i)),
+            decreases of.conditions.of@.len() - n
+        ))]
+        while n < of.conditions.of.len() {
+            proof_with!(Ghost(dialect));
+            let asked = ask_event(s, "condition", Why::Unsupported, of.conditions.of[n].at);
+            proof! {
+                lemma_comes_wider(
+                    asked,
+                    dialect,
+                    product_say("condition"@, the_event()),
+                    own_say(*of, many, n as int),
+                );
+            }
+            out.push(asked);
+            n += 1;
+        }
+        return out;
     }
     let made = conditions(s, dialect, &of.searches, &of.conditions.of);
     proof! {
         assert forall|i: int| 0 <= i < made@.len() implies comes(
             #[trigger] made@[i],
             dialect,
-            own_say(*of, i),
+            own_say(*of, many, i),
         ) by {
             lemma_comes_wider(
                 made@[i],
                 dialect,
                 condition_say(of.searches@, of.conditions.of@, i),
-                own_say(*of, i),
+                own_say(*of, many, i),
             );
         }
     }
     made
 }
 
+/// The filters for a rule, in their order.
+#[verus_spec(r =>
+    ensures
+        bare_of(r@) == filters_for(bare(filters@), *document, *logsource),
+)]
+pub(super) fn for_rule<'f, 'r>(
+    filters: &'f [Added<'r>],
+    document: &Document,
+    logsource: &Logsource,
+) -> Vec<&'f Added<'r>> {
+    let mut out = Vec::new();
+    let mut n = 0;
+    proof! {
+        reveal(Seq::filter);
+        assert(bare(filters@).take(0) =~= Seq::empty());
+        assert(bare_of(out@) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= filters.len(),
+            bare_of(out@) == filters_for(bare(filters@).take(n as int), *document, *logsource),
+        decreases filters.len() - n,
+    ))]
+    while n < filters.len() {
+        proof! { lemma_filters_step(bare(filters@), n as int, *document, *logsource); }
+        if is_for(filters[n].of, document, logsource) {
+            proof_decl! { let ghost before = out@; }
+            out.push(&filters[n]);
+            proof! {
+                assert(bare_of(out@) =~= bare_of(before).push(bare(filters@)[n as int]));
+            }
+        }
+        n += 1;
+    }
+    proof! { assert(bare(filters@).take(filters@.len() as int) =~= bare(filters@)); }
+    out
+}
+
+/// Whether a rule and the filters for it stand for more searches than are lowered.
+#[verus_spec(r =>
+    ensures
+        r == meaning::too_many(*of, bare_of(filters@)),
+)]
+pub(super) fn too_many(of: &Detection, filters: &[&Added<'_>]) -> bool {
+    let conditions = &of.conditions.of;
+    let Some(room) = room_after_all(&of.searches, conditions, MOST) else {
+        return true;
+    };
+    let copies = if conditions.is_empty() {
+        1
+    } else {
+        conditions.len()
+    };
+    // What the filters stand for is there once for each condition, so once it has to fit in that
+    // share of the room: and nothing is multiplied that could pass what a number holds.
+    let mut share = room / copies;
+    let mut n = 0;
+    proof_decl! { let ghost counts = of_filters(bare_of(filters@)); }
+    proof! {
+        lemma_too_many(*of, bare_of(filters@));
+        lemma_share(meaning::sum_of(counts), room as nat, copies as nat);
+        assert(counts.take(0) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= filters@.len(),
+            counts == of_filters(bare_of(filters@)),
+            meaning::too_many(*of, bare_of(filters@)) == (meaning::sum_of(counts) > room / copies),
+            meaning::sum_of(counts.take(n as int)) + share == room / copies,
+        decreases filters@.len() - n
+    ))]
+    while n < filters.len() {
+        proof! {
+            lemma_sum_step(counts, n as int);
+            lemma_sum_prefix(counts, n + 1);
+        }
+        let filter = filters[n].of;
+        match room_after_all(&filter.searches, &filter.conditions.of, share) {
+            Some(left) => share = left,
+            None => return true,
+        }
+        n += 1;
+    }
+    proof! { assert(counts.take(n as int) =~= counts); }
+    false
+}
+
 /// What each filter for a rule says of an event.
 #[verus_spec(r =>
     ensures
-        r@.len() == filters_for(bare(filters@), *document, *logsource).len(),
+        r@.len() == filters@.len(),
         forall|j: int|
-            0 <= j < r@.len() ==> comes(
-                #[trigger] r@[j],
-                dialect,
-                filter_say(filters_for(bare(filters@), *document, *logsource)[j]),
-            ),
+            0 <= j < r@.len() ==> comes(#[trigger] r@[j], dialect, filter_say(bare_of(filters@)[j])),
         final(s).named() == old(s).named(),
 )]
 fn filtered(
     s: &mut Session<'_>,
     dialect: Dialect,
     document: &Document,
-    logsource: &Logsource,
-    filters: &[Added<'_>],
+    filters: &[&Added<'_>],
 ) -> Vec<Predicate> {
     proof_decl! { let ghost named = s.named(); }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(filters.len());
     let mut n = 0;
-    proof! {
-        reveal(Seq::filter);
-        assert(bare(filters@).take(0) =~= Seq::empty());
-    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            n <= filters.len(),
+            n <= filters@.len(),
             s.named() == named,
-            out@.len() == filters_for(bare(filters@).take(n as int), *document, *logsource).len(),
-            forall|j: int| 0 <= j < out@.len() ==> comes(
-                #[trigger] out@[j],
-                dialect,
-                filter_say(filters_for(bare(filters@).take(n as int), *document, *logsource)[j]),
-            ),
-        decreases filters.len() - n,
+            out@.len() == n,
+            forall|j: int|
+                0 <= j < n ==> comes(#[trigger] out@[j], dialect, filter_say(bare_of(filters@)[j])),
+        decreases filters@.len() - n,
     ))]
     while n < filters.len() {
-        proof! { lemma_filters_step(bare(filters@), n as int, *document, *logsource); }
-        if is_for(filters[n].of, document, logsource) {
-            enter(s, document, &filters[n]);
-            out.push(filter(s, dialect, &filters[n]));
-            s.leave();
-        }
+        enter(s, document, filters[n]);
+        out.push(filter(s, dialect, filters[n]));
+        s.leave();
         n += 1;
     }
-    proof! { assert(bare(filters@).take(filters@.len() as int) =~= bare(filters@)); }
     out
 }
 
@@ -1201,6 +1324,50 @@ proof fn lemma_box_of(of: Boxed, parts: Seq<Plan>, j: formal::Json, p: means::Pl
     assert(each(parts)->List_0[0] == parts[0].formal());
 }
 
+/// How many searches each filter stands for.
+spec fn of_filters(filters: Seq<Filter>) -> Seq<nat> {
+    Seq::new(
+        filters.len(),
+        |i: int| meaning::all_stand_for(filters[i].searches@, filters[i].conditions.of@),
+    )
+}
+
+/// What too large a rule is, in these words.
+proof fn lemma_too_many(of: Detection, filters: Seq<Filter>)
+    ensures
+        ({
+            let conditions = of.conditions.of@;
+            let copies: nat = if conditions.len() == 0 {
+                1
+            } else {
+                conditions.len()
+            };
+            meaning::too_many(of, filters) == (meaning::all_stand_for(of.searches@, conditions)
+                + copies * meaning::sum_of(of_filters(filters)) > MOST)
+        }),
+{
+    let theirs = filters.map_values(
+        |f: Filter| meaning::all_stand_for(f.searches@, f.conditions.of@),
+    );
+    assert(theirs =~= of_filters(filters));
+}
+
+/// Some copies fit a room exactly when one fits its share of it.
+proof fn lemma_share(one: nat, room: nat, copies: nat)
+    requires
+        copies > 0,
+    ensures
+        (one <= room / copies) == (copies * one <= room),
+{
+    let (share, rest) = (room / copies, room % copies);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(room as int, copies as int);
+    assert((one <= share) == (copies * one <= room)) by (nonlinear_arith)
+        requires
+            room == copies * share + rest,
+            0 <= rest < copies,
+    ;
+}
+
 /// The detection rules of one more document.
 proof fn lemma_detections_step(all: Seq<Document>, n: int)
     requires
@@ -1265,10 +1432,10 @@ proof fn lemma_only_plan(
     assert(m.plans.dom().contains("main"@));
 }
 
-/// What a rule's own condition says: a product where it has none.
-spec fn own_say(of: Detection, i: int) -> Says {
+/// What a rule's own condition says: a product where it has none, or the rule is too large.
+spec fn own_say(of: Detection, many: bool, i: int) -> Says {
     |q: Asked|
-        if of.conditions.of@.len() == 0 {
+        if many || of.conditions.of@.len() == 0 {
             product_says(q, "condition"@, seq![event(q)])
         } else {
             condition(q, of.searches@, of.conditions.of@, i)
@@ -1286,12 +1453,12 @@ spec fn lead(of: Detection) -> int {
 }
 
 /// What each predicate of a condition of a rule says, by its place.
-spec fn rule_each(of: Detection, filters: Seq<Filter>, i: int) -> Each {
+spec fn rule_each(of: Detection, many: bool, filters: Seq<Filter>, i: int) -> Each {
     |q: Asked, j: int|
         if j < lead(of) {
             product_says(q, "logsource"@, seq![event(q)])
         } else if j == lead(of) {
-            own_say(of, i)(q)
+            own_say(of, many, i)(q)
         } else {
             filter_says(q, filters[j - lead(of) - 1])
         }
@@ -1321,18 +1488,29 @@ proof fn lemma_rule_parts(
     requires
         (unknown is Some) == (sources(of.logsource) is None),
         unknown matches Some(u) ==> comes(u, dialect, product_say("logsource"@, the_event())),
-        comes(own, dialect, own_say(of, i)),
-        all.len() == filters.len(),
+        comes(own, dialect, own_say(of, meaning::too_many(of, filters), i)),
+        all.len() == if meaning::too_many(of, filters) {
+            0
+        } else {
+            filters.len()
+        },
         forall|j: int|
             0 <= j < all.len() ==> comes(#[trigger] all[j], dialect, filter_say(filters[j])),
     ensures
-        each_comes(parts_of(unknown, own, all), dialect, rule_each(of, filters, i)),
+        each_comes(
+            parts_of(unknown, own, all),
+            dialect,
+            rule_each(of, meaning::too_many(of, filters), filters, i),
+        ),
         forall|q: Asked, f: Fate<Truth>| #[trigger]
-            all_say(parts_of(unknown, own, all).len(), rule_each(of, filters, i))(q)(f)
-                ==> find_say(of, filters, i)(q)(f),
+            all_say(
+                parts_of(unknown, own, all).len(),
+                rule_each(of, meaning::too_many(of, filters), filters, i),
+            )(q)(f) ==> find_say(of, filters, i)(q)(f),
 {
+    let many = meaning::too_many(of, filters);
     let parts = parts_of(unknown, own, all);
-    let each = rule_each(of, filters, i);
+    let each = rule_each(of, many, filters, i);
     let lead = lead(of);
     assert forall|j: int| 0 <= j < parts.len() implies comes(
         #[trigger] parts[j],
@@ -1347,7 +1525,7 @@ proof fn lemma_rule_parts(
                 nth_say(each, j),
             );
         } else if j == lead {
-            lemma_comes_wider(parts[j], dialect, own_say(of, i), nth_say(each, j));
+            lemma_comes_wider(parts[j], dialect, own_say(of, many, i), nth_say(each, j));
         } else {
             let k = j - lead - 1;
             assert(parts[j] == all[k]);
@@ -1361,8 +1539,12 @@ proof fn lemma_rule_parts(
         } else {
             Seq::empty()
         };
-        let mine = own_say(of, i)(q);
-        let theirs = filters.map_values(|g: Filter| filter_says(q, g));
+        let mine = own_say(of, many, i)(q);
+        let theirs = if many {
+            Seq::empty()
+        } else {
+            filters.map_values(|g: Filter| filter_says(q, g))
+        };
         assert(outcomes(q, parts.len(), each) =~= source + seq![mine] + theirs);
     }
 }

@@ -1836,24 +1836,33 @@ pub open spec fn sum_of(of: Seq<nat>) -> nat
     }
 }
 
-/// How many searches the conditions of a rule may stand for here, together. No rule comes near it.
+/// How many searches the conditions of a rule and of the filters for it may stand for here,
+/// together. No rule comes near it.
 pub open spec fn most_searches() -> nat {
     2_000
 }
 
-/// Whether they stand for more.
-pub open spec fn too_many(searches: Seq<Search>, conditions: Seq<Condition>) -> bool {
+/// How many searches some conditions stand for.
+pub open spec fn all_stand_for(searches: Seq<Search>, conditions: Seq<Condition>) -> nat {
     sum_of(conditions.map_values(|c: Condition| stands_for_many(searches, c.expr)))
-        > most_searches()
+}
+
+/// Whether a rule and the filters for it stand for more. Each filter is in the plan of each
+/// condition of the rule, so what it stands for counts once for each.
+pub open spec fn too_many(of: Detection, filters: Seq<Filter>) -> bool {
+    let conditions = of.conditions.of@;
+    let copies: nat = if conditions.len() == 0 {
+        1
+    } else {
+        conditions.len()
+    };
+    let theirs = filters.map_values(|f: Filter| all_stand_for(f.searches@, f.conditions.of@));
+    all_stand_for(of.searches@, conditions) + copies * sum_of(theirs) > most_searches()
 }
 
 /// What a condition says of an event.
 pub open spec fn condition(q: Asked, searches: Seq<Search>, all: Seq<Condition>, i: int) -> May {
-    if too_many(searches, all) {
-        product_says(q, "condition"@, seq![event(q)])
-    } else {
-        expression(q, searches, all[i].expr, 0)
-    }
+    expression(q, searches, all[i].expr, 0)
 }
 
 /// The text of a word that need not be there.
@@ -2023,10 +2032,12 @@ pub open spec fn sources(of: Logsource) -> Option<Seq<Text>> {
 
 /// What makes an event one that a condition of a rule finds: the condition itself, then each
 /// filter, all of which have to be so. Where nobody can say which events the log source is, that
-/// is one more thing to ask.
+/// is one more thing to ask. Of a rule that is too large to be lowered with its filters, one
+/// question stands for the condition and all of them.
 pub open spec fn finds(q: Asked, of: Detection, filters: Seq<Filter>, i: int) -> May {
     let all = of.conditions.of@;
-    let own = if all.len() == 0 {
+    let many = too_many(of, filters);
+    let own = if many || all.len() == 0 {
         product_says(q, "condition"@, seq![event(q)])
     } else {
         condition(q, of.searches@, all, i)
@@ -2036,7 +2047,12 @@ pub open spec fn finds(q: Asked, of: Detection, filters: Seq<Filter>, i: int) ->
     } else {
         Seq::empty()
     };
-    all_of(source + seq![own] + filters.map_values(|f: Filter| filter_says(q, f)))
+    let theirs = if many {
+        Seq::empty()
+    } else {
+        filters.map_values(|f: Filter| filter_says(q, f))
+    };
+    all_of(source + seq![own] + theirs)
 }
 
 } // verus!
