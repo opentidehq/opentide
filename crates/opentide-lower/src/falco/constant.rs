@@ -109,7 +109,7 @@ fn no_number(value: &str) -> bool {
     ensures
         forall|w: World, at: Scope| #[trigger] is_read(w, at, meaning::typed(w.env, ty, value@), r),
 )]
-fn typed(value: &str, ty: Ty) -> Read {
+pub(super) fn typed(value: &str, ty: Ty) -> Read {
     match ty {
         Ty::Text | Ty::Bytes | Ty::Unknown => plain(Constant::Text(value.to_owned())),
         Ty::Number { signed, bits } => number(value, signed, bits),
@@ -224,7 +224,7 @@ fn service_port(service: &str) -> Read {
     let mut id = "falco:service_port:".to_owned();
     id.push_str(service);
     proof! { assert(id@ =~= a_port(service@)); }
-    let r = Term::any(&Unknown::new(&id, &because()));
+    let r = Term::any(&Unknown::new(&id, &because("service_port")));
     proof! {
         assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, meaning::port_of(w.env, service@)) by {
             assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, meaning::port_of(w.env, service@)) by {
@@ -236,13 +236,13 @@ fn service_port(service: &str) -> Read {
     Read::Of(r)
 }
 
-/// What the profile says of a service's port.
+/// What the profile says of a value nobody states.
 // unproved(no-promise): a sentence of the profile, for a person
 #[verus_verify(external_body)]
-fn because() -> String {
+pub(super) fn because(of: &str) -> String {
     super::profile().map_or_else(
         |wrong| wrong.0.clone(),
-        |profile| profile.unknown("service_port").reason,
+        |profile| profile.unknown(of).reason,
     )
 }
 

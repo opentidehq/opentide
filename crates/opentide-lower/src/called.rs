@@ -1083,6 +1083,7 @@ pub fn concat(parts: Vec<Term>) -> Term {
 #[must_use]
 #[verus_spec(r =>
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope, values: Seq<Value>, b: Value| #[trigger] all_worth(w, parts@, at, values) && #[trigger] worth(w, by, at, b)
             && (as_text(b) is Some || values.len() > 1) ==> worth(w, r, at, per_text(b, |by: Text| together(values, by))),
 )]

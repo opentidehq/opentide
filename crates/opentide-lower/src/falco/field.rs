@@ -37,7 +37,7 @@ use crate::called::{
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_term;
+use crate::made::{plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, value_in, worth};
 use crate::words::{Depends, Repeats};
@@ -83,14 +83,6 @@ pub enum Many {
     Ends,
     /// `fd.net`: either end, and `in` reads the first value only.
     Nets,
-}
-
-impl Many {
-    /// Whether the field is compared by code of its own, which reads the first
-    /// value of those after a modifier, and no other.
-    pub(super) fn ignores_modifiers(self) -> bool {
-        matches!(self, Self::Ends | Self::Nets | Self::Ancestors)
-    }
 }
 
 /// One side of a comparison.
@@ -151,11 +143,19 @@ impl Cannot {
     }
 }
 
+#[verus_verify]
 impl Cannot {
     /// Its box, over what it reads.
+    #[verus_spec(r =>
+        ensures
+            r.name@ == self.name@,
+            r.args == args,
+            r.reads == if self.kind is ByEvent { Some(Depends::Args) } else { None },
+            r.same_answer == if self.kind is ByEvent { Some(Repeats::Always) } else { None },
+    )]
     pub(super) fn over(&self, args: Vec<Argument>) -> Boxed {
         let mut of = Boxed::new(&self.name, self.why, args);
-        if self.kind == Kind::ByEvent {
+        if matches!(self.kind, Kind::ByEvent) {
             of.reads = Some(Depends::Args);
             of.same_answer = Some(Repeats::Always);
         }
@@ -201,6 +201,7 @@ pub open(super) spec fn sort_of(o: Operand) -> Sort {
 pub open(super) spec fn is_operand(o: Operand, d: Definitions, e: Expr) -> bool {
     &&& side(d, e) == Side::Known(sort_of(o))
     &&& is_sized(o.ty)
+    &&& plainly(o.term.formal())
     &&& forall|w: World, at: Scope| #[trigger] worth(w, o.term, at, value(d, at.row, e))
 }
 
@@ -389,7 +390,7 @@ fn ancestors(base: &str) -> bool {
     ensures
         match r {
             Ok(o) => meaning::field_side(*d, name@, text_in(*arg)) == Side::Known(sort_of(o)) && is_sized(o.ty)
-                && forall|w: World, at: Scope| #[trigger] worth(w, o.term, at, one(column(Value::Map(at.row), written_field(name@, text_in(*arg))))),
+                && plainly(o.term.formal()) && forall|w: World, at: Scope| #[trigger] worth(w, o.term, at, one(column(Value::Map(at.row), written_field(name@, text_in(*arg))))),
             Err(of) => cannot_be(of, meaning::field_side(*d, name@, text_in(*arg))),
         },
 )]
@@ -452,9 +453,10 @@ fn field(d: &Definitions, name: &str, arg: &Option<String>) -> Result<Operand, C
 /// The column of a field.
 #[verus_spec(r =>
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope| #[trigger] worth(w, r, at, one(column(Value::Map(at.row), name@))),
 )]
-fn column_of(name: &str) -> Term {
+pub(super) fn column_of(name: &str) -> Term {
     let r = Term::field(name, None);
     proof! {
         assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, one(column(Value::Map(at.row), name@))) by {
@@ -471,6 +473,7 @@ fn column_of(name: &str) -> Term {
     requires
         value_in(of) is Some,
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope| #[trigger] worth(w, r, at, value_in(of)->0),
 )]
 fn literal(of: Constant) -> Term {
@@ -589,6 +592,7 @@ pub open spec fn is_change(how: Transformer) -> bool {
     requires
         is_change(how),
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, term, at, v) ==> worth(w, r, at, change_of(how, false, v)),
 )]
 fn change(term: Term, how: Transformer) -> Term {
@@ -616,6 +620,7 @@ fn change(term: Term, how: Transformer) -> Term {
     requires
         is_change(how),
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, term, at, v) ==> worth(w, r, at, change_of(how, true, v)),
 )]
 fn change_each(term: Term, how: Transformer) -> Term {
@@ -790,7 +795,7 @@ fn len(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
     ensures
         match r {
             Ok(o) => counted(Side::Known(sort_of(it))) == Side::Known(sort_of(o)) && is_sized(o.ty)
-                && forall|w: World, at: Scope, v: Value| #[trigger] worth(w, it.term, at, v) ==> worth(w, o.term, at, meaning::length_of(it.many is List, v)),
+                && plainly(o.term.formal()) && forall|w: World, at: Scope, v: Value| #[trigger] worth(w, it.term, at, v) ==> worth(w, o.term, at, meaning::length_of(it.many is List, v)),
             Err(c) => cannot_be(c, counted(Side::Known(sort_of(it)))),
         },
 )]
@@ -812,7 +817,7 @@ fn length_of(it: Operand) -> Result<Operand, Cannot> {
     ensures
         match r {
             Ok(o) => changed(Side::Known(sort_of(it))) == Side::Known(sort_of(o)) && is_sized(o.ty)
-                && forall|w: World, at: Scope, v: Value| #[trigger] worth(w, it.term, at, v) ==> worth(w, o.term, at, change_of(how, it.many is List, v)),
+                && plainly(o.term.formal()) && forall|w: World, at: Scope, v: Value| #[trigger] worth(w, it.term, at, v) ==> worth(w, o.term, at, change_of(how, it.many is List, v)),
             Err(c) => cannot_be(c, changed(Side::Known(sort_of(it)))),
         },
 )]
@@ -1014,7 +1019,7 @@ fn joined_all(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot
         of matches Expr::Transformer { name, values, arg: None, .. } && values@.len() == 2 && transformer_in(name@) == Some(Transformer::Join),
     ensures
         is_side(r, *d, *of),
-    decreases left, 3nat
+    decreases left, 4nat
 )]
 fn joined_by(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot> {
     let Expr::Transformer { values: all, .. } = of else {
@@ -1029,26 +1034,77 @@ fn joined_by(d: &Definitions, of: &Expr, left: usize) -> Result<Operand, Cannot>
         };
         return Err(of_parts("join", kind));
     }
-    if let Expr::TransformerList(items, _) = &all[1] {
-        let terms = match parts(d, items, "join", left) {
-            Ok(terms) => terms,
-            Err(kind) => return Err(of_parts("join", kind)),
-        };
-        // Whether a separator that nothing needs has to be there is not said.
-        let plain = matches!(&all[0], Expr::Value(..));
-        let by = match by {
-            Ok(by) if items.len() > 1 || plain => by,
-            _ => return Err(of_parts("join", Kind::ByAnything)),
-        };
-        let r = a_text(with_between(terms, by));
-        proof! {
-            assert forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, value(*d, at.row, *of)) by {
-                assert(all_worth(w, terms@, at, values_in(*d, at.row, *items, items@.len())));
-                assert(worth(w, by, at, value(*d, at.row, all@[0])));
-            }
-        }
-        return Ok(r);
+    if matches!(&all[1], Expr::TransformerList(..)) {
+        return joined_parts(d, of, by, left);
     }
+    joined_list(d, of, by, left)
+}
+
+/// `join` of some parts.
+#[verus_spec(r =>
+    requires
+        of matches Expr::Transformer { name, values, arg: None, .. } && values@.len() == 2 && transformer_in(name@) == Some(Transformer::Join) && values@[1] is TransformerList
+            && match by {
+                Ok(term) => part("concat"@, side(*d, values@[0])) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(*d, at.row, values@[0])),
+                Err(kind) => !(kind is Refused || kind is TooDeep) && part("concat"@, side(*d, values@[0])) is Beyond,
+            },
+    ensures
+        is_side(r, *d, *of),
+    decreases left, 3nat
+)]
+fn joined_parts(
+    d: &Definitions,
+    of: &Expr,
+    by: Result<Term, Kind>,
+    left: usize,
+) -> Result<Operand, Cannot> {
+    let Expr::Transformer { values: all, .. } = of else {
+        return Err(of_parts("join", Kind::TooDeep));
+    };
+    let Expr::TransformerList(items, _) = &all[1] else {
+        return Err(of_parts("join", Kind::TooDeep));
+    };
+    let terms = match parts(d, items, "join", left) {
+        Ok(terms) => terms,
+        Err(kind) => return Err(of_parts("join", kind)),
+    };
+    // Whether a separator that nothing needs has to be there is not said.
+    let plain = matches!(&all[0], Expr::Value(..));
+    let by = match by {
+        Ok(by) if items.len() > 1 || plain => by,
+        _ => return Err(of_parts("join", Kind::ByAnything)),
+    };
+    let r = a_text(with_between(terms, by));
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, value(*d, at.row, *of)) by {
+            assert(all_worth(w, terms@, at, values_in(*d, at.row, *items, items@.len())));
+            assert(worth(w, by, at, value(*d, at.row, all@[0])));
+        }
+    }
+    Ok(r)
+}
+
+/// `join` of a list field.
+#[verus_spec(r =>
+    requires
+        of matches Expr::Transformer { name, values, arg: None, .. } && values@.len() == 2 && transformer_in(name@) == Some(Transformer::Join) && !(values@[1] is TransformerList)
+            && match by {
+                Ok(term) => part("concat"@, side(*d, values@[0])) is Known && forall|w: World, at: Scope| #[trigger] worth(w, term, at, value(*d, at.row, values@[0])),
+                Err(kind) => !(kind is Refused || kind is TooDeep) && part("concat"@, side(*d, values@[0])) is Beyond,
+            },
+    ensures
+        is_side(r, *d, *of),
+    decreases left, 2nat
+)]
+fn joined_list(
+    d: &Definitions,
+    of: &Expr,
+    by: Result<Term, Kind>,
+    left: usize,
+) -> Result<Operand, Cannot> {
+    let Expr::Transformer { values: all, .. } = of else {
+        return Err(of_parts("join", Kind::TooDeep));
+    };
     let list = match taken(d, &all[1], left) {
         Ok(list) => list,
         Err(cannot) => return Err(of_parts("join", cannot.kind)),

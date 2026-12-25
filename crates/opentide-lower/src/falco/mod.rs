@@ -9,13 +9,16 @@
 //! Verus: out of scope (rule 4): driven from `rowan` trees; `crate::seal` checks
 //! what comes out
 
+mod asked;
 mod compare;
 mod constant;
 mod field;
+mod host;
 mod list;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod number;
+mod operator;
 mod pattern;
 mod stand;
 
@@ -31,12 +34,15 @@ use crate::form::{Argument, Boxed, From, Plan, Predicate, Term, Why};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{Depends, OnFailure, Truth};
+use crate::words::{Depends, OnFailure};
 use vstd::prelude::*;
+
+use stand::Place;
 
 /// How many levels of predicates a condition and the macros in it may make before
 /// the rest is a box. A module may nest 64 deep, terms within these included, and
 /// checking one recurses for each level.
+#[verus_verify]
 const MAX_NEST: usize = 20;
 
 /// How many macros one condition may expand. Macros that call each other twice
@@ -231,6 +237,8 @@ struct Work<'q> {
     catalog: &'static Catalog,
     expanding: Vec<String>,
     expansions: usize,
+    /// Whether a part is past a limit of this lowering, and says nothing.
+    cut: bool,
 }
 
 /// A part of a condition as the query writes it. The tree has one `not` for an
@@ -326,6 +334,7 @@ impl<'q> Work<'q> {
             catalog: Catalog::cached(),
             expanding: Vec::new(),
             expansions: 0,
+            cut: false,
         }
     }
 
@@ -371,6 +380,14 @@ impl<'q> Work<'q> {
         self.boxed("condition", Why::Unsupported, vec![part], None, at)
     }
 
+    /// Where a part is, with the macros around it.
+    fn here(&self, at: ByteSpan) -> Place<'_> {
+        Place {
+            at: self.session.place(at),
+            via: self.session.via(),
+        }
+    }
+
     /// The same without its `not`s.
     fn positive(&mut self, part: &Written<'_>, text: Text<'_>, depth: usize) -> Predicate {
         let at = part.at;
@@ -391,10 +408,28 @@ impl<'q> Work<'q> {
                 made.at(self.session.place(at), self.session.via())
             }
             Expr::Identifier(name, _) => self.name(name, at, depth),
-            Expr::Unary { left, .. } => self.exists(left, text, at),
+            Expr::Unary { left, span, .. } => {
+                let made = compare::unary(self.definitions, left, text, *span, self.here(at));
+                self.cut |= made.cut;
+                made.of
+            }
             Expr::Binary {
-                left, op, right, ..
-            } => self.binary(left, op, right, text, at),
+                left,
+                op,
+                right,
+                span,
+                ..
+            } => {
+                let mut used = Vec::new();
+                let sides = (&**left, op.as_str(), &**right);
+                let place = self.here(at);
+                let made = compare::binary(self.definitions, sides, text, *span, place, &mut used);
+                for name in used {
+                    self.session.used(format!("list::{name}"));
+                }
+                self.cut |= made.cut;
+                made.of
+            }
             _ => self.too_deep(at, text),
         }
     }
@@ -523,10 +558,6 @@ impl<'q> Work<'q> {
             Err(why) => self.boxed("exceptions", why, vec![Argument::Row], None, all),
         };
         Some(Predicate::settle(inner))
-    }
-
-    fn truth_of_nothing(&mut self, at: ByteSpan) -> Predicate {
-        Predicate::literal(Truth::False).at(self.session.place(at), self.session.via())
     }
 }
 

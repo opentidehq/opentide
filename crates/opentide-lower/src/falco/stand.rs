@@ -19,7 +19,6 @@ use opentide_semantics::words::{
 };
 use vstd::prelude::*;
 
-use super::compare::{Join, Operator, Sign};
 #[cfg(verus_keep_ghost)]
 use super::field::sort_of;
 use super::field::{Many, Operand, Ty};
@@ -28,6 +27,7 @@ use super::meaning::{
     Asked, Sort, Test, asks_every, beside_constants, case_of, compared, holds_beside, just_one,
     of_them, reads_the_first, regex, stands,
 };
+use super::operator::{Join, Operator, Sign};
 use crate::called::count_of;
 #[cfg(verus_keep_ghost)]
 use crate::called::{all_worth, counted, counts, holding};
@@ -189,7 +189,7 @@ pub open spec fn compares_so(
 }
 
 /// A term once more is worth the same.
-proof fn lemma_again(w: World, of: Term, again: Term, row: Record, v: Value)
+pub proof fn lemma_again(w: World, of: Term, again: Term, row: Record, v: Value)
     requires
         again.formal() == of.formal(),
         is_worth(w, of, row, v),
@@ -689,6 +689,10 @@ impl Asks {
 /// How the values of a side are put beside those of the other.
 #[verus_verify]
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each says one thing that the meaning asks by itself"
+)]
 pub struct Way {
     pub asks: Asks,
     /// What both are read as first.
@@ -776,11 +780,11 @@ fn plainly_beside(left: Term, way: Way, values: Vec<Term>, place: Place<'_>) -> 
     ensures
         stands_so(r, left, way, values@),
 )]
-fn beside(left: Term, way: Way, values: Vec<Term>, place: Place<'_>) -> Predicate {
+pub(super) fn beside(left: Term, way: Way, values: Vec<Term>, place: Place<'_>) -> Predicate {
     const VALUE: &str = "of";
     proof_decl! { let ghost terms = values@; }
     if !(way.may_be_empty && way.every) {
-        let way_is = way;
+        proof_decl! { let ghost way_is = way; }
         let way = Way {
             may_be_empty: false,
             ..way
@@ -869,7 +873,7 @@ impl Sign {
         ensures
             forall|sort: Sort| sort.ty == ty && sort.many == many ==> r == #[trigger] asks_every(sort, self),
     )]
-    fn asks_every(self, ty: Ty, many: Many) -> bool {
+    pub(super) fn asks_every(self, ty: Ty, many: Many) -> bool {
         match self {
             // A field of no known type may be a list.
             Self::In => {

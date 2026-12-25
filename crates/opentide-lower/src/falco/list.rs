@@ -18,6 +18,7 @@ use crate::pattern::views;
 
 /// How many items one comparison may take from its lists, those that are the
 /// names of other lists among them.
+#[verus_verify]
 pub(super) const MAX_ITEMS: usize = 20_000;
 
 /// How deep the lists of a rule may nest.

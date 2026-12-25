@@ -41,9 +41,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::Definitions;
 #[cfg(verus_keep_ghost)]
-use super::compare::{Join, Operator, Sign};
-#[cfg(verus_keep_ghost)]
 use super::field::{Many, Transformer, Ty};
+#[cfg(verus_keep_ghost)]
+use super::operator::{Join, Operator, Sign};
 #[cfg(verus_keep_ghost)]
 use crate::called::{after_last, how_many, in_case, over_each, per_text, together};
 #[cfg(verus_keep_ghost)]
@@ -1444,29 +1444,49 @@ pub open spec fn with_constants(
             How::Refused => Says::Refused,
             How::Beyond => host(name),
             How::Always => Says::Is(there(v)),
-            How::Test(asks, case, texts) => match constants(q.env, q.rule, sort.ty, texts) {
-                Constants::Refused => Says::Refused,
-                Constants::TooGreat => host(name),
-                Constants::AList(list) => host(list),
-                Constants::Are(cs) => {
-                    let t = Test { op: asks, case, to: read_as(sort.ty, asks) };
-                    let other = as_written(q.env, t, texts);
-                    let (t2, cs2) = other->0;
-                    Says::Is(
-                        if sort.ty is Unknown && other is Some && second(
-                            q.env,
-                            type_open(sort.field),
-                        ) {
-                            beside_constants(q, sort, op, t2, v, cs2)
-                        } else if never_in(sort, op.sign) && second(q.env, "falco:in_of_numbers"@) {
-                            false
-                        } else {
-                            beside_constants(q, sort, op, t, v, cs)
-                        },
-                    )
-                },
-            },
+            How::Test(asks, case, texts) => with_a_test(
+                q,
+                sort,
+                name,
+                op,
+                Test { op: asks, case, to: read_as(sort.ty, asks) },
+                v,
+                texts,
+                whole,
+            ),
         }
+    }
+}
+
+/// The same once it is known which test the operator is.
+pub open spec fn with_a_test(
+    q: Asked,
+    sort: Sort,
+    name: Text,
+    op: Operator,
+    t: Test,
+    v: Value,
+    texts: Seq<Text>,
+    whole: Text,
+) -> Says {
+    let host = |of: Text| Says::Host(by_anything(of), seq![v, Value::Str(whole)]);
+    match constants(q.env, q.rule, sort.ty, texts) {
+        Constants::Refused => Says::Refused,
+        Constants::TooGreat => host(name),
+        Constants::AList(list) => host(list),
+        Constants::Are(cs) => {
+            let other = as_written(q.env, t, texts);
+            let (t2, cs2) = other->0;
+            Says::Is(
+                if sort.ty is Unknown && other is Some && second(q.env, type_open(sort.field)) {
+                    beside_constants(q, sort, op, t2, v, cs2)
+                } else if never_in(sort, op.sign) && second(q.env, "falco:in_of_numbers"@) {
+                    false
+                } else {
+                    beside_constants(q, sort, op, t, v, cs)
+                },
+            )
+        },
     }
 }
 
@@ -1513,6 +1533,11 @@ pub open spec fn with_a_field(
     }
 }
 
+/// What the host answers of the event and the text of a test.
+pub open spec fn of_event(q: Asked, of: Beyond, whole: Text) -> Says {
+    Says::Host(of, seq![event(q), Value::Str(whole)])
+}
+
 /// `field op value`, or `field op val(field)`.
 pub open spec fn comparison(
     q: Asked,
@@ -1524,42 +1549,48 @@ pub open spec fn comparison(
     lists: nat,
 ) -> Says {
     let whole = wording(page, at);
-    let of_event = |of: Beyond| Says::Host(of, seq![event(q), Value::Str(whole)]);
     match (side(q.rule, left), operator_in(op)) {
         (Side::Refused, _) | (_, None) => Says::Refused,
-        (Side::Beyond(of), Some(_)) => of_event(of),
-        (Side::Known(sort), Some(operator)) => {
-            let v = value(q.rule, q.row, left);
-            match right_of(q.rule, page, right, takes_list(operator), lists) {
-                Right::Refused => Says::Refused,
-                Right::Unresolved(name) => Says::Host(
-                    by_anything(name),
-                    seq![v, Value::Str(whole)],
-                ),
-                Right::Texts(texts) => with_constants(
-                    q,
-                    sort,
-                    base_of(op),
-                    operator,
-                    v,
-                    texts,
-                    whole,
-                ),
-                Right::Of(right) => match side(q.rule, right) {
-                    Side::Refused => Says::Refused,
-                    Side::Beyond(of) => of_event(of),
-                    Side::Known(other) => with_a_field(
-                        q,
-                        sort,
-                        other,
-                        base_of(op),
-                        operator,
-                        v,
-                        value(q.rule, q.row, right),
-                        whole,
-                    ),
-                },
-            }
+        (Side::Beyond(of), Some(_)) => of_event(q, of, whole),
+        (Side::Known(sort), Some(operator)) => with_a_right(
+            q,
+            sort,
+            base_of(op),
+            operator,
+            value(q.rule, q.row, left),
+            right_of(q.rule, page, right, takes_list(operator), lists),
+            whole,
+        ),
+    }
+}
+
+/// A comparison of a side that is known with what stands on the right.
+pub open spec fn with_a_right(
+    q: Asked,
+    sort: Sort,
+    name: Text,
+    op: Operator,
+    v: Value,
+    right: Right,
+    whole: Text,
+) -> Says {
+    match right {
+        Right::Refused => Says::Refused,
+        Right::Unresolved(list) => Says::Host(by_anything(list), seq![v, Value::Str(whole)]),
+        Right::Texts(texts) => with_constants(q, sort, name, op, v, texts, whole),
+        Right::Of(right) => match side(q.rule, right) {
+            Side::Refused => Says::Refused,
+            Side::Beyond(of) => of_event(q, of, whole),
+            Side::Known(other) => with_a_field(
+                q,
+                sort,
+                other,
+                name,
+                op,
+                v,
+                value(q.rule, q.row, right),
+                whole,
+            ),
         },
     }
 }
@@ -1568,7 +1599,7 @@ pub open spec fn comparison(
 pub open spec fn existence(q: Asked, page: Page, left: Expr, at: Span) -> Says {
     match side(q.rule, left) {
         Side::Refused => Says::Refused,
-        Side::Beyond(of) => Says::Host(of, seq![event(q), Value::Str(wording(page, at))]),
+        Side::Beyond(of) => of_event(q, of, wording(page, at)),
         Side::Known(sort) => Says::Is(
             if sort.many is Ends || sort.many is Nets || is_dns(sort) {
                 // "That the event has a file descriptor."

@@ -515,7 +515,7 @@ proc.apid in (1, 2)
 
 ## an empty list is in every set
 fd.types in (file)
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,18],"settle":{"as":"of","at":[0,18],"every":{"field":"fd.types"},"where":{"at":[0,18],"missing":false,"op":"eq","test":{"element":"of"},"values":[{"const":"file"}]}}}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,18],"settle":{"as":"of","at":[0,18],"every":{"field":"fd.types"},"where":{"at":[0,18],"elements":"all","missing":false,"op":"eq","test":{"element":"of"},"values":[{"const":"file"}]}}}}},"profile":"falco/1"}
 
 ## an empty list exists
 fd.types exists
@@ -539,11 +539,11 @@ proc.name in shells
 
 ## a boolean of an unknown type, as a text
 x.f = true
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type:x.f","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
 
 ## a boolean of an unknown type, as a boolean
 x.f = true
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type:x.f","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
 
 ## in of a field that may be a list
 x.f in (a, b)

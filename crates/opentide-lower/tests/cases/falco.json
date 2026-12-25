@@ -5390,7 +5390,7 @@
   ],
   "environment": {
    "open": {
-    "falco:field_type": 0
+    "falco:field_type:x.f": 0
    }
   }
  },
@@ -5428,7 +5428,7 @@
   ],
   "environment": {
    "open": {
-    "falco:field_type": 1
+    "falco:field_type:x.f": 1
    }
   }
  },

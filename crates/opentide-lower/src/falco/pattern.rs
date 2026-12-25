@@ -5,7 +5,12 @@
 //! `fnmatch` runs in the C locale, so `?` and a bracket take one byte, and an
 //! `é` is two of them.
 //!
-//! Verus: out of scope (rule 1): each function writes the pattern its name says
+//! Verus: out of scope (rule 1): each function writes the pattern its name says.
+//! The proofs of a comparison only name what they answer.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 
 /// The most `?` in a run. Each more doubles the pattern.
 const MAX_MARKS: usize = 6;
@@ -304,6 +309,12 @@ fn glob(pattern: &str, path: bool, into: &mut String) -> Option<()> {
 
 /// Whether the MIR reads a glob another way than `fnmatch` does: a bracket, and
 /// a `?` that is one character there. One next to a `*` is one or more of either.
+// unproved(no-promise): which globs `fnmatch` reads another way
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::beyond_glob(pattern@),
+)]
 pub(super) fn beyond_glob(pattern: &str) -> bool {
     pieces(pattern).is_none_or(|pieces| {
         pieces.iter().any(|piece| match piece {
@@ -318,6 +329,15 @@ pub(super) fn beyond_glob(pattern: &str) -> bool {
 
 /// A glob as RE2, with the flag `s`: its wildcards take line breaks too. `None`
 /// for one that is not rewritten.
+// unproved(no-promise): a glob of `fnmatch` as RE2
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match meaning::glob_regex(pattern@) {
+            Some(of) => r matches Some(it) && it@ == of,
+            None => r is None,
+        },
+)]
 pub(super) fn of_glob(pattern: &str) -> Option<String> {
     let mut made = String::new();
     glob(pattern, false, &mut made)?;
@@ -327,6 +347,15 @@ pub(super) fn of_glob(pattern: &str) -> Option<String> {
 /// The paths under `prefix` as `pmatch` has them: its components are the first
 /// of the path's, and empty ones do not count. `None` for a prefix that is not
 /// rewritten.
+// unproved(no-promise): the paths under one as RE2
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match meaning::under_regex(prefix@) {
+            Some(of) => r matches Some(it) && it@ == of,
+            None => r is None,
+        },
+)]
 pub(super) fn under(prefix: &str) -> Option<String> {
     let mut made = String::from("/*");
     for (at, component) in prefix.split('/').filter(|c| !c.is_empty()).enumerate() {
@@ -384,6 +413,15 @@ fn posix_escape(of: char, next: Option<char>) -> Option<()> {
 /// A pattern of `regex` as RE2 reads one outside of its POSIX mode: a quantifier
 /// after a quantifier is one more there, and never makes the first lazy. `None`
 /// for a pattern that the POSIX mode refuses.
+// unproved(no-promise): a POSIX pattern as RE2
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match meaning::posix_regex(pattern@) {
+            Some(of) => r matches Some(it) && it@ == of,
+            None => r is None,
+        },
+)]
 pub(super) fn of_posix(pattern: &str) -> Option<String> {
     let mut made = String::with_capacity(pattern.len());
     // Where the groups that are open start, and the last atom.
@@ -444,9 +482,60 @@ pub(super) fn of_posix(pattern: &str) -> Option<String> {
     groups.is_empty().then_some(made)
 }
 
+/// Whether a path has no component, so that every path is under it.
+// unproved(no-promise): how `pmatch` cuts a path
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::is_root(path@),
+)]
+pub(super) fn has_no_component(path: &str) -> bool {
+    path.split('/').all(str::is_empty)
+}
+
+/// The text that the hexadecimal digits of `bcontains` say.
+#[verus_verify]
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+pub(super) enum Unhexed {
+    /// Falco refuses them.
+    Refused,
+    /// The bytes are no text.
+    NoText,
+    Text(String),
+}
+
+/// The text whose bytes some hexadecimal digits are.
+// unproved(library): `std` reads the bytes as a text
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match meaning::bytes_in(digits@) {
+            meaning::Bytes::Refused => r is Refused,
+            meaning::Bytes::NoText => r is NoText,
+            meaning::Bytes::Text(of) => r matches Unhexed::Text(it) && it@ == of,
+        },
+)]
+pub(super) fn unhexed(digits: &str) -> Unhexed {
+    let nibble = |b: &u8| {
+        char::from(*b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    };
+    let mut bytes = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_bytes().chunks(2) {
+        let (Some(high), Some(low)) = (pair.first().and_then(nibble), pair.get(1).and_then(nibble))
+        else {
+            return Unhexed::Refused;
+        };
+        bytes.push(high << 4 | low);
+    }
+    String::from_utf8(bytes).map_or(Unhexed::NoText, Unhexed::Text)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{beyond_glob, of_glob, of_posix, under};
+    use super::{Unhexed, beyond_glob, has_no_component, of_glob, of_posix, under, unhexed};
 
     #[test]
     fn a_glob_is_fnmatch_without_path_names() {
@@ -480,6 +569,27 @@ mod tests {
         assert_eq!(under("/var//run/").as_deref(), Some("/*var/+run(/.*)?"));
         assert_eq!(under("/usr/lib*").as_deref(), Some("/*usr/+lib[^/]*(/.*)?"));
         assert_eq!(under("/a/[!b]*").as_deref(), Some("/*a/+[^b/][^/]*(/.*)?"));
+    }
+
+    #[test]
+    fn a_path_of_slashes_has_no_component() {
+        for root in ["", "/", "//"] {
+            assert!(has_no_component(root), "{root}");
+        }
+        for path in ["/a", "a", "/ "] {
+            assert!(!has_no_component(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn digits_are_pairs_of_a_text() {
+        assert_eq!(unhexed("48692e"), Unhexed::Text("Hi.".to_owned()));
+        assert_eq!(unhexed("C3a9"), Unhexed::Text("\u{e9}".to_owned()));
+        assert_eq!(unhexed(""), Unhexed::Text(String::new()));
+        assert_eq!(unhexed("ff"), Unhexed::NoText);
+        for refused in ["4", "486", "zz", "4g", "+1"] {
+            assert_eq!(unhexed(refused), Unhexed::Refused, "{refused}");
+        }
     }
 
     #[test]
