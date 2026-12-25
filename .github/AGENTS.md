@@ -108,8 +108,9 @@ network, `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR` suppl
 ### The Rust shards
 
 `changes.py` packs the affected crates into shards by the minutes their tests take
-([`shard-weights.json`](../scripts/ci/shard-weights.json)). opentide-cli and xtask stay together: xtask
-writes the workspaces the CLI's snapshots read.
+([`shard-weights.json`](../scripts/ci/shard-weights.json)), up to eight. opentide-cli is too big for
+one: its test binaries run in three shards of their own, each of which builds only the binaries it runs.
+A new `tests/*.rs` joins one by itself.
 
 - Each shard also builds [`opentide-ci-anchor`](../crates/opentide-ci-anchor/AGENTS.md), which turns on
   the features the whole workspace resolves with. Without it a shard's libraries would miss the cache.

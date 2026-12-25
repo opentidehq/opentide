@@ -10,7 +10,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+import re
 import sys
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
@@ -28,6 +30,7 @@ sys.modules.setdefault("changes", changes)
 _SPEC.loader.exec_module(changes)
 
 ROOT = "/repo"
+REPO = Path(__file__).resolve().parents[2]
 # name -> (directory, [(dependency, kind)]); a dependency outside the
 # workspace (serde) has no path and never counts.
 CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
@@ -199,6 +202,12 @@ def shards(outputs: dict[str, str]) -> list[dict[str, str]]:
     """`rust-tests`' jobs, in the order of its matrix."""
     planned = json.loads(outputs["shards"])
     return [{"name": name, **planned[name]} for name in json.loads(outputs["shard_names"])]
+
+
+def crates_tested(planned: list[dict[str, str]]) -> list[str]:
+    """The crates *planned* tests, each named once for each shard but a split one's, sorted."""
+    once = [c for s in planned if s["crates"] not in changes.SPLIT for c in s["crates"].split()]
+    return sorted(once + sorted({s["crates"] for s in planned} & set(changes.SPLIT)))
 
 
 def proofs(outputs: dict[str, str]) -> list[str]:
@@ -882,7 +891,7 @@ def test_the_wiring_tests_have_a_shard_of_their_own_only_when_xtask_is_not_teste
     # xtask affected: all its tests run, in one shard.
     outputs = plan("crates/opentide-schema/src/lib.rs")
     assert sum("xtask" in shard["crates"].split() for shard in shards(outputs)) == 1
-    assert "binary_id" not in filters(outputs)
+    assert "binary_id(/^xtask" not in filters(outputs)
 
 
 @pytest.mark.parametrize(
@@ -946,15 +955,15 @@ def test_a_push_builds_the_workspace_once_and_tests_it_in_shards_under_the_ci_pr
     build, *tested = shards(outputs)
     assert build["packages"] == "--workspace"
     assert build["crates"] == build["filter"] == ""
-    crates = [crate for shard in tested for crate in shard["crates"].split()]
-    assert sorted(crates) == sorted(set(MEMBERS) - {changes.ANCHOR})
-    assert [shard["name"] for shard in tested] == [f"{i}/5" for i in range(1, 6)]
+    assert crates_tested(tested) == sorted(set(MEMBERS) - {changes.ANCHOR})
+    count = min(changes.SHARDS, len(tested))
+    assert [shard["name"] for shard in tested] == [f"{i}/{count}" for i in range(1, count + 1)]
     assert all(shard["filter"] for shard in tested)
     assert outputs["profile"] == "ci"
 
 
 def test_a_pushs_shards_are_balanced_with_the_slow_tests(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(changes, "SHARDS", 2)
+    monkeypatch.setattr(changes, "SHARDS", 5)
     monkeypatch.setattr(changes, "WEIGHTS", dict.fromkeys(MEMBERS, 1.0))
     monkeypatch.setattr(
         changes, "PUSH_WEIGHTS", {**dict.fromkeys(MEMBERS, 0.1), "opentide-fuzz": 9.0}
@@ -971,24 +980,60 @@ def test_a_pull_request_runs_the_pr_profile() -> None:
 
 def test_every_affected_crate_is_tested_in_exactly_one_shard() -> None:
     outputs = plan("Cargo.lock")
-    tested_crates = [c for shard in shards(outputs) for c in shard["crates"].split()]
     # The anchor has no test: every shard builds it, and none is its own.
-    assert sorted(tested_crates) == sorted(set(CRATES) - {changes.ANCHOR})
+    assert crates_tested(shards(outputs)) == sorted(set(CRATES) - {changes.ANCHOR})
     assert shards(plan("crates/opentide-ci-anchor/src/lib.rs"))[0]["crates"] == "xtask"
     assert len(shards(outputs)) == min(changes.SHARDS, len(CRATES))
     for index, shard in enumerate(shards(outputs), 1):
         assert shard["name"] == f"{index}/{len(shards(outputs))}"
-        assert shard["filter"] == " | ".join(f"package(={c})" for c in shard["crates"].split())
+        if shard["crates"] not in changes.SPLIT:
+            assert shard["filter"] == " | ".join(f"package(={c})" for c in shard["crates"].split())
+            assert (shard["targets"], shard["doctests"]) == ("", "true")
 
 
-def test_shards_keep_together_crates_in_one_shard_and_balance_the_rest(
+def test_a_split_crate_runs_each_of_its_test_binaries_in_one_shard() -> None:
+    parts = [s for s in shards(plan("Cargo.lock")) if s["crates"] == "opentide-cli"]
+    assert len(parts) == changes.SPLIT["opentide-cli"]
+    files = {path.stem for path in (REPO / "crates/opentide-cli/tests").glob("*.rs")}
+    assert len(files) > 50
+    built = [re.findall(r"--test (\S+)", part["targets"]) for part in parts]
+    assert sorted(name for names in built for name in names) == sorted(files)
+    for part, names in zip(parts, built, strict=True):
+        # A shard runs the binaries it builds.
+        assert set(re.findall(r"binary_id\(=opentide-cli::(\w+)\)", part["filter"])) == set(names)
+        units = "--lib --bins" in part["targets"]
+        assert ("(package(=opentide-cli) & not kind(test))" in part["filter"]) == units
+        assert part["doctests"] == ("true" if units else "false")
+        # The snapshots read the workspaces xtask writes.
+        assert part["generated"] == ("true" if "cli_snapshots" in names else "false")
+    assert [part["doctests"] for part in parts].count("true") == 1
+    # Neither suite lost its balance: no part is twice another.
+    for weights in (changes.BINARY_WEIGHTS, changes.PUSH_BINARY_WEIGHTS):
+        weight = {
+            b: weights.get(b, changes.DEFAULT_BINARY_WEIGHT)
+            for b in changes.test_binaries("opentide-cli")
+        }
+        loads = [sum(weight[b] for b in part) for part in changes.balanced(weight, 3)]
+        assert max(loads) < 2 * min(loads)
+
+
+def test_a_split_crate_leaves_its_test_binaries_where_cargo_finds_them() -> None:
+    """`test_binaries` reads the folder: a target named or placed by the manifest would run
+    nowhere."""
+    for crate in changes.SPLIT:
+        manifest = tomllib.loads((REPO / "crates" / crate / "Cargo.toml").read_text("utf-8"))
+        assert "test" not in manifest and "autotests" not in manifest["package"]
+        assert not list((REPO / "crates" / crate / "tests").glob("*/main.rs"))
+
+
+def test_shards_balance_the_crates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    weights = {"opentide-cli": 3.0, "xtask": 1.0, "a": 2.0, "b": 2.0, "c": 1.0, "d": 1.0}
+    weights = {"e": 4.0, "a": 2.0, "b": 2.0, "c": 1.0, "d": 1.0}
     monkeypatch.setattr(changes, "WEIGHTS", weights)
     monkeypatch.setattr(changes, "SHARDS", 3)
     result = changes.shard_crates(weights)
-    assert sorted(result) == [["a", "c"], ["b", "d"], ["opentide-cli", "xtask"]]
+    assert sorted(result) == [["a", "c"], ["b", "d"], ["e"]]
 
 
 def test_a_light_change_is_one_shard(monkeypatch: pytest.MonkeyPatch) -> None:

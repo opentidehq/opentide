@@ -383,10 +383,16 @@ SHARD_FEATURES: Mapping[str, str] = dict.fromkeys(
 #: The Rust tests run in up to SHARDS jobs (ci.yml's `rust-tests`), each building and testing its
 #: share of the affected crates: sccache caches no test binary, and the test targets' compiles are
 #: most of a warm build. A shard costs about four minutes before its crates (the runner, the
-#: restored cache, the dependencies); one more pays off past SHARD_MINUTES of crate work, and more
-#: than SHARDS cannot make the longest, opentide-cli's, shorter.
-SHARDS = 5
+#: restored cache, the dependencies); one more pays off past SHARD_MINUTES of crate work. More than
+#: SHARDS leave most of a shard's time to that start.
+SHARDS = 8
 SHARD_MINUTES = 1.0
+#: A crate whose tests are longer than a shard is to be: its test binaries run in up to this many
+#: shards, each of them alone. A shard builds the binaries it runs, and only those.
+SPLIT: Mapping[str, int] = {"opentide-cli": 3}
+#: The binary of a split crate that reads the workspaces xtask generates: its shard builds xtask
+#: too (ci.yml).
+GENERATED = "opentide-cli::cli_snapshots"
 _MEASURED: Mapping[str, Mapping[str, float]] = json.loads(
     (ROOT / "scripts" / "ci" / "shard-weights.json").read_text(encoding="utf-8")
 )
@@ -396,34 +402,66 @@ _MEASURED: Mapping[str, Mapping[str, float]] = json.loads(
 WEIGHTS = _MEASURED["minutes"]
 PUSH_WEIGHTS = _MEASURED["push"]
 DEFAULT_WEIGHT = 0.5
-#: Crates kept in one shard: xtask writes the CLI snapshots' generated workspaces (ci.yml).
-TOGETHER: tuple[tuple[str, ...], ...] = (("opentide-cli", "xtask"),)
+#: The same of each test binary of SPLIT's crates; one the file does not name weighs little.
+BINARY_WEIGHTS: Mapping[str, float] = _MEASURED["binary_minutes"]
+PUSH_BINARY_WEIGHTS: Mapping[str, float] = _MEASURED["binary_push"]
+DEFAULT_BINARY_WEIGHT = 0.05
+
+
+def balanced(weight: Mapping[str, float], count: int) -> list[list[str]]:
+    """The names of *weight* in *count* parts of about equal weight: heaviest first, each into the
+    lightest part. An empty part is left out."""
+    parts: list[list[str]] = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for name in sorted(weight, key=lambda n: (-weight[n], n)):
+        lightest = loads.index(min(loads))
+        parts[lightest].append(name)
+        loads[lightest] += weight[name]
+    return [sorted(part) for part in parts if part]
 
 
 def shard_crates(
-    crates: Iterable[str], weights: Mapping[str, float] | None = None
+    crates: Iterable[str], weights: Mapping[str, float] | None = None, most: int | None = None
 ) -> list[list[str]]:
-    """The affected crates in shards of about equal weight (heaviest first, each into the
-    lightest shard), TOGETHER's crates in one. Not the anchor: it has no test, and every shard
-    builds it."""
+    """The affected crates in up to *most* shards (SHARDS) of about equal weight. Not the anchor:
+    it has no test, and every shard builds it."""
     weights = WEIGHTS if weights is None else weights
-    pending = set(crates) - {ANCHOR}
-    groups: list[list[str]] = []
-    for together in TOGETHER:
-        if pending & set(together):
-            groups.append(sorted(pending & set(together)))
-            pending -= set(together)
-    groups += [[c] for c in sorted(pending)]
-    weight = {tuple(g): sum(weights.get(c, DEFAULT_WEIGHT) for c in g) for g in groups}
-    total = sum(weight.values())
-    count = max(1, min(SHARDS, len(groups), math.ceil(total / SHARD_MINUTES)))
-    shards: list[list[str]] = [[] for _ in range(count)]
-    loads = [0.0] * count
-    for group in sorted(groups, key=lambda g: (-weight[tuple(g)], g)):
-        lightest = loads.index(min(loads))
-        shards[lightest] += group
-        loads[lightest] += weight[tuple(group)]
-    return [sorted(s) for s in shards if s]
+    weight = {c: weights.get(c, DEFAULT_WEIGHT) for c in set(crates) - {ANCHOR}}
+    count = max(
+        1, min(most or SHARDS, len(weight), math.ceil(sum(weight.values()) / SHARD_MINUTES))
+    )
+    return balanced(weight, count)
+
+
+def test_binaries(crate: str) -> list[str]:
+    """The ids nextest gives the test binaries of a crate of `crates/`: its unit tests', and one
+    for each `tests/*.rs` (a file with no entry there would run nowhere, so none is listed by
+    hand)."""
+    files = (ROOT / "crates" / crate / "tests").glob("*.rs")
+    return [crate, *sorted(f"{crate}::{file.stem}" for file in files)]
+
+
+def split_shards(crate: str, weights: Mapping[str, float]) -> list[dict[str, str]]:
+    """The shards of one of SPLIT's crates: the cargo arguments that build each one's binaries, and
+    the filter of its tests."""
+    weight = {b: weights.get(b, DEFAULT_BINARY_WEIGHT) for b in test_binaries(crate)}
+    shards = []
+    for binaries in balanced(weight, SPLIT[crate]):
+        # Cargo's `--lib --bins` are the unit tests, whose binaries have the crate's name.
+        targets = ["--lib --bins"] if crate in binaries else []
+        targets += [f"--test {b.split('::')[1]}" for b in binaries if b != crate]
+        chosen = [rf"binary_id(={b})" for b in binaries if b != crate]
+        if crate in binaries:
+            chosen.append(rf"(package(={crate}) & not kind(test))")
+        shards.append(
+            {
+                "targets": " ".join(targets),
+                "filter": " | ".join(chosen),
+                "generated": _bool(GENERATED in binaries),
+                "doctests": _bool(crate in binaries),
+            }
+        )
+    return shards
 
 
 #: The proofs run in the fewest jobs (ci.yml's `verify`), up to PROOF_SHARDS, that each take about
@@ -504,15 +542,18 @@ class Plan:
     proofs: set[str] | None = None
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
-        """`rust-tests`' jobs: what each builds (its crates and the anchor) and the
-        nextest filter of the tests it runs: its crates', or WIRING_TESTS in a job of their own
-        when only they are needed of xtask. A full run's first job builds the whole workspace,
-        to save the compiler cache every other run restores, and tests nothing."""
+        """`rust-tests`' jobs: what each builds (its crates and the anchor, or some test binaries
+        of one of SPLIT's crates) and the nextest filter of the tests it runs: its crates', or
+        WIRING_TESTS in a job of their own when only they are needed of xtask. A full run's first
+        job builds the whole workspace, to save the compiler cache every other run restores, and
+        tests nothing."""
         full = self.mode == "full"
         out = []
+        whole = {"targets": "", "generated": "false", "doctests": "true"}
         if full:
             out.append(
                 {
+                    **whole,
                     "name": "build",
                     "crates": "",
                     "packages": "--workspace",
@@ -520,21 +561,30 @@ class Plan:
                     "filter": "",
                 }
             )
-        tested = [
-            (group, " | ".join(f"package(={c})" for c in group))
-            for group in shard_crates(self.crates, PUSH_WEIGHTS if full else WEIGHTS)
+        split = [
+            ([crate], shard)
+            for crate in sorted(self.crates & set(SPLIT))
+            for shard in split_shards(crate, PUSH_BINARY_WEIGHTS if full else BINARY_WEIGHTS)
+        ]
+        rest = self.crates - set(SPLIT) - {ANCHOR}
+        tested = split + [
+            (group, {**whole, "filter": " | ".join(f"package(={c})" for c in group)})
+            for group in shard_crates(
+                rest, PUSH_WEIGHTS if full else WEIGHTS, max(1, SHARDS - len(split))
+            )
         ]
         if "wiring" in self.checks and "xtask" not in self.crates:
-            tested.append((["xtask"], f"binary_id(/^xtask::({'|'.join(WIRING_TESTS)})$/)"))
-        for index, (group, tests) in enumerate(tested, 1):
+            tests = f"binary_id(/^xtask::({'|'.join(WIRING_TESTS)})$/)"
+            tested.append((["xtask"], {**whole, "filter": tests}))
+        for index, (group, shard) in enumerate(tested, 1):
             built = built_with(*group)
             out.append(
                 {
+                    **shard,
                     "name": f"{index}/{len(tested)}",
                     "crates": " ".join(group),
                     "packages": " ".join(f"-p {c}" for c in built),
                     "features": features(built, SHARD_FEATURES),
-                    "filter": tests,
                 }
             )
         return out
