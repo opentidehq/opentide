@@ -145,6 +145,8 @@ pub struct Lower<'q> {
     pub narrow: bool,
     /// The columns of the module's own that later stages read.
     pub carried: Vec<String>,
+    /// The most rows the end of a query without a `LIMIT` keeps.
+    pub last_cut: u32,
     /// Whether it reads a condition that chooses rows.
     pub choosing: bool,
     /// Whether the comparison it reads is one of several of one operand, which
