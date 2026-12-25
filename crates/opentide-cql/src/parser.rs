@@ -13,7 +13,7 @@
 //!
 //! Proved (docs/internal/proofs.md): the parser reports no error exactly on the queries that
 //! `crate::grammar`, the grammar as a specification, accepts, but for a parse that hits a limit
-//! and says so ([`read`]). Each function's contract names the rule it reads.
+//! and says so (`read`). Each function's contract names the rule it reads.
 
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
