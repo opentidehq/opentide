@@ -235,6 +235,7 @@ lint = [
     "placeholder",
     "recommended_field_missing",
     "reviewed_before_modified",
+    "technique_removed",
     "yaml_parse",
 ]
 configuration = [
@@ -470,6 +471,8 @@ query = [
     "lucene_unescaped_slash",
     "missing_author",
     "missing_organisation",
+    "name_unused",
+    "query_copied",
     "recommended_field_missing",
     "risk_band",
     "schema_validation",

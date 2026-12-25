@@ -25,6 +25,8 @@ mod outline;
 mod parts;
 mod placeholder;
 mod refs;
+#[cfg(feature = "queries")]
+pub(crate) mod same_query;
 mod signals;
 pub mod splunk_macros;
 mod sysdig;

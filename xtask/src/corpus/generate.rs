@@ -114,6 +114,10 @@ pub struct Options {
     /// benchmarks', `tests/bench/budgets.toml`). Generation is seeded on the
     /// list's length and order.
     pub platforms: &'static [&'static str],
+    /// Whether the rules pass lint's hygiene checks: each rule's queries leave
+    /// out a host of its own, so no two run the same query (`query_copied`).
+    /// The benchmarks' workspace alone goes without, to keep the bytes its baselines were measured on.
+    pub tidy: bool,
 }
 
 impl Options {
@@ -124,6 +128,7 @@ impl Options {
             counts: DEFAULT_COUNTS,
             layout: Layout::Explicit,
             platforms: vocab::PLATFORMS,
+            tidy: true,
         }
     }
 }
@@ -639,7 +644,11 @@ fn rule(rng: &mut Rng, index: usize, options: &Options, ids: &Ids) -> File {
     let variant = index / options.platforms.len();
     let mut configurations = Vec::new();
     for (position, platform) in platforms.iter().enumerate() {
-        let (block, block_tags) = platform_block(rng, platform, variant + position, &name);
+        let (mut block, block_tags) = platform_block(rng, platform, variant + position, &name);
+        if options.tidy {
+            let host = format!("lab-{:04}", index + 1);
+            leave_out(platform, &mut block, &host);
+        }
         tags.extend(block_tags);
         configurations.push((platform.to_string(), block));
     }
@@ -823,6 +832,69 @@ fn platform_block(
         _ => {}
     }
     (Yaml::Map(pairs), tags)
+}
+
+/// Leaves `host` out of every query of a block, in the platform's language.
+/// A block with no query, or whose values are drawn at random, stays as it is.
+fn leave_out(platform: &str, block: &mut Yaml, host: &str) {
+    match block {
+        Yaml::Map(pairs) => {
+            for (key, value) in pairs {
+                match value {
+                    Yaml::Str(text) => {
+                        if let Some(changed) = without_host(platform, key, text, host) {
+                            *text = changed;
+                        }
+                    }
+                    nested => leave_out(platform, nested, host),
+                }
+            }
+        }
+        Yaml::Seq(items) => {
+            for item in items {
+                leave_out(platform, item, host);
+            }
+        }
+        Yaml::Str(_) | Yaml::Raw(_) => {}
+    }
+}
+
+/// The text of the field `key` with `host` left out, when it holds a query.
+fn without_host(platform: &str, key: &str, text: &str, host: &str) -> Option<String> {
+    let first = |clause: String| match text.split_once('\n') {
+        Some((line, rest)) => format!("{line}{clause}\n{rest}"),
+        None => format!("{text}{clause}"),
+    };
+    Some(match (platform, key) {
+        ("sentinel" | "microsoft_defender", "query") => {
+            let column = match text.lines().next() {
+                Some("SecurityEvent") => "Computer",
+                Some("SigninLogs") => "UserPrincipalName",
+                _ => "DeviceName",
+            };
+            first(format!("\n| where {column} != \"{host}\""))
+        }
+        ("splunk", "query") => first(format!(" host!={host}")),
+        ("sentinel_one", "query") => first(format!(" AND endpoint.name != '{host}'")),
+        ("carbon_black_cloud", "query") => first(format!(" AND NOT device_name:{host}")),
+        ("crowdstrike", "query") => first(format!(" ComputerName!=\"{host}\"")),
+        ("harfanglab", "value") => format!("\\{host}{text}"),
+        ("harfanglab", "strings") => text.replace("\" ascii", &format!("-{host}\" ascii")),
+        ("elastic", "query") if text.starts_with("FROM ") => {
+            first(format!("\n| WHERE host.name != \"{host}\""))
+        }
+        ("elastic", "query") if text.starts_with("process where ") => {
+            first(format!(" and host.name != \"{host}\""))
+        }
+        ("elastic", "query") => first(format!(" AND NOT host.name:\"{host}\"")),
+        ("exabeam", "query") => first(format!(" AND NOT host:\"{host}\"")),
+        ("datadog", "query") => first(format!(" -host:{host}")),
+        ("google_secops", "events") => {
+            let variable = text.split('.').next().unwrap_or("$e");
+            format!("{text}{variable}.principal.hostname != \"{host}\"\n")
+        }
+        _ => return None,
+    })
 }
 
 fn sentinel(

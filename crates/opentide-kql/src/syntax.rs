@@ -407,10 +407,15 @@ pub(crate) const OPERATOR_WORDS: &[(&str, SyntaxKind)] = &[
 /// Every reader of a name goes through here: the text of a bracketed name is
 /// not the name.
 pub fn name_text(token: &SyntaxToken) -> &str {
-    match token.kind() {
+    name_of(token.kind(), token.text())
+}
+
+/// [`name_text`] of a token of `kind` whose text is `text`.
+pub(crate) fn name_of(kind: SyntaxKind, text: &str) -> &str {
+    match kind {
         // A string names a table between a scope's `[` and `]`: `database("d").['T']`.
-        SyntaxKind::QUOTED_IDENT | SyntaxKind::STRING => crate::schema::unquote_name(token.text()),
-        _ => token.text(),
+        SyntaxKind::QUOTED_IDENT | SyntaxKind::STRING => crate::schema::unquote_name(text),
+        _ => text,
     }
 }
 

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use opentide_schema::configuration::allow::{Allow, FAULTS, Found, MARKER, judge, read};
 use opentide_schema::configuration::conditions::{Block, Object, text};
 use opentide_schema::configuration::lint::check_of_code;
-use opentide_schema::configuration::lints::CATALOGUE;
+use opentide_schema::configuration::lints::{CATALOGUE, Judged};
 use opentide_schema::configuration::resolver::{Finding, Resolution, Resolver};
 use opentide_schema::objects::response::DEFAULT_ALERT_SEVERITY;
 use opentide_schema::tree::{Node, Value};
@@ -28,6 +28,14 @@ use crate::{Diagnostic, Severity};
 pub trait TenantReach: Sync {
     /// The tenants of `platform` that a deploy sends the block to.
     fn tenants(&self, platform: &str, block: Node<'_>) -> Vec<String>;
+
+    /// Whether the workspace has a tenant of `platform`: without one,
+    /// [`tenants`](Self::tenants) has nothing to say of a block.
+    fn has_tenants(&self, platform: &str) -> bool;
+
+    /// Whether a rule with the status of the block runs once it is deployed:
+    /// not one that is disabled, or removed.
+    fn runs(&self, block: Node<'_>) -> bool;
 }
 
 /// What the conditions of `lint.toml` read of an object.
@@ -140,16 +148,18 @@ pub fn level_of(
     platform: Option<&str>,
     object: &Object,
 ) -> Option<Resolution> {
+    let lint = CATALOGUE.lint(code)?;
     let own = block_platform(field_path);
     let named = own.map(text);
+    // One on the object is judged by each block, whichever it is shown at.
+    let named = named.filter(|_| lint.judged != Judged::Object);
     let block = named.and_then(|named| {
         object
             .blocks
             .iter()
             .position(|block| block.platforms.contains(&named))
     });
-    let case = CATALOGUE
-        .lint(code)?
+    let case = lint
         .note_case()
         .filter(|_| note)
         .map(|case| case.when.as_str());
@@ -373,6 +383,8 @@ impl Levels {
             let in_editor = super::EDITOR_CODES.contains(&code)
                 || !super::LINT_CODES.contains(&code)
                 || check_of_code(code) == Some(LintCheck::Rules.name());
+            // Whether a rule has a copy, the file alone does not say.
+            let in_editor = in_editor && code != super::codes::QUERY_COPIED;
             in_editor
                 && super::allow::looks_for(
                     &checks,

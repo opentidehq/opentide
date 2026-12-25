@@ -532,6 +532,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`modifier_legacy_syntax`](#modifier_legacy_syntax) | A platform file's `[[modifiers]]` entry has a `modifications` table, which opentide no longer reads. Nothing in it is applied. |
 | [`name_invalid`](#name_invalid) | A `sharing.toml` block name is not 1-64 lowercase letters, digits, `-` or `_`. |
 | [`name_missing`](#name_missing) | An object has no `name`, so lint cannot derive its file name. |
+| [`name_unused`](#name_unused) | A query names a value with `let`, and nothing after it reads the name. Often the line that used it was commented out or deleted: a threshold, or a filter that was meant to be there. |
 | [`needs_human_decision`](#needs_human_decision) | `migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end. |
 | [`nested_object_file`](#nested_object_file) | A YAML file sits in a subfolder of an object folder, so it is not an object and no command reads it. |
 | [`no_tenant_reached`](#no_tenant_reached) | `validate query --live` sent no query, because no configured tenant takes the rules. |
@@ -553,6 +554,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`proxy`](#proxy) | The proxy in `--proxy`, `OPENTIDE_PROXY` or `HTTPS_PROXY` accepts a connection. |
 | [`python_version`](#python_version) | The Python interpreter running opentide. |
 | [`query_check_timeout`](#query_check_timeout) | `validate query --live` failed because a tenant did not answer a query's check within the check timeout. |
+| [`query_copied`](#query_copied) | Two or more enabled blocks on one platform, with a tenant in common, run the same query. Either every alert comes twice, or a rule was copied and its query was never changed: then what the copy is named after is not detected. |
 | [`query_folded_comment`](#query_folded_comment) | A `//` comment in a query that YAML folds into one line comments out the lines after it. |
 | [`query_position_needs_platform`](#query_position_needs_platform) | A query on its own is to be checked as a rule's query, but no platform says whose rule block it is. |
 | [`query_rejected`](#query_rejected) | `validate query --live` failed because a tenant refused a rule's query as invalid. |
@@ -747,6 +749,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_tenant_unreachable`](#sysdig_tenant_unreachable) | A Sysdig tenant could not be reached. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
+| [`technique_removed`](#technique_removed) | A rule, a threat or an objective names an ATT&CK technique that ATT&CK has removed. It drops off a coverage map drawn for the current version. |
 | [`template_missing`](#template_missing) | `opentide new` found no generated template or schema for the object type it was asked for. |
 | [`templates_fresh`](#templates_fresh) | Every template this opentide version generates exists and matches what it would write. |
 | [`tenant_duplicate_name`](#tenant_duplicate_name) | Two `[[tenants]]` of one platform file have the same `name`. |
@@ -10577,6 +10580,36 @@ metadata:
 
 Give the object a `name`. The file name is derived from it.
 
+## name_unused
+
+A query names a value with `let`, and nothing after it reads the name. Often the line that used it was commented out or deleted: a threshold, or a filter that was meant to be there.
+
+Severity: info, a note. Reported by `opentide lint` (its `queries` check) and by the editor (`opentide lsp start`, `opentide tui`), in a KQL query of `sentinel` or `microsoft_defender`, at the name. `opentide validate` does not report it: the query runs.
+
+A name is read when a later statement writes it, also as part of another `let`, in a function's body, or as a table's name in a string. A name in a comment is not read. A column of the same name counts as a read, because the two cannot always be told apart. A `view` is also read by a table pattern (`union Up*`) and by `search` and `find`. Nothing is reported in a query that does not parse, or in one that holds definitions only.
+
+### Example
+
+```kusto
+let threshold = 2;
+Uploads
+| summarize Seen = count() by File
+// | where Seen > threshold
+```
+
+### How to fix
+
+Put back the line that used it, or delete the name:
+
+```kusto
+let threshold = 2;
+Uploads
+| summarize Seen = count() by File
+| where Seen > threshold
+```
+
+If the name is kept as a note to the reader, set `name_unused = "off"` under `[codes]` in `lint.toml`.
+
 ## needs_human_decision
 
 `migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end.
@@ -10932,6 +10965,57 @@ A live check of 403 Splunk rules where one parse took longer than 120 seconds, t
 ### How to fix
 
 Raise the timeout with `--check-timeout SECONDS` or `OPENTIDE_QUERY_CHECK_TIMEOUT`, or make the query cheaper. When a gateway answered (HTTP 504), its own timeout may be shorter than the check's: raise the gateway's timeout too.
+
+## query_copied
+
+Two or more enabled blocks on one platform, with a tenant in common, run the same query. Either every alert comes twice, or a rule was copied and its query was never changed: then what the copy is named after is not detected.
+
+Severity: warning. Reported by `opentide lint` (its `queries` check) once for the whole group, at the query of the first rule. The other rules are named with it, and listed as `places` in `--json`. With `--file` or `--changed` a rule is compared with every other one, and the finding is reported if one of the group is in the selected files. The editor does not show it: it needs the other files.
+
+The queries are compared without their comments and spacing, together with every setting of the block that decides what is found or whether it alerts, such as a threshold, an index or an exclusion. A HarfangLab YARA rule written as `strings` and `condition` is compared with its comments. The schedule, suppression, severity, title and response actions do not count, so a scheduled rule beside its near-real-time twin is reported. A rule whose status disables or removes it is not compared. On a platform without a configured tenant, blocks are compared unless their `tenants` lists have nothing in common.
+
+### Example
+
+```yaml
+# objects/rules/large-groups-with-generic-all.yaml
+name: Large groups with GenericAll
+configurations:
+  sentinel:
+    enabled: true
+    query: |
+      Paths
+      | where Finding == "LargeGroupsPSRemote"
+```
+
+```yaml
+# objects/rules/large-groups-with-ps-remote.yaml
+name: Large groups with PS Remote
+configurations:
+  sentinel:
+    enabled: true
+    query: |
+      Paths
+      | where Finding == "LargeGroupsPSRemote"
+```
+
+### How to fix
+
+Give the copy its own query, or keep one of the two rules:
+
+```yaml
+    query: |
+      Paths
+      | where Finding == "LargeGroupsGenericAll"
+```
+
+If the rules differ in schedule on purpose, say so at the query of one of them:
+
+```yaml
+configurations:
+  sentinel:
+    # opentide:allow query_copied -- the scheduled rule covers late events
+    query: |
+```
 
 ## query_folded_comment
 
@@ -14335,6 +14419,37 @@ opentide lint --check queries
 ### How to fix
 
 Change the block's setting the frame points at, then run `opentide lint --check queries` again.
+
+## technique_removed
+
+A rule, a threat or an objective names an ATT&CK technique that ATT&CK has removed. It drops off a coverage map drawn for the current version.
+
+Severity: advisory. Reported by `opentide lint` (its `rules` check) and by the editor (`opentide lsp start`, `opentide tui`), at the technique. `opentide validate` accepts the id: an object may name a technique of an older version.
+
+It reads the object's own techniques: `techniques` of a rule, `threat.mitre_attack` and `objective.mitre_attack`. It does not read a platform's own field, such as `configurations.sentinel.alert.techniques`, which follows the version that platform is on.
+
+### Example
+
+```yaml
+threat:
+  mitre_attack:
+    - T1562.001   # T1685 replaced it
+```
+
+### How to fix
+
+Name the replacement, which the message gives. `opentide lint --fix` writes it when ATT&CK gives exactly one, and the editor has a quick fix:
+
+```yaml
+threat:
+  mitre_attack:
+    - T1685
+```
+
+- If the object already names the replacement, delete the old technique. `--fix` leaves this to you.
+- `T0807` and `T0853` have no replacement. Name the technique that describes the behaviour now, or delete them.
+
+If your coverage map is pinned to an older ATT&CK version, set `technique_removed = "off"` under `[codes]` in `lint.toml`.
 
 ## template_missing
 

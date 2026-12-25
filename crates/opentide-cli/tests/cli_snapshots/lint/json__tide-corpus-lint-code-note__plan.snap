@@ -13,6 +13,14 @@ exit: 0
         {
           "allow": true,
           "check": "queries",
+          "code": "name_unused",
+          "from": "default",
+          "group": "reliability",
+          "level": "info"
+        },
+        {
+          "allow": true,
+          "check": "queries",
           "code": "spl_dataset_not_declared",
           "from": "default",
           "group": "reliability",
@@ -56,6 +64,22 @@ exit: 0
           "code": "splunk_real_time_bounds",
           "from": "default",
           "group": "reliability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "rules",
+          "code": "technique_removed",
+          "from": "default",
+          "group": "hygiene",
+          "level": "advisory"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "query_copied",
+          "from": "default",
+          "group": "hygiene",
           "level": "warning"
         },
         {

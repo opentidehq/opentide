@@ -969,6 +969,18 @@ isolated = true
 note = "isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
+id = "lint-technique-removed"
+codes = ["technique_removed"]
+severity = "advisory"
+command = ["lint"]
+target = { family = "threat" }
+ops = [
+    { op = "set", path = "threat.mitre_attack", value = ["T1562.001"] },
+]
+isolated = true
+note = "isolated so the combined workspace the goldens record stays as it was"
+
+[[kind]]
 id = "lint-metadata-recommended"
 codes = ["metadata_recommended"]
 severity = "info"
@@ -1174,6 +1186,37 @@ target = { family = "rule", platform = "sentinel" }
 ops = [
     { op = "set", path = "configurations.sentinel.query", value = "SecurityEvent\n| extend Computer = tolower(Computer)\n| where EventID == 4688\n" },
 ]
+
+[[kind]]
+id = "name-unused"
+codes = ["name_unused"]
+severity = "info"
+command = ["lint"]
+target = { family = "rule", platform = "sentinel" }
+ops = [
+    { op = "set", path = "configurations.sentinel.query", value = "let threshold = 2;\nSecurityEvent\n| where EventID == 4688\n| summarize Seen = count() by Computer\n// | where Seen > threshold\n" },
+]
+isolated = true
+note = "isolated so the combined workspace the goldens record stays as it was"
+
+[[kind]]
+id = "query-copied"
+class = "cross-file"
+codes = ["query_copied"]
+severity = "warning"
+command = ["lint"]
+target = { family = "rule", platform = "sentinel" }
+count = 5
+ops = [
+    { op = "set", path = "configurations.sentinel.enabled", value = true },
+    { op = "set", path = "configurations.sentinel.query", value = "SecurityEvent\n| where EventID == 4688\n" },
+    { op = "set", path = "configurations.sentinel.trigger", value = { operator = "GreaterThan", threshold = 0 } },
+    { op = "delete", path = "configurations.sentinel.grouping" },
+]
+per_target = false
+isolated = true
+counts = { query_copied = 1 }
+note = "one finding for the five rules; isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
 id = "kql-wildcard-table"

@@ -1,11 +1,11 @@
 ---
 title: opentide lint
-description: Keep your catalogue tidy with checks for file names, metadata, placeholders and query style.
+description: Keep your catalogue tidy with checks for file names, metadata, placeholders, techniques and query style.
 ---
 
 # opentide lint
 
-`lint` checks your conventions: file names, recommended metadata, leftover placeholders and query style. [`opentide validate`](./validate.md) decides whether your objects deploy; `lint` never replaces it.
+`lint` checks your conventions: file names, recommended metadata, leftover placeholders, techniques ATT&CK removed and query style. [`opentide validate`](./validate.md) decides whether your objects deploy; `lint` never replaces it.
 
 ## Run it
 
@@ -22,7 +22,7 @@ A clean catalogue prints one line. This is the [tutorial](../usage/tutorial.md) 
 The most common variations:
 
 ```bash
-# Rename files to match their names
+# Rename files to match their names, replace removed techniques
 opentide lint --fix
 # Fail CI on new problems only
 opentide lint --strict --changed
@@ -48,8 +48,8 @@ All six run by default, unless [`lint.toml`](#configuration) turns one off.
 | `metadata` | A missing required `metadata` key (note), or `reviewed` before `modified` (warning) | |
 | `recommended` | A missing recommended field: a rule's `configurations` and `response` (note) | |
 | `placeholders` | A value [`opentide new`](./new.md) filled in and you have not replaced | |
-| `queries` | Slow or deprecated query styles and risky Elastic settings | |
-| `rules` | An [allow comment](#allow-one-finding) that gives no reason, names an unknown code, or covers nothing | |
+| `queries` | Slow or deprecated query styles, a KQL name nothing reads, two rules that [run the same query](./diagnostics.md#query_copied), and risky Elastic settings | |
+| `rules` | A [technique ATT&CK removed](#techniques-attck-removed) (advisory) or an [allow comment](#allow-one-finding) that gives no reason, names an unknown code, or covers nothing | techniques |
 
 The editor reports the same `recommended_field_missing` finding. `reviewed_before_modified` applies to `rule::1.1` only.
 
@@ -62,7 +62,7 @@ Only files directly in `objects/threats/`, `objects/objectives/` and `objects/ru
 | `--check <name>` | Run only this check, even if disabled. Repeatable |
 | `--changed` | Lint [only the files this run changed](#lint-only-what-changed) |
 | `--file <path>` | Lint one object file or [query file](#query-files). Repeatable. Not with `--changed` |
-| `--fix` | Rename files safely. Running it twice changes nothing more |
+| `--fix` | Rename files safely, and replace techniques ATT&CK removed. Running it twice changes nothing more |
 | `--strict` | Exit `1` if an error or warning is left |
 | `--plan <path>` | Lint nothing: print [the level of each lint](#see-what-applies) on one object |
 | `--format <name>` | `text` (default), `sarif` or `codequality` |
@@ -125,7 +125,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 - An advisory is worth reading and is yours to decide. It is shown like a warning, and in CI annotated as one, but never fails `--strict`.
 - Notes are not problems. Their frames print only with [`--verbose`](./global-options.md). `--json` and reports always include them.
 - Notes alone keep the `✓`, such as `✓ 6 notes in 6 files`, while the JSON `status` stays `issues`.
-- A renamed file gets `note: renamed from <old path>`, and the count ends `· 1 fixed`.
+- A renamed file gets `note: renamed from <old path>`, a replaced technique `note: replaced T1562.001 with T1685`, and the count ends `· 1 fixed`.
 - In GitHub Actions and Azure Pipelines, findings are also annotations. Azure has no level for notes.
 
 ### JSON findings
@@ -145,7 +145,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | `line`, `column`, `end_line`, `end_column` | One-based span, `end_column` exclusive. `null` if unknown |
 | `yaml_line` | Zero-based line, or `null` for the whole file |
 | `help` | What to do, or `null` |
-| `fix` | Always `null`: `--fix` renames files instead |
+| `fix` | The edits `--fix` would make in the file, or `null`. A rename is not an edit: see `expected` |
 | `explain` | The `opentide explain` command |
 | `assumes` | What the finding takes for granted, if anything |
 | `places` | Only on an [undeclared table](#undeclared-tables): every place that reads it, each with `path`, `uuid`, `platform`, `field_path` and its span |
@@ -154,7 +154,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 
 `skipped` lists what the run could not judge, such as an override whose condition it cannot read yet, with the reason. In text, `--verbose` prints it.
 
-A filename mismatch adds `expected`, the path the file should have. Under `--fix` it adds `fixed`, and `from` when renamed. `fixed` is `false` if a file already exists at `expected`.
+A filename mismatch adds `expected`, the path the file should have. Under `--fix`, a finding it can fix has `fixed`, and a renamed file has `from`. `fixed` is `false` if a file already exists at `expected`, or if the edit could not be made.
 
 <details>
 <summary>Default severity of each finding</summary>
@@ -168,8 +168,9 @@ A filename mismatch adds `expected`, the path the file should have. Under `--fix
 | `reviewed_before_modified` | `warning` |
 | `recommended_field_missing` | `info` |
 | `placeholder` | `warning` |
-| Query or Elastic block warning | `warning` |
-| Query note | `info` |
+| Query or Elastic block warning, `query_copied` included | `warning` |
+| Query note, `name_unused` included | `info` |
+| `technique_removed` | `advisory` |
 | `allow_reason_missing`, `allow_code_unknown` | `warning` |
 | `allow_unused` | `info` |
 
@@ -469,6 +470,22 @@ warning[kql_unknown_table]: 'Firewall_CL' is not a table opentide knows; if the 
 - The editor and the MCP server look at one rule, so they show the table in each rule, at that rule's level.
 
 A placeholder query is left to the `placeholders` check. If the query checker cannot load, `lint` exits `1` with `engine_unavailable`.
+
+### Techniques ATT&CK removed
+
+A rule, threat or objective that names a technique ATT&CK has removed drops off a current coverage map. `--fix` writes the replacement when ATT&CK gives exactly one:
+
+```text illustrative
+advisory[technique_removed]: ATT&CK removed T1562.001 (Impair Defenses: Disable or Modify Tools): use T1685 (Disable or Modify Tools)
+   ╭─▶ objects/threats/tampering.yaml:30:7
+   │
+30 │     - T1562.001
+   │       ━━━━━━━━━
+   │
+   ╰─ help: replace it with T1685
+```
+
+If the object already names the replacement, delete the old technique yourself. Pinned to an older ATT&CK version? Set `technique_removed = "off"` under `[codes]`.
 
 ## Related
 

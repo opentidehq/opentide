@@ -88,6 +88,9 @@ pub(crate) fn analyze(source: &str, catalog: &Catalog) -> Analysis {
     options::check(nodes, source, &lines, catalog, &mut diagnostics);
     mv_expand_types(nodes, &lines, &mut diagnostics);
     let _ = tables(&walked, &lines, catalog, &lets, &mut diagnostics);
+    if parsed.errors.is_empty() {
+        crate::unused::check(nodes, &lines, &mut diagnostics);
+    }
     // What the later passes need of the nodes, taken now, so that the nodes
     // are freed before the column pass.
     let pipes = pipelines(nodes, parsed.errors.is_empty());
@@ -2896,7 +2899,7 @@ mod tests {
                 "let f = (operation:dynamic) { print operation };\n\
                  AuditLogs | where OperationName in (operation)"
             ),
-            [codes::KQL_TABLE_MISSPELT]
+            [codes::KQL_TABLE_MISSPELT, codes::NAME_UNUSED]
         );
     }
 

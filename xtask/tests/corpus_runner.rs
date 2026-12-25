@@ -105,7 +105,7 @@ ops = [{ op = "set", path = "metadata.uuid", value = "bad-{n}" }]
         assert_eq!(lab.faults(&format!("{EXPECTS_UUID}{known}")).unwrap(), 1);
     }
 
-    /// Lint's info notes on the clean base (this one has seven) are in every
+    /// Lint's info notes on the clean base are in every
     /// lint run, on a renamed file too: never the kind's.
     #[test]
     fn a_note_on_the_base_is_not_the_kinds() {

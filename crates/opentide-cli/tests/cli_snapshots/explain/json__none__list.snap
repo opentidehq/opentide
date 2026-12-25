@@ -2089,6 +2089,10 @@ exit: 0
       "meaning": "An object has no `name`, so lint cannot derive its file name."
     },
     {
+      "code": "name_unused",
+      "meaning": "A query names a value with `let`, and nothing after it reads the name. Often the line that used it was commented out or deleted: a threshold, or a filter that was meant to be there."
+    },
+    {
       "code": "needs_human_decision",
       "meaning": "`migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end."
     },
@@ -2171,6 +2175,10 @@ exit: 0
     {
       "code": "query_check_timeout",
       "meaning": "`validate query --live` failed because a tenant did not answer a query's check within the check timeout."
+    },
+    {
+      "code": "query_copied",
+      "meaning": "Two or more enabled blocks on one platform, with a tenant in common, run the same query. Either every alert comes twice, or a rule was copied and its query was never changed: then what the copy is named after is not detected."
     },
     {
       "code": "query_folded_comment",
@@ -2949,6 +2957,10 @@ exit: 0
       "meaning": "The ATT&CK technique is not in the Enterprise matrix that Elastic maps."
     },
     {
+      "code": "technique_removed",
+      "meaning": "A rule, a threat or an objective names an ATT&CK technique that ATT&CK has removed. It drops off a coverage map drawn for the current version."
+    },
+    {
       "code": "template_missing",
       "meaning": "`opentide new` found no generated template or schema for the object type it was asked for."
     },
@@ -3289,13 +3301,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "819 diagnostic codes",
+  "message": "822 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 819
+    "codes": 822
   }
 }
 

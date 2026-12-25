@@ -131,11 +131,12 @@ fn text_of(fs: &MemoryFs, path: &Path) -> Option<String> {
 
 /// The codes the editor keeps of lint's findings
 /// (`Workspace::lint_file`).
-const EDITOR_CODES: [&str; 4] = [
+const EDITOR_CODES: [&str; 5] = [
     codes::FILENAME,
     codes::METADATA,
     codes::REVIEWED_BEFORE_MODIFIED,
     codes::RECOMMENDED,
+    codes::TECHNIQUE_REMOVED,
 ];
 
 /// What two lint runs must agree on for a finding: its code, file, line and

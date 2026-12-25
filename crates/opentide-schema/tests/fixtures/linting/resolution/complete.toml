@@ -41,18 +41,18 @@ expect = { level = "warning", from = "override severe-in-production", allow = fa
 [[case]]
 name = "a finding on the whole rule needs one block that meets every condition"
 rule = "severe"
-code = "false_positives_empty"
+code = "recommended_field_missing"
 expect = { level = "warning", from = "override severe-in-production", allow = false }
 [[case]]
 name = "a code beats its group in one table"
 rule = "low"
-code = "false_positives_empty"
+code = "recommended_field_missing"
 expect = { level = "info", from = "override imported", allow = true }
 [[case]]
 name = "off in [codes], and no entry matches"
 rule = "threat"
-code = "false_positives_empty"
-expect = { level = "off", from = "[codes] false_positives_empty", allow = true }
+code = "recommended_field_missing"
+expect = { level = "off", from = "[codes] recommended_field_missing", allow = true }
 [[case]]
 name = "a group in [codes] replaces every default in it"
 rule = "low"
