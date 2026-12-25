@@ -2,7 +2,7 @@
 //!
 //! [`HostRunner`] runs a request as `opentide --json <argv>` would in a new
 //! process: every run is Rust's, in this process
-//! ([`crate::embed::run_captured`]), with the run's environment and working
+//! (`embed::run_interruptible`), with the run's environment and working
 //! directory (UC-6.0d, #841: the Rust core is opentide's one implementation).
 //! A read-only run keeps its workspace warm in the
 //! session ([`opentide_workspace::session`]) for the next one.
@@ -10,6 +10,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::app::Interrupt;
 use crate::commands::result::ExitCode;
 use crate::envelope::{Failure, INTERRUPTED_EXIT_CODE, Outcome, USAGE_EXIT_CODE, code};
 use crate::json::{Json, Object};
@@ -86,6 +87,9 @@ pub type EventSink = Arc<dyn Fn(String) + Send + Sync>;
 #[derive(Debug, Default)]
 pub struct Job {
     state: Mutex<JobState>,
+    /// What stops the command: requested by [`Job::cancel`], whether the
+    /// command has started or not.
+    interrupt: Interrupt,
 }
 
 #[derive(Debug, Default)]
@@ -101,7 +105,15 @@ impl Job {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let going = !state.finished && !state.cancelled;
         state.cancelled = true;
+        if going {
+            self.interrupt.request();
+        }
         going
+    }
+
+    /// The interrupt the run's command watches: a cancel requests it.
+    pub fn interrupt(&self) -> &Interrupt {
+        &self.interrupt
     }
 
     /// The command has returned: a cancel from now on changes nothing.
@@ -158,8 +170,9 @@ pub trait Runner: Send + Sync {
         event: EventSink,
     ) -> RunOutcome;
 
-    /// Interrupts the run in progress.
-    fn interrupt(&self);
+    /// The run in progress was cancelled: wakes a runner that waits on
+    /// something other than its job's [`Job::interrupt`].
+    fn interrupt(&self) {}
 
     /// Drops whatever `paths` may have made stale.
     fn invalidate(&self, paths: &[String]);
@@ -236,7 +249,14 @@ impl HostRunner {
             None
         } else {
             let run = std::panic::AssertUnwindSafe(|| {
-                crate::embed::run_captured(&argv, &env, &directory, &self.version, plan.keep)
+                crate::embed::run_interruptible(
+                    &argv,
+                    &env,
+                    &directory,
+                    &self.version,
+                    plan.keep,
+                    job.interrupt().clone(),
+                )
             });
             Some(std::panic::catch_unwind(run))
         };
@@ -285,10 +305,6 @@ impl Runner for HostRunner {
                 failure(&plan.words, "No implementation runs this command", 1)
             }
         }
-    }
-
-    fn interrupt(&self) {
-        crate::embed::interrupt();
     }
 
     fn invalidate(&self, paths: &[String]) {

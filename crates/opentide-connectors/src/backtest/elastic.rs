@@ -214,9 +214,10 @@ impl Backtester for Elastic {
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        now: Timestamp,
         sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(data_age(cx, sources))
+        Box::pin(data_age(cx, now, sources))
     }
 
     /// The patterns are the rule's own, asked once for each set of them.
@@ -596,6 +597,7 @@ fn hit_time(hit: &Value) -> Option<Timestamp> {
 /// cancel.
 async fn data_age(
     cx: TenantContext<'_>,
+    now: Timestamp,
     sources: &[String],
 ) -> Result<Option<Duration>, ConnectorError> {
     let tenant = cx.tenant.label.tenant.as_str();
@@ -611,7 +613,6 @@ async fn data_age(
         return Ok(None);
     };
     let client = client(cx)?;
-    let now = Timestamp::now();
     let horizon = now.checked_sub(START_HORIZON).unwrap_or(now);
     let mut starts = Vec::new();
     for pattern in &patterns {

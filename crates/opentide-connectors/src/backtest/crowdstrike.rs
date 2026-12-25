@@ -1065,10 +1065,10 @@ impl Backtester for CrowdstrikeBacktest {
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        now: Timestamp,
         _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
-            let now = Timestamp::now();
             let done = self.job(cx, OLDEST_QUERY, retention_span(now)).await?;
             // A partial or cut answer holds the oldest event of what was read:
             // a shorter retention, and a silent clip. It is "cannot say".
