@@ -20,7 +20,7 @@ use super::value::{
     Literal, Reading, expression, glob, in_both_cases, letters_folded, literally, wild,
 };
 use crate::esql::value::{Ty, number, stored};
-use crate::form::{Constant, Op, Predicate, Term, Unknown};
+use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
 use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure, test};
 use crate::profile::{Given, Lowers};
 use crate::seal::Connective;
@@ -379,8 +379,16 @@ impl<'q> Lower<'q> {
     /// A condition that is not read, as a box where it is written: what is in
     /// it is in the box.
     fn unread(&self, node: &SyntaxNode) -> Predicate {
-        let of = pure(self.text(node), Vec::new()).at(self.s.place(span(node)), self.s.via());
+        let of = self.unread_value(node);
+        let of = of.at(self.s.place(span(node)), self.s.via());
         Predicate::settle(Predicate::truth(of))
+    }
+
+    /// A part that is not read. Its text names fields, so its answer is another
+    /// for each event.
+    fn unread_value(&self, node: &SyntaxNode) -> Term {
+        let row = vec![Argument::Row];
+        Term::boxed(Boxed::new(self.text(node), Why::Unsupported, row))
     }
 
     /// A condition the index is asked, or one a script computes from each
@@ -1029,7 +1037,7 @@ impl<'q> Lower<'q> {
         match node.kind() {
             K::FIELD => match field(node, self.source) {
                 Some((name, optional)) => self.read(&name, optional),
-                None => Val::new(pure(self.text(node), Vec::new()), Ty::Unknown),
+                None => Val::new(self.unread_value(node), Ty::Unknown),
             },
             K::UNARY_EXPRESSION => {
                 let of = inside(node).first().map(|n| self.value(n));
@@ -1047,7 +1055,7 @@ impl<'q> Lower<'q> {
                 let (name, folded) = self.function(node);
                 self.call(&name, folded, &Self::arguments(node))
             }
-            _ => Val::new(pure(self.text(node), Vec::new()), Ty::Unknown),
+            _ => Val::new(self.unread_value(node), Ty::Unknown),
         }
     }
 
