@@ -68,7 +68,7 @@ spec fn of_one(e: Env, f: means::Function, args: Seq<Value>, inner: spec_fn(int,
 }
 
 /// Values none of which is a list, listed one after the other, are they.
-proof fn lemma_flat(of: Seq<Value>)
+pub(super) proof fn lemma_flat(of: Seq<Value>)
     requires
         forall|i: int| 0 <= i < of.len() ==> !((#[trigger] of[i]) is List),
     ensures
@@ -791,7 +791,7 @@ proof fn lemma_alike_reads(v: Value, a: spec_fn(Value) -> Value, b: spec_fn(Valu
 }
 
 /// What is one is not a list of one.
-proof fn lemma_one_is_one(v: Value)
+pub(super) proof fn lemma_one_is_one(v: Value)
     ensures
         one(one(v)) == one(v),
     decreases v,
