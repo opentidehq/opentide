@@ -411,10 +411,9 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   or its shard was lost), with the base it was diffed from; the next night diffs that file from
   that base again, under its new name if it was renamed. One lost shard costs its own files only.
   A file is dropped only when it is gone. After 7 days it is late: it gives way to the others, takes
-  the room a quiet night leaves, and one issue names every late file ("Mutation testing: files no
-  night has finished"; the spec gaps have their own). The report edits that issue each night and
-  closes it when no file is late.
-- **Issues for new survivors only.** A survivor in code the Linux test build leaves out (under a
+  the room a quiet night leaves, and the night's report names it. A night with late files and no
+  finding files them only when no report of its kind is open.
+- **One report a run, of new survivors only.** A survivor in code the Linux test build leaves out (under a
   `cfg` for another platform, `not(test)` or a feature off by default, or a module declared under
   one; code under `cfg(test)` is compiled by the unit tests, so it counts) is listed in the run's
   summary, not filed: no Linux test can catch it. Every other survivor has a key: its file,
@@ -422,11 +421,15 @@ day's merges bring thousands of mutants (5,064 in the 24 hours to 2026-12-03).
   twins (one `==` twice in a function) told apart by their order among all of the file's
   mutants, not the night's. Each issue labelled `mutants` carries its survivors' keys in a hidden
   marker. A survivor whose key an issue holds, open or closed, is never filed again; closing an
-  issue as equivalent keeps it closed. The new ones are grouped by the pull request that wrote
-  their line (`git blame`, the squash merge's `(#N)`) into one issue per pull request, at most ten
-  a night; more than 300 new survivors in a night become one issue, as a broken run is likelier
-  than that many gaps. An issue has room for about 200 rows and holds the keys of those alone: the
-  files of the others are carried, and the next night files them. One report runs at a time.
+  issue as equivalent keeps it closed. The new ones are one issue, "Mutation testing report <date>",
+  by file and function, each file with the pull requests that wrote the lines (`git blame`, the
+  squash merge's `(#N)`): survivors of one function often have one cause, and until 2026-12-25 an
+  issue per pull request made ten or twelve of a night. Past 300 the report says to check the run
+  first, as a broken one is likelier than that many gaps. An issue has room for over 300 rows and
+  holds the keys of those it lists alone: the files of the others are carried, and the next night
+  reports them. The report also names each test that failed the unmutated baseline and passed on a
+  re-run. It is closed once every row has its answer; the next run that finds something opens a new
+  one. One report runs at a time.
 - **A runner shutdown is a memory or disk loss, not the time box.** "The runner has received a
   shutdown signal" in a shard's log, with cargo-mutants' `ERROR interrupted`, is the runner's agent
   dying (out of memory, out of disk), and the upload step never runs, so that shard's outcomes are
@@ -506,8 +509,8 @@ same time boxes, shards and packing, and a base and issues of its own (`nightly_
   `tests/bench/verus.toml`) plus the crate's tests (the seeds above), so a spec-gap shard holds
   fewer mutants than a tests' one; the plan measures them as the other night does
   (`spec-gaps-state` carries the costs and the files the box did not reach).
-- **The issue.** One per pull request, labelled `mutants` like the others, titled
-  **"Spec gap: N mutants of proved code in #N's code verify and pass the tests"**, with a hidden
+- **The issue.** One a run, labelled `mutants` like the tests', titled
+  **"Spec gap report <date>: N gaps in M files"**, with a hidden
   marker of its own (`spec-gap-keys`: a spec gap and a tests' survivor of the same line are two
   findings) and a command that reruns it (`mutants-spec-cargo.sh` as `$CARGO`).
 - **Answering one.** Strengthen the contract until the mutant no longer verifies (the result's
@@ -528,7 +531,7 @@ asks the same of the fuzz replay alone: cargo-mutants mutates a sample of each p
 canary mutant the replay must catch) and judges each by
 `cargo nextest run -p opentide-fuzz --test replay` over the saved inputs and the nightly's corpus. A
 survivor is code the replay reaches without noticing a change, or does not reach. The report lists them
-and files one issue per crate with new survivors, labelled `fuzz-mutants` (the keys of the nightly's
+and files the new ones as one issue, labelled `fuzz-mutants` (the keys of the nightly's
 `mutants` issues are other gaps, so the two never hide each other); an issue is answered as a
 `mutants` one is, with an input or an oracle in the replay in place of a unit test. cargo-mutants'
 `--test-package` judges the mutants but not its baseline, so the workflow runs the replay on the

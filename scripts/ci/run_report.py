@@ -7,7 +7,8 @@ Each family is marked against the last scheduled run of the same workflow: new, 
 failed last time, or did not run last time. The new ones come first.
 
 - A failure on the base branch comments on the open issue that has the workflow's title,
-  or opens one. A pass closes it. An issue a person retitled is theirs: neither.
+  or opens one, never reopening a closed one: whoever handled a night's failures closes its
+  issue. A pass closes it too. An issue a person retitled is theirs: neither.
 - A run on another branch writes to its summary only, and exits 1 when a job failed.
 - With ``--partial-by-hand`` (a workflow whose inputs choose what runs), a pass started
   with Run workflow closes nothing: it may have run one target of fifty.

@@ -490,9 +490,8 @@ class FakeGh:
         self.existing = list(issues)
         self.calls: list[tuple[str, ...]] = []
         self.issues: list[dict[str, Any]] = []
-        #: The open issues by title, and what each was changed to.
+        #: The open issues by title.
         self.open: dict[str, int] = {}
-        self.edits: list[tuple[str, dict[str, Any]]] = []
         self.labels_missing = True
 
     def __call__(self, *argv: str, stdin: str | None = None) -> str:
@@ -502,9 +501,7 @@ class FakeGh:
             if argv[3].endswith("/labels"):
                 self.labels_missing = False
                 return ""
-            if argv[2] == "PATCH":
-                self.edits.append((argv[3], payload))
-                return ""
+            assert argv[2] == "POST", "a report files; it edits and closes nothing"
             self.issues.append(payload)
             return f"https://github.com/o/r/issues/{len(self.issues)}\n"
         if argv[0] == "run" and argv[1] == "download":
@@ -518,7 +515,8 @@ class FakeGh:
             return "mutants\n"
         if argv[1] == "--paginate":
             assert argv[2].endswith("/issues?labels=mutants&state=open&per_page=100")
-            return "".join(f"{n}\n" for title, n in self.open.items() if f'"{title}"' in argv[-1])
+            [asked] = re.findall(r'startswith\("([^"]+)"\)', argv[-1])
+            return "".join(f"{n}\n" for title, n in self.open.items() if title.startswith(asked))
         if "/issues?labels=" in argv[1]:
             page = int(argv[1].rsplit("page=", 1)[1])
             held = self.existing if "state=open" in argv[1] else [*self.existing, *self.closed]
@@ -896,6 +894,7 @@ def night(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
     (plan / nm.PLANNED_FILE).write_text(json.dumps(names), encoding="utf-8")
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setattr(nm, "today", lambda: "2026-12-26")
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     known_bodies = [f"x <!-- mutants-keys: {known_key} -->"]
@@ -935,22 +934,20 @@ def report(night: dict[str, Any], gh: FakeGh | None = None) -> FakeGh:
     return used
 
 
-def test_the_report_files_one_issue_per_pull_request_for_new_survivors_only(
-    night: dict[str, Any],
-) -> None:
+def test_a_run_files_one_issue_with_every_new_survivor(night: dict[str, Any]) -> None:
     gh = report(night)
-    titles = sorted(issue["title"] for issue in gh.issues)
-    assert titles == [
-        "Mutation testing: 1 survivor in #11's code",
-        "Mutation testing: 1 survivor in #12's code",
-    ]
-    bodies = {issue["title"]: issue["body"] for issue in gh.issues}
-    eleven = bodies["Mutation testing: 1 survivor in #11's code"]
-    assert "replace == with != in a" in eleven and "replace > with" not in eleven
-    assert len(nm.KEY_MARKER.findall(eleven)[0].split()) == 1
-    assert all(issue["labels"] == ["mutants"] for issue in gh.issues)
-    # The pull request's title is a code span: `@org/team` mentions nobody.
-    assert "(`fix: b @org/team`)" in bodies["Mutation testing: 1 survivor in #12's code"]
+    [issue] = gh.issues
+    assert issue["title"] == "Mutation testing report 2026-12-26: 2 survivors in 1 file"
+    assert issue["labels"] == ["mutants"]
+    body = issue["body"]
+    # By file, with who wrote the lines, then by function.
+    link = f"https://github.com/o/r/blob/{night['head']}/src/lib.rs"
+    assert f"### [src/lib.rs]({link}): 2\n\nPackage `p`, written in #11, #12.\n" in body
+    assert "| `a` | 2 | `replace == with !=` |\n| `b` | 6 | `replace > with >=` |\n" in body
+    # Neither the reported one nor the Windows one.
+    assert "replace > with <`" not in body and "win.rs" not in body
+    assert len(nm.shown_keys(body, nm.KEY_MARKER)) == 2
+    assert "actions/runs/99" in body
     # The label is created when GitHub says it is missing.
     assert any(call[:4] == ("api", "-X", "POST", "repos/o/r/labels") for call in gh.calls)
     summary = night["summary"].read_text(encoding="utf-8")
@@ -969,8 +966,8 @@ def test_a_carried_file_keeps_its_own_base_and_its_survivors_their_pull_requests
     args = night["args"]
     (args.plan / "bases.json").write_text(json.dumps({"src/lib.rs": args.base}), "utf-8")
     args.base = night["git"]("git", "rev-parse", f"{args.head}~1").strip()
-    titles = sorted(issue["title"] for issue in report(night).issues)
-    assert [title.split(" in ")[1] for title in titles] == ["#11's code", "#12's code"]
+    [issue] = report(night).issues
+    assert "written in #11, #12." in issue["body"]
     state = json.loads((args.state_dir / "state.json").read_text(encoding="utf-8"))
     assert state["pending"] == {"src/lib.rs": night["base"]}
 
@@ -995,14 +992,14 @@ def test_a_night_whose_issue_is_refused_leaves_no_state(night: dict[str, Any]) -
 
     class Refusing(FakeGh):
         def __call__(self, *argv: str, stdin: str | None = None) -> str:
-            if argv[:4] == ("api", "-X", "POST", "repos/o/r/issues") and self.issues:
+            if argv[:4] == ("api", "-X", "POST", "repos/o/r/issues"):
                 raise subprocess.CalledProcessError(1, argv, stderr="gh: Bad Gateway (HTTP 502)")
             return super().__call__(*argv, stdin=stdin)
 
     gh = Refusing(issues=night["known"])
     with pytest.raises(subprocess.CalledProcessError):
         report(night, gh)
-    assert len(gh.issues) == 1 and not (night["args"].state_dir / "state.json").exists()
+    assert not (night["args"].state_dir / "state.json").exists()
 
 
 def test_a_second_report_of_the_same_night_files_nothing(night: dict[str, Any]) -> None:
@@ -1014,7 +1011,8 @@ def test_a_second_report_of_the_same_night_files_nothing(night: dict[str, Any]) 
 def test_the_known_keys_are_read_from_every_page(night: dict[str, Any]) -> None:
     filler = [f"<!-- mutants-keys: {i:016x} -->" for i in range(250)]
     gh = report(night, FakeGh(issues=[*filler, *night["known"]]))
-    assert len(gh.issues) == 2  # the known one, on page 3, is still known
+    [issue] = gh.issues  # the known one, on page 3, is still known
+    assert ": 2 survivors in " in issue["title"]
     pages = [call[1] for call in gh.calls if "/issues?labels=" in call[1]]
     assert [page.rsplit("=", 1)[1] for page in pages] == ["1", "2", "3"]
 
@@ -1025,7 +1023,7 @@ def test_off_development_the_report_files_nothing(night: dict[str, Any], tmp_pat
     args.dry_run_dir = tmp_path / "issues"
     gh = report(night)
     assert gh.issues == [] and gh.calls == []
-    assert sorted(p.name for p in args.dry_run_dir.iterdir()) == ["11.md", "12.md"]
+    assert [p.name for p in args.dry_run_dir.iterdir()] == ["tests.md"]
 
 
 @pytest.mark.parametrize("status", [None, 70])
@@ -1066,34 +1064,31 @@ def test_a_night_no_shard_reported_keeps_the_base(night: dict[str, Any]) -> None
     )
 
 
-def test_one_issue_names_the_files_no_night_had_room_for_until_there_is_none(
-    night: dict[str, Any],
-) -> None:
+def test_the_report_names_the_files_no_night_had_room_for(night: dict[str, Any]) -> None:
     """A large file waited behind small ones for a week, and then only a job's summary said so."""
-    args, title = night["args"], nm.TESTS.late_title
-    later = commit(night["args"].root, {"README.md": "s"}, "later", 1_790_000_200 + 8 * DAY)
+    args = night["args"]
+    later = commit(args.root, {"README.md": "s"}, "later", 1_790_000_200 + 8 * DAY)
     deferred = {"src/big.rs": args.base, "src/new.rs": later}
     (args.plan / nm.DEFERRED_FILE).write_text(json.dumps(deferred), encoding="utf-8")
     (args.plan / nm.PLANNED_FILE).write_text("{}", encoding="utf-8")
     args.head = later
-    everything = [*night["known"], *(i["body"] for i in report(night).issues)]
-    gh = report(night, FakeGh(issues=everything))
-    [issue] = gh.issues
-    assert issue["title"] == title and issue["labels"] == ["mutants"]
+    # In the survivors' report, when there is one.
+    [issue] = report(night).issues
+    title = "Mutation testing report 2026-12-26"
+    assert issue["title"] == f"{title}: 2 survivors in 1 file, 1 file unfinished"
     assert f"| `src/big.rs` | {args.base} |" in issue["body"] and "new.rs" not in issue["body"]
-    # The next night edits it; one with no late file closes it, and opens none.
-    again = FakeGh(issues=everything)
-    again.open = {title: 41, nm.SPEC.late_title: 40}
-    report(night, again)
-    assert again.issues == [] and again.edits[0][0] == "repos/o/r/issues/41"
-    assert "src/big.rs" in again.edits[0][1]["body"]
-    (args.plan / nm.DEFERRED_FILE).write_text("{}", encoding="utf-8")
-    again.edits.clear()
-    report(night, again)
-    assert again.edits == [
-        ("repos/o/r/issues/41", {"state": "closed", "state_reason": "completed"})
-    ]
-    assert again.issues == []
+    # Alone, in one of its own, which holds no key.
+    everything = [*night["known"], issue["body"]]
+    alone = FakeGh(issues=everything)
+    alone.open = {"Spec gap report 2026-12-25: 1 gap in 1 file": 40}
+    [issue] = report(night, alone).issues
+    assert issue["title"] == f"{title}: 1 file unfinished" and "<!--" not in issue["body"]
+    assert "every test of its package" not in issue["body"]
+    # Not while an earlier report of the kind is open.
+    waiting = FakeGh(issues=everything)
+    waiting.open = {"Mutation testing report 2026-12-25: 3 survivors in 1 file": 41}
+    assert report(night, waiting).issues == []
+    assert "1 file(s) no night has finished in 7 days" in night["summary"].read_text("utf-8")
 
 
 def test_a_shard_that_reached_nothing_carries_its_files(night: dict[str, Any]) -> None:
@@ -1129,46 +1124,74 @@ def test_a_label_lookup_that_fails_otherwise_is_an_error() -> None:
         nm.ensure_label(gh, "o/r")
 
 
-def test_too_many_new_survivors_make_one_issue(
+def test_a_report_of_very_many_survivors_says_to_check_the_run(
     night: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    warning = "first check that the run was sound"
+    assert warning not in report(night).issues[0]["body"]
     monkeypatch.setattr(nm, "MAX_NEW", 1)
-    [issue] = report(night).issues
-    assert issue["title"].startswith("Mutation testing: 2 survivors in ")
-    assert len(nm.KEY_MARKER.findall(issue["body"])[0].split()) == 2
+    [issue] = report(night, FakeGh(issues=night["known"])).issues
+    assert warning in issue["body"] and len(nm.shown_keys(issue["body"], nm.KEY_MARKER)) == 2
 
 
-def test_groups_past_the_cap_fold_into_one() -> None:
-    groups = [nm.Group(title=f"t{i}", reference=f"#{i}", mutants=[]) for i in range(12)]
-    merged = nm.merge_groups(groups, 10)
-    assert len(merged) == 10
-    assert merged[-1].reference == "3 more changes" and "#9, #10, #11" in merged[-1].title
+CONTEXT = {
+    "run_url": "u", "window": "a..b", "repo": "o/r", "head": "h", "server": "s", "date": "D",
+}  # fmt: skip
 
 
-CONTEXT = {"run_url": "u", "window": "a..b", "repo": "o/r", "head": "h", "server": "s"}
+def render(mutants: list[Any], keys: dict[str, str], **options: Any) -> tuple[str, str]:
+    return nm.render_report(mutants, keys, CONTEXT, nm.WORDINGS["tests"], **options)
 
 
-def test_a_long_issue_holds_the_keys_of_the_survivors_it_lists_and_no_other() -> None:
+def test_a_long_report_holds_the_keys_of_the_survivors_it_lists_and_no_other() -> None:
     """A key in a hidden marker says "reported": of #2872's 636 survivors, 195 had a row."""
     mutants = [
         nm.Mutant.from_json(entry(f"src/m{n % 50}.rs", n, f"replace x with {n} in f"))
         for n in range(1, 1001)
     ]
     keys = nm.keys(mutants)
-    group = nm.Group(title="t", reference="#1", mutants=mutants)
-    title, body = nm.render_issue(group, keys, CONTEXT, limit=20_000)
+    title, body = render(mutants, keys, limit=20_000)
     assert 19_000 < len(body) <= 20_000
-    rows = [m for m in mutants if f"`{m.description}`" in body]
-    assert 50 < len(rows) < len(mutants)
+    rows = [m for m in mutants if f"`{m.description.removesuffix(' in f')}`" in body]
+    assert 200 < len(rows) < len(mutants)
     assert nm.shown_keys(body, nm.KEY_MARKER) == {keys[m.name] for m in rows}
     assert f"(The first {len(rows)} of 1000:" in body
-    assert title == "Mutation testing: 1000 survivors in #1's code"
-    few = nm.Group(title="t", reference="#1", mutants=mutants[:3])
-    _, body = nm.render_issue(few, keys, CONTEXT)
+    assert title == "Mutation testing report D: 1000 survivors in 50 files"
+    _, body = render(mutants[:3], keys)
     assert "The first" not in body and len(nm.shown_keys(body, nm.KEY_MARKER)) == 3
 
 
-def test_a_survivor_the_issue_has_no_room_for_comes_back_the_next_night(
+def test_a_night_of_three_hundred_survivors_fits_in_one_report() -> None:
+    """The largest night of December had 177, in names of this length."""
+    file = "crates/opentide-connectors/src/platforms/m{}.rs"
+    mutants = [
+        nm.Mutant.from_json(
+            entry(file.format(n % 40), n, "replace assemble_window -> Option<String> with "
+                  f"Some({n}) in Exclusions::assemble_window", fn="Exclusions::assemble_window")
+        )
+        for n in range(1, 301)
+    ]  # fmt: skip
+    _, body = render(mutants, nm.keys(mutants), wrote={m.name: "#5060" for m in mutants})
+    assert len(body) <= 60_000 and len(nm.shown_keys(body, nm.KEY_MARKER)) == 300
+
+
+def test_the_report_puts_the_file_and_the_function_with_the_most_together() -> None:
+    few = nm.Mutant.from_json(entry("src/a.rs", 1, "replace x | y with 0 in f"))
+    many = [
+        nm.Mutant.from_json(entry("src/b.rs", line, f"replace {line} with 0 in {fn}", fn=fn))
+        for line, fn in ((9, "g"), (3, "h"), (5, "g"))
+    ]
+    _, body = render([few, *many], nm.keys([few, *many]))
+    assert body.index("src/b.rs") < body.index("src/a.rs")
+    # A function is named on its first row; a pipe in the code does not split a cell.
+    assert (
+        "| `g` | 5 | `replace 5 with 0` |\n|  | 9 | `replace 9 with 0` |\n"
+        "| `h` | 3 | `replace 3 with 0` |\n" in body
+    )
+    assert "| `f` | 1 | `replace x \\| y with 0` |" in body
+
+
+def test_a_survivor_the_report_has_no_room_for_comes_back_the_next_night(
     night: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The next night's diff starts at this head: only a carried file is tested again."""
@@ -1178,8 +1201,8 @@ def test_a_survivor_the_issue_has_no_room_for_comes_back_the_next_night(
     report(night)
     state = args.state_dir / "state.json"
     assert json.loads(state.read_text(encoding="utf-8"))["pending"] == {}
-    render = nm.render_issue
-    monkeypatch.setattr(nm, "render_issue", lambda *a, **k: render(*a, **k, limit=0))
+    whole = nm.render_report
+    monkeypatch.setattr(nm, "render_report", lambda *a, **k: whole(*a, **k, limit=0))
     report(night, FakeGh(issues=night["known"]))
     assert json.loads(state.read_text(encoding="utf-8"))["pending"] == {"src/lib.rs": args.base}
 
@@ -1187,32 +1210,28 @@ def test_a_survivor_the_issue_has_no_room_for_comes_back_the_next_night(
 def test_a_diff_with_backticks_cannot_close_its_fence() -> None:
     mutant = nm.Mutant.from_json({**entry("src/a.rs", 3, "replace f -> u8 with 0"),
                                   "diff": "-```\n+````x"})  # fmt: skip
-    _, body = nm.render_issue(nm.Group(title="", reference="#1", mutants=[mutant]),
-                              nm.keys([mutant]), CONTEXT)  # fmt: skip
+    _, body = render([mutant], nm.keys([mutant]))
     assert "`````diff\n-```\n+````x\n`````" in body
 
 
-def test_a_flaky_baseline_is_listed_and_filed_once(night: dict[str, Any]) -> None:
+def test_a_flaky_baseline_is_in_the_report_once(night: dict[str, Any]) -> None:
     """A baseline that failed and passed on its re-run reaches a human: a heading in the
-    summary and an issue a test, deduplicated as the survivors' are."""
+    summary and a part of the report, deduplicated as the survivors are."""
     (night["args"].shards / "mutants-shard-1" / "flaky").write_text(
         "opentide-cli::mcp_stdio flaky_one\n", encoding="utf-8"
     )
-    gh = report(night)
-    titles = [issue["title"] for issue in gh.issues]
-    assert "Flaky baseline: opentide-cli::mcp_stdio flaky_one" in titles
+    [first] = report(night).issues
+    assert first["title"].endswith(": 2 survivors in 1 file, 1 flaky test")
+    assert "- `opentide-cli::mcp_stdio flaky_one`" in first["body"]
+    assert len(nm.shown_keys(first["body"], nm.KEY_MARKER)) == 3
     summary = night["summary"].read_text(encoding="utf-8")
     assert "### Flaky baseline" in summary and "mcp_stdio flaky_one" in summary
-    flaky = next(i for i in gh.issues if i["title"].startswith("Flaky baseline"))
-    assert flaky["labels"] == ["mutants"] and len(nm.KEY_MARKER.findall(flaky["body"])) == 1
-    # Still open: not filed again.
-    again = report(night, FakeGh(issues=[*night["known"], *(i["body"] for i in gh.issues)]))
-    assert not any(i["title"].startswith("Flaky baseline") for i in again.issues)
-    assert "already reported" in night["summary"].read_text(encoding="utf-8")
+    # Its report still open: not filed again, by either kind.
+    held = [*night["known"], first["body"]]
+    assert report(night, FakeGh(issues=held)).issues == []
     # Closed as fixed, and back: filed again (the survivors' known keys stay known).
-    flaky_body = flaky["body"]
-    back = report(night, FakeGh(issues=night["known"], closed=[flaky_body]))
-    assert any(i["title"].startswith("Flaky baseline") for i in back.issues)
+    [back] = report(night, FakeGh(closed=held)).issues
+    assert back["title"] == "Mutation testing report 2026-12-26: 1 flaky test"
 
 
 def test_no_flaky_section_when_no_baseline_flaked(night: dict[str, Any]) -> None:
@@ -1600,7 +1619,7 @@ def test_the_spec_report_files_spec_gap_issues_with_their_own_keys(
     gh = FakeGh(issues=night["known"])  # a tests' issue: `mutants-keys`, not this night's marker
     report(night, gh)
     assert gh.issues, "the known tests' survivor does not hide the spec night's"
-    assert all(issue["title"].startswith("Spec gap: ") for issue in gh.issues)
+    assert all(i["title"].startswith("Spec gap report 2026-12-26: ") for i in gh.issues)
     assert all(issue["labels"] == ["mutants"] for issue in gh.issues)
     for issue in gh.issues:
         assert nm.SPEC.pattern.findall(issue["body"]) and not nm.KEY_MARKER.findall(issue["body"])

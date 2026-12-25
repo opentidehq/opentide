@@ -1,8 +1,8 @@
 """Mutation testing of each night's new code (mutants.yml).
 
 The workflow runs cargo-mutants on the Rust lines that changed since the last
-night it tested, never on the whole workspace, and files an issue for each
-survivor nobody has reported yet. Nothing here runs on a pull request.
+night it tested, never on the whole workspace, and files one report a run: an
+issue with every survivor nobody has reported yet. Nothing here runs on a pull request.
 
     plan    The base (the commit the last night tested, from its `mutants-state`
             artifact; without one, the last commit a day before the head), the
@@ -31,8 +31,10 @@ survivor nobody has reported yet. Nothing here runs on a pull request.
             another platform or a feature off by default, or in a module
             declared under one) and those an issue already holds (a hidden key
             per survivor: its file, function and description, not its line),
-            groups the rest by the pull request that wrote their line (git
-            blame) and files one issue per group (`--file-issues`). Writes
+            and files the rest as one issue (`--file-issues`), by file and
+            function, each file with the pull requests that wrote the lines (git
+            blame). The issue also names the tests whose baseline flaked and the
+            files no night has finished in a week. Writes
             `state.json`, the next night's base, the files to carry (those with a
             planned mutant no shard tested, and the plan's deferred ones) and each
             package's cost per mutant (the plan's, updated with the night's
@@ -43,8 +45,8 @@ machinery on the other side of that line: cargo-mutants on the proved functions 
 with `cargo xtask verify -p <crate>` ahead of the tests (scripts/ci/mutants-spec-cargo.sh),
 so that a mutant the proof rejects is caught and one that still verifies AND passes the
 package's tests is a spec gap: the contract says too little about the code. It has its
-own base (`spec-gaps-state`), shards and report, and files issues labelled `mutants`
-titled "Spec gap", with their own hidden marker.
+own base (`spec-gaps-state`), shards and report: an issue labelled `mutants` titled
+"Spec gap report", with a hidden marker of its own.
 
 Survivors never fail the workflow: only an error of this script or of a shard
 does.
@@ -60,6 +62,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import datetime
 import hashlib
 import json
 import math
@@ -89,7 +92,8 @@ DEFERRED_FILE = "deferred.json"
 #: The days after which a carried file goes before the night's own, in half its shards: the
 #: largest never fit behind them.
 FIRST_DAYS = 4
-#: The days after which it is late: it takes the room the others leave, and one issue names it.
+#: The days after which it is late: it takes the room the others leave, and the night's report
+#: names it.
 LATE_DAYS = 7
 #: The label of every issue this files; its hidden keys are the ones already reported.
 LABEL = "mutants"
@@ -108,8 +112,11 @@ class Kind:
     shard_prefix: str
     #: The hidden marker of its issues: `<!-- NAME: key key -->`.
     marker: str
-    #: The title of its one issue on late files, by which the next night finds it.
-    late_title: str
+    #: What the title of its report starts with. run_report.py books a "Spec gap" one on a
+    #: release whose scope is locked.
+    heading: str
+    #: What its report counts, one and several.
+    noun: tuple[str, str]
 
     @property
     def pattern(self) -> re.Pattern[str]:
@@ -119,10 +126,10 @@ class Kind:
 
 #: The tests' night: the unproved code, killed by the package's tests.
 TESTS = Kind("tests", "mutants-state", "mutants-shard", "mutants-keys",
-             "Mutation testing: files no night has finished")  # fmt: skip
+             "Mutation testing report", ("survivor", "survivors"))  # fmt: skip
 #: The spec-gap night: the proved code, killed by the proof or by the tests.
 SPEC = Kind("spec", "spec-gaps-state", "spec-shard", "spec-gap-keys",
-            "Spec gaps: files no night has finished")  # fmt: skip
+            "Spec gap report", ("gap", "gaps"))  # fmt: skip
 KINDS = {kind.name: kind for kind in (TESTS, SPEC)}
 #: The time a shard's mutants are planned to take, in seconds: mutants.yml's
 #: 100-minute box (MUTANTS_MINUTES), less 15 minutes for the build and the
@@ -160,12 +167,10 @@ COSTS_FILE = "costs.json"
 MAX_SHARDS = 16
 #: How far back the base goes without a state: one night.
 FALLBACK_HOURS = 24
-#: The most issues a night files; the other groups go into one more issue.
-MAX_ISSUES = 10
-#: The most late files the issue on them lists.
+#: The most late files a report lists.
 LATE_ROWS = 200
 #: More new survivors than this in one night is a sign of a broken run (a test
-#: suite that stopped running, a build without tests): one issue says so.
+#: suite that stopped running, a build without tests): the report says so.
 MAX_NEW = 300
 #: The exit statuses of a shard that reported: cargo-mutants' success (0),
 #: missed mutants (2), timeouts (3), the time box's interruption (124) and a
@@ -1288,15 +1293,6 @@ def plan(
 # --- Report ----------------------------------------------------------------------
 
 
-@dataclass
-class Group:
-    """The new survivors one pull request (or commit) brought."""
-
-    title: str
-    reference: str
-    mutants: list[Mutant] = field(default_factory=list)
-
-
 def known_keys(
     run_gh: Run,
     repo: str,
@@ -1336,7 +1332,7 @@ def file_keys(survivors: Sequence[Mutant], root: Path, cargo: Run) -> dict[str, 
     return found
 
 
-def group_by_origin(
+def origins(
     mutants: Sequence[Mutant],
     base: str,
     head: str,
@@ -1344,45 +1340,30 @@ def group_by_origin(
     git: Run,
     run_gh: Run,
     bases: Mapping[str, str],
-) -> list[Group]:
-    """The survivors grouped by the pull request that last wrote their line, since the night's
-    base or, in a carried file, since its own (`bases`)."""
+) -> dict[str, str]:
+    """What wrote each survivor's line, by the survivor's name: a pull request (`#12`), or a commit
+    without one. A line older than the night's base (or, in a carried file, than its own: `bases`)
+    has none: the change that made its mutant new is elsewhere."""
     windows = {
         since: set(git("git", "rev-list", f"{since}..{head}").split())
         for since in {base, *bases.values()}
     }
-    groups: dict[str, Group] = {}
-    pulls: dict[str, tuple[str, str]] = {}
+    found: dict[str, str] = {}
+    pulls: dict[str, str] = {}
     for mutant in mutants:
         blame = git("git", "blame", "--porcelain", "-L", f"{mutant.line},{mutant.line}", head,
                     "--", mutant.file)  # fmt: skip
         commit = blame.split(maxsplit=1)[0] if blame else ""
         if commit not in windows[bases.get(mutant.file, base)]:
-            key, origin = "window", ("the night's changes", f"{base[:12]}..{head[:12]}")
-        elif commit in pulls:
-            key, origin = pulls[commit][0], pulls[commit]
-        else:
-            subject = git("git", "show", "-s", "--format=%s", commit).strip()
-            number = SQUASH.search(subject)
-            if number is None:
-                found = run_gh("api", f"repos/{repo}/commits/{commit}/pulls",
-                               "--jq", ".[0].number // empty").strip()  # fmt: skip
-                number_text = found or None
-            else:
-                number_text = number.group(1)
-            title = SQUASH.sub("", subject).strip()
-            origin = (f"#{number_text}", title) if number_text else (commit[:12], title)
-            pulls[commit] = origin
-            key = origin[0]
-        group = groups.setdefault(key, Group(title=origin[1], reference=origin[0]))
-        group.mutants.append(mutant)
-    return sorted(groups.values(), key=lambda g: (-len(g.mutants), g.reference))
-
-
-def _row(mutant: Mutant, repo: str, head: str, server: str) -> str:
-    link = f"{server}/{repo}/blob/{head}/{mutant.file}#L{mutant.line}"
-    description = mutant.description.replace("|", "\\|").replace("`", "'")
-    return f"| `{description}` | [{mutant.file}:{mutant.line}]({link}) | `{mutant.package}` |"
+            continue
+        if commit not in pulls:
+            squash = SQUASH.search(git("git", "show", "-s", "--format=%s", commit).strip())
+            number = squash.group(1) if squash else run_gh(
+                "api", f"repos/{repo}/commits/{commit}/pulls", "--jq", ".[0].number // empty"
+            ).strip()  # fmt: skip
+            pulls[commit] = f"#{number}" if number else commit[:12]
+        found[mutant.name] = pulls[commit]
+    return found
 
 
 def _fenced(text: str, language: str) -> str:
@@ -1399,86 +1380,121 @@ def _code_span(text: str) -> str:
 
 @dataclass(frozen=True)
 class Wording:
-    """What an issue says besides its table, for a report that is not the nightly's
-    (the weekly replay's, `weekly_fuzz.py`): each field replaces the nightly's text."""
+    """What a report says besides its survivors: the nightly's two (`WORDINGS`) and the weekly
+    replay's (`weekly_fuzz.py`)."""
 
-    #: The title, from the group and its count.
-    title: Callable[[Group, int], str]
-    #: The opening paragraph, from the group, its count and the context.
-    intro: Callable[[Group, int, Mapping[str, str]], str]
+    #: What the title starts with.
+    heading: str
+    #: What the title counts, one and several.
+    noun: tuple[str, str]
+    #: The opening paragraph.
+    intro: str
     #: What to do with each survivor.
     advice: str
-    #: The command that runs the group's mutants again.
-    reproduce: Callable[[Group], str]
+    #: The command that runs one file's mutants again, with `<package>` and `<file>` to fill in.
+    reproduce: str
     #: The hidden marker's name: `<!-- NAME: key key -->`.
-    marker: str = "mutants-keys"
+    marker: str
 
 
-def render_issue(
-    group: Group,
+@dataclass(frozen=True)
+class Section:
+    """A part of a report that is not about survivors: flaky baselines, late files."""
+
+    #: What the title says of it.
+    title: str
+    #: Its text, a heading first.
+    text: str
+    #: The keys it reports.
+    keys: tuple[str, ...] = ()
+
+
+def today() -> str:
+    """The date in a report's title (UTC, as the schedules)."""
+    return datetime.datetime.now(datetime.UTC).date().isoformat()
+
+
+def count_of(count: int, noun: tuple[str, str]) -> str:
+    return f"{count} {noun[count != 1]}"
+
+
+def _file_part(
+    file: str, mutants: Sequence[Mutant], context: Mapping[str, str], wrote: Mapping[str, str]
+) -> list[str]:
+    """One file's survivors, by function: a heading that links to the file, and a row a survivor."""
+    link = f"{context['server']}/{context['repo']}/blob/{context['head']}/{file}"
+    writers = sorted({wrote[m.name] for m in mutants if m.name in wrote})
+    written = f", written in {', '.join(writers)}" if writers else ""
+    packages = ", ".join(f"`{p}`" for p in sorted({m.package for m in mutants}))
+    lines = [f"### [{file}]({link}): {len(mutants)}", "", f"Package {packages}{written}.", "",
+             "| Function | Line | Change |", "|---|---|---|"]  # fmt: skip
+    last = None
+    for mutant in mutants:
+        function = _code_span(mutant.function).replace("|", "\\|") if mutant.function else ""
+        change = mutant.description
+        if mutant.function:
+            change = change.removesuffix(f" in {mutant.function}")
+        change = _code_span(change).replace("|", "\\|")
+        lines.append(f"| {function if function != last else ''} | {mutant.line} | {change} |")
+        last = function
+    return [*lines, ""]
+
+
+def render_report(
+    survivors: Sequence[Mutant],
     new_keys: Mapping[str, str],
     context: Mapping[str, str],
+    wording: Wording,
+    wrote: Mapping[str, str] | None = None,
+    sections: Sequence[Section] = (),
     limit: int = 60000,
-    wording: Wording | None = None,
 ) -> tuple[str, str]:
-    """The title and body of the issue for one group's survivors.
+    """The title and body of a run's one issue: every new survivor, by file and function, the file
+    with the most first.
 
     The body holds the key of each survivor it lists, in one marker. Those past `limit` are
     counted, not listed, and stay unreported (`shown_keys`).
     """
-    count = len(group.mutants)
-    plural = "s" if count != 1 else ""
-    if group.reference.startswith("#"):
-        title = f"Mutation testing: {count} survivor{plural} in {group.reference}'s code"
-    else:
-        title = f"Mutation testing: {count} survivor{plural} in {group.reference}"
-    origin = group.reference
-    if group.title:
-        origin += f" ({_code_span(group.title)})"
-    if wording is not None:
-        title = wording.title(group, count)
-    intro = (
-        f"The nightly's mutation testing ([run]({context['run_url']}), "
-        f"{context['window']}) found {count} mutant{plural} of the code that {origin} "
-        "wrote that the package's tests do not catch: each change below builds, and every "
-        "test of the package still passes."
+    per_file = Counter(m.file for m in survivors)
+    ordered = sorted(
+        survivors, key=lambda m: (-per_file[m.file], m.file, m.function, m.line, m.description)
     )
-    advice = (
-        "For each one, either add the test that fails on it, or, if it cannot change "
-        "behaviour (an equivalent mutant), say so here with the reason; an "
-        "`exclude_re` in `.cargo/mutants.toml` keeps a recurring one out "
-        "(`#[mutants::skip]` does not compile here: the workspace has no `mutants` "
-        "dependency). The test belongs in the mutated package: cargo-mutants runs only "
-        "its tests. The `mutants` skill (`.agents/skills/mutants/SKILL.md`) is the "
-        "working loop; `docs/internal/test-strength.md` has the method."
-    )
-    if wording is not None:
-        intro, advice = wording.intro(group, count, context), wording.advice
-    marker = wording.marker if wording is not None else "mutants-keys"
+    count = len(ordered)
+    parts = [section.title for section in sections]
+    if count:
+        files = count_of(len(per_file), ("file", "files"))
+        parts.insert(0, f"{count_of(count, wording.noun)} in {files}")
+    title = f"{wording.heading} {context['date']}: {', '.join(parts)}"
 
     def body_of(shown: Sequence[Mutant]) -> str:
         """The body with these survivors' rows and keys, and no other's."""
-        rows = [_row(m, context["repo"], context["head"], context["server"]) for m in shown]
-        part = Group(group.title, group.reference, list(shown))
-        files, packages = sorted({m.file for m in shown}), sorted({m.package for m in shown})
-        command = "cargo mutants --in-place " + " ".join(
-            [*(f"-p {p}" for p in packages), *(f"-f {f}" for f in files)]
-        )
-        if wording is not None:
-            command = wording.reproduce(part)
-        lines = [intro, "", advice, "", "| Mutant | Line | Package |", "|---|---|---|", *rows]
+        lines = []
+        if count:
+            lines += [wording.intro, "", wording.advice, ""]
+        if count > MAX_NEW:
+            lines += [f"More than {MAX_NEW} at once: first check that the run was sound (a suite "
+                      "that stopped running catches nothing).", ""]  # fmt: skip
+        by_file: dict[str, list[Mutant]] = {}
+        for mutant in shown:
+            by_file.setdefault(mutant.file, []).append(mutant)
+        for file, mutants in by_file.items():
+            lines += _file_part(file, mutants, context, wrote or {})
         if len(shown) < count:
-            lines += ["", f"(The first {len(shown)} of {count}: the others do not fit. No issue "
-                      "holds them, so the next run that finds them files them.)"]  # fmt: skip
-        lines += ["", "Run them again:", "", _fenced(command, "sh")]
-        held = " ".join(dict.fromkeys(new_keys[m.name] for m in shown))
-        return "\n".join(lines) + f"\n\n<!-- {marker}: {held} -->\n"
+            lines += [f"(The first {len(shown)} of {count}: the others do not fit. No issue "
+                      "holds them, so the next run that finds them reports them.)", ""]  # fmt: skip
+        if count:
+            lines += ["Run a file's again:", "", _fenced(wording.reproduce, "sh"), ""]
+        for section in sections:
+            lines += [section.text, ""]
+        lines.append(f"[The run]({context['run_url']}), {context['window']}.")
+        held = dict.fromkeys(new_keys[m.name] for m in shown)
+        held |= dict.fromkeys(key for section in sections for key in section.keys)
+        marker = f"\n\n<!-- {wording.marker}: {' '.join(held)} -->" if held else ""
+        return "\n".join(lines) + marker + "\n"
 
     # A key says "reported": only a survivor whose row the issue shows has one.
-    fits = bisect.bisect_right(
-        range(1, count + 1), limit, key=lambda n: len(body_of(group.mutants[:n]))
-    )
-    shown = group.mutants[:fits]
+    fits = bisect.bisect_right(range(1, count + 1), limit, key=lambda n: len(body_of(ordered[:n])))
+    shown = ordered[:fits]
     body = body_of(shown)
     diffs = [_fenced(m.diff.strip(), "diff") for m in shown if m.diff.strip()]
     if diffs:
@@ -1490,50 +1506,58 @@ def render_issue(
     return title, body
 
 
-def _spec_title(group: Group, count: int) -> str:
-    plural = "s" if count != 1 else ""
-    where = f"{group.reference}'s code" if group.reference.startswith("#") else group.reference
-    verb = "verify" if plural else "verifies"
-    return f"Spec gap: {count} mutant{plural} of proved code in {where} {verb} and pass the tests"
-
-
-def _spec_intro(group: Group, count: int, context: Mapping[str, str]) -> str:
-    plural = "s" if count != 1 else ""
-    origin = group.reference
-    if group.title:
-        origin += f" ({_code_span(group.title)})"
-    return (
-        f"The nightly's spec-gap run ([run]({context['run_url']}), {context['window']}) changed "
-        f"{count} proved function{plural} that {origin} wrote and found each change below "
-        "still verified (`cargo xtask verify -p <crate>` passes) and still passed every test of "
-        "its package: the contract does not say what the code does."
-    )
-
-
-#: What an issue of the spec-gap night says besides its table.
-SPEC_WORDING = Wording(
-    title=_spec_title,
-    intro=_spec_intro,
-    advice=(
-        "For each one, either strengthen the contract so that the mutant no longer verifies (an "
-        "`ensures` that states the result, a `requires` the change would break, a loop "
-        "`invariant` that pins the state), or add the test that fails on it, or, if it cannot "
-        "change behaviour (an equivalent mutant), say so here with the reason; an `exclude_re` in "
-        "`.cargo/mutants.toml` keeps a recurring one out. The `verus` skill "
-        "(`.agents/skills/verus/SKILL.md`) is how a contract is written, the `mutants` skill "
-        "(section on spec gaps) the working loop, and `docs/internal/test-strength.md` the method."
+#: What each kind's report says.
+WORDINGS = {
+    TESTS.name: Wording(
+        heading=TESTS.heading,
+        noun=TESTS.noun,
+        intro=(
+            "Each change below builds, and every test of its package still passes: no test "
+            "notices it. They are new since the last run, or in a file it did not finish."
+        ),
+        advice=(
+            "For each one, either add the test that fails on it, or, if it cannot change "
+            "behaviour (an equivalent mutant), say so here with the reason; an "
+            "`exclude_re` in `.cargo/mutants.toml` keeps a recurring one out "
+            "(`#[mutants::skip]` does not compile here: the workspace has no `mutants` "
+            "dependency). The test belongs in the mutated package: cargo-mutants runs only "
+            "its tests. Survivors side by side in one function often have one cause: a "
+            "missing case. Close this issue once every row has its answer: the next run that "
+            "finds survivors opens a new report. The `mutants` skill "
+            "(`.agents/skills/mutants/SKILL.md`) is the working loop; "
+            "`docs/internal/test-strength.md` has the method."
+        ),
+        reproduce="cargo mutants --in-place -p <package> -f <file>",
+        marker=TESTS.marker,
     ),
-    reproduce=lambda group: (
-        "# the proof first, then the package's tests, as the night runs them\n"
-        'export OPENTIDE_REAL_CARGO="$(command -v cargo)"\n'
-        'export CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"\n'
-        "cargo-mutants mutants --in-place "
-        + " ".join(f"-p {p}" for p in sorted({m.package for m in group.mutants}))
-        + " "
-        + " ".join(f"-f {f}" for f in sorted({m.file for m in group.mutants}))
+    SPEC.name: Wording(
+        heading=SPEC.heading,
+        noun=SPEC.noun,
+        intro=(
+            "Each change below, to a proved function, still verifies (`cargo xtask verify -p "
+            "<crate>` passes) and still passes every test of its package: the contract does not "
+            "say what the code does."
+        ),
+        advice=(
+            "For each one, either strengthen the contract so that the mutant no longer verifies "
+            "(an `ensures` that states the result, a `requires` the change would break, a loop "
+            "`invariant` that pins the state), or add the test that fails on it, or, if it cannot "
+            "change behaviour (an equivalent mutant), say so here with the reason; an `exclude_re` "
+            "in `.cargo/mutants.toml` keeps a recurring one out. Close this issue once every row "
+            "has its answer: the next run that finds gaps opens a new report. The `verus` skill "
+            "(`.agents/skills/verus/SKILL.md`) is how a contract is written, the `mutants` skill "
+            "(section on spec gaps) the working loop, and `docs/internal/test-strength.md` the "
+            "method."
+        ),
+        reproduce=(
+            "# the proof first, then the package's tests, as the night runs them\n"
+            'export OPENTIDE_REAL_CARGO="$(command -v cargo)"\n'
+            'export CARGO="$PWD/scripts/ci/mutants-spec-cargo.sh"\n'
+            "cargo-mutants mutants --in-place -p <package> -f <file>"
+        ),
+        marker=SPEC.marker,
     ),
-    marker=SPEC.marker,
-)
+}
 
 
 def ensure_label(
@@ -1569,86 +1593,51 @@ def file_issue(
     ).strip()  # fmt: skip
 
 
-def keep_late_issue(
-    kind: Kind, late: Mapping[str, str], run_gh: Run, repo: str, run_url: str
-) -> str:
-    """The kind's one issue on the late files (each with its base): opened, edited in place, and
-    closed when no file is late. A line for the summary; empty when there is nothing to say."""
-    found = run_gh(
-        "api", "--paginate", f"repos/{repo}/issues?labels={LABEL}&state=open&per_page=100",
-        "--jq", f".[] | select(.title == {json.dumps(kind.late_title)}) | .number",
-    ).split()  # fmt: skip
-    if not late and not found:
-        return ""
+def late_section(late: Mapping[str, str]) -> Section:
+    """The files (each with its base) that no night has finished for `LATE_DAYS`."""
     rows = [f"| `{file}` | {base} |" for file, base in sorted(late.items())]
     more = [f"\nAnd {len(rows) - LATE_ROWS} more."] if len(rows) > LATE_ROWS else []
-    body = "\n".join([
-        f"No night has finished testing what these files changed since the commit beside them, "
-        f"more than {LATE_DAYS} days ago ([last run]({run_url})). A night with room to spare takes "
-        "them, the oldest first. Each night edits this list, and closes the issue when it is "
-        "empty. To test one by hand (the `mutants` skill has the spec gaps' own command):", "",
+    text = "\n".join([
+        "### Files no night has finished", "",
+        f"What they changed since the commit beside them is untested after {LATE_DAYS} days. A "
+        "night with room to spare takes them, the oldest first, and so does a run started by hand "
+        "(mutants.yml, Run workflow). To test one here (the `mutants` skill has the spec gaps' "
+        "own command):", "",
         _fenced("git diff -M <since> HEAD -- <file> > late.diff\n"
                 "cargo mutants --in-place --in-diff late.diff", "sh"), "",
-        "| File | Since |", "|---|---|", *rows[:LATE_ROWS], *more, "",
+        "| File | Since |", "|---|---|", *rows[:LATE_ROWS], *more,
     ])  # fmt: skip
-    if not found:
-        ensure_label(run_gh, repo)
-        url = file_issue(run_gh, repo, kind.late_title, body)
-        return f"\n[{len(late)} file(s) no night has finished]({url})."
-    change = {"body": body} if late else {"state": "closed", "state_reason": "completed"}
-    run_gh("api", "-X", "PATCH", f"repos/{repo}/issues/{found[0]}", "--input", "-",
-           stdin=json.dumps(change))  # fmt: skip
-    return f"\n{len(late)} file(s) no night has finished: #{found[0]}."
+    return Section(f"{count_of(len(late), ('file', 'files'))} unfinished", text)
 
 
-def flaky_baselines(
-    names: Sequence[str], run_gh: Run, repo: str, run_url: str, file_issues: bool, known: bool
-) -> list[str]:
-    """The summary's "Flaky baseline" section; on development an issue a test, once.
+def report_is_open(run_gh: Run, repo: str, heading: str) -> bool:
+    """Whether a report of this kind waits for its answers."""
+    return bool(run_gh(
+        "api", "--paginate", f"repos/{repo}/issues?labels={LABEL}&state=open&per_page=100",
+        "--jq", f".[] | select(.title | startswith({json.dumps(heading)})) | .number",
+    ).split())  # fmt: skip
 
-    A baseline that failed and passed on its re-run is green, and a warning in a
-    green log reaches no one: the test is an issue labelled `mutants` (the survivors'
-    label; the key hashes the test's name, and only an open issue holds it).
+
+def flaky_section(names: Sequence[str], held: set[str]) -> Section | None:
+    """The tests that failed the unmutated baseline and passed on its re-run, less those an open
+    report names (`held`).
+
+    Such a baseline is green, and a warning in a green log reaches no one. The key hashes the
+    test's name, and only an open issue holds it: a flake closed as fixed that returns is
+    reported again (a survivor's answer keeps: that is `known_keys`' default).
     """
-    if not names:
-        return []
-    lines = ["\n### Flaky baseline\n", "These tests failed the unmutated baseline and passed "
-             "on its re-run; a flaky test is a bug to fix, not to hide:"]  # fmt: skip
-    # Open issues only: a flake closed as fixed that returns is filed again (a survivor's
-    # issue closed as equivalent stays closed: that is `known_keys`' default).
-    held = known_keys(run_gh, repo, state="open") if file_issues or known else set()
-    labelled = False
-    for name in names:
-        key = hashlib.sha256(f"flaky-baseline\n{name}".encode()).hexdigest()[:16]
-        if key in held:
-            lines.append(f"- `{name}` (already reported)")
-        elif file_issues:
-            if not labelled:
-                ensure_label(run_gh, repo)
-                labelled = True
-            body = (f"The nightly's baseline failed `{name}` and passed it on a re-run "
-                    f"({run_url}).\n\n"
-                    "Find why it is nondeterministic (load, ordering, a race) and fix the test or "
-                    "the code; close this issue once fixed.\n\n"
-                    f"<!-- mutants-keys: {key} -->\n")  # fmt: skip
-            url = file_issue(run_gh, repo, f"Flaky baseline: {name}", body)
-            lines.append(f"- [`{name}`]({url})")
-        else:
-            lines.append(f"- `{name}` (not filed: `--file-issues` is off)")
-    return lines
-
-
-def merge_groups(groups: list[Group], limit: int) -> list[Group]:
-    """At most `limit` groups: the smallest ones past it fold into one."""
-    if len(groups) <= limit:
-        return groups
-    kept, rest = groups[: limit - 1], groups[limit - 1 :]
-    other = Group(
-        title=", ".join(g.reference for g in rest),
-        reference=f"{len(rest)} more changes",
-        mutants=[m for g in rest for m in g.mutants],
-    )
-    return [*kept, other]
+    keyed = {name: hashlib.sha256(f"flaky-baseline\n{name}".encode()).hexdigest()[:16]
+             for name in names}  # fmt: skip
+    new = {name: key for name, key in keyed.items() if key not in held}
+    if not new:
+        return None
+    text = "\n".join([
+        "### Flaky baseline", "",
+        "These tests failed on the unchanged code and passed on a re-run. Find why (load, "
+        "ordering, a race) and fix the test or the code:", "", *(f"- `{name}`" for name in new),
+    ])  # fmt: skip
+    noun = ("flaky test", "flaky tests")
+    return Section(count_of(len(new), noun), text, tuple(new.values()))
 
 
 def shard_times(shards: Sequence[Shard], plan_path: Path) -> list[str]:
@@ -1701,9 +1690,9 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
     bases = read_plan(args.plan, BASES_FILE)
     pending = {file: bases.get(file, base) for file in unreached} | deferred
     window = f"{base[:12]}..{head[:12]}"
-    title = "Mutants" if kind is TESTS else "Spec-gap mutants"
+    subject = "Mutants" if kind is TESTS else "Spec-gap mutants"
     lines = [
-        f"## {title} {window}\n",
+        f"## {subject} {window}\n",
         f"{sum(map(len, planned.values()))} mutants planned in {args.shard_count} shard(s): "
         + ", ".join(f"{counts[o]} {o}" for o in OUTCOMES)
         + f", {sum(unreached.values())} not reached. {len(planned) - len(unreached)} file(s) "
@@ -1726,10 +1715,19 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
             )
         )
     lines += shard_times(shards, args.plan / SHARDS_FILE)
-    lines += flaky_baselines(sorted({n for s in shards for n in s.flaky}), run_gh, repo, run_url,
-                             args.file_issues, args.known)  # fmt: skip
-    #: The files with a survivor no issue has room for: the next night finds it again.
-    cramped: set[str] = set()
+    look = args.file_issues or args.known
+    sections: list[Section] = []
+    flaky = sorted({n for s in shards for n in s.flaky})
+    if flaky:
+        lines += ["\n### Flaky baseline\n", *(f"- `{name}`" for name in flaky)]
+        held: set[str] = set()
+        if look:
+            for each in KINDS.values():
+                held |= known_keys(run_gh, repo, marker=each.pattern, state="open")
+        flakes = flaky_section(flaky, held)
+        sections += [flakes] if flakes else []
+    new: list[Mutant] = []
+    all_keys: dict[str, str] = {}
     survivors = [m for m in listed if outcomes.get(m.name) == "missed"]
     if survivors and base:
         metadata = json.loads(
@@ -1742,11 +1740,7 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
         gated = [m for m in survivors if is_gated(m, root, features, cache)]
         survivors = [m for m in survivors if m not in gated]
         all_keys = file_keys(survivors, root, cargo) if survivors else {}
-        known = (
-            known_keys(run_gh, repo, marker=kind.pattern)
-            if args.file_issues or args.known
-            else set()
-        )
+        known = known_keys(run_gh, repo, marker=kind.pattern) if look else set()
         new = [m for m in survivors if all_keys[m.name] not in known]
         survived = "survived" if kind is TESTS else "verified and passed the tests"
         lines.append(
@@ -1754,49 +1748,38 @@ def report(args: argparse.Namespace, run_gh: Run = gh, git: Run = run, cargo: Ru
             f"test build leaves out (a `cfg`), {len(survivors) - len(new)} already "
             f"reported, {len(new)} new."
         )
-        if new:
-            groups = group_by_origin(new, base, head, repo, git, run_gh, bases)
-            if len(new) > MAX_NEW:
-                groups = [Group(title="", reference=window, mutants=new)]
-                lines.append(
-                    f"\nMore than {MAX_NEW} new survivors: one issue, as a broken run "
-                    "(a suite that stopped running) is likelier than that many gaps."
-                )
-            groups = merge_groups(groups, MAX_ISSUES)
-            context = {"run_url": run_url, "window": window, "repo": repo, "head": head,
-                       "server": server}  # fmt: skip
-            if args.file_issues:
-                ensure_label(run_gh, repo)
-            lines.append("")
-            for group in groups:
-                title, body = render_issue(
-                    group, all_keys, context, wording=None if kind is TESTS else SPEC_WORDING
-                )
-                shown = shown_keys(body, kind.pattern)
-                cramped |= {m.file for m in group.mutants if all_keys[m.name] not in shown}
-                if args.file_issues:
-                    url = file_issue(run_gh, repo, title, body)
-                    lines.append(f"- [{title}]({url})")
-                else:
-                    lines.append(f"- {title} (not filed: `--file-issues` is off)")
-                    if args.dry_run_dir is not None:
-                        args.dry_run_dir.mkdir(parents=True, exist_ok=True)
-                        name = re.sub(r"[^A-Za-z0-9]+", "-", group.reference).strip("-")
-                        (args.dry_run_dir / f"{name}.md").write_text(
-                            f"# {title}\n\n{body}", "utf-8"
-                        )
-        for mutant in gated:
-            lines.append(f"- left out by a `cfg`: `{mutant.name}`")
-    if cramped:
-        lines.append(f"\nThe issues have no room for every survivor: {len(cramped)} file(s) with "
-                     "one left out are tested again the next night.")  # fmt: skip
-        pending |= {file: bases.get(file, base) for file in cramped}
-    # Last: a night whose issues GitHub refused leaves no state, and the next one tests it again.
-    if len(missing) < len(shards) or not shards:
+        lines += [f"- left out by a `cfg`: `{mutant.name}`" for mutant in gated]
+    reported = len(missing) < len(shards) or not shards
+    if reported:
+        days = days_since(pending.values(), head, git)
+        late = {file: since for file, since in pending.items() if days[since] > LATE_DAYS}
+        if late:
+            lines.append(f"\n{len(late)} file(s) no night has finished in {LATE_DAYS} days.")
+            # Alone, they wait for the open report's answers: they are a backlog, not a finding.
+            if new or sections or not (look and report_is_open(run_gh, repo, kind.heading)):
+                sections.append(late_section(late))
+    if new or sections:
+        wrote = origins(new, base, head, repo, git, run_gh, bases) if new else {}
+        context = {"run_url": run_url, "window": window, "repo": repo, "head": head,
+                   "server": server, "date": today()}  # fmt: skip
+        title, body = render_report(new, all_keys, context, WORDINGS[kind.name], wrote, sections)
         if args.file_issues:
-            days = days_since(pending.values(), head, git)
-            late = {file: since for file, since in pending.items() if days[since] > LATE_DAYS}
-            lines.append(keep_late_issue(kind, late, run_gh, repo, run_url))
+            ensure_label(run_gh, repo)
+            lines.append(f"\n[{title}]({file_issue(run_gh, repo, title, body)})")
+        else:
+            lines.append(f"\n{title} (not filed: `--file-issues` is off)")
+            if args.dry_run_dir is not None:
+                args.dry_run_dir.mkdir(parents=True, exist_ok=True)
+                (args.dry_run_dir / f"{kind.name}.md").write_text(f"# {title}\n\n{body}", "utf-8")
+        # The files with a survivor the report has no room for: the next night finds it again.
+        shown = shown_keys(body, kind.pattern)
+        cramped = {m.file for m in new if all_keys[m.name] not in shown}
+        if cramped:
+            lines.append(f"\nThe report has no room for every survivor: {len(cramped)} file(s) "
+                         "with one left out are tested again the next night.")  # fmt: skip
+            pending |= {file: bases.get(file, base) for file in cramped}
+    # Last: a night whose issue GitHub refused leaves no state, and the next one tests it again.
+    if reported:
         args.state_dir.mkdir(parents=True, exist_ok=True)
         costs = measured_costs(read_plan(args.plan, COSTS_FILE), shards)
         state = {"schema": STATE_SCHEMA, "sha": head, "base": base, "pending": pending,

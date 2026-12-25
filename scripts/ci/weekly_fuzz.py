@@ -14,8 +14,8 @@ it (epic #2759, #2783). Nothing here runs on a pull request.
                    mutates, the package whose tests judge them (`opentide-fuzz`, its
                    replay) and one anchored regular expression for each mutant.
     mutants-report Reads the shards' `mutants.out` folders (as the nightly's report
-                   does), lists the survivors in the summary and files one issue per
-                   crate with survivors no issue holds yet (`--file-issues`), in the
+                   does), lists the survivors in the summary and files one issue
+                   with those no issue holds yet (`--file-issues`), in the
                    nightly's format and with its dedupe keys, under a label of its own:
                    a mutant the unit tests miss and one the replay misses are
                    different gaps.
@@ -286,8 +286,7 @@ LABEL = "fuzz-mutants"
 KEY_MARKER = re.compile(r"<!-- fuzz-mutants-keys: ([0-9a-f ]+) -->")
 #: Every issue also carries the fuzzing epic's label.
 LABELS = ("area:fuzzing", LABEL)
-#: The most new issues one run files, of each report, until the score is baselined; the rest
-#: fold into the last one.
+#: The most new issues a run files on the differentials; the rest fold into the last one.
 MAX_ISSUES = 3
 #: The epic every issue names.
 EPIC = "#2759"
@@ -489,74 +488,38 @@ def mutants_args(args: argparse.Namespace) -> int:
 
 
 def replay_wording(corpus_run: str) -> Any:
-    """The issue text of a survivor of the replay (the nightly's, reworded)."""
-
-    def title(group: Any, count: int) -> str:
-        plural = "s" if count != 1 else ""
-        return f"Fuzz replay mutation testing: {count} survivor{plural} in {group.reference}"
-
-    def intro(group: Any, count: int, context: Mapping[str, str]) -> str:
-        plural = "s" if count != 1 else ""
-        return (
-            "The weekly mutation testing of the fuzz replay "
-            f"([run]({context['run_url']}), {epic()}) "
-            f"found {count} mutant{plural} of `{group.reference}` that the replay does not catch: "
-            "each change below builds, and every saved input of every target still passes, "
-            f"the nightly's corpus (run {corpus_run or 'none'}) included. Each mutant is judged by "
-            f"`cargo nextest run -p {TEST_PACKAGE} --test replay` and nothing else."
-        )
-
-    def reproduce(group: Any) -> str:
-        crates = sorted({m.package for m in group.mutants})
-        files = sorted({m.file for m in group.mutants})
-        scope = (
-            " ".join(f"--package {c}" for c in crates) + " " + " ".join(f"-f {f}" for f in files)
-        )
-        return (
-            f"OPENTIDE_FUZZ_CORPUS=<the fuzz-corpus artifact of run {corpus_run or 'N'}> \\\n"
-            f"  cargo mutants --in-place {scope} --test-package {TEST_PACKAGE} \\\n"
-            "  -- --test replay"
-        )
-
-    advice = (
-        "For each one, either grow what the replay holds so that it fails on it (a seed in "
-        "`crates/opentide-fuzz/seeds/<target>/`, a known seed with its expected answer in "
-        "`seeds/<target>/known/` for one check's verdict on one construct, an oracle in the "
-        "target, a generator that reaches "
-        "the code), or, if it cannot change behaviour (an equivalent mutant), say so here with "
-        "the reason. A package's own unit tests may already catch it: this is the mutation score "
-        "of the replay alone, the nightly's `mutants` issues are the unit tests'. "
-        "The `mutants` skill (`.agents/skills/mutants/SKILL.md`) is the working loop."
-    )
+    """What the report on the replay's survivors says."""
     return nm.Wording(
-        title=title, intro=intro, advice=advice, reproduce=reproduce, marker="fuzz-mutants-keys"
+        heading="Fuzz replay mutation report",
+        noun=nm.TESTS.noun,
+        intro=(
+            f"The weekly mutation testing of the fuzz replay ({epic()}): each change below builds, "
+            "and every saved input of every target still passes, the nightly's corpus (run "
+            f"{corpus_run or 'none'}) included. Each mutant is judged by "
+            f"`cargo nextest run -p {TEST_PACKAGE} --test replay` and nothing else."
+        ),
+        advice=(
+            "For each one, either grow what the replay holds so that it fails on it (a seed in "
+            "`crates/opentide-fuzz/seeds/<target>/`, a known seed with its expected answer in "
+            "`seeds/<target>/known/` for one check's verdict on one construct, an oracle in the "
+            "target, a generator that reaches "
+            "the code), or, if it cannot change behaviour (an equivalent mutant), say so here with "
+            "the reason. A package's own unit tests may already catch it: this is the mutation "
+            "score of the replay alone, the nightly's `mutants` reports are the unit tests'. "
+            "Close this issue once every row has its answer. "
+            "The `mutants` skill (`.agents/skills/mutants/SKILL.md`) is the working loop."
+        ),
+        reproduce=(
+            f"OPENTIDE_FUZZ_CORPUS=<the fuzz-corpus artifact of run {corpus_run or 'N'}> \\\n"
+            f"  cargo mutants --in-place --package <package> -f <file> --test-package "
+            f"{TEST_PACKAGE} \\\n  -- --test replay"
+        ),
+        marker="fuzz-mutants-keys",
     )
 
 
 def epic() -> str:
     return f"part of {EPIC}"
-
-
-def fold_groups(groups: list[Any], limit: int) -> list[Any]:
-    """At most `limit` groups: the smallest fold into one issue that names its crates."""
-    if len(groups) <= limit:
-        return groups
-    kept, rest = groups[: limit - 1], groups[limit - 1 :]
-    other = nm.Group(
-        title=", ".join(g.reference for g in rest),
-        reference=f"{len(rest)} more crates",
-        mutants=[m for g in rest for m in g.mutants],
-    )
-    return [*kept, other]
-
-
-def group_by_crate(mutants: Sequence[Any]) -> list[Any]:
-    """The survivors by crate, the most first."""
-    groups: dict[str, Any] = {}
-    for mutant in mutants:
-        group = groups.setdefault(mutant.package, nm.Group(title="", reference=mutant.package))
-        group.mutants.append(mutant)
-    return sorted(groups.values(), key=lambda g: (-len(g.mutants), g.reference))
 
 
 def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run) -> int:
@@ -608,39 +571,24 @@ def mutants_report(args: argparse.Namespace, run_gh: Run = gh, cargo: Run = run)
             f"leaves out (a `cfg`), {len(survivors) - len(new)} already reported, {len(new)} new."
         )
         if new:
-            if len(new) > nm.MAX_NEW:
-                groups = [nm.Group(title="", reference=f"{len(new)} crates' mutants", mutants=new)]
-                lines.append(
-                    f"\nMore than {nm.MAX_NEW} new survivors: one issue, as a broken replay "
-                    "(a corpus that did not load) is likelier than that many gaps."
-                )
-            else:
-                groups = fold_groups(group_by_crate(new), MAX_ISSUES)
-            wording = replay_wording(args.corpus_run)
             context = {
                 "run_url": run_url,
-                "window": week_seed(),
+                "window": f"week {week_seed()}",
                 "repo": repo,
                 "head": args.head,
                 "server": server,
+                "date": nm.today(),
             }
+            title, body = nm.render_report(new, all_keys, context, replay_wording(args.corpus_run))
             if args.file_issues:
                 nm.ensure_label(run_gh, repo, LABEL, "Mutants the fuzz replay does not catch")
                 ensure_epic_label(run_gh, repo)
-            lines.append("")
-            for group in groups:
-                title, body = nm.render_issue(group, all_keys, context, wording=wording)
-                if args.file_issues:
-                    url = nm.file_issue(run_gh, repo, title, body, LABELS)
-                    lines.append(f"- [{title}]({url})")
-                else:
-                    lines.append(f"- {title} (not filed: `--file-issues` is off)")
-                    if args.dry_run_dir is not None:
-                        args.dry_run_dir.mkdir(parents=True, exist_ok=True)
-                        name = re.sub(r"[^A-Za-z0-9]+", "-", group.reference).strip("-")
-                        (args.dry_run_dir / f"{name}.md").write_text(
-                            f"# {title}\n\n{body}", "utf-8"
-                        )
+                lines.append(f"\n[{title}]({nm.file_issue(run_gh, repo, title, body, LABELS)})")
+            else:
+                lines.append(f"\n{title} (not filed: `--file-issues` is off)")
+                if args.dry_run_dir is not None:
+                    args.dry_run_dir.mkdir(parents=True, exist_ok=True)
+                    (args.dry_run_dir / "replay.md").write_text(f"# {title}\n\n{body}", "utf-8")
         lines.append("\n<details><summary>Every survivor</summary>\n")
         lines += [f"- `{m.name}`" for m in survivors]
         lines.append("\n</details>")

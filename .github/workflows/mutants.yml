@@ -11,8 +11,8 @@ name: Mutants
 #   still verifies and still passes the tests is a gap in the contract.
 #
 # `plan` lists the mutants of the whole files that fit the night and splits them into shards by
-# each package's measured cost; `shards` runs them, time-boxed; `survivors` files one issue
-# (label `mutants`) per pull request whose new code has a survivor no issue holds. Survivors
+# each package's measured cost; `shards` runs them, time-boxed; `survivors` files one report
+# (an issue labelled `mutants`) a kind, with every survivor no issue holds. Survivors
 # never fail the workflow: a shard's or the report's own error does, and `run-report` keeps the
 # workflow's one issue for it (scripts/ci/run_report.py). Only development's runs
 # file issues and move the bases (the artifacts `mutants-state` and `spec-gaps-state`).
@@ -239,9 +239,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Each kind's shards merged. On development, one issue per pull request whose new code has
-  # survivors that no issue labelled `mutants` holds (open or closed: closing one as
-  # equivalent keeps it closed), and the kind's next base: the head, and the files the night
+  # Each kind's shards merged. On development, one issue a kind with every survivor that no
+  # issue labelled `mutants` holds (open or closed: closing one as equivalent keeps it closed), and the kind's next base: the head, and the files the night
   # did not finish, a failed shard's included (none when no shard reported, so the next night
   # tests the window again).
   survivors:
@@ -257,7 +256,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      issues: write # an issue per pull request with new survivors
+      issues: write # one report a kind
     env:
       GH_TOKEN: ${{ github.token }}
       # Only development's nights file issues: a Run workflow on another branch tests and
