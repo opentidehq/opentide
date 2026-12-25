@@ -767,7 +767,7 @@ async fn delete_staged(
         Err(Failure::Tenant(error)) => return Err(tenant_failure(error)),
         Err(Failure::Api(error)) if deploy::rule_not_found(&error) => {
             match listed(client, id).await? {
-                Shown::Gone => Retired::Gone,
+                Shown::Gone => Retired::Gone.deleted_if(error.earlier_copy_may_have_run),
                 Shown::Listed => {
                     return Err(failed(format!(
                         "{}; the instance still lists the rule",

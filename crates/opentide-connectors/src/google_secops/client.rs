@@ -210,6 +210,9 @@ pub struct ApiError {
     pub status: String,
     /// Google's `error.message`, or a description of the answer.
     pub message: String,
+    /// An earlier copy of the request may have run
+    /// ([`Answer::earlier_copy_may_have_run`]).
+    pub earlier_copy_may_have_run: bool,
 }
 
 impl std::fmt::Display for ApiError {
@@ -396,12 +399,19 @@ where
     // must not hold the run forever.
     let mut sends = Resends::new(RESENDS, 0, resend_unavailable);
     let mut last = None;
+    let mut may_have_run = false;
     loop {
         match sends.next(last.take()) {
-            Step::Send { last: true } => return send().await,
+            Step::Send { last: true } => {
+                let mut reply = send().await?;
+                reply.answer.earlier_copy_may_have_run |= may_have_run;
+                return Ok(reply);
+            }
             Step::Send { last: false } => {
-                let reply = send().await?;
+                let mut reply = send().await?;
                 let status = reply.answer.status;
+                reply.answer.earlier_copy_may_have_run |= may_have_run;
+                may_have_run |= crate::retry::answer_may_have_run(status);
                 if status != 429 && !(resend_unavailable && status == 503) {
                     return Ok(reply);
                 }
@@ -655,6 +665,7 @@ impl<'a> Client<'a> {
             http_status: answer.status,
             status,
             message,
+            earlier_copy_may_have_run: answer.earlier_copy_may_have_run,
         };
         if answer.status >= 300 {
             let (status, message) = error_of(&answer);
@@ -868,6 +879,7 @@ impl<'a> Client<'a> {
                 http_status: 200,
                 status: String::new(),
                 message: format!("the rule list cannot be read: {why}"),
+                earlier_copy_may_have_run: false,
             })
         };
         for _ in 0..LIST_PAGES {
@@ -957,6 +969,7 @@ impl<'a> Client<'a> {
                 http_status: 200,
                 status: String::new(),
                 message: "the answer holds no search result".to_owned(),
+                earlier_copy_may_have_run: false,
             }));
         }
         Ok(UdmSearch::from_json(&answer))
@@ -1219,6 +1232,7 @@ mod tests {
         use super::error_of;
         let said = |status: u16, body: &str| {
             error_of(&crate::answer::Answer {
+                earlier_copy_may_have_run: false,
                 status,
                 content_type: Some("application/json".to_owned()),
                 body: body.as_bytes().to_vec(),
@@ -1277,6 +1291,7 @@ mod tests {
     fn reply(status: u16, retry_after: Option<&str>, body: &str) -> Reply {
         Reply {
             answer: Answer {
+                earlier_copy_may_have_run: false,
                 status,
                 content_type: Some("application/json".to_owned()),
                 body: body.as_bytes().to_vec(),
@@ -1371,6 +1386,7 @@ mod tests {
 
     fn answer_of(body: &str) -> crate::answer::Answer {
         crate::answer::Answer {
+            earlier_copy_may_have_run: false,
             status: 429,
             content_type: Some("application/json".to_owned()),
             body: body.as_bytes().to_vec(),
@@ -1436,6 +1452,7 @@ mod tests {
     #[test]
     fn api_errors_display_the_request_status_and_message() {
         let error = ApiError {
+            earlier_copy_may_have_run: false,
             method: "DELETE".to_owned(),
             path: "rules/ru_1".to_owned(),
             http_status: 400,

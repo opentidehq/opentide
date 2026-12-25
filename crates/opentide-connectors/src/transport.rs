@@ -412,6 +412,7 @@ pub struct Response {
     elapsed: Duration,
     reading: Duration,
     body: Result<Vec<u8>, TransportFailure>,
+    earlier_copy_may_have_run: bool,
 }
 
 impl std::fmt::Debug for Response {
@@ -427,6 +428,7 @@ impl std::fmt::Debug for Response {
             Ok(body) => debug.field("body_bytes", &body.len()),
             Err(failure) => debug.field("body_failure", &failure.kind()),
         };
+        debug.field("earlier_copy_may_have_run", &self.earlier_copy_may_have_run);
         debug.finish()
     }
 }
@@ -448,7 +450,22 @@ impl Response {
             elapsed,
             reading,
             body,
+            earlier_copy_may_have_run: false,
         }
+    }
+
+    /// Whether an earlier copy of this request, which
+    /// [`HttpClient`](crate::HttpClient) sent again, may have run on the
+    /// tenant: a gateway answered it (408, 502, 503 or 504). A `404` to a
+    /// `DELETE` then may be that copy's work. `false` for the first send, and
+    /// after copies that were not taken (never sent, or a `429`).
+    pub fn earlier_copy_may_have_run(&self) -> bool {
+        self.earlier_copy_may_have_run
+    }
+
+    /// Says an earlier copy of the request may have run.
+    pub(crate) fn mark_earlier_copy(&mut self, may_have_run: bool) {
+        self.earlier_copy_may_have_run = may_have_run;
     }
 
     /// How long reading its body took.

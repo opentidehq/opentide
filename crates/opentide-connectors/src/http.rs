@@ -322,14 +322,26 @@ impl HttpClient {
         // allows. The last send that can be made takes the request.
         let mut sends = retry.resends(idempotent);
         let mut last = None;
+        // Whether a send made so far may have run on the tenant.
+        let mut may_have_run = false;
+        let marked = |outcome: Result<Response, TransportFailure>, earlier: bool| {
+            outcome.map(|mut response| {
+                response.mark_earlier_copy(earlier);
+                response
+            })
+        };
+        // A failure is unsent only when no copy before it was taken either.
+        let failed_send = |failure: TransportFailure, earlier: bool| {
+            let mut failed = unsent(failure);
+            failed.unsent &= !earlier;
+            failed
+        };
         loop {
             match sends.next(last.take()) {
                 Step::Send { last: true } => {
-                    return self
-                        .attempt(request, cancel)
-                        .await
-                        .map_err(failed)?
-                        .map_err(unsent);
+                    let outcome = self.attempt(request, cancel).await.map_err(failed)?;
+                    return marked(outcome, may_have_run)
+                        .map_err(|failure| failed_send(failure, may_have_run));
                 }
                 Step::Send { last: false } => {
                     let outcome = self
@@ -337,14 +349,18 @@ impl HttpClient {
                         .await
                         .map_err(failed)?;
                     let ended = retry_outcome(&outcome).ended(jiff::Timestamp::now());
-                    last = Some((ended, outcome));
+                    let earlier = may_have_run;
+                    may_have_run |= retry_outcome(&outcome).may_have_run();
+                    last = Some((ended, (marked(outcome, earlier), earlier)));
                 }
                 Step::Wait(delay) => tokio::select! {
                     biased;
                     () = cancel.cancelled() => return Err(failed(ConnectorError::Cancelled)),
                     () = tokio::time::sleep(crate::deadline::duration(delay)) => {}
                 },
-                Step::Stop(outcome) => return outcome.map_err(unsent),
+                Step::Stop((outcome, earlier)) => {
+                    return outcome.map_err(|failure| failed_send(failure, earlier));
+                }
             }
         }
     }
@@ -431,6 +447,7 @@ pub struct SendFailure {
     pub error: ConnectorError,
     /// The request never left: its connection could not be made, or the
     /// tenant's certificate was refused, so the tenant did nothing with it.
+    /// `false` when an earlier copy of it, sent again, may have been taken.
     pub unsent: bool,
 }
 

@@ -38,8 +38,8 @@ use serde::Deserialize;
 
 use crate::answer::Answer;
 use crate::connector::{
-    BoxFuture, Completeness, DeployOutcome, DeployRequest, Deployer, Operation, Platform, Prober,
-    QueryOutcome, QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete,
+    BoxFuture, Completeness, Deletion, DeployOutcome, DeployRequest, Deployer, Operation, Platform,
+    Prober, QueryOutcome, QueryRequest, QueryRunner, Retired, Row, SetupFinding, StagedDelete,
     TenantContext, TimeWindow, columns_of, flatten, kept_delete, probe_verdict,
 };
 use crate::error::ConnectorError;
@@ -899,22 +899,22 @@ impl<'a> Client<'a> {
             .await
     }
 
-    /// Deletes the rule of *kind* *permit* is for: `true` for a 200 or 204 (it was
-    /// deleted), `false` for the vendor's own 404 (the tenant does not hold it).
+    /// Deletes the rule of *kind* *permit* is for: a 200 or 204 deleted it, and
+    /// the vendor's own 404 says the tenant does not hold it ([`Deletion`]).
     pub async fn delete_rule(
         &self,
         kind: Kind,
         permit: DeletePermit,
-    ) -> Result<bool, ConnectorError> {
+    ) -> Result<Deletion, ConnectorError> {
         let rule_id = permit.id().to_owned();
         let answer = self.send_delete(kind, permit).await?;
         if matches!(answer.status, 200 | 204) {
-            return Ok(true);
+            return Ok(Deletion::Deleted);
         }
         // Only the vendor's own "no such rule" is already gone; any other 404
         // (a page, an empty answer) is the route's.
         if answer.status == 404 && is_rule_not_found(&answer) {
-            return Ok(false);
+            return Ok(Deletion::confirmed_gone(answer.earlier_copy_may_have_run));
         }
         Err(self.http_error(&answer, &format!("Could not delete rule {rule_id}")))
     }
@@ -1600,7 +1600,7 @@ impl Deployer for HarfangLab {
                         return kept_delete("HarfangLab rule", id, (tenant, None), why);
                     }
                 };
-                gone = !client.delete_rule(kind, permit).await?;
+                gone = client.delete_rule(kind, permit).await? == Deletion::AlreadyGone;
             } else {
                 client.put_sigma_rule(&request.rule_id, &rule).await?;
             }

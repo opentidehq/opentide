@@ -26,7 +26,7 @@ use yara_x_parser::ast::{AST, MetaValue};
 
 use super::{Client, PLATFORM, YARA, is_rule_not_found, settle, status_entry};
 use crate::connector::{
-    AuditError, AuditFailure, DeployError, DeployEvent, DeployFailure, DeployOutcome,
+    AuditError, AuditFailure, Deletion, DeployError, DeployEvent, DeployFailure, DeployOutcome,
     DeployRequest, DeployScope, Operation, RULE_GONE, TenantContext, TenantState,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
@@ -660,13 +660,16 @@ pub(super) async fn deploy(
             }
             Target::Delete(permit) => {
                 let id = permit.id().to_owned();
-                if client.delete_rule(super::Kind::Yara, permit).await? {
+                let deletion = client.delete_rule(super::Kind::Yara, permit).await?;
+                if deletion == Deletion::Deleted {
                     noted(cache, tenant, &id, None);
                     Ok(Sent::Done(DeployOutcome::new(Some(id), Operation::Delete)))
                 } else {
                     proven_gone(client, cache, source, &id).await?;
                     let mut gone = DeployOutcome::new(None, Operation::Delete);
-                    gone.events.push(DeployEvent::new(RULE_GONE));
+                    if deletion == Deletion::AlreadyGone {
+                        gone.events.push(DeployEvent::new(RULE_GONE));
+                    }
                     Ok(Sent::Gone(gone))
                 }
             }

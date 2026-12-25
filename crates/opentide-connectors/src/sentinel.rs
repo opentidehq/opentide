@@ -91,6 +91,9 @@ pub struct ArmError {
     pub code: String,
     /// ARM's `error.message`, else the answer's text.
     pub message: String,
+    /// An earlier copy of the request may have run
+    /// ([`Answer::earlier_copy_may_have_run`]).
+    pub earlier_copy_may_have_run: bool,
 }
 
 /// The Sentinel connector.
@@ -220,6 +223,7 @@ impl Sentinel {
         }
         let (code, message) = arm_error(&answer);
         Ok(Err(ArmError {
+            earlier_copy_may_have_run: answer.earlier_copy_may_have_run,
             method: method.to_string(),
             url: url.split('?').next().unwrap_or_default().to_owned(),
             status: answer.status,
@@ -1099,7 +1103,15 @@ impl Deployer for Sentinel {
                             return kept_delete("Sentinel rule", id, (tenant, None), why);
                         }
                     };
-                    self.delete(cx, permit).await?.map_err(refused)?;
+                    match self.delete(cx, permit).await? {
+                        // Gone after a copy of the `DELETE` that may have
+                        // run: that copy deleted it (#5153).
+                        Err(error)
+                            if error.earlier_copy_may_have_run
+                                && error.status == 404
+                                && rule_not_found(&error, &request.rule_id) => {}
+                        deleted => deleted.map_err(refused)?,
+                    }
                 }
                 return Ok(DeployOutcome {
                     id_change: None,
@@ -1421,7 +1433,9 @@ impl Sentinel {
                 None,
             )
             .into()),
-            Err(error) if error.status == 404 && rule_not_found(&error, id) => Ok(Retired::Gone),
+            Err(error) if error.status == 404 && rule_not_found(&error, id) => {
+                Ok(Retired::Gone.deleted_if(error.earlier_copy_may_have_run))
+            }
             Err(error) => Err(retire_refused(cx, error)),
         }
     }
@@ -1462,6 +1476,7 @@ mod tests {
 
     fn arm(code: &str, message: &str) -> ArmError {
         ArmError {
+            earlier_copy_may_have_run: false,
             method: "GET".into(),
             url: "https://management.azure.com/x".into(),
             status: 404,

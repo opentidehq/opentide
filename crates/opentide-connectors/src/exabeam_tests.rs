@@ -25,6 +25,7 @@ fn object(value: serde_json::Value) -> Object {
 fn reply(status: u16, body: &str) -> Reply {
     Reply {
         answer: Answer {
+            earlier_copy_may_have_run: false,
             status,
             content_type: Some("application/json".to_owned()),
             body: body.as_bytes().to_vec(),
