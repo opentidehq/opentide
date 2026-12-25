@@ -1640,13 +1640,6 @@ impl Offsets {
     /// `false` where it stops short: the text is longer than `limit` bytes,
     /// or the texts written are longer than `budget` leaves.
     #[expect(clippy::too_many_lines, reason = "most of it is its proof")]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(
-            clippy::needless_late_init,
-            reason = "each branch proves its value in a ghost block, which a build erases"
-        )
-    )]
     #[verus_spec(r =>
         ensures
             r ==> final(self).view() == resolve(old(self).view(), name@, substitute(texts(items@))),
@@ -2592,13 +2585,16 @@ mod tests {
             .map(|(e, _)| e.as_string())
     }
 
+    /// Lists, a condition on them, and what Falco compiles.
+    type Case<'c> = (&'c [(&'c str, &'c [&'c str])], &'c str, Option<&'c str>);
+
     /// What Falco 0.45.2 gives as `condition_compiled` (`falco -L`) for these
     /// lists and conditions; `None` where it refuses the rule.
     #[test]
     fn a_condition_is_the_text_falco_compiles() {
         let nested: &[(&str, &[&str])] =
             &[("L1", &["a"]), ("L2", &["L1", "b"]), ("L3", &["L2", "c"])];
-        let cases: &[(&[(&str, &[&str])], &str, Option<&str>)] = &[
+        let cases: &[Case<'_>] = &[
             (nested, "proc.name in (L3)", Some("proc.name in (L1, b, c)")),
             (nested, "proc.name in (L2)", Some("proc.name in (a, b)")),
             // Defined again: the list keeps its place, and may name a list
@@ -2687,7 +2683,7 @@ mod tests {
         let (expr::Expr::And(parts, _), 0) = crate::condition_with(source, &lists).unwrap() else {
             panic!("a chain")
         };
-        let text = |s: expr::Span| source[s.start..s.end].trim();
+        let text = |s: expr::Span| source.get(s.start..s.end).unwrap().trim();
         assert_eq!(text(parts[0].span()), "proc.name in (L)");
         assert_eq!(text(parts[1].span()), "evt.num = 1");
         let expr::Expr::Binary { right, .. } = &parts[0] else {
@@ -2710,8 +2706,8 @@ mod tests {
         assert_eq!((whole.start, whole.end), (0, fragment.len() + shift));
         let last = parts.last().unwrap().span();
         assert_eq!(
-            &fragment[last.start - shift..last.end - shift],
-            "evt.num = 1"
+            fragment.get(last.start - shift..last.end - shift),
+            Some("evt.num = 1")
         );
         let refused = crate::condition_with("evt.num = 1 and proc.name in (bad)", &lists);
         let at = refused.unwrap_err().offset;

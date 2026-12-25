@@ -1039,6 +1039,10 @@ proof fn lemma_heard(w: World, of: Predicate, p: means::Predicate, d: Definition
     }
 }
 
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "Verus wants the generics of a type invariant's impl to be named"
+)]
 impl<'q> Work<'q> {
     #[verifier::type_invariant]
     spec fn loaded(self) -> bool {
