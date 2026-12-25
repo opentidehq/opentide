@@ -32,7 +32,7 @@ CARGO = """#!/bin/sh
 echo "cargo $*" >> "$CALLS"
 out="${CARGO_TARGET_DIR:-target}"
 case "$*" in
-  *opentide-wasm*) file="$out/wasm32-unknown-unknown/wasm-web/opentide_wasm.wasm" ;;
+  *opentide-wasm*) file="$out/wasm32-unknown-unknown/release/opentide_wasm.wasm" ;;
   *opentide-lsp*) file="$out/wasm32-wasip1/wasi-lsp/opentide-lsp.wasm" ;;
   *opentide-cli*) file="$out/wasm32-wasip1/wasi/opentide-cli.wasm" ;;
   *) exit 0 ;;
