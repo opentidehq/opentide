@@ -498,7 +498,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("kql.rs"),
-            0x19d5_4365_372c_1364,
+            0x73fe_61b7_0031_72ee,
             |written| {
                 for bytes in buffers(1_500, 0x3164_0000_0006) {
                     written.add(&super::query(&mut Unstructured::new(&bytes)));

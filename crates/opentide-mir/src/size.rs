@@ -495,7 +495,7 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
 )]
 pub(crate) fn hold_test(
     budget: &Budget,
-    by: Comparison,
+    by: Comparison<'_>,
     tested: &Value,
     values: &Vec<Value>,
 ) -> Result<(), Ended> {
@@ -924,7 +924,7 @@ pub(crate) fn hold_call(
     let read = long(&args[0]).saturating_mul(with) / 1024;
     let (read, texts) = match of {
         Function::IndexOf | Function::Split => (read, 0),
-        Function::Replace { .. } => {
+        Function::Replace { dialect: None, .. } => {
             let by = if args.len() > 2 { long(&args[2]) } else { 0 };
             (
                 read,

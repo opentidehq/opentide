@@ -570,11 +570,12 @@ fn by_day(runs: &[Run], window: &Window) -> Vec<u32> {
 }
 
 /// The bin width of a folded replay that counts instead of reading rows: the
-/// rule's `every`, when a run's count is the sum of whole bins and nothing but
-/// the count is needed. A cron schedule has no `every`: its bin is the widest
-/// that divides a day and starts and ends every read of `runs`, the schedule's
-/// over the window (an hour for `0 * * * *` over an hour, 15 minutes for
+/// rule's `every`, when a run's count is the sum of whole bins (both ends of its
+/// read are on the grid) and nothing but the count is needed. A cron schedule
+/// has no `every`: its bin is the widest that divides a day and starts and ends
+/// every read of `runs`, the schedule's over the window (an hour for `0 * * * *` over an hour, 15 minutes for
 /// `*/45 * * * *`, a minute for `17 * * * *`). `None` reads rows.
+// unproved(pending #5281)
 fn bin_width(
     extracted: &Extracted,
     limits: Limits,
@@ -587,18 +588,23 @@ fn bin_width(
             every,
             lookback,
             delay,
+            // The end instant is the start of a bin the run reads no more of.
+            end_inclusive: false,
             ..
         } => (every, lookback, delay),
         Schedule::Cron { .. } => {
             let width = cron_bin(runs)?;
             return (folded && counts_only && limits.max_span >= width).then_some(width);
         }
-        Schedule::Recurrence { .. } | Schedule::Streaming { .. } => return None,
+        Schedule::Interval { .. } | Schedule::Recurrence { .. } | Schedule::Streaming { .. } => {
+            return None;
+        }
     };
     let width = nanos(*every);
     let aligned = width > 0
         && DAY_NANOS % width == 0
-        && nanos(lookback.saturating_add(*delay)) % width == 0
+        && nanos(*lookback) % width == 0
+        && nanos(*delay) % width == 0
         && nanos(limits.max_span) >= width;
     (folded && counts_only && aligned).then_some(*every)
 }
@@ -1316,6 +1322,27 @@ mod tests {
             case.plan().queries[0].request,
             PlannedRequest::Bins(_)
         ));
+    }
+
+    /// A bin counts at its start, so a read that ends inside one would count
+    /// what the platform left for a later run (#5376).
+    #[test]
+    fn a_read_that_ends_inside_a_bin_reads_rows() {
+        let reads_rows = |schedule: Extracted| {
+            matches!(
+                Case::new(schedule, QueryShape::RowWise).plan().queries[0].request,
+                PlannedRequest::Rows(_)
+            )
+        };
+        // Sentinel every 10 minutes over 15, 5 minutes late: [t - 20, t - 5).
+        assert!(reads_rows(interval(10 * MIN, 15 * MIN, 5 * MIN)));
+        // Elastic reads its end instant too: the bin that starts there is not
+        // its own.
+        let mut closed = interval(5 * MIN, 5 * MIN, Duration::ZERO);
+        closed.schedule = closed.schedule.with_end_inclusive();
+        assert!(reads_rows(closed));
+        // On both edges: counted.
+        assert!(!reads_rows(interval(10 * MIN, 20 * MIN, 10 * MIN)));
     }
 
     #[test]
