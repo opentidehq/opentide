@@ -625,6 +625,7 @@ pub open spec fn function_opens(f: Function) -> Opens {
     match f {
         Function::Lower { case } | Function::Upper { case } => open_in(case),
         Function::Length { unit } | Function::Substring { unit } => open_in(unit),
+        Function::Concat { missing } => open_in(missing),
         Function::Trim { side, .. } => open_in(side),
         Function::Replace { dialect, case, first } => pattern_opens(dialect) + open_in(case)
             + open_in(first),

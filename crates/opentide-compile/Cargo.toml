@@ -22,6 +22,8 @@ opentide-esql.workspace = true
 opentide-kql.workspace = true
 # `syntax_tree`: the Splunk risk-index read of the backtest's unsupported kinds (#3716).
 opentide-spl.workspace = true
+# The alert level of the detection MIR, which every platform's block is read into (#4523).
+opentide-lower.workspace = true
 opentide-schema.workspace = true
 # generate docs: the catalogue checks each object against its model's constraints.
 garde.workspace = true

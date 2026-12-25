@@ -11,6 +11,7 @@
 //!
 //! `OPENTIDE_FUZZ_TARGET=<name>` limits a run to one target.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
@@ -23,13 +24,16 @@ use opentide_fuzz::{Target, all, expected, find, random};
 /// watchdog allows an input the same.
 const BUDGET: Duration = random::INPUT_DEADLINE;
 
-/// Runs `target` on `bytes`; what it panicked with, when it did.
-fn attempt(target: &Target, bytes: &[u8]) -> Option<String> {
+/// Runs `target` on `bytes`; what it panicked with, when it did, and how long
+/// it ran (not counting its wait for a target that runs alone).
+fn attempt(target: &Target, bytes: &[u8]) -> (Option<String>, Duration) {
+    let started = Cell::new(Instant::now());
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let mut u = arbitrary::Unstructured::new(bytes);
-        let _ = target.call(&mut u);
+        let _ = target.call_after(&mut u, || started.set(Instant::now()));
     }));
-    outcome.err().map(|payload| {
+    let took = started.get().elapsed();
+    let panicked = outcome.err().map(|payload| {
         payload
             .downcast_ref::<String>()
             .cloned()
@@ -39,7 +43,8 @@ fn attempt(target: &Target, bytes: &[u8]) -> Option<String> {
                     .map(|text| (*text).to_owned())
             })
             .unwrap_or_else(|| "a panic with no message".to_owned())
-    })
+    });
+    (panicked, took)
 }
 
 /// What a replay found: the files that panicked or ran past the budget, and
@@ -61,9 +66,7 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
         // fault class `known.toml` lists does not fail them. A regression
         // reproduces a bug that was fixed: it is strict.
         let _scope = Scope::enter(target.name, input.path.starts_with(&regressions));
-        let started = Instant::now();
-        let panicked = attempt(target, &input.bytes);
-        let took = started.elapsed();
+        let (panicked, took) = attempt(target, &input.bytes);
         outcome.ran += 1;
         if slowest.is_none_or(|(longest, _)| took > longest) {
             slowest = Some((took, input.path.as_path()));
@@ -92,7 +95,7 @@ fn replay(target: &Target, inputs: &[Input], known: &[Known]) -> Outcome {
             .unwrap_or_else(|error| panic!("known.toml: {}: {error}", path.display()));
         // A known input is strict: it must still fail, tolerated class or not.
         let _scope = Scope::enter(target.name, true);
-        if attempt(target, &bytes).is_none() {
+        if attempt(target, &bytes).0.is_none() {
             outcome.mended.push(format!(
                 "{} (issue #{}) no longer fails: move it to regressions/{}/ and remove its \
                  row from known.toml",
@@ -274,7 +277,9 @@ fn reproduced(target: &Target, class: &known::Class, rows: &[Known]) -> bool {
         .any(|row| {
             let bytes = std::fs::read(row.path()).unwrap_or_default();
             let _scope = Scope::enter(target.name, true);
-            attempt(target, &bytes).is_some_and(|message| carries(&message, &class.code))
+            attempt(target, &bytes)
+                .0
+                .is_some_and(|message| carries(&message, &class.code))
         })
 }
 

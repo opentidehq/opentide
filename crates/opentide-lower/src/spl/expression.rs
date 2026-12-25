@@ -105,9 +105,24 @@ pub(super) enum Grammar {
 }
 
 /// An undecided comparison is false, in both grammars, but for an order that
-/// `search` negates.
+/// `search` negates. A pattern reads a number as its text, which every field
+/// of Splunk is.
 pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
-    Predicate::test(of, op, vec![value], Truth::False)
+    let on_text = matches!(
+        op,
+        Op::Prefix(_)
+            | Op::Suffix(_)
+            | Op::Contains(_)
+            | Op::Glob(..)
+            | Op::Regex(..)
+            | Op::Word(..)
+    );
+    let test = Predicate::test(of, op, vec![value], Truth::False);
+    if on_text {
+        test.converted(As::Str)
+    } else {
+        test
+    }
 }
 
 /// A pattern without a leading `(?i)`, and the letter case that says.
@@ -125,7 +140,6 @@ pub(super) fn matches(of: Term, regex: &str) -> Predicate {
         Op::Regex(Choice::of(case), Dialect::Pcre, "", Span::Part),
         Term::text(regex),
     )
-    .converted(As::Str)
 }
 
 /// `\1` as the module writes a group, and a dollar sign as it writes one.
@@ -586,12 +600,11 @@ impl Lowering<'_> {
     fn like(&self, tested: &Val, pattern: &Val) -> Option<Predicate> {
         // A backslash escapes nothing here, as it would in the module.
         let written = pattern.literal()?.replace('\\', "\\\\");
-        let test = is(
+        Some(is(
             tested.plain(),
             Op::Glob(Choice::of(Case::Exact), Wildcards::Sql),
             Term::text(&written),
-        );
-        Some(test.converted(As::Str))
+        ))
     }
 
     fn arguments(of: &Node) -> Vec<Node> {

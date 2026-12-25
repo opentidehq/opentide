@@ -33,12 +33,23 @@
 
 use std::time::Duration;
 
+use opentide_lower::alert::{
+    Alert, Guardrail as Limit, Schedule as Timing, Setting, Stops, Suppression as Quiet,
+    Unit as Of, When,
+};
+use opentide_lower::form::Unknown;
 use opentide_schema::objects::platform::google_secops::duration_seconds;
 
-use super::{Extracted, Unsupported, bounded};
+use super::{Extracted, Read, Unsupported, bounded, no_key};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Guardrail, Suppression, Unit};
-use crate::backtest::schedule::{Clock, Schedule, duration_text};
+use crate::backtest::alert_model::Unit;
+use crate::backtest::level::Level;
+use crate::backtest::schedule::{Clock, duration_text};
+#[cfg(test)]
+use crate::backtest::{
+    alert_model::{Guardrail, Suppression},
+    schedule::Schedule,
+};
 use crate::google_secops::alerting_on;
 use opentide_schema::configuration::types::StatusStrategy;
 
@@ -54,7 +65,7 @@ const DAY: Duration = Duration::from_hours(24);
 /// The schedule and alert model of `block`, a Google SecOps rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (not read), called with the block as released.
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     let _ = tenant_setup;
     let window = match block.get("match").filter(|m| m.as_object().is_some()) {
         Some(group) => match text(group, "window") {
@@ -79,7 +90,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     let has_match = block.get("match").is_some_and(|m| m.as_object().is_some());
 
     let mut unverified = Vec::new();
-    let schedule = schedule_of(frequency, window, late, has_match, &mut unverified)?;
+    let mut missing = Vec::new();
+    let timing = schedule_of(frequency, window, late, has_match, &mut unverified)?;
     if frequency == Some("HOURLY_CUSTOMIZABLE")
         && let Some(window) = window.filter(|window| *window < HOUR)
     {
@@ -90,7 +102,18 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             duration_text(HOUR.saturating_sub(window))
         ));
     }
+    if frequency.is_none() {
+        missing.push(
+            "run_frequency is not set, and Google does not say which one a rule then has"
+                .to_owned(),
+        );
+    }
     if late.is_some() {
+        missing.push(
+            "Google does not say whether late_arriving_data_adjustment delays a run or reads its \
+             window again"
+                .to_owned(),
+        );
         unverified.push(
             "whether the test rule applies late_arriving_data_adjustment re-runs or counts each \
              detection once is unsettled (RFC 0023 question 15)"
@@ -98,41 +121,24 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         );
     }
 
-    let group_by: Vec<String> = block
-        .get("match")
-        .and_then(|group| group.get("group_by"))
-        .and_then(Json::as_array)
-        .map(|names| {
-            names
-                .iter()
-                .filter_map(Json::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut model = if has_match {
-        AlertModel {
-            group_by: group_by.clone(),
-            ..AlertModel::new(Unit::PerGroup)
-        }
-    } else {
-        AlertModel::new(Unit::PerEvent)
+    let group_by = groups(block);
+    // A row of a query with a `match` section is a match group in one window.
+    let mut alert = Alert::new(timing, if has_match { Of::Row } else { Of::Event });
+    alert.suppression = suppression(block, &group_by)?;
+    alert.guardrails = vec![Limit {
+        n: Setting::engine(GUARDRAIL_DETECTIONS),
+        per: Setting::engine(DAY),
+    }];
+    let level = Level {
+        missing,
+        ..Level::new(alert, Clock::Event)
     };
-    model.suppression = match block
-        .get("options")
-        .and_then(|options| text(options, "suppression_window"))
-    {
-        Some(written) => Some(Suppression {
-            duration: span("options.suppression_window", written)?,
-            group_by,
-        }),
-        None => None,
-    };
-    model.guardrail = Some(Guardrail {
-        outcomes: GUARDRAIL_DETECTIONS,
-        per: DAY,
-        verified: true,
-    });
+    let mut model = level.model();
+    if has_match {
+        // The simulator's rows are events, which it groups itself.
+        model.unit = Unit::PerGroup;
+        model.group_by = group_by;
+    }
 
     let alerting = alerting_on(
         block.get("alerting").and_then(Json::as_bool),
@@ -143,16 +149,19 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             .to_owned()
     });
 
-    Ok(Extracted {
-        schedule,
-        model,
-        retention: Some(RETENTION),
-        source_note: Some(note(frequency, late, enrichment)),
-        unverified,
-        not_counted,
-        append_search: None,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+    Ok(Read {
+        extracted: Extracted {
+            schedule: level.schedule(),
+            model,
+            retention: Some(RETENTION),
+            source_note: Some(note(frequency, late, enrichment)),
+            unverified,
+            not_counted,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
+        },
+        level,
     })
 }
 
@@ -165,25 +174,20 @@ fn schedule_of(
     late: Option<Duration>,
     has_match: bool,
     unverified: &mut Vec<String>,
-) -> Result<Schedule, Unsupported> {
+) -> Result<Timing, Unsupported> {
+    let every = |every: Setting<Duration>| {
+        let lookback = window.map_or_else(|| every.clone(), Setting::rule);
+        Timing::new(When::Every(every), Some(lookback))
+    };
+    let delayed = |timing: Timing| Timing {
+        delay: late.map(Setting::rule),
+        ..timing
+    };
     Ok(match frequency {
-        Some("LIVE") => Schedule::Streaming {
-            delay: Duration::ZERO,
-            clock: Clock::Event,
-        },
-        Some("LIVE_CUSTOMIZABLE") => Schedule::Streaming {
-            delay: late.unwrap_or_default(),
-            clock: Clock::Event,
-        },
-        Some("HOURLY_CUSTOMIZABLE") => Schedule::interval(
-            HOUR,
-            window.unwrap_or(HOUR),
-            late.unwrap_or_default(),
-            Clock::Event,
-        ),
-        Some("DAILY") => {
-            Schedule::interval(DAY, window.unwrap_or(DAY), Duration::ZERO, Clock::Event)
-        }
+        Some("LIVE") => Timing::new(When::Stream, None),
+        Some("LIVE_CUSTOMIZABLE") => delayed(Timing::new(When::Stream, None)),
+        Some("HOURLY_CUSTOMIZABLE") => delayed(every(Setting::rule(HOUR))),
+        Some("DAILY") => every(Setting::rule(DAY)),
         Some(other) => {
             return Err(Unsupported::Kind(format!(
                 "run_frequency {other:?} is not LIVE, LIVE_CUSTOMIZABLE, HOURLY_CUSTOMIZABLE or DAILY"
@@ -197,15 +201,50 @@ fn schedule_of(
                     .to_owned(),
             );
             if has_match {
-                Schedule::interval(HOUR, window.unwrap_or(HOUR), Duration::ZERO, Clock::Event)
+                every(Setting::Open(
+                    Unknown::new(
+                        "google_secops::run_frequency",
+                        "Google does not say how often a rule runs that sets no run frequency.",
+                    ),
+                    Some(HOUR),
+                ))
             } else {
-                Schedule::Streaming {
-                    delay: Duration::ZERO,
-                    clock: Clock::Event,
-                }
+                Timing::new(When::Stream, None)
             }
         }
     })
+}
+
+/// `match.group_by`: the names a match group shares.
+fn groups(block: &Json) -> Vec<String> {
+    block
+        .get("match")
+        .and_then(|group| group.get("group_by"))
+        .and_then(Json::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `options.suppression_window`: how long a match group raises no other detection.
+fn suppression(block: &Json, group_by: &[String]) -> Result<Option<Quiet>, Unsupported> {
+    let Some(written) = block
+        .get("options")
+        .and_then(|options| text(options, "suppression_window"))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(Quiet {
+        lasts: Setting::rule(span("options.suppression_window", written)?),
+        by: group_by.to_vec(),
+        missing_key: Err(no_key("google_secops", "Google")),
+        stops: Stops::Alert,
+    }))
 }
 
 /// A non-empty string at `key` of `object`.
@@ -247,6 +286,10 @@ fn note(frequency: Option<&str>, late: Option<Duration>, enrichment: Option<bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
 
     const MINUTE: Duration = Duration::from_mins(1);
 

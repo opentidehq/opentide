@@ -10,6 +10,7 @@ mod falco;
 mod kql;
 mod powerquery;
 mod s1ql;
+mod sigma;
 mod spl;
 mod yaral;
 

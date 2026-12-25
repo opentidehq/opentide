@@ -96,9 +96,9 @@ fn any_case() -> Choice<Case> {
     Choice::of(Case::Ascii)
 }
 
-/// A field, a number as its text, that matches a value with wildcards.
+/// A field that matches a value with wildcards.
 fn glob(of: Term, value: Term) -> Predicate {
-    is(of, Op::Glob(any_case(), Wildcards::Star), value).converted(As::Str)
+    is(of, Op::Glob(any_case(), Wildcards::Star), value)
 }
 
 /// A field that equals a value of a search.
@@ -241,8 +241,7 @@ impl Lowering<'_> {
                 table.read("_raw"),
                 Op::Contains(Choice::of(case)),
                 Term::text(inner),
-            )
-            .converted(As::Str);
+            );
         }
         let part = match (start, end) {
             (true, _) => WordPart::Suffix,
@@ -262,7 +261,6 @@ impl Lowering<'_> {
             Op::Word(Choice::of(case), Choice::of(name), part),
             Term::text(inner),
         )
-        .converted(As::Str)
     }
 
     /// The field of a comparison, as a term that a search compares.
@@ -438,8 +436,7 @@ impl Lowering<'_> {
                         here.again(),
                         Op::Contains(Choice::of(Case::Exact)),
                         Term::text("/"),
-                    )
-                    .converted(As::Str),
+                    ),
                     is(value(), Op::Cidr, here),
                 ]),
             ]);

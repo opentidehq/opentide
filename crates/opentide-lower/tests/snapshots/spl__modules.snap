@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
 ## search: a text in any case
 index=main u=BOB
@@ -800,6 +800,34 @@ index=main | where _time>relative_time(now(), "-1d")
 ## sendemail: its rows go on
 index=main | sendemail to="x@example.com" sendresults=t
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,55],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"write","target":"sendemail"}},"profile":"spl/1"}
+
+## a pattern reads a number: search
+index=main p=46*
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,16],"case":"ascii","missing":false,"op":"glob","test":{"field":"p"},"values":[{"const":"46*"}],"wildcards":"*","written":"="}],"at":[0,16]}}},"profile":"spl/1"}
+
+## a pattern reads a number: not equal
+index=main p!=46*
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,17],"case":"ascii","missing":false,"negated":true,"op":"glob","test":{"field":"p"},"values":[{"const":"46*"}],"wildcards":"*","written":"!="}],"at":[0,17]}}},"profile":"spl/1"}
+
+## a pattern reads a number: in
+index=main p IN (46*, 9)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"any":[{"as":"auto","case":"ascii","missing":false,"op":"eq","test":{"field":"p"},"values":[{"const":9}]},{"as":"string","case":"ascii","missing":false,"op":"glob","test":{"field":"p"},"values":[{"const":"46*"}],"wildcards":"*"}],"at":[11,24]}],"at":[0,24]}}},"profile":"spl/1"}
+
+## a pattern reads a number: match
+index=main | where match(p,"^46")
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,33],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"as":"string","at":[19,33],"case":"exact","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"at":[25,26],"field":"p"},"values":[{"const":"^46"}]}}},"profile":"spl/1"}
+
+## a pattern reads a number: like
+index=main | where like(p,"46%")
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,32],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"as":"string","at":[19,32],"case":"exact","missing":false,"op":"glob","test":{"at":[24,25],"field":"p"},"values":[{"const":"46%"}],"wildcards":"%_"}}},"profile":"spl/1"}
+
+## a pattern reads a number: regex, negated
+index=main | regex p!="^46"
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,27],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"as":"string","case":"exact","dialect":"pcre","missing":true,"negated":true,"op":"regex","span":"part","test":{"field":"p"},"values":[{"const":"^46"}]}}},"profile":"spl/1"}
+
+## a pattern reads a number: a subsearch
+index=main [search index=other | table h st]
+{"alert":null,"bounds":[{"max":{"from":"engine","value":60},"name":"seconds of a subsearch","reason":"A subsearch that runs longer is stopped, and the search goes on with the rows it had (limits.conf, maxtime)."}],"context":["zone::UTC"],"language":"spl","mir":"1.0","once":["subsearch::1"],"plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"at":[11,44],"missing":false,"op":"gt","test":{"column":"hits","params":[["p0",{"field":"h"}],["p1",{"field":"st"}]],"scalar":{"aggs":[{"agg":"count","name":"hits"}],"input":{"input":{"node":"ref","plan":"subsearch::1"},"node":"filter","where":{"all":[{"any":[{"present":{"field":"h"}},{"present":{"field":"st"}}]},{"any":[{"not":{"present":{"field":"h"}}},{"as":"string","case":"ascii","missing":false,"op":"glob","test":{"param":"p0"},"values":[{"args":[{"field":"h"},{"const":"\\"},{"const":"\\\\"}],"call":"replace","case":"exact","lists":"each"}],"wildcards":"*"},{"all":[{"as":"string","case":"exact","missing":false,"op":"contains","test":{"field":"h"},"values":[{"const":"/"}]},{"missing":false,"op":"cidr","test":{"param":"p0"},"values":[{"field":"h"}]}]}]},{"any":[{"not":{"present":{"field":"st"}}},{"as":"string","case":"ascii","missing":false,"op":"glob","test":{"param":"p1"},"values":[{"args":[{"field":"st"},{"const":"\\"},{"const":"\\\\"}],"call":"replace","case":"exact","lists":"each"}],"wildcards":"*"},{"all":[{"as":"string","case":"exact","missing":false,"op":"contains","test":{"field":"st"},"values":[{"const":"/"}]},{"missing":false,"op":"cidr","test":{"param":"p1"},"values":[{"field":"st"}]}]}]}]}},"keys":[],"node":"group","on_empty":"row"}},"values":[{"const":0}]}],"at":[0,44]}},"subsearch::1":{"input":{"at":[33,43],"input":{"at":[12,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[19,30],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"other"}],"written":"="}},"keep":["h","st","$time"],"node":"map","set":[]},"n":{"from":"default","value":10000},"node":"keep","order":[{"by":{"field":"$time"},"dir":"desc","missing":"last"}],"per":[]}},"profile":"spl/1"}
 
 ## stats: a repeated value counts again
 index=main | stats count sum(v) as s by "t{}"

@@ -1241,6 +1241,7 @@ mod tests {
                 ("opentide-parse", None),
                 ("opentide-s1ql", None),
                 ("opentide-semantics", None),
+                ("opentide-sigma", None),
                 ("opentide-spl", None),
                 ("opentide-yaral", None),
                 ("vstd", None),
@@ -1250,6 +1251,7 @@ mod tests {
             "opentide-compile",
             &[
                 ("opentide-core", None),
+                ("opentide-lower", None),
                 ("opentide-schema", None),
                 ("opentide-spec", None),
                 ("opentide-workspace", None),

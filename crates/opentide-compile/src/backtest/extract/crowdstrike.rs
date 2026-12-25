@@ -24,11 +24,21 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use opentide_core::duration::duration_seconds;
+use opentide_lower::alert::{
+    Alert, Cap as Most, Guardrail as Limit, Schedule as Timing, Setting, Unit as Of, When,
+};
+use opentide_lower::form::Unknown;
+use opentide_lower::words::PastCap;
 
-use super::{Extracted, Unsupported, bounded};
+use super::{Extracted, Read, Unsupported, bounded};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Cap, Guardrail, Past, Unit};
-use crate::backtest::schedule::{Active, Clock, Schedule, duration_text};
+use crate::backtest::level::Level;
+use crate::backtest::schedule::{Clock, duration_text};
+#[cfg(test)]
+use crate::backtest::{
+    alert_model::{Cap, Guardrail, Past, Unit},
+    schedule::{Active, Schedule},
+};
 use crate::crowdstrike::fix_datetime;
 
 /// The most outcomes one run of a `verbose` rule raises.
@@ -50,7 +60,7 @@ const MAX_LOOKBACK: Duration = Duration::from_hours(168);
 /// The schedule and alert model of `block`, a CrowdStrike Falcon rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (not read: the schedule is the block's).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     let _ = tenant_setup;
     let schedule = block
         .get("schedule")
@@ -67,7 +77,12 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             "schedule.start {from} is not before schedule.end {to}: the rule never runs"
         )));
     }
-    let active = (from.is_some() || to.is_some()).then_some(Active { from, to });
+    let mut timing = Timing::new(
+        When::Every(Setting::rule(every)),
+        Some(Setting::rule(lookback)),
+    );
+    timing.begins = from.map(|at| at.to_string());
+    timing.ends = to.map(|at| at.to_string());
 
     let details = block
         .get("details")
@@ -79,14 +94,14 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
             "details.outcome {outcome:?} is neither detection nor incident"
         )));
     }
-    let mut model = match lowercase(details, "trigger")?.as_str() {
-        "summary" => AlertModel::new(Unit::PerRun),
-        "verbose" => AlertModel {
-            cap: Some(Cap {
-                n: VERBOSE_CAP,
-                past: Past::Drop,
+    let mut alert = match lowercase(details, "trigger")?.as_str() {
+        "summary" => Alert::new(timing, Of::Run),
+        "verbose" => Alert {
+            cap: Some(Most {
+                n: Setting::engine(VERBOSE_CAP),
+                past: PastCap::Drop,
             }),
-            ..AlertModel::new(Unit::PerResult)
+            ..Alert::new(timing, Of::Row)
         },
         other => {
             return Err(Unsupported::Kind(format!(
@@ -99,11 +114,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     } else {
         GUARDRAIL_DAILY
     };
-    model.guardrail = Some(Guardrail {
-        outcomes,
-        per: DAY,
-        verified: false,
-    });
+    alert.guardrails = vec![guardrail(outcomes)];
+    let level = Level::new(alert, Clock::Event);
 
     let mut unverified = vec![
         "the vendor's bounds on schedule.frequency (5m) and schedule.lookback (168h) are \
@@ -134,25 +146,35 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         );
     }
 
-    Ok(Extracted {
-        schedule: Schedule::Interval {
-            every,
-            lookback,
-            delay: Duration::ZERO,
-            clock: Clock::Event,
-            active,
-            mask: None,
-            end_inclusive: false,
+    Ok(Read {
+        extracted: Extracted {
+            schedule: level.schedule(),
+            model: level.model(),
+            retention: None,
+            source_note: None,
+            unverified,
+            not_counted: None,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
         },
-        model,
-        retention: None,
-        source_note: None,
-        unverified,
-        not_counted: None,
-        append_search: None,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+        level,
     })
+}
+
+/// The outcomes a day past which Falcon deactivates a rule.
+fn guardrail(outcomes: u32) -> Limit {
+    Limit {
+        n: Setting::Open(
+            Unknown::new(
+                "crowdstrike::outcomes_per_day",
+                "The number of outcomes in a day past which Falcon deactivates a rule is not \
+                 confirmed.",
+            ),
+            Some(outcomes),
+        ),
+        per: Setting::engine(DAY),
+    }
 }
 
 /// A non-empty string at `key` of `object`.
@@ -202,6 +224,10 @@ fn instant(schedule: &Json, key: &str) -> Result<Option<Timestamp>, Unsupported>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
 
     const MINUTE: Duration = Duration::from_mins(1);
     const HOUR: Duration = Duration::from_hours(1);

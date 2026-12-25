@@ -116,6 +116,9 @@ cidr-of-one-address
 compare-auto
   reads events: every column
   decides events: n
+concat-missing-open
+  reads events: x
+  decides events: x
 constant-map
   reads events: no column
   decides events: no column
@@ -147,6 +150,15 @@ fill
   reads events: $time u
   decides events: $time u
 fill-no-keys
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+fill-without-a-distance
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+fill-without-a-start
+  reads events: every column, the whole row
+  decides events: every column, the whole row
+fill-without-an-end
   reads events: every column, the whole row
   decides events: every column, the whole row
 functions-bits-and-lists
@@ -320,6 +332,9 @@ ref-once
 ref-twice
   reads events: every column
   decides events: user
+reference-columns
+  reads 
+  decides 
 reference-valid-in-an-interval
   reads events: $time ip owner
   decides events: $time ip
@@ -422,6 +437,12 @@ text-as-a-time
 text-as-an-address
   reads events: every column but y
   decides events: x
+text-operators-as-auto
+  reads events: x
+  decides events: x
+text-operators-on-a-number
+  reads events: x y
+  decides events: x y
 types-differ
   reads events: every column
   decides events: n
@@ -479,3 +500,6 @@ word-whole
 write-changes-nothing
   reads events: every column
   decides events: user
+zone-as-an-offset
+  reads events: $time
+  decides events: $time

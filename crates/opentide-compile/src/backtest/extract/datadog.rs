@@ -36,6 +36,10 @@
 use std::time::Duration;
 
 use jiff::civil::DateTime;
+use opentide_lower::alert::{
+    Alert, Calendar, Count, Dedup as Same, Grammar, Schedule as Timing, Setting, Unit as Of, When,
+};
+use opentide_lower::words::TriggerOp;
 use opentide_schema::objects::platform::datadog::condition::{Operand, parse};
 use opentide_schema::objects::platform::datadog::{
     DEFAULT_KEEP_ALIVE, DEFAULT_MAX_DURATION, DEFAULT_METHOD, DEFAULT_WINDOW, default_query_name,
@@ -43,9 +47,12 @@ use opentide_schema::objects::platform::datadog::{
 };
 use opentide_schema::objects::platform::graylog::cron::timezone_ok;
 
-use super::{Extracted, Unsupported};
+use super::{Extracted, Read, Unsupported};
 use crate::Json;
-use crate::backtest::alert_model::{AlertModel, Comparator, Correlation, Dedup, Trigger, Unit};
+use crate::backtest::alert_model::{AlertModel, Correlation};
+#[cfg(test)]
+use crate::backtest::alert_model::{Comparator, Dedup, Trigger};
+use crate::backtest::level::Level;
 use crate::backtest::schedule::{Clock, Schedule};
 
 /// The measures a query may compare instead of a row count.
@@ -54,7 +61,7 @@ const MEASURES: [&str; 3] = ["count_distinct", "sum", "max"];
 /// The schedule and alert model of `block`, a Datadog Cloud SIEM rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (not read).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     let _ = tenant_setup;
     let detection = block.get("detection");
     let method = detection
@@ -74,50 +81,97 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .filter(|list| !list.is_empty())
         .ok_or_else(|| Unsupported::Kind("cases is required".to_owned()))?;
 
-    let mut model = AlertModel::new(Unit::PerRun);
+    let mut group_by: Vec<String> = Vec::new();
     for query in queries {
         for field in strings(query.get("group_by")) {
-            if !model.group_by.contains(&field) {
-                model.group_by.push(field);
+            if !group_by.contains(&field) {
+                group_by.push(field);
             }
         }
     }
-    if !model.group_by.is_empty() {
-        model.unit = Unit::PerGroup;
-    }
+    let mut missing = Vec::new();
+    let mut correlation = None;
 
     // The window a rule reads, when it has one.
     let window = match method {
         "new_value" => None,
-        "sequence" => Some(sequence(detection, &mut model, &mut unverified)?),
+        "sequence" => {
+            let (longest, steps) = sequence(detection, &mut unverified)?;
+            correlation = Some(steps);
+            missing.push("the steps of a sequence, which its query has to put in order".to_owned());
+            Some(longest)
+        }
         _ => Some(window_of(detection)?),
     };
-    let schedule = schedule_of(block, method, window, &mut model, &mut unverified)?;
+    let timing = schedule_of(block, method, window.clone(), &mut unverified)?;
+    if window.is_none() {
+        missing.push("the values that a new_value rule has learned".to_owned());
+    }
 
+    // A rule with no window, or one of 0, tests each event by itself.
+    let unit = match (&timing.when, &timing.lookback) {
+        (When::Stream, None) => Of::Event,
+        _ if group_by.is_empty() => Of::Run,
+        _ => Of::Group(group_by.clone()),
+    };
+    let mut alert = Alert::new(timing, unit);
     if method != "sequence" {
-        trigger(cases, queries, &mut model, &mut unverified);
+        alert.trigger = trigger(cases, queries, &mut unverified);
+        if alert.trigger.is_none() {
+            missing.push(
+                "the conditions of its cases, where they are more than one comparison of a number \
+                 of events"
+                    .to_owned(),
+            );
+        }
     }
 
     let signal = block.get("signal");
-    let unmatched = method == "threshold" && window.is_some_and(|window| window.is_zero());
+    let unmatched = method == "threshold" && window.as_ref().is_some_and(is_zero);
     let keep_alive = signal_window(signal, "keep_alive", DEFAULT_KEEP_ALIVE, unmatched)?;
     let max_duration = signal_window(signal, "max_duration", DEFAULT_MAX_DURATION, unmatched)?;
-    model.dedup = Dedup::OpenSignal {
-        keep_alive,
-        max_duration,
+    alert.dedup = Some(Same::Open {
+        open_for: keep_alive,
+        at_most: max_duration,
+        by: strings(signal.and_then(|signal| signal.get("group_by"))),
+    });
+    let level = Level {
+        missing,
+        ..Level::new(alert, Clock::Event)
     };
+
+    let mut model = level.model();
+    // Open signals are keyed on the model's `group_by`, one of single events too.
+    model.group_by = group_by;
+    model.correlation = correlation;
     signal_group_by(signal, &mut model, &mut unverified);
 
-    Ok(Extracted {
-        schedule,
-        model,
-        retention: None,
-        source_note: Some(sources(queries)),
-        unverified,
-        not_counted: None,
-        append_search: None,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+    let mut schedule = level.schedule();
+    if let (When::Stream, Some(window)) = (
+        &level.alert.schedule.when,
+        level
+            .alert
+            .schedule
+            .lookback
+            .as_ref()
+            .and_then(Setting::value),
+    ) {
+        // The estimate reads consecutive windows where the rule slides one.
+        schedule = Schedule::interval(*window, *window, Duration::ZERO, Clock::Event);
+    }
+    Ok(Read {
+        extracted: Extracted {
+            schedule,
+            model,
+            retention: None,
+            source_note: Some(sources(queries)),
+            unverified,
+            not_counted: None,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
+        },
+        level,
     })
 }
 
@@ -125,17 +179,16 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
 fn schedule_of(
     block: &Json,
     method: &str,
-    window: Option<Duration>,
-    model: &mut AlertModel,
+    window: Option<Setting<Duration>>,
     unverified: &mut Vec<String>,
-) -> Result<Schedule, Unsupported> {
+) -> Result<Timing, Unsupported> {
     if let Some(schedule) = block.get("schedule").filter(|s| !s.is_null()) {
         let window = window.ok_or_else(|| {
             Unsupported::Kind(format!(
                 "a scheduled {method} rule has no detection.window to read"
             ))
         })?;
-        if window.is_zero() {
+        if is_zero(&window) {
             return Err(Unsupported::Kind(
                 "a scheduled rule with detection.window 0 reads no events".to_owned(),
             ));
@@ -144,33 +197,28 @@ fn schedule_of(
     }
     Ok(match window {
         None => {
-            model.unit = Unit::PerEvent;
             unverified.push(
                 "a new_value rule tests each event against the values learned before it; the \
                  learning period is the replay's"
                     .to_owned(),
             );
-            Schedule::Streaming {
-                delay: Duration::ZERO,
-                clock: Clock::Event,
-            }
+            Timing::new(When::Stream, None)
         }
-        Some(window) if window.is_zero() => {
-            model.unit = Unit::PerEvent;
-            Schedule::Streaming {
-                delay: Duration::ZERO,
-                clock: Clock::Event,
-            }
-        }
+        Some(window) if is_zero(&window) => Timing::new(When::Stream, None),
         Some(window) => {
             unverified.push(format!(
                 "a real-time rule slides its {}-second window continuously; the model reads \
                  consecutive windows of that length",
-                window.as_secs()
+                window.value().map_or(0, Duration::as_secs)
             ));
-            Schedule::interval(window, window, Duration::ZERO, Clock::Event)
+            Timing::new(When::Stream, Some(window))
         }
     })
+}
+
+/// Whether a window is `0`, which is no window.
+fn is_zero(window: &Setting<Duration>) -> bool {
+    window.value().is_some_and(Duration::is_zero)
 }
 
 /// The strings of a list, as written; none when it is not a list.
@@ -204,13 +252,13 @@ fn window_text(value: &Json, path: &str) -> Result<Duration, Unsupported> {
 }
 
 /// `detection.window`, its default `5m` when it is not set.
-fn window_of(detection: Option<&Json>) -> Result<Duration, Unsupported> {
+fn window_of(detection: Option<&Json>) -> Result<Setting<Duration>, Unsupported> {
     match detection
         .and_then(|detection| detection.get("window"))
         .filter(|value| !value.is_null())
     {
-        Some(value) => window_text(value, "detection.window"),
-        None => window_text(&Json::str(DEFAULT_WINDOW), "detection.window"),
+        Some(value) => window_text(value, "detection.window").map(Setting::rule),
+        None => window_text(&Json::str(DEFAULT_WINDOW), "detection.window").map(Setting::default),
     }
 }
 
@@ -221,14 +269,14 @@ fn signal_window(
     key: &str,
     default: &str,
     unmatched: bool,
-) -> Result<Duration, Unsupported> {
+) -> Result<Setting<Duration>, Unsupported> {
     match signal
         .and_then(|signal| signal.get(key))
         .filter(|value| !value.is_null())
     {
-        Some(value) => window_text(value, &format!("signal.{key}")),
-        None if unmatched => Ok(Duration::ZERO),
-        None => window_text(&Json::str(default), key),
+        Some(value) => window_text(value, &format!("signal.{key}")).map(Setting::rule),
+        None if unmatched => Ok(Setting::default(Duration::ZERO)),
+        None => window_text(&Json::str(default), key).map(Setting::default),
     }
 }
 
@@ -271,9 +319,8 @@ fn signal_group_by(signal: Option<&Json>, model: &mut AlertModel, unverified: &m
 /// more; the lookback is the longest step `window`.
 fn sequence(
     detection: Option<&Json>,
-    model: &mut AlertModel,
     unverified: &mut Vec<String>,
-) -> Result<Duration, Unsupported> {
+) -> Result<(Setting<Duration>, Correlation), Unsupported> {
     let steps = detection
         .and_then(|detection| detection.get("steps"))
         .and_then(Json::as_array)
@@ -307,12 +354,12 @@ fn sequence(
             })?;
         }
     }
-    model.correlation = Some(Correlation {
+    let correlation = Correlation {
         labels,
         within,
         matches_required: 1,
         ordered: true,
-    });
+    };
     unverified.push(
         "a sequence is estimated per entity: the backtester evaluates each step's condition over \
          its own window and returns the step matches (so one match per step is required here), \
@@ -320,15 +367,15 @@ fn sequence(
          count more sequences than the steps' own spans"
             .to_owned(),
     );
-    Ok(longest)
+    Ok((Setting::rule(longest), correlation))
 }
 
 /// A scheduled rule's recurrence, from `schedule.start`, in `schedule.timezone`.
 fn recurrence(
     schedule: &Json,
-    lookback: Duration,
+    lookback: Setting<Duration>,
     unverified: &mut Vec<String>,
-) -> Result<Schedule, Unsupported> {
+) -> Result<Timing, Unsupported> {
     let text = |key: &str| {
         schedule
             .get(key)
@@ -374,14 +421,13 @@ fn recurrence(
              this (unverified)"
         ));
     }
-    Ok(Schedule::Recurrence {
-        rrule: rrule.to_owned(),
-        zone: zone.to_owned(),
-        start,
-        lookback,
-        delay: Duration::ZERO,
-        clock: Clock::Event,
-    })
+    let times = Calendar {
+        grammar: Grammar::Rrule,
+        text: rrule.to_owned(),
+        zone: Ok(zone.to_owned()),
+        start: start.map(|start| start.to_string()),
+    };
+    Ok(Timing::new(When::Times(times), Some(lookback)))
 }
 
 /// The trigger of the cases: one case whose condition is one whole-number
@@ -389,24 +435,26 @@ fn recurrence(
 /// matches raises the signal, so a rule with several, a condition of several
 /// comparisons, or one over a `sum`, `max` or `count_distinct`, is evaluated by
 /// the backtester on the aggregates (said), not here.
-fn trigger(cases: &[Json], queries: &[Json], model: &mut AlertModel, unverified: &mut Vec<String>) {
+fn trigger(
+    cases: &[Json],
+    queries: &[Json],
+    unverified: &mut Vec<String>,
+) -> Option<(TriggerOp, Setting<Count>)> {
     if cases.len() > 1 {
         unverified.push(format!(
             "{} cases are tested in order and the first that matches raises the signal; the \
              backtester evaluates them on the aggregates",
             cases.len()
         ));
-        return;
+        return None;
     }
-    let Some(text) = cases[0].get("condition").and_then(Json::as_str) else {
-        return;
-    };
+    let text = cases[0].get("condition").and_then(Json::as_str)?;
     let Some(condition) = parse(text).ok().filter(|c| c.comparisons.len() == 1) else {
         unverified.push(format!(
             "the condition {text:?} is not one comparison; the backtester evaluates it on the \
              aggregates"
         ));
-        return;
+        return None;
     };
     let comparison = &condition.comparisons[0];
     let Operand::Number { text: number, .. } = &comparison.right else {
@@ -414,13 +462,13 @@ fn trigger(cases: &[Json], queries: &[Json], model: &mut AlertModel, unverified:
             "the condition {text:?} compares two queries; the backtester evaluates it on the \
              aggregates"
         ));
-        return;
+        return None;
     };
     let comparator = match comparison.op {
-        ">" => Some(Comparator::Gt),
-        ">=" => Some(Comparator::Ge),
-        "<" => Some(Comparator::Lt),
-        "<=" => Some(Comparator::Le),
+        ">" => Some(TriggerOp::Gt),
+        ">=" => Some(TriggerOp::Ge),
+        "<" => Some(TriggerOp::Lt),
+        "<=" => Some(TriggerOp::Le),
         _ => None,
     };
     let threshold = number.parse::<u64>().ok();
@@ -430,19 +478,17 @@ fn trigger(cases: &[Json], queries: &[Json], model: &mut AlertModel, unverified:
              backtester evaluates it on the aggregates",
             comparison.query
         ));
-        return;
+        return None;
     }
     match (comparator, threshold) {
-        (Some(comparator), Some(threshold)) => {
-            model.trigger = Some(Trigger {
-                comparator,
-                threshold,
-            });
+        (Some(comparator), Some(threshold)) => Some((comparator, Setting::rule(Count(threshold)))),
+        _ => {
+            unverified.push(format!(
+                "the condition {text:?} is not a whole-number comparison; the backtester \
+                 evaluates it on the aggregates"
+            ));
+            None
         }
-        _ => unverified.push(format!(
-            "the condition {text:?} is not a whole-number comparison; the backtester evaluates \
-             it on the aggregates"
-        )),
     }
 }
 
@@ -486,6 +532,10 @@ fn sources(queries: &[Json]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
     use crate::backtest::alert_model::Unit;
 
     fn yaml(text: &str) -> Json {

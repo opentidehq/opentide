@@ -927,6 +927,15 @@ pub open spec fn ascii_alnum(c: u8) -> bool {
     (0x30u8 <= c <= 0x39u8) || (0x41u8 <= c <= 0x5au8) || (0x61u8 <= c <= 0x7au8)
 }
 
+/// `c` in ASCII lower case (`u8::to_ascii_lowercase`).
+pub open spec fn ascii_lower(c: u8) -> u8 {
+    if 0x41u8 <= c <= 0x5au8 {
+        (c + 32) as u8
+    } else {
+        c
+    }
+}
+
 /// Whether a white-space character starts at `i` of `b`: Unicode's
 /// `White_Space` (`char::is_whitespace`), as UTF-8 bytes. U+0009 to U+000D,
 /// U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,

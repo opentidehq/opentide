@@ -198,6 +198,8 @@ pub struct ExecInput<'a> {
     pub extracted: &'a Extracted,
     /// The window to measure.
     pub window: &'a Window,
+    /// The present: the tenant's retention is counted back from it.
+    pub now: Timestamp,
     /// What is left of `[backtest] timeout` for this execution: what has not
     /// finished when it runs out is `incomplete` with `timed_out`. `None` is
     /// no bound.
@@ -299,15 +301,7 @@ async fn scoped_naming(
         .scope(id, async move {
             let sent = AtomicU32::new(0);
             let measured = run(
-                backtester,
-                cx,
-                plan,
-                input,
-                simulator,
-                Timestamp::now(),
-                &sent,
-                retention,
-                None,
+                backtester, cx, plan, input, simulator, &sent, retention, None,
             )
             .await;
             let left = backtester.settle().await;
@@ -425,6 +419,7 @@ pub fn retention_sources(plan: &Plan) -> Vec<String> {
 pub async fn read_retention(
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
+    now: Timestamp,
     budget: Option<Duration>,
     sources: &[String],
 ) -> Result<Option<Duration>, RetentionUnknown> {
@@ -438,7 +433,10 @@ pub async fn read_retention(
         limiter: &limiter,
         deadline: budget.map(deadline_after),
     };
-    match ctx.dispatch(0, &Job::Retention(sources), true).await {
+    match ctx
+        .dispatch(0, &Job::Retention { sources, now }, true)
+        .await
+    {
         Ok(Answer::Retention(found)) => Ok(found),
         _ => Err(RetentionUnknown),
     }
@@ -484,8 +482,8 @@ fn with_leftovers(
     }
 }
 
-/// What [`execute`] runs, with `now` given: the effective window starts where
-/// the data does (`now` less the tenant's retention). `scope` is the sources
+/// What [`execute`] runs: the effective window starts where the data does
+/// (`input.now` less the tenant's retention). `scope` is the sources
 /// the platform already resolved for this execution (the self-check's fallback
 /// reuses its parent's), so that the read is made once.
 #[expect(
@@ -502,7 +500,6 @@ pub(crate) async fn run(
     plan: &Plan,
     input: ExecInput<'_>,
     simulator: &Simulator<'_>,
-    now: Timestamp,
     sent: &AtomicU32,
     known: Retention,
     scope: Option<&[String]>,
@@ -565,7 +562,10 @@ pub(crate) async fn run(
         None => Vec::new(),
     };
     let sources = retention_sources(plan);
-    let mut jobs: Vec<Job<'_>> = vec![Job::Retention(&sources)];
+    let mut jobs: Vec<Job<'_>> = vec![Job::Retention {
+        sources: &sources,
+        now: input.now,
+    }];
     if resolved.is_some() {
         jobs.extend(patched.iter().map(Job::of));
     } else {
@@ -618,7 +618,7 @@ pub(crate) async fn run(
                 ..input
             };
             return match Box::pin(run(
-                backtester, cx, replay, rest, simulator, now, sent, known, None,
+                backtester, cx, replay, rest, simulator, sent, known, None,
             ))
             .await
             {
@@ -632,7 +632,7 @@ pub(crate) async fn run(
         Some(Ok(Answer::Retention(found))) => shorter(input.extracted.retention, found),
         _ => input.extracted.retention,
     };
-    let data_from = retention.and_then(|kept| now.checked_sub(kept).ok());
+    let data_from = retention.and_then(|kept| input.now.checked_sub(kept).ok());
 
     let mut tally = Tally::default();
     // A retention that was asked for and not read (no permission, a partial or
@@ -767,7 +767,6 @@ pub(crate) async fn run(
             fallback,
             rest,
             simulator,
-            now,
             sent,
             known,
             resolved.as_deref(),
@@ -1229,7 +1228,7 @@ fn phase_candidate(
     let sampled = !folded && phase.population as usize > phase.runs.len();
     let effective = if let Some(planned) = env.planned {
         // The plan knew the retention: its window is the one, from its first
-        // run, in every arm (never this clock's, which a later `now` moves).
+        // run, in every arm (never clipped again from `input.now`).
         planned
     } else if sampled {
         // The first run of the population with all its data, not the
@@ -1382,7 +1381,10 @@ enum Answer {
 /// A request to send.
 enum Job<'a> {
     /// How long the tenant keeps the data of these sources.
-    Retention(&'a [String]),
+    Retention {
+        sources: &'a [String],
+        now: Timestamp,
+    },
     /// The sources the rule names, to resolve before any search.
     Scope(&'a [String]),
     Rows(&'a RowsRequest),
@@ -1410,7 +1412,7 @@ impl<'a> Job<'a> {
 
     /// Whether it is a search, which `queries_sent` counts.
     fn counts(&self) -> bool {
-        !matches!(self, Self::Retention(_) | Self::Scope(_))
+        !matches!(self, Self::Retention { .. } | Self::Scope(_))
     }
 
     fn send(
@@ -1419,9 +1421,9 @@ impl<'a> Job<'a> {
         cx: TenantContext<'a>,
     ) -> BoxFuture<'a, Result<Answer, ConnectorError>> {
         match *self {
-            Self::Retention(sources) => Box::pin(async move {
+            Self::Retention { sources, now } => Box::pin(async move {
                 backtester
-                    .retention(cx, sources)
+                    .retention(cx, now, sources)
                     .await
                     .map(Answer::Retention)
             }),
@@ -1912,6 +1914,7 @@ mod tests {
         fn retention<'a>(
             &'a self,
             _cx: TenantContext<'a>,
+            _now: Timestamp,
             _sources: &'a [String],
         ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
             Box::pin(async { Ok(None) })
@@ -2036,6 +2039,7 @@ mod tests {
             let input = ExecInput {
                 extracted: &extracted,
                 window: &window,
+                now: Timestamp::now(),
                 budget: None,
                 cache: &NoCache,
                 samples: 0,

@@ -8,6 +8,7 @@
 //! Verus: out of scope (rule 1): the list of the modules
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod alert;
 pub mod cql;
 pub mod datadog;
 pub mod exabeam;
@@ -18,6 +19,7 @@ pub mod profile;
 pub mod s1ql;
 pub mod seal;
 pub mod session;
+pub mod sigma;
 pub mod spl;
 pub mod words;
 pub mod yaral;
