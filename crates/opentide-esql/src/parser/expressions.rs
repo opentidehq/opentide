@@ -91,7 +91,8 @@ fn infix(p: &mut Parser<'_>) -> Option<(u8, Infix)> {
         k if k == K::COLON_COLON.raw() => (9, Infix::Cast),
         k if k == K::COLON.raw() => (4, Infix::Match),
         k if k == K::WORD.raw() => {
-            let is = |w: &str| p.current_text().eq_ignore_ascii_case(w);
+            let text = p.current_text();
+            let is = |w: &str| text.eq_ignore_ascii_case(w);
             let not = is("not");
             let after = |w: &str| p.nth_text(1).eq_ignore_ascii_case(w);
             if is("or") {
@@ -677,8 +678,9 @@ pub(super) fn reserved_word(p: &mut Parser<'_>) {
 
 /// Whether the parser is at a word an expression reserves.
 pub(super) fn at_reserved(p: &Parser<'_>) -> bool {
-    p.current() == K::WORD.raw()
-        && NOT_A_UNIT
-            .iter()
-            .any(|w| p.current_text().eq_ignore_ascii_case(w))
+    if p.current() != K::WORD.raw() {
+        return false;
+    }
+    let text = p.current_text();
+    NOT_A_UNIT.iter().any(|w| text.eq_ignore_ascii_case(w))
 }

@@ -97,21 +97,21 @@ enum Reserved {
 impl Reserved {
     /// Whether the current token is one of the words.
     fn at(self, p: &Parser<'_>) -> bool {
-        let any = |words: &[K]| words.iter().any(|&kw| nth_kw(p, 0, kw));
+        if self == Self::Nothing || !is_word(p) {
+            return false;
+        }
+        let text = p.current_text();
+        let any = |words: &[&str]| words.iter().any(|w| text.eq_ignore_ascii_case(w));
         match self {
             Self::Nothing => false,
-            Self::From => any(&[K::METADATA_KW, K::WITH_KW]),
-            Self::Join => {
-                nth_kw(p, 0, K::AS_KW)
-                    || nth_kw(p, 0, K::JOIN_KW)
-                    || p.current_text().eq_ignore_ascii_case("using")
-            }
-            Self::Rename => nth_kw(p, 0, K::AS_KW),
-            Self::Enrich => nth_kw(p, 0, K::WITH_KW),
-            Self::ChangePoint => any(&[K::ON_KW, K::AS_KW, K::BY_KW]),
-            Self::Fuse => any(&[K::SCORE_KW, K::KEY_KW, K::GROUP_KW, K::BY_KW, K::WITH_KW]),
-            Self::Mmr => any(&[K::ON_KW, K::LIMIT_KW]),
-            Self::Set => any(&[K::NULL_KW, K::TRUE_KW, K::FALSE_KW]),
+            Self::From => any(&["metadata", "with"]),
+            Self::Join => any(&["as", "join", "using"]),
+            Self::Rename => any(&["as"]),
+            Self::Enrich => any(&["with"]),
+            Self::ChangePoint => any(&["on", "as", "by"]),
+            Self::Fuse => any(&["score", "key", "group", "by", "with"]),
+            Self::Mmr => any(&["on", "limit"]),
+            Self::Set => any(&["null", "true", "false"]),
         }
     }
 }
@@ -128,8 +128,11 @@ fn nth_kw(p: &Parser<'_>, n: usize, kw: K) -> bool {
 /// Takes the keyword `kw` between two patterns, if the parser is at it: with a quoted name right
 /// after it the word is part of a pattern (``AS`q` ``).
 fn eat_kw_alone(p: &mut Parser<'_>, kw: K) -> bool {
-    let part = p.nth(1) == K::QUOTED_IDENT.raw() && p.touches(0);
-    !part && eat_kw(p, kw)
+    if !at_kw(p, kw) || p.nth(1) == K::QUOTED_IDENT.raw() && p.touches(0) {
+        return false;
+    }
+    p.bump_as(kw.raw());
+    true
 }
 
 /// Takes the keyword `kw` if the parser is at it.
