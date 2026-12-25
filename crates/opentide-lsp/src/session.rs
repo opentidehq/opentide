@@ -4746,8 +4746,8 @@ mod tests {
     }
 
     /// An unknown table is a Hint while the workspace has no `visibility.toml`,
-    /// and a Warning with one: a file of the root, an open buffer, or the text a
-    /// host with no filesystem supplied.
+    /// and a Warning with one: a file of the root, or the text a host with no
+    /// filesystem supplied.
     #[test]
     fn an_unknown_table_is_a_warning_once_the_workspace_says_what_it_holds() {
         use opentide_core::Severity;
