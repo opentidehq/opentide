@@ -601,3 +601,348 @@ fn indices_that_a_rule_does_not_name_are_said() {
         assert!(said.contains("indices") && said.contains(says), "{said}");
     }
 }
+
+/// A file of the repository's `tests/` folder.
+fn repository_file(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests")
+        .join(name);
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// What the module of the first query of a rule file does not say.
+fn missing(ws: &Path, file: &str, more: &[&str]) -> Value {
+    let words = [&["--file", file], more].concat();
+    let (document, code) = document(ws, &words);
+    assert_eq!(code, 0, "{document}");
+    document["queries"][0]["missing"].clone()
+}
+
+/// The tenants' `[[modifiers]]` change what is deployed, so without a tenant the
+/// module is the author's rule and says so.
+#[test]
+fn a_tenants_modifiers_are_applied_and_without_a_tenant_said_to_be_left_out() {
+    let (_scratch, ws) = corpus();
+    write(
+        &ws,
+        ".opentide/configurations/platforms/sentinel.toml",
+        "[[tenants]]\nname = \"lab\"\n[[tenants]]\nname = \"soc\"\n[[modifiers]]\nname = \
+         \"longer\"\n[modifiers.conditions]\ntenants = [\"soc\"]\n[modifiers.set]\n\
+         scheduling.lookback = \"PT3H\"\n",
+    );
+    let file = "objects/rules/rule-0001-sentinel-kql.yaml";
+    let told = |tenant: &[&str]| {
+        let words = [&["--file", file], tenant].concat();
+        let (document, code) = document(&ws, &words);
+        assert_eq!(code, 0, "{document}");
+        let one = &document["queries"][0];
+        let lookback = &one["module"]["alert"]["schedule"]["lookback"]["value"];
+        (lookback.clone(), one["missing"].clone())
+    };
+    assert_eq!(
+        told(&[]),
+        (
+            json!("2h"),
+            json!(["the [[modifiers]] of sentinel, which depend on the tenant: pass --tenant"])
+        )
+    );
+    assert_eq!(told(&["--tenant", "soc"]), (json!("3h"), json!([])));
+    assert_eq!(told(&["--tenant", "lab"]), (json!("2h"), json!([])));
+
+    let (document, code) = document(&ws, &["--file", file, "--tenant", "sock"]);
+    assert_eq!(code, 2, "{document}");
+    assert_eq!(
+        document["message"],
+        "no tenant named \"sock\" on the rule's platforms; configured: lab, soc"
+    );
+    let failure = &document["failure"];
+    assert_eq!(failure["code"], "usage_invalid_value", "{document}");
+    assert_eq!(failure["argument"], "--tenant", "{document}");
+    assert_eq!(failure["suggestion"], "soc", "{document}");
+}
+
+#[test]
+fn a_workspace_whose_configuration_does_not_load_fails_a_rule_and_not_a_query() {
+    let (_scratch, ws) = corpus();
+    let config = ".opentide/configurations/platforms/sentinel.toml";
+    let file = "objects/rules/rule-0001-sentinel-kql.yaml";
+    for broken in [
+        "[platform]\nenabled = true\n[[tenants]]\nname = 3\n",
+        "[platform\n",
+    ] {
+        write(&ws, config, broken);
+        let (document, code) = document(&ws, &["--file", file]);
+        assert_eq!(code, 1, "{broken}: {document}");
+        assert_eq!(document["ok"], false, "{document}");
+        let message = document["message"].as_str().unwrap();
+        assert!(message.contains("sentinel.toml"), "{broken}: {message}");
+        let (document, code) = self::document(&ws, &["--platform", "sentinel", "SigninLogs"]);
+        assert_eq!(code, 0, "{broken}: {document}");
+    }
+}
+
+#[test]
+fn a_correlation_is_explained_query_by_query_and_says_what_joins_them_is_not_said() {
+    let (_scratch, ws) = corpus();
+    // One count for both, so that the rule has one alert level.
+    let rule = repository_file("golden/payloads/corpus/objects/rules/s1-correlation.yaml");
+    write(
+        &ws,
+        "objects/rules/two.yaml",
+        &rule.replace("matches_required: 5", "matches_required: 1"),
+    );
+    let (document, code) = document(&ws, &["--file", "objects/rules/two.yaml"]);
+    assert_eq!(code, 0, "{document}");
+    let all = document["queries"].as_array().unwrap();
+    assert_eq!(all.len(), 2, "{document}");
+    for one in all {
+        let said = one["missing"].as_array().unwrap();
+        assert!(
+            said.contains(&json!(
+                "when it runs and what it raises, which joins its 2 queries"
+            )),
+            "{one}"
+        );
+    }
+}
+
+/// A rule with no query that a module can say fails with why.
+#[test]
+fn a_rule_that_has_no_module_says_why() {
+    let (_scratch, ws) = corpus();
+    let tuning = "golden/fixtures/deploy-falco-definitions/objects/rules/tune-shell.yaml";
+    for (rule, why) in [
+        (
+            repository_file("fixtures/bitdefender/rule-bitdefender-detection-1.0.yaml"),
+            "a YARA rule reads a file and not events, so it has no module",
+        ),
+        (
+            repository_file("golden/payloads/corpus/objects/rules/harfanglab-yara.yaml"),
+            "a YARA rule reads a file and not events, so it has no module",
+        ),
+        (
+            repository_file(tuning),
+            "it tunes the Falco rule \"Terminal shell in container\", whose condition is not in \
+             the workspace",
+        ),
+    ] {
+        write(&ws, "objects/rules/one.yaml", &rule);
+        let (document, code) = document(&ws, &["--file", "objects/rules/one.yaml"]);
+        assert_eq!(code, 1, "{document}");
+        assert_eq!(document["message"], why, "{document}");
+        assert_eq!(document["queries"][0]["reason"], why, "{document}");
+        assert_eq!(document["queries"][0]["module"], Value::Null, "{document}");
+    }
+}
+
+/// An entry that applies and cannot be written stops the deploy, and so the module.
+#[test]
+fn an_exclusion_that_the_rule_cannot_take_stops_the_explanation() {
+    let (_scratch, ws) = corpus();
+    let rule = "objects/rules/rule-0009-elastic-kql.yaml";
+    let written = std::fs::read_to_string(ws.join(rule)).unwrap();
+    let (head, _) = written.split_once("  elastic:\n").unwrap();
+    let block = "  elastic:\n    enabled: true\n    schema: platform::elastic::1.0\n    status: \
+                 STAGING\n    name: a\n    type: machine_learning\n    machine_learning: \
+                 {job_id: [rare], anomaly_threshold: 50}\n    exclusions:\n      - name: lab\n        \
+                 reason: r\n        owner: o\n        match: [{field: host.name, is: lab-01}]\n";
+    write(&ws, rule, &format!("{head}{block}"));
+    let (document, code) = document(&ws, &["--file", rule]);
+    assert_eq!(code, 1, "{document}");
+    let why = document["queries"][0]["reason"].as_str().unwrap();
+    assert!(why.contains("`lab`"), "{why}");
+    assert!(
+        why.ends_with('.') || !why.ends_with("on tenant "),
+        "{why:?}"
+    );
+}
+
+#[test]
+fn a_yaral_rule_without_exclusions_is_sent_as_written() {
+    let (_scratch, ws) = corpus();
+    write(
+        &ws,
+        "objects/rules/yaral.yaml",
+        &repository_file("fixtures/google_secops/rule-google-secops-process-1.0.yaml"),
+    );
+    let (document, code) = document(&ws, &["--file", "objects/rules/yaral.yaml"]);
+    assert_eq!(code, 0, "{document}");
+    let one = &document["queries"][0];
+    assert_eq!(one["sent"], Value::Null, "{one}");
+    assert_eq!(one["exclusions"], json!([]), "{one}");
+    assert!(
+        one["query"].as_str().unwrap().contains("condition:"),
+        "{one}"
+    );
+}
+
+/// The streams are the rule's or the tenant's, and no query names them.
+#[test]
+fn the_streams_of_a_graylog_rule_are_said_to_be_left_out() {
+    let (_scratch, ws) = corpus();
+    let rule = repository_file("fixtures/graylog/rule-graylog-filter-1.1.yaml");
+    let file = "objects/rules/graylog.yaml";
+    let streams = json!("the streams it reads");
+    let says = |more: &str, tenant: &[&str]| {
+        write(
+            &ws,
+            file,
+            &rule.replace(
+                "    event_limit: 50\n",
+                &format!("    event_limit: 50\n{more}"),
+            ),
+        );
+        missing(&ws, file, tenant)
+            .as_array()
+            .unwrap()
+            .contains(&streams)
+    };
+    assert!(!says("", &[]));
+    assert!(!says("    streams: []\n", &[]));
+    assert!(says("    streams: [dns]\n", &[]));
+    assert!(says("    stream_categories: [windows]\n", &[]));
+    write(
+        &ws,
+        ".opentide/configurations/platforms/graylog.toml",
+        "[[tenants]]\nname = \"lab\"\n[tenants.setup]\nstreams = [\"dns\"]\n",
+    );
+    assert!(says("", &["--tenant", "lab"]));
+    assert!(!says("", &[]));
+    for (written, said) in [("\"dns\"", true), ("\"\"", false)] {
+        write(
+            &ws,
+            ".opentide/configurations/platforms/graylog.toml",
+            &format!("[[tenants]]\nname = \"lab\"\n[tenants.setup]\nstreams = {written}\n"),
+        );
+        assert_eq!(says("", &["--tenant", "lab"]), said, "{written}");
+    }
+}
+
+#[test]
+fn the_indices_of_an_elastic_rule_are_its_own_or_its_tenants() {
+    let (_scratch, ws) = corpus();
+    let rule = "objects/rules/rule-0009-elastic-kql.yaml";
+    let written = std::fs::read_to_string(ws.join(rule)).unwrap();
+    let own = "    index:\n      - logs-*\n";
+    let with = |index: &str| write(&ws, rule, &written.replace(own, index));
+    let module = |tenant: &[&str]| {
+        let words = [&["--file", rule], tenant].concat();
+        let (document, code) = document(&ws, &words);
+        assert_eq!(code, 0, "{document}");
+        document["queries"][0]["module"].to_string()
+    };
+    write(
+        &ws,
+        ".opentide/configurations/platforms/elastic.toml",
+        "[[tenants]]\nname = \"lab\"\n[tenants.setup]\nindex = [\"logs-lab\"]\n[[tenants]]\nname \
+         = \"one\"\n[tenants.setup]\nindex = \"logs-one\"\n[[tenants]]\nname = \"bare\"\n\
+         [tenants.setup]\nindex = \"\"\n",
+    );
+    with("");
+    assert!(module(&["--tenant", "one"]).contains("logs-one"));
+    assert_eq!(missing(&ws, rule, &["--tenant", "one"]), json!([]));
+    assert!(module(&["--tenant", "lab"]).contains("logs-lab"));
+    assert_eq!(missing(&ws, rule, &["--tenant", "lab"]), json!([]));
+    assert_eq!(
+        missing(&ws, rule, &["--tenant", "bare"]),
+        json!(["its indices, which neither the rule nor the tenant names"])
+    );
+
+    let lists =
+        "    exceptions: {lists: [{id: a, list_id: a, type: detection, namespace_type: single}]}\n";
+    with(&format!("{own}{lists}"));
+    assert_eq!(
+        missing(&ws, rule, &[]),
+        json!(["its exception lists, whose entries are in Kibana"])
+    );
+    with(&format!("{own}    exceptions: {{lists: []}}\n"));
+    assert_eq!(missing(&ws, rule, &[]), json!([]));
+}
+
+/// A macro can say another thing on each tenant.
+#[test]
+fn a_splunk_macro_is_that_of_the_tenant() {
+    let (_scratch, ws) = corpus();
+    let rule = "objects/rules/rule-0003-splunk-spl.yaml";
+    let written = std::fs::read_to_string(ws.join(rule)).unwrap();
+    write(
+        &ws,
+        rule,
+        &written.replace("index=main", "index=main `admins`"),
+    );
+    let tenant = |name: &str| {
+        format!(
+            "[[tenants]]\nname = \"{name}\"\n[tenants.setup]\nurl = \"https://splunk.example\"\n\
+             app = \"search\"\n[[macros]]\nname = \"admins\"\ndefinition = \
+             \"user={name}-root\"\ntenants = [\"{name}\"]\n"
+        )
+    };
+    let config = ".opentide/configurations/platforms/splunk.toml";
+    let explained = |more: &[&str]| {
+        let words = [&["--file", rule], more].concat();
+        let (document, code) = document(&ws, &words);
+        assert_eq!(code, 0, "{document}");
+        let one = &document["queries"][0];
+        let module = one["module"].to_string();
+        let has: Vec<&str> = ["lab", "soc"]
+            .into_iter()
+            .filter(|name| module.contains(&format!("{name}-root")))
+            .collect();
+        (has, one["missing"].clone())
+    };
+    let depends = json!("its macros, which depend on the tenant: pass --tenant");
+
+    write(&ws, config, &format!("{}{}", tenant("lab"), tenant("soc")));
+    let (has, said) = explained(&[]);
+    assert!(has.is_empty(), "{has:?}");
+    assert!(said.as_array().unwrap().contains(&depends), "{said}");
+    let (has, said) = explained(&["--tenant", "soc"]);
+    assert_eq!(has, ["soc"]);
+    assert!(!said.as_array().unwrap().contains(&depends), "{said}");
+
+    // With no tenant configured there is none to choose.
+    write(&ws, config, "[platform]\nenabled = true\n");
+    let (has, said) = explained(&[]);
+    assert!(has.is_empty(), "{has:?}");
+    assert!(!said.as_array().unwrap().contains(&depends), "{said}");
+}
+
+#[test]
+fn a_falco_macro_of_the_workspace_is_in_the_module() {
+    let (_scratch, ws) = corpus();
+    write(
+        &ws,
+        ".opentide/configurations/platforms/sysdig.toml",
+        "[platform]\nenabled = true\n[[tenants]]\nname = \"lab\"\n[tenants.setup]\nurl = \
+         \"https://sysdig.invalid\"\napi_token = \"$T\"\n[[macros]]\nname = \"ours\"\ntenants = \
+         [\"lab\"]\ncondition = \"proc.name = only-in-the-workspace\"\n",
+    );
+    let rule = "objects/rules/rule-0013-sysdig-falco.yaml";
+    let written = std::fs::read_to_string(ws.join(rule)).unwrap();
+    write(
+        &ws,
+        rule,
+        &written.replace("spawned_process and container", "ours"),
+    );
+    let (document, code) = document(&ws, &["--file", rule, "--tenant", "lab"]);
+    assert_eq!(code, 0, "{document}");
+    let module = document["queries"][0]["module"].to_string();
+    assert!(module.contains("only-in-the-workspace"), "{document}");
+}
+
+/// As text, a rule's blocks without a module say why among those that have one.
+#[test]
+fn a_block_without_a_module_is_said_on_the_page_of_a_rule() {
+    let (_scratch, ws) = corpus();
+    let rule = "objects/rules/rule-0001-sentinel-kql.yaml";
+    let written = std::fs::read_to_string(ws.join(rule)).unwrap();
+    let bitdefender = repository_file("fixtures/bitdefender/rule-bitdefender-detection-1.0.yaml");
+    let (_, block) = bitdefender.split_once("configurations:\n").unwrap();
+    write(&ws, rule, &format!("{written}{block}"));
+    let ran = explain(&ws, &["--file", rule]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let page = "bitdefender · yara\n\nNo module\n  a YARA rule reads a file and not events, so it \
+                has no module\n";
+    assert!(ran.stdout.contains(page), "{}", ran.stdout);
+    assert!(ran.stdout.contains("sentinel · kql\n"), "{}", ran.stdout);
+}

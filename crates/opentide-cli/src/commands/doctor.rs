@@ -3729,4 +3729,908 @@ mod tests {
         assert_eq!(backtest_text(Some(B::Unsupported)), "no");
         assert_eq!(backtest_text(None), "no");
     }
+
+    /// A doctor of `dir` that holds no configuration.
+    fn doctor_of<'a>(cx: &'a Context<'a>, dir: &Path) -> Doctor<'a> {
+        Doctor {
+            cx,
+            workspace: resolve(dir),
+            explicit: false,
+            cwd: resolve(dir),
+            tide_workspace: None,
+            config: None,
+            typed: None,
+            expected: None,
+        }
+    }
+
+    /// A check's status, message and fix.
+    fn said(check: &Check) -> (&str, &str, Option<&str>) {
+        (check.status, check.message.as_str(), check.fix.as_deref())
+    }
+
+    /// The checks of `code` in the report, each as its status, message and fix.
+    fn rows(report: &Report, code: &str) -> Vec<(String, String, String)> {
+        let Some(Json::Array(items)) = report.outcome.data.get("checks") else {
+            panic!("no checks");
+        };
+        items
+            .iter()
+            .filter_map(|item| {
+                let Json::Object(members) = item else {
+                    panic!("a check is an object")
+                };
+                let get = |key: &str| match &members[key] {
+                    Json::Str(text) => text.clone(),
+                    _ => String::new(),
+                };
+                (get("code") == code).then(|| (get("status"), get("message"), get("fix")))
+            })
+            .collect()
+    }
+
+    fn row(status: &str, message: &str, fix: &str) -> (String, String, String) {
+        (status.to_owned(), message.to_owned(), fix.to_owned())
+    }
+
+    /// Writes `text` to `name` below `dir`, making its folders.
+    fn put(dir: &Path, name: &str, text: impl AsRef<[u8]>) {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// [`doctor_of`] `dir`, its configuration read.
+    fn configured_doctor<'a>(cx: &'a Context<'a>, dir: &Path) -> Doctor<'a> {
+        let roots = root::resolve(
+            &OsFs,
+            &RootOptions {
+                repo: Some(dir.to_path_buf()),
+                ..RootOptions::default()
+            },
+        );
+        let mut doctor = doctor_of(cx, dir);
+        assert!(doctor.read(config::load(&OsFs, &roots).unwrap()).is_none());
+        doctor
+    }
+
+    /// The `workspace` check of a run in `cwd`, `--repo` as `repo`.
+    fn workspace_of(cwd: &Path, repo: Option<&str>, env: &Env) -> Check {
+        let cx = Context {
+            repo,
+            ..context(env, cwd)
+        };
+        Doctor::placed(&cx).0.workspace_check()
+    }
+
+    /// The report of `doctor --offline` in `cwd`, `--repo` as `repo`.
+    fn offline(cwd: &Path, repo: Option<&str>, env: &Env) -> Report {
+        let cx = Context {
+            repo,
+            ..context(env, cwd)
+        };
+        run(DoctorMode::Offline, &cx)
+    }
+
+    #[test]
+    fn a_schema_or_catalog_file_that_differs_is_named_and_so_is_one_that_cannot_be_read() {
+        let dir = generated_workspace();
+        let router = dir.path().join(".opentide/schemas/opentide.schema.json");
+        std::fs::remove_file(&router).unwrap();
+        std::fs::create_dir(&router).unwrap();
+        put(
+            dir.path(),
+            ".opentide/lsp/catalogs/generated/deprecations.json",
+            "[]",
+        );
+        let report = offline(dir.path(), None, &Env::default());
+        assert_eq!(
+            rows(&report, "schemas_fresh"),
+            [row(
+                "warn",
+                "1 schema(s) differ from what `generate schemas` writes now (objects or \
+                 configuration changed, or another version wrote them): opentide.schema.json \
+                 (unreadable)",
+                "opentide generate schemas"
+            )]
+        );
+        assert_eq!(
+            rows(&report, "lsp_catalog"),
+            [row(
+                "warn",
+                "The language-server catalog committed in .opentide/lsp/catalogs/generated does \
+                 not match what `generate schemas` writes now (differs: deprecations.json)",
+                "opentide generate schemas"
+            )]
+        );
+    }
+
+    #[test]
+    fn schemas_are_only_counted_when_the_workspace_did_not_open_to_compare_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<String> = identifiers_for_families(&CORE_OBJECT_TYPES)
+            .iter()
+            .map(schema_artifact_name)
+            .collect();
+        for name in &names {
+            put(dir.path(), &format!(".opentide/schemas/{name}"), "{}");
+        }
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        let mut doctor = doctor_of(&cx, dir.path());
+        doctor.expected = Some(Err("no vocabularies".to_owned()));
+        let message = format!(
+            "Every schema this version generates is present ({}); contents not compared, the \
+             workspace did not open: no vocabularies",
+            names.len()
+        );
+        assert_eq!(said(&doctor.schemas()), ("pass", message.as_str(), None));
+    }
+
+    #[test]
+    fn pypi_naming_no_newer_release_passes() {
+        for latest in ["9.9.9", "1.0.0"] {
+            let message = "No newer release on PyPI than 9.9.9";
+            assert_eq!(
+                said(&latest_check(Ok(latest.to_owned()), "9.9.9")),
+                ("pass", message, None),
+                "{latest}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_workspace_that_is_not_a_folder_fails_naming_why() {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), ".opentide/keep", "");
+        put(dir.path(), "file", "");
+        let fix = Some("set --repo or OPENTIDE_REPO_ROOT to your detection repository");
+        for (repo, message) in [
+            (
+                "file",
+                "Workspace file is not a directory (set by --repo or OPENTIDE_REPO_ROOT)",
+            ),
+            (
+                "file/../gone/./there",
+                "Workspace gone/there does not exist (set by --repo or OPENTIDE_REPO_ROOT)",
+            ),
+        ] {
+            let check = workspace_of(dir.path(), Some(repo), &Env::default());
+            assert_eq!(said(&check), ("fail", message, fix), "{repo}");
+        }
+        // `OPENTIDE_TIDE_WORKSPACE` that names a file.
+        let env = Env::from_pairs([("OPENTIDE_TIDE_WORKSPACE", "file")]);
+        assert_eq!(
+            said(&workspace_of(dir.path(), None, &env)),
+            (
+                "fail",
+                "OPENTIDE_TIDE_WORKSPACE=file is not a directory",
+                Some(
+                    "set OPENTIDE_TIDE_WORKSPACE to the folder whose objects are read, or unset it"
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn a_catalogue_without_the_opentide_folder_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("objects")).unwrap();
+        assert_eq!(
+            said(&workspace_of(dir.path(), None, &Env::default())),
+            (
+                "warn",
+                "Workspace ./ has objects/ but no .opentide/ (found from the current directory)",
+                Some("opentide setup repo --path ./")
+            )
+        );
+    }
+
+    #[test]
+    fn a_workspace_above_the_current_folder_is_shown_from_it() {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), ".opentide/keep", "");
+        let below = dir.path().join("a/b");
+        std::fs::create_dir_all(&below).unwrap();
+        assert_eq!(
+            said(&workspace_of(&below, None, &Env::default())),
+            (
+                "pass",
+                "Workspace ../.. has .opentide/ (found from the current directory)",
+                None
+            )
+        );
+    }
+
+    /// Run from outside the workspace, a configuration file is named from the
+    /// workspace, and the first one that does not read is the one named.
+    #[test]
+    fn a_configuration_file_that_is_not_utf8_is_named_from_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        put(&ws, ".opentide/configurations/a.toml", "x = 1\n");
+        put(&ws, ".opentide/configurations/b.toml", b"\xff\n");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let report = offline(&elsewhere, Some(&ws.to_string_lossy()), &Env::default());
+        assert_eq!(
+            rows(&report, "configuration"),
+            [row(
+                "fail",
+                ".opentide/configurations/b.toml is not valid TOML: it is not UTF-8",
+                "fix .opentide/configurations/b.toml; the checks that read the configuration are \
+                 skipped until then"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_configuration_file_that_cannot_be_read_is_told_apart_from_a_broken_one() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            toml_problem(&dir.path().join("gone.toml")),
+            Some((None, "it cannot be read (NotFound)".to_owned()))
+        );
+    }
+
+    /// Every file parses, and the configuration still does not load: the
+    /// check fails and the checks that read it are skipped.
+    #[test]
+    fn a_configuration_of_valid_toml_that_does_not_load_still_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            ".opentide/configurations/paths.toml",
+            "[paths.opentide]\nunknown_key = \"x\"\n",
+        );
+        let report = offline(dir.path(), None, &Env::default());
+        let configuration = rows(&report, "configuration");
+        assert_eq!(configuration.len(), 1);
+        assert_eq!(configuration[0].0, "fail", "{configuration:?}");
+        assert_eq!(rows(&report, "platforms_enabled")[0].0, "skip");
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    }
+
+    #[test]
+    fn templates_are_not_compared_when_the_lint_configuration_does_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            ".opentide/configurations/lint.toml",
+            "[metadata]\nrequired = 3\n",
+        );
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        let tree = configuration_tree(dir.path());
+        let error = parse_lint_config(tree.node().get("lint")).unwrap_err();
+        assert_eq!(
+            said(&configured_doctor(&cx, dir.path()).templates()),
+            (
+                "warn",
+                format!("Templates not compared: {error}").as_str(),
+                Some("fix the key lint.toml names, then run opentide doctor again")
+            )
+        );
+    }
+
+    /// The merged configuration of the workspace at `dir`.
+    fn configuration_tree(dir: &Path) -> NodeRef {
+        let roots = root::resolve(
+            &OsFs,
+            &RootOptions {
+                repo: Some(dir.to_path_buf()),
+                ..RootOptions::default()
+            },
+        );
+        config::load(&OsFs, &roots).unwrap().resolved.tree
+    }
+
+    #[test]
+    fn a_catalog_that_names_no_release_or_is_not_an_object_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = ".opentide/lsp/catalogs/generated";
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        let doctor = doctor_of(&cx, dir.path());
+        let from = |release: &str| {
+            format!(
+                "The language-server catalog committed in {folder} is from opentide {release}, \
+                 not 9.9.9"
+            )
+        };
+        let unparsed = |why: &str| format!("{folder}/fields.json does not parse: {why}");
+        for (text, message) in [
+            ("{}", from("?")),
+            (r#"{"opentide": null}"#, from("?")),
+            (r#"{"opentide": false}"#, from("?")),
+            (r#"{"opentide": 3}"#, from("3")),
+            ("[1]", unparsed("it is not an object")),
+            (
+                "{",
+                unparsed("EOF while parsing an object at line 1 column 1"),
+            ),
+        ] {
+            put(dir.path(), &format!("{folder}/fields.json"), text);
+            assert_eq!(
+                said(&doctor.lsp_catalog()),
+                ("warn", message.as_str(), Some("opentide generate schemas")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ipv6_proxy_is_dialled_without_its_brackets() {
+        // Port 1 of this machine: nothing listens there.
+        let check = proxy_check(&[], Some("http://[::1]:1"));
+        assert_eq!(check.status, "fail");
+        assert!(
+            check
+                .message
+                .starts_with("Cannot connect to proxy http://[::1]:1 ("),
+            "{}",
+            check.message
+        );
+        assert!(
+            !check.message.contains("cannot resolve"),
+            "{}",
+            check.message
+        );
+    }
+
+    #[test]
+    fn a_proxy_url_without_a_host_fails() {
+        // Not a web scheme, so the URL parses with no host at all.
+        assert_eq!(
+            said(&proxy_check(&[], Some("socks5://"))),
+            (
+                "fail",
+                "Proxy socks5:// has no host",
+                Some("pass --proxy http://host:port")
+            )
+        );
+    }
+
+    /// The `yaml.schemas` entries an earlier `setup vscode` wrote are reported,
+    /// each by its schema; the user's own entries are not.
+    #[test]
+    fn only_the_schema_mappings_opentide_wrote_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let revision = |name: &str| format!(".opentide/schemas/{name}.schema.json");
+        let settings = serde_json::json!({"yaml.schemas": {
+            revision("rule.1.0"): "objects/rules/*.yaml",
+            revision("threat.12.34"): ["objects/threats/**/*.yaml", "objects/threats/*.yaml"],
+            // Router entry with something that is no list of globs.
+            "./.opentide/schemas/opentide.schema.json": null,
+            // Not opentide's: a revision that is no number, one without
+            // globs, one with a glob of the user's own, a schema of their
+            // own.
+            revision("rule.1.x"): "objects/rules/*.yaml",
+            revision("rule..0"): "objects/rules/*.yaml",
+            revision("rule.1."): "objects/rules/*.yaml",
+            revision("objective.1.0"): [],
+            revision("objective.2.0"): ["objects/objectives/*.yaml", "mine/*.yaml"],
+            "mine.json": "objects/rules/*.yaml",
+            "other.json": null,
+        }});
+        put(dir.path(), ".vscode/settings.json", settings.to_string());
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        assert_eq!(
+            said(&doctor_of(&cx, dir.path()).vscode_settings()),
+            (
+                "warn",
+                ".vscode/settings.json maps objects to \
+                 ./.opentide/schemas/opentide.schema.json, \
+                 .opentide/schemas/rule.1.0.schema.json, \
+                 .opentide/schemas/threat.12.34.schema.json in yaml.schemas: a YAML extension \
+                 would report what the opentide extension already does",
+                Some("opentide setup vscode")
+            )
+        );
+    }
+
+    /// `objects = []` in `paths.toml` leaves the three core families.
+    #[test]
+    fn a_mapping_of_the_core_folders_is_opentides_when_no_family_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            ".opentide/configurations/paths.toml",
+            "objects = []\n",
+        );
+        put(
+            dir.path(),
+            ".vscode/settings.json",
+            r#"{"yaml.schemas": {".opentide/schemas/rule.1.0.schema.json": "objects/rules/*.yaml"}}"#,
+        );
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        assert_eq!(
+            said(&configured_doctor(&cx, dir.path()).vscode_settings()),
+            (
+                "warn",
+                ".vscode/settings.json maps objects to .opentide/schemas/rule.1.0.schema.json in \
+                 yaml.schemas: a YAML extension would report what the opentide extension already \
+                 does",
+                Some("opentide setup vscode")
+            )
+        );
+    }
+
+    /// A schema of a family `paths.toml` lists is mapped over its folder;
+    /// one of a family it leaves out is the user's.
+    #[test]
+    fn a_mapping_is_opentides_only_for_the_families_the_workspace_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            ".opentide/configurations/paths.toml",
+            "objects = [\"rule\"]\n",
+        );
+        put(
+            dir.path(),
+            ".vscode/settings.json",
+            r#"{"yaml.schemas": {
+                ".opentide/schemas/rule.1.0.schema.json": "objects/rules/*.yaml",
+                ".opentide/schemas/threat.1.0.schema.json": "objects/threats/*.yaml"
+            }}"#,
+        );
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        assert_eq!(
+            said(&configured_doctor(&cx, dir.path()).vscode_settings()),
+            (
+                "warn",
+                ".vscode/settings.json maps objects to .opentide/schemas/rule.1.0.schema.json in \
+                 yaml.schemas: a YAML extension would report what the opentide extension already \
+                 does",
+                Some("opentide setup vscode")
+            )
+        );
+    }
+
+    #[test]
+    fn folders_that_share_no_parent_each_have_their_own_glob() {
+        let globs = |folders: &[&str]| {
+            object_glob(
+                &folders
+                    .iter()
+                    .map(|folder| (*folder).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(globs(&["o/rules", "o/threats"]), ["o/**/*.yaml"]);
+        assert_eq!(
+            globs(&["a/rules", "b/threats"]),
+            ["a/rules/**/*.yaml", "b/threats/**/*.yaml"]
+        );
+        assert_eq!(
+            globs(&["rules", "threats"]),
+            ["rules/**/*.yaml", "threats/**/*.yaml"]
+        );
+    }
+
+    #[test]
+    fn a_vscode_file_that_is_not_json_warns() {
+        for name in ["settings.json", "extensions.json"] {
+            let dir = tempfile::tempdir().unwrap();
+            put(dir.path(), &format!(".vscode/{name}"), "{\n");
+            let env = Env::default();
+            let cx = context(&env, dir.path());
+            assert_eq!(
+                said(&configured_doctor(&cx, dir.path()).vscode_settings()),
+                (
+                    "warn",
+                    format!(".vscode/{name} is not valid JSON").as_str(),
+                    Some("fix the file, then opentide setup vscode")
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_snippets_are_looked_for_where_the_configuration_puts_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        put(&ws, ".vscode/model-templates.code-snippets", "{}");
+        let env = Env::default();
+        let cx = context(&env, &ws);
+        assert_eq!(
+            said(&configured_doctor(&cx, &ws).vscode_snippets()),
+            (
+                "pass",
+                "Snippets in .vscode/model-templates.code-snippets",
+                None
+            )
+        );
+        put(
+            &ws,
+            ".opentide/configurations/paths.toml",
+            "[paths.objects]\nsnippet_file = \"../shared.code-snippets\"\n",
+        );
+        let outside = std::fs::canonicalize(dir.path())
+            .unwrap()
+            .join("shared.code-snippets");
+        assert_eq!(
+            said(&configured_doctor(&cx, &ws).vscode_snippets()),
+            (
+                "skip",
+                format!("No snippets at {}", outside.display()).as_str(),
+                Some("opentide generate snippets")
+            )
+        );
+    }
+
+    const MCP_FIX: &str =
+        "opentide setup mcp --vscode (or --cursor, --claude-code, --claude-desktop, --generic)";
+
+    /// The `mcp_config` check of a workspace holding `files`.
+    fn mcp_check(files: &[(&str, &str)]) -> Check {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            put(dir.path(), name, text);
+        }
+        let env = Env::from_pairs([("PATH", "/nonexistent")]);
+        let cx = context(&env, dir.path());
+        doctor_of(&cx, dir.path()).mcp()
+    }
+
+    #[test]
+    fn an_mcp_file_without_an_opentide_server_is_named() {
+        // A server that does not run `mcp start`, and an entry that is no server.
+        let other = r#"{"mcpServers": {"a": 3, "b": {"args": ["serve"]}}}"#;
+        assert_eq!(
+            said(&mcp_check(&[(".mcp.json", other)])),
+            (
+                "warn",
+                ".mcp.json has no opentide server running 'mcp start'",
+                Some(MCP_FIX)
+            )
+        );
+        // Another host has one, after an entry that is no server: this file
+        // is named beside it.
+        let unnamed = r#"{"mcpServers": {"0": "text", "a": {"args": ["mcp", "start"]}}}"#;
+        assert_eq!(
+            said(&mcp_check(&[
+                (".mcp.json", other),
+                (".cursor/mcp.json", unnamed)
+            ])),
+            (
+                "pass",
+                "MCP configured for Cursor (.mcp.json has no opentide server)",
+                None
+            )
+        );
+    }
+
+    #[test]
+    fn a_server_command_that_is_not_text_is_named_as_written() {
+        let server = r#"{"servers": {"a": {"command": 7, "args": ["mcp", "start"]}}}"#;
+        assert_eq!(
+            said(&mcp_check(&[("opentide.mcp.json", server)])),
+            (
+                "warn",
+                "MCP configured for generic, but 7 is not on PATH for the editor to start",
+                Some("put opentide on PATH, or set the full path as the server command")
+            )
+        );
+    }
+
+    #[test]
+    fn a_claude_desktop_file_without_a_server_table_configures_nothing() {
+        use crate::commands::setup::desktop::{Os, config_path};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let home = root.join("home");
+        let home_text = home.to_string_lossy().into_owned();
+        let env = Env::from_pairs([
+            ("HOME", home_text.clone()),
+            ("USERPROFILE", home_text),
+            (
+                "APPDATA",
+                home.join("AppData").join("Roaming").display().to_string(),
+            ),
+            (
+                "XDG_CONFIG_HOME",
+                home.join(".config").display().to_string(),
+            ),
+            ("PATH", "/nonexistent".to_owned()),
+        ]);
+        let config = config_path(Os::current(), &env, Some(&home)).unwrap();
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let cx = context(&env, &workspace);
+        let doctor = doctor_of(&cx, &workspace);
+        let ours =
+            serde_json::json!({"env": {"OPENTIDE_REPO_ROOT": workspace}, "args": ["mcp", "start"]});
+        for (servers, server) in [
+            (serde_json::json!([ours]), false),
+            (serde_json::json!({"a": "opentide mcp start"}), false),
+            // A server with no command is still this workspace's.
+            (serde_json::json!({"a": ours}), true),
+        ] {
+            std::fs::write(
+                &config,
+                serde_json::json!({ "mcpServers": servers }).to_string(),
+            )
+            .unwrap();
+            let check = doctor.mcp();
+            if server {
+                assert_eq!(
+                    said(&check),
+                    ("pass", "MCP configured for Claude Desktop", None)
+                );
+            } else {
+                assert_eq!(check.status, "skip", "{servers}: {}", check.message);
+            }
+        }
+    }
+
+    /// Runs git in `dir` to lay a repository out: no configuration of the
+    /// host's, nothing signed.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// What `git_repository` says for each state of a checkout, asked of the
+    /// `git` program and read without it (the WASI build).
+    #[test]
+    fn the_repository_is_described_alike_with_and_without_the_git_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dunce::canonicalize(dir.path()).unwrap().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let env = Env::from_pairs([
+            ("PATH", std::env::var("PATH").unwrap()),
+            (
+                "GIT_CEILING_DIRECTORIES",
+                repo.parent().unwrap().display().to_string(),
+            ),
+        ]);
+        let cx = context(&env, &repo);
+        let doctor = doctor_of(&cx, &repo);
+        let both = |status: &str, message: &str, fix: Option<&str>| {
+            let expected = (status, message, fix);
+            let with = doctor.git();
+            assert_eq!(with[0].code, "git");
+            assert_eq!(with[1..].iter().map(said).collect::<Vec<_>>(), [expected]);
+            let without = doctor.git_checkout();
+            assert_eq!(
+                said(&without[0]),
+                ("pass", GIT_VERSION_NOT_CHECKED, None),
+                "{message}"
+            );
+            assert_eq!(
+                without[1..].iter().map(said).collect::<Vec<_>>(),
+                [expected]
+            );
+        };
+        both("warn", "./ is not in a git repository", Some("git init ./"));
+        git_in(&repo, &["init", "-q", "-b", "trunk"]);
+        both("pass", "Repository ./ has no origin remote; on trunk", None);
+        git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        git_in(&repo, &["checkout", "-q", "--detach"]);
+        both(
+            "pass",
+            "Repository ./ has no origin remote; on detached HEAD",
+            None,
+        );
+        git_in(
+            &repo,
+            &["remote", "add", "origin", "https://host.invalid/a.git"],
+        );
+        both(
+            "warn",
+            "Repository ./: default branch unknown, origin/HEAD is not set",
+            Some("git remote set-head origin --auto"),
+        );
+        git_in(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/release",
+            ],
+        );
+        both("pass", "Repository ./, default branch release", None);
+    }
+
+    #[test]
+    fn a_tenant_without_a_name_is_numbered() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            ".opentide/configurations/platforms/elastic.toml",
+            "[platform]\nenabled = true\n[[tenants]]\nname = \"a\"\n[[tenants]]\nname = \"\"\n",
+        );
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        let doctor = configured_doctor(&cx, dir.path());
+        let subjects: Vec<String> = doctor
+            .credentials(&doctor.tenants())
+            .into_iter()
+            .map(|check| check.message)
+            .collect();
+        assert_eq!(
+            subjects,
+            [
+                "elastic/a: setup names no environment variable",
+                "elastic/tenant 2: setup names no environment variable"
+            ]
+        );
+    }
+
+    #[test]
+    fn live_names_why_no_tenant_is_reached() {
+        let env = Env::default();
+        let dir = tempfile::tempdir().unwrap();
+        let cx = context(&env, dir.path());
+        let none = doctor_of(&cx, dir.path()).connectivity(true, &[]);
+        assert_eq!(
+            none.iter().map(said).collect::<Vec<_>>(),
+            [("skip", "No platform is enabled: no tenant to reach", None)]
+        );
+        // After Ctrl-C no tenant is contacted, and a platform with none says so.
+        let stopped = Context {
+            interrupted: &|| true,
+            ..context(&env, dir.path())
+        };
+        let tenant = TenantEnv {
+            subject: "elastic/prod".to_owned(),
+            name: "prod".to_owned(),
+            variables: Vec::new(),
+            unset: Vec::new(),
+            adc_missing: false,
+            setup: opentide_compile::json::Object::default(),
+        };
+        let rows = doctor_of(&stopped, dir.path()).connectivity(
+            true,
+            &[
+                PlatformTenants {
+                    platform: "splunk",
+                    tenants: Vec::new(),
+                },
+                PlatformTenants {
+                    platform: "elastic",
+                    tenants: vec![tenant],
+                },
+            ],
+        );
+        let found: Vec<(&str, &str, Option<&str>)> = rows
+            .iter()
+            .map(|check| {
+                (
+                    check.status,
+                    check.message.as_str(),
+                    check.subject.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("skip", "splunk: no tenant configured", Some("splunk")),
+                (
+                    "skip",
+                    "elastic/prod: not reached, interrupted",
+                    Some("elastic/prod")
+                ),
+            ]
+        );
+    }
+
+    /// The Sysdig event sources are those of the workspace's rules; a
+    /// workspace or a configuration that does not read gives none, and
+    /// `validate` says why.
+    #[test]
+    fn the_sysdig_event_sources_are_the_rules_and_none_when_the_workspace_does_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let rule = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/golden/fixtures/deploy-tenants/objects/rules/sysdig-a-create.yaml");
+        put(
+            dir.path(),
+            "objects/rules/sysdig.yaml",
+            std::fs::read(rule).unwrap(),
+        );
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        let doctor = doctor_of(&cx, dir.path());
+        assert_eq!(doctor.sysdig_sources(), ["syscall"]);
+        let platforms = ".opentide/configurations/platforms/sysdig.toml";
+        for broken in [
+            "[platform]\nenabled = true\n[[tenants]]\nname = 3\n",
+            "[platform\n",
+        ] {
+            put(dir.path(), platforms, broken);
+            assert_eq!(doctor.sysdig_sources(), Vec::<String>::new(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn a_resource_group_that_cannot_be_read_warns() {
+        let row = |answer| gitlab_row(answer, "set it", "opentide-production");
+        assert_eq!(
+            said(&row(Ok(gitlab::Outcome::Unexpected(
+                "GitLab answered HTTP 502".to_owned()
+            )))),
+            (
+                "warn",
+                "Could not read the resource group opentide-production (GitLab answered HTTP 502)",
+                None
+            )
+        );
+        assert_eq!(
+            said(&row(Err("no route".to_owned()))),
+            (
+                "warn",
+                "Could not ask GitLab for the resource group opentide-production (no route)",
+                Some("check the network or --proxy, or pass --offline to skip network checks")
+            )
+        );
+    }
+
+    #[test]
+    fn a_checklist_with_nothing_to_do_counts_what_passed() {
+        let pass = || Check::new("git", "pass", "git");
+        let skip = || Check::new("proxy", "skip", "no proxy");
+        for (checks, message) in [
+            (vec![pass()], "1 check passed".to_owned()),
+            (
+                vec![pass(), skip(), pass()],
+                format!("2 checks passed {} 1 skipped", glyphs::SEPARATOR),
+            ),
+        ] {
+            let report = report(&checks, false);
+            assert_eq!(report.outcome.message, message);
+            assert_eq!(report.outcome.status, Status::Completed);
+            assert_eq!(report.outcome.exit_code, ExitCode::Success);
+        }
+    }
+
+    /// A file that opens and then fails to read is not taken as what
+    /// `generate` writes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_template_that_cannot_be_read_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            required_metadata: parse_lint_config(None).unwrap().required_metadata,
+            indent: 0,
+        };
+        let ids = identifiers_for_families(&CORE_OBJECT_TYPES);
+        for id in &ids[1..] {
+            let text = object_template(&id.to_string(), &options).unwrap().unwrap();
+            let name = template_artifact_name(id);
+            put(dir.path(), &format!(".opentide/templates/{name}"), text);
+        }
+        let name = template_artifact_name(&ids[0]);
+        std::os::unix::fs::symlink(
+            "/proc/self/mem",
+            dir.path().join(".opentide/templates").join(&name),
+        )
+        .unwrap();
+        let env = Env::default();
+        let cx = context(&env, dir.path());
+        assert_eq!(
+            said(&doctor_of(&cx, dir.path()).templates()),
+            (
+                "warn",
+                format!("1 template(s) differ from what this version generates: {name}").as_str(),
+                Some("opentide generate templates schemas snippets")
+            )
+        );
+    }
 }

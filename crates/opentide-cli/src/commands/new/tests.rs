@@ -574,3 +574,425 @@ fn a_rule_with_every_platform_block_is_valid() {
     assert_eq!(validation.summary.objects, 1);
     assert_eq!(validation.summary.errors, 0, "{validation:?}\n{text}");
 }
+
+// -- what stops a run ----------------------------------------------------------
+
+/// The options of `new <family> --name Watch`.
+fn watch(family: &str) -> NewArgs {
+    NewArgs {
+        family: family.into(),
+        name: Some("Watch".into()),
+        path: None,
+        platforms: Vec::new(),
+        objective: None,
+        threats: Vec::new(),
+    }
+}
+
+/// Writes `template` and an empty schema as `family`'s latest, so a run has
+/// nothing to generate.
+fn stub(dir: &Path, family: &str, template: &str) {
+    let id = identifiers_for_families(&[family]).pop().unwrap();
+    for (folder, name, text) in [
+        ("templates", template_artifact_name(&id), template),
+        ("schemas", schema_artifact_name(&id), "{}"),
+    ] {
+        let folder = dir.join(".opentide").join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(name), text).unwrap();
+    }
+}
+
+/// [`prompted_workspace`] with a stub template for each family.
+fn stubbed_workspace() -> tempfile::TempDir {
+    let dir = prompted_workspace();
+    for family in ["threat", "objective"] {
+        stub(dir.path(), family, "name: \n");
+    }
+    stub(
+        dir.path(),
+        "rule",
+        "name: \nconfigurations:\n  sentinel:\n    enabled: \n    status: \n",
+    );
+    dir
+}
+
+/// Leaves `family`'s template for the run to generate, so that the run has a
+/// step to list.
+fn remove_template(dir: &Path, family: &str) {
+    let id = identifiers_for_families(&[family]).pop().unwrap();
+    let templates = dir.join(".opentide/templates");
+    std::fs::remove_file(templates.join(template_artifact_name(&id))).unwrap();
+}
+
+/// `new` with these options and environment in `cwd`, asking nothing.
+fn unprompted(args: &NewArgs, repo: Option<&str>, pairs: &[(&str, &str)], cwd: &Path) -> Report {
+    let env = Env::from_pairs(pairs.iter().copied().chain([("TZ", "UTC")]));
+    run(
+        args,
+        &Context {
+            repo,
+            env: &env,
+            cwd,
+            version: "9.9.9",
+            can_prompt: false,
+            prompter: None,
+            interrupt: None,
+        },
+    )
+}
+
+/// `new` with these options, run in `dir`.
+fn in_dir(args: &NewArgs, dir: &Path) -> Report {
+    unprompted(args, Some(&dir.to_string_lossy()), &[], dir)
+}
+
+/// The failure's code, argument and message, and the exit code.
+fn refused(report: &Report) -> (ExitCode, &str, Option<&str>, &str) {
+    let Some(failure) = report.outcome.failure.as_ref() else {
+        panic!("not refused: {:?}", report.outcome);
+    };
+    (
+        report.outcome.exit_code,
+        &failure.code,
+        failure.argument.as_deref(),
+        &failure.message,
+    )
+}
+
+/// The warnings of a run that succeeded, but for the metadata it left out.
+fn warnings_of(report: &Report) -> Vec<String> {
+    assert_eq!(
+        report.outcome.exit_code,
+        ExitCode::Success,
+        "{:?}",
+        report.outcome
+    );
+    let other = |warning: &&String| !warning.starts_with("metadata.");
+    report.warnings.iter().filter(other).cloned().collect()
+}
+
+/// A terminal that cannot be read or written.
+struct NoTerminal;
+
+impl Prompter for NoTerminal {
+    fn text(&mut self, _: &str, _: &str, _: Option<&str>) -> Result<String, Stop> {
+        Err(Stop::Failed("the terminal is gone".into()))
+    }
+    fn confirm(&mut self, _: &str, default: bool) -> Result<bool, Stop> {
+        Ok(default)
+    }
+    fn select(&mut self, _: &str, _: &[&str], default: usize) -> Result<usize, Stop> {
+        Ok(default)
+    }
+    fn checkbox(&mut self, _: &str, _: &[&str], _: &[usize], _: bool) -> Result<Vec<usize>, Stop> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_question_that_cannot_be_asked_fails_the_run_with_why() {
+    let dir = prompted_workspace();
+    let env = Env::from_pairs([("TZ", "UTC")]);
+    let prompter = RefCell::new(NoTerminal);
+    let report = run(
+        &NewArgs {
+            name: None,
+            ..watch("threat")
+        },
+        &Context {
+            repo: Some(&dir.path().to_string_lossy()),
+            env: &env,
+            cwd: dir.path(),
+            version: "9.9.9",
+            can_prompt: true,
+            prompter: Some(&prompter),
+            interrupt: None,
+        },
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(report.outcome.message, "the terminal is gone");
+}
+
+#[test]
+fn a_reference_that_is_not_a_uuid_is_refused_by_its_option() {
+    let dir = stubbed_workspace();
+    let rule = NewArgs {
+        objective: Some("abc".into()),
+        ..watch("rule")
+    };
+    assert_eq!(
+        refused(&in_dir(&rule, dir.path())),
+        (
+            ExitCode::Usage,
+            code::USAGE_INVALID_VALUE,
+            Some("--objective"),
+            "--objective takes a UUID, got \"abc\""
+        )
+    );
+    let objective = NewArgs {
+        threats: vec!["T1059".into()],
+        ..watch("objective")
+    };
+    assert_eq!(
+        refused(&in_dir(&objective, dir.path())),
+        (
+            ExitCode::Usage,
+            code::USAGE_INVALID_VALUE,
+            Some("--threat"),
+            "--threat takes a UUID, got \"T1059\""
+        )
+    );
+}
+
+/// A block can only start switched off where no status is one that deploys nothing.
+#[test]
+fn a_rule_without_an_inert_status_is_written_disabled_and_said_so() {
+    let dir = stubbed_workspace();
+    std::fs::write(
+        dir.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"LIVE\"\nstrategy = \"RELEASE\"\n",
+    )
+    .unwrap();
+    let rule = NewArgs {
+        platforms: vec!["sentinel".into()],
+        ..watch("rule")
+    };
+    let report = in_dir(&rule, dir.path());
+    assert_eq!(
+        warnings_of(&report),
+        [
+            "No deployment status has strategy INERT, so the new platform blocks are disabled \
+             (enabled: false) and their status is a placeholder"
+        ]
+    );
+    let text = written(&report, dir.path());
+    assert!(text.contains("  sentinel:\n    enabled: false\n"), "{text}");
+    // Without a block there is nothing to switch off.
+    let other = NewArgs {
+        name: Some("Other".into()),
+        ..watch("rule")
+    };
+    assert!(warnings_of(&in_dir(&other, dir.path())).is_empty());
+}
+
+#[test]
+fn a_relative_repository_is_read_from_the_working_directory() {
+    let dir = stubbed_workspace();
+    let above = dir.path().parent().unwrap();
+    let name = dir.path().file_name().unwrap().to_string_lossy();
+    let report = unprompted(&watch("threat"), Some(&name), &[], above);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert!(dir.path().join("objects/threats/watch.yaml").is_file());
+}
+
+#[test]
+fn an_existing_file_is_never_overwritten_and_the_option_that_named_it_is_said() {
+    let dir = stubbed_workspace();
+    remove_template(dir.path(), "threat");
+    let kept = dir.path().join("kept.yaml");
+    std::fs::write(&kept, "mine\n").unwrap();
+    let named = NewArgs {
+        path: Some(kept.to_string_lossy().into_owned()),
+        ..watch("threat")
+    };
+    let report = in_dir(&named, dir.path());
+    assert_eq!(
+        refused(&report),
+        (
+            ExitCode::Failure,
+            PATH_EXISTS,
+            Some("--path"),
+            "kept.yaml already exists; new never overwrites a file"
+        )
+    );
+    assert!(!report.steps.is_empty());
+    // A file that appears after that check, as one of another run would.
+    let env = Env::from_pairs([("TZ", "UTC")]);
+    let cx = Context {
+        repo: None,
+        env: &env,
+        cwd: dir.path(),
+        version: "9.9.9",
+        can_prompt: false,
+        prompter: None,
+        interrupt: None,
+    };
+    let report = write_object(
+        "new threat",
+        &kept,
+        "theirs\n",
+        &cx,
+        dir.path(),
+        &watch("threat"),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused(&report),
+        (
+            ExitCode::Failure,
+            PATH_EXISTS,
+            Some("--name"),
+            "kept.yaml already exists; new never overwrites a file"
+        )
+    );
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "mine\n");
+}
+
+#[test]
+fn a_file_that_cannot_be_written_is_named_with_why() {
+    let dir = stubbed_workspace();
+    std::fs::write(dir.path().join("plain"), "").unwrap();
+    let long = format!("{}.yaml", "a".repeat(300));
+    for (path, why) in [
+        // Its folder cannot be made.
+        ("plain/sub/x.yaml", "Not a directory"),
+        // The file cannot be opened.
+        (long.as_str(), "File name too long"),
+    ] {
+        let args = NewArgs {
+            path: Some(dir.path().join(path).to_string_lossy().into_owned()),
+            ..watch("threat")
+        };
+        let report = in_dir(&args, dir.path());
+        assert_eq!(
+            refused(&report),
+            (
+                ExitCode::Failure,
+                PATH_NOT_WRITABLE,
+                Some("--path"),
+                format!("Could not write {path}: {why}").as_str()
+            )
+        );
+        assert_eq!(
+            report.outcome.next_actions[0].command,
+            "opentide explain path_not_writable"
+        );
+    }
+    // The catalogue's own folder: no option named it.
+    std::fs::write(dir.path().join("objects/threats"), "").unwrap();
+    let report = in_dir(&watch("threat"), dir.path());
+    let (_, code, argument, _) = refused(&report);
+    assert_eq!((code, argument), (PATH_NOT_WRITABLE, None));
+}
+
+/// A link to nothing is a file that exists, so it is not written through.
+#[cfg(unix)]
+#[test]
+fn a_link_at_the_destination_is_not_written_through() {
+    let dir = stubbed_workspace();
+    remove_template(dir.path(), "threat");
+    let link = dir.path().join("link.yaml");
+    std::os::unix::fs::symlink(dir.path().join("target.yaml"), &link).unwrap();
+    let args = NewArgs {
+        path: Some(link.to_string_lossy().into_owned()),
+        ..watch("threat")
+    };
+    let report = in_dir(&args, dir.path());
+    assert_eq!(refused(&report).1, PATH_EXISTS);
+    assert!(!report.steps.is_empty());
+    assert!(!dir.path().join("target.yaml").exists());
+}
+
+#[test]
+fn a_template_that_cannot_be_generated_fails_as_generate_does() {
+    let dir = prompted_workspace();
+    std::fs::write(dir.path().join(".opentide/templates"), "").unwrap();
+    let report = in_dir(&watch("threat"), dir.path());
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(
+        report.outcome.data.get("phase").and_then(Json::as_str),
+        Some("templates")
+    );
+    assert!(
+        report.outcome.message.starts_with("templates: "),
+        "{}",
+        report.outcome.message
+    );
+    assert!(!report.steps.is_empty());
+    assert!(!dir.path().join("objects/threats").exists());
+}
+
+#[test]
+fn a_scaffold_that_cannot_be_loaded_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Artifacts {
+        template: dir.path().join("template.yaml"),
+        schema: dir.path().join("schema.json"),
+        objects: dir.path().join("objects"),
+    };
+    let loaded = |family: &str, filenames: Result<FilenameConfig, String>| {
+        load_scaffold("new threat", family, &paths, || filenames)
+    };
+    let convention = || {
+        parse_lint_config(None)
+            .map(|lint| lint.filenames)
+            .map_err(|error| error.0)
+    };
+    let message = |loaded: Result<Loaded, Box<Report>>| {
+        let Err(report) = loaded else {
+            panic!("loaded");
+        };
+        (report.outcome.exit_code, report.outcome.message)
+    };
+    assert_eq!(
+        message(loaded("threat", convention())),
+        (
+            ExitCode::Failure,
+            "the template or the schema cannot be read".to_owned()
+        )
+    );
+    std::fs::write(&paths.schema, "{}").unwrap();
+    std::fs::write(&paths.template, "name: x\n").unwrap();
+    // A template that names no revision is of the family's latest.
+    let Ok(of_latest) = loaded("threat", convention()) else {
+        panic!("not loaded");
+    };
+    let latest = identifiers_for_families(&["threat"]).pop().unwrap();
+    assert_eq!(of_latest.schema_id, latest.to_string());
+    assert_eq!(
+        message(loaded("threat", Err("lint.toml: broken".to_owned()))),
+        (ExitCode::Usage, "lint.toml: broken".to_owned())
+    );
+    assert_eq!(
+        message(loaded("plugin", convention())),
+        (
+            ExitCode::Failure,
+            "unknown schema identifier: \"\"".to_owned()
+        )
+    );
+}
+
+/// One broken objective does not hide the signals of the others.
+#[test]
+fn a_file_that_cannot_be_read_or_parsed_is_passed_over_for_signals() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a-broken.yaml"), "objective: [\n").unwrap();
+    #[cfg(target_os = "linux")]
+    std::os::unix::fs::symlink("/proc/self/mem", dir.path().join("b-unreadable.yaml")).unwrap();
+    std::fs::write(
+        dir.path().join("o.yaml"),
+        "objective:\n  signals:\n    - {name: S, uuid: s}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        signal_spellings(dir.path()),
+        HashMap::from([("s".to_owned(), "s".to_owned())])
+    );
+}
+
+#[test]
+fn a_folder_that_cannot_be_listed_has_no_stem_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!stem_taken(&dir.path().join("none"), "rule"));
+}
+
+#[test]
+fn a_file_outside_the_workspace_keeps_its_whole_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("elsewhere/x.yaml");
+    assert_eq!(
+        workspace_relative(&outside, &dir.path().join("ws")),
+        outside.to_string_lossy().replace('\\', "/")
+    );
+}
