@@ -23,7 +23,6 @@ use opentide_semantics::spelled::nth_term;
 use opentide_semantics::value::{Value as Means, one as formal_one};
 use opentide_semantics::words::{ListKey, MissingKey};
 
-use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
 use crate::asked::lists;
 #[cfg(verus_keep_ghost)]
@@ -289,52 +288,6 @@ pub(crate) proof fn lemma_ids(of: Seq<String>, x: Seq<char>)
 
 } // verus!
 
-/// Whether all of some identities are among others.
-#[verus_spec(r =>
-    ensures
-        r == ids_of(a@).subset_of(ids_of(b@)),
-)]
-fn all_among(a: &Vec<String>, b: &Vec<String>) -> bool {
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= a@.len(),
-            forall|k: int| 0 <= k < i ==> ids_of(b@).contains((#[trigger] a@[k])@),
-        decreases a@.len() - i,
-    ))]
-    while i < a.len() {
-        proof! {
-            lemma_ids(b@, a@[i as int]@);
-            lemma_ids(a@, a@[i as int]@);
-        }
-        if !has_name(b, a[i].as_str()) {
-            return false;
-        }
-        i += 1;
-    }
-    proof! {
-        assert forall|x: Seq<char>| ids_of(a@).contains(x) implies ids_of(b@).contains(x) by {
-            lemma_ids(a@, x);
-        }
-    }
-    true
-}
-
-/// Whether both are the same identities.
-#[verus_spec(r =>
-    ensures
-        r == (ids_of(a@) == ids_of(b@)),
-)]
-pub(crate) fn same_behind(a: &Vec<String>, b: &Vec<String>) -> bool {
-    let r = all_among(a, b) && all_among(b, a);
-    proof! {
-        if r {
-            assert(ids_of(a@) =~= ids_of(b@));
-        }
-    }
-    r
-}
-
 /// Whether two are "the same row": "when the same events stand behind them",
 /// or with none behind them, the same values.
 #[verus_spec(r =>
@@ -342,24 +295,10 @@ pub(crate) fn same_behind(a: &Vec<String>, b: &Vec<String>) -> bool {
         r == (who(line_of(*a)) == who(line_of(*b))),
 )]
 pub(crate) fn same_who(a: &Line, b: &Line) -> bool {
-    proof! {
-        if a.behind@.len() > 0 {
-            assert(ids_of(a.behind@).contains(a.behind@.last()@));
-        }
-        if b.behind@.len() > 0 {
-            assert(ids_of(b.behind@).contains(b.behind@.last()@));
-        }
-    }
     if a.behind.is_empty() && b.behind.is_empty() {
         return same_row(&a.row, &b.row);
     }
-    let r = all_among(&a.behind, &b.behind) && all_among(&b.behind, &a.behind);
-    proof! {
-        if r {
-            assert(ids_of(a.behind@) =~= ids_of(b.behind@));
-        }
-    }
-    r
+    a.behind.is_same(&b.behind)
 }
 
 /// A row under each of its keys.
