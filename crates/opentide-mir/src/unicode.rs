@@ -89,6 +89,135 @@ pub(crate) fn word_break(c: char) -> WordBreak {
     WordBreak::Other
 }
 
+/// A character's `General_Category`.
+#[verus_spec(r =>
+    ensures
+        r == formal::category(c),
+)]
+pub(crate) fn category(c: char) -> (char, char) {
+    let table = opentide_unicode::categories();
+    let mut low: usize = 0;
+    let mut high = table.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            low <= high <= table@.len(),
+            forall|i: int| 0 <= i < table@.len() ==> (#[trigger] table@[i]).0 <= table@[i].1,
+            forall|i: int, j: int| 0 <= i < j < table@.len()
+                ==> (#[trigger] table@[i]).1 < (#[trigger] table@[j]).0,
+            forall|i: int| 0 <= i < low ==> (#[trigger] table@[i]).1 < c,
+            forall|i: int| high <= i < table@.len() ==> c < (#[trigger] table@[i]).0,
+            forall|i: int, c: char| 0 <= i < table@.len() && (#[trigger] table@[i]).0 <= c
+                <= table@[i].1 ==> #[trigger] formal::category(c) == table@[i].2,
+            forall|c: char| #[trigger] formal::category(c) == ('C', 'n') || exists|i: int|
+                0 <= i < table@.len() && (#[trigger] table@[i]).0 <= c <= table@[i].1,
+        decreases high - low,
+    ))]
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let (first, last, kind) = table[mid];
+        proof! { assert(table@[mid as int].0 <= table@[mid as int].1); }
+        if c < first {
+            high = mid;
+        } else if last < c {
+            low = mid + 1;
+        } else {
+            return kind;
+        }
+    }
+    ('C', 'n')
+}
+
+/// The characters that are folded to the same one as this.
+#[verus_spec(r =>
+    ensures
+        forall|x: char| r@.contains(x) <==> #[trigger] formal::simple_fold(x) == formal::simple_fold(c),
+)]
+pub(crate) fn fellows(c: char) -> Vec<char> {
+    proof! { reveal(formal::simple_fold); }
+    let to = one(Mapping::Fold, c);
+    let table = opentide_unicode::unfolded();
+    let mut out: Vec<char> = Vec::new();
+    // What it is folded to is a fellow, as long as that is folded to itself.
+    if one(Mapping::Fold, to) == to {
+        out.push(to);
+        proof! { assert(out@[0] == to); }
+    }
+    let mut low: usize = 0;
+    let mut high = table.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            low <= high <= table@.len(),
+            forall|i: int, j: int| 0 <= i < j < table@.len()
+                ==> (#[trigger] table@[i]).0 <= (#[trigger] table@[j]).0,
+            forall|i: int| 0 <= i < low ==> (#[trigger] table@[i]).0 < to,
+            forall|i: int| high <= i < table@.len() ==> to <= (#[trigger] table@[i]).0,
+        decreases high - low,
+    ))]
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let (key, _) = table[mid];
+        proof! { assert(table@[mid as int].0 == key); }
+        if key < to {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    proof_decl! { let ghost start = low; }
+    let mut i = low;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= i <= table@.len(),
+            forall|j: int| start <= j < i ==> out@.contains((#[trigger] table@[j]).1),
+            forall|i: int| start <= i < table@.len() ==> to <= (#[trigger] table@[i]).0,
+            to == one_to_one(Mapping::Fold, c),
+            one_to_one(Mapping::Fold, to) == to ==> out@.contains(to),
+            forall|x: char| #[trigger] out@.contains(x) ==> one_to_one(Mapping::Fold, x) == to,
+            forall|i: int, j: int| 0 <= i < j < table@.len()
+                ==> (#[trigger] table@[i]).0 <= (#[trigger] table@[j]).0,
+            forall|i: int| 0 <= i < start ==> (#[trigger] table@[i]).0 < to,
+            forall|i: int| 0 <= i < table@.len()
+                ==> formal::simple(Mapping::Fold, (#[trigger] table@[i]).1) == Some(table@[i].0),
+        decreases table@.len() - i,
+    ))]
+    while i < table.len() && table[i].0 == to {
+        let (_, from) = table[i];
+        proof! { assert(table@[i as int].0 == to && table@[i as int].1 == from); }
+        proof_decl! { let ghost before = out@; }
+        out.push(from);
+        proof! {
+            assert(out@[before.len() as int] == from);
+            assert forall|x: char| #[trigger] before.contains(x) implies out@.contains(x) by {
+                let k = choose|k: int| 0 <= k < before.len() && before[k] == x;
+                assert(out@[k] == x);
+            }
+            assert forall|x: char| #[trigger] out@.contains(x) implies one_to_one(
+                Mapping::Fold,
+                x,
+            ) == to by {
+                let k = choose|k: int| 0 <= k < out@.len() && out@[k] == x;
+                if k < before.len() {
+                    assert(before[k] == x);
+                    assert(before.contains(x));
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|x: char| one_to_one(Mapping::Fold, x) == to implies #[trigger] out@.contains(x) by {
+            if formal::simple(Mapping::Fold, x) is Some {
+                let j = choose|j: int| 0 <= j < table@.len() && (#[trigger] table@[j]).1 == x;
+                assert(table@[j].0 == to);
+                if j >= i {
+                    assert(table@[i as int].0 <= table@[j].0);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The one character a character is mapped to, or itself.
 #[verus_spec(r =>
     ensures

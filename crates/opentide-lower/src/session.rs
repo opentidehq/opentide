@@ -149,19 +149,6 @@ impl<'q> Session<'q> {
         }
     }
 
-    /// Where a part is, for its `at`: where the query writes it, or, inside a
-    /// definition that the query's text does not hold, where the query calls it.
-    #[must_use]
-    pub fn place(&self, at: ByteSpan) -> ByteSpan {
-        self.outside().unwrap_or(at)
-    }
-
-    /// The expansions a part is in, outermost first.
-    #[must_use]
-    pub fn via(&self) -> &[Via] {
-        &self.via
-    }
-
     /// What is made from here to [`Self::leave`] is what a name stands for.
     /// `definition` is `query`, or the name the context gives where the
     /// definition is from.
@@ -199,10 +186,6 @@ impl<'q> Session<'q> {
     pub fn step_in(&mut self, kept: Expansions) {
         self.via.extend(kept.via);
         self.outside.extend(kept.outside);
-    }
-
-    fn outside(&self) -> Option<ByteSpan> {
-        self.outside.last().copied().flatten()
     }
 
     /// How deep in expansions this is.
@@ -297,12 +280,62 @@ impl<'q> Session<'q> {
 
 #[verus_verify]
 impl Session<'_> {
+    /// Where a part is, for its `at`: where the query writes it, or, inside a
+    /// definition that the query's text does not hold, where the query calls it.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r == match self.call() {
+                Some(call) => call,
+                None => at,
+            },
+    )]
+    pub fn place(&self, at: ByteSpan) -> ByteSpan {
+        match self.outside() {
+            Some(call) => call,
+            None => at,
+        }
+    }
+
+    /// The expansions a part is in, outermost first.
+    #[must_use]
+    #[verus_spec]
+    pub fn via(&self) -> &[Via] {
+        &self.via
+    }
+
+    /// Where the query calls the definition a part is in, if its text does not
+    /// hold that.
+    #[verus_spec(r =>
+        ensures
+            r == self.call(),
+    )]
+    fn outside(&self) -> Option<ByteSpan> {
+        match self.outside.last() {
+            Some(at) => *at,
+            None => None,
+        }
+    }
+}
+
+#[verus_verify]
+impl Session<'_> {
     #[rustfmt::skip]
     verus! {
 
 /// What it left out so far.
 pub closed spec fn set_aside(self) -> Seq<LeftOut> {
     self.left_out@
+}
+
+/// Where the query calls the innermost definition it is in, where its text does
+/// not hold that.
+pub closed spec fn call(self) -> Option<ByteSpan> {
+    if self.outside@.len() == 0 {
+        None
+    } else {
+        self.outside@.last()
+    }
 }
 
 /// The plans it has names for so far, as the definition has them.

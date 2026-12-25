@@ -103,6 +103,22 @@ impl Deployer for Acme {
                     detail: Some("severity 9 is out of range".into()),
                 });
             }
+            if body["configuration"]["severity"] == json!(6) {
+                return Err(ConnectorError::Crashed {
+                    platform: "acme".into(),
+                    tenant: cx.tenant.label.tenant.clone(),
+                    message: "acme's deploy raised KeyError".into(),
+                });
+            }
+            // A host of its own may raise what the Python binding does not.
+            if body["configuration"]["severity"] == json!(5) {
+                return Err(ConnectorError::Timeout {
+                    platform: "acme".into(),
+                    tenant: cx.tenant.label.tenant.clone(),
+                    address: "http://127.0.0.1:9".into(),
+                    seconds: 30,
+                });
+            }
             if body["configuration"]["severity"] == json!(7) {
                 // Answers another operation, and no id.
                 return Ok(DeployOutcome::new(None, Operation::Update));
@@ -550,4 +566,101 @@ fn a_plugin_live_check_on_a_configuration_that_does_not_parse_is_config_parse() 
         document["diagnostics"][0]["code"], "config_parse",
         "{document}"
     );
+}
+
+/// A rule file beside the sample's, for rule `uuid` of *severity*.
+fn another_rule(ws: &Path, uuid: &str, severity: u8) -> String {
+    let file = ws.join(format!("objects/rules/rule-acme-{severity}.yaml"));
+    let text = std::fs::read_to_string(rule_file(ws))
+        .unwrap()
+        .replace(RULE, uuid)
+        .replace(
+            "Acme Suspicious Shell",
+            &format!("Acme severity {severity}"),
+        )
+        .replace("severity: 3", &format!("severity: {severity}"));
+    std::fs::write(&file, text).unwrap();
+    file.to_str().unwrap().to_owned()
+}
+
+/// What a plugin's failure reads as on its rule: a crash as `PluginError`,
+/// anything else in the connector's own words.
+#[test]
+fn a_plugin_that_crashes_or_times_out_says_so_on_its_rule() {
+    for (severity, uuid, says) in [
+        (
+            6,
+            "7f0c2a51-3a9e-4d7e-9d6b-2f1a8c0e5a31",
+            "PluginError: acme's deploy raised KeyError",
+        ),
+        (
+            5,
+            "7f0c2a51-3a9e-4d7e-9d6b-2f1a8c0e5a32",
+            "sent no complete answer within 30s",
+        ),
+    ] {
+        let (_scratch, ws) = workspace();
+        let file = another_rule(&ws, uuid, severity);
+        let words = [
+            "deploy",
+            "--platform",
+            "acme",
+            "--strategy",
+            "PREVIEW",
+            "--file",
+            &file,
+        ];
+        let (code, document) = opentide(&ws, &words);
+        assert_eq!(code, 1, "{document}");
+        assert_eq!(sent(uuid).len(), 1);
+        let row = &document["results"][0];
+        assert_eq!(row["status"], "failed", "{document}");
+        let error = row["error"].as_str().unwrap();
+        assert!(error.contains(says), "{error}");
+        assert_eq!(error.starts_with("PluginError: "), severity == 6, "{error}");
+    }
+}
+
+/// A plugin tenant whose token is not set is not connected to: the plugin is
+/// never called for it, its rule is not attempted, and the next tenant goes.
+#[test]
+fn a_plugin_tenant_with_no_token_is_never_called_and_the_next_one_goes() {
+    let (_scratch, ws) = workspace();
+    let uuid = "7f0c2a51-3a9e-4d7e-9d6b-2f1a8c0e5a33";
+    edit(&ws, RULE, uuid);
+    let platform = ws.join(".opentide/configurations/platforms/acme.toml");
+    let mut text = std::fs::read_to_string(&platform).unwrap();
+    text.push_str(
+        "\n[[tenants]]\nname = \"spare\"\n[tenants.setup]\nurl = \"$ACME_URL\"\n\
+         token = \"$ACME_SPARE_TOKEN\"\n",
+    );
+    std::fs::write(&platform, text).unwrap();
+    let ran = Cli::at(&ws)
+        .home()
+        .env("ACME_URL", "http://127.0.0.1:9")
+        .env("ACME_SPARE_TOKEN", "acme-test-token")
+        .run(&[
+            "--json",
+            "deploy",
+            "--platform",
+            "acme",
+            "--strategy",
+            "PREVIEW",
+            "--all",
+        ]);
+    let document = ran.json();
+    assert_eq!(ran.code, 1, "{document}");
+    assert_eq!(sent(uuid).len(), 1, "{document}");
+    let status = |tenant: &str| {
+        document["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(uuid) && row["tenant"] == tenant)
+            .map(|row| row["status"].as_str().unwrap().to_owned())
+            .unwrap_or_else(|| panic!("no row for {tenant}: {document}"))
+    };
+    assert_eq!(status("lab"), "not_attempted", "{document}");
+    assert_eq!(status("spare"), "deployed", "{document}");
+    assert!(document.to_string().contains("ACME_TOKEN"), "{document}");
 }

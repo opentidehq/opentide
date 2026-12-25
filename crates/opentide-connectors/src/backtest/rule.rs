@@ -569,8 +569,8 @@ mod tests {
         )
     }
 
-    /// The same rule, every 5 minutes with 5 minutes of lookback: a window of whole bins, which
-    /// a count may be read in.
+    /// The same rule, every 5 minutes with 5 minutes of lookback: a window of whole bins, but
+    /// for the end instant.
     fn elastic_rule_on_whole_bins(kind: &str, query: &str) -> String {
         format!(
             "{}    scheduling:\n      interval: 5m\n      lookback: 5m\n",
@@ -633,19 +633,20 @@ mod tests {
         assert!(!sent.is_empty());
         assert!(sent.iter().all(|kind| *kind == "rows"), "{sent:?}");
 
-        // Without it nothing identifies a document: the replay reads rows when a run's window is
-        // not a whole number of bins (the default's 6 minutes), and counts by bins when it is.
+        // Without it nothing identifies a document, and the replay still reads rows: a run reads
+        // its end instant too (Kibana's `lte`), so its read never ends where a bin does, also on a
+        // window of a whole number of them (#5376).
         let query = "FROM logs-* | WHERE event.category == \"process\"";
         let without_id = plan_on(&elastic_rule("esql", query), "elastic").unwrap();
         assert_eq!(without_id.plan.kind, PlanKind::Folded);
         let sent = requests_sent(&without_id);
         assert!(!sent.is_empty());
         assert!(sent.iter().all(|kind| *kind == "rows"), "{sent:?}");
-        let counted = plan_on(&elastic_rule_on_whole_bins("esql", query), "elastic").unwrap();
-        assert_eq!(counted.plan.kind, PlanKind::Folded);
-        let sent = requests_sent(&counted);
+        let whole = plan_on(&elastic_rule_on_whole_bins("esql", query), "elastic").unwrap();
+        assert_eq!(whole.plan.kind, PlanKind::Folded);
+        let sent = requests_sent(&whole);
         assert!(!sent.is_empty());
-        assert!(sent.iter().all(|kind| *kind == "bins"), "{sent:?}");
+        assert!(sent.iter().all(|kind| *kind == "rows"), "{sent:?}");
 
         // EQL is never counted by bins, whatever its window: the replay has no EQL count.
         let eql = plan_on(

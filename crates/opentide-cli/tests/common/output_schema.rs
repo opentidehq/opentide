@@ -9,6 +9,9 @@ use opentide_cli::commands::result::Status;
 use opentide_cli::json::{Json, document_text};
 use opentide_cli::schemas::Schemas;
 use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 fn value(json: &Json) -> Value {
     serde_json::from_str(&document_text(json, false)).unwrap()
@@ -26,10 +29,23 @@ pub fn validator(command: &str) -> Option<jsonschema::Validator> {
     Some(jsonschema::validator_for(&schema).unwrap())
 }
 
+/// [`validator`], made once a thread for each command: making one takes far longer than using it.
+fn kept_validator(command: &str) -> Option<Rc<jsonschema::Validator>> {
+    thread_local! {
+        static KEPT: RefCell<BTreeMap<String, Option<Rc<jsonschema::Validator>>>> =
+            const { RefCell::new(BTreeMap::new()) };
+    }
+    KEPT.with_borrow_mut(|kept| {
+        kept.entry(command.to_owned())
+            .or_insert_with(|| validator(command).map(Rc::new))
+            .clone()
+    })
+}
+
 /// What the schema of the command that printed *document* refuses in it.
 pub fn refusals(document: &Value) -> Vec<String> {
     let command = document["command"].as_str().unwrap_or_default();
-    let Some(validator) = validator(command) else {
+    let Some(validator) = kept_validator(command) else {
         return vec![format!("`{command}` publishes no output schema")];
     };
     validator

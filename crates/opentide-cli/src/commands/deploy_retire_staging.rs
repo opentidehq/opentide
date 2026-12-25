@@ -1530,6 +1530,22 @@ impl Tenants<'_> {
 mod tests {
     use super::*;
 
+    /// A binding with no id names no rule on the tenant, so it keeps no other
+    /// record's copy there.
+    #[test]
+    fn an_empty_id_is_nobodys_binding() {
+        let mut owners = Owners {
+            ids: HashMap::new(),
+            unread: None,
+        };
+        let other = Owner::Record("00000000-0000-4000-8003-000000000002".to_owned());
+        owners.add("splunk", "lab", "", &other);
+        owners.add("splunk", "lab", "52", &other);
+        let own = "00000000-0000-4000-8003-000000000001";
+        assert_eq!(owners.elsewhere(own, "splunk", "lab", ""), Ok(false));
+        assert_eq!(owners.elsewhere(own, "splunk", "lab", "52"), Ok(true));
+    }
+
     #[test]
     fn a_max_age_too_large_to_subtract_is_never_stale() {
         let now: jiff::Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();

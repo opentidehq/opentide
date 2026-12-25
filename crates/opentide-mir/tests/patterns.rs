@@ -1,0 +1,153 @@
+//! Regular expressions, against the answers of the engines themselves: PCRE2,
+//! RE2, Java, Lucene, Rust's regex crate and Joni.
+//!
+//! Verus: out of scope (rule 1): tests
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "a case that does not load fails the test"
+)]
+
+use std::fs;
+use std::path::Path;
+
+use opentide_mir::{
+    Choice, Ended, Environment, Function, Lacks, Sought, Spans, Value, call, find_matches, to_json,
+};
+use opentide_semantics::text::Asks;
+use opentide_semantics::words::{Case, Dialect, NoMatch};
+use serde_json::Value as Json;
+
+fn cases() -> Json {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../testdata/conformance/specifications-mir/regular-expressions.json");
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The pattern of a case.
+fn sought(of: &Json) -> Sought<'_> {
+    Sought {
+        dialect: match of["dialect"].as_str().unwrap() {
+            "re2" => Dialect::Re2,
+            "pcre" => Dialect::Pcre,
+            "java" => Dialect::Java,
+            "rust" => Dialect::Rust,
+            "oniguruma" => Dialect::Oniguruma,
+            "lucene" => Dialect::Lucene,
+            other => panic!("no dialect {other}"),
+        },
+        pattern: of["pattern"].as_str().unwrap(),
+        flags: of["flags"].as_str().unwrap_or(""),
+        case: match of["case"].as_str().unwrap_or("exact") {
+            "exact" => Case::Exact,
+            "ascii" => Case::Ascii,
+            "simple" => Case::Simple,
+            other => panic!("no case {other}"),
+        },
+    }
+}
+
+/// What is found, as a case writes it; what it needs when there is no answer.
+fn found(of: Sought<'_>, asks: Asks, text: &str) -> Result<Vec<Spans>, String> {
+    let text: Vec<char> = text.chars().collect();
+    find_matches(of, asks, &text).map_err(|why| match why {
+        Ended::Lacks(Lacks::Pattern(_)) => "not read".to_owned(),
+        Ended::Lacks(Lacks::Budget) => "steps".to_owned(),
+        _ => "another".to_owned(),
+    })
+}
+
+#[test]
+fn a_pattern_matches_where_its_engine_says() {
+    let cases = cases();
+    let cases = cases["matches"].as_array().unwrap();
+    assert!(cases.len() >= 1163, "{} cases", cases.len());
+    let mut wrong: Vec<String> = Vec::new();
+    for case in cases {
+        let of = sought(case);
+        let text = case["text"].as_str().unwrap();
+        let whole = case["whole"].as_bool().unwrap_or(false);
+        let want: Vec<Spans> = serde_json::from_value(case["matches"].clone()).unwrap();
+        // Of Oniguruma only the first match counts.
+        let first = matches!(of.dialect, Dialect::Oniguruma);
+        let groups = match (whole, first) {
+            (true, _) => Asks::Whole,
+            (_, true) => Asks::First,
+            _ => Asks::Groups,
+        };
+        let mut got = found(of, groups, text);
+        if let (Ok(got), true) = (&mut got, first) {
+            got.truncate(1);
+        }
+        let want_whole: Option<Option<(usize, usize)>> = want.first().map(|m| m[0]);
+        // A test sees no group, and may read the pattern without them.
+        let tested = found(of, if whole { Asks::Whole } else { Asks::Part }, text)
+            .map(|m| m.first().map(|m| m[0]));
+        // `Asks::Whole` reads no group either.
+        let same = if whole {
+            got.as_ref().map(|m| m.first().map(|m| m[0])) == Ok(want_whole)
+        } else {
+            got.as_ref() == Ok(&want)
+        };
+        if !same || tested != Ok(want_whole) {
+            wrong.push(format!("{case}: {got:?}, tested {tested:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_pattern_that_engines_do_not_agree_on_is_not_read() {
+    let cases = cases();
+    let cases = cases["refused"].as_array().unwrap();
+    assert!(cases.len() >= 100, "{} cases", cases.len());
+    for case in cases {
+        let of = sought(case);
+        let asks = if matches!(of.dialect, Dialect::Oniguruma) {
+            Asks::First
+        } else {
+            Asks::Groups
+        };
+        assert_eq!(found(of, asks, "a"), Err("not read".to_owned()), "{case}");
+    }
+}
+
+/// What `capture` gives for a text within some steps.
+fn captured(pattern: &str, text: &str, steps: u64) -> Result<String, String> {
+    let env = Environment {
+        references: Vec::new(),
+        boxes: Vec::new(),
+        open: Vec::new(),
+        pick: None,
+        exact: false,
+        budget: Some(steps),
+    };
+    let f = Function::Capture {
+        pattern: pattern.to_owned(),
+        dialect: Choice::Set(Dialect::Pcre),
+        case: Choice::Set(Case::Exact),
+        flags: String::new(),
+        group: None,
+        no_match: Choice::Set(NoMatch::Missing),
+        all: Choice::Set(false),
+        max: None,
+    };
+    match call(&env, &f, &vec![Value::Str(text.to_owned())], false, None) {
+        Ok(v) => Ok(to_json(&v)),
+        Err(Ended::Lacks(Lacks::Budget)) => Err("steps".to_owned()),
+        Err(_) => Err("another".to_owned()),
+    }
+}
+
+#[test]
+fn a_search_ends_or_says_that_its_steps_are_spent() {
+    let long = "a".repeat(200);
+    // There are more ways to cut the text than anybody can wait for.
+    for pattern in ["(a+)+$", "(a|a)*b", "(a*)*\\1b"] {
+        let r = captured(pattern, &format!("{long}!"), 100_000);
+        assert_eq!(r, Err("steps".to_owned()), "{pattern}");
+    }
+    // And where there are few, the answer comes.
+    let r = captured("a.*a!", &format!("{long}!"), 100_000);
+    assert_eq!(r, Ok(format!("\"{long}!\"")));
+}

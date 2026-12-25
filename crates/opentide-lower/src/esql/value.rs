@@ -13,6 +13,8 @@ use vstd::prelude::*;
 use crate::form::{Constant, Term, under};
 
 /// A type of the language, as far as a meaning depends on it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
     /// The index mapping has it, and nobody gave that.

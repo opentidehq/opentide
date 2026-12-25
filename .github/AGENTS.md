@@ -144,11 +144,15 @@ the toolchain, `ci.yml`, an action, or a crate of `Cargo.lock` that is not ours 
 
 A Rust test of 10 s or more on CI's runner runs on a push and in the nightly, not on a pull request.
 The list is in the `pr` profile, made from the last pushes' reports by
-`python scripts/ci/slow_tests.py --write`. Never edit it, except to take out a test binary you delete.
+`python scripts/ci/slow_tests.py --write`. Never edit it, except to take out a test binary you delete or
+a test you made fast.
 
 - **Make a slow test faster, or split it, before you leave it to the push.** Where its size is its point,
   keep a short case beside it for the pull request: `deploy_model.rs` plays three histories a platform
   there, and twelve on a push.
+- **An exact answer stays on pull requests.** A test that compares recorded data (a snapshot, a schema, a
+  template, a case file) goes stale when a pull request changes that data. A stale fuzz answer reached
+  `development` that way (#5326). Split it, by platform or by part.
 - **A line only a slow test runs has no test on a pull request.** Add a small case for it.
 - The CLI snapshots stay on pull requests, however slow: they fail most.
 - The nightly's `throughput-drift` names each test that crossed the limit in all of the last five pushes,

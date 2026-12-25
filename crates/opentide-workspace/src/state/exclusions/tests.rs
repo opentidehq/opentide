@@ -154,3 +154,41 @@ fn a_rule_without_a_uuid_has_no_record() {
     .unwrap();
     assert!(!fs.is_file(&root.join(".opentide/states/escape.json")));
 }
+
+#[test]
+fn a_record_that_records_nothing_is_refused() {
+    for (platforms, why) in [
+        ("{}", "`platforms` is empty"),
+        (r#"{"sentinel": {}}"#, "`sentinel` has no tenant"),
+    ] {
+        let text = format!(
+            r#"{{"schema": "exclusions.state::1.0", "object_uuid": "{UUID}", "platforms": {platforms}}}"#
+        );
+        assert_eq!(
+            Record::parse(text.as_bytes(), UUID).unwrap_err(),
+            why,
+            "{platforms}"
+        );
+    }
+}
+
+/// A record that is there and cannot be read is not an absent one, also when
+/// there is nothing to write. The error names the file.
+#[test]
+fn a_record_that_cannot_be_read_is_an_error_naming_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = path(dir.path(), UUID);
+    std::fs::create_dir_all(&at).unwrap();
+    let error = write(
+        &crate::fs::OsFs,
+        dir.path(),
+        UUID,
+        "sentinel",
+        "t",
+        Vec::new(),
+    )
+    .unwrap_err();
+    assert_eq!(error.path, at);
+    assert_ne!(error.error.kind(), std::io::ErrorKind::NotFound);
+    assert!(at.is_dir());
+}
