@@ -1,0 +1,29 @@
+{
+  "about": "once an alert is raised for a key, later runs do not read that key's rows up to the alert's last event",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "30m"},
+      "unit": "group",
+      "group_by": [{"field": "u"}],
+      "trigger": {"op": "ge", "count": 2},
+      "consumes": {"per": [{"field": "u"}]}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:30:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z", "2026-01-01T00:30:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {"u": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:06:00Z", "fields": {"u": 1}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:07:00Z", "fields": {"u": 2}},
+      {"id": "d", "source": "events", "time": "2026-01-01T00:15:00Z", "fields": {"u": 1}},
+      {"id": "e", "source": "events", "time": "2026-01-01T00:16:00Z", "fields": {"u": 2}},
+      {"id": "f", "source": "events", "time": "2026-01-01T00:25:00Z", "fields": {"u": 1}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a", "b"]}, {"at": "2026-01-01T00:20:00Z", "events": ["c", "e"]}, {"at": "2026-01-01T00:30:00Z", "events": ["d", "f"]}]}]
+}

@@ -20,7 +20,7 @@ use crate::keyed::row_keys_of;
 use crate::past::{Found, Past};
 #[cfg(verus_keep_ghost)]
 use crate::past::{
-    all_below, all_rows_in, are_known, chosen_of, is_known, is_now, lemma_one_chosen, raised_is,
+    all_below, all_rows_in, are_known, chosen_of, is_known, is_now, known_is, lemma_one_chosen,
     rows_in,
 };
 use crate::scope::Here;
@@ -123,11 +123,11 @@ pub open(crate) spec fn holds_it(
     i: int,
     own: Table,
 ) -> bool {
-    f.run.now < h.raised[i].at + length && alike(
-        found_in(f, h.raised[i]),
+    f.run.now < h.known[i].at + length && alike(
+        found_in(f, h.known[i]),
         f,
         by,
-        h.raised[i].rows,
+        h.known[i].rows,
         own,
     )
 }
@@ -144,14 +144,14 @@ proof fn lemma_held(
 )
     ensures
         ({
-            let before = formal::unsuppressed(f, by, length, h.raised, some);
+            let before = formal::unsuppressed(f, by, length, h.known, some);
             let held = {
                 ||| exists|i: int|
-                    0 <= i < h.raised.len() && #[trigger] holds_it(f, by, length, h, i, own)
+                    0 <= i < h.known.len() && #[trigger] holds_it(f, by, length, h, i, own)
                 ||| by.terms.len() > 0 && exists|i: int|
                     0 <= i < before.len() && alike(f, f, by, #[trigger] before[i], own)
             };
-            formal::unsuppressed(f, by, length, h.raised, some.push(own)) == if held
+            formal::unsuppressed(f, by, length, h.known, some.push(own)) == if held
                 || suppressed_by(f, keyed(f, by), own) == Ok::<Seq<RowKey>, Stop>(Seq::empty()) {
                 before
             } else {
@@ -163,27 +163,27 @@ proof fn lemma_held(
     assert(all.drop_last() =~= some);
     assert(all.last() == own);
     if exists|i: int|
-        0 <= i < h.raised.len() && f.run.now < (#[trigger] h.raised[i]).at + length && alike(
-            found_in(f, h.raised[i]),
+        0 <= i < h.known.len() && f.run.now < (#[trigger] h.known[i]).at + length && alike(
+            found_in(f, h.known[i]),
             f,
             by,
-            h.raised[i].rows,
+            h.known[i].rows,
             own,
         ) {
         let i = choose|i: int|
-            0 <= i < h.raised.len() && f.run.now < (#[trigger] h.raised[i]).at + length && alike(
-                found_in(f, h.raised[i]),
+            0 <= i < h.known.len() && f.run.now < (#[trigger] h.known[i]).at + length && alike(
+                found_in(f, h.known[i]),
                 f,
                 by,
-                h.raised[i].rows,
+                h.known[i].rows,
                 own,
             );
         assert(holds_it(f, by, length, h, i, own));
     }
-    if exists|i: int| 0 <= i < h.raised.len() && #[trigger] holds_it(f, by, length, h, i, own) {
+    if exists|i: int| 0 <= i < h.known.len() && #[trigger] holds_it(f, by, length, h, i, own) {
         let i = choose|i: int|
-            0 <= i < h.raised.len() && #[trigger] holds_it(f, by, length, h, i, own);
-        assert(f.run.now < h.raised[i].at + length);
+            0 <= i < h.known.len() && #[trigger] holds_it(f, by, length, h, i, own);
+        assert(f.run.now < h.known[i].at + length);
     }
 }
 
@@ -202,22 +202,22 @@ proof fn lemma_held(
         now == w.times.now,
     ensures
         forall|f: World, h: History| #[trigger] is_now(w, *past, f, h, rule) ==> r == exists|i: int|
-            0 <= i < h.raised.len() && #[trigger] holds_it(f, by, length as int, h, i, rows_in(*own)),
+            0 <= i < h.known.len() && #[trigger] holds_it(f, by, length as int, h, i, rows_in(*own)),
 )]
 fn one_raised(past: &Past, length: i64, now: i64, own: &Found) -> bool {
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= past.raised@.len(),
+            i <= past.known@.len(),
             holds_back(rule, by),
             forall|f: World| #[trigger] suits(w, f) ==> is_known(*own, f, rule),
             now == w.times.now,
             forall|f: World, h: History, k: int| #[trigger] is_now(w, *past, f, h, rule) && 0 <= k < i
                 ==> !#[trigger] holds_it(f, by, length as int, h, k, rows_in(*own)),
-        decreases past.raised@.len() - i,
+        decreases past.known@.len() - i,
     ))]
-    while i < past.raised.len() {
-        let one = &past.raised[i];
+    while i < past.known.len() {
+        let one = &past.known[i];
         let lasts = i128::from(now) < i128::from(one.at) + i128::from(length);
         let is = lasts && {
             proof_with! { Ghost(rule), Ghost(by) }
@@ -227,7 +227,7 @@ fn one_raised(past: &Past, length: i64, now: i64, own: &Found) -> bool {
         proof! {
             assert forall|f: World, h: History| #[trigger] is_now(w, *past, f, h, rule) implies is
                 == holds_it(f, by, length as int, h, i as int, rows_in(*own)) by {
-                assert(raised_is(past.raised@[i as int], h.raised[i as int], f, rule));
+                assert(known_is(past.known@[i as int], h.known[i as int], f, rule));
                 assert(is_known(*own, f, rule));
             }
         }
@@ -281,7 +281,7 @@ fn has_none(of: &Found) -> bool {
         all_below(r@, all@.len() as int),
         forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) ==> chosen_of(
             all_rows_in(all@), r@) == formal::unsuppressed(
-            f, by, length as int, h.raised, chosen_of(all_rows_in(all@), of@)),
+            f, by, length as int, h.known, chosen_of(all_rows_in(all@), of@)),
 )]
 pub(crate) fn unsuppressed(
     w: &Here<'_>,
@@ -311,7 +311,7 @@ pub(crate) fn unsuppressed(
             now.len() == of@.len(),
             all_below(out@, all@.len() as int),
             forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) ==> chosen_of(tables, out@)
-                == formal::unsuppressed(f, by, length as int, h.raised, now.take(i as int)),
+                == formal::unsuppressed(f, by, length as int, h.known, now.take(i as int)),
         decreases of@.len() - i,
     ))]
     while i < of.len() {
@@ -335,7 +335,7 @@ pub(crate) fn unsuppressed(
             assert(now.take(i + 1) =~= now.take(i as int).push(own));
             lemma_one_chosen(tables, out@, n);
             assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies
-                formal::unsuppressed(f, by, length as int, h.raised, now.take(i + 1)) == if held {
+                formal::unsuppressed(f, by, length as int, h.known, now.take(i + 1)) == if held {
                     chosen_of(tables, out@)
                 } else {
                     chosen_of(tables, out@).push(own)

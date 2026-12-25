@@ -1,0 +1,27 @@
+{
+  "about": "a suppression holds back later runs until it ends, exactly then no more, and what it holds back does not extend it",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m"},
+      "unit": "event",
+      "suppression": {"for": "20m", "by": [{"field": "u"}], "missing_key": "alone", "what": "alert"}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:30:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z", "2026-01-01T00:30:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {"u": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:15:00Z", "fields": {"u": 1}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:16:00Z", "fields": {"u": 2}},
+      {"id": "d", "source": "events", "time": "2026-01-01T00:25:00Z", "fields": {"u": 1}},
+      {"id": "e", "source": "events", "time": "2026-01-01T00:06:00Z", "fields": {}},
+      {"id": "f", "source": "events", "time": "2026-01-01T00:17:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}, {"at": "2026-01-01T00:10:00Z", "events": ["e"]}, {"at": "2026-01-01T00:20:00Z", "events": ["c"]}, {"at": "2026-01-01T00:20:00Z", "events": ["f"]}, {"at": "2026-01-01T00:30:00Z", "events": ["d"]}]}]
+}

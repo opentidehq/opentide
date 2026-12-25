@@ -330,6 +330,47 @@ proof fn by_events_near(a: Table, b: Table, columns: Columns)
     }
 }
 
+/// Alerts with the rows they are known by first.
+pub proof fn led_near(
+    w: World,
+    v: World,
+    rule: Rule,
+    a: Seq<Table>,
+    b: Seq<Table>,
+    columns: Columns,
+)
+    requires
+        w.env == v.env,
+        w.run.id == v.run.id,
+        lists_near(a, b, columns),
+    ensures
+        lists_near(led(w, rule, a), led(v, rule, b), columns),
+{
+    let (x, y) = (led(w, rule, a), led(v, rule, b));
+    if reads_a_row(rule) {
+        let site = alert_scope(w.run.id, 6, Seq::empty()).site;
+        assert forall|i: int| 0 <= i < x.len() implies tables_near(
+            #[trigger] x[i],
+            y[i],
+            columns,
+        ) by {
+            assert(tables_near(a[i], b[i], columns));
+            let n = a[i].len();
+            let of = picked(w.env, site.at(Crumb::Row(i as nat)), n);
+            assert(is_order(Seq::new(n, |k: int| k), n));
+            assert(is_order(of, n));
+            assert forall|k: int| 0 <= k < n implies near(
+                (#[trigger] x[i][k]).row,
+                y[i][k].row,
+                columns,
+            ) && x[i][k].behind == y[i][k].behind by {
+                assert(0 <= of[k] < n);
+                assert(x[i][k] == a[i][of[k]] && y[i][k] == b[i][of[k]]);
+            }
+        }
+    }
+}
+
 /// Alerts in the order the engine picks.
 pub proof fn in_turn_near(
     w: World,
@@ -601,10 +642,51 @@ proof fn fresh_near(
             dedup,
             q[i].rows,
             b.last(),
-        ) == same_alert(found_in(w, r[i]), w, dedup, r[i].rows, a.last()) && q[i].at == r[i].at
-            && q[i].more == r[i].more by {
+        ) == same_alert(found_in(w, r[i]), w, dedup, r[i].rows, a.last()) && q[i].at == r[i].at by {
             assert(r[i].at == q[i].at);
         }
+    }
+}
+
+/// Whether an alert is beside another.
+proof fn beside_near(
+    w: World,
+    v: World,
+    dedup: Dedup,
+    m: Seq<Table>,
+    n: Seq<Table>,
+    x: Seq<Table>,
+    y: Seq<Table>,
+    c: Table,
+    d: Table,
+    columns: Columns,
+)
+    requires
+        settled(w, v, dedup_terms(dedup), columns),
+        lists_near(m, n, columns),
+        lists_near(x, y, columns),
+        tables_near(c, d, columns),
+    ensures
+        beside(w, dedup, m, x, c) == beside(v, dedup, n, y, d),
+{
+    hide(tables_near);
+    hide(same_alert);
+    hide(settled);
+    assert forall|i: int| 0 <= i < x.len() implies same_alert(w, w, dedup, #[trigger] x[i], c)
+        == same_alert(v, v, dedup, y[i], d) by {
+        same_alert_near(w, v, w, v, dedup, x[i], y[i], c, d, columns);
+    }
+    assert forall|i: int| 0 <= i < m.len() implies same_alert(w, w, dedup, #[trigger] m[i], c)
+        == same_alert(v, v, dedup, n[i], d) by {
+        same_alert_near(w, v, w, v, dedup, m[i], n[i], c, d, columns);
+    }
+    assert forall|i: int| 0 <= i < y.len() implies same_alert(v, v, dedup, #[trigger] y[i], d)
+        == same_alert(w, w, dedup, x[i], c) by {
+        assert(tables_near(x[i], y[i], columns));
+    }
+    assert forall|i: int| 0 <= i < n.len() implies same_alert(v, v, dedup, #[trigger] n[i], d)
+        == same_alert(w, w, dedup, m[i], c) by {
+        assert(tables_near(m[i], n[i], columns));
     }
 }
 
@@ -614,27 +696,67 @@ proof fn opening_near(
     v: World,
     dedup: Dedup,
     open: Seq<Opened>,
+    m: Seq<Table>,
+    n: Seq<Table>,
     a: Seq<Table>,
     b: Seq<Table>,
     columns: Columns,
 )
     requires
         settled(w, v, dedup_terms(dedup), columns),
+        lists_near(m, n, columns),
         lists_near(a, b, columns),
     ensures
-        left_near(opening(w, dedup, open, a), opening(v, dedup, open, b), columns),
+        left_near(opening(w, dedup, open, m, a), opening(v, dedup, open, n, b), columns),
     decreases a.len(),
 {
     hide(tables_near);
     hide(alert_key);
     hide(joined_to);
     hide(same_parts);
+    hide(beside);
     if a.len() > 0 {
         fewer_near(a, b, columns);
-        opening_near(w, v, dedup, open, a.drop_last(), b.drop_last(), columns);
+        opening_near(w, v, dedup, open, m, n, a.drop_last(), b.drop_last(), columns);
         if let Dedup::Joins(_, _, of) = dedup {
             alert_key_near(w, v, of, columns, a.last(), b.last());
+            if let (Ok((_, x)), Ok((_, y))) = (
+                opening(w, dedup, open, m, a.drop_last()),
+                opening(v, dedup, open, n, b.drop_last()),
+            ) {
+                beside_near(w, v, dedup, m, n, x, y, a.last(), b.last(), columns);
+            }
         }
+    }
+}
+
+/// The alerts that are open once some are raised.
+pub proof fn opened_near(
+    w: World,
+    v: World,
+    rule: Rule,
+    open: Seq<Opened>,
+    a: Seq<Table>,
+    b: Seq<Table>,
+    columns: Columns,
+)
+    requires
+        w.run.now == v.run.now,
+        rule.dedup matches Some(dedup) ==> settled(w, v, dedup_terms(dedup), columns),
+        lists_near(a, b, columns),
+    ensures
+        opened_by(w, rule, open, a) == opened_by(v, rule, open, b),
+{
+    hide(tables_near);
+    hide(alert_key);
+    hide(settled);
+    if let Some(Dedup::Joins(_, _, of)) = rule.dedup {
+        assert forall|i: int| 0 <= i < a.len() implies alert_key(w, of, #[trigger] a[i])
+            == alert_key(v, of, b[i]) by {
+            assert(tables_near(a[i], b[i], columns));
+            alert_key_near(w, v, of, columns, a[i], b[i]);
+        }
+        assert(opened_by(w, rule, open, a) =~= opened_by(v, rule, open, b));
     }
 }
 
@@ -664,8 +786,8 @@ pub proof fn deduplicated_near(
 )
     requires
         rule.dedup matches Some(dedup) ==> settled(w, v, dedup_terms(dedup), columns)
-            && then_settled(w, v, h.raised, g.raised, dedup_terms(dedup), columns),
-        raised_near(h.raised, g.raised, columns),
+            && then_settled(w, v, h.known, g.known, dedup_terms(dedup), columns),
+        raised_near(h.known, g.known, columns),
         h.open == g.open,
         lists_near(waiting(h), waiting(g), columns),
         lists_near(a, b, columns),
@@ -680,9 +802,9 @@ pub proof fn deduplicated_near(
     hide(tables_near);
     if let Some(dedup) = rule.dedup {
         if dedup is Joins {
-            opening_near(w, v, dedup, h.open, a, b, columns);
+            opening_near(w, v, dedup, h.open, waiting(h), waiting(g), a, b, columns);
         } else {
-            fresh_near(w, v, dedup, h.raised, g.raised, waiting(h), waiting(g), a, b, columns);
+            fresh_near(w, v, dedup, h.known, g.known, waiting(h), waiting(g), a, b, columns);
         }
     }
 }
@@ -822,8 +944,8 @@ pub proof fn let_through_near(
         w.env == v.env,
         w.run.now == v.run.now,
         rule.suppression matches Some((_, by, _)) ==> settled(w, v, some_terms(by.terms), columns)
-            && then_settled(w, v, h.raised, g.raised, some_terms(by.terms), columns),
-        raised_near(h.raised, g.raised, columns),
+            && then_settled(w, v, h.known, g.known, some_terms(by.terms), columns),
+        raised_near(h.known, g.known, columns),
         lists_near(a, b, columns),
     ensures
         lists_near(let_through(w, rule, h, a), let_through(v, rule, g, b), columns),
@@ -834,7 +956,7 @@ pub proof fn let_through_near(
     hide(settled);
     hide(then_settled);
     if let Some((length, by, false)) = rule.suppression {
-        unsuppressed_near(w, v, by, taken(w.env, length), h.raised, g.raised, a, b, columns);
+        unsuppressed_near(w, v, by, taken(w.env, length), h.known, g.known, a, b, columns);
     }
 }
 
@@ -936,8 +1058,8 @@ proof fn flat_near(a: Seq<Table>, b: Seq<Table>, columns: Columns)
 
 /// What a cap raises, and what waits.
 pub open spec fn capped_near(
-    a: Fate<(Seq<(Table, bool)>, Seq<Table>)>,
-    b: Fate<(Seq<(Table, bool)>, Seq<Table>)>,
+    a: Fate<(Seq<(Table, bool)>, Seq<Table>, Seq<Table>)>,
+    b: Fate<(Seq<(Table, bool)>, Seq<Table>, Seq<Table>)>,
     columns: Columns,
 ) -> bool {
     match (a, b) {
@@ -950,6 +1072,7 @@ pub open spec fn capped_near(
                     columns,
                 )
             &&& lists_near(a.1, b.1, columns)
+            &&& lists_near(a.2, b.2, columns)
         },
         (Err(a), Err(b)) => a == b,
         _ => false,
