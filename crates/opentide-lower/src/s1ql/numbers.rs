@@ -1257,11 +1257,8 @@ proof fn lemma_times_zero(v: Value)
         },
         Some(Value::Duration(x)) => {
             assert(x * 0 == 0);
-            assert(opentide_semantics::number::rounded(
-                0,
-                1,
-                opentide_semantics::words::Half::Even,
-            ) == 0);
+            assert(opentide_semantics::number::rounded(0, 1, opentide_semantics::words::Half::Even)
+                == 0);
         },
         _ => {},
     }

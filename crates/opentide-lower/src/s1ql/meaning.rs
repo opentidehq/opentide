@@ -1715,13 +1715,9 @@ pub open spec fn over_all(
                 Value::Missing
             }
         } else if does is Any {
-            Value::Bool(
-                said_of_each(q, asked, name, all, all.len()).contains(Value::Bool(true)),
-            )
+            Value::Bool(said_of_each(q, asked, name, all, all.len()).contains(Value::Bool(true)))
         } else {
-            Value::Bool(
-                !said_of_each(q, asked, name, all, all.len()).contains(Value::Bool(false)),
-            )
+            Value::Bool(!said_of_each(q, asked, name, all, all.len()).contains(Value::Bool(false)))
         },
     }
 }
