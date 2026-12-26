@@ -11,11 +11,19 @@ use opentide_semantics::env::{
     Env, Fate, Run, Scope, Stop, Table, Tuple, behind, each, is_order, picked, shuffled,
 };
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::demand::lemma_place;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::each_row;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::extreme;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::kept_columns::{lemma_listed, lemma_over, lemma_with};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{KeyedBy, as_keys, keys_of, place_of, read_all, row_keys};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::{prefixed, under};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
     Entry, Found, Search, SequenceOf, Shared, Slot, StepOf, allowed, cut_off, entries, every,
@@ -23,7 +31,10 @@ use opentide_semantics::sequence::{
     slots, time_of, who,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Order, Record, Text, Value, key, one, over, with};
+use opentide_semantics::value::{
+    Key, Order, Record, Text, Value, below, column, holds, in_order, key, one, over, place, texts,
+    value_at, with,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Dir, ListKey, MissingKey, PickKind, StepTies};
 use vstd::prelude::*;
@@ -175,7 +186,7 @@ pub open spec fn joined(s: SequenceOf, at: Seq<int>, n: nat) -> Record
     } else {
         over(
             joined(s, at, (n - 1) as nat),
-            opentide_semantics::nodes::prefixed(
+            prefixed(
                 s.steps[n - 1].name,
                 s.steps[n - 1].table[at[n - 1]].row,
             ),
@@ -1324,6 +1335,7 @@ proof fn lemma_pick_one(
         assert(is_from(s, r, Seq::empty(), all[g]));
     }
     let at = lemma_numbers(s, r, found);
+    assert(entries_at(s, r, found, at));
     assert forall|one: Seq<int>| #[trigger]
         fit(s, r, one) && one.len() == s.steps.len() implies exists|i: int|
         0 <= i < at.len() && same_key(s, r, #[trigger] at[i], one) by {
@@ -1331,14 +1343,59 @@ proof fn lemma_pick_one(
         assert(all.contains(all[h]));
         assert(mixed.contains(all[h]));
         let g = choose|g: int| 0 <= g < mixed.len() && mixed[g] == all[h];
-        assert(is_covered(found, mixed, g));
-        let i = choose|i: int| 0 <= i < found.len() && #[trigger] keys_match(found, i, mixed, g);
-        assert(found[i] == entries_of(s, r, at[i]));
-        assert(at[i].len() == s.steps.len());
-        assert(found[i][0] == entry(s, r, 0, at[i][0]));
-        assert(entries_of(s, r, one)[0] == entry(s, r, 0, one[0]));
-        assert(same_key(s, r, at[i], one));
+        lemma_key_kept(s, r, mixed, found, at, g, one);
     }
+    lemma_keys_differ(s, r, mixed, found, at);
+    at
+}
+
+/// The occurrence that is kept for the key of one that was found.
+proof fn lemma_key_kept(
+    s: SequenceOf,
+    r: Reading,
+    all: Seq<Found>,
+    found: Seq<Found>,
+    at: Seq<Seq<int>>,
+    g: int,
+    one: Seq<int>,
+)
+    requires
+        s.steps.len() > 0,
+        one_of_each(all, found),
+        entries_at(s, r, found, at),
+        forall|i: int| 0 <= i < at.len() ==> (#[trigger] at[i]).len() == s.steps.len(),
+        0 <= g < all.len(),
+        one.len() == s.steps.len(),
+        all[g] == entries_of(s, r, one),
+    ensures
+        exists|i: int| 0 <= i < at.len() && same_key(s, r, #[trigger] at[i], one),
+{
+    assert(is_covered(found, all, g));
+    let i = choose|i: int| 0 <= i < found.len() && #[trigger] keys_match(found, i, all, g);
+    assert(found[i] == entries_of(s, r, at[i]));
+    assert(at[i].len() == s.steps.len());
+    assert(found[i][0] == entry(s, r, 0, at[i][0]));
+    assert(all[g][0] == entry(s, r, 0, one[0]));
+    assert(same_key(s, r, at[i], one));
+}
+
+/// No two that are kept have one key.
+proof fn lemma_keys_differ(
+    s: SequenceOf,
+    r: Reading,
+    all: Seq<Found>,
+    found: Seq<Found>,
+    at: Seq<Seq<int>>,
+)
+    requires
+        s.steps.len() > 0,
+        one_of_each(all, found),
+        entries_at(s, r, found, at),
+        forall|i: int| 0 <= i < at.len() ==> (#[trigger] at[i]).len() == s.steps.len(),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < at.len() ==> !same_key(s, r, #[trigger] at[i], #[trigger] at[j]),
+{
     assert forall|i: int, j: int| 0 <= i < j < at.len() implies !same_key(
         s,
         r,
@@ -1353,7 +1410,6 @@ proof fn lemma_pick_one(
         assert(found[j][0] == entry(s, r, 0, at[j][0]));
         assert(!keys_match(found, i, found, j));
     }
-    at
 }
 
 /// One of each key is each once.
@@ -1561,6 +1617,488 @@ proof fn lemma_search(
         ),
     });
     x
+}
+
+// ---- the columns of a row that an occurrence gives ----
+
+/// A record stays in order when a value is put in it.
+pub proof fn lemma_with_in_order(r: Record, name: Text, v: Value)
+    requires
+        in_order(r),
+    ensures
+        in_order(with(r, name, v)),
+    decreases r.len(),
+{
+    let out = with(r, name, v);
+    if r.len() > 0 {
+        let (rest, last) = (r.drop_last(), r.last());
+        assert(in_order(rest));
+        assert(last == r[r.len() - 1]);
+        lemma_texts(last.0, name);
+        lemma_texts(name, last.0);
+        if texts(last.0, name) is Before {
+            assert(out == r.push((name, v)));
+            assert forall|i: int, k: int| 0 <= i < k < out.len() implies texts(
+                (#[trigger] out[i]).0,
+                (#[trigger] out[k]).0,
+            ) is Before by {
+                if k == r.len() {
+                    if i < r.len() - 1 {
+                        assert(texts(r[i].0, r[r.len() - 1].0) is Before);
+                        lemma_texts_go_on(r[i].0, last.0, name);
+                    }
+                } else {
+                    assert(out[i] == r[i] && out[k] == r[k]);
+                }
+            }
+        } else if texts(last.0, name) is Tied {
+            assert(out == rest.push((name, v)));
+            assert forall|i: int, k: int| 0 <= i < k < out.len() implies texts(
+                (#[trigger] out[i]).0,
+                (#[trigger] out[k]).0,
+            ) is Before by {
+                assert(out[i] == r[i]);
+                if k < rest.len() {
+                    assert(out[k] == r[k]);
+                } else {
+                    assert(texts(r[i].0, r[r.len() - 1].0) is Before);
+                }
+            }
+        } else {
+            let made = with(rest, name, v);
+            lemma_with_in_order(rest, name, v);
+            assert(out == made.push(last));
+            assert forall|i: int, k: int| 0 <= i < k < out.len() implies texts(
+                (#[trigger] out[i]).0,
+                (#[trigger] out[k]).0,
+            ) is Before by {
+                assert(out[i] == made[i]);
+                if k < made.len() {
+                    assert(out[k] == made[k]);
+                } else {
+                    let n = made[i].0;
+                    lemma_listed(made, n);
+                    lemma_with(rest, name, v, n);
+                    if n != name {
+                        lemma_listed(rest, n);
+                        let q = choose|q: int| 0 <= q < rest.len() && (#[trigger] rest[q]).0 == n;
+                        assert(texts(r[q].0, r[r.len() - 1].0) is Before);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// And when several are.
+pub proof fn lemma_over_in_order(r: Record, other: Record)
+    requires
+        in_order(r),
+    ensures
+        in_order(over(r, other)),
+    decreases other.len(),
+{
+    if other.len() > 0 {
+        lemma_over_in_order(r, other.drop_last());
+        lemma_with_in_order(over(r, other.drop_last()), other.last().0, other.last().1);
+    }
+}
+
+/// A step's name that no column of another can be taken for.
+pub open spec fn is_plain_name(name: Text) -> bool {
+    &&& name.len() > 0
+    &&& name[0] != '$'
+    &&& !name.contains('.')
+    &&& name != "first"@
+    &&& name != "last"@
+}
+
+/// Whether the steps have such names, each its own.
+pub open spec fn names_apart(s: SequenceOf) -> bool {
+    &&& forall|n: int| 0 <= n < s.steps.len() ==> is_plain_name((#[trigger] s.steps[n]).name)
+    &&& forall|m: int, n: int|
+        0 <= m < n < s.steps.len() ==> (#[trigger] s.steps[m]).name != (#[trigger] s.steps[n]).name
+}
+
+/// A column of a row that is a field: it can be read in a step's columns.
+pub open spec fn is_field_name(name: Text) -> bool {
+    &&& name.len() > 0
+    &&& name[0] != '$'
+    &&& name[0] != '.'
+}
+
+/// The name of a step's column.
+pub open spec fn of_step(step: Text, column: Text) -> Text {
+    step + seq!['.'] + column
+}
+
+/// The column of one step is that of no other.
+proof fn lemma_under_is(n: Text, e: Text, m: Text, c: Text)
+    requires
+        is_plain_name(n),
+        is_plain_name(m),
+        is_field_name(c),
+    ensures
+        under(n, e) == of_step(m, c) <==> n == m && e == c,
+{
+    let want = of_step(m, c);
+    assert(want[0] == m[0]);
+    if n == m && e == c {
+        assert(!opentide_semantics::value::own(e));
+    }
+    if under(n, e) == want {
+        if opentide_semantics::value::own(e) {
+            assert(under(n, e)[0] == '$');
+        } else {
+            let a = of_step(n, e);
+            assert(under(n, e) =~= a);
+            assert(a[n.len() as int] == '.');
+            assert(want[m.len() as int] == '.');
+            if n.len() < m.len() {
+                assert(want[n.len() as int] == m[n.len() as int]);
+                assert(m.contains('.'));
+            } else if m.len() < n.len() {
+                assert(a[m.len() as int] == n[m.len() as int]);
+                assert(n.contains('.'));
+            }
+            assert(n =~= a.take(n.len() as int));
+            assert(m =~= want.take(m.len() as int));
+            assert(e =~= a.skip(n.len() as int + 1));
+            assert(c =~= want.skip(m.len() as int + 1));
+        }
+    }
+}
+
+/// The columns of a step's row under its name, as they are listed.
+spec fn renamed(step: Text, row: Record) -> Record {
+    row.map_values(|c: (Text, Value)| (under(step, c.0), c.1))
+}
+
+/// Where a step's column stands among them.
+proof fn lemma_renamed_place(n: Text, row: Record, m: Text, c: Text)
+    requires
+        is_plain_name(n),
+        is_plain_name(m),
+        is_field_name(c),
+    ensures
+        place(renamed(n, row), of_step(m, c)) == if n == m {
+            place(row, c)
+        } else {
+            -1
+        },
+    decreases row.len(),
+{
+    if row.len() > 0 {
+        let rest = row.drop_last();
+        lemma_renamed_place(n, rest, m, c);
+        assert(renamed(n, row).drop_last() =~= renamed(n, rest));
+        assert(renamed(n, row).last() == (under(n, row.last().0), row.last().1));
+        lemma_under_is(n, row.last().0, m, c);
+    } else {
+        assert(renamed(n, row) =~= Seq::empty());
+    }
+}
+
+/// Which columns a step's row has under its name.
+proof fn lemma_prefixed_reads(n: Text, row: Record, m: Text, c: Text)
+    requires
+        is_plain_name(n),
+        is_plain_name(m),
+        is_field_name(c),
+    ensures
+        holds(prefixed(n, row), of_step(m, c)) == (n == m && holds(row, c)),
+        holds(prefixed(n, row), of_step(m, c)) ==> value_at(prefixed(n, row), of_step(m, c))
+            == value_at(row, c),
+{
+    let x = of_step(m, c);
+    let all = renamed(n, row);
+    assert(prefixed(n, row) == over(Seq::empty(), all));
+    lemma_over(Seq::empty(), all, x);
+    lemma_renamed_place(n, row, m, c);
+    lemma_place(row, c);
+    lemma_place(all, x);
+    assert(place(Seq::<(Text, Value)>::empty(), x) == -1);
+}
+
+/// No step has a column without a dot that is not a module's own.
+proof fn lemma_no_bare(n: Text, row: Record, x: Text)
+    requires
+        is_plain_name(n),
+        x.len() > 0,
+        x[0] != '$',
+        !x.contains('.'),
+    ensures
+        !holds(prefixed(n, row), x),
+{
+    let all = renamed(n, row);
+    assert(prefixed(n, row) == over(Seq::empty(), all));
+    lemma_over(Seq::empty(), all, x);
+    assert(place(Seq::<(Text, Value)>::empty(), x) == -1);
+    lemma_listed(all, x);
+    if holds(all, x) {
+        let i = choose|i: int| 0 <= i < all.len() && (#[trigger] all[i]).0 == x;
+        let e = row[i].0;
+        assert(all[i].0 == under(n, e));
+        if opentide_semantics::value::own(e) {
+            assert(under(n, e)[0] == '$');
+        } else {
+            assert(under(n, e) =~= of_step(n, e));
+            assert(of_step(n, e)[n.len() as int] == '.');
+            assert(x.contains('.'));
+        }
+    }
+}
+
+/// Which columns the joined rows of the first `k` steps have under the name of the step `m`.
+proof fn lemma_joined_reads(s: SequenceOf, at: Seq<int>, k: nat, m: int, c: Text)
+    requires
+        names_apart(s),
+        k <= s.steps.len(),
+        0 <= m < s.steps.len(),
+        is_field_name(c),
+    ensures
+        holds(joined(s, at, k), of_step(s.steps[m].name, c)) == (m < k && holds(
+            s.steps[m].table[at[m]].row,
+            c,
+        )),
+        holds(joined(s, at, k), of_step(s.steps[m].name, c)) ==> value_at(
+            joined(s, at, k),
+            of_step(s.steps[m].name, c),
+        ) == value_at(s.steps[m].table[at[m]].row, c),
+    decreases k,
+{
+    let x = of_step(s.steps[m].name, c);
+    if k > 0 {
+        let i = k - 1;
+        lemma_joined_reads(s, at, i as nat, m, c);
+        let (name, row) = (s.steps[i].name, s.steps[i].table[at[i]].row);
+        lemma_over(joined(s, at, i as nat), prefixed(name, row), x);
+        assert(is_plain_name(s.steps[i].name));
+        assert(is_plain_name(s.steps[m].name));
+        lemma_prefixed_reads(name, row, s.steps[m].name, c);
+        if i != m {
+            if i < m {
+                assert(s.steps[i].name != s.steps[m].name);
+            } else {
+                assert(s.steps[m].name != s.steps[i].name);
+            }
+        }
+    } else {
+        assert(place(Seq::<(Text, Value)>::empty(), x) == -1);
+    }
+}
+
+/// They have none without a dot.
+proof fn lemma_joined_bare(s: SequenceOf, at: Seq<int>, k: nat, x: Text)
+    requires
+        names_apart(s),
+        k <= s.steps.len(),
+        x.len() > 0,
+        x[0] != '$',
+        !x.contains('.'),
+    ensures
+        !holds(joined(s, at, k), x),
+    decreases k,
+{
+    if k > 0 {
+        let i = k - 1;
+        lemma_joined_bare(s, at, i as nat, x);
+        let (name, row) = (s.steps[i].name, s.steps[i].table[at[i]].row);
+        lemma_over(joined(s, at, i as nat), prefixed(name, row), x);
+        assert(is_plain_name(s.steps[i].name));
+        lemma_no_bare(name, row, x);
+    } else {
+        assert(place(Seq::<(Text, Value)>::empty(), x) == -1);
+    }
+}
+
+/// The joined rows are in order.
+proof fn lemma_joined_in_order(s: SequenceOf, at: Seq<int>, k: nat)
+    ensures
+        in_order(joined(s, at, k)),
+    decreases k,
+{
+    if k > 0 {
+        lemma_joined_in_order(s, at, (k - 1) as nat);
+        lemma_over_in_order(
+            joined(s, at, (k - 1) as nat),
+            prefixed(s.steps[k - 1].name, s.steps[k - 1].table[at[k - 1]].row),
+        );
+    }
+}
+
+/// An occurrence's row is in order, and has its two times.
+pub proof fn lemma_occurrence_ends(s: SequenceOf, r: Reading, at: Seq<int>)
+    ensures
+        in_order(occurrence(s, r, at).row),
+        column(Value::Map(occurrence(s, r, at).row), "first"@) == extreme(
+            times_at(s, r, at),
+            false,
+        ),
+        column(Value::Map(occurrence(s, r, at).row), "last"@) == extreme(
+            times_at(s, r, at),
+            true,
+        ),
+{
+    reveal_strlit("first");
+    reveal_strlit("last");
+    let first = extreme(times_at(s, r, at), false);
+    let last = extreme(times_at(s, r, at), true);
+    let base = joined(s, at, s.steps.len());
+    let one = with(base, "first"@, first);
+    let row = with(one, "last"@, last);
+    assert("first"@.len() != "last"@.len());
+    lemma_joined_in_order(s, at, s.steps.len());
+    lemma_with_in_order(base, "first"@, first);
+    lemma_with_in_order(one, "last"@, last);
+    lemma_with(base, "first"@, first, "first"@);
+    lemma_with(one, "last"@, last, "first"@);
+    lemma_with(one, "last"@, last, "last"@);
+    reveal(column);
+}
+
+/// No name of fewer characters than a step's name and a dot is held below it.
+proof fn lemma_below_name(row: Record, name: Text, c: Text, most: nat)
+    requires
+        is_plain_name(name),
+        most <= name.len() + 1,
+        !holds(row, name),
+    ensures
+        below(Value::Map(row), of_step(name, c), most) == Value::Missing,
+    decreases most,
+{
+    let x = of_step(name, c);
+    if 1 < most <= x.len() {
+        let at = most - 1;
+        if at < name.len() {
+            assert(x[at] == name[at]);
+            assert(name[at] != '.') by {
+                assert(!name.contains('.'));
+            }
+        } else {
+            assert(x.take(at) =~= name);
+            lemma_place(row, name);
+        }
+        lemma_below_name(row, name, c, at as nat);
+    }
+}
+
+/// What is below a prefix of a step's column is what is below that of the field in its row.
+proof fn lemma_below_step(s: SequenceOf, r: Reading, at: Seq<int>, m: int, c: Text, q: nat)
+    requires
+        names_apart(s),
+        at.len() == s.steps.len(),
+        0 <= m < s.steps.len(),
+        is_field_name(c),
+        q <= c.len(),
+    ensures
+        below(
+            Value::Map(occurrence(s, r, at).row),
+            of_step(s.steps[m].name, c),
+            (s.steps[m].name.len() + 1 + q) as nat,
+        ) == below(Value::Map(s.steps[m].table[at[m]].row), c, q),
+    decreases q,
+{
+    let name = s.steps[m].name;
+    let x = of_step(name, c);
+    let row = occurrence(s, r, at).row;
+    let own = s.steps[m].table[at[m]].row;
+    let len = name.len() as int;
+    assert(is_plain_name(s.steps[m].name));
+    lemma_row_bare(s, r, at, name);
+    if q == 0 {
+        lemma_below_name(row, name, c, (len + 1) as nat);
+    } else if q == 1 {
+        assert(x[len + 1] == c[0]);
+        lemma_below_name(row, name, c, (len + 1) as nat);
+    } else {
+        let here = len + q;
+        let cut = q - 1;
+        lemma_below_step(s, r, at, m, c, cut as nat);
+        assert(x[here] == c[cut]);
+        let less = c.take(cut);
+        assert(is_field_name(less));
+        assert(x.take(here) =~= of_step(name, less));
+        lemma_row_reads(s, r, at, m, less);
+        lemma_place(row, x.take(here));
+        lemma_place(own, less);
+        assert(x.skip(here + 1) =~= c.skip(cut + 1));
+    }
+}
+
+/// An occurrence's row has no column of a step's name alone.
+proof fn lemma_row_bare(s: SequenceOf, r: Reading, at: Seq<int>, name: Text)
+    requires
+        names_apart(s),
+        is_plain_name(name),
+    ensures
+        !holds(occurrence(s, r, at).row, name),
+{
+    let first = extreme(times_at(s, r, at), false);
+    let last = extreme(times_at(s, r, at), true);
+    let base = joined(s, at, s.steps.len());
+    lemma_with(base, "first"@, first, name);
+    lemma_with(with(base, "first"@, first), "last"@, last, name);
+    lemma_joined_bare(s, at, s.steps.len(), name);
+}
+
+/// The columns of an occurrence's row under a step's name are those of its row.
+proof fn lemma_row_reads(s: SequenceOf, r: Reading, at: Seq<int>, m: int, c: Text)
+    requires
+        names_apart(s),
+        0 <= m < s.steps.len(),
+        is_field_name(c),
+    ensures
+        holds(occurrence(s, r, at).row, of_step(s.steps[m].name, c)) == holds(
+            s.steps[m].table[at[m]].row,
+            c,
+        ),
+        holds(s.steps[m].table[at[m]].row, c) ==> value_at(
+            occurrence(s, r, at).row,
+            of_step(s.steps[m].name, c),
+        ) == value_at(s.steps[m].table[at[m]].row, c),
+{
+    reveal_strlit("first");
+    reveal_strlit("last");
+    let name = s.steps[m].name;
+    let x = of_step(name, c);
+    let first = extreme(times_at(s, r, at), false);
+    let last = extreme(times_at(s, r, at), true);
+    let base = joined(s, at, s.steps.len());
+    assert(x[name.len() as int] == '.');
+    assert(x != "first"@) by {
+        if x == "first"@ {
+            assert("first"@.contains('.'));
+        }
+    }
+    assert(x != "last"@) by {
+        if x == "last"@ {
+            assert("last"@.contains('.'));
+        }
+    }
+    lemma_with(base, "first"@, first, x);
+    lemma_with(with(base, "first"@, first), "last"@, last, x);
+    lemma_joined_reads(s, at, s.steps.len(), m, c);
+}
+
+/// A step's column in an occurrence's row reads as the field in the row of that step.
+pub proof fn lemma_occurrence_reads(s: SequenceOf, r: Reading, at: Seq<int>, m: int, c: Text)
+    requires
+        names_apart(s),
+        at.len() == s.steps.len(),
+        0 <= m < s.steps.len(),
+        is_field_name(c),
+    ensures
+        column(Value::Map(occurrence(s, r, at).row), of_step(s.steps[m].name, c)) == column(
+            Value::Map(s.steps[m].table[at[m]].row),
+            c,
+        ),
+{
+    let name = s.steps[m].name;
+    assert(of_step(name, c).len() == name.len() + 1 + c.len());
+    lemma_row_reads(s, r, at, m, c);
+    lemma_below_step(s, r, at, m, c, c.len());
+    reveal(column);
 }
 
 } // verus!
