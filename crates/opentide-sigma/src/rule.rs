@@ -15,7 +15,7 @@ use crate::catalog::Document as Kind;
 use crate::model::{self, FieldKey, Shape, Type, key_of, span};
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::{Dialect, Finding, ast, check, condition, errors, parser};
-use foldhash::HashMap;
+use foldhash::{HashMap, HashSet};
 use opentide_core::{ByteSpan, Severity, codes};
 use opentide_parse::ast::AstNode as _;
 use vstd::prelude::*;
@@ -860,42 +860,36 @@ impl Reader {
 }
 
 /// Reads the condition of a correlation that is a text over the names of rules, as pySigma does
-/// (`SigmaExtendedCorrelationCondition`): for the two temporal types alone, and with the rules it
-/// names in place of `rules` where that has none. Whether it says something that a [`Correlation`]
-/// can: that every rule matches or, where their order does not matter, that any does.
+/// (`SigmaExtendedCorrelationCondition`): for the two temporal types alone. The rules are those it
+/// names, in its order, which is the one that counts for `temporal_ordered`. Whether it says
+/// something that a [`Correlation`] can: that every rule matches, or that any does.
 fn in_words(of: &mut Correlation, whole: ByteSpan, text: &model::Scalar) -> bool {
     let ordered = match of.kind.as_ref().map(|kind| kind.text.as_str()) {
         Some("temporal") => false,
         Some("temporal_ordered") => true,
         _ => return false,
     };
-    let Some((expr, names)) = over_rules(text) else {
+    let Some((expr, mut names)) = over_rules(text) else {
         return false;
     };
-    let mut rules = Vec::new();
-    of.rules.iter().for_each(|rule| once(&mut rules, rule));
-    if rules.is_empty() {
-        of.rules.clone_from(&names);
-    } else {
-        // pySigma refuses a text that leaves out a rule or names another. In what order the rules
-        // are where the two lists differ, nobody says.
-        let mut said: Vec<&str> = names.iter().map(|name| name.text.as_str()).collect();
-        let mut listed: Vec<&str> = rules.iter().map(|rule| rule.text.as_str()).collect();
-        if !ordered {
-            said.sort_unstable();
-            listed.sort_unstable();
-        }
-        if said != listed {
-            return false;
-        }
+    let said = names.len();
+    let mut seen = HashSet::default();
+    names.retain(|name| seen.insert(name.text.clone()));
+    // pySigma refuses a text that leaves out one of the `rules`, or names another.
+    let listed: HashSet<String> = of.rules.iter().map(|rule| rule.text.clone()).collect();
+    if !listed.is_empty() && listed != seen {
+        return false;
     }
+    // In order, `a and b and a` is three events, which a list of rules has no way to say.
+    let again = ordered && said > names.len();
+    let one = names.len() == 1;
+    of.rules = names;
     let plain = |parts: &[Expr]| parts.iter().all(|part| matches!(part, Expr::Name(_)));
     match &expr {
         Expr::Name(_) => true,
-        Expr::And(_, parts) => plain(parts),
+        Expr::And(_, parts) => plain(parts) && !again,
         Expr::Or(_, parts) if plain(parts) => {
-            let any = names.len() > 1;
-            if any {
+            if !one {
                 of.condition = Some(Threshold {
                     at: whole,
                     compare: vec![(
@@ -912,14 +906,13 @@ fn in_words(of: &mut Correlation, whole: ByteSpan, text: &model::Scalar) -> bool
                     percentile: None,
                 });
             }
-            !(any && ordered)
+            true
         }
         _ => false,
     }
 }
 
-/// The expression of such a text and the rules it names, each once: ASCII letters, digits and `_`,
-/// parentheses, and `and`, `or` and `not` in lower case. Read with the grammar of a rule's
+/// The expression of such a text and each name in it: ASCII letters, digits and `_`, parentheses, and `and`, `or` and `not` in lower case. Read with the grammar of a rule's
 /// condition, which has the same operators in the same order, and more besides.
 fn over_rules(text: &model::Scalar) -> Option<(Expr, Vec<Word>)> {
     const BEFORE: &str = "detection:\n  condition: ";
@@ -961,23 +954,16 @@ fn over_rules(text: &model::Scalar) -> Option<(Expr, Vec<Word>)> {
     Some((expr, names))
 }
 
-/// Adds the names of an expression, each once. Whether it has nothing but names.
+/// Adds the names of an expression, in order. Whether it has nothing but names.
 fn names_in(of: &Expr, names: &mut Vec<Word>) -> bool {
     match of {
         Expr::Name(name) => {
-            once(names, name);
+            names.push(name.clone());
             true
         }
         Expr::And(_, parts) | Expr::Or(_, parts) => parts.iter().all(|p| names_in(p, names)),
         Expr::Not(_, part) => names_in(part, names),
         Expr::Selector { .. } | Expr::Unread(_) => false,
-    }
-}
-
-/// Adds a word that is not there yet.
-fn once(words: &mut Vec<Word>, word: &Word) {
-    if words.iter().all(|other| other.text != word.text) {
-        words.push(word.clone());
     }
 }
 
@@ -994,7 +980,7 @@ fn in_digits(value: Value, read: impl Fn(&str) -> Option<Scalar>) -> Value {
     }
 }
 
-/// A number's text as Python takes it: blanks around it, and a `_` between two digits, are nothing.
+/// A number's text without what pySigma leaves out of it: blanks around it, and a `_` between two digits.
 fn digits(text: &str) -> Option<String> {
     let text = text.trim();
     let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
@@ -1006,14 +992,19 @@ fn digits(text: &str) -> Option<String> {
         .then(|| text.replace('_', ""))
 }
 
-/// What a text compares with: Python's `float`, and a whole one is an integer.
+/// The number that a text compares with: a float, and one without a fraction is an integer.
 fn count(text: &str) -> Option<Scalar> {
     let x = text.parse::<f64>().ok().filter(|x| x.is_finite())?;
-    let whole = x.to_string().parse().map(Scalar::Int);
-    Some(whole.unwrap_or(Scalar::Real(x)))
+    // Without a precision, the digits past those that tell it from its neighbours are zeros.
+    let whole = (x.fract() == 0.0).then(|| format!("{x:.0}").parse());
+    Some(
+        whole
+            .and_then(Result::ok)
+            .map_or(Scalar::Real(x), Scalar::Int),
+    )
 }
 
-/// The percentile a text gives: Python's `int`.
+/// The percentile that a text gives: an integer, written as one.
 fn percentile(text: &str) -> Option<Scalar> {
     text.parse().ok().map(Scalar::Int)
 }
@@ -1410,10 +1401,11 @@ mod tests {
         assert_eq!(of("a or b"), (ab(), "any"));
         assert_eq!(of("(a) and (b and a)"), (ab(), "every"));
         assert_eq!(
-            of("a\n    and\tb"),
-            (vec!["a\n    and\tb".to_owned(); 2], "every")
+            of("a\n    and b"),
+            (vec!["a\n    and b".to_owned(); 2], "every")
         );
         assert_eq!(of("'a and b'"), (vec!["'a and b'".to_owned(); 2], "every"));
+        assert_eq!(of("'a\tand b'").1, "every");
         assert_eq!(of("_a1"), (vec!["_a1".to_owned()], "every"));
         assert_eq!(of("a or (a)"), (vec!["a".to_owned()], "every"));
         // The rules are known, so they raise no alerts of their own, and the rest is asked.
@@ -1450,10 +1442,20 @@ mod tests {
         assert_eq!(of("temporal", "[a, b]", "a and c"), "unread");
         assert_eq!(of("temporal", "[a, {x: b}]", "a"), "unread");
         assert_eq!(of("temporal_ordered", "[a, b]", "a and b"), "every");
-        assert_eq!(of("temporal_ordered", "[a, b]", "b and a"), "unread");
-        assert_eq!(of("temporal_ordered", "[a, b]", "a or b"), "unread");
+        assert_eq!(of("temporal_ordered", "[a, b]", "a or b"), "any");
         assert_eq!(of("temporal_ordered", "[a]", "a or a"), "every");
+        assert_eq!(of("temporal_ordered", "[a, b]", "a and b and a"), "unread");
         assert_eq!(of("event_count", "[a, b]", "a and b"), "unread");
+        // The rules are in the order of the text, each once.
+        for (rules, text) in [("[a, b]", "b and a"), ("[a, b, a]", "b and a")] {
+            let rest = format!("  rules: {rules}\n  condition: {text}\n");
+            let of = asked("temporal_ordered", &rest);
+            assert_eq!(of, (vec!["b".to_owned(), "a".to_owned()], "every"));
+        }
+        let (of, source) = correlated("temporal", "  rules: [a, b]\n  condition: a\n");
+        let at = of.unread.unwrap();
+        assert_eq!(&source[at.start..at.end], "condition: a");
+        assert_eq!(of.rules.len(), 2);
     }
 
     #[test]
@@ -1522,6 +1524,10 @@ mod tests {
         count("'3.5'", Scalar::Real(3.5));
         count("1e3", Scalar::Int(1000));
         count("'1e30'", Scalar::Real(1e30));
+        assert_eq!(
+            of("'309007199254740993'").0,
+            Scalar::Int(309_007_199_254_740_992)
+        );
         for text in [
             "'1__0'", "'_1'", "'1_'", "'1_.5'", "'0x10'", "'inf'", "'nan'", "'1e400'", "''", "'3m'",
         ] {
