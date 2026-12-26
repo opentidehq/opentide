@@ -803,14 +803,12 @@ pub open spec fn all_numbers(of: Seq<Value>) -> bool {
 /// nothing is said of what is no list.
 pub open spec fn over_numbers(e: Env, f: Function, v: Value) -> Value {
     let sum = core(e, means::Function::ListSum, seq![v]);
-    if !there(v) {
+    if f is ListSum && v == Value::List(Seq::empty()) {
+        Value::Int(0)
+    } else if !there(v) {
         Value::Missing
     } else if f is ListSum {
-        if listed(v).len() == 0 {
-            Value::Int(0)
-        } else {
-            or_nan(sum)
-        }
+        or_nan(sum)
     } else if f is ListMean {
         or_nan(
             core(
