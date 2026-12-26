@@ -13,14 +13,15 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
     BoxRows, Clash, Clock, Dir, DropKeep, Edge, JoinKind, KeepTies, ListKey, Maps, Method,
-    MissingKey, OnEmpty, PastApply, PastGroups, PastKeep, PickKind, Place, StepTies, Word,
+    MissingKey, OfOne, OnEmpty, Over, PastApply, PastGroups, PastKeep, PickKind, Place, StepTies,
+    Word,
 };
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::{
-    Reads, box_says, each, each_pair, lemma_absent, lemma_called, lemma_read_plan, lemma_there,
-    put_in, says, says_plan, says_term, terms_say,
+    Reads, box_name, box_says, each, each_pair, lemma_absent, lemma_box_names, lemma_called,
+    lemma_read_plan, lemma_there, put_in, says, says_plan, says_term, terms_say,
 };
 #[cfg(verus_keep_ghost)]
 use crate::clock::lemma_length;
@@ -1243,6 +1244,131 @@ pub open spec fn box_node_says(of: Boxed, j: formal::Json, p: means::Plan) -> bo
     }
 }
 
+/// Whether a name of a box's node is one that the box writes, not the node.
+spec fn box_key(k: Seq<char>) -> bool {
+    k != "node"@ && k != "inputs"@ && k != "rows"@ && k != "sets"@
+}
+
+/// A box by itself writes no name that its node adds.
+proof fn lemma_box_keys(of: Boxed)
+    ensures
+        forall|i: int| 0 <= i < of.says().len() ==> box_key((#[trigger] of.says()[i]).0),
+{
+    letters!["node" "inputs" "rows" "sets" "box" "args" "why" "reads" "same_answer" "on_failure"];
+    lemma_box_names(of);
+    assert forall|i: int| 0 <= i < of.says().len() implies box_key((#[trigger] of.says()[i]).0) by {
+        assert(box_name(of.says()[i].0));
+    }
+}
+
+/// What the node of a box over tables has under each name, whatever the box
+/// writes by itself.
+proof fn lemma_box_node(
+    own: Seq<(Seq<char>, formal::Json)>,
+    inputs: formal::Json,
+    rows: formal::Json,
+    sets: Option<formal::Json>,
+    j: formal::Json,
+)
+    requires
+        1 <= own.len(),
+        forall|i: int| 0 <= i < own.len() ==> box_key((#[trigger] own[i]).0),
+        is_node(
+            j,
+            "box"@,
+            own.insert(1, ("inputs"@, inputs)).push(("rows"@, rows)) + match sets {
+                Some(v) => seq![("sets"@, v)],
+                None => Seq::empty(),
+            },
+        ),
+    ensures
+        get(j, "node"@) == Some(formal::Json::Str("box"@)),
+        get(j, "inputs"@) == Some(inputs),
+        get(j, "rows"@) == Some(rows),
+        get(j, "sets"@) == sets,
+        forall|k: Seq<char>| #[trigger] box_key(k) ==> get(j, k) == member(own, k),
+{
+    letters!["node" "inputs" "rows" "sets"];
+    let more = own.insert(1, ("inputs"@, inputs));
+    let most = more.push(("rows"@, rows));
+    let kind = ("node"@, formal::Json::Str("box"@));
+    let last = match sets {
+        Some(v) => most.push(("sets"@, v)),
+        None => most,
+    };
+    assert(last =~= most + match sets {
+        Some(v) => seq![("sets"@, v)],
+        None => Seq::empty(),
+    });
+    assert(seq![kind] + last =~= last.insert(0, kind));
+    assert forall|k: Seq<char>| #[trigger] box_key(k) implies get(j, k) == member(own, k) by {
+        lemma_inserted(last, 0, kind, k);
+        if let Some(v) = sets {
+            lemma_inserted(most, most.len() as int, ("sets"@, v), k);
+            assert(most.insert(most.len() as int, ("sets"@, v)) =~= last);
+        }
+        lemma_inserted(more, more.len() as int, ("rows"@, rows), k);
+        assert(more.insert(more.len() as int, ("rows"@, rows)) =~= most);
+        lemma_inserted(own, 1, ("inputs"@, inputs), k);
+    }
+    assert(get(j, "node"@) == Some(kind.1)) by {
+        assert forall|i: int| 0 <= i < last.len() implies (#[trigger] last[i]).0 != "node"@ by {
+            if i != 1 && i < own.len() + 1 {
+                assert(last[i] == own[if i == 0 {
+                    0
+                } else {
+                    i - 1
+                }]);
+            }
+        }
+        super::lemma_under(last.insert(0, kind), "node"@, 0);
+    }
+    let all = last.insert(0, kind);
+    assert forall|i: int| 3 <= i < own.len() + 2 implies box_key((#[trigger] all[i]).0) by {
+        assert(all[i] == own[i - 2]);
+    }
+    assert(get(j, "inputs"@) == Some(inputs)) by {
+        super::lemma_under(all, "inputs"@, 2);
+    }
+    assert(get(j, "rows"@) == Some(rows)) by {
+        super::lemma_under(all, "rows"@, own.len() as int + 2);
+    }
+    assert(get(j, "sets"@) == sets) by {
+        if sets is Some {
+            super::lemma_under(all, "sets"@, own.len() as int + 3);
+        } else {
+            super::lemma_under(all, "sets"@, -1);
+        }
+    }
+}
+
+/// A node of the kind `box` is read as one.
+proof fn lemma_box_kind(r: form::Readers, j: formal::Json, p: means::Plan)
+    requires
+        form::plan_form(r, j) == Some(p),
+        get(j, "node"@) == Some(formal::Json::Str("box"@)),
+    ensures
+        form::box_form(r, j) == Some(p),
+{
+    letters!["node" "box" "source" "reference" "alerts" "values" "ref" "filter" "map" "expand" "hop"
+        "union" "group" "window" "session" "scan" "fill" "keep" "join" "sequence" "path" "apply"];
+    reveal(form::plan_form);
+}
+
+/// The call of a box's node is that of the box by itself.
+proof fn lemma_box_call(of: Boxed, r: form::Readers, j: formal::Json)
+    requires
+        forall|k: Seq<char>| #[trigger] box_key(k) ==> get(j, k) == member(of.says(), k),
+    ensures
+        form::opaque(r, j) == form::opaque(r, formal::Json::Object(of.says())),
+{
+    letters!["node" "inputs" "rows" "sets" "box" "args" "why" "reads" "same_answer" "on_failure" "holds"];
+    assert(box_key("box"@) && box_key("args"@) && box_key("why"@) && box_key("reads"@) && box_key(
+        "same_answer"@,
+    ) && box_key("on_failure"@) && box_key("holds"@));
+    reveal(form::opaque);
+}
+
 /// A box over tables is read as its call, its inputs and what its rows are.
 /// `sets` is the member [`Plan::sets`](crate::form::Plan::sets) adds, where it did.
 pub proof fn lemma_box_says(
@@ -1266,74 +1392,14 @@ pub proof fn lemma_box_says(
     ensures
         box_node_says(of, j, p),
 {
-    letters!["node" "inputs" "rows" "sets" "box" "args" "why" "reads" "same_answer" "on_failure" "holds"
-        "source" "reference" "alerts" "values" "ref" "filter" "map" "expand" "hop" "union" "group" "window" "session"
-        "scan" "fill" "keep" "join" "sequence" "path" "apply"];
-    let own = of.says();
-    let more = own.insert(1, ("inputs"@, inputs));
-    let most = more.push(("rows"@, rows));
-    let kind = ("node"@, formal::Json::Str("box"@));
-    let last = match sets {
-        Some(v) => most.push(("sets"@, v)),
-        None => most,
-    };
-    assert(last =~= most + match sets {
-        Some(v) => seq![("sets"@, v)],
-        None => Seq::empty(),
-    });
-    assert(seq![kind] + last =~= last.insert(0, kind));
-    let named = |k: Seq<char>| k != "node"@ && k != "inputs"@ && k != "rows"@ && k != "sets"@;
-    assert forall|k: Seq<char>| #[trigger] named(k) implies get(j, k) == member(own, k) by {
-        lemma_inserted(last, 0, kind, k);
-        if let Some(v) = sets {
-            lemma_inserted(most, most.len() as int, ("sets"@, v), k);
-            assert(most.insert(most.len() as int, ("sets"@, v)) =~= last);
-        }
-        lemma_inserted(more, more.len() as int, ("rows"@, rows), k);
-        assert(more.insert(more.len() as int, ("rows"@, rows)) =~= most);
-        lemma_inserted(own, 1, ("inputs"@, inputs), k);
-    }
-    assert(named("box"@) && named("args"@) && named("why"@) && named("reads"@) && named(
-        "same_answer"@,
-    ) && named("on_failure"@) && named("holds"@));
-    assert(get(j, "node"@) == Some(kind.1)) by {
-        assert forall|i: int| 0 <= i < last.len() implies (#[trigger] last[i]).0 != "node"@ by {
-            if i != 1 && i < own.len() + 1 {
-                assert(last[i] == own[if i == 0 {
-                    0
-                } else {
-                    i - 1
-                }]);
-            }
-        }
-        super::lemma_under(last.insert(0, kind), "node"@, 0);
-    }
-    let all = last.insert(0, kind);
-    assert(forall|i: int| 0 <= i < own.len() ==> named((#[trigger] own[i]).0));
-    assert forall|i: int| 3 <= i < own.len() + 2 implies named((#[trigger] all[i]).0) by {
-        assert(all[i] == own[i - 2]);
-    }
-    assert(get(j, "inputs"@) == Some(inputs)) by {
-        super::lemma_under(all, "inputs"@, 2);
-    }
-    assert(get(j, "rows"@) == Some(rows)) by {
-        super::lemma_under(all, "rows"@, own.len() as int + 2);
-    }
-    assert(get(j, "sets"@) == sets) by {
-        if sets is Some {
-            super::lemma_under(all, "sets"@, own.len() as int + 3);
-        } else {
-            super::lemma_under(all, "sets"@, -1);
-        }
-    }
+    lemma_box_keys(of);
+    lemma_box_node(of.says(), inputs, rows, sets, j);
     let deep = lemma_read_plan(j, p);
     let r = readers(deep);
-    reveal(form::plan_form);
+    lemma_box_kind(r, j, p);
     reveal(form::box_form);
+    lemma_box_call(of, r, j);
     let call = form::opaque(r, j)->0;
-    assert(form::opaque(r, formal::Json::Object(own)) == Some(call)) by {
-        reveal(form::opaque);
-    }
     lemma_called(of, r, call);
     lemma_parts(r, deep);
 }
@@ -1370,6 +1436,116 @@ pub open spec fn agg_says(of: Agg, a: means::Agg) -> bool {
     }
 }
 
+/// The word of an aggregate and its options, as they are written in its object.
+proof fn lemma_agg_members(name: Seq<char>, of: Agg)
+    ensures
+        get(aggregate_json(name, of), "agg"@) == Some(formal::Json::Str(of.says().0)),
+        (of matches Agg::Stdev(_, over, one) ==> get(aggregate_json(name, of), "over"@) == Some(
+            over.formal(),
+        ) && get(aggregate_json(name, of), "one"@) == Some(one.formal())),
+        (of matches Agg::Variance(_, over, one) ==> get(aggregate_json(name, of), "over"@) == Some(
+            over.formal(),
+        ) && get(aggregate_json(name, of), "one"@) == Some(one.formal())),
+        (of matches Agg::Percentile(_, p, method) ==> get(aggregate_json(name, of), "p"@) == Some(
+            json(p),
+        ) && get(aggregate_json(name, of), "method"@) == Some(method.formal())),
+        (of matches Agg::Lag(_, n) ==> get(aggregate_json(name, of), "offset"@) == Some(
+            n.formal(),
+        )),
+        (of matches Agg::Lead(_, n) ==> get(aggregate_json(name, of), "offset"@) == Some(
+            n.formal(),
+        )),
+{
+    letters!["name" "agg" "of" "over" "one" "p" "method" "offset" "order"];
+    let all = aggregate_json(name, of)->Object_0;
+    lemma_there(all, 1);
+    if all.len() > 3 {
+        lemma_there(all, 3);
+    }
+    if all.len() > 4 {
+        lemma_there(all, 4);
+    }
+}
+
+/// Which aggregate a word with no option of its own is.
+proof fn lemma_agg_plain(j: formal::Json, a: means::Agg, word: Seq<char>)
+    requires
+        form::agg(j) == Some(a),
+        get(j, "agg"@) == Some(formal::Json::Str(word)),
+    ensures
+        word == "count"@ ==> a is Count,
+        word == "distinct"@ ==> a is Distinct,
+        word == "sum"@ ==> a is Sum,
+        word == "avg"@ ==> a is Avg,
+        word == "min"@ ==> a is Min,
+        word == "max"@ ==> a is Max,
+        word == "first"@ ==> a is First,
+        word == "last"@ ==> a is Last,
+        word == "any"@ ==> a is Any,
+        word == "list"@ ==> a is List,
+        word == "set"@ ==> a is Distincts,
+        word == "row_number"@ ==> a is RowNumber,
+        word == "rank"@ ==> a is Rank,
+{
+    letters!["agg" "count" "distinct" "sum" "avg" "min" "max" "stdev" "variance" "percentile"
+        "first" "last" "any" "list" "set" "row_number" "rank" "lag" "lead"];
+    reveal(form::agg);
+}
+
+/// A spread, of its two options.
+proof fn lemma_agg_spread(j: formal::Json, a: means::Agg, word: Seq<char>, over: Over, one: OfOne)
+    requires
+        form::agg(j) == Some(a),
+        get(j, "agg"@) == Some(formal::Json::Str(word)),
+        get(j, "over"@) == Some(over.formal()),
+        get(j, "one"@) == Some(one.formal()),
+    ensures
+        word == "stdev"@ ==> a == means::Agg::Stdev(
+            means::Choice::Set(over),
+            means::Choice::Set(one),
+        ),
+        word == "variance"@ ==> a == means::Agg::Variance(
+            means::Choice::Set(over),
+            means::Choice::Set(one),
+        ),
+{
+    letters!["agg" "count" "distinct" "sum" "avg" "min" "max" "stdev" "variance"];
+    reveal(form::agg);
+    over.lemma_reads();
+    one.lemma_reads();
+}
+
+/// A percentile, of how many and by which method.
+proof fn lemma_agg_percentile(j: formal::Json, a: means::Agg, p: formal::Json, method: formal::Json)
+    requires
+        form::agg(j) == Some(a),
+        get(j, "agg"@) == Some(formal::Json::Str("percentile"@)),
+        get(j, "p"@) == Some(p),
+        get(j, "method"@) == Some(method),
+    ensures
+        a matches means::Agg::Percentile(n, m) && form::a_number(p) == Some(n) && form::option::<
+            Method,
+        >(method) == Some(m),
+{
+    letters!["agg" "count" "distinct" "sum" "avg" "min" "max" "stdev" "variance" "percentile"];
+    reveal(form::agg);
+}
+
+/// A value some rows away, of how many.
+proof fn lemma_agg_shift(j: formal::Json, a: means::Agg, word: Seq<char>, n: u32)
+    requires
+        form::agg(j) == Some(a),
+        get(j, "agg"@) == Some(formal::Json::Str(word)),
+        get(j, "offset"@) == Some(n.formal()),
+    ensures
+        word == "lag"@ ==> a == means::Agg::Lag(n as nat),
+        word == "lead"@ ==> a == means::Agg::Lead(n as nat),
+{
+    letters!["agg" "count" "distinct" "sum" "avg" "min" "max" "stdev" "variance" "percentile"
+        "first" "last" "any" "list" "set" "row_number" "rank" "lag" "lead"];
+    reveal(form::agg);
+}
+
 /// An aggregate is read as the one it was made of, also with a filter or an
 /// estimate put in it since.
 pub proof fn lemma_agg(name: Seq<char>, of: Agg, j: formal::Json, a: means::Agg)
@@ -1383,24 +1559,28 @@ pub proof fn lemma_agg(name: Seq<char>, of: Agg, j: formal::Json, a: means::Agg)
     ensures
         agg_says(of, a),
 {
-    letters!["name" "agg" "of" "where" "estimate" "over" "one" "p" "method" "offset" "order"
-        "count" "distinct" "sum" "avg" "min" "max" "stdev" "variance" "percentile" "first" "last" "any" "list" "set"
-        "row_number" "rank" "lag" "lead"];
-    reveal(form::agg);
-    let all = aggregate_json(name, of)->Object_0;
-    lemma_there(all, 1);
-    if all.len() > 3 {
-        lemma_there(all, 3);
-    }
-    if all.len() > 4 {
-        lemma_there(all, 4);
-    }
+    letters!["agg" "over" "one" "p" "method" "offset" "where" "estimate"];
+    lemma_agg_members(name, of);
+    let word = of.says().0;
+    assert(get(j, "agg"@) == Some(formal::Json::Str(word)));
     match of {
         Agg::Stdev(_, over, one) | Agg::Variance(_, over, one) => {
-            over.lemma_reads();
-            one.lemma_reads();
+            assert(get(j, "over"@) == Some(over.formal()));
+            assert(get(j, "one"@) == Some(one.formal()));
+            lemma_agg_spread(j, a, word, over, one);
         },
-        _ => {},
+        Agg::Percentile(_, p, method) => {
+            assert(get(j, "p"@) == Some(json(p)));
+            assert(get(j, "method"@) == Some(method.formal()));
+            lemma_agg_percentile(j, a, json(p), method.formal());
+        },
+        Agg::Lag(_, n) | Agg::Lead(_, n) => {
+            assert(get(j, "offset"@) == Some(n.formal()));
+            lemma_agg_shift(j, a, word, n);
+        },
+        _ => {
+            lemma_agg_plain(j, a, word);
+        },
     }
 }
 
