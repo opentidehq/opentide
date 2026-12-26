@@ -112,7 +112,7 @@ pub closed spec fn of_arguments(self) -> bool {
     &&& self.same_answer is Some && self.same_answer->Some_0@ == "always"@
 }
 
-    } // verus!
+} // verus!
 }
 
 /// One row.
