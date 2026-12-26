@@ -1,0 +1,31 @@
+name: Shared rule
+metadata:
+  uuid: 123e4567-e89b-12d3-a456-426614174000
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+description: A rule that is shared.
+configurations:
+  sentinel:
+    enabled: true
+    status: PRODUCTION
+    query: SecurityEvent | where EventID == 4688
+    exclusions:
+      # A tenant's own, left out of what is shared.
+      - name: build-agent
+        reason: The build agent.
+        owner: soc
+        tenants: [prod]
+        expires: 2099-12-31
+        match:
+          - field: Computer
+            is: BUILD-01
+      - name: scanner
+        reason: The vulnerability scanner.
+        owner: soc
+        ticket: https://tickets.example.org/1
+        match:
+          - field: Account
+            starts_with: svc_

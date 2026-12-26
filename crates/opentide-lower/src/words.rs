@@ -10,7 +10,7 @@ pub use opentide_semantics::words::{
     As, BoxRows, Case, Clash, Clock, Depends, Dialect, Dir, DropKeep, Edge, Edges, Elements,
     JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty, OnFailure, Over,
     PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor, Repeats, Span, StepTies,
-    TriggerOp, Unit, Wildcards, WordPart,
+    TextUnit, TriggerOp, Unit, Wildcards, WordPart,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -97,6 +97,7 @@ words! {
     Repeats: Always "always", Run "run", Never "never";
     Span: Whole "whole", Part "part";
     StepTies: Apart "apart", Together "together", Pick "pick";
+    TextUnit: Byte "byte", Utf16 "utf16", Char "char";
     TriggerOp: Gt "gt", Ge "ge", Lt "lt", Le "le", Eq "eq", Ne "ne";
     Unit: Run "run", Row "row", Event "event", Group "group";
     Wildcards: StarMark "*?", Star "*", Sql "%_";

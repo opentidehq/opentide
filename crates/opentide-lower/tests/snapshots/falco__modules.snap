@@ -341,9 +341,9 @@ not tolower(proc.name) = bash
 toupper(proc.name) = "é"
 {"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"at":[0,25],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"field":"proc.name"}],"call":"upper","case":"ascii"},"values":[{"const":"é"}]}}},"profile":"falco/1"}
 
-## a transformer over a list field
+## intersects of a transformed list is the host's
 toupper(ka.user.groups) intersects (DEV)
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"at":[0,40],"name":"k8s_audit","node":"source"},"node":"filter","where":{"at":[0,40],"elements":"any","missing":false,"op":"eq","test":{"args":[{"field":"ka.user.groups"}],"as":"it","call":"list_map","do":{"args":[{"element":"it"}],"call":"upper","case":"ascii"}},"values":[{"const":"DEV"}]}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"at":[0,40],"name":"k8s_audit","node":"source"},"node":"filter","where":{"at":[0,40],"truth":{"args":[{"args":[{"field":"ka.user.groups"}],"as":"it","call":"list_map","do":{"args":[{"element":"it"}],"call":"upper","case":"ascii"}},{"const":"toupper(ka.user.groups) intersects (DEV)"}],"at":[0,40],"box":"intersects","on_failure":"missing","why":"unsupported"}}}},"profile":"falco/1"}
 
 ## basename
 basename(proc.exepath) = python
@@ -412,6 +412,10 @@ and not proc.name = a
 ## an appended or
 or proc.name = b
 {"alert":null,"context":["macro::tuned_rule_condition"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"any":[{"at":[0,0],"missing":false,"op":"eq","test":{"field":"evt.type"},"values":[{"const":"open"}],"via":[{"at":[0,0],"definition":"rule","name":"tuned_rule_condition"}]},{"at":[3,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"b"}]}],"at":[0,16]}}},"profile":"falco/1"}
+
+## an appended or after a condition of two parts
+and proc.pid = 1 or proc.name = b
+{"alert":null,"context":["macro::tuned_rule_condition"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"at":[0,33],"name":"syscall","node":"source"},"node":"filter","where":{"any":[{"all":[{"all":[{"at":[0,0],"missing":false,"op":"eq","test":{"field":"evt.type"},"values":[{"const":"open"}],"via":[{"at":[0,0],"definition":"rule","name":"tuned_rule_condition"}]},{"at":[0,0],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"a"}],"via":[{"at":[0,0],"definition":"rule","name":"tuned_rule_condition"}]}],"at":[0,0],"via":[{"at":[0,0],"definition":"rule","name":"tuned_rule_condition"}]},{"as":"number","at":[4,16],"missing":false,"op":"eq","test":{"field":"proc.pid"},"values":[{"const":1}]}],"at":[0,16]},{"at":[20,33],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"b"}]}],"at":[0,33]}}},"profile":"falco/1"}
 
 ## an appended and before an or
 and proc.name = a or proc.name = b
@@ -515,7 +519,7 @@ proc.apid in (1, 2)
 
 ## an empty list is in every set
 fd.types in (file)
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,18],"settle":{"as":"of","at":[0,18],"every":{"field":"fd.types"},"where":{"at":[0,18],"missing":false,"op":"eq","test":{"element":"of"},"values":[{"const":"file"}]}}}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,18],"settle":{"as":"of","at":[0,18],"every":{"field":"fd.types"},"where":{"at":[0,18],"elements":"all","missing":false,"op":"eq","test":{"element":"of"},"values":[{"const":"file"}]}}}}},"profile":"falco/1"}
 
 ## an empty list exists
 fd.types exists
@@ -539,11 +543,11 @@ proc.name in shells
 
 ## a boolean of an unknown type, as a text
 x.f = true
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type:x.f","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
 
 ## a boolean of an unknown type, as a boolean
 x.f = true
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type:x.f","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
 
 ## in of a field that may be a list
 x.f in (a, b)
@@ -560,3 +564,63 @@ my.port startswith 46
 ## glob over a field of no known type reads a number as its text
 my.port glob "46*"
 {"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"name":"my_plugin","node":"source"},"node":"filter","where":{"as":"string","at":[0,18],"case":"exact","missing":false,"op":"glob","test":{"field":"my.port"},"values":[{"const":"46*"}],"wildcards":"*?"}}},"profile":"falco/1"}
+
+## in of another field asks every value of one that may be a list
+x.f in val(y.g)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"at":[0,15],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,15],"elements":"all","missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"field":"y.g"}]}}},"profile":"falco/1"}
+
+## join of one part keeps a separator that is a field
+join(proc.pname, (proc.name)) = a
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"at":[0,33],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,33],"truth":{"args":[{"row":true},{"const":"join(proc.pname, (proc.name)) = a"}],"at":[0,33],"box":"join","on_failure":"missing","why":"unsupported"}}}},"profile":"falco/1"}
+
+## join of no parts keeps a separator that is a field
+join(proc.pname, ()) = ""
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"at":[0,25],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,25],"truth":{"args":[{"row":true},{"const":"join(proc.pname, ()) = \"\""}],"at":[0,25],"box":"join","on_failure":"missing","why":"unsupported"}}}},"profile":"falco/1"}
+
+## a box over the event is answered for each event
+b64(proc.cmdline) = id
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"at":[0,22],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,22],"truth":{"args":[{"row":true},{"const":"b64(proc.cmdline) = id"}],"at":[0,22],"box":"b64","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}},"profile":"falco/1"}
+
+## proc.aname[-1] is proc.aname
+proc.aname[-1] = bash
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"at":[0,21],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,21],"elements":"any","missing":false,"op":"eq","test":{"field":"proc.aname"},"values":[{"const":"bash"}]}}},"profile":"falco/1"}
+
+## an index that is -1 in 32 bits is none
+proc.apid[4294967295] != 1
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"at":[0,26],"name":"syscall","node":"source"},"node":"filter","where":{"as":"number","at":[0,26],"elements":"all","missing":false,"negated":true,"op":"eq","test":{"field":"proc.apid"},"values":[{"const":1}]}}},"profile":"falco/1"}
+
+## fnmatch reads a backslash before a letter as the letter
+proc.name glob s\ystem?
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"at":[0,23],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,23],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"system[\\x00-\\x7f]"}]}}},"profile":"falco/1"}
+
+## iglob reads a backslash before a letter as the letter
+proc.name iglob S\YSTEMD
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"at":[0,24],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,24],"case":"ascii","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"SYSTEMD"}]}}},"profile":"falco/1"}
+
+## a list takes another's items once, as they are written
+proc.name in (L3)
+{"alert":null,"context":["list::L3","list::L2"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"at":[0,17],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,17],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"L1"},{"const":"sh"},{"const":"bash"}]}}},"profile":"falco/1"}
+
+## a list defined after the one that names it is put there next
+proc.name in (P)
+{"alert":null,"context":["list::P","list::Q"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"cat"},{"const":"sh"}]}}},"profile":"falco/1"}
+
+## a list defined again names those defined before that
+proc.name in (A)
+{"alert":null,"context":["list::A","list::B"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"sh"},{"const":"cat"}]}}},"profile":"falco/1"}
+
+## a list's name in quotes is replaced too
+proc.cmdline contains "a q b"
+{"alert":null,"context":["list::q"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"at":[0,29],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,29],"case":"exact","missing":false,"op":"contains","test":{"field":"proc.cmdline"},"values":[{"const":"a x, y b"}]}}},"profile":"falco/1"}
+
+## an item with a comma is two values
+proc.name in (L)
+{"alert":null,"context":["list::L"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"cat"},{"const":"sh"}]}}},"profile":"falco/1"}
+
+## an item in quotes has its escapes read
+proc.name in (e)
+{"alert":null,"context":["list::e"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"c\"t"}]}}},"profile":"falco/1"}
+
+## a list of a macro's name is put there before the macro is looked for
+m
+{"alert":null,"context":["macro::sh_proc","list::m"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,1],"input":{"at":[0,1],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,1],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"sh"}],"via":[{"at":[0,1],"definition":"rule","name":"sh_proc"}]}}},"profile":"falco/1"}

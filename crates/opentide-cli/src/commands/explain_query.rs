@@ -731,7 +731,11 @@ impl Of<'_> {
 }
 
 /// The workspace's macros and lists for `tenant`, those of every tenant without
-/// one: a later entry of a name replaces the first, or is appended to it.
+/// one: a later entry of a name replaces the first, or is appended to it. A
+/// list is given once for each entry, with all its items by then: where it was
+/// defined and where it last changed decide what its items may name.
+// unproved(library): the macros are a `BTreeMap` of texts, and vstd says nothing
+// of the order of texts that it is read and changed by
 fn define(
     of: &mut Definitions,
     workspace: &FalcoWorkspace,
@@ -745,7 +749,7 @@ fn define(
         let name = entry.name.clone();
         let base = match entry.kind {
             DefinitionKind::Macro => of.macros.contains_key(&name),
-            DefinitionKind::List => of.lists.contains_key(&name),
+            DefinitionKind::List => of.lists.iter().any(|(held, _)| *held == name),
         };
         if entry.append && !base {
             missing.push(format!(
@@ -764,14 +768,13 @@ fn define(
             DefinitionKind::Macro => {
                 of.macros.insert(name, entry.condition.clone());
             }
-            DefinitionKind::List if entry.append => {
-                of.lists
-                    .entry(name)
-                    .or_default()
-                    .extend(entry.items.iter().cloned());
-            }
             DefinitionKind::List => {
-                of.lists.insert(name, entry.items.clone());
+                let mut items = match of.lists.iter().rev().find(|(held, _)| *held == name) {
+                    Some((_, before)) if entry.append => before.clone(),
+                    _ => Vec::new(),
+                };
+                items.extend(entry.items.iter().cloned());
+                of.lists.push((name, items));
             }
         }
     }
@@ -1517,12 +1520,16 @@ mod tests {
                 "proc.name = sh or proc.name = bash".to_owned()
             )]
         );
+        // The list's first definition and, after its append, all its items.
         assert_eq!(
-            of.lists.into_iter().collect::<Vec<_>>(),
-            [(
-                "tools".to_owned(),
-                vec!["nc".to_owned(), "socat".to_owned()]
-            )]
+            of.lists,
+            [
+                ("tools".to_owned(), vec!["nc".to_owned()]),
+                (
+                    "tools".to_owned(),
+                    vec!["nc".to_owned(), "socat".to_owned()]
+                )
+            ]
         );
         // A list is no base for a macro of its name, and a macro none for a list.
         assert_eq!(
