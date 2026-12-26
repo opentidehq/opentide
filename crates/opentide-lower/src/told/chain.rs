@@ -98,20 +98,13 @@ pub open spec fn differ(named: Seq<(Text, formal::Json)>) -> bool {
 }
 
 /// Whether a session has the plans of an earlier one, and maybe more behind them.
-pub open spec fn longer(
-    named: Seq<(Text, formal::Json)>,
-    more: Seq<(Text, formal::Json)>,
-) -> bool {
+pub open spec fn longer(named: Seq<(Text, formal::Json)>, more: Seq<(Text, formal::Json)>) -> bool {
     named.len() <= more.len() && forall|i: int|
         0 <= i < named.len() ==> (#[trigger] more[i]) == named[i]
 }
 
 /// A plan with one more name of its own keeps the names different.
-pub proof fn lemma_differ_push(
-    named: Seq<(Text, formal::Json)>,
-    name: Text,
-    plan: formal::Json,
-)
+pub proof fn lemma_differ_push(named: Seq<(Text, formal::Json)>, name: Text, plan: formal::Json)
     requires
         differ(named),
         !is_named(named, name),
@@ -305,8 +298,8 @@ pub proof fn lemma_eased(
 /// says of its rows what `step` says.
 pub open spec fn then(takes: spec_fn(Env) -> bool, before: Claim, step: Step) -> Claim {
     |e: Env, m: means::Module, run: Run, t: Fate<Table>|
-        takes(e) ==> exists|of: Fate<Table>|
-            #[trigger] before(e, m, run, of) && follows(step, e, m, run, of, t)
+        takes(e) ==> exists|of: Fate<Table>| #[trigger]
+            before(e, m, run, of) && follows(step, e, m, run, of, t)
 }
 
 /// A command stops where its input does, and says of the input's rows what `step`
@@ -341,8 +334,8 @@ pub proof fn lemma_then(
             #![trigger reads_in(w, named), says_plan(out, p), plain(at)]
             reads_in(w, named) && takes(w.env) && says_plan(out, p) && plain(at) ==> exists|
                 q: means::Plan,
-            |
-                #[trigger] says_plan(input, q) && follows(
+            | #[trigger]
+                says_plan(input, q) && follows(
                     step,
                     w.env,
                     w.module,
@@ -362,8 +355,8 @@ pub proof fn lemma_then(
         #[trigger] table(w, p, at),
     ) by {
         if takes(w.env) {
-            let q = choose|q: means::Plan|
-                #[trigger] says_plan(input, q) && follows(
+            let q = choose|q: means::Plan| #[trigger]
+                says_plan(input, q) && follows(
                     step,
                     w.env,
                     w.module,
@@ -415,8 +408,8 @@ pub proof fn lemma_filter(
         #![trigger reads_in(w, named), says_plan(out, p), plain(at)]
         reads_in(w, named) && takes(w.env) && says_plan(out, p) && plain(at) implies exists|
         q: means::Plan,
-    |
-        #[trigger] says_plan(input, q) && follows(
+    | #[trigger]
+        says_plan(input, q) && follows(
             step,
             w.env,
             w.module,
@@ -457,8 +450,7 @@ pub open spec fn all_set(
     run: Run,
 ) -> Table {
     rows.map_values(
-        |one: Tuple|
-            Tuple { row: with_columns(one.row, names, values(e, m, run, one.row)), ..one },
+        |one: Tuple| Tuple { row: with_columns(one.row, names, values(e, m, run, one.row)), ..one },
     )
 }
 
@@ -536,8 +528,8 @@ pub proof fn lemma_map(
         #![trigger reads_in(w, named), says_plan(out, p), plain(at)]
         reads_in(w, named) && takes(w.env) && says_plan(out, p) && plain(at) implies exists|
         q: means::Plan,
-    |
-        #[trigger] says_plan(input, q) && follows(
+    | #[trigger]
+        says_plan(input, q) && follows(
             step,
             w.env,
             w.module,
@@ -550,8 +542,10 @@ pub proof fn lemma_map(
         let (made, keep, drop) = (p->Map_set, p->Map_keep, p->Map_drop);
         assert(says_plan(input, q));
         assert(made.len() == set.len() && forall|k: int|
-            0 <= k < set.len() ==> (#[trigger] made[k]).0 == set[k].0@
-                && crate::made::says_term(set[k].1.formal(), made[k].1)) by {
+            0 <= k < set.len() ==> (#[trigger] made[k]).0 == set[k].0@ && crate::made::says_term(
+                set[k].1.formal(),
+                made[k].1,
+            )) by {
             let all = each_pair(set)->List_0;
             assert(all.len() == set.len());
             assert forall|k: int| 0 <= k < set.len() implies (#[trigger] made[k]).0 == set[k].0@
@@ -560,8 +554,13 @@ pub proof fn lemma_map(
             }
         }
         let of = |row: Record| values(w.env, w.module, w.run, row);
-        assert forall|here: Scope, k: int| within(here, at) && 0 <= k < made.len()
-            implies #[trigger] gives(w, made[k].1, here, of(here.row)[k]) by {
+        assert forall|here: Scope, k: int|
+            within(here, at) && 0 <= k < made.len() implies #[trigger] gives(
+            w,
+            made[k].1,
+            here,
+            of(here.row)[k],
+        ) by {
             assert(reads_in(w, named) && bare(here));
             assert(worth(w, set[k].1, here, values(w.env, w.module, w.run, here.row)[k]));
             assert(made[k].0 == set[k].0@);
@@ -678,8 +677,8 @@ pub proof fn lemma_keep(
         #![trigger reads_in(w, named), says_plan(out, p), plain(at)]
         reads_in(w, named) && takes(w.env) && says_plan(out, p) && plain(at) implies exists|
         q: means::Plan,
-    |
-        #[trigger] says_plan(input, q) && follows(
+    | #[trigger]
+        says_plan(input, q) && follows(
             step,
             w.env,
             w.module,
@@ -692,8 +691,13 @@ pub proof fn lemma_keep(
         let order = p->Keep_order->Set_0;
         let of = |row: Record| values(w.env, w.module, w.run, row);
         assert(directions(w.env, order).len() == order.len());
-        assert forall|here: Scope, k: int| within(here, at) && 0 <= k < order.len()
-            implies #[trigger] gives(w, order[k].by, here, of(here.row)[k]) by {
+        assert forall|here: Scope, k: int|
+            within(here, at) && 0 <= k < order.len() implies #[trigger] gives(
+            w,
+            order[k].by,
+            here,
+            of(here.row)[k],
+        ) by {
             assert(reads_in(w, named) && bare(here));
         }
         assert forall|row: Record| #[trigger] of(row).len() == order.len() by {
@@ -754,8 +758,8 @@ pub proof fn lemma_whole(
     }
     assert(all[named.len() as int] == ("main"@, main));
     assert(names.no_duplicates()) by {
-        assert forall|i: int, j: int| 0 <= i < names.len() && 0 <= j < names.len() && i != j
-            implies names[i] != names[j] by {
+        assert forall|i: int, j: int|
+            0 <= i < names.len() && 0 <= j < names.len() && i != j implies names[i] != names[j] by {
             let (a, b) = if i < j {
                 (i, j)
             } else {
