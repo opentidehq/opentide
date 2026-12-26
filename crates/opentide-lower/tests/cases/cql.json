@@ -16057,5 +16057,77 @@
     "_sum": 2.0
    }
   ]
+ },
+ {
+  "name": "parseCsv takes a line apart at <",
+  "query": "parseCsv(field=m, columns=[a,b], delimiter=\"<\") | select([a, b])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "hand",
+  "source": "the page of parseCsv(): the delimiter is one character, taken as written; https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html",
+  "events": [
+   {
+    "fields": {
+     "m": "x<y>z"
+    }
+   },
+   {
+    "fields": {
+     "m": "\"p<q\"<r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "b": "y>z"
+   },
+   {
+    "a": "p<q",
+    "b": "r"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:csv_quoted": 0
+   }
+  }
+ },
+ {
+  "name": "parseCsv takes a line apart at >",
+  "query": "parseCsv(field=m, columns=[a,b], delimiter=\">\") | select([a, b])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "hand",
+  "source": "the page of parseCsv(): the delimiter is one character, taken as written; https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html",
+  "events": [
+   {
+    "fields": {
+     "m": "x>y<z"
+    }
+   },
+   {
+    "fields": {
+     "m": "\"p>q\">r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "b": "y<z"
+   },
+   {
+    "a": "p>q",
+    "b": "r"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:csv_quoted": 0
+   }
+  }
  }
 ]
