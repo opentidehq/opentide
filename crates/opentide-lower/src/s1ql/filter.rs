@@ -20,7 +20,7 @@ use super::kind::{Kind, is_condition, kind_of, maybe_nan, number, plain, side, w
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
-use super::numbers::{first_there, numbered, same_number};
+use super::numbers::{first_there, lemma_gives_throughout, numbered, throughout};
 use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use crate::called::all_worth;
@@ -153,7 +153,7 @@ impl Lower<'_, '_> {
     /// number, since that is what a number is made of here.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) ==> numbered(w, r, here, meaning::value(q, *of)),
+            forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) ==> counts(w, r, here, *of, meaning::value(q, *of)),
         decreases *of, 6nat,
     )]
     fn number(&self, of: &Part) -> Term {
@@ -164,10 +164,11 @@ impl Lower<'_, '_> {
                 proof_decl! { let ghost (left, right) = (x, y); }
                 let r = self.computed_by(ka, x, *op, kb, y, of.at);
                 proof! {
-                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies numbered(w, r, here, meaning::value(q, *of)) by {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies counts(w, r, here, *of, meaning::value(q, *of)) by {
                         let (u, v) = (meaning::value(q, **a), meaning::value(q, **b));
-                        assert(numbered(w, left, here, u));
-                        assert(numbered(w, right, here, v));
+                        assert(counts(w, left, here, **a, u));
+                        assert(counts(w, right, here, **b, v));
+                        assert(op is Plus ==> ka.kind == Some(Kind::Number) && kb.kind == Some(Kind::Number));
                         assert(meaning::value(q, *of) == meaning::math(q, ka, u, *op, kb, v));
                     }
                 }
@@ -176,9 +177,8 @@ impl Lower<'_, '_> {
             _ => {
                 let r = self.value(of);
                 proof! {
-                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies numbered(w, r, here, meaning::value(q, *of)) by {
-                        assert(worth(w, r, here, meaning::value(q, *of)));
-                        assert(same_number(meaning::value(q, *of), meaning::value(q, *of)));
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies counts(w, r, here, *of, meaning::value(q, *of)) by {
+                        lemma_gives_throughout(*self, q, w, here, r, |q: Asked| meaning::value(q, *of));
                     }
                 }
                 r
@@ -212,7 +212,7 @@ impl Lower<'_, '_> {
                 proof! {
                     assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
                         let v = meaning::value(q, **m);
-                        assert(numbered(w, given, here, v));
+                        assert(counts(w, given, here, **m, v));
                         assert(meaning::negative(q, kind, v) == meaning::negative(q, meaning::kind_of(**m), v));
                     }
                 }
@@ -289,11 +289,11 @@ impl Lower<'_, '_> {
                 assert(nonzero ==> !meaning::is_zero(v));
                 assert(meaning::made(q, *of) == meaning::math(q, ka, u, op, kb, v));
                 if sum {
-                    assert(worth(w, left, here, u));
-                    assert(worth(w, right, here, v));
+                    lemma_gives_throughout(*self, q, w, here, left, |q: Asked| meaning::value(q, *a));
+                    lemma_gives_throughout(*self, q, w, here, right, |q: Asked| meaning::value(q, *b));
                 } else {
-                    assert(numbered(w, left, here, u));
-                    assert(numbered(w, right, here, v));
+                    assert(counts(w, left, here, *a, u));
+                    assert(counts(w, right, here, *b, v));
                     assert(op is Plus ==> ka.kind == Some(Kind::Number) && kb.kind == Some(Kind::Number));
                 }
             }
@@ -744,6 +744,13 @@ impl Lower<'_, '_> {
 }
 
 verus! {
+
+/// Whether a term is an operand of arithmetic that has this value: the same number where
+/// it is known to be one, and else the value itself.
+spec fn counts(w: World, r: Term, here: Scope, of: Part, v: Value) -> bool {
+    &&& numbered(w, r, here, v)
+    &&& meaning::plain(meaning::kind_of(of)) != Some(Kind::Number) ==> throughout(w, r, here, v)
+}
 
 /// The value that a comparison with an expression is with.
 spec fn held(q: Asked, with: Against) -> Value {

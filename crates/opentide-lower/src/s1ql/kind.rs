@@ -29,8 +29,6 @@ pub enum Kind {
     Bool,
     /// A time.
     Time,
-    /// Several values.
-    List,
 }
 
 /// What an operand of arithmetic is known to be.
@@ -101,7 +99,6 @@ fn either(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
         (Some(Kind::Number), Some(Kind::Number)) => Some(Kind::Number),
         (Some(Kind::Text), Some(Kind::Text)) => Some(Kind::Text),
         (Some(Kind::Bool), Some(Kind::Bool)) => Some(Kind::Bool),
-        (Some(Kind::List), Some(Kind::List)) => Some(Kind::List),
         _ => None,
     }
 }

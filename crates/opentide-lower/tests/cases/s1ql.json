@@ -2869,5 +2869,220 @@
       }
     },
     "ids": []
+  },
+  {
+    "name": "field-equals-field-one-is-an-empty-list",
+    "query": "src.process.user = tgt.process.user",
+    "covers": [
+      "operator::field-to-field"
+    ],
+    "says": "hand",
+    "source": "Two fields without a value are equal, whichever of them is an empty list.",
+    "events": [
+      {
+        "fields": {
+          "src.process.user": []
+        }
+      },
+      {
+        "fields": {
+          "tgt.process.user": [
+            "x",
+            null
+          ]
+        }
+      },
+      {
+        "fields": {
+          "tgt.process.user": []
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "c"
+    ]
+  },
+  {
+    "name": "field-differs-from-field-one-is-an-empty-list",
+    "query": "src.process.user != tgt.process.user",
+    "covers": [
+      "operator::field-to-field"
+    ],
+    "says": "hand",
+    "source": "The complement of equality.",
+    "events": [
+      {
+        "fields": {
+          "src.process.user": []
+        }
+      },
+      {
+        "fields": {
+          "tgt.process.user": [
+            "x",
+            null
+          ]
+        }
+      },
+      {
+        "fields": {
+          "tgt.process.user": []
+        }
+      }
+    ],
+    "ids": [
+      "b"
+    ]
+  },
+  {
+    "name": "no-number-divided-by-zero",
+    "query": "custom.a / 0 = 'Infinity'",
+    "covers": [
+      "operator::/"
+    ],
+    "says": "hand",
+    "source": "Arithmetic gives NaN where an operand is no number, also where the divisor is zero.",
+    "events": [
+      {
+        "fields": {
+          "custom.a": 4
+        }
+      },
+      {
+        "fields": {
+          "custom.a": "x"
+        }
+      },
+      {
+        "fields": {
+          "custom.a": true
+        }
+      },
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "custom.a": -9223372036854775808
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "e"
+    ]
+  },
+  {
+    "name": "divided-by-what-is-no-number",
+    "query": "1 / custom.a = 'NaN'",
+    "covers": [
+      "operator::/"
+    ],
+    "says": "hand",
+    "source": "Arithmetic gives NaN where an operand is no number: false is not zero.",
+    "events": [
+      {
+        "fields": {
+          "custom.a": false
+        }
+      },
+      {
+        "fields": {
+          "custom.a": 0
+        }
+      },
+      {
+        "fields": {
+          "custom.a": 2
+        }
+      },
+      {
+        "fields": {}
+      }
+    ],
+    "ids": [
+      "a",
+      "d"
+    ]
+  },
+  {
+    "name": "sum-of-a-sum-that-is-no-number",
+    "query": "custom.a + custom.b + 1 = 'NaN'",
+    "covers": [
+      "operator::+"
+    ],
+    "says": "hand",
+    "source": "A sum that is NaN is no text, so what is added to it is not joined.",
+    "events": [
+      {
+        "fields": {}
+      },
+      {
+        "fields": {
+          "custom.a": true
+        }
+      },
+      {
+        "fields": {
+          "custom.a": 1,
+          "custom.b": 2
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "trim-of-no-characters",
+    "query": "trim(src.process.name, '') = 'a'",
+    "covers": [
+      "scalar::trim"
+    ],
+    "says": "hand",
+    "source": "No page says what an empty set of characters trims: a box.",
+    "events": [
+      {
+        "fields": {
+          "src.process.name": "a"
+        }
+      },
+      {
+        "fields": {}
+      }
+    ],
+    "environment": {
+      "boxes": {
+        "trim": {
+          "else": false
+        }
+      }
+    },
+    "ids": []
+  },
+  {
+    "name": "remainder-by-zero",
+    "query": "src.process.pid % 0 = 'NaN'",
+    "covers": [
+      "operator::%"
+    ],
+    "says": "hand",
+    "source": "There is no remainder of a division by zero.",
+    "events": [
+      {
+        "fields": {
+          "src.process.pid": 4
+        }
+      },
+      {
+        "fields": {}
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
   }
 ]
