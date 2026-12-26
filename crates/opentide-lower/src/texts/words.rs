@@ -631,6 +631,9 @@ mod tests {
             // Letters that the index keeps apart from their other cases.
             ('İ', None),
             ('µ', None),
+            // A mark, which `char::is_alphabetic` takes for a letter.
+            ('\u{345}', None),
+            ('\u{363}', None),
             ('Σ', None),
         ] {
             assert!(is(c) == what, "{c:?}");
@@ -734,7 +737,7 @@ mod tests {
 
     #[test]
     fn a_text_without_a_letter_or_a_digit_may_have_no_word() {
-        for may in ["-", "", " _ ", "\u{1f600}"] {
+        for may in ["-", "", " _ ", "\u{1f600}", "\u{345}", "- \u{301}"] {
             assert!(doubtful(may), "{may}");
         }
         for not in ["a", "- 1", "é", "日", "0", "9", "-z", "a-"] {

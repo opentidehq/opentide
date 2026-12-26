@@ -22,7 +22,7 @@ use opentide_semantics::value::{Text, Value, listed, one};
 use vstd::prelude::*;
 
 use crate::eql::value::{Literal, Reading};
-use crate::esql::value::{Ty, address, has_every_ipv4};
+use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
@@ -39,6 +39,7 @@ use crate::made::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
+use crate::texts::address::{as_own, every_ipv4};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, answer, asks, asks_of_event, gives, lemma_all_tells, lemma_asks_worth,
@@ -598,28 +599,6 @@ fn named(of: &[String]) -> Vec<String> {
         proof! { assert(views(all@) =~= own.push("0.0.0.0/0"@)); }
     }
     all
-}
-
-/// An address or a network as it is written of its own kind.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r@ == own_address(of@),
-)]
-fn as_own(of: &str) -> String {
-    address(of).unwrap_or_else(|| of.to_owned())
-}
-
-/// Whether a network of IPv6 has every address of IPv4.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == has_every_ipv4_in(of@),
-)]
-fn every_ipv4(of: &str) -> bool {
-    has_every_ipv4(of)
 }
 
 /// Whether a value is what a literal stands for beside it.
@@ -1731,31 +1710,3 @@ proof fn lemma_beside(
 }
 
 } // verus!
-
-#[cfg(test)]
-mod tests {
-    use super::{as_own, every_ipv4};
-
-    // The proof takes both as they are.
-
-    #[test]
-    fn an_address_is_written_as_its_own_kind() {
-        for (of, own) in [
-            ("::ffff:10.0.0.1", "10.0.0.1"),
-            ("10.0.0.1", "10.0.0.1"),
-            ("10.0.0.0/8", "10.0.0.0/8"),
-        ] {
-            assert_eq!(as_own(of), own, "{of}");
-        }
-    }
-
-    #[test]
-    fn a_wide_network_has_every_ipv4_address() {
-        for wide in ["::/0", "::ffff:0:0/96"] {
-            assert!(every_ipv4(wide), "{wide}");
-        }
-        for not in ["::ffff:0:0/97", "2001:db8::/32", "10.0.0.0/8"] {
-            assert!(!every_ipv4(not), "{not}");
-        }
-    }
-}

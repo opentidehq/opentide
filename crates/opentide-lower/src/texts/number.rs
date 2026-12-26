@@ -15,6 +15,9 @@ use opentide_semantics::text::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, two_to};
 
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+
 use super::is_letter;
 #[cfg(verus_keep_ghost)]
 use super::letter;
@@ -55,12 +58,23 @@ pub(crate) fn number(text: &str) -> Option<Number> {
     ensures
         r == is_finite(bits),
 )]
-fn finite(bits: u64) -> bool {
+pub(crate) fn finite(bits: u64) -> bool {
     proof! {
         assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
         assert((bits >> 52) & 0x7ff == (bits / 0x10_0000_0000_0000) % 2048) by (bit_vector);
     }
     (bits >> 52) & 0x7ff != 0x7ff
+}
+
+/// The double of some bits.
+// unproved(library): the standard library's own
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r.to_bits_spec() == bits,
+)]
+pub(crate) const fn double(bits: u64) -> f64 {
+    f64::from_bits(bits)
 }
 
 /// The whole number of 64 bits that a text writes.

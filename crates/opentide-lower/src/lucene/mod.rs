@@ -42,7 +42,7 @@ use opentide_semantics::value::{Record, Value, listed};
 use vstd::prelude::*;
 
 use crate::eql::value::{Literal, Reading, unread};
-use crate::esql::value::{Ty, instant, stored};
+use crate::esql::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{self, Choice, Constant, Json, Op, Plan, Predicate, Term, Unknown};
@@ -53,8 +53,8 @@ use crate::index::{Order, Val, equal, negated, ordered, test};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Stands, all_stand, is_ranged, itself, stands};
 use crate::kuery::{
-    Mapped, ascii, beyond, boxed, boxed_of_event, has_char, indices_are_ecs, is_there, literal,
-    mapped, odd_address, odd_network, one_part, same, sources, words,
+    Mapped, ascii, boxed, boxed_of_event, has_char, indices_are_ecs, is_there, literal, mapped,
+    one_part, same, sources, words,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kuery::{lemma_member_of_one, meaning as kibana, reads_all};
@@ -67,6 +67,9 @@ use crate::made::{
 use crate::pattern::views;
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
+use crate::texts::address::{is_odd_address, odd_network};
+use crate::texts::number::is_past;
+use crate::texts::time::iso;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{
     as_known, comes_to, lemma_literal_comes, lemma_only_tells, lemma_settle_exact, may_be, only,
@@ -2349,7 +2352,7 @@ impl Lower<'_, '_> {
                 self.is_read(field, Ty::Time, read)
             }
             Kept::Whole(ty) => {
-                if matches!(ty, Ty::Unknown) && odd_address(text) {
+                if matches!(ty, Ty::Unknown) && is_odd_address(text) {
                     return self.asked(":", field, text);
                 }
                 let read = reads(text, quoted, *ty);
@@ -3785,7 +3788,7 @@ fn plain_end(bound: &Bound) -> bool {
 )]
 fn odd_end(bound: &Bound) -> bool {
     match &bound.text {
-        Some(text) => odd_address(text),
+        Some(text) => is_odd_address(text),
         None => false,
     }
 }
@@ -3967,7 +3970,7 @@ fn number(text: &str) -> Option<(Literal, Vec<Reading>)> {
 fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
     match ty {
         Ty::Int | Ty::Long => {
-            if beyond(text) || number(text).is_none() {
+            if is_past(text) || number(text).is_none() {
                 return None;
             }
             plainly_read(text, quoted, ty)
@@ -4227,25 +4230,6 @@ fn stamp(text: &str) -> Read {
             }
         }
     }
-}
-
-/// The time in ISO 8601 that a text is in that format.
-// unproved(vendor): the format is Graylog's, which the measured cases hold
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        match r {
-            Some(iso) => meaning::iso_in(text@) == Some(iso@),
-            None => meaning::iso_in(text@) is None,
-        },
-)]
-fn iso(text: &str) -> Option<String> {
-    let shape: String = text
-        .chars()
-        .map(|c| if c.is_ascii_digit() { '0' } else { c })
-        .collect();
-    let iso = text.replace(' ', "T");
-    (shape == "0000-00-00 00:00:00.000" && instant(&iso).is_some()).then_some(iso)
 }
 
 // The proof takes what these read as it is.

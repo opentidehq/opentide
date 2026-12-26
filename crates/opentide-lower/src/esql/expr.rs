@@ -12,8 +12,8 @@ use opentide_esql::{Catalog, SyntaxKind as K, SyntaxNode};
 use opentide_mir::Kind as Is;
 
 use super::value::{
-    DAY, Length, Ty, Val, address, digits_of, has_every_ipv4, instant, java_format, length,
-    length_of, network, number, stored, versioned,
+    DAY, Length, Ty, Val, address, digits_of, java_format, length, length_of, network, number,
+    stored, versioned,
 };
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
@@ -22,6 +22,8 @@ use crate::form::{
 use crate::profile::{Given, Lowers, Signature, asks};
 use crate::seal::Connective;
 use crate::session::Session;
+use crate::texts::address::every_ipv4;
+use crate::texts::time::instant;
 use crate::words::{
     Case, Depends, Dialect, Elements, OnFailure, Repeats, Span, Truth, Wildcards, WordPart,
 };
@@ -784,7 +786,7 @@ impl Lower<'_> {
                 }
                 return Some(constant(Constant::Missing, Ty::Null));
             }
-            if block.text().is_some_and(has_every_ipv4) {
+            if block.text().is_some_and(every_ipv4) {
                 networks.push(constant(Constant::Text("0.0.0.0/0".to_owned()), Ty::Text));
             }
             networks.push(block);

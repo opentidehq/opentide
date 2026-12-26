@@ -11,22 +11,25 @@ pub mod number;
 pub mod time;
 pub mod words;
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::category;
 use vstd::prelude::*;
 
 verus! {
 
-/// Whether Unicode calls a character a letter, as the standard library has it.
-pub uninterp spec fn letter(c: char) -> bool;
+/// Whether Unicode calls a character a letter: its category is one of `L`. A mark that
+/// `char::is_alphabetic` takes too, `U+0345`, is none, and to the analyzer none either.
+pub open spec fn letter(c: char) -> bool {
+    category(c).0 == 'L'
+}
 
 } // verus!
 
 /// Whether a character is a letter.
-// unproved(library): what Unicode calls a letter is the standard library's table
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == letter(c),
 )]
 pub(crate) fn is_letter(c: char) -> bool {
-    c.is_alphabetic()
+    opentide_mir::category(c).0 == 'L'
 }

@@ -3,6 +3,8 @@
 use opentide_mir::spelled::{characters, day_of, days_of, digits, part, whole};
 use vstd::prelude::*;
 
+use super::number::place_of;
+
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::place;
 #[cfg(verus_keep_ghost)]
@@ -534,28 +536,6 @@ fn offset(s: &[char]) -> Option<i64> {
     }
     let ahead = i64::from(ahead);
     Some(if s[0] == '-' { -ahead } else { ahead })
-}
-
-/// Where the first of a character stands; the end where there is none.
-#[verus_spec(r =>
-    ensures
-        r <= s@.len(),
-        r == place(s@, c),
-)]
-fn place_of(s: &[char], c: char) -> usize {
-    let mut i = 0;
-    proof! { assert(s@.skip(0) =~= s@); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= s@.len(),
-            place(s@, c) == i + place(s@.skip(i as int), c),
-        decreases s@.len() - i,
-    ))]
-    while i < s.len() && s[i] != c {
-        proof! { assert(s@.skip(i as int).skip(1) =~= s@.skip(i + 1)); }
-        i += 1;
-    }
-    i
 }
 
 /// Where the zone of a time of day begins.
