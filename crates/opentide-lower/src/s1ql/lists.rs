@@ -362,6 +362,35 @@ proof fn lemma_open_no_match(why: Unknown, c: means::Choice<NoMatch>)
     lemma_word(NoMatch::Empty, b);
 }
 
+/// A `capture` gives the same where its two open options are taken alike.
+proof fn lemma_capture_core(e: Env, f: means::Function, g: means::Function, values: Seq<Value>)
+    requires
+        f matches means::Function::Capture { pattern, flags, dialect, case, group, no_match, all, max },
+        g == (means::Function::Capture {
+            pattern: f->Capture_pattern,
+            flags: f->Capture_flags,
+            dialect: f->Capture_dialect,
+            case: g->Capture_case,
+            group: f->Capture_group,
+            no_match: g->Capture_no_match,
+            all: f->Capture_all,
+            max: f->Capture_max,
+        }),
+        taken(e, f->Capture_case) == taken(e, g->Capture_case),
+        taken(e, f->Capture_no_match) == taken(e, g->Capture_no_match),
+    ensures
+        comes(e, f, values, meaning::core(e, g, values)),
+{
+    reveal(call);
+    reveal(opentide_semantics::function::function);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, f, values, false, inner) == Fate::<Value>::Ok(meaning::core(e, g, values)) by {
+        let none = |i: int, v: Value| Fate::<Value>::Ok(Value::Missing);
+        assert(call(e, g, values, false, none) is Ok);
+        assert(call(e, f, values, false, inner) == call(e, g, values, false, none));
+    }
+}
+
 } // verus!
 
 /// The character so many after a place, or a space past the end.
@@ -1070,7 +1099,7 @@ impl Lower<'_, '_> {
                     assert(taken(w.env, c) == meaning::case_of(q, exact));
                     let n = form::option::<NoMatch>(nothing)->0;
                     lemma_open_no_match(why, n);
-                    lemma_core(w.env, t->Call_0, g, vals);
+                    lemma_capture_core(w.env, t->Call_0, g, vals);
                 }
                 lemma_comes(w, r, given, here, vals, u);
             }

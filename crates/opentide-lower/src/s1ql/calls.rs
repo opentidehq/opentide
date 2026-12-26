@@ -1460,8 +1460,7 @@ pub(super) open spec fn closed_off(f: means::Function) -> bool {
         | means::Function::ToJson
         | means::Function::Join
         | means::Function::Split
-        | means::Function::Slice
-        | means::Function::Capture { .. } => true,
+        | means::Function::Slice => true,
         means::Function::ParseJson { on_fail } => on_fail == means::Choice::Set(OnFail::Missing),
         means::Function::Cast { on_fail, .. } => on_fail == means::Choice::Set(OnFail::Missing),
         means::Function::Bin { origin, .. } => origin is None,
@@ -1487,29 +1486,6 @@ pub(super) open spec fn same(e: Env, f: means::Function, g: means::Function) -> 
             means::Function::Replace { dialect: d, case: a, first: x },
             means::Function::Replace { dialect: c, case: b, first: y },
         ) => d == c && x == y && taken(e, a) == taken(e, b),
-        (
-            means::Function::Capture {
-                pattern: p,
-                flags: s,
-                dialect: d,
-                case: a,
-                group: g,
-                no_match: m,
-                all: l,
-                max: x,
-            },
-            means::Function::Capture {
-                pattern: q,
-                flags: t,
-                dialect: c,
-                case: b,
-                group: h,
-                no_match: n,
-                all: k,
-                max: y,
-            },
-        ) => p == q && s == t && d == c && g == h && l == k && x == y && taken(e, a) == taken(e, b)
-            && taken(e, m) == taken(e, n),
         _ => f == g,
     }
 }
