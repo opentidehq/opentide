@@ -777,8 +777,9 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
 }
 
 /// Whether a term is words that follow each other for certain: it has two parts
-/// or more between the spaces that it escapes, each of one word. "Escaped space:
-/// Matches consecutive words."
+/// or more between its spaces, each of one word. "Escaped space: Matches
+/// consecutive words." The other spaces that a term has stand in quotes that
+/// group its text.
 pub open spec fn in_row(of: Seq<Letter>) -> bool {
     let parts = segments(of, of.len());
     parts.len() >= 2 && forall|i: int|

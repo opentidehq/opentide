@@ -4385,5 +4385,35 @@
     "datadog:question_mark": 0
    }
   }
+ },
+ {
+  "name": "grouping_quotes_keep_their_words_in_order",
+  "query": "foo\"bar baz\"",
+  "covers": [
+   "syntax::term",
+   "text::words"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foobar baz"
+    }
+   },
+   {
+    "fields": {
+     "message": "baz foobar"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:glued_quotes": 0
+   }
+  }
  }
 ]
