@@ -1549,6 +1549,13 @@ fn a_staging_copy_is_deleted_only_when_it_is_proven_opentides() {
         assert_eq!(sent, read_only, "{copy:?}");
     }
 
+    // A `200` that is another rule, though marked, is not this one.
+    let other = serde_json::json!({"rule_id": "another-rule", "tags": ["opentide"]});
+    let (outcome, sent) = retire(STAGED, &(200, other.to_string()), &deleted);
+    let error = outcome.unwrap_err();
+    assert_eq!(error.failure.code, "tenant_refused");
+    assert_eq!(sent, read_only);
+
     // Another rule_id than the rule's uuid: nothing is even read.
     let (outcome, sent) = retire("another-rule", &held, &deleted);
     assert!(matches!(outcome.unwrap(), Retired::Left(_)));
@@ -1576,4 +1583,69 @@ fn a_staging_copy_is_deleted_only_when_it_is_proven_opentides() {
         assert_eq!(error.failure.code, "tenant_refused");
         assert_eq!(sent, expected);
     }
+}
+
+/// A KQL query of at most `limit` rows against a Kibana whose rule preview
+/// raised `raised` alerts: the outcome.
+fn previewed(limit: usize, raised: usize) -> opentide_connectors::connector::QueryOutcome {
+    use wiremock::matchers::{method, path};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    let hits = vec![serde_json::json!({"_index": "a", "_source": {}}); raised];
+    for (route, body) in [
+        (
+            "/api/detection_engine/rules/preview",
+            serde_json::json!({"previewId": "p-1", "logs": [], "isAborted": false}),
+        ),
+        (
+            "/.preview.alerts-security.alerts-default/_search",
+            serde_json::json!({"took": 1, "timed_out": false, "hits": {"hits": hits}}),
+        ),
+    ] {
+        runtime.block_on(
+            wiremock::Mock::given(method("POST"))
+                .and(path(route))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server),
+        );
+    }
+    let (tenant, http) = stand_tenant(&server.uri());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = opentide_connectors::connector::TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let inputs = fixture("elastic");
+    let spec = inputs.get("query").unwrap();
+    let mut request = QueryRequest::new("a: 1", "", window(spec.get("window").unwrap()));
+    request.language = "kuery".into();
+    request.limit = limit;
+    runtime
+        .block_on(Elastic.run(cx, &request, &setup_index()))
+        .unwrap()
+}
+
+/// A preview's rows are cut where more were raised than asked for, or where
+/// the preview's own bound of 1000 alerts is reached under a larger limit.
+#[test]
+fn a_kql_preview_says_when_its_rows_may_be_cut() {
+    for (limit, raised, truncated) in [
+        (2, 2, false),
+        (2, 3, true),
+        (1500, 0, false),
+        (1500, 1000, true),
+    ] {
+        let outcome = previewed(limit, raised);
+        assert_eq!(outcome.truncated, truncated, "{limit} {raised}");
+    }
+}
+
+/// The bound is said only for a limit it cuts: 999 rows and the one past
+/// them fit it.
+#[test]
+fn a_kql_preview_names_its_bound_only_for_a_limit_past_it() {
+    let bound = "a preview raises at most 1000 alerts".to_owned();
+    assert!(!previewed(999, 0).warnings.contains(&bound));
+    assert!(previewed(1000, 0).warnings.contains(&bound));
 }

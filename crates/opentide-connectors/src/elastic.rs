@@ -5547,4 +5547,32 @@ mod tests {
         assert_eq!(found(true), Vec::<String>::new());
         assert_eq!(found(false), ["actions[1].frequency"]);
     }
+
+    /// A type change held for production's run says so (platform-elastic
+    /// 1.11); any other refusal keeps the rule, and a delete is said as one.
+    #[test]
+    fn a_kept_rule_says_which_change_was_not_sent() {
+        for (operation, why, start) in [
+            (
+                Operation::Update,
+                delete::Refusal::Production,
+                "the type change of rule r-1 on tenant \"lab\" is held until the merge",
+            ),
+            (
+                Operation::Update,
+                delete::Refusal::OtherRule,
+                "nothing was sent: Kibana changes a rule's type only by deleting the rule and \
+                 creating it again, and rule r-1",
+            ),
+            (
+                Operation::Delete,
+                delete::Refusal::Production,
+                "nothing was sent: rule r-1",
+            ),
+        ] {
+            let request = DeployRequest::new("r-1", operation, Vec::new());
+            let said = kept_rule(&request, "lab", why).message;
+            assert!(said.starts_with(start), "{said}");
+        }
+    }
 }
