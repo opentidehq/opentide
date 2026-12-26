@@ -341,7 +341,14 @@ pub(super) fn declared_name(p: &mut P<'_>) {
 )]
 pub(super) fn refuse_unless_pattern(p: &mut P<'_>, place: Place) {
     let pattern = matches!(p.nth(1), K::STAR) && p.touches(0);
-    p.refuse_reserved(if pattern { Place::Declared } else { place });
+    if !pattern {
+        p.refuse_reserved(place);
+    } else if p.name_at(0)
+        && (matches!(p.current(), K::BOOLEAN) || reserved::at(Place::Declared, p.nth_text(0)))
+    {
+        let message = reserved::pattern_message(p.nth_text(0));
+        p.error(&message);
+    }
 }
 
 /// Whether the number `text` may be part of a pattern: its digits, or a
@@ -531,8 +538,9 @@ fn at_option(p: &P<'_>) -> bool {
     (p.name_at(0) || matches!(p.current(), K::HINT_NAME)) && matches!(p.nth(1), K::EQ)
 }
 
-/// Reports the value at the front of an option when it is a word that Kusto
-/// refuses there: `kind` says whether the option is a `kind`. Consumes nothing.
+/// Reports the value at the front of an option when it is one that Kusto
+/// refuses there: `kind` says whether the option is a `kind`, and `column`
+/// whether it names a column, for the message. Consumes nothing.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -543,17 +551,30 @@ fn at_option(p: &P<'_>) -> bool {
         final(p)@.pos == old(p)@.pos,
         bad(old(p)@) || final(p)@.cut() || final(p)@.failed() == g::value_refused(old(p)@.toks, old(p)@.pos, kind, values),
 )]
-fn refuse_value(p: &mut P<'_>, kind: bool, values: Values) {
-    if matches!(p.current(), K::BOOLEAN) {
+fn refuse_value(p: &mut P<'_>, kind: bool, column: bool, values: Values) {
+    let place = match values {
+        Values::Free | Values::Parse => Place::Listed,
+        Values::Property => {
+            if matches!(p.current(), K::MINUS | K::PLUS | K::TIMESPAN) {
+                p.expected("a name, a string or a number with no sign");
+                return;
+            }
+            Place::Declared
+        }
+        Values::Checked => return,
+    };
+    let word = p.nth_text(0);
+    let own = matches!(values, Values::Parse)
+        && kind
+        && (reserved::same(word, "relaxed") || reserved::same(word, "simple"));
+    if own || matches!(p.current(), K::BOOLEAN) || !p.name_at(0) || !reserved::at(place, word) {
         return;
     }
-    let word = p.nth_text(0);
-    match values {
-        Values::Parse
-            if kind && (reserved::same(word, "relaxed") || reserved::same(word, "simple")) => {}
-        Values::Free | Values::Parse => p.refuse_reserved(Place::Listed),
-        Values::Property => p.refuse_reserved(Place::Declared),
-        Values::Checked => {}
+    if column {
+        p.keyword_error();
+    } else {
+        let message = reserved::value_message(word);
+        p.error(&message);
     }
 }
 
@@ -599,7 +620,9 @@ fn option_value(p: &mut P<'_>) {
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
 )]
 pub(super) fn option_after_name(p: &mut P<'_>, node: K, values: Values) {
-    let kind = reserved::same(p.nth_text(0), "kind");
+    let name = p.nth_text(0);
+    let kind = reserved::same(name, "kind");
+    let column = reserved::names_column(name);
     let m = p.start();
     if p.at(K::HINT_NAME) {
         p.bump();
@@ -607,7 +630,7 @@ pub(super) fn option_after_name(p: &mut P<'_>, node: K, values: Values) {
         p.bump_as(K::IDENT);
     }
     p.expect(K::EQ);
-    refuse_value(p, kind, values);
+    refuse_value(p, kind, column, values);
     option_value(p);
     p.done(m, node);
 }
@@ -702,10 +725,11 @@ pub(super) fn mv_options(p: &mut P<'_>) {
         }
         refuse_unknown_hint(p);
         let kind = matches!(p.current(), K::KIND_KW);
+        let column = matches!(p.current(), K::WITH_ITEMINDEX_KW);
         let m = p.start();
         p.bump();
         p.expect(K::EQ);
-        refuse_value(p, kind, Values::Free);
+        refuse_value(p, kind, column, Values::Free);
         option_value(p);
         p.done(m, K::MV_OPTION);
     }

@@ -310,13 +310,13 @@ fn parse_piece(p: &mut P<'_>) {
     } else {
         take_name(p, Place::Declared);
         if p.eat(K::COLON) {
-            scalar(p);
+            piece_type(p);
         }
         p.done(m, K::PARSE_COLUMN);
     }
 }
 
-/// A scalar type, `dynamic` one of them.
+/// The type of a column of `parse`: a scalar one, not a table's.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -324,14 +324,12 @@ fn parse_piece(p: &mut P<'_>) {
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::scalar(old(p)@.toks, old(p)@.pos)),
 )]
-fn scalar(p: &mut P<'_>) {
+fn piece_type(p: &mut P<'_>) {
     let m = p.start();
-    if matches!(p.current(), K::DYNAMIC_KW) {
-        p.bump();
-    } else if p.name_at(0) {
-        statement::scalar_type_name(p, false);
-    } else {
+    if matches!(p.current(), K::L_PAREN) {
         p.expected("a scalar type");
+    } else {
+        statement::scalar(p);
     }
     p.done(m, K::TYPE);
 }

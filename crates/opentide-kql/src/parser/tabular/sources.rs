@@ -333,7 +333,7 @@ pub(super) fn union_leg(p: &mut P<'_>) {
 }
 
 /// A table or a table pattern (`Sec*`, `*Events`, `Sec*Events`, `*`): a run
-/// of touching words, numbers, timespans and stars that starts with a word or
+/// of touching words, whole numbers and stars that starts with a word or
 /// a star, consumed as it is read, as [`column_ref`] reads a column pattern.
 /// With a star it is a pattern, as Kusto takes in a union and a search's `in`
 /// list; without one it is a single name, closed as `plain`, or left a bare

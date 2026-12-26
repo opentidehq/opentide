@@ -6,6 +6,7 @@
 //! `hint.*` value and a boolean are not, as in Kusto.
 
 use super::in_other_case;
+use crate::parser::reserved::names_column;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
 use crate::{Catalog, OperatorOption};
 use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
@@ -28,6 +29,7 @@ const EXTERNALDATA: &[&str] = &[
     "__packedColumn",
     "__sourceColumnIndex",
     "bagexpansion",
+    "bin_legacy",
     "cycles",
     "decodeblocks",
     "expandoutput",
@@ -38,21 +40,6 @@ const EXTERNALDATA: &[&str] = &[
     "with_match_id",
     "with_source",
     "with_step_name",
-    "withsource",
-];
-
-/// The options whose value names a column, which brackets may hold.
-const COLUMNS: &[&str] = &[
-    "hint.pass_filters_column",
-    "hint.shufflekey",
-    "with_component_id",
-    "with_itemindex",
-    "with_match_id",
-    "with_node_id",
-    "with_source",
-    "with_source_id",
-    "with_step_name",
-    "with_target_id",
     "withsource",
 ];
 
@@ -332,7 +319,7 @@ fn word_in_brackets(
     };
     let bracketed = first_token(value, range.start())
         .is_some_and(|(kind, ..)| matches!(kind, K::QUOTED_IDENT | K::L_BRACKET));
-    let wrong = bracketed && !COLUMNS.contains(&name);
+    let wrong = bracketed && !names_column(name);
     if wrong {
         out.push(Diagnostic::error(
             codes::KQL_PARSE_ERROR,
@@ -379,6 +366,12 @@ fn check_value(
     };
     let text = query.text(range);
     let name = &row.name;
+    // A keyword (`kind=where`) the parser has refused already, in general terms:
+    // what the option takes says more.
+    let mut wrong = |d: Diagnostic| {
+        out.retain(|o| o.code != codes::KQL_PARSE_ERROR || o.range != d.range);
+        out.push(d);
+    };
     let what = match row.kind.as_deref() {
         Some("enum") => {
             if row.numbers && number(text)
@@ -394,7 +387,7 @@ fn check_value(
                 expected(&row.values)
             );
             let values = row.values.iter().map(String::as_str);
-            out.push(named(what, text, values, query.range(range)));
+            wrong(named(what, text, values, query.range(range)));
             return;
         }
         Some("boolean") if first != K::BOOLEAN => {
@@ -405,7 +398,7 @@ fn check_value(
         }
         _ => return,
     };
-    out.push(Diagnostic::error(
+    wrong(Diagnostic::error(
         codes::KQL_PARSE_ERROR,
         what,
         query.range(range),

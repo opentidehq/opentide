@@ -276,15 +276,17 @@ pub open spec fn ident(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 // ---- Options
-/// Whether the option's value at `i` is a word that Kusto refuses there, where
-/// `values` says which it takes and `kind` whether the option is a `kind`.
-/// `true` and `false` are values anywhere.
+/// Whether the option's value at `i` is one that Kusto refuses there: a word,
+/// where `values` says which it takes and `kind` whether the option is a
+/// `kind`, or the sign or the timespan of a property. `true` and `false` are
+/// values anywhere.
 pub open spec fn value_refused(t: Seq<Tok>, i: int, kind: bool, values: Values) -> bool {
     !on(t, i, K::BOOLEAN) && match values {
         Values::Free => reserved(t, i, Place::Listed),
         Values::Parse => reserved(t, i, Place::Listed) && !(kind && (text(t, i) == "relaxed"@
             || text(t, i) == "simple"@)),
-        Values::Property => reserved(t, i, Place::Declared),
+        Values::Property => reserved(t, i, Place::Declared) || on(t, i, K::MINUS) || on(t, i, K::PLUS)
+            || on(t, i, K::TIMESPAN),
         Values::Checked => false,
     }
 }
