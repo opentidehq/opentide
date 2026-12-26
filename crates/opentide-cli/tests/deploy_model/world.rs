@@ -702,13 +702,13 @@ impl World {
     }
 
     /// Whether the default branch keeps *letter* on its tenants, on or off.
-    fn keeps(&self, letter: Letter) -> bool {
+    pub fn keeps(&self, letter: Letter) -> bool {
         let rule = self.main.get(&letter);
         rule.is_some_and(|rule| rule.status != Status::Removed)
     }
 
     /// Whether a production job deploys *letter*, by the default branch.
-    pub fn production_deploys(&self, letter: Letter) -> bool {
+    fn production_deploys(&self, letter: Letter) -> bool {
         let rule = self.main.get(&letter);
         rule.is_some_and(|rule| !matches!(rule.status, Status::Disabled | Status::Removed))
     }
