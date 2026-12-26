@@ -16,7 +16,7 @@ use opentide_semantics::text::ascii_lower;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::unicode_lower;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, own, value_at};
+use opentide_semantics::value::{Record, Text, Value, one, own, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Dir, Fraction, Kind, Place};
 use vstd::prelude::*;
@@ -97,14 +97,15 @@ pub open spec fn in_letters(e: Env, v: Value) -> Value {
     }
 }
 
-/// The value of each part of one key, of what stands in its column.
+/// The value of each part of one key, of what a row has to be ordered by. Of a
+/// value compared both ways, the first part says whether it is there.
 pub(in crate::cql) open spec fn values_of(e: Env, way: Way, v: Value) -> Seq<Value> {
     match way.2 {
         Compared::AsTheyAre => seq![v],
         Compared::Texts => seq![in_letters(e, v)],
         Compared::Mixed => seq![
-            if v is Missing {
-                v
+            if v is Missing || v == Value::List(Seq::empty()) {
+                Value::Missing
             } else {
                 Value::Int(1)
             },
@@ -125,18 +126,49 @@ pub(in crate::cql) open spec fn all_parts(e: Env, ways: Seq<Way>, back: bool) ->
     }
 }
 
-/// What a row has for each of them.
-pub(in crate::cql) open spec fn all_values(e: Env, ways: Seq<Way>, row: Record) -> Seq<Value>
+/// The values of all of them, of what each key has to be ordered by.
+pub(in crate::cql) open spec fn all_of(e: Env, ways: Seq<Way>, seen: Seq<Value>) -> Seq<Value>
     decreases ways.len(),
 {
     if ways.len() == 0 {
         Seq::empty()
     } else {
-        all_values(e, ways.drop_last(), row) + values_of(
-            e,
-            ways.last(),
-            value_at(row, ways.last().0),
-        )
+        all_of(e, ways.drop_last(), seen.drop_last()) + values_of(e, ways.last(), seen.last())
+    }
+}
+
+/// What the columns of some keys give of a row.
+pub(in crate::cql) open spec fn in_columns(ways: Seq<Way>, row: Record) -> Seq<Value> {
+    ways.map_values(|way: Way| one(value_at(row, way.0)))
+}
+
+/// What a row has for all of them.
+pub(in crate::cql) open spec fn all_values(e: Env, ways: Seq<Way>, row: Record) -> Seq<Value> {
+    all_of(e, ways, in_columns(ways, row))
+}
+
+/// One way has a value for each of its parts.
+pub(in crate::cql) proof fn lemma_one_as_many(e: Env, way: Way, back: bool, v: Value)
+    ensures
+        values_of(e, way, v).len() == parts(e, way, back).len(),
+{
+    hide(in_letters);
+    hide(cast);
+}
+
+/// Each part has one value.
+pub(in crate::cql) proof fn lemma_as_many(e: Env, ways: Seq<Way>, back: bool, seen: Seq<Value>)
+    requires
+        seen.len() == ways.len(),
+    ensures
+        all_of(e, ways, seen).len() == all_parts(e, ways, back).len(),
+    decreases ways.len(),
+{
+    hide(values_of);
+    hide(parts);
+    if ways.len() > 0 {
+        lemma_as_many(e, ways.drop_last(), back, seen.drop_last());
+        lemma_one_as_many(e, ways.last(), back, seen.last());
     }
 }
 
@@ -159,9 +191,14 @@ pub(in crate::cql) open spec fn columns(ways: Seq<Way>) -> Seq<Text> {
     ways.map_values(|way: Way| way.0)
 }
 
-/// Whether the columns of an order are the module's own.
+/// A column of the module's own without a dot, which reads what stands in it.
+pub(in crate::cql) open spec fn plain_column(c: Text) -> bool {
+    own(c) && forall|i: int| 0 <= i < c.len() ==> #[trigger] c[i] != '.'
+}
+
+/// Whether the columns of an order are such.
 pub(in crate::cql) open spec fn all_own(ways: Seq<Way>) -> bool {
-    forall|i: int| 0 <= i < ways.len() ==> own((#[trigger] ways[i]).0)
+    forall|i: int| 0 <= i < ways.len() ==> plain_column((#[trigger] ways[i]).0)
 }
 
 /// It is an order.
@@ -196,20 +233,13 @@ proof fn lemma_same_values(e: Env, ways: Seq<Way>, a: Record, x: Record)
         forall|c: Text| #[trigger] columns(ways).contains(c) ==> value_at(x, c) == value_at(a, c),
     ensures
         all_values(e, ways, x) == all_values(e, ways, a),
-    decreases ways.len(),
 {
-    if ways.len() > 0 {
-        let less = ways.drop_last();
-        assert(columns(ways)[ways.len() - 1] == ways.last().0);
-        assert(columns(ways).contains(ways.last().0));
-        assert forall|c: Text| #[trigger] columns(less).contains(c) implies value_at(x, c)
-            == value_at(a, c) by {
-            let i = choose|i: int| 0 <= i < less.len() && columns(less)[i] == c;
-            assert(columns(ways)[i] == c);
-            assert(columns(ways).contains(c));
-        }
-        lemma_same_values(e, less, a, x);
+    assert forall|i: int| 0 <= i < ways.len() implies #[trigger] in_columns(ways, x)[i]
+        == in_columns(ways, a)[i] by {
+        assert(columns(ways)[i] == ways[i].0);
+        assert(columns(ways).contains(ways[i].0));
     }
+    assert(in_columns(ways, x) =~= in_columns(ways, a));
 }
 
 } // verus!

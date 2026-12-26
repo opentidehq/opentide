@@ -61,6 +61,10 @@ pub mod puts;
 #[cfg(verus_keep_ghost)]
 pub mod sets;
 #[cfg(verus_keep_ghost)]
+pub mod sort_terms;
+#[cfg(verus_keep_ghost)]
+pub mod sorts;
+#[cfg(verus_keep_ghost)]
 pub mod ways;
 #[cfg(verus_keep_ghost)]
 use columns::settled;
