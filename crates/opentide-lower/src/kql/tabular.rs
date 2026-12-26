@@ -148,7 +148,7 @@ impl Kql<'_> {
             Primary::Of(inner) => self.tabular(inner),
             Primary::Print(items) => self.printed(items),
             Primary::PrintsSeveral => {
-                let one = Table::new(super::scalar::one_row(), Vec::new(), false);
+                let one = Table::new(super::scalar::one_row(), Vec::new(), false).from_source();
                 self.unlowered("print", at, one, BoxRows::Any)
             }
             Primary::Union(union) => self.union(union, None, at),
@@ -173,7 +173,7 @@ impl Kql<'_> {
 
     /// `print`: one row, of its items.
     fn printed(&mut self, of: &[tree::Item]) -> Table {
-        let one = Table::new(super::scalar::one_row(), Vec::new(), false);
+        let one = Table::new(super::scalar::one_row(), Vec::new(), false).from_source();
         let mut items = Vec::new();
         for (n, item) in of.iter().enumerate() {
             let mut row = Row::nothing();
@@ -210,11 +210,8 @@ impl Kql<'_> {
             return self.no_table("externaldata", at);
         };
         let names = columns.iter().map(|(n, _)| n.clone()).collect();
-        self.never_missing(Table::new(
-            Plan::reference(&name, names),
-            columns.to_vec(),
-            false,
-        ))
+        let table = Table::new(Plan::reference(&name, names), columns.to_vec(), false);
+        self.never_missing(table.from_source())
     }
 
     /// A value, or the name of a table in parentheses, where a table stands.
@@ -223,7 +220,7 @@ impl Kql<'_> {
             return table;
         }
         let (term, ty) = self.term(value, &mut Row::nothing());
-        let one = Table::new(super::scalar::one_row(), Vec::new(), false);
+        let one = Table::new(super::scalar::one_row(), Vec::new(), false).from_source();
         let name = "print_0".to_owned();
         Self::projected(
             one,
@@ -464,7 +461,7 @@ impl Kql<'_> {
         }
         let plan = Plan::source(&[name.to_owned()]);
         let plan = if set.is_empty() { plan } else { plan.map(set) };
-        Table::new(plan, columns, open)
+        Table::new(plan, columns, open).from_source()
     }
 
     /// The same table, each text the query names being `""` where there is none.
@@ -501,7 +498,7 @@ impl Kql<'_> {
             BoxRows::Any,
         );
         self.s.used(format!("function::{name}"));
-        self.never_missing(Table::new(plan, columns, true))
+        self.never_missing(Table::new(plan, columns, true).from_source())
     }
 
     /// A call that gives a table.
@@ -555,6 +552,7 @@ impl Kql<'_> {
                     Vec::new(),
                     true,
                 )
+                .from_source()
             }
             _ if self.catalog.asim_parser(name).is_some() => self.parser(name, given),
             _ => {
@@ -627,7 +625,7 @@ impl Kql<'_> {
             })
             .collect();
         let names = columns.iter().map(|(n, _)| n.clone()).collect();
-        Table::new(Plan::values(names, rows), columns.to_vec(), false)
+        Table::new(Plan::values(names, rows), columns.to_vec(), false).from_source()
     }
 
     /// `range x from a to b step c`, its points written out where they are few.
@@ -711,8 +709,8 @@ impl Kql<'_> {
             Some(value) => self.term(value, row),
             None => (Term::constant(Constant::Missing), Type::Unknown),
         };
-        // `d=d` is the column itself, which a list of one would be lost from.
-        let plain = reads(&term, name);
+        // `d=d` is the column itself, and `d=todouble(d)` one of another type.
+        let plain = reads(&term, name) && row.find(name) == Some(ty);
         Item {
             name: name.to_owned(),
             term,
@@ -801,7 +799,8 @@ impl Kql<'_> {
         for item in items {
             let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
             columns.push((name.clone(), item.ty));
-            if item.plain && name == item.name {
+            // Set to itself, a column would lose a list of one.
+            if name == item.name && reads(&item.term, &name) {
                 keep.push(name);
             } else {
                 set.push((name, item.term));
@@ -809,7 +808,7 @@ impl Kql<'_> {
         }
         let (order, mut copies) = (table.order, table.copies);
         let made = copies.made(&set);
-        let held = copies.after(made, &names_of(&set), |name| keep.iter().any(|k| k == name));
+        let held = copies.after(made, |name| keep.iter().any(|k| k == name));
         keep.extend(held);
         let mut out = Table::new(table.plan.project(set, keep), columns, false);
         (out.order, out.copies) = (order, copies);
@@ -1033,9 +1032,7 @@ impl Kql<'_> {
         drop.retain(|old| !set.iter().any(|(new, _)| new == old));
         let mut table = table;
         let made = table.copies.made(&set);
-        let held = (table.copies).after(made, &names_of(&set), |name| {
-            !drop.iter().any(|old| old == name)
-        });
+        let held = (table.copies).after(made, |name| !drop.iter().any(|old| old == name));
         drop.retain(|old| !held.contains(old));
         let mut table = table.with(|plan| plan.map(set).with("drop", list_of(&drop)));
         table.columns = columns;
@@ -1056,6 +1053,8 @@ impl Kql<'_> {
                 .iter()
                 .map(|(n, _)| (n.clone(), Term::field(n, None)))
                 .collect();
+            // A key is read as a value.
+            table.copies.forget_all();
             return table.with(|plan| {
                 plan.group(Keys::by(keys, MissingKey::Same), Vec::new(), OnEmpty::None)
             });
@@ -1113,10 +1112,12 @@ impl Kql<'_> {
         let mut columns: Columns = Vec::new();
         let mut set: Vec<(String, Term)> = Vec::new();
         for item in items {
-            columns.push((item.name.clone(), item.ty));
-            if item.plain {
+            // Set to itself, a column would lose a list of one.
+            if reads(&item.term, &item.name) {
+                table.typed(&item.name, item.ty);
                 continue;
             }
+            columns.push((item.name.clone(), item.ty));
             let name = fresh(&item.name, |n| set.iter().any(|(c, _)| c == n));
             if name != item.name {
                 columns.push((name.clone(), item.ty));
@@ -1129,9 +1130,7 @@ impl Kql<'_> {
             table.set(&name, ty);
         }
         table.columns.retain(|(name, _)| !gone.contains(name));
-        let held = (table.copies).after(made, &names_of(&set), |name| {
-            !gone.iter().any(|one| one == name)
-        });
+        let held = (table.copies).after(made, |name| !gone.iter().any(|one| one == name));
         let gone: Vec<String> = gone.into_iter().filter(|one| !held.contains(one)).collect();
         table.with(|plan| {
             let plan = plan.map(set);
@@ -1192,7 +1191,7 @@ impl Kql<'_> {
             known.chain(unknown.map(|n| (*n).clone())).collect()
         };
         table.columns = columns;
-        let held = (table.copies).after(Vec::new(), &[], |name| {
+        let held = (table.copies).after(Vec::new(), |name| {
             list.iter().any(|one| one == name) == keeps
         });
         if keeps {
@@ -1385,6 +1384,13 @@ impl Kql<'_> {
                 None => set.push((name, term)),
             }
         }
+        // What collects values gives a list, of one value too.
+        let lists = direct
+            .iter()
+            .filter(|agg| collects(agg))
+            .filter_map(agg_name);
+        let exact = set.iter().filter(|(_, term)| is_exact(term.draft()));
+        let lists: Vec<String> = lists.chain(exact.map(|(name, _)| name.clone())).collect();
         let gone: Vec<String> = found.iter().filter_map(agg_name).collect();
         direct.extend(found);
         let by: Vec<(String, Term)> = keys.into_iter().map(|k| (k.name, k.term)).collect();
@@ -1401,7 +1407,11 @@ impl Kql<'_> {
                 plan.with("drop", list_of(&gone))
             }
         };
-        Table::new(plan, columns, false)
+        let mut table = Table::new(plan, columns, false);
+        for name in lists {
+            table.copies.says(&name, true);
+        }
+        table
     }
 
     /// `summarize arg_max(t, *), … by …`: one row of each group, as it is.
@@ -1995,7 +2005,10 @@ impl Kql<'_> {
             // A column as the event has it: read as a value, a list of one is
             // its element, and a bag has a row for each of its keys. A copy of one
             // was read as a value, so what it copies is asked.
-            let from = if let Some(column) = field_of(&made.term) {
+            // To `mv-apply` an element that was a list of one is one row, whatever it is.
+            let column = field_of(&made.term);
+            let column = column.filter(|name| stage == "mv-expand" || copies.has_list(name));
+            let from = if let Some(column) = column {
                 copies.source(column).to_owned()
             } else {
                 let hidden = format!("list::{}", n + 1);
@@ -2085,7 +2098,15 @@ impl Kql<'_> {
         let mut projected = false;
         for stage in stages {
             match &stage.is {
+                // `*` finds nothing in the list itself, which stands beside the element.
+                Does::Where(Some(of)) if reads_all(of) => return false,
                 Does::Where(_) => {}
+                // A column without a name takes `Column1`, whatever the row has.
+                Does::Extend(items) | Does::Project(items)
+                    if !items.iter().all(|item| self.is_titled(item, table)) =>
+                {
+                    return false;
+                }
                 Does::Extend(items) => own.extend(items.iter().map(|item| match &item.gives {
                     Gives::Named(name, _) => Some(name.as_str()),
                     _ => None,
@@ -2103,6 +2124,15 @@ impl Kql<'_> {
             }
         }
         true
+    }
+
+    /// Whether an item's column has a name of its own.
+    fn is_titled(&self, item: &tree::Item, table: &Table) -> bool {
+        match &item.gives {
+            Gives::Named(..) => true,
+            Gives::Unnamed(of) => self.title(of, &Row::of(table)).is_some(),
+            Gives::Several(..) => false,
+        }
     }
 
     /// `mv-apply` of such a pipeline: a row for each element, as `mv-expand` makes
@@ -2345,11 +2375,6 @@ fn list_of(names: &[String]) -> crate::form::Json {
     crate::form::list(names.iter().map(|n| crate::form::text(n)).collect())
 }
 
-/// The names that a stage sets.
-fn names_of(set: &[(String, Term)]) -> Vec<String> {
-    set.iter().map(|(name, _)| name.clone()).collect()
-}
-
 /// The column of the row that a term is, if it is one.
 pub(super) fn field_of(term: &Term) -> Option<&str> {
     let of = term.draft();
@@ -2369,8 +2394,38 @@ fn agg_name(of: &Aggregate) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether an aggregate gives the values it reads, as a list.
+fn collects(of: &Aggregate) -> bool {
+    let what = under(of.draft(), "agg").and_then(super::scalar::as_text);
+    matches!(what, Some("list" | "set"))
+}
+
 fn named_as(of: &Aggregate, name: &str) -> bool {
     under(of.draft(), "name").and_then(super::scalar::as_text) == Some(name)
+}
+
+/// Whether a condition asks something of every column: `* has "a"`.
+fn reads_all(of: &Expr) -> bool {
+    let mut left = vec![of];
+    while let Some(of) = left.pop() {
+        match &of.says {
+            Says::Star => return true,
+            Says::All(each) | Says::Any(each) => left.extend(each),
+            Says::Compare(_, a, b) => left.extend([&**a, &**b]),
+            Says::Among(_, of, _) | Says::Between(_, of, ..) => left.push(of),
+            Says::Not(call) | Says::Call(call) => {
+                if call.args.iter().any(Argument::is_star) {
+                    return true;
+                }
+                left.extend(call.args.iter().filter_map(|of| match of {
+                    Argument::Of(of) => Some(of),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The call of an item that has a `*`, with the names it is under.

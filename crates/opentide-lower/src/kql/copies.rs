@@ -1,19 +1,32 @@
-//! Which columns are copies of another. A list of one in a column reads as its
-//! element, so `project f=d` gives `f` the element where Kusto gives it the list,
-//! and only `d` still has the list. `mv-expand f` has to read `d`: a copy knows
-//! its column, and one that the query takes away stays in the rows until the
-//! last `mv-expand` that reads a copy of it.
+//! Which columns still have their lists, and which are copies of another. A list
+//! of one in a column reads as its element, so `project f=d` gives `f` the element
+//! where Kusto gives it the list, and only `d` still has the list. `mv-expand f`
+//! has to read `d`: a copy knows its column, and one that the query takes away
+//! stays in the rows until the last `mv-expand` that reads a copy of it. `mv-apply`
+//! asks besides whether a column has its list: an element that was a list of one
+//! is one row, even where it is a bag.
 //!
 //! Verus: pending #5243
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use super::scalar::is_exact;
 use super::tabular::field_of;
 use super::tree::{Argument, Does, Expr, Gives, Item, Says, Stage};
 use crate::form::Term;
 
-/// What is known of the copies among a table's columns.
+/// What a stage gives a column.
+pub(super) enum Gets {
+    /// What the column of this name has.
+    Copy(String),
+    /// A value of which a list of one is told from its element.
+    List,
+    /// Any other value.
+    Value,
+}
+
+/// What is known of the lists and the copies among a table's columns.
 #[derive(Default, Clone)]
 pub(super) struct Copies {
     /// Each copy, with the column that has the value as it came.
@@ -23,9 +36,44 @@ pub(super) struct Copies {
     kept: Vec<String>,
     /// The columns whose lists a later stage makes rows of.
     wanted: Rc<BTreeSet<String>>,
+    /// Whether a column has its lists as they came, but for those in `others`.
+    /// Nothing is known of most tables, and then it is said to have none.
+    lists: bool,
+    /// The columns of which the opposite holds.
+    others: BTreeSet<String>,
 }
 
 impl Copies {
+    /// Of a table as it came: every column has its lists.
+    pub(super) fn of_source() -> Self {
+        Self {
+            lists: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a list of one is told from its element in the column that has this
+    /// one's value as it came.
+    pub(super) fn has_list(&self, name: &str) -> bool {
+        self.lists != self.others.contains(self.source(name))
+    }
+
+    /// Says whether a column has its lists.
+    pub(super) fn says(&mut self, name: &str, has_list: bool) {
+        if self.lists == has_list {
+            self.others.remove(name);
+        } else {
+            self.others.insert(name.to_owned());
+        }
+    }
+
+    /// Nothing is known of any column.
+    pub(super) fn forget_all(&mut self) {
+        self.of.clear();
+        self.lists = false;
+        self.others.clear();
+    }
+
     /// The column that has this one's value as it came: itself, or what it copies.
     pub(super) fn source<'a>(&'a self, name: &'a str) -> &'a str {
         let found = self.of.iter().find(|(copy, _)| copy == name);
@@ -37,35 +85,46 @@ impl Copies {
         self.wanted = Rc::clone(wanted);
     }
 
-    /// A column has another value now.
+    /// A column has another value now, which may have been read from a list of one.
     pub(super) fn forget(&mut self, name: &str) {
+        self.says(name, false);
         self.of
             .retain(|(copy, source)| copy != name && source != name);
         self.kept.retain(|kept| kept != name);
     }
 
-    /// The copies that columns set to these terms are.
-    pub(super) fn made(&self, set: &[(String, Term)]) -> Vec<(String, String)> {
+    /// What columns set to these terms get. A hidden column is no source: the
+    /// stages after it take its name for others.
+    pub(super) fn made(&self, set: &[(String, Term)]) -> Vec<(String, Gets)> {
         set.iter()
-            .filter_map(|(name, term)| {
-                let source = self.source(field_of(term)?);
-                Some((name.clone(), source.to_owned()))
+            .map(|(name, term)| {
+                let gets = match field_of(term).map(|of| self.source(of)) {
+                    Some(source) if !source.contains("::") => Gets::Copy(source.to_owned()),
+                    None if is_exact(term.draft()) => Gets::List,
+                    _ => Gets::Value,
+                };
+                (name.clone(), gets)
             })
             .collect()
     }
 
-    /// The copies after a stage that sets columns, `made` among them, and leaves of
-    /// the others those that `stays` holds of. It gives the columns that have to
-    /// stay all the same, for a copy whose list is made rows of later.
+    /// The copies after a stage that sets columns, and leaves of the others those
+    /// that `stays` holds of. It gives the columns that have to stay all the same,
+    /// for a copy whose list is made rows of later.
     pub(super) fn after(
         &mut self,
-        made: Vec<(String, String)>,
-        set: &[String],
+        made: Vec<(String, Gets)>,
         stays: impl Fn(&str) -> bool,
     ) -> Vec<String> {
+        let set: BTreeSet<String> = made.iter().map(|(name, _)| name.clone()).collect();
         self.of
             .retain(|(copy, _)| !set.contains(copy) && stays(copy));
-        self.of.extend(made);
+        for (name, gets) in made {
+            self.says(&name, matches!(gets, Gets::List));
+            if let Gets::Copy(source) = gets {
+                self.of.push((name, source));
+            }
+        }
         let mut held: Vec<String> = Vec::new();
         let wanted = &self.wanted;
         self.of.retain(|(copy, source)| {
