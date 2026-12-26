@@ -85,9 +85,17 @@ fn renamed_by_type(
             // `kind=inner` leaves it out.
             continue;
         }
-        // Of a type nobody knows, it keeps its name, which no text reads after.
-        let by_type = split.iter().find(|one| one.of == was && one.ty == *ty);
-        let to = by_type.map_or(was, |one| one.now.as_str());
+        let mut named = split.iter().filter(|one| one.of == was).peekable();
+        let to = if named.peek().is_none() {
+            was
+        } else if let Some(one) = named.find(|one| one.ty == *ty) {
+            one.now.as_str()
+        } else {
+            // Of a type nobody knows, it is neither. Under its old name, a later
+            // stage would take it for a column of that name.
+            gone.push(now.clone());
+            continue;
+        };
         if to != now {
             set.push((to.to_owned(), Term::field(now, None)));
             gone.push(now.clone());
@@ -640,7 +648,7 @@ impl Kql<'_> {
             return self.too_many(name, at, before);
         }
         self.enter(name, at);
-        let table = match &function.body {
+        let mut table = match &function.body {
             Body::Table(body) => self.tabular(body),
             Body::Value(body) => match self.table_of(body) {
                 Some(table) => table,
@@ -648,6 +656,10 @@ impl Kql<'_> {
             },
             Body::Nothing => self.too_many(name, at, before),
         };
+        if function.is_view {
+            // To Kusto, a view's `union` is not one with the `union` around it.
+            table.split.clear();
+        }
         self.s.leave();
         table
     }
@@ -1600,7 +1612,7 @@ impl Kql<'_> {
             if let Some(tag) = &tag {
                 set.push((tag.clone(), Term::text(&name)));
             }
-            plans.push(if set.is_empty() {
+            plans.push(if set.is_empty() && gone.is_empty() {
                 leg.plan
             } else {
                 let plan = leg.plan.map(set);

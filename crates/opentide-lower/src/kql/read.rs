@@ -408,7 +408,13 @@ impl Reader<'_> {
             Some(LetValue::FunctionDefinition(_)) | None => Body::Nothing,
         };
         self.reach = outer;
-        tree::Function { takes, lets, body }
+        let is_view = of.view().is_some();
+        tree::Function {
+            takes,
+            lets,
+            body,
+            is_view,
+        }
     }
 
     fn parameter(
