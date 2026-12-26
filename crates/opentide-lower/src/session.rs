@@ -143,6 +143,7 @@ pub struct Session<'q> {
 }
 
 /// The expansions a [`Session::step_out`] set aside.
+#[verus_verify]
 #[must_use]
 pub struct Expansions {
     via: Vec<Via>,
@@ -161,6 +162,7 @@ impl<'q> Session<'q> {
                 old(self).cuts().insert(name@, pattern@)
             },
             final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
     )]
@@ -179,12 +181,18 @@ impl<'q> Session<'q> {
     }
 }
 
+#[verus_verify]
 impl Session<'_> {
     /// What is made from here to [`Self::step_in`] is in the first `depth` of
     /// these expansions only: a definition that several places read is made at
     /// the first of them, and is not that place's.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
     pub fn step_out(&mut self, depth: usize) -> Expansions {
-        let depth = depth.min(self.via.len());
+        // The two are as long as each other: `enter` and `leave` change both.
+        let depth = depth.min(self.via.len()).min(self.outside.len());
         Expansions {
             via: self.via.split_off(depth),
             outside: self.outside.split_off(depth),
@@ -192,9 +200,14 @@ impl Session<'_> {
     }
 
     /// The end of what [`Self::step_out`] began.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
     pub fn step_in(&mut self, kept: Expansions) {
-        self.via.extend(kept.via);
-        self.outside.extend(kept.outside);
+        let mut kept = kept;
+        self.via.append(&mut kept.via);
+        self.outside.append(&mut kept.outside);
     }
 
     /// How deep in expansions this is.
@@ -304,9 +317,11 @@ impl Session<'_> {
         ensures
             final(self).alone() == old(self).alone(),
             r == plan && final(self).named() == old(self).named() || exists|name: Seq<char>|
-                !is_named(old(self).named(), name) && final(self).named() == old(self).named().push(
-                    (name, plan.formal()),
-                ) && #[trigger] refers(r.formal(), name),
+                !is_named(old(self).named(), name) && name != "main"@ && final(self).named()
+                    == old(self).named().push((name, plan.formal())) && #[trigger] refers(
+                    r.formal(),
+                    name,
+                ),
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
@@ -317,7 +332,8 @@ impl Session<'_> {
         }
         self.parts = self.parts.saturating_add(1);
         let name = part_name(self.parts);
-        if self.has_plan(&name) {
+        // "main" is the name of the last plan, which is not there yet.
+        if self.has_plan(&name) || name.as_str() == "main" {
             return plan;
         }
         self.plan(&name, plan, false)
@@ -354,6 +370,7 @@ impl<'q> Session<'q> {
             r.alone().len() == 0,
             r.set_aside().len() == 0,
             r.cuts() == Map::<Seq<char>, Seq<char>>::empty(),
+            r.call() is None,
     )]
     pub fn new(profile: &'static Profile, text: &'q str) -> Self {
         Self {
@@ -1032,5 +1049,40 @@ mod tests {
         s.tokenizer("one", "c+");
         let words = [("one", "a+"), ("two", "b+")].map(|(n, p)| (n.to_owned(), p.to_owned()));
         assert_eq!(s.tokenizers, words);
+    }
+
+    /// A part is listed once, and the outline is told of it once.
+    #[test]
+    fn a_part_is_set_aside_once() {
+        let (mut all, mut outline) = (Vec::new(), Outline::default());
+        let part = |start: usize| LeftOut {
+            at: ByteSpan::new(start, start + 1),
+            because: "no alert",
+        };
+        for start in [0, 2, 0] {
+            set_one_aside(&mut all, &mut outline, part(start));
+        }
+        assert_eq!(all, [part(0), part(2)]);
+        assert_eq!(outline.aside, [(0, 1), (2, 3)]);
+    }
+
+    /// The names of parts tell them apart.
+    #[test]
+    fn a_part_is_named_by_its_number() {
+        assert_eq!(part_name(1), "part::1");
+        assert_eq!(part_name(12), "part::12");
+    }
+
+    /// The longest way down through inputs is counted, and no further than a
+    /// plan may nest.
+    #[test]
+    fn inputs_are_counted_as_far_as_a_plan_may_nest() {
+        let leaf = || object(vec![("node", text("events"))]);
+        let over = |below: Json| object(vec![("node", text("filter")), ("input", below)]);
+        assert_eq!(inputs(&leaf()), 1);
+        let two = list(vec![leaf(), over(leaf())]);
+        assert_eq!(inputs(&object(vec![("inputs", two)])), 3);
+        let deep = (0..DEEP).fold(leaf(), |plan, _| over(plan));
+        assert_eq!(inputs(&deep), DEEP);
     }
 }
