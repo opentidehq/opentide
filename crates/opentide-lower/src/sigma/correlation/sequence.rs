@@ -5,6 +5,8 @@
 //! `node`, `rows` and `plan`.
 use vstd::prelude::*;
 
+mod frame;
+mod kept;
 #[cfg(verus_keep_ghost)]
 pub(super) mod node;
 #[cfg(verus_keep_ghost)]
@@ -22,10 +24,10 @@ use super::says::{are_plans, gives_occurrences};
 use super::{FIRST, LAST, Whole, by, missing_key};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Limit, Order, Plan, Sequence, Step, Term};
+use crate::form::{Choice, Constant, Limit, Order, Plan, Sequence, Step, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term};
-use crate::words::{Dir, Edge, PickKind, Place, StepTies};
+use crate::words::{Dir, Edge, MissingKey, PickKind, Place, StepTies};
 #[cfg(verus_keep_ghost)]
 use node::{
     is_looked_for, is_mark, is_step, lemma_first_members, lemma_looked_for, lemma_put_in_order,
@@ -84,42 +86,15 @@ fn key_terms(keys: &[&Word]) -> Vec<Term> {
     all
 }
 
-/// A step for each rule's rows, named by its number.
+/// The column of a key in the row of the first step, which has the keys of all.
 #[verus_spec(r =>
     ensures
-        r@.len() == inputs@.len(),
-        forall|n: int, s: means::Step|
-            0 <= n < r@.len() && #[trigger] crate::made::nodes::says_step(r@[n].formal(), s)
-                ==> is_step(s, n, inputs@[n], texts_of(keys@)),
+        r@ == "1."@ + super::says::by_column(key.text@),
 )]
-fn steps(keys: &[&Word], inputs: Vec<Plan>) -> Vec<Step> {
-    proof_decl! { let ghost all = inputs@; }
-    let total = inputs.len();
-    let mut out: Vec<Step> = Vec::with_capacity(total);
-    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
-        invariant
-            iter.seq() == all,
-            total == all.len(),
-            out@.len() == iter.index(),
-            forall|n: int, s: means::Step|
-                0 <= n < out@.len() && #[trigger] crate::made::nodes::says_step(out@[n].formal(), s)
-                    ==> is_step(s, n, all[n], texts_of(keys@)),
-    ))]
-    for plan in inputs {
-        let n = out.len();
-        let name = step_name(n as u64 + 1);
-        let key = key_terms(keys);
-        proof_decl! { let ghost (terms, input) = (key@, plan); }
-        let step = Step::new(&name, plan, key);
-        proof! {
-            assert forall|s: means::Step| #[trigger] crate::made::nodes::says_step(step.formal(), s)
-                implies is_step(s, n as int, input, texts_of(keys@)) by {
-                lemma_step(step, name@, input, terms, texts_of(keys@), n as int, s);
-            }
-        }
-        out.push(step);
-    }
-    out
+fn of_first(key: &Word) -> String {
+    let mut name = "1.".to_owned();
+    name.push_str(&by(&key.text));
+    name
 }
 
 /// The columns that a correlation gives to another one that names it: its keys, which the rows of
@@ -139,9 +114,7 @@ fn marks(keys: &[&Word]) -> Vec<(String, Term)> {
     ))]
     for key in keys {
         let name = by(&key.text);
-        let mut from = "1.".to_owned();
-        from.push_str(&name);
-        let of = Term::field(&from, None);
+        let of = Term::field(&of_first(key), None);
         set.push((name, of));
     }
     set.push((FIRST.to_owned(), Term::field("first", None)));
@@ -150,6 +123,45 @@ fn marks(keys: &[&Word]) -> Vec<(String, Term)> {
 }
 
 impl Whole<'_> {
+    /// A step for each rule's rows, named by its number.
+    #[verus_spec(r =>
+        ensures
+            r@.len() == inputs@.len(),
+            forall|n: int, s: means::Step|
+                0 <= n < r@.len() && #[trigger] crate::made::nodes::says_step(r@[n].formal(), s)
+                    ==> is_step(s, n, inputs@[n], texts_of(keys@)),
+    )]
+    fn steps(&self, keys: &[&Word], inputs: Vec<Plan>) -> Vec<Step> {
+        proof_decl! { let ghost all = inputs@; }
+        let total = inputs.len();
+        let mut out: Vec<Step> = Vec::with_capacity(total);
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == all,
+                total == all.len(),
+                out@.len() == iter.index(),
+                forall|n: int, s: means::Step|
+                    0 <= n < out@.len() && #[trigger] crate::made::nodes::says_step(out@[n].formal(), s)
+                        ==> is_step(s, n, all[n], texts_of(keys@)),
+        ))]
+        for plan in inputs {
+            let n = out.len();
+            let name = step_name(n as u64 + 1);
+            let mut key = key_terms(keys);
+            key.push(self.frame(Term::constant(Constant::Int(0)), self.time_column()));
+            proof_decl! { let ghost (terms, input) = (key@, plan); }
+            let step = Step::new(&name, plan, key);
+            proof! {
+                assert forall|s: means::Step| #[trigger] crate::made::nodes::says_step(step.formal(), s)
+                    implies is_step(s, n as int, input, texts_of(keys@)) by {
+                    lemma_step(step, name@, input, terms, texts_of(keys@), n as int, s);
+                }
+            }
+            out.push(step);
+        }
+        out
+    }
+
     /// The `sequence` of the steps.
     #[verus_spec(r =>
         ensures
@@ -179,10 +191,13 @@ impl Whole<'_> {
             proof! { lemma_reads_set(StepTies::Together); }
             Choice::of(StepTies::Together)
         };
-        let why = unknown("occurrences");
-        let pick = Choice::open(&why, PickKind::Every, PickKind::One);
-        proof! { lemma_reads_open(why, "occurrences"@, PickKind::Every, PickKind::One); }
-        let missing = if keyed { Some(missing_key()) } else { None };
+        let pick = Choice::of(PickKind::Every);
+        proof! { lemma_reads_set(PickKind::Every); }
+        let missing = if keyed {
+            missing_key()
+        } else {
+            Choice::of(MissingKey::Same)
+        };
         let order = Order(vec![(
             self.time(),
             Choice::of(Dir::Asc),
@@ -212,7 +227,7 @@ impl Whole<'_> {
                 ties,
                 within: Some((within, edge)),
                 pick,
-                missing_key: missing,
+                missing_key: Some(missing),
             },
         );
         proof_decl! { let ghost first = plan.formal(); }
@@ -266,10 +281,11 @@ impl Whole<'_> {
     pub(super) fn sequence(&self, inputs: Vec<Plan>) -> Plan {
         proof_decl! { let ghost all = inputs@; }
         let keys = self.keys();
-        let steps = steps(&keys, inputs);
+        let steps = self.steps(&keys, inputs);
         proof_decl! { let ghost made = steps@; }
         let ordered = self.kind == "temporal_ordered";
-        let plan = self.looked_for(steps, !keys.is_empty(), ordered);
+        let found = self.looked_for(steps, !keys.is_empty(), ordered);
+        let plan = self.kept(found, &keys);
         if !self.inner {
             proof! {
                 assert forall|rules: Rules, p: means::Plan| #[trigger] is_whole(*self, rules)

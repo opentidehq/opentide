@@ -3960,6 +3960,518 @@
   "ids": []
  },
  {
+  "name": "temporal, 20 seconds apart, where time frames slide",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:04:50Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:10Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:04:50Z",
+    "last": "2026-01-01T00:05:10Z"
+   }
+  ]
+ },
+ {
+  "name": "temporal, on two sides of a line of the grid",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:04:50Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:10Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "temporal_ordered, 20 seconds apart, where time frames slide",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal_ordered"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:04:50Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:10Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:04:50Z",
+    "last": "2026-01-01T00:05:10Z"
+   }
+  ]
+ },
+ {
+  "name": "temporal_ordered, on two sides of a line of the grid",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal_ordered"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:04:50Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:10Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "temporal, in one part of the grid",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:09:50Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:05:10Z",
+    "last": "2026-01-01T00:09:50Z"
+   }
+  ]
+ },
+ {
+  "name": "one occurrence is one for each group and part of the grid",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "b",
+     "u": "y"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:40Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1,
+    "sigma:occurrences": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   },
+   {
+    "1.f": "a",
+    "1.u": "y",
+    "1.sigma::by::u": "y",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "y",
+    "2.sigma::by::u": "y",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:30Z",
+    "last": "2026-01-01T00:00:40Z"
+   },
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:05:10Z",
+    "last": "2026-01-01T00:05:20Z"
+   }
+  ]
+ },
+ {
+  "name": "one occurrence without group-by is one for each part of the grid",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1,
+    "sigma:occurrences": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   },
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:05:10Z",
+    "last": "2026-01-01T00:05:20Z"
+   }
+  ]
+ },
+ {
+  "name": "one occurrence is one for each last event where time frames slide",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:occurrences": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   },
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:30Z"
+   }
+  ]
+ },
+ {
+  "name": "every occurrence is each combination",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1,
+    "sigma:occurrences": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   },
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:30Z"
+   }
+  ]
+ },
+ {
   "name": "temporal with a condition that two of three meet",
   "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n    - r3\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n---\ntitle: r3\nname: r3\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: c\n  condition: s\n",
   "covers": [
