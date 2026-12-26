@@ -824,15 +824,12 @@ pub open spec fn matched(
     let values = values.map_values(|one: Seq<Letter>| unglued(q, one));
     match field {
         // `*:` searches "all log attributes, including the log message", and no
-        // page says whether tags are among them. A module cannot name the columns
-        // that are tags, so where they are not, it is for Datadog to say. What no
-        // value of the event has is not found in either.
-        None => some_search(q, Searched::All, values) && (other(q, "full_text_tags"@) ==> unsaid_in(
-            q,
-            None,
-            "*:"@,
-            at,
-        )),
+        // page says whether tags are among them. So what the message has is found.
+        // Where tags are not read, what only another column has is for Datadog to
+        // say: a module cannot tell the columns apart, so it is asked of the
+        // attributes too. What no value of the event has is not found.
+        None => some_search(q, Searched::All, values) && (other(q, "full_text_tags"@) ==> (
+        some_search(q, Searched::Message, values) || unsaid_in(q, None, "*:"@, at))),
         // "Nothing says whether `message:` searches the words of the message, as
         // free text does, or compares its whole value, as an attribute does."
         Some(name) => if name == "message"@ && !other(q, "message_search"@) {

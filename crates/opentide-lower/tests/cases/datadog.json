@@ -4375,5 +4375,43 @@
     "datadog:full_text_tags": 0
    }
   }
+ },
+ {
+  "name": "star_field_keeps_what_the_message_has",
+  "query": "*:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the page searches all log attributes and the message: https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "message": "prod"
+    }
+   },
+   {
+    "fields": {
+     "@env": "prod"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 1
+   },
+   "boxes": {
+    "*:": {
+     "else": false
+    }
+   }
+  }
  }
 ]
