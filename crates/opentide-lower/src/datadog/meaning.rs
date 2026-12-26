@@ -814,7 +814,10 @@ pub open spec fn free_letters(q: Asked, term: Seq<Letter>, at: ByteSpan) -> bool
 
 // ---- Values of a field
 /// Whether what a clause reads is one of some texts. `at` is where the query
-/// writes them: the term, or the group of values.
+/// writes them, and what a box is asked of: the whole clause where one value or
+/// one group is all that the field has, as in `*:prod`, and else the place of the
+/// term or the group inside the outer group. Before a `!` it is the place of the
+/// whole term, though the texts are only what stands before the `!`.
 pub open spec fn matched(
     q: Asked,
     field: Option<Text>,
@@ -856,7 +859,7 @@ pub ghost enum Leaf {
     Plain,
     /// `*`: "the field is there".
     Presence,
-    /// A text, then `!` and more, "which Datadog reads as NOT".
+    /// A text, then `!` and more. What that does is open.
     Bang,
     /// A form that the APIs refuse, or that no page describes.
     Odd,

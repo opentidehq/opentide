@@ -590,7 +590,7 @@ pub enum Leaf {
     Plain,
     /// `*`: the field is there.
     Presence,
-    /// A value, then `!` and more, which Datadog reads as NOT.
+    /// A text, then `!` and more. What that does is open.
     Bang,
     /// A form that the APIs refuse, or that no page describes.
     Odd,

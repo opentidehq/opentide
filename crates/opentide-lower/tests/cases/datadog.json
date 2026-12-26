@@ -4452,5 +4452,82 @@
     "datadog:full_text_tags": 0
    }
   }
+ },
+ {
+  "name": "a_star_before_a_bang_asks_whether_the_field_is_there",
+  "query": "@a:*!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "x"
+    }
+   },
+   {
+    "fields": {
+     "@a": "v"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_value": 0
+   }
+  }
+ },
+ {
+  "name": "a_bang_that_separates_words_keeps_them_side_by_side",
+  "query": "alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "beta alpha"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 2,
+    "datadog:term_words": 0
+   }
+  }
+ },
+ {
+  "name": "a_bang_that_separates_words_may_let_them_stand_apart",
+  "query": "alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "beta alpha"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 2,
+    "datadog:term_words": 1
+   }
+  }
  }
 ]
