@@ -899,8 +899,7 @@ pub open spec fn has_one(q: Asked, term: Seq<Letter>, phrase: bool) -> bool {
 pub open spec fn has_both(q: Asked, term: Seq<Letter>) -> bool {
     let sides = sides(term, term.len());
     if !other(q, "glued_and"@) {
-        forall|k: int|
-            0 <= k < sides.len() ==> has_one(q, #[trigger] sides[k], quoted(sides[k]))
+        forall|k: int| 0 <= k < sides.len() ==> has_one(q, #[trigger] sides[k], quoted(sides[k]))
     } else if wild(term) {
         has_pattern(q, Searched::Message, term)
     } else {
