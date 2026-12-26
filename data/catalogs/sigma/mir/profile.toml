@@ -143,7 +143,7 @@ reason = "The specification links several fields of a `value_count` by AND, and 
 
 [[open]]
 name = "repeated_event"
-reason = "Sigma does not say whether an event that two rules match, or two conditions of one rule, gives its value once or each time, where `value_sum`, `value_avg`, `value_median` or `value_percentile` takes the values of the events together."
+reason = "Sigma does not say whether an event that two rules match, or two conditions of one rule, gives its value once for each group and value, or each time, where `value_sum`, `value_avg`, `value_median` or `value_percentile` takes the values of the events together."
 
 [[open]]
 name = "same_event"

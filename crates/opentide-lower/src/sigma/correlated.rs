@@ -531,9 +531,9 @@ pub open spec fn adds_up(kind: Text) -> bool {
 
 /// Whether an event gives a value once, however often the rules of the correlation match it. "Sigma
 /// does not say whether an event that two rules match, or two conditions of one rule, gives its
-/// value once or each time" (`repeated_event`). What another correlation found is no event, and
-/// always gives its own. Where one of the rules is a correlation this is not asked, so there an
-/// event that two plain rules match gives its value for each.
+/// value once for each group and value, or each time" (`repeated_event`). What another correlation
+/// found is no event, and always gives its own. Where one of the rules is a correlation this is not
+/// asked, so there an event that two plain rules match gives its value for each.
 pub open spec fn once(e: Env, rules: Rules, of: Correlation) -> bool {
     &&& of.kind matches Some(kind) && adds_up(kind.text@)
     &&& forall|n: int| 0 <= n < of.rules@.len() ==> #[trigger] inner(rules, of, n) is None
@@ -552,6 +552,7 @@ pub open spec fn one_event(a: Value, b: Value) -> bool {
 
 /// Whether two hits give a sum the same: one event, in one group, with one value. An alias can give
 /// two rules a field each, and then one event gives two groups its value, or one group two values.
+/// Two fields that hold one value give it once: nobody says so, but it is the value that repeats.
 pub open spec fn give_the_same(e: Env, rules: Rules, of: Correlation, a: Hit, b: Hit) -> bool {
     &&& one_event(a.id, b.id)
     &&& forall|i: int|

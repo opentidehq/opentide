@@ -1604,7 +1604,7 @@ pub proof fn lemma_keep_first(
     assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
 }
 
-/// The first row of each value of a term, where a row without one stands alone.
+/// The first row of each key that some terms are, where a row without one stands alone.
 pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Seq<Term>, p: means::Plan)
     requires
         says_plan(j, p),

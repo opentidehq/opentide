@@ -4144,6 +4144,101 @@
   ]
  },
  {
+  "name": "value_sum counts both values that an alias gives one event",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  timespan: 1m\n  aliases:\n    n:\n      p: bin\n      q: bout\n  condition:\n    eq: 201\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "bin": 100,
+     "bout": 101
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1
+   }
+  },
+  "ids": [
+   "a",
+   "a"
+  ]
+ },
+ {
+  "name": "value_sum counts one value of an event once, though an alias finds it in two fields",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  timespan: 1m\n  aliases:\n    n:\n      p: bin\n      q: bout\n  condition:\n    eq: 100\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "bin": 100,
+     "bout": 100
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "value_sum counts an event once in each group of two keys",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  group-by:\n    - ip\n    - u\n  timespan: 1m\n  aliases:\n    ip:\n      p: src\n      q: dst\n    u:\n      p: u1\n      q: u2\n  condition:\n    eq: 600\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "src": "g",
+     "dst": "g",
+     "u1": "k",
+     "u2": "l",
+     "n": 600
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1
+   }
+  },
+  "ids": [
+   "a",
+   "a"
+  ]
+ },
+ {
   "name": "value_sum counts an event without a group once",
   "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  group-by:\n    - ip\n  timespan: 1m\n  condition:\n    gt: 1000\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
   "covers": [
