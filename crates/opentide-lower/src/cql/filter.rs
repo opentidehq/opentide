@@ -5,6 +5,8 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
 
+use vstd::prelude::verus_verify;
+
 use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Predicate, Term, Why};
 use crate::words::{As, Case, Dialect, Span, Truth, Wildcards};
 
@@ -15,6 +17,7 @@ use super::{Columns, DEPTH, Event, Flow, KEPT, Lowerer};
 pub(super) const RAW: &str = "@rawstring";
 
 /// A filter as a predicate, with the columns its named groups add.
+#[verus_verify]
 pub(super) struct Cond {
     pub test: Predicate,
     pub extracts: Vec<(String, Term)>,
@@ -128,7 +131,7 @@ impl Lowerer<'_> {
     /// A stage that is a filter.
     pub(super) fn filter_step(&mut self, filter: &reading::Filter, flow: &mut Flow) {
         let at = filter.at;
-        let cond = self.condition(filter, &flow.cols);
+        let cond = self.tested(filter, &flow.cols);
         self.node(flow, at, |plan| plan.filter(cond.test));
         self.extract(flow, cond.extracts, at);
     }

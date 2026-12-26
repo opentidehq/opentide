@@ -9,7 +9,6 @@ use crate::form::{Choice, Constant, From, Keys, Limit, Order, Predicate, Term, W
 use crate::words::{Dir, Place};
 use vstd::prelude::*;
 
-use super::expr::Ty;
 use super::filter::RAW;
 use super::names::Names;
 use super::values::plain_pattern;
@@ -140,8 +139,8 @@ impl Lowerer<'_> {
                 return self.run(&call, flow, at);
             }
         }
-        let (value, ty) = self.value(&assignment.value, &flow.cols);
-        self.set(flow, at, &name, value, ty == Ty::Num);
+        let (value, number) = self.valued(&assignment.value, &flow.cols);
+        self.set(flow, at, &name, value, number);
     }
 
     /// `rename()`, of one field or of pairs.
@@ -295,7 +294,7 @@ impl Lowerer<'_> {
             return self.box_call(call, flow, at);
         }
         for name in names {
-            let (value, ty) = self.arg_value(&value, &flow.cols);
+            let (value, number) = self.argued(&value, &flow.cols);
             let (old, numeric) = self.read(&name, &flow.cols, at);
             let term = Term::call("coalesce", vec![old, value]);
             let term = if empty {
@@ -304,7 +303,7 @@ impl Lowerer<'_> {
                 term
             };
             let term = self.at(term, at);
-            flow.cols.set(&name, numeric && ty == Ty::Num);
+            flow.cols.set(&name, numeric && number);
             self.node(flow, at, |plan| plan.map(vec![(stored(&name), term)]));
         }
     }

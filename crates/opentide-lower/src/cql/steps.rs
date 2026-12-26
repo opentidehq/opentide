@@ -29,10 +29,10 @@ use super::flow::sets::*;
 #[cfg(verus_keep_ghost)]
 use super::flow::{self, assigns, each_by};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, column_of, field, is_number};
+use super::meaning::{Asked, column_of, field};
 #[cfg(verus_keep_ghost)]
 use super::stages::Event;
-use super::{Columns, Flow, Lowerer};
+use super::{Flow, Lowerer};
 
 /// A field that a stage sets.
 #[verus_verify]
@@ -69,17 +69,6 @@ fn is_there(term: &Term) -> bool {
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// The column that holds a field, and whether it is a number.
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            flow::worth_there(self.plans(), self.query@, cols.layout(), r.0, |q: Asked| field(q, name@)),
-            forall|q: Asked| q.cols == cols.layout() && r.1 ==> #[trigger] is_number(q, name@),
-    )]
-    pub(super) fn field(&self, name: &str, cols: &Columns, at: ByteSpan) -> (Term, bool) {
-        self.read(name, cols, at)
-    }
-
     /// The plan with one more node on top of it, at its place.
     #[verus_spec(r =>
         ensures
