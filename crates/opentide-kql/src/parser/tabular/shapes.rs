@@ -539,8 +539,7 @@ pub(super) fn facet(p: &mut P<'_>) -> K {
     K::FACET_OPERATOR
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
+/// `partition hint.strategy=native by k in dynamic([1]) (take 1)`
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -552,18 +551,37 @@ pub(super) fn facet(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn partition(p: &mut P<'_>) -> K {
+    proof! {
+        lemma_partition(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     p.bump();
     hint_options(p);
     p.expect(K::BY_KW);
     p.expect_name_at(Place::Read);
+    partition_rest(p);
+    K::PARTITION_OPERATOR
+}
+
+/// What follows `partition by k`: `in` and the keys, then the operators.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::partition_rest(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 34nat,
+)]
+fn partition_rest(p: &mut P<'_>) {
+    proof! {
+        reveal(g::partition_rest);
+        reveal(g::dynamic);
+        reveal(g::table_call);
+        reveal(g::paren_subquery);
+        p.0.lemma_length();
+    }
     if p.eat(K::IN_KW) {
-        if p.at(K::DYNAMIC_KW) && matches!(p.nth(1), K::L_PAREN) {
-            expr::dynamic_literal(p);
-        } else if p.call_at(0) {
-            table_call(p, false);
-        } else {
-            p.expected("a call or a dynamic list");
-        }
+        partition_keys(p);
     }
     if p.at(K::L_BRACE) {
         p.bump();
@@ -572,7 +590,30 @@ pub(super) fn partition(p: &mut P<'_>) -> K {
     } else {
         paren_subquery(p);
     }
-    K::PARTITION_OPERATOR
+}
+
+/// What follows `partition by k in`: a `dynamic` list, or a call.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::partition_keys(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 8nat,
+)]
+fn partition_keys(p: &mut P<'_>) {
+    proof! {
+        reveal(g::dynamic);
+        reveal(g::table_call);
+        p.0.lemma_length();
+    }
+    if p.at(K::DYNAMIC_KW) && matches!(p.nth(1), K::L_PAREN) {
+        expr::dynamic_literal(p);
+    } else if p.call_at(0) {
+        table_call(p, false);
+    } else {
+        p.expected("a call or a dynamic list");
+    }
 }
 
 // unproved(pending #5185)
@@ -798,6 +839,26 @@ proof fn lemma_facet(t: Seq<Tok>, i: int)
     reveal(g::items);
     reveal(g::paren_subquery);
     reveal(g::stage);
+}
+
+proof fn lemma_partition(t: Seq<Tok>, i: int)
+    ensures
+        g::partition_(t, i) == (if g::on(t, i, K::PARTITION_KW) {
+            match g::then(t, g::hint_options(t, i + 1), K::BY_KW) {
+                Some(n) => if g::ahead(t, i, n) && g::named(t, n, Place::Read) {
+                    g::partition_rest(t, g::past_name(t, n))
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::partition_);
+    reveal(g::hint_options);
+    reveal(g::partition_rest);
 }
 
 } // verus!

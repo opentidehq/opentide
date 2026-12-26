@@ -290,6 +290,71 @@ pub open spec fn mv_item(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+// ---- `partition`
+/// `"partition" hint_option* "by" NAME partition_rest`
+#[verifier::opaque]
+pub open spec fn partition_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::PARTITION_KW) {
+        match then(t, hint_options(t, i + 1), K::BY_KW) {
+            Some(n) => if ahead(t, i, n) && named(t, n, Place::Read) {
+                partition_rest(t, past_name(t, n))
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `partition_rest: ("in" partition_keys)? partition_body`
+#[verifier::opaque]
+pub open spec fn partition_rest(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 34nat,
+{
+    if !on(t, i, K::IN_KW) {
+        partition_body(t, i)
+    } else {
+        match partition_keys(t, i + 1) {
+            Some(b) => if ahead(t, i, b) {
+                partition_body(t, b)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// `partition_keys: dynamic | table_call`, the keys to partition by: a list,
+/// or a call that returns them.
+pub open spec fn partition_keys(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 8nat,
+{
+    if on(t, i, K::DYNAMIC_KW) && on(t, i + 1, K::L_PAREN) {
+        dynamic(t, i)
+    } else if any_name(t, i) && on(t, past_name(t, i), K::L_PAREN) {
+        table_call(t, i, false)
+    } else {
+        None
+    }
+}
+
+/// `partition_body: "{" tabular "}" | "(" subquery ")"`: a table of its own,
+/// or operators alone.
+pub open spec fn partition_body(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 33nat,
+{
+    if on(t, i, K::L_BRACE) {
+        then(t, table(t, i + 1), K::R_BRACE)
+    } else {
+        paren_subquery(t, i)
+    }
+}
+
 // ---- Not stated yet (#5185)
 /// One level of `top-nested`.
 pub uninterp spec fn top_nested_clause(t: Seq<Tok>, i: int) -> Option<int>;
@@ -305,9 +370,6 @@ pub uninterp spec fn series_aggregate(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// `render`.
 pub uninterp spec fn render_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `partition`.
-pub uninterp spec fn partition_(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// `scan`.
 pub uninterp spec fn scan_(t: Seq<Tok>, i: int) -> Option<int>;

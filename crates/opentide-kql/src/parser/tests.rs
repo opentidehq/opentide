@@ -1585,6 +1585,38 @@ fn mv_expand_and_mv_apply_take_what_their_rules_say() {
     );
 }
 
+/// The edges of `partition`, with the verdicts of Kusto's parser: `by` and one
+/// name, `in` with a list or a call, and a table in braces or operators in
+/// parentheses.
+#[test]
+fn partition_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | partition by a (take 1 | count)",
+            "T | partition by ['a'] (take 1)",
+            "T | partition hint.strategy=native by a { U | take 1 } | count",
+            "T | partition by k in dynamic([1]) { U }",
+            "T | partition by k in f(1) (take 1)",
+        ],
+        &[
+            "T | partition a (take 1)",
+            "T | partition by (take 1)",
+            "T | partition by where (take 1)",
+            "T | partition by a, b (take 1)",
+            "T | partition hint.x=1 by a (take 1)",
+            "T | partition by a",
+            "T | partition by a take 1",
+            "T | partition by a ()",
+            "T | partition by a {}",
+            "T | partition by a { U",
+            "T | partition by k in U (take 1)",
+            "T | partition by k in (1, 2) (take 1)",
+            "T | partition by k in materialize(U) (take 1)",
+            "T | partition by k in dynamic([1])",
+        ],
+    );
+}
+
 #[test]
 fn a_name_in_parentheses_starts_a_value() {
     verdicts(
