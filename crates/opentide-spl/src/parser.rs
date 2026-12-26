@@ -14,7 +14,7 @@ mod table;
 use crate::grammar as g;
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_parse::{CompletedMarker, Grammar, Input, Parse, Parser, build};
+use opentide_parse::{CompletedMarker, Grammar, Input, Parse, Marker, Parser, build};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{Cursor, Tok, group_follows};
 use vstd::prelude::*;
@@ -151,6 +151,22 @@ pub(crate) fn folded(word: &str) -> Folded<'_> {
 )]
 pub(super) fn at_word(p: &Parser<'_>, text: &str) -> bool {
     on(p, 0, K::IDENT) && is(p.current_text(), text)
+}
+
+/// Opens a node and consumes the current token as `kind`, its first.
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@.steps(old(p)@))]
+#[inline]
+pub(super) fn begin(p: &mut Parser<'_>, kind: K) -> Marker {
+    let m = p.start();
+    p.bump_as(kind.raw());
+    m
+}
+
+/// Closes the node as `node`.
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@ == old(p)@)]
+#[inline]
+pub(super) fn end(p: &mut Parser<'_>, m: Marker, node: K) -> CompletedMarker {
+    m.complete(p, node.raw())
 }
 
 /// Consumes the current token as `kind`, in a node of `node`.

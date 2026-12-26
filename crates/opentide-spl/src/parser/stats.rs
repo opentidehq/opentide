@@ -6,7 +6,7 @@
 
 use super::expr;
 use super::search;
-use super::{close, eat, is, kind, leaf, on, reserved};
+use super::{begin, close, eat, end, is, kind, leaf, on, reserved};
 #[cfg(verus_keep_ghost)]
 use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
@@ -788,13 +788,12 @@ fn leading_options(p: &mut Parser<'_>) {
         final(p)@.left() < old(p)@.left(),
 )]
 fn by_clause(p: &mut Parser<'_>, chart: bool, options_lead: bool) {
-    let m = p.start();
-    p.bump_as(K::BY_KW.raw());
+    let m = begin(p, K::BY_KW);
     if options_lead {
         leading_options(p);
     }
     by_fields(p, chart);
-    m.complete(p, K::BY_CLAUSE.raw());
+    end(p, m, K::BY_CLAUSE);
 }
 
 /// The fields of `by`, and the options among them.
@@ -967,8 +966,7 @@ fn over_clause(p: &mut Parser<'_>) {
         let ghost t = p@.toks;
         let ghost at = p@.pos;
     }
-    let m = p.start();
-    p.bump_as(K::OVER_KW.raw());
+    let m = begin(p, K::OVER_KW);
     list_commas(p, false);
     proof! {
         w::lemma_comma_run(t, at + 1);
@@ -977,7 +975,7 @@ fn over_clause(p: &mut Parser<'_>) {
         p.error("expected a field after `over`");
     }
     options_and_commas(p);
-    m.complete(p, K::OVER_CLAUSE.raw());
+    end(p, m, K::OVER_CLAUSE);
 }
 
 /// `where count in top5`, `where sum < 10`, at the end of a chart, with the
@@ -993,14 +991,13 @@ fn over_clause(p: &mut Parser<'_>) {
         final(p)@.left() < old(p)@.left(),
 )]
 fn chart_where(p: &mut Parser<'_>) {
-    let m = p.start();
-    p.bump_as(K::WHERE_KW.raw());
+    let m = begin(p, K::WHERE_KW);
     if options_and_commas(p) && at_stage_end(p) {
-        m.complete(p, K::CHART_WHERE.raw());
+        end(p, m, K::CHART_WHERE);
         return;
     }
     picked(p);
-    m.complete(p, K::CHART_WHERE.raw());
+    end(p, m, K::CHART_WHERE);
 }
 
 /// The aggregate, the comparison and the options after them.
@@ -1009,7 +1006,7 @@ fn chart_where(p: &mut Parser<'_>) {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        eats(final(p)@, old(p)@, gs::picked(old(p)@.toks, old(p)@.pos)),
+        final(p)@.reads(old(p)@, gs::picked(old(p)@.toks, old(p)@.pos)),
 )]
 fn picked(p: &mut Parser<'_>) {
     subject(p);
@@ -1293,7 +1290,6 @@ pub(crate) open spec fn geo_name(name: Seq<char>) -> bool {
         final(p)@.left() < old(p)@.left(),
 )]
 pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
-    let m = p.start();
     let (family, keyword) =
         if name == "chart" || name == "timechart" || name == "sichart" || name == "sitimechart" {
             (Family::Chart, K::CHART_KW)
@@ -1302,12 +1298,12 @@ pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
         } else {
             (Family::Stats, K::STATS_KW)
         };
-    p.bump_as(keyword.raw());
+    let m = begin(p, keyword);
     // `stats` with no arguments at all is accepted (it keeps every row).
     if !(matches!(family, Family::Stats) && at_stage_end(p)) {
         stats_arguments(p, family);
     }
-    m.complete(p, K::STATS_COMMAND.raw());
+    end(p, m, K::STATS_COMMAND);
 }
 
 /// What follows the command of the stats family: aggregates and clauses.
@@ -1586,11 +1582,10 @@ fn where_search(p: &mut Parser<'_>) {
         final(p)@.left() < old(p)@.left(),
 )]
 pub(super) fn tstats_command(p: &mut Parser<'_>) {
-    let m = p.start();
-    p.bump_as(K::TSTATS_KW.raw());
+    let m = begin(p, K::TSTATS_KW);
     counted(p);
     narrowed(p);
-    m.complete(p, K::TSTATS_COMMAND.raw());
+    end(p, m, K::TSTATS_COMMAND);
 }
 
 /// The aggregates of `tstats`, with the options before and after them.
