@@ -747,6 +747,22 @@ fn a_box_is_asked_of_the_outermost_list_that_is_under_any() {
     assert!(!expands.iter().any(|n| n["node"] == "expand"), "{module}");
 }
 
+/// `group` gathers its fields from one event. A box around it is asked of each
+/// whole list: unnested one by one they would make a row of every pair.
+#[test]
+fn a_box_around_a_group_pairs_none_of_its_fields() {
+    let inner = "group(principal.ip, about.ip, principal.hostname)";
+    let module = module_of(&past_ten("principal.q", inner));
+    let of = having(&module, "box");
+    assert_eq!(of.len(), 1, "{module}");
+    assert_eq!(
+        asked_of(of[0]),
+        ["principal.ip", "about", "principal.hostname", inner]
+    );
+    let nodes = having(&module, "node");
+    assert!(!nodes.iter().any(|n| n["node"] == "expand"), "{module}");
+}
+
 /// Past ten levels too, a list is read as the query reads it: by the element
 /// that an `any` around it is on, by its outermost list where it is under `any`
 /// itself, and whole where a function takes a list. Elsewhere it is unnested.
