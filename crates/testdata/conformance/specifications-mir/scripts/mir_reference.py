@@ -1399,7 +1399,7 @@ class Run:
     def node_expand(self, node: dict, outer: Scope | None) -> list[Tuple]:
         out, entries = [], self.option(node.get("maps"), "one") == "entries"
         for row, behind in self.plan(node["input"], outer):
-            lists = [one_value(column(row, name)) for name, _ in node["columns"]]
+            lists = [column(row, name) for name, _ in node["columns"]]
             lists = [[{k: v} for k, v in x.items()] if isinstance(x, dict) and entries else x for x in lists]
             missing = all(x is MISSING for x in lists)
             lists = [[] if x is MISSING else listed(x) for x in lists]
