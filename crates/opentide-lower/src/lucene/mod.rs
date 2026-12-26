@@ -68,6 +68,7 @@ use crate::pattern::views;
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 use crate::texts::address::{is_odd_address, odd_network};
+use crate::texts::loose::{Loose, begins_with, in_maths, loose, plain_number};
 use crate::texts::number::is_past;
 use crate::texts::time::iso;
 #[cfg(verus_keep_ghost)]
@@ -732,17 +733,6 @@ pub enum Taken {
     No,
     /// It finds it too complex, or that is not checked.
     Unsure,
-}
-
-/// How the index reads a text beside a date that no format of ours reads.
-#[verus_verify]
-pub enum Loose {
-    /// As a number of milliseconds.
-    Millis(i64),
-    /// As a time in some way that is not followed.
-    Index,
-    /// As none.
-    Never,
 }
 
 /// What a text is to a field: a literal, and what it may stand for. `None` for
@@ -3102,7 +3092,7 @@ fn graylog_keeps(name: &str) -> (Kept, Option<(Kept, Unknown)>) {
         return (Kept::Folded, None);
     }
     // Of the index, or of the server that took the message.
-    if same(name, "streams") || begins(name, "_") || begins(name, "gl2_") {
+    if same(name, "streams") || begins_with(name, "_") || begins_with(name, "gl2_") {
         return (Kept::Other, None);
     }
     let other = match schemed(name) {
@@ -3138,17 +3128,6 @@ fn schemed(name: &str) -> Schemed {
 )]
 pub(crate) fn is_wildcard(name: &str) -> bool {
     opentide_ecs::field(name).is_some_and(|field| field.type_name == "wildcard")
-}
-
-/// Whether a text begins with another.
-// unproved(library): Verus has no specification of `str::starts_with` for a text
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::begins(text@, with@),
-)]
-fn begins(text: &str, with: &str) -> bool {
-    text.starts_with(with)
 }
 
 /// Whether a text has no character.
@@ -4008,7 +3987,7 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
         read_as(r, meaning::fraction(text@)),
 )]
 fn fraction(text: &str) -> Read {
-    let plain = unsuffixed(&trimmed(text));
+    let plain = plain_number(&trimmed(text));
     match number(&plain) {
         // The index may keep the 24 bits of a `float`.
         Some(it) => {
@@ -4084,65 +4063,12 @@ pub(crate) fn many_digits(text: &str) -> bool {
 }
 
 /// A text without the blanks around it.
-// unproved(library): what Unicode calls white space
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r@ == meaning::trimmed(text@),
 )]
 fn trimmed(text: &str) -> String {
     text.trim().to_owned()
-}
-
-/// A number without the suffix that Java reads after one.
-// unproved(vendor): how Java reads a number, which the measured cases hold
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r@ == meaning::unsuffixed(text@),
-)]
-fn unsuffixed(text: &str) -> String {
-    let plain = text.strip_suffix(['d', 'D', 'f', 'F']);
-    let plain = plain.filter(|t| !t.starts_with("0x"));
-    plain.unwrap_or(text).to_owned()
-}
-
-/// Whether a text is from `now`, or has date math in it.
-// unproved(library): Verus has no specification of a search for a text
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::has_maths(text@),
-)]
-fn has_maths(text: &str) -> bool {
-    text.starts_with("now") || text.contains("||")
-}
-
-/// How the index reads a text beside a date that no format of ours reads.
-// unproved(vendor): measured on Elasticsearch, which the cases hold
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::loose_in(text@),
-)]
-fn loose(text: &str) -> Loose {
-    let digits = text.trim_start_matches('-');
-    if text.starts_with('-') && digits.len() == 4 {
-        // A year before the first.
-        return Loose::Index;
-    }
-    let whole = digits.bytes().all(|b| b.is_ascii_digit());
-    if !digits.is_empty() && whole {
-        // Milliseconds, but for the four digits of a year.
-        return text.parse().map_or(Loose::Index, Loose::Millis);
-    }
-    let parted = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-    let begun = digits.len() > 4 && digits.bytes().take(4).all(|b| b.is_ascii_digit());
-    if begun || has_maths(text) || parted {
-        Loose::Index
-    } else {
-        Loose::Never
-    }
 }
 
 /// A regular expression whose groups have no options: a `?` after a parenthesis is
@@ -4223,7 +4149,7 @@ fn stamp(text: &str) -> Read {
     match iso(text) {
         Some(iso) => reads(&iso, true, Ty::Time),
         None => {
-            if has_maths(text) {
+            if in_maths(text) {
                 reads(text, true, Ty::Time)
             } else {
                 None
@@ -4239,8 +4165,8 @@ mod tests {
     use opentide_lucene::Dialect;
 
     use super::{
-        Loose, Schemed, Taken, begins, has_maths, held, is_wildcard, iso, loose, lowered, parsed,
-        profile, schemed, taken, tell, trimmed, unsuffixed,
+        Schemed, Taken, held, is_wildcard, iso, lowered, parsed, profile, schemed, taken, tell,
+        trimmed,
     };
     use crate::seal::{Connective, Place};
     use crate::session::{Refused, Session};
@@ -4280,14 +4206,6 @@ mod tests {
         assert!(held(&mut s, inner, call, Some(10), false).is_some());
         let of = vec![(10, 13), (18, 21)];
         assert_eq!(told(&s), [((10, 21), Connective::All, of)]);
-    }
-
-    #[test]
-    fn a_name_begins_with_a_text() {
-        assert!(begins("_id", "_"));
-        assert!(begins("gl2_source_input", "gl2_"));
-        assert!(!begins("source_ip", "_"));
-        assert!(!begins("a_gl2_b", "gl2_"));
     }
 
     #[test]
@@ -4331,43 +4249,8 @@ mod tests {
     }
 
     #[test]
-    fn java_reads_a_suffix_after_a_number() {
+    fn a_text_loses_the_blanks_around_it() {
         assert_eq!(trimmed(" 1.5\t"), "1.5");
-        for (text, number) in [
-            ("1.5d", "1.5"),
-            ("1F", "1"),
-            ("1.5", "1.5"),
-            ("0x1f", "0x1f"),
-            ("1dd", "1d"),
-        ] {
-            assert_eq!(unsuffixed(text), number, "{text}");
-        }
-    }
-
-    #[test]
-    fn date_math_is_from_now_or_after_two_bars() {
-        for of in ["now", "now-1d", "2024-01-01||/d"] {
-            assert!(has_maths(of), "{of}");
-        }
-        for not in ["2024-01-01", "a now", "a|b", ""] {
-            assert!(!has_maths(not), "{not}");
-        }
-    }
-
-    #[test]
-    fn a_text_that_is_no_date_may_still_be_a_time() {
-        for (text, millis) in [("12345", 12345), ("-12345", -12345), ("1", 1)] {
-            assert!(
-                matches!(loose(text), Loose::Millis(n) if n == millis),
-                "{text}"
-            );
-        }
-        for index in ["-2024", "99999999999999999999", "2024-1-1", "1.5", "now-1d"] {
-            assert!(matches!(loose(index), Loose::Index), "{index}");
-        }
-        for never in ["abc", "20-01"] {
-            assert!(matches!(loose(never), Loose::Never), "{never}");
-        }
     }
 
     #[test]

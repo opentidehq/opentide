@@ -7,6 +7,7 @@
 //! definition here has is no reading: the lowering then asks the index.
 
 pub mod address;
+pub mod loose;
 pub mod number;
 pub mod time;
 pub mod words;

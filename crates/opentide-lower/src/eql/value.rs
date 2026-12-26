@@ -24,11 +24,12 @@ use crate::form::{Constant, Duration, Term};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{
     self, Stands, Written, all_stand, beside, boolean_in, date_in, is_address, is_dated,
-    is_version, itself, moved, moves_in, number_in, some, stands, text_of, time_in, when,
+    is_version, itself, moved, moves_in, network_beside, number_in, some, stands, text_of, time_in,
+    when,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, each, plainly, says_function, says_term, terms_say};
-use crate::texts::address::addressed;
+use crate::texts::address::{addressed, is_odd_address};
 use crate::texts::number::{Number, double, in_versions, number as text_number};
 #[cfg(verus_keep_ghost)]
 use crate::texts::time::steps;
@@ -212,7 +213,7 @@ fn text_beside_any(says: &str) -> Vec<Reading> {
         let ghost numbers = some(match number_in(says@) { Some(n) => Some(Stands::Value(n)), None => None });
         let ghost booleans = some(match boolean_in(says@) { Some(is) => Some(Stands::Value(Value::Bool(is))), None => None });
         let ghost dates = when(is_dated(says@), time_in(says@));
-        let ghost addresses = when(is_address(says@), Stands::Network(says@));
+        let ghost addresses = network_beside(says@);
         let ghost versions = when(is_version(says@), Stands::Version);
     }
     proof_with! { Ghost(first), Ghost(numbers) }
@@ -222,13 +223,8 @@ fn text_beside_any(says: &str) -> Vec<Reading> {
     let at = if dated(says) { Some(time(says)) } else { None };
     proof_with! { Ghost(first + numbers + booleans), Ghost(dates) }
     push(&mut all, at);
-    let address = if addressed(says) {
-        Some(network_of(says))
-    } else {
-        None
-    };
     proof_with! { Ghost(first + numbers + booleans + dates), Ghost(addresses) }
-    push(&mut all, address);
+    push(&mut all, network_in(says));
     let version = if in_versions(says) {
         Some(version())
     } else {
@@ -240,6 +236,24 @@ fn text_beside_any(says: &str) -> Vec<Reading> {
         assert(first + numbers + booleans + dates + addresses + versions =~= beside(of, Ty::Unknown));
     }
     all
+}
+
+/// The addresses of a text beside a field whose type nobody gave.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(one) => network_beside(says@).len() == 1 && stands(one, network_beside(says@)[0]),
+            None => network_beside(says@).len() == 0,
+        },
+)]
+fn network_in(says: &str) -> Option<Reading> {
+    if addressed(says) {
+        Some(network_of(says))
+    } else if is_odd_address(says) {
+        Some(unread())
+    } else {
+        None
+    }
 }
 
 /// One reading more, where there is one.

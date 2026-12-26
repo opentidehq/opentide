@@ -31,6 +31,7 @@ use crate::kuery::meaning::{
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::address::one_address;
 #[cfg(verus_keep_ghost)]
+pub use crate::texts::loose::{begins, has_maths, loose_in, unsuffixed};
 pub use crate::texts::number::whole_number;
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::time::iso_in;
@@ -48,6 +49,7 @@ use opentide_semantics::module::{Choice, Op};
 use opentide_semantics::value::{Record, Text, Value, column, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect as Grammar, Span};
+pub use opentide_spec::std_specs::trimmed;
 use vstd::prelude::*;
 
 verus! {
@@ -249,11 +251,6 @@ pub uninterp spec fn of_wildcards(name: Text) -> bool;
 
 /// What the Graylog Schema says of a field: data too.
 pub uninterp spec fn schemed(name: Text) -> Schemed;
-
-/// Whether a text begins with another.
-pub open spec fn begins(text: Text, with: Text) -> bool {
-    text.len() >= with.len() && text.take(with.len() as int) == with
-}
 
 /// How the index keeps a field.
 pub open spec fn kept(q: Asked, name: Text) -> Kept {
@@ -647,20 +644,6 @@ pub open spec fn digits_in(text: Text) -> nat
         }
     }
 }
-
-/// A text without the blanks around it.
-pub uninterp spec fn trimmed(text: Text) -> Text;
-
-/// The number without the suffix that Java reads after one: `5d`, `5f`.
-pub uninterp spec fn unsuffixed(text: Text) -> Text;
-
-/// Whether a text is "from `now`" or has date math in it.
-pub uninterp spec fn has_maths(text: Text) -> bool;
-
-/// How the index reads a text beside a date that is none as `date_in` has them: a
-/// whole number is milliseconds. So is a number with a fraction, which is left
-/// to the index to read: `7.0` and `7.9` find the seventh millisecond.
-pub uninterp spec fn loose_in(text: Text) -> Loose;
 
 /// "The index reads a text as one of the field's type."
 pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {

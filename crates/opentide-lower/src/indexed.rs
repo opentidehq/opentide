@@ -228,14 +228,23 @@ pub open spec fn unknown_beside(of: Written) -> Seq<Stands> {
                 Some(is) => Some(Stands::Value(Value::Bool(is))),
                 None => None,
             },
-        ) + when(is_dated(text), time_in(text)) + when(is_address(text), Stands::Network(text))
-            + when(is_version(text), Stands::Version),
+        ) + when(is_dated(text), time_in(text)) + network_beside(text) + when(is_version(text), Stands::Version),
         _ => seq![Stands::Value(itself(of))] + some(
             match of {
                 Written::Int(n) if n >= 100_000_000_000 => millisecond(n),
                 _ => None,
             },
         ),
+    }
+}
+
+/// The addresses of a text beside a field whose type nobody gave. A network that the index
+/// reads as another than it is written, or refuses, only the index knows.
+pub open spec fn network_beside(text: Text) -> Seq<Stands> {
+    if is_address(text) {
+        seq![Stands::Network(text)]
+    } else {
+        when(odd_address(text), Stands::Unread)
     }
 }
 
