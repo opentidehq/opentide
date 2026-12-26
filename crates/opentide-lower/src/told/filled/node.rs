@@ -133,20 +133,20 @@ pub proof fn lemma_readers(deep: nat, j: formal::Json)
     reveal(form::readers);
 }
 
-/// A reference is read as the element with its name.
+/// An element of a module is read by its name.
 #[verifier::spinoff_prover]
-pub proof fn lemma_referred(r: Readers, m: int)
+pub proof fn lemma_element_read(r: Readers, name: Seq<char>)
     requires
-        0 <= m,
+        name.len() > 0,
     ensures
-        form::term_form(r, referred(m)) == Some(means::Term::Element(reference(m))),
+        form::term_form(r, one("element"@, formal::Json::Str(name))) == Some(
+            means::Term::Element(name),
+        ),
 {
     letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "at" "via"
         "written"];
-    let j = referred(m);
-    let v = formal::Json::Str(reference(m));
-    assert(j == one("element"@, v));
-    lemma_one("element"@, v);
+    let j = one("element"@, formal::Json::Str(name));
+    lemma_one("element"@, formal::Json::Str(name));
     reveal(form::term_form);
     reveal(form::only);
     reveal(form::exactly);
@@ -154,7 +154,18 @@ pub proof fn lemma_referred(r: Readers, m: int)
     assert(keys[0] == "element"@);
     assert(keys.contains("element"@));
     assert(form::only(j, seq!["element"@]));
+}
+
+/// A reference is read as the element with its name.
+pub proof fn lemma_referred(r: Readers, m: int)
+    requires
+        0 <= m,
+    ensures
+        form::term_form(r, referred(m)) == Some(means::Term::Element(reference(m))),
+{
+    assert(referred(m) == one("element"@, formal::Json::Str(reference(m))));
     assert(reference(m).len() > 0);
+    lemma_element_read(r, reference(m));
 }
 
 /// Whether a value can be an argument of a box: it is neither the word for the

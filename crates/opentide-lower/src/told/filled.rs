@@ -54,6 +54,8 @@ mod alike;
 #[cfg(verus_keep_ghost)]
 mod node;
 #[cfg(verus_keep_ghost)]
+mod once;
+#[cfg(verus_keep_ghost)]
 mod shape;
 mod tidy;
 #[cfg(verus_keep_ghost)]
@@ -293,7 +295,6 @@ pub proof fn lemma_row_worth(
     lemma_held(w, given, at, args, h);
     shape::lemma_filling(t, Spot::Term, Seq::empty(), given);
     let v = row_value(w.env, w.module.tokenizers, w.run.now, t, args);
-    let named = filled_with(t, references(args.len()));
     assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, r, here, v) by {
         assert forall|y: means::Term| #[trigger] says_term(r.formal(), y) implies gives(
             w,
@@ -310,16 +311,34 @@ pub proof fn lemma_row_worth(
                 there,
             ) matches Ok(u) && u == v) by {
                 lemma_row_paired(h, there);
-                walk::lemma_term_filled(h, t, deep, row_scope(args), there, Seq::empty(), y);
-                let some = (readers(deep).term)(named)->0;
-                assert(says_term(named, some));
-                let x = row_term(t, args.len());
-                assert(says_term(named, x));
-                let d = choose|d: nat| (#[trigger] readers(d).term)(named) == Some(x);
-                assert((readers(d).term)(named) == Some(x));
+                lemma_walked(h, t, deep, there, y);
             }
         }
     }
+}
+
+/// A term of a tidy row filled with what the walk holds has the row's value.
+proof fn lemma_walked(h: walk::Case, t: formal::Json, deep: nat, there: Scope, y: means::Term)
+    requires
+        walk::held(h),
+        h.row == row_world(h.w.env, h.w.module.tokenizers, h.w.run.now),
+        tidy(t),
+        walk::paired(h, row_scope(h.args), there, Seq::empty()),
+        (readers(deep).term)(filled_with(t, h.of)) == Some(y),
+    ensures
+        term(h.w, y, there) == Ok::<Value, Stop>(
+            row_value(h.w.env, h.w.module.tokenizers, h.w.run.now, t, h.args),
+        ),
+{
+    walk::lemma_term_filled(h, t, deep, row_scope(h.args), there, Seq::empty(), y);
+    let named = filled_with(t, references(h.args.len()));
+    let some = (readers(deep).term)(named)->0;
+    reveal(says_term);
+    assert(says_term(named, some));
+    let x = row_term(t, h.args.len());
+    assert(says_term(named, x));
+    let d = choose|d: nat| (#[trigger] readers(d).term)(named) == Some(x);
+    assert((readers(d).term)(named) == Some(x));
 }
 
 /// The same for a tidy row that is a test.
@@ -489,7 +508,6 @@ pub open spec fn once_value(
 
 /// A tidy row whose one argument is written once has the row's value on the
 /// argument's, and what `absent` says without one.
-// TODO
 pub proof fn lemma_once_worth(
     w: World,
     t: formal::Json,
@@ -510,7 +528,26 @@ pub proof fn lemma_once_worth(
     ensures
         stays_worth(w, r, at, once_value(w.env, w.module.tokenizers, w.run.now, t, v, absent)),
 {
-    assume(false);  // TODO
+    let value = once_value(w.env, w.module.tokenizers, w.run.now, t, v, absent);
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, r, here, value) by {
+        assert forall|y: means::Term| #[trigger] says_term(r.formal(), y) implies gives(
+            w,
+            y,
+            here,
+            value,
+        ) by {
+            reveal(says_term);
+            let deep = choose|deep: nat| (#[trigger] readers(deep).term)(r.formal()) == Some(y);
+            reveal(gives);
+            assert forall|there: Scope| #[trigger] crate::told::alike(there, here) implies (term(
+                w,
+                y,
+                there,
+            ) matches Ok(u) && u == value) by {
+                once::lemma_once_value(w, t, element, argument, at, v, absent, deep, y, there);
+            }
+        }
+    }
 }
 
 } // verus!

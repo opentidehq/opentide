@@ -115,6 +115,29 @@ pub proof fn lemma_part_named(r: Readers, j: formal::Json)
     reveal(form::function_form);
 }
 
+/// The calls that write a large argument once are read by their own forms.
+#[verifier::spinoff_prover]
+pub proof fn lemma_once_named(r: Readers, j: formal::Json)
+    requires
+        get(j, "call"@) matches Some(formal::Json::Str(name)) && (name == "list"@ || name == "get"@
+            || name == "coalesce"@),
+    ensures
+        get(j, "call"@) == Some(formal::Json::Str("list"@)) ==> form::function_form(r, j)
+            == form::plain(j, Function::List),
+        get(j, "call"@) == Some(formal::Json::Str("get"@)) ==> form::function_form(r, j)
+            == form::plain(j, Function::Get),
+        get(j, "call"@) == Some(formal::Json::Str("coalesce"@)) ==> form::function_form(r, j)
+            == form::coalesce_form(r, j),
+{
+    hide(form::plain);
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split"
+        "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor"
+        "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "bin" "date_diff"
+        "date_part" "format_time" "parse_time" "format_number" "parse_json" "to_json" "get"
+        "list"];
+    reveal(form::function_form);
+}
+
 /// Any other function is read the same from two objects that differ in their
 /// terms alone.
 #[verifier::spinoff_prover]
