@@ -157,8 +157,53 @@ proof fn lemma_two_products(a: real, b: real, c: real, d: real)
     ;
 }
 
+/// The error of a square, and what cutting it adds, in whole units.
+proof fn lemma_total(
+    x: real,
+    y: real,
+    reach: real,
+    far: real,
+    half: real,
+    unit: real,
+    off: real,
+    some: bool,
+    lost: bool,
+)
+    requires
+        unit == 2real * half,
+        half > 0real,
+        -2real * reach <= x <= 2real * reach,
+        -unit <= y <= unit,
+        !lost ==> y == 0real,
+        reach <= (far + 1real) * half,
+        !some ==> reach == far * half,
+        off == far + (if some {
+            1real
+        } else {
+            0real
+        }) + (if lost {
+            1real
+        } else {
+            0real
+        }),
+    ensures
+        -(off * unit) <= x + y <= off * unit,
+{
+    let all = far * half;
+    assert((far + 1real) * half == all + half) by (nonlinear_arith)
+        requires
+            all == far * half,
+    ;
+    assert(far * unit == 2real * all && (far + 1real) * unit == 2real * all + unit && (far + 2real)
+        * unit == 2real * all + 2real * unit) by (nonlinear_arith)
+        requires
+            all == far * half,
+            unit == 2real * half,
+    ;
+}
+
 /// A number whose multiple is near that of a whole number is near it.
-proof fn lemma_cut(z: real, t: real, n: int, far: int, unit: real)
+proof fn lemma_cut(z: real, n: int, far: int, unit: real)
     requires
         unit > 0real,
         -(far as real * unit) <= z * unit - n as real * unit <= far as real * unit,
@@ -315,17 +360,16 @@ proof fn lemma_squared(p: Point, s: Spot, r: Spot, far: int, some: bool, lost: b
     ;
     let (fr, mr, nr) = (far as real, m as real, n as real);
     let o = r.off.is() as real;
-    assert((fr + 1real) * h == fr * h + h) by (nonlinear_arith);
-    assert(fr * v == 2real * (fr * h) && nr * v == 2real * (nr * h)) by (nonlinear_arith)
+    let (ar, br) = (a as real, b as real);
+    assert(ar == (cr + ur) * (cr - ur) && br == cr * ur);
+    lemma_total(z * v - ar, ar - mr * v, reach, fr, h, v, o, some, lost);
+    lemma_total(w * v - 2real * br, 2real * (br - nr * h), reach, fr, h, v, o, some, lost);
+    assert(nr * v == 2real * (nr * h)) by (nonlinear_arith)
         requires
             v == 2real * h,
     ;
-    assert((fr + 1real) * v == fr * v + v && (fr + 2real) * v == fr * v + 2real * v)
-        by (nonlinear_arith);
-    assert(-(o * v) <= z * v - mr * v <= o * v);
-    assert(-(o * v) <= w * v - nr * v <= o * v);
-    lemma_cut(z, 0real, m, r.off.is() as int, v);
-    lemma_cut(w, 0real, n, r.off.is() as int, v);
+    lemma_cut(z, m, r.off.is() as int, v);
+    lemma_cut(w, n, r.off.is() as int, v);
 }
 
 } // verus!
@@ -454,7 +498,7 @@ proof fn lemma_first(
             == -(size * u) && 1 * by == by && 0 * by == 0) by (nonlinear_arith);
     }
     lemma_product(far, by);
-    lemma_cut(z, 0real, m, far, b);
+    lemma_cut(z, m, far, b);
 }
 
 /// The point that the squarings have come to lies near that at the angle.
@@ -517,20 +561,30 @@ proof fn lemma_last(n: int, d: int, size: int, k: nat, scale: nat, whole: int, s
     lemma_product(far, dd * t);
     lemma_quotient(xx, tr);
     let (o, fr) = (off(x, k), far as real);
-    assert((o * ur) * (ddr * tr) == nnr * ur) by (nonlinear_arith)
+    assert(nn * u <= far * (dd * t)) by {
+        assert((whole + 0) * (dd * t) == whole * (dd * t));
+    }
+    let by = (dd * t) as real;
+    assert((nn * u) as real <= (far * (dd * t)) as real);
+    assert((far * (dd * t)) as real == fr * by);
+    assert((nn * u) as real == nnr * ur);
+    assert(by == ddr * tr);
+    assert((o * ur) * by == nnr * ur) by (nonlinear_arith)
         requires
+            by == ddr * tr,
             o * tr == xx,
             xx * ddr == nnr,
     ;
-    assert(ddr * tr > 0real) by (nonlinear_arith)
+    assert(by > 0real) by (nonlinear_arith)
         requires
+            by == ddr * tr,
             ddr > 0real,
             tr >= 1real,
     ;
     assert(o * ur <= fr) by (nonlinear_arith)
         requires
-            (o * ur) * (ddr * tr) <= fr * (ddr * tr),
-            ddr * tr > 0real,
+            (o * ur) * by <= fr * by,
+            by > 0real,
     ;
 }
 
