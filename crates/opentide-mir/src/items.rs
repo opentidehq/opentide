@@ -727,8 +727,7 @@ pub(crate) fn items(
         let made = if !a.each && a.order.is_none() {
             match one_item(w, a, ways.len(), n, on) {
                 Ok(one) => {
-                    let mut only = Vec::with_capacity(1);
-                    only.push(one);
+                    let only = vec![one];
                     proof! { assert(all_items(only@) =~= seq![item_of(only@[0])]); }
                     Ok(only)
                 }
