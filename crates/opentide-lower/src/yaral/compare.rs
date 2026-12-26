@@ -39,42 +39,43 @@ use opentide_semantics::spelled::{lemma_open_pred, lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, compared_with, on_texts, test};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::ascii_lower;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::any as some_true;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Key, Order, Record, Text, Value, column as column_of_value, key_lists, key_maps, keys, one,
-    listed, texts, turned, two_to,
+    Key, Order, Record, Text, Value, column as column_of_value, key_lists, key_maps, keys, listed,
+    one, texts, turned, two_to,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Word as _;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::text::ascii_lower;
 use opentide_yaral::reading::{Call, Kind, Part, Sign, Within};
 use vstd::prelude::*;
 
 use super::expr::{is_literal, regex_literal};
-#[cfg(verus_keep_ghost)]
-use super::kinds::{case_json, reads_case};
-#[cfg(verus_keep_ghost)]
-use super::meaning;
 use super::fields::{self, Raw};
-use super::funcs::string_of;
-use super::kinds::{pattern_case, unknown};
-use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::fields::{ends_repeated, raw_of, steps_of, zero_of};
+use super::funcs::string_of;
+use super::kinds::Typed;
+#[cfg(verus_keep_ghost)]
+use super::kinds::{case_json, reads_case};
+use super::kinds::{pattern_case, unknown};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::{Ctx, Lowering};
+use crate::form::Via;
 use crate::form::{
     Agg, Aggregate, Choice, Constant, Keys, Op, Plan, Predicate, Term, Unknown, Value as _, list,
     object, text,
 };
-use crate::form::Via;
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, case_says, compares, dressed, each, each_pair, lemma_absent, lemma_dressed,
-    lemma_dressed_plan, lemma_dressed_term, lemma_plain_options, lemma_test, lemma_there,
-    lemma_usual, nodes::{aggregate_json, is_node, lemma_reference_says, says_aggregate}, op_says,
-    put_in, says, says_plan, says_term, written, each_says,
+    Reads as _, case_says, compares, dressed, each, each_pair, each_says, lemma_absent,
+    lemma_dressed, lemma_dressed_plan, lemma_dressed_term, lemma_plain_options, lemma_test,
+    lemma_there, lemma_usual,
+    nodes::{aggregate_json, is_node, lemma_reference_says, says_aggregate},
+    op_says, put_in, says, says_plan, says_term, written,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
@@ -216,7 +217,14 @@ spec fn operator(sign: Sign) -> means::Op {
 }
 
 /// The test that a comparison of two values is.
-spec fn made_as(t: means::Test, e: Env, sign: Sign, case: words::Case, enums: bool, time: bool) -> bool {
+spec fn made_as(
+    t: means::Test,
+    e: Env,
+    sign: Sign,
+    case: words::Case,
+    enums: bool,
+    time: bool,
+) -> bool {
     &&& t.op == operator(sign)
     &&& taken(e, t.case) == case
     &&& t.convert == if time {
@@ -269,7 +277,13 @@ spec fn passing(
 }
 
 /// A test is what its terms are worth.
-pub(super) proof fn lemma_test_reads(w: World, t: means::Test, at: Scope, v: Value, values: Seq<Value>)
+pub(super) proof fn lemma_test_reads(
+    w: World,
+    t: means::Test,
+    at: Scope,
+    v: Value,
+    values: Seq<Value>,
+)
     requires
         gives(w, t.test, at, v),
         t.values.len() == values.len(),
@@ -284,11 +298,9 @@ pub(super) proof fn lemma_test_reads(w: World, t: means::Test, at: Scope, v: Val
 {
     reveal(tells);
     reveal(gives);
-    assert forall|here: Scope| #[trigger] alike(here, at) implies (opentide_semantics::meaning::pred(
-        w,
-        means::Predicate::Test(t),
-        here,
-    ) matches Ok(u) && (u is True <==> test(w.env, w.module.tokenizers, t, v, values) is True)) by {
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (
+    opentide_semantics::meaning::pred(w, means::Predicate::Test(t), here) matches Ok(u) && (
+    u is True <==> test(w.env, w.module.tokenizers, t, v, values) is True)) by {
         lemma_pred(w, means::Predicate::Test(t), here);
         assert(alike(here.part(0), at));
         assert(alike(here.part(1), at));
@@ -399,7 +411,8 @@ proof fn lemma_outcome_same(
     of: Seq<Value>,
 )
     requires
-        forall|a: Value, b: Value| #[trigger] compare(e, own, t, a, b) == compare(e, other, p, a, b),
+        forall|a: Value, b: Value| #[trigger]
+            compare(e, own, t, a, b) == compare(e, other, p, a, b),
     ensures
         outcome(e, own, t, x, of) == outcome(e, other, p, x, of),
 {
@@ -445,8 +458,8 @@ proof fn lemma_compare_turned(
     y: Value,
 )
     requires
-        p.op is Eq && m.op is Eq || p.op is Lt && m.op is Gt || p.op is Gt && m.op is Lt || p.op is Le
-            && m.op is Ge || p.op is Ge && m.op is Le,
+        p.op is Eq && m.op is Eq || p.op is Lt && m.op is Gt || p.op is Gt && m.op is Lt
+            || p.op is Le && m.op is Ge || p.op is Ge && m.op is Le,
         taken(e, p.case) == taken(e, m.case),
         taken_if(e, p.convert) == taken_if(e, m.convert),
         taken_if(e, p.convert) is None || taken_if(e, p.convert) == Some(As::Time),
@@ -669,7 +682,8 @@ proof fn lemma_passes_turned(
         }
     }
     assert((x is Missing && exists|i: int| 0 <= i < of_y.len() && (#[trigger] of_y[i]) is Missing)
-        == (y is Missing && exists|i: int| 0 <= i < of_x.len() && (#[trigger] of_x[i]) is Missing)) by {
+        == (y is Missing && exists|i: int| 0 <= i < of_x.len() && (#[trigger] of_x[i]) is Missing))
+        by {
         if x is Missing && y is Missing {
             assert(of_y[0] is Missing);
             assert(of_x[0] is Missing);
@@ -954,7 +968,12 @@ proof fn lemma_made_tells(
         assert(says_term(against.formal(), t.values[0]));
         assert(gives(w, t.test, at, a));
         assert(t.values.len() == 1);
-        assert forall|i: int| 0 <= i < 1 implies gives(w, #[trigger] t.values[i], at, seq![b][i]) by {}
+        assert forall|i: int| 0 <= i < 1 implies gives(
+            w,
+            #[trigger] t.values[i],
+            at,
+            seq![b][i],
+        ) by {}
         lemma_test_reads(w, t, at, a, seq![b]);
         assert(taken(w.env, t.case) == c) by {
             if !(sign is Eq || sign is Ne) {
@@ -968,7 +987,6 @@ proof fn lemma_made_tells(
 }
 
 } // verus!
-
 /// The test that a comparison of two terms is. `op` is the sign the query
 /// writes, and `turned` whether the sides stand the other way round, so that
 /// `left` is what it writes on the right. `case` is the case between the two,
@@ -1264,9 +1282,9 @@ fn matched(
     let written = written_text(text, place, via);
     proof_decl! { let ghost against = written; }
     let missing = if negated { Truth::True } else { Truth::False };
-    let test = regexed(of, case, written, missing);
-    proof_decl! { let ghost first = test; }
-    let r = if negated { test.negated() } else { test };
+    let asked = regexed(of, case, written, missing);
+    proof_decl! { let ghost first = asked; }
+    let r = if negated { asked.negated() } else { asked };
     proof! {
         assert forall|q: meaning::Asked, at: Scope, v: Value|
             q.search == search && #[trigger] worth(q.world, tested, at, v) implies true_when(
@@ -1391,15 +1409,7 @@ proof fn lemma_regex_passes(
     ensures
         (test(q.world.env, q.world.module.tokenizers, t, v, seq![Value::Str(pattern)]) is True) == (
         if negated {
-            !meaning::passes(
-                q,
-                meaning::regex(),
-                case,
-                v,
-                Value::Str(pattern),
-                Truth::False,
-                None,
-            )
+            !meaning::passes(q, meaning::regex(), case, v, Value::Str(pattern), Truth::False, None)
         } else {
             meaning::passes(q, meaning::regex(), case, v, Value::Str(pattern), Truth::False, None)
         }),
@@ -1446,7 +1456,6 @@ proof fn lemma_compare_regex(
 }
 
 } // verus!
-
 verus! {
 
 /// Whether a part is the list, or the data table's column, that these name.
@@ -1471,8 +1480,8 @@ spec fn item_operator(op: Op) -> means::Op {
 spec fn of_in(op: Op) -> bool {
     ||| op is Eq
     ||| op is Cidr
-    ||| op matches Op::Regex(_, dialect, flags, span) && dialect == Dialect::Re2 && flags@.len() == 0
-        && span == Span::Part
+    ||| op matches Op::Regex(_, dialect, flags, span) && dialect == Dialect::Re2 && flags@.len()
+        == 0 && span == Span::Part
 }
 
 /// The case that an operator reads as.
@@ -1481,14 +1490,10 @@ spec fn operator_case(op: Op, e: Env, case: words::Case) -> bool {
 }
 
 /// One of several predicates tells what the one that is taken tells.
-proof fn lemma_open_among(
-    w: World,
-    open: means::Open<means::Predicate>,
-    at: Scope,
-    hold: Seq<bool>,
-)
+proof fn lemma_open_among(w: World, open: means::Open<means::Predicate>, at: Scope, hold: Seq<bool>)
     requires
         open.candidates matches Some(of) && of.len() == hold.len() && of.len() > 0 && forall|i: int|
+
             0 <= i < of.len() ==> tells(w, #[trigger] of[i], at, hold[i]),
     ensures
         tells(
@@ -1512,11 +1517,9 @@ proof fn lemma_open_among(
         0
     };
     assert(tells(w, of[n], at, hold[n]));
-    assert forall|here: Scope| #[trigger] alike(here, at) implies (opentide_semantics::meaning::pred(
-        w,
-        means::Predicate::Open(open),
-        here,
-    ) matches Ok(t) && (t is True <==> hold[n])) by {
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (
+    opentide_semantics::meaning::pred(w, means::Predicate::Open(open), here) matches Ok(t) && (
+    t is True <==> hold[n])) by {
         assert(opentide_semantics::meaning::pred(w, means::Predicate::Open(open), here)
             == opentide_semantics::meaning::pred(w, of[n], here));
     }
@@ -1628,7 +1631,13 @@ proof fn lemma_meets_one(
     }
 }
 
-proof fn lemma_passes_one(q: meaning::Asked, op: means::Op, case: words::Case, v: Value, item: Value)
+proof fn lemma_passes_one(
+    q: meaning::Asked,
+    op: means::Op,
+    case: words::Case,
+    v: Value,
+    item: Value,
+)
     ensures
         meaning::passes(q, op, case, v, one(item), Truth::False, None) == meaning::passes(
             q,
@@ -1664,11 +1673,15 @@ proof fn lemma_passes_one(q: meaning::Asked, op: means::Op, case: words::Case, v
 }
 
 } // verus!
-
 verus! {
 
 /// Whether one of some values is a text: `=` of each.
-pub open spec fn some_equal(q: meaning::Asked, c: words::Case, values: Seq<Value>, text: Text) -> bool {
+pub open spec fn some_equal(
+    q: meaning::Asked,
+    c: words::Case,
+    values: Seq<Value>,
+    text: Text,
+) -> bool {
     exists|k: int|
         0 <= k < values.len() && meaning::equals(q, c, #[trigger] values[k], Value::Str(text))
 }
@@ -1734,7 +1747,8 @@ proof fn lemma_flattened(q: meaning::Asked, c: words::Case, of: Seq<Seq<Value>>,
         assert(of.flatten() == first + rest.flatten());
         lemma_joined(q, c, first, rest.flatten(), text);
         if some_equal(q, c, of.flatten(), text) && !some_equal(q, c, first, text) {
-            let i = choose|i: int| 0 <= i < rest.len() && some_equal(q, c, #[trigger] rest[i], text);
+            let i = choose|i: int|
+                0 <= i < rest.len() && some_equal(q, c, #[trigger] rest[i], text);
             assert(some_equal(q, c, of[i + 1], text));
         }
         if exists|i: int| 0 <= i < of.len() && some_equal(q, c, #[trigger] of[i], text) {
@@ -1754,7 +1768,8 @@ proof fn lemma_joined(q: meaning::Asked, c: words::Case, a: Seq<Value>, b: Seq<V
     let whole = a + b;
     let item = Value::Str(text);
     if some_equal(q, c, whole, text) {
-        let k = choose|k: int| 0 <= k < whole.len() && meaning::equals(q, c, #[trigger] whole[k], item);
+        let k = choose|k: int|
+            0 <= k < whole.len() && meaning::equals(q, c, #[trigger] whole[k], item);
         if k < a.len() {
             assert(meaning::equals(q, c, a[k], item));
         } else {
@@ -1781,7 +1796,12 @@ proof fn lemma_spread(
 )
     ensures
         some_equal(q, c, spread(list, below), text) == (!(list is Missing) && exists|i: int|
-            0 <= i < listed(list).len() && some_equal(q, c, below(#[trigger] listed(list)[i]), text)),
+            0 <= i < listed(list).len() && some_equal(
+                q,
+                c,
+                below(#[trigger] listed(list)[i]),
+                text,
+            )),
 {
     if !(list is Missing) {
         let of = listed(list).map_values(below);
@@ -1791,9 +1811,19 @@ proof fn lemma_spread(
             assert(some_equal(q, c, below(listed(list)[i]), text));
         }
         if exists|i: int|
-            0 <= i < listed(list).len() && some_equal(q, c, below(#[trigger] listed(list)[i]), text) {
+            0 <= i < listed(list).len() && some_equal(
+                q,
+                c,
+                below(#[trigger] listed(list)[i]),
+                text,
+            ) {
             let i = choose|i: int|
-                0 <= i < listed(list).len() && some_equal(q, c, below(#[trigger] listed(list)[i]), text);
+                0 <= i < listed(list).len() && some_equal(
+                    q,
+                    c,
+                    below(#[trigger] listed(list)[i]),
+                    text,
+                );
             assert(some_equal(q, c, of[i], text));
         }
     } else {
@@ -1825,7 +1855,12 @@ proof fn lemma_any_of(
         tells(q.world, means::Predicate::Any(ps), at, some_equal(q, c, found.flatten(), text)),
 {
     let hold = Seq::new(tests.len(), |i: int| some_equal(q, c, found[i], text));
-    assert forall|i: int| 0 <= i < ps.len() implies tells(q.world, #[trigger] ps[i], at, hold[i]) by {
+    assert forall|i: int| 0 <= i < ps.len() implies tells(
+        q.world,
+        #[trigger] ps[i],
+        at,
+        hold[i],
+    ) by {
         assert(says(tests[i].formal(), ps[i]));
         assert(true_when(q.world, tests[i], at, some_equal(q, c, found[i], text)));
     }
@@ -1845,7 +1880,6 @@ proof fn lemma_any_of(
 }
 
 } // verus!
-
 /// A test of one value with another, with nothing put on it.
 #[verus_spec(r =>
     ensures
@@ -1906,7 +1940,10 @@ fn item_test(of: Term, op: Op, value: Term) -> Predicate {
                 && reads_case(Some(loose.formal()), q.world.env, meaning::case_of(q, nocase, None))
                 ==> true_when(q.world, r, at, meaning::meets(q, within, listed_only, nocase, c, v, it)),
 )]
-#[expect(clippy::too_many_arguments, reason = "the terms, the cases and the place")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the terms, the cases and the place"
+)]
 fn met_by(
     within: Within,
     listed_only: bool,
@@ -2205,8 +2242,8 @@ proof fn lemma_above_zero(w: World, t: means::Test, n: nat)
         t.missing == means::Choice::Set(Truth::False),
         t.both_missing == means::Choice::Set(Truth::False),
     ensures
-        (test(w.env, w.module.tokenizers, t, Value::Int(n as int), seq![Value::Int(0)]) is True) == (
-        n > 0),
+        (test(w.env, w.module.tokenizers, t, Value::Int(n as int), seq![Value::Int(0)]) is True)
+            == (n > 0),
 {
     let e = w.env;
     let own = w.module.tokenizers;
@@ -2265,7 +2302,6 @@ proof fn lemma_param_passed(w: World, x: means::Term, at: Scope, name: Text, own
 }
 
 } // verus!
-
 /// `v in %list` and `v in %table.column`: whether some row of the table meets
 /// the value, which the rows are counted for.
 #[verus_spec(r =>
@@ -2277,7 +2313,11 @@ proof fn lemma_param_passed(w: World, x: means::Term, at: Scope, name: Text, own
                 && refers(right, table@, column@, listed_only)
                 ==> true_when(q.world, r, at, meaning::contained(q, within, nocase, c, v, right)),
 )]
-#[expect(clippy::too_many_arguments, reason = "the table, the terms, the cases and the place")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the table, the terms, the cases and the place"
+)]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
 fn listed_in(
     table: &str,
     column: &str,
@@ -2299,7 +2339,17 @@ fn listed_in(
     proof_decl! { let ghost param = given; }
     let given = given.at(place, via);
     proof_decl! { let ghost placed_given = given; }
-    let same = met_by(within, listed_only, case, loose, given, item, why, place, via);
+    let same = met_by(
+        within,
+        listed_only,
+        case,
+        loose,
+        given,
+        item,
+        why,
+        place,
+        via,
+    );
     proof_decl! { let ghost met = same; }
     let meets = same.at(place, via);
     proof_decl! { let ghost condition_of = meets; }
@@ -2669,6 +2719,7 @@ pub(super) fn one_of_reference(path: &fields::Path) -> String {
     clippy::manual_is_ascii_check,
     reason = "`is_ascii_uppercase` has no specification"
 )]
+#[expect(clippy::too_many_lines, reason = "one arm for each group")]
 pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
     let mut lower = String::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
@@ -2757,11 +2808,7 @@ pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
             "target.ip",
         ]
     } else if lower.as_str() == "namespace" {
-        &[
-            "principal.namespace",
-            "src.namespace",
-            "target.namespace",
-        ]
+        &["principal.namespace", "src.namespace", "target.namespace"]
     } else if lower.as_str() == "process_id" {
         &[
             "principal.process.parent_process.pid",
@@ -2863,6 +2910,7 @@ fn group_path(field: &str) -> fields::Path {
                 && reads_case(case_json(case), q.world.env, c)
                 ==> true_when(q.world, r, at, some_equal(q, c, values, value@)),
 )]
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
 fn field_has(
     levels: Vec<(Term, String)>,
     leaf: Term,

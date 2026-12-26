@@ -1194,16 +1194,7 @@ pub open spec fn contained(
 ) -> bool {
     match right {
         Kind::List(name) => some_row_meets(q, within, true, nocase, case, v, name@, "value"@),
-        Kind::Column(table, col) => some_row_meets(
-            q,
-            within,
-            false,
-            nocase,
-            case,
-            v,
-            table@,
-            col@,
-        ),
+        Kind::Column(table, col) => some_row_meets(q, within, false, nocase, case, v, table@, col@),
         _ => some_row_meets(q, within, false, nocase, case, v, Seq::empty(), Seq::empty()),
     }
 }

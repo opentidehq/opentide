@@ -33,9 +33,9 @@ use vstd::std_specs::iter::IteratorSpec;
 
 use super::Lowering;
 use super::aggs::AGGREGATES;
+use super::fields::{self, Source, Zero};
 #[cfg(verus_keep_ghost)]
 use super::fields::{names_of, zero_of};
-use super::fields::{self, Source, Zero};
 use super::funcs::string_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -568,14 +568,14 @@ fn case_of_sides(
         _ => {}
     }
     let named = match (left, right_text) {
-        (Typed::Enum(names), Some(text)) => among(names, text),
+        (Typed::Enum(values), Some(text)) => among(values, text),
         _ => false,
     };
     if named {
         return None;
     }
     let named = match (right, left_text) {
-        (Typed::Enum(names), Some(text)) => among(names, text),
+        (Typed::Enum(values), Some(text)) => among(values, text),
         _ => false,
     };
     if named {
