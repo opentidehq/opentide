@@ -30,7 +30,7 @@ use opentide_schema::{SchemaError, Surface};
 use crate::Target;
 use crate::generate::config::{self, Config};
 use crate::generate::objects::{self, Object, ObjectKind};
-use crate::generate::{Draw, vocab};
+use crate::generate::{Draw, exclusions, vocab};
 use crate::generate::{alias, fault, render};
 use crate::input::rest;
 use crate::oracles;
@@ -132,10 +132,11 @@ pub fn semantic_generated(u: &mut Unstructured<'_>) {
 }
 
 /// The rule and the configuration folder [`semantic_generated`] draws: a rule of either revision,
-/// sometimes with a multi-byte character put in it, sometimes with an alias chain after it and
-/// sometimes with a duration whose count is at the edge of an integer. The last flag is true for
-/// a rule that keeps one Splunk block with such a lookback (#4124): it runs in the template
-/// workspace, not over the configuration.
+/// sometimes with a multi-byte character put in it, sometimes with an alias chain after it,
+/// sometimes with a duration whose count is at the edge of an integer and sometimes with
+/// exclusions, its own and shared ones (#5470). The last flag is true for a rule that keeps one
+/// Splunk block with such a lookback (#4124): it runs in the template workspace, not over the
+/// configuration.
 fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config, bool) {
     let kind = if draw.flip() {
         ObjectKind::RuleV1_1
@@ -143,7 +144,7 @@ fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config, bool) {
         ObjectKind::RuleV1_0
     };
     let mut rule = objects::of_kind(draw, kind);
-    let config = config::configuration(draw);
+    let mut config = config::configuration(draw);
     // After every other choice, so that an input saved before this one reads as it did (#1926).
     if draw.chance(1, MULTIBYTE_ONE_IN) && fault::multibyte(draw, &mut rule.value).is_some() {
         rule.text = render::yaml(draw, &rule.value);
@@ -166,6 +167,15 @@ fn semantic_input(draw: &mut Draw<'_, '_>) -> (Object, Config, bool) {
     let template = draw.chance(1, SPLUNK_EDGE_ONE_IN)
         && fault::splunk_lookback_edge(draw, &mut rule.value).is_some();
     if template {
+        rule.text = render::yaml(draw, &rule.value);
+        if let Some(chain) = &chain {
+            rule.text.push_str(chain);
+        }
+    }
+    // After the Splunk step, for the same reason (#5470): exclusions on the rule's blocks, an
+    // `exclusions.toml` over it and their platforms, in the configuration the rule runs over.
+    if !template && draw.flip() {
+        exclusions::add(draw, &mut [&mut rule.value], &mut config);
         rule.text = render::yaml(draw, &rule.value);
         if let Some(chain) = &chain {
             rule.text.push_str(chain);
@@ -411,13 +421,18 @@ fn config_resolve_target(u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
         }
         Mode::Generated => {
             let mut draw = Draw::new(u);
-            let config = config::configuration(&mut draw);
+            let mut config = config::configuration(&mut draw);
             let lint = if draw.flip() {
                 let tree = config::lint(&mut draw);
                 Some(crate::generate::render::toml(&tree))
             } else {
                 None
             };
+            // After every other choice (#5470): an `exclusions.toml` over a rule.
+            if draw.flip() {
+                let mut rule = objects::rule(&mut draw, true);
+                exclusions::add(&mut draw, &mut [&mut rule], &mut config);
+            }
             let files: Vec<(String, String)> = config
                 .files
                 .iter()
@@ -1128,7 +1143,7 @@ mod tests {
             ObjectKind::RuleV1_0
         };
         let mut rule = objects::of_kind(draw, kind);
-        let _config = config::configuration(draw);
+        let mut config = config::configuration(draw);
         if draw.chance(1, MULTIBYTE_ONE_IN) && fault::multibyte(draw, &mut rule.value).is_some() {
             rule.text = render::yaml(draw, &rule.value);
         }
@@ -1146,13 +1161,16 @@ mod tests {
             && fault::splunk_lookback_edge(draw, &mut rule.value).is_some()
         {
             rule.text = render::yaml(draw, &rule.value) + &chain;
+        } else if draw.flip() {
+            exclusions::add(draw, &mut [&mut rule.value], &mut config);
+            rule.text = render::yaml(draw, &rule.value) + &chain;
         }
         rule.text
     }
 
     #[test]
     fn the_semantic_input_makes_each_choice_only_when_it_is_reached() {
-        let (mut multibyte, mut aliased, mut extreme) = (0, 0, 0);
+        let (mut multibyte, mut aliased, mut extreme, mut excluded) = (0, 0, 0, 0);
         for seed in 0..300u64 {
             let data = bytes(seed + 900, 900);
             let mut u = Unstructured::new(&data);
@@ -1176,10 +1194,12 @@ mod tests {
                 .iter()
                 .any(|count| rule.text.contains(count)),
             );
+            excluded += usize::from(rule.value.to_compact().contains("\"exclusions\""));
         }
         assert!(
-            multibyte > 0 && aliased > 0 && extreme > 0,
-            "{multibyte} multi-byte, {aliased} aliased, {extreme} at the edge of an integer"
+            multibyte > 0 && aliased > 0 && extreme > 0 && excluded > 60,
+            "{multibyte} multi-byte, {aliased} aliased, {extreme} at the edge of an integer, \
+             {excluded} with exclusions"
         );
     }
 

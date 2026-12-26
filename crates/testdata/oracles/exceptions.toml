@@ -73,8 +73,6 @@ reason = "Kept on purpose. Kusto.Language parses an index after a table that `jo
 ours = "rejects"
 short = [
   "^T \\| union ([^(|]|\\( \\))*(\\bf|\\btake|\\]|\\( \\)) \\['f'\\]",
-  "^T \\| join take \\['f'\\]",
-  "^T \\| (union|join) \\( take \\['f'\\] \\)",
   "database\\('d'\\)\\.(f|take|\\['f'\\])( \\( \\S* ?\\))? \\['f'\\]",
 ]
 
@@ -141,10 +139,11 @@ short = ['int = f\)']
 
 [[kql]]
 id = "kql-short-empty-lists"
-reason = "Kept on purpose. Kusto.Language parses a function with no body and lists with nothing in them, or nothing before their first comma, where a query always means a value: `{ }`, `datatable (a:int) [, 1]`, `externaldata (a:int) []`, `parse a with`, `scan with ()`."
+reason = "Kept on purpose. Kusto.Language parses a function with no body and lists with nothing in them, or nothing before their first comma, where a query always means a value: `{ }`, `{ let g = 1; }`, `datatable (a:int) [, 1]`, `externaldata (a:int) []`, `parse a with`, `scan with ()`."
 ours = "rejects"
 short = [
   '\{ ;? ?\}+; T',
+  '\) \{ (let g = 1; )*(; )?\}',
   'datatable \(a:int\) \[ ,',
   'externaldata \(a:int\) \[ \]',
   "parse (kind = regex )?(a|with|regex|'s'( 's')?) with$",
@@ -744,6 +743,18 @@ id = "sigma-harfanglab-upper-case-keywords"
 check = "pysigma_stricter"
 reason = "HarfangLab's tenant reads an upper-case `AND` or `OR` between two operands as a keyword (#4206), so the harfanglab dialect reports nothing; pySigma, whose keywords are lower case, refuses the condition (SigmaConditionError). Under the standard dialect both refuse it."
 paths = ["crates/testdata/conformance/sigma/valid/upper-case-keywords.harfanglab.sigma"]
+
+[[spl]]
+id = "spl-short-number-zero"
+reason = "Kept on purpose. Where an operand starts, Splunk reads `.e5` as the number 0 (and `.e` or `.x` as a number that is none). Nobody writes it; ours takes no point there but before a digit."
+ours = "rejects"
+short = ['((=|\+) *\.|\.\.)e\+?[0-9]']
+
+[[spl]]
+id = "spl-short-number-after-name"
+reason = "A gap (#5291). After a name's point, Splunk reads `b.1.` as `b . 1.`, with the number's final point. Ours takes that point for a join with nothing after it."
+ours = "rejects"
+short = ['=(b|e|e5)\.1\.$']
 
 [[spl]]
 id = "spl-short-sort"

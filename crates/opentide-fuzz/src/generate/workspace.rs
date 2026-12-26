@@ -4,6 +4,9 @@
 //! repository holds that are not objects, written into a
 //! [`MemoryFs`].
 //!
+//! Half of the workspaces with a rule give their rules exclusions, their own
+//! and shared ones ([`super::exclusions`], #5470).
+//!
 //! A valid object here reads without a finding alone. The fields that name
 //! another object (a rule's `detection_model`, a threat's `chaining`, an
 //! objective's `threats`, a signal's `parent`) are drawn here, over the UUIDs
@@ -19,12 +22,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use arbitrary::Unstructured;
 use opentide_core::json::Json;
 use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions};
 
 use super::config::{self, Config};
 use super::objects::{self, ObjectKind};
-use super::{Draw, pools, render, sysdig};
+use super::{Draw, exclusions, pools, render, sysdig};
 use crate::choose;
 
 /// The workspace's root in the filesystem.
@@ -608,6 +612,51 @@ fn sysdig_snapshots(draw: &mut Draw<'_, '_>, entries: &mut Vec<Entry>) -> Vec<(S
     files
 }
 
+/// Up to two files that are no object, or a broken one.
+fn broken_files(draw: &mut Draw<'_, '_>, entries: &mut Vec<Entry>) {
+    for _ in 0..draw.below(3) {
+        let (path, bytes): (&str, &[u8]) = choose!(*draw;
+            1 => ("objects/rules/broken.yaml", b"metadata: [unclosed\n"),
+            1 => ("objects/threats/binary.yaml", b"\xff\xfe not text"),
+            1 => ("objects/objectives/empty.yaml", b""),
+            1 => (
+                "objects/rules/no-uuid.yaml",
+                b"name: no uuid\nmetadata:\n  name: x\n",
+            ),
+            1 => ("notes/readme.yaml", b"metadata:\n  uuid: elsewhere\n"),
+            else 1 => ("objects/rules/list.yaml", b"- not\n- a mapping\n"),
+        );
+        if entries.iter().all(|entry| entry.path != path) {
+            entries.push(Entry {
+                path: path.to_owned(),
+                kind: None,
+                uuid: None,
+                bytes: bytes.to_vec(),
+                fault: true,
+            });
+        }
+    }
+}
+
+/// Gives the rules exclusions, writes their files again and adds the shared
+/// ones and the platforms to `config` ([`exclusions::add`]).
+fn exclude(
+    draw: &mut Draw<'_, '_>,
+    entries: &mut [Entry],
+    mut rules: Vec<(usize, Json)>,
+    config: &mut Config,
+) {
+    let mut values: Vec<&mut Json> = rules.iter_mut().map(|(_, value)| value).collect();
+    let added = exclusions::add(draw, &mut values, config);
+    for (at, (position, value)) in rules.iter().enumerate() {
+        if let Some(entry) = entries.get_mut(*position) {
+            let text = render::yaml(draw, value);
+            entry.bytes = decorate(draw, text);
+            entry.fault |= added.rule.is_some_and(|(spoiled, _)| spoiled == at);
+        }
+    }
+}
+
 /// A workspace: up to four rules, three threats and three objectives with
 /// their references drawn over each other, the files that are not objects,
 /// a configuration folder, a `lint.toml` and a `paths.toml`.
@@ -643,6 +692,8 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
         names.add(*kind, value);
     }
     let mut entries: Vec<Entry> = Vec::new();
+    // Each rule as its file is written, and its place in `entries`.
+    let mut rules: Vec<(usize, Json)> = Vec::new();
     for (position, (kind, mut value)) in values.into_iter().enumerate() {
         link(draw, kind, &mut value, &names);
         if draw.chance(1, 3) {
@@ -657,7 +708,12 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
             stem(draw, &value)
         };
         let uuid = uuid_of(&value);
-        let (bytes, fault) = file_text(draw, kind, value);
+        let object = objects::finish(draw, kind, value);
+        let fault = object.fault.is_some();
+        let bytes = decorate(draw, object.text);
+        if kind.family() == "rule" {
+            rules.push((entries.len(), object.value));
+        }
         let path = place(draw, kind.family(), &stem, &entries);
         entries.push(Entry {
             path,
@@ -668,29 +724,8 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
         });
     }
     swap_names(draw, &mut entries);
-    for _ in 0..draw.below(3) {
-        let (path, bytes): (&str, &[u8]) = choose!(*draw;
-            1 => ("objects/rules/broken.yaml", b"metadata: [unclosed\n"),
-            1 => ("objects/threats/binary.yaml", b"\xff\xfe not text"),
-            1 => ("objects/objectives/empty.yaml", b""),
-            1 => (
-                "objects/rules/no-uuid.yaml",
-                b"name: no uuid\nmetadata:\n  name: x\n",
-            ),
-            1 => ("notes/readme.yaml", b"metadata:\n  uuid: elsewhere\n"),
-            else 1 => ("objects/rules/list.yaml", b"- not\n- a mapping\n"),
-        );
-        if entries.iter().all(|entry| entry.path != path) {
-            entries.push(Entry {
-                path: path.to_owned(),
-                kind: None,
-                uuid: None,
-                bytes: bytes.to_vec(),
-                fault: true,
-            });
-        }
-    }
-    let config = if draw.chance(3, 4) {
+    broken_files(draw, &mut entries);
+    let mut config = if draw.chance(3, 4) {
         config::configuration_without_fault(draw)
     } else {
         config::configuration(draw)
@@ -706,6 +741,16 @@ pub fn workspace(draw: &mut Draw<'_, '_>) -> Workspace {
         )
     });
     let sysdig = sysdig_snapshots(draw, &mut entries);
+    // From the unread bytes, last first, and without reading them: the index target draws its
+    // operations after the workspace, and an input saved before this reads them as it did (#5470).
+    if !rules.is_empty() {
+        let unread = draw.unread_from_the_end();
+        let mut u = Unstructured::new(&unread);
+        let mut later = Draw::new(&mut u);
+        if later.flip() {
+            exclude(&mut later, &mut entries, rules, &mut config);
+        }
+    }
     Workspace {
         entries,
         config,
@@ -837,7 +882,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("workspace.rs"),
-            0xf786_a158_d8a6_086b,
+            0x3b13_ebef_dcf8_2174,
             |written| {
                 for seed in 0..300 {
                     written.add(&drawn(&spread(seed)));
