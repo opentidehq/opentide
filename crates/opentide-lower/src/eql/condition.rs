@@ -148,6 +148,8 @@ struct Reads {
     optional: Vec<String>,
     /// Whether it reads another field.
     sure: bool,
+    /// Whether which of the two zeros a number is matters.
+    signs: bool,
 }
 
 /// What a script gives a name of its own.
@@ -188,11 +190,31 @@ pub(super) fn element(n: usize) -> String {
 /// Whether a function is one of arithmetic.
 // unproved(pending #5241)
 pub(super) fn is_arithmetic(name: &str) -> bool {
-    name == "add"
-        || name == "subtract"
-        || name == "multiply"
-        || name == "divide"
-        || name == "modulo"
+    calculation(name).is_some()
+}
+
+/// The operator of a function of arithmetic.
+// unproved(pending #5241)
+fn calculation(name: &str) -> Option<Calc> {
+    if name == "add" {
+        Some(Calc::Add)
+    } else if name == "subtract" {
+        Some(Calc::Subtract)
+    } else if name == "multiply" {
+        Some(Calc::Multiply)
+    } else if name == "divide" {
+        Some(Calc::Divide)
+    } else if name == "modulo" {
+        Some(Calc::Modulo)
+    } else {
+        None
+    }
+}
+
+/// Whether a literal is the number -0.0, which Java tells from 0.
+// unproved(pending #5241)
+fn is_minus_zero(literal: &Literal) -> bool {
+    matches!(literal, Literal::Real(x, _) if *x == 0.0 && x.is_sign_negative())
 }
 
 /// The literal an expression is.
@@ -484,6 +506,13 @@ impl<'q> Lower<'q> {
         } else {
             stored(name)
         }
+    }
+
+    /// Whether the index holds a field as a `float`.
+    // unproved(pending #5241)
+    pub(super) fn is_float(&self, name: &str) -> bool {
+        let known = self.ecs.then(|| opentide_ecs::field(name)).flatten();
+        known.is_some_and(|field| field.type_name == "float")
     }
 
     pub(super) fn ty(&self, name: &str) -> Ty {
@@ -799,6 +828,11 @@ impl<'q> Lower<'q> {
                 // is each of what reads no field.
                 return if how == How::In || !reads_a_field(left) {
                     Cond::none()
+                } else if !reads_a_sure_field(left) {
+                    self.start(true);
+                    self.value(left);
+                    let of = self.answered(Predicate::literal(Truth::False), true);
+                    Self::turned(of, negate)
                 } else {
                     Self::turned(Cond::sure(Predicate::literal(Truth::False)), negate)
                 };

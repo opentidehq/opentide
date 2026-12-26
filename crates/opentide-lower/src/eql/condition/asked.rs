@@ -11,9 +11,10 @@ use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
 use opentide_lucene::regexp::collapse_quantifiers;
 
+use super::script::{Number, signed, whole};
 use super::{
-    Cond, Left, Lower, Nulls, constant, fields_in, has_null, is_arithmetic, is_field, is_one_text,
-    literal_of, mirrored, nulls_in, reads_a_field, real, written,
+    Cond, Left, Lower, Nulls, calculation, constant, fields_in, has_null, is_arithmetic, is_field,
+    is_minus_zero, is_one_text, literal_of, mirrored, nulls_in, reads_a_field, real, written,
 };
 
 /// What Elasticsearch compares instead, where it takes a factor over.
@@ -27,23 +28,115 @@ enum Over<'e> {
 /// Whether an expression is the number 0.
 // unproved(pending #5241)
 fn is_zero(node: &Expr) -> bool {
-    match literal_of(node) {
-        Some(Literal::Int(n)) => n == 0,
-        Some(Literal::Real(x, _)) => x == 0.0,
-        _ => false,
+    literal_of(node).is_some_and(|literal| literal.is_zero())
+}
+
+/// Whether what a query writes comes to a number above 0: one, or a sum or a
+/// product of some.
+// unproved(pending #5241)
+fn is_above_zero(node: &Expr) -> bool {
+    match &node.says {
+        Says::Math(first, rest) => {
+            is_above_zero(first)
+                && rest.iter().all(|(calc, next)| {
+                    matches!(calc, Calc::Add | Calc::Multiply) && is_above_zero(next)
+                })
+        }
+        _ => literal_of(node).is_some_and(|literal| literal.is_above_zero()),
     }
+}
+
+/// What kind of number an expression gives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Whole,
+    Float,
+    Double,
+    /// The mapping of a field would say.
+    Unknown,
 }
 
 /// The operator of a function that multiplies or divides.
 // unproved(pending #5241)
 fn factor(name: &str) -> Option<Calc> {
-    if name == "multiply" {
-        Some(Calc::Multiply)
-    } else if name == "divide" {
-        Some(Calc::Divide)
-    } else {
-        None
+    calculation(name).filter(|calc| matches!(calc, Calc::Multiply | Calc::Divide))
+}
+
+/// The kind of what is computed from two numbers.
+// unproved(pending #5241)
+fn common(a: Kind, b: Kind) -> Kind {
+    [Kind::Double, Kind::Unknown, Kind::Float]
+        .into_iter()
+        .find(|kind| a == *kind || b == *kind)
+        .unwrap_or(Kind::Whole)
+}
+
+/// A literal as the index has it beside a field: a `float` field holds the nearest
+/// of that type, and one of whole numbers has no minus zero.
+// unproved(pending #5241)
+fn as_indexed(kind: Kind, literal: Literal) -> Literal {
+    match (kind, &literal) {
+        (Kind::Whole, Literal::Real(x, _)) if *x == 0.0 => Literal::Int(0),
+        (Kind::Float, Literal::Text(text)) => match text.parse::<f32>() {
+            Ok(x) if x.is_finite() => real_of(f64::from(x)),
+            _ => literal,
+        },
+        (Kind::Float, _) => converted(kind, literal),
+        _ => literal,
     }
+}
+
+/// A literal in a list, as the kind of number that is looked up there.
+// unproved(pending #5241)
+fn converted(kind: Kind, literal: Literal) -> Literal {
+    let x = match &literal {
+        Literal::Int(n) => real(*n),
+        Literal::Real(x, _) => *x,
+        _ => return literal,
+    };
+    match kind {
+        Kind::Whole => rounded(x).map_or(literal, Literal::Int),
+        // No value is as large as one that is none of the type.
+        Kind::Float if nearest(x).is_finite() && nearest(x).total_cmp(&x).is_ne() => {
+            real_of(nearest(x))
+        }
+        _ => literal,
+    }
+}
+
+fn real_of(x: f64) -> Literal {
+    Literal::Real(x, x.to_string())
+}
+
+/// The nearest whole number, and the larger of two. `None` for one so large that
+/// it is whole.
+// unproved(pending #5241)
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "every number between the bounds is an `i64`"
+)]
+fn rounded(x: f64) -> Option<i64> {
+    let bound = 4_503_599_627_370_496.0;
+    (-bound < x && x < bound).then(|| (x + 0.5).floor() as i64)
+}
+
+/// An expression without the signs before it.
+// unproved(pending #5241)
+fn unsigned(node: &Expr) -> &Expr {
+    match &node.says {
+        Says::Signed { of, .. } => unsigned(of),
+        _ => node,
+    }
+}
+
+/// The nearest `float`.
+// unproved(pending #5241)
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the index rounds in the same way"
+)]
+fn nearest(x: f64) -> f64 {
+    f64::from(x as f32)
 }
 
 /// Whether it compares.
@@ -139,43 +232,111 @@ impl Lower<'_> {
         sign: Sign,
         literal: Option<Literal>,
     ) -> Cond {
+        // A sign before what reads a field goes over to the literal.
+        if let Says::Signed { minus, of } = &left.says
+            && reads_a_field(of)
+        {
+            if !minus {
+                return self.compared(of, right, sign, literal);
+            }
+            if let Some(literal) = literal.as_ref().and_then(Literal::negative) {
+                return self.compared(of, right, mirrored(sign), Some(literal));
+            }
+        }
         match self.taken_over(left, sign, right, literal.as_ref()) {
             Some(Over::Compared(of, sign, to)) => return self.compared(of, right, sign, Some(to)),
             Some(Over::Unsaid) => return self.not_followed(left, right, sign),
             None => {}
         }
+        let Some(literal) = literal else {
+            return self.beside_constant(left, right, sign);
+        };
+        let kind = self.kind(left);
+        let minus = is_minus_zero(&literal);
+        if minus && is_field(left) && kind == Kind::Unknown {
+            return self.not_followed(left, right, sign);
+        }
+        let literal = if is_field(left) {
+            as_indexed(kind, literal)
+        } else {
+            literal
+        };
+        // Beside a whole number of the index it is 0.
+        let minus = minus && is_minus_zero(&literal);
+        let literal = if minus {
+            Literal::Real(0.0, "0.0".to_owned())
+        } else {
+            literal
+        };
         self.start(!is_field(left));
-        let of = self.value(left);
+        self.reads.signs = literal.is_zero();
+        let Number {
+            val: of,
+            sign: zeros,
+        } = self.number(left);
+        let readings = self.readings(&of, &literal);
         if matches!(sign, Sign::Eq | Sign::Ne) {
-            let holds = match literal {
-                Some(literal) => equal(&of, &literal, self.readings(&of, &literal)),
-                None => {
-                    let value = self.value(right).term;
-                    test(of.term, Op::Eq(None), vec![value])
-                }
+            let is = equal(&of, &literal, readings);
+            let holds = match zeros {
+                Some(zeros) => Predicate::all(vec![is, signed(zeros, minus)]),
+                None if minus => Predicate::literal(Truth::False),
+                None => is,
             };
             let is = self.answered(holds, false);
             return Self::turned(is, sign == Sign::Ne);
         }
-        let holds = match literal {
-            Some(literal) => {
-                let readings = self.readings(&of, &literal);
-                let version = self.unknown("version", None);
-                ordered(&of, order(sign), &literal, readings, &version)
-            }
-            None => {
-                let value = self.value(right).term;
-                test(of.term, order(sign).op(), vec![value])
-            }
+        // Java puts minus zero before zero, and a module takes them for one.
+        let parted = matches!(
+            (sign, minus),
+            (Sign::Lt | Sign::Ge, false) | (Sign::Le | Sign::Gt, true)
+        );
+        let below = matches!(sign, Sign::Lt | Sign::Le);
+        let zeros = zeros.filter(|_| parted);
+        let order = match (parted, below) {
+            (false, _) => order(sign),
+            (true, true) if zeros.is_some() => Order::Le,
+            (true, true) => Order::Lt,
+            (true, false) => Order::Ge,
         };
+        let version = self.unknown("version", None);
+        let is = ordered(&of, order, &literal, readings, &version);
+        let holds = match zeros {
+            Some(zeros) => Predicate::all(vec![is, signed(zeros, below)]),
+            None => is,
+        };
+        let of = self.answered(holds, true);
+        self.of_constants(of, &[left, right], false)
+    }
+
+    /// A comparison with what the query computes from literals.
+    // unproved(pending #5241)
+    fn beside_constant(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
+        // The index reads it as a `float`, and Elasticsearch takes a sign over.
+        let rounded = is_field(unsigned(left)) && self.kind(left) == Kind::Float;
+        if rounded && self.kind(right) != Kind::Whole {
+            return self.not_followed(left, right, sign);
+        }
+        self.start(!is_field(left));
+        self.reads.signs = true;
+        let of = self.number(left);
+        let to = self.number(right);
+        // Which zero it is beside is not followed.
+        if to.sign.is_some() || (of.sign.is_some() && !is_above_zero(right)) {
+            return self.not_followed(left, right, sign);
+        }
+        if matches!(sign, Sign::Eq | Sign::Ne) {
+            let is = test(of.val.term, Op::Eq(None), vec![to.val.term]);
+            let is = self.answered(is, false);
+            return Self::turned(is, sign == Sign::Ne);
+        }
+        let holds = test(of.val.term, order(sign).op(), vec![to.val.term]);
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
     }
 
     /// Elasticsearch takes a whole number that multiplies or divides a `double`
     /// to the other side of a comparison with a whole number: `d * 49 == 1` is
-    /// `d == 1.0 / 49`, which holds where the product is not 1. A negation it
-    /// takes over too.
+    /// `d == 1.0 / 49`, which holds where the product is not 1.
     // unproved(pending #5241)
     fn taken_over<'e>(
         &self,
@@ -185,14 +346,6 @@ impl Lower<'_> {
         literal: Option<&Literal>,
     ) -> Option<Over<'e>> {
         match &left.says {
-            Says::Signed { minus: false, of } => self.taken_over(of, sign, right, literal),
-            Says::Signed { minus: true, of } => {
-                let negated = match literal {
-                    Some(Literal::Int(n)) => n.checked_neg().map(Literal::Int),
-                    _ => None,
-                };
-                self.taken_over(of, mirrored(sign), right, negated.as_ref())
-            }
             Says::Math(first, rest) => match rest.as_slice() {
                 [(calc, next)] => self.scaled(*calc, first, next, sign, right, literal),
                 _ => None,
@@ -244,10 +397,6 @@ impl Lower<'_> {
             // Elasticsearch works out what reads no field before it does this.
             return Some(Over::Unsaid);
         };
-        // It asks for minus zero there, which no module tells from zero.
-        if *n == 0 && (k < 0 || matches!(of.says, Says::Signed { .. })) {
-            return Some(Over::Unsaid);
-        }
         let sign = if k < 0 { mirrored(sign) } else { sign };
         let to = if calc == Calc::Multiply {
             real(*n) / real(k)
@@ -255,6 +404,32 @@ impl Lower<'_> {
             real(*n) * real(k)
         };
         Some(Over::Compared(of, sign, Literal::Real(to, to.to_string())))
+    }
+
+    /// The kind of number an expression gives.
+    // unproved(pending #5241)
+    fn kind(&self, node: &Expr) -> Kind {
+        let of = |ty| match ty {
+            Ty::Int | Ty::Long => Kind::Whole,
+            Ty::Double => Kind::Double,
+            _ => Kind::Unknown,
+        };
+        match &node.says {
+            Says::Number(raw) => written(raw).map_or(Kind::Unknown, |n| of(n.ty())),
+            Says::Field { name, .. } if self.is_float(name) => Kind::Float,
+            Says::Field { name, .. } => of(self.ty(name)),
+            Says::Signed { of, .. } => self.kind(of),
+            Says::Math(first, rest) => {
+                let rest = rest.iter().map(|(_, next)| self.kind(next));
+                rest.fold(self.kind(first), common)
+            }
+            Says::Call { name, args, .. } if is_arithmetic(name) => {
+                let kinds = args.iter().map(|arg| self.kind(arg));
+                kinds.reduce(common).unwrap_or(Kind::Unknown)
+            }
+            Says::Call { name, .. } => of(self.gives(name)),
+            _ => Kind::Unknown,
+        }
     }
 
     /// Whether the mapping or the writing of a number says it is no whole one.
@@ -539,15 +714,44 @@ impl Lower<'_> {
     ) -> Predicate {
         let script = !is_field(left);
         let folded = matches!(how, How::InFold | How::Is | How::LikeFold | How::RegexFold);
-        let of = self.value(left);
+        self.reads.signs = how == How::In && values.iter().any(is_zero);
+        let Number {
+            val: of,
+            sign: zeros,
+        } = self.number(left);
         // What reads no field is compared as it is, but with a plain text.
         let constant = !reads_a_field(left);
         let case = if folded { self.folds() } else { Case::Exact };
         match (how, literals, texts) {
             (How::In, Some(all), _) => {
-                let all = all.iter().filter(|l| **l != Literal::Null);
-                let all = all.map(Literal::term).collect();
-                test(of.term, Op::Eq(None), all)
+                let kind = self.kind(left);
+                let all = all.into_iter().filter(|l| *l != Literal::Null);
+                let mut all: Vec<_> = if script {
+                    all.map(|l| converted(kind, l)).collect()
+                } else {
+                    all.map(|l| as_indexed(kind, l)).collect()
+                };
+                let minus = all.iter().any(is_minus_zero);
+                if minus && !script && kind == Kind::Unknown {
+                    return self.boxed_lookup(how, values);
+                }
+                if zeros.is_none() {
+                    all.retain(|l| !is_minus_zero(l));
+                }
+                if all.is_empty() {
+                    return Predicate::literal(Truth::False);
+                }
+                let plus = all.iter().any(|l| l.is_zero() && !is_minus_zero(l));
+                let all = all.iter().map(Literal::term).collect();
+                let is = test(of.term.again(), Op::Eq(None), all);
+                match zeros {
+                    Some(zeros) if minus != plus => {
+                        let zero = test(of.term, Op::Eq(None), vec![whole(0)]);
+                        let other = Predicate::all(vec![zero, signed(zeros, plus)]);
+                        Predicate::all(vec![is, negated(other)])
+                    }
+                    _ => is,
+                }
             }
             (How::InFold, _, Some(texts)) => {
                 let texts = texts.iter().map(|t| Term::text(t)).collect();
