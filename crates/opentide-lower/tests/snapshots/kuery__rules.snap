@@ -5,8 +5,7 @@ source: crates/opentide-lower/tests/common/mod.rs
    700  open kuery:mapping
     15  box fields (unsupported)
     14  box >= (unsupported)
+    11  open kuery:version
      5  box <= (unsupported)
      4  box > (unsupported)
-     3  open kuery:patterns
-     3  open kuery:version
      1  box : (unsupported)
