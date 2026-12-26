@@ -400,11 +400,6 @@ impl Lowering<'_> {
                 rest.push(self.unread(&one));
                 continue;
             }
-            if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) || joined(&one)
-            {
-                rest.push(self.unread(&one));
-                continue;
-            }
             match value(&text(&one)) {
                 Value::Number(n) => numbers.push(n),
                 Value::Text(t) => texts.push(Term::text(&t)),
