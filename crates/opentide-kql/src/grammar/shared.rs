@@ -258,8 +258,8 @@ pub open spec fn ident(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 // ---- Options
-/// The options whose value may be a bracketed name, which names a column.
-/// Kusto takes one for other options too (#5512).
+/// The options where a word that Kusto keeps is no value. Kusto refuses one for
+/// every option: an open difference (#5513).
 pub open spec fn naming(word: Seq<char>) -> bool {
     word == "with_itemindex"@ || word == "with_node_id"@ || word == "with_source"@ || word
         == "with_source_id"@ || word == "with_target_id"@ || word == "withsource"@
@@ -280,7 +280,9 @@ pub open spec fn among(names: Seq<&str>, word: Seq<char>) -> bool {
 }
 
 /// `"-"? NUMBER | "-"? TIMESPAN | BOOLEAN | STRING+ | NAME`: an option's
-/// value, a sign only where it touches its number.
+/// value, a sign only where it touches its number, and the name bracketed or
+/// not. A bracketed name is a column's; an option that names none
+/// (`kind=['inner']`) is for the analysis to refuse, as Kusto does.
 pub open spec fn option_value(t: Seq<Tok>, i: int) -> Option<int> {
     if (on(t, i, K::MINUS) || on(t, i, K::PLUS)) && (on(t, i + 1, K::NUMBER) || on(
         t,
@@ -292,20 +294,8 @@ pub open spec fn option_value(t: Seq<Tok>, i: int) -> Option<int> {
         Some(i + 1)
     } else if on(t, i, K::STRING) {
         Some(strings(t, i))
-    } else if name(t, i) {
-        Some(i + 1)
     } else {
-        None
-    }
-}
-
-/// An option's value, which may be bracketed where it names a column
-/// (`naming`).
-pub open spec fn named_option_value(t: Seq<Tok>, i: int, naming: bool) -> Option<int> {
-    if naming && (on(t, i, K::QUOTED_IDENT) || open_name(t, i)) {
-        Some(past_name(t, i))
-    } else {
-        option_value(t, i)
+        name_ref(t, i)
     }
 }
 
@@ -318,7 +308,7 @@ pub open spec fn option_after_name(t: Seq<Tok>, i: int) -> Option<int> {
     ) {
         None
     } else {
-        named_option_value(t, i + 2, naming(text(t, i)))
+        option_value(t, i + 2)
     }
 }
 
@@ -397,7 +387,7 @@ pub open spec fn mv_options(t: Seq<Tok>, i: int) -> Option<int>
     ) {
         None
     } else {
-        match named_option_value(t, i + 2, names_column) {
+        match option_value(t, i + 2) {
             Some(e) => if ahead(t, i, e) {
                 mv_options(t, e)
             } else {
