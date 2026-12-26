@@ -1,4 +1,4 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-1001 cases: 1001 ran on both evaluators, 0 on the reference only
+1004 cases: 1004 ran on both evaluators, 0 on the reference only

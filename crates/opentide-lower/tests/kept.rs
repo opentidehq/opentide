@@ -666,6 +666,8 @@ fn an_eql_part_no_module_says_is_a_box() {
         "not (j not in~ (\"x\", \"y\"))".to_owned(),
         "j like (\"x*\", \"y\")".to_owned(),
         "a == 1 or a == null".to_owned(),
+        "not (a == 1 and a == 2)".to_owned(),
+        "?y != 1 and (?z != 1 or a == 1)".to_owned(),
         "a == 1 or ?a == 1".to_owned(),
         "a == 1 or a not in (2)".to_owned(),
         deep.clone(),
@@ -708,10 +710,48 @@ fn an_eql_part_no_module_says_is_a_box() {
         let part = format!(r#""box":"{name}""#);
         assert!(module.contains(&part), "{condition}: {module}");
     }
-    let regex = lower("eql", "any where s regex~ \"é[a-z0-9]\"")
-        .module
-        .write();
-    assert!(regex.contains(r#""box""#), "{regex}");
+    let sum = |terms: usize| format!("{} == 32", vec!["a"; terms].join(" + "));
+    for (condition, boxed) in [
+        ("s regex~ \"é[a-z0-9]\"".to_owned(), true),
+        ("s regex~ \"İ.?\"".to_owned(), true),
+        ("s regex~ (\"\", \"zz[q-r]\")".to_owned(), true),
+        ("s regex~ (\"y\", \"zz[q-r]\")".to_owned(), false),
+        (sum(32), false),
+        (sum(33), true),
+    ] {
+        let module = lower("eql", &format!("any where {condition}"))
+            .module
+            .write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{condition}: {module}");
+    }
+}
+
+/// A box has the text of all that is asked, not of a part of it, and where another step
+/// asks it, which key stands for which.
+#[test]
+fn an_eql_box_says_what_it_asks_and_of_which_key() {
+    let whole = "(length(s) == 2 and ((a == 1) == null)) == null";
+    let module = lower("eql", &format!("any where {whole}")).module.write();
+    assert!(
+        module.contains(&format!(r#"{{"const":"{whole}"}}"#)),
+        "{module}"
+    );
+    for condition in ["(k == 1 and k != 2) == null", "k + 1"] {
+        let query = format!("sequence [a where {condition}] by k [b where true] by j");
+        let module = lower("eql", &query).module.write();
+        assert_eq!(module.matches(r#""box""#).count(), 2, "{query}: {module}");
+        let keys = r#"{"const":"k"},{"const":"j"}"#;
+        assert_eq!(module.matches(keys).count(), 1, "{query}: {module}");
+    }
+}
+
+/// `until` with runs is that many steps, the last of them `until` itself.
+#[test]
+fn eql_runs_of_until_are_steps() {
+    let runs = "sequence [a where true] [b where true] until [c where true] with runs=8";
+    let module = lower("eql", runs).module.write();
+    assert!(module.contains(r#""name":"9""#), "{module}");
+    assert!(!module.contains(r#""name":"10""#), "{module}");
 }
 
 /// What is asked of a step, and what is not, where a wrong answer to that question would
