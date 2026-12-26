@@ -121,6 +121,18 @@ pub proof fn lemma_field_worth(w: World, of: Term, s: Scope, name: Text)
 }
 
 } // verus!
+/// What a wildcard reads: of free text, the message alone.
+#[verus_spec(r =>
+    ensures
+        r == meaning::for_wildcards(of),
+)]
+const fn for_wildcards(of: Searched) -> Searched {
+    match of {
+        Searched::Text => Searched::Message,
+        of => of,
+    }
+}
+
 /// The pattern of a word.
 #[verus_spec(r =>
     ensures
@@ -1038,12 +1050,12 @@ impl Lower<'_, '_> {
         r
     }
 
-    /// Whether one value that free text reads has every side.
+    /// Whether one value that is searched has every side.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::in_one_value(q, terms(sides@))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::in_one_value(q, of, terms(sides@))),
     )]
-    fn in_one_value(&self, sides: &[Vec<Letter>], at: ByteSpan) -> Predicate {
+    fn in_one_value(&self, of: Searched, sides: &[Vec<Letter>], at: ByteSpan) -> Predicate {
         let mut tests: Vec<Predicate> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1070,11 +1082,11 @@ impl Lower<'_, '_> {
         }
         proof_decl! { let ghost given = tests@; }
         let meets = self.all(tests, at);
-        let read = self.reads(Searched::Text, at);
+        let read = self.reads(of, at);
         let r = self.some(read, meets, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::in_one_value(q, terms(sides@))) by {
-                let v = searched(q, Searched::Text);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::in_one_value(q, of, terms(sides@))) by {
+                let v = searched(q, of);
                 let all = terms(sides@);
                 let hold = |one: Value| meaning::has_sides(q, all, one);
                 assert(worth(w, read, s, v));
@@ -1097,8 +1109,8 @@ impl Lower<'_, '_> {
                     }
                 }
                 assert(each_meets(w, meets, s, v, hold));
-                assert((exists|i: int| 0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i])) == meaning::in_one_value(q, all)) by {
-                    if meaning::in_one_value(q, all) {
+                assert((!(v is Missing) && exists|i: int| 0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i])) == meaning::in_one_value(q, of, all)) by {
+                    if meaning::in_one_value(q, of, all) {
                         let i = choose|i: int| 0 <= i < listed(v).len() && meaning::has_sides(q, all, #[trigger] listed(v)[i]);
                         assert(hold(listed(v)[i]));
                     }
@@ -1111,16 +1123,20 @@ impl Lower<'_, '_> {
     /// A term without an operator in it.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_one(q, term@, phrase)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_one(q, of, term@, phrase)),
     )]
-    fn one(&self, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
+    fn one(&self, of: Searched, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
         if scan::starred(term) {
-            return self.literal(true, at);
+            return if matches!(of, Searched::Message) {
+                self.presence(Some("message"), at)
+            } else {
+                self.literal(true, at)
+            };
         }
         if scan::wild(term) {
-            return self.pattern(Searched::Message, term, at);
+            return self.pattern(for_wildcards(of), term, at);
         }
-        self.several(Searched::Text, term, phrase, at)
+        self.several(of, term, phrase, at)
     }
 
     /// A term without a field or a `!` in it.
@@ -1129,13 +1145,26 @@ impl Lower<'_, '_> {
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_term(q, term@, phrase)),
     )]
     fn term(&self, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
-        if !scan::twice(term, '&') {
-            return self.one(term, phrase, at);
+        match scan::around_and(term) {
+            Some(sides) => self.both_sides(Searched::Text, term, &sides, at),
+            None => self.one(Searched::Text, term, phrase, at),
         }
-        let sides = scan::sides(term);
-        if sides.is_empty() {
-            return self.one(term, phrase, at);
-        }
+    }
+
+    /// `a&&b`, cut into its sides.
+    #[verus_spec(r =>
+        requires
+            terms(sides@) == meaning::sides(term@, term@.len()),
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_both(q, of, term@)),
+    )]
+    pub fn both_sides(
+        &self,
+        of: Searched,
+        term: &[Letter],
+        sides: &[Vec<Letter>],
+        at: ByteSpan,
+    ) -> Predicate {
         let mut tests: Vec<Predicate> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1143,17 +1172,17 @@ impl Lower<'_, '_> {
                 i <= sides.len(),
                 tests.len() == i,
                 forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
-                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, tests@[k], s, meaning::has_one(q, sides@[k]@, meaning::quoted(sides@[k]@))),
+                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, tests@[k], s, meaning::has_one(q, of, sides@[k]@, meaning::quoted(sides@[k]@))),
             decreases sides.len() - i
         ))]
         while i < sides.len() {
             let side = &sides[i];
-            let test = self.one(side, scan::quoted(side), at);
+            let test = self.one(of, side, scan::quoted(side), at);
             proof_decl! { let ghost before = tests@; }
             tests.push(test);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
-                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, meaning::has_one(q, sides@[k]@, meaning::quoted(sides@[k]@))) by {
+                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, meaning::has_one(q, of, sides@[k]@, meaning::quoted(sides@[k]@))) by {
                     if k < i {
                         assert(tests@[k] == before[k]);
                     }
@@ -1163,18 +1192,17 @@ impl Lower<'_, '_> {
         }
         proof_decl! { let ghost given = tests@; }
         let apart = self.all(tests, at);
-        // `&&` is AND, or separates the words of one term.
+        // `&&` is AND, or asks that one text has both.
         let together = if scan::wild(term) {
-            self.pattern(Searched::Message, term, at)
+            self.pattern(for_wildcards(of), term, at)
         } else {
-            self.in_one_value(&sides, at)
+            self.in_one_value(of, sides, at)
         };
         let r = self.either("glued_and", apart, together, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_term(q, term@, phrase)) by {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_both(q, of, term@)) by {
                 let all = terms(sides@);
-                assert(all.len() > 0);
-                let each = Seq::new(sides@.len(), |n: int| meaning::has_one(q, all[n], meaning::quoted(all[n])));
+                let each = Seq::new(sides@.len(), |n: int| meaning::has_one(q, of, all[n], meaning::quoted(all[n])));
                 assert(each_when(w, given, s, each)) by {
                     assert forall|n: int| 0 <= n < given.len() implies true_when(w, #[trigger] given[n], s, each[n]) by {
                         assert(all[n] == sides@[n]@);
@@ -1182,9 +1210,9 @@ impl Lower<'_, '_> {
                 }
                 let so = forall|n: int| 0 <= n < each.len() ==> each[n];
                 assert(true_when(w, apart, s, so));
-                assert(so == (forall|k: int| 0 <= k < all.len() ==> meaning::has_one(q, #[trigger] all[k], meaning::quoted(all[k])))) by {
+                assert(so == (forall|k: int| 0 <= k < all.len() ==> meaning::has_one(q, of, #[trigger] all[k], meaning::quoted(all[k])))) by {
                     if so {
-                        assert forall|k: int| 0 <= k < all.len() implies meaning::has_one(q, #[trigger] all[k], meaning::quoted(all[k])) by {
+                        assert forall|k: int| 0 <= k < all.len() implies meaning::has_one(q, of, #[trigger] all[k], meaning::quoted(all[k])) by {
                             assert(each[k]);
                         }
                     }
@@ -1197,13 +1225,13 @@ impl Lower<'_, '_> {
     /// Free text whose quotes are settled.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, free_of(q, term@, phrase, at)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, free_of(q, term@, phrase, at, negated)),
     )]
-    fn settled(&self, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
+    fn settled(&self, term: &[Letter], phrase: bool, at: ByteSpan, negated: bool) -> Predicate {
         if scan::has(term, '~') || scan::has(term, '^') {
             return self.boxed("~", Why::Closed, at);
         }
-        if scan::crossed(term) {
+        if scan::crossed(term, negated) {
             return self.boxed("&&", Why::Closed, at);
         }
         if !scan::has(term, '!') {
@@ -1220,19 +1248,20 @@ impl Lower<'_, '_> {
         }
     }
 
-    /// Free text: a term or a phrase that no field stands before.
+    /// Free text: a term or a phrase that no field stands before. `negated` says
+    /// whether a negation does.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::free_letters(q, term@, at)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::free_letters(q, term@, at, negated)),
     )]
-    pub fn free(&self, term: &[Letter], at: ByteSpan) -> Predicate {
+    pub fn free(&self, term: &[Letter], at: ByteSpan, negated: bool) -> Predicate {
         let phrase = scan::alone(term);
-        let grouped = self.settled(&scan::grouped(term), phrase, at);
+        let grouped = self.settled(&scan::grouped(term), phrase, at, negated);
         if !scan::glued(term) {
             return grouped;
         }
         // Quotes glued to a term group its text, or are characters of it.
-        let kept = self.settled(&scan::as_characters(term), phrase, at);
+        let kept = self.settled(&scan::as_characters(term), phrase, at, negated);
         self.either("glued_quotes", grouped, kept, at)
     }
 }
@@ -1264,10 +1293,16 @@ pub open spec fn by_words(q: Asked, of: Searched, term: Seq<Letter>, case: Case)
 }
 
 /// `free_letters` behind what its quotes are.
-pub open spec fn free_of(q: Asked, term: Seq<Letter>, phrase: bool, at: ByteSpan) -> bool {
+pub open spec fn free_of(
+    q: Asked,
+    term: Seq<Letter>,
+    phrase: bool,
+    at: ByteSpan,
+    negated: bool,
+) -> bool {
     if meaning::has(term, '~') || meaning::has(term, '^') {
         meaning::unsaid(q, "~"@, at)
-    } else if meaning::crossed(term) {
+    } else if meaning::crossed(term, negated) {
         meaning::unsaid(q, "&&"@, at)
     } else if !meaning::has(term, '!') {
         meaning::has_term(q, term, phrase)

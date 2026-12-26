@@ -189,13 +189,69 @@ pub fn twice(of: &[Letter], c: char) -> bool {
     false
 }
 
-/// Whether it has `&&` and also `**` or `?`.
+/// Whether it has `&&` together with something that no page combines with it.
+/// `negated` says whether a negation stands before the term.
 #[verus_spec(r =>
     ensures
-        r == meaning::crossed(of@),
+        r == meaning::crossed(of@, negated),
 )]
-pub fn crossed(of: &[Letter]) -> bool {
-    twice(of, '&') && (twice(of, '*') || has(of, '?'))
+pub fn crossed(of: &[Letter], negated: bool) -> bool {
+    twice(of, '&') && (twice(of, '*') || has(of, '?') || negated || denied(of) || touched(of))
+}
+
+/// Whether a `&&` stands behind a `!`.
+#[verus_spec(r =>
+    ensures
+        r == meaning::denied(of@),
+)]
+fn denied(of: &[Letter]) -> bool {
+    let mut bang = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            bang == exists|k: int| 0 <= k < i && #[trigger] of@[k] == Letter::Plain('!'),
+            forall|k: int, j: int| 0 <= k < j < i ==> !(#[trigger] of@[k] == Letter::Plain('!') && #[trigger] meaning::joins(of@, j)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if bang && joins(of, i) {
+            return true;
+        }
+        if is(of[i], '!') {
+            proof! { assert(of@[i as int] == Letter::Plain('!')); }
+            bang = true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a `&&` has a sign behind it, or an escaped space on either side.
+#[verus_spec(r =>
+    ensures
+        r == meaning::touched(of@),
+)]
+fn touched(of: &[Letter]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            forall|k: int| 0 <= k < i ==> !(#[trigger] meaning::touched_at(of@, k)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let before = i > 0 && matches!(of[i - 1], Letter::Escaped(' '));
+        let behind = i + 1 < of.len()
+            && matches!(of[i + 1], Letter::Escaped(' ') | Letter::Plain('-' | '+'));
+        if joins(of, i) && (before || behind) {
+            proof! { assert(meaning::touched_at(of@, i as int)); }
+            return true;
+        }
+        proof! { assert(!meaning::touched_at(of@, i as int)); }
+        i += 1;
+    }
+    false
 }
 
 /// Whether it has a wildcard.
@@ -914,7 +970,7 @@ fn joins(of: &[Letter], i: usize) -> bool {
     ensures
         terms(r@) == meaning::sides(of@, of@.len()),
 )]
-pub fn sides(of: &[Letter]) -> Vec<Vec<Letter>> {
+fn sides(of: &[Letter]) -> Vec<Vec<Letter>> {
     let mut out: Vec<Vec<Letter>> = Vec::new();
     let mut before = false;
     let mut i = 0;
@@ -935,6 +991,21 @@ pub fn sides(of: &[Letter]) -> Vec<Vec<Letter>> {
         i += 1;
     }
     out
+}
+
+/// The same where a term has `&&` and something for it to stand beside.
+#[verus_spec(r =>
+    ensures
+        r is Some == meaning::has_and(of@),
+        r matches Some(sides) ==> terms(sides@) == meaning::sides(of@, of@.len()),
+)]
+pub fn around_and(of: &[Letter]) -> Option<Vec<Vec<Letter>>> {
+    if !twice(of, '&') {
+        return None;
+    }
+    let sides = sides(of);
+    proof! { assert(terms(sides@).len() == sides@.len()); }
+    if sides.is_empty() { None } else { Some(sides) }
 }
 
 /// Whether a side is all between quotes.
