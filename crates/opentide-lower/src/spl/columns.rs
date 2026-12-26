@@ -10,7 +10,7 @@ use super::table::Column;
 
 /// Columns by name.
 #[verus_verify]
-pub(super) struct Columns {
+pub struct Columns {
     /// What is known of each.
     of: StringHashMap<Column>,
     /// Their names, in the order of their bytes.
@@ -314,7 +314,12 @@ impl Columns {
                         let i = choose|i: int| 0 <= i < texts.len() && texts[i] == x;
                         assert(more[i] == x);
                     }
+                    if more.contains(x) && x != name@ {
+                        let i = choose|i: int| 0 <= i < more.len() && more[i] == x;
+                        assert(texts[i] == x);
+                    }
                     assert(more[at - 1] == name@);
+                    assert(texts_of(all@).contains(name@));
                 }
             }
         }
