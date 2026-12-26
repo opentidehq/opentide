@@ -41,6 +41,7 @@ dependency: a crate that is not proved would be a hole in this one.
 | `keyed` | the keys of a row from the values of its key terms: `keys_of` |
 | `as_text`, `numeral` | a value as text: `as_text`; the number a value is or its text writes |
 | `big`, `nearest`, `ratio` | whole numbers of any size; the double nearest to a fraction of them, computed and proved, not taken from the processor; numbers as exact fractions, and how those round |
+| `real`, `bounds`, `root`, `exponents`, `angles` | roots, logarithms, powers and angles: two fractions around the exact value, `Bounds`, computed to more and more bits until both round to one double, `settled` |
 | `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
 | `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
 | `cast` | a value as another type |
@@ -93,8 +94,9 @@ dependency: a crate that is not proved would be a hole in this one.
 - A proof over the whole module goes by a lemma that `hide`s what it does not need, and a loop by a
   small function of its own: `check`'s functions run into the solver's limit otherwise.
 
-- A function that needs a root, a logarithm or an angle has no proved kernel, and ends the evaluation
-  with `Lacks::Function` and its name. It never guesses. A zone that the database does not have is
+- A root, a logarithm or an angle is guessed freely and its bounds are checked: only the check is
+  proved, and nothing is taken from the processor. That the loop over more bits ends is not proved, so
+  past `MOST_BITS` the answer is `Lacks::Budget`. No argument is known that needs them. A zone that the database does not have is
   `Lacks::Zone`, and a regular expression that is not read `Lacks::Pattern`: the specification refuses
   one that is written wrong, and one that engines of the dialect read differently.
 - A search for a regular expression takes a step of the budget for every eight states it tries, and
