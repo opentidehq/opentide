@@ -38,6 +38,103 @@ pub open spec fn table_run(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
+// ---- Tables of another scope
+/// Whether `word` is `database`, bracketed or not: what may follow a
+/// `cluster(...)`.
+pub uninterp spec fn database_name(word: Seq<char>) -> bool;
+
+/// The table after a scope's `.`: `call | table_run | table_name`, a pattern
+/// only where `patterns`.
+pub open spec fn scoped_table(t: Seq<Tok>, i: int, patterns: bool) -> Option<int>
+    decreases left(t, i), 7nat,
+{
+    if any_name(t, i) && on(t, past_name(t, i), K::L_PAREN) {
+        if reserved(t, i, Place::Called) {
+            None
+        } else {
+            call(t, i, false)
+        }
+    } else if patterns && (name(t, i) || on(t, i, K::STAR)) {
+        table_run(t, i)
+    } else {
+        table_name(t, i, false)
+    }
+}
+
+/// `qualified_table: table_call
+///   | scope ("." scoped_table)?
+///   | "cluster" "(" … ")" "." "database" "(" … ")" "." scoped_table`
+///
+/// where `scope` is a call of one of Kusto's scope functions, and `table_call`
+/// any other call that a table may be. A scope call that no `.` follows is a
+/// call, as `cluster("c")` alone is.
+#[verifier::opaque]
+pub open spec fn qualified_table(t: Seq<Tok>, i: int, patterns: bool) -> Option<int>
+    decreases left(t, i), 8nat,
+{
+    if !scope(t, i) {
+        table_call(t, i, on(t, i, K::TYPEOF_KW))
+    } else {
+        match call(t, i, false) {
+            Some(e) => if !on(t, e, K::DOT) {
+                Some(e)
+            } else if !ahead(t, i, e) {
+                None
+            } else if !cluster_name(name_text(t, i)) {
+                scoped_table(t, e + 1, patterns)
+            } else if !(scope(t, e + 1) && database_name(name_text(t, e + 1))) {
+                None
+            } else {
+                match then(t, call(t, e + 1, false), K::DOT) {
+                    Some(a) => if ahead(t, i, a) {
+                        scoped_table(t, a, patterns)
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            },
+            None => None,
+        }
+    }
+}
+
+// ---- Many tables
+/// `"union" option* union_leg ("," union_leg)*`, the options of any name.
+#[verifier::opaque]
+pub open spec fn union_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::UNION_KW) {
+        match options(t, i + 1) {
+            Some(o) => if ahead(t, i, o) {
+                items(t, o, Item::UnionLeg)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `union_leg: "(" table ")" | qualified_table | table_run | table_name`.
+#[verifier::opaque]
+pub open spec fn union_leg(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    if on(t, i, K::L_PAREN) {
+        then(t, table(t, i + 1), K::R_PAREN)
+    } else if any_name(t, i) && on(t, past_name(t, i), K::L_PAREN) {
+        qualified_table(t, i, true)
+    } else if name(t, i) || on(t, i, K::STAR) {
+        table_run(t, i)
+    } else {
+        table_name(t, i, false)
+    }
+}
+
 // ---- A first row of one's own
 /// `"print" assignment_or_expr ("," assignment_or_expr)*`.
 #[verifier::opaque]
@@ -85,25 +182,59 @@ pub open spec fn range_(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+// ---- Tables written out
+/// `"datatable" typed_columns "[" (literal ("," literal)* ","?)? "]"`.
+#[verifier::opaque]
+pub open spec fn datatable_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 2nat,
+{
+    let columns = if on(t, i, K::DATATABLE_KW) {
+        typed_columns(t, i + 1)
+    } else {
+        None
+    };
+    match then(t, columns, K::L_BRACKET) {
+        Some(e) => if !ahead(t, i, e) {
+            None
+        } else if on(t, e, K::R_BRACKET) {
+            Some(e + 1)
+        } else {
+            then(t, items_until(t, e, K::R_BRACKET, Item::DatatableValue), K::R_BRACKET)
+        },
+        None => None,
+    }
+}
+
+/// `("externaldata" | "external_data") option* typed_columns
+///  "[" expr ("," expr)* ","? "]" with_options?`, the options of any name.
+#[verifier::opaque]
+pub open spec fn externaldata_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 2nat,
+{
+    let columns = if on(t, i, K::EXTERNALDATA_KW) || on(t, i, K::EXTERNAL_DATA_KW) {
+        match options(t, i + 1) {
+            Some(o) => typed_columns(t, o),
+            None => None,
+        }
+    } else {
+        None
+    };
+    match then(t, columns, K::L_BRACKET) {
+        Some(e) => if ahead(t, i, e) {
+            match then(t, items_until(t, e, K::R_BRACKET, Item::Expr), K::R_BRACKET) {
+                Some(f) => with_options(t, f, Seq::empty()),
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 // ---- Not stated yet (#5185)
-/// A call, or a table in another scope; a pattern of one only where
-/// `patterns`.
-pub uninterp spec fn qualified_table(t: Seq<Tok>, i: int, patterns: bool) -> Option<int>;
-
-/// `union`.
-pub uninterp spec fn union_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// A table of `union`.
-pub uninterp spec fn union_leg(t: Seq<Tok>, i: int) -> Option<int>;
-
 /// `join`, `lookup`.
 pub uninterp spec fn join_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `datatable`.
-pub uninterp spec fn datatable_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `externaldata`.
-pub uninterp spec fn externaldata_(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// `search`, at the start of a query and after a pipe.
 pub uninterp spec fn search_(t: Seq<Tok>, i: int) -> Option<int>;

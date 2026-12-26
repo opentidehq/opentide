@@ -116,6 +116,15 @@ pub(in crate::parser) fn is_cluster(name: &str) -> bool {
     crate::schema::unquote_name(name) == "cluster"
 }
 
+/// Whether `name`, bracketed or not, is `database`. Trusted, as [`is_scope`].
+// unproved(library): `unquote_name` cuts a `&str` with library calls; stated in
+// full, and held by `the_scope_after_a_cluster_is_a_database`
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::database_name(name@))]
+fn is_database(name: &str) -> bool {
+    crate::schema::unquote_name(name) == "database"
+}
+
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".
 /// `starts` when it starts a query, and is no operand (`union T`, `join T`).
 #[verus_spec(
@@ -151,8 +160,6 @@ pub(super) fn table_name(p: &mut P<'_>, starts: bool) {
 /// (`database("d").Sec*`) only where a union takes one (`patterns`). Kusto's
 /// scope functions are spelled in lower case; a scope call with no dot after
 /// it stays a call, and one with a dot but no table after it is an error.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -164,18 +171,16 @@ pub(super) fn table_name(p: &mut P<'_>, starts: bool) {
     decreases old(p)@.left(), 8nat,
 )]
 pub(super) fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
-    let scope = |p: &P<'_>| {
-        if !p.call_at(0) {
-            return None;
-        }
-        let name = crate::schema::unquote_name(p.name_text(0));
-        SCOPES.into_iter().find(|scope| name == *scope)
-    };
-    let Some(first) = scope(p) else {
-        let typeof_ = p.current() == K::TYPEOF_KW;
+    proof! {
+        reveal(g::qualified_table);
+        p.0.lemma_length();
+    }
+    if !at_scope(p, 0) {
+        let typeof_ = matches!(p.current(), K::TYPEOF_KW);
         table_call(p, typeof_);
         return;
-    };
+    }
+    let cluster = is_cluster(p.name_text(0));
     let call = expr::function_call(p);
     if !p.at(K::DOT) {
         return;
@@ -183,8 +188,9 @@ pub(super) fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
     let m = p.precede(call);
     p.bump();
     // `cluster(...)` names the cluster a `database(...)` is in.
-    if first == "cluster" {
-        if scope(p) == Some("database") {
+    if cluster {
+        proof! { p.0.lemma_length(); }
+        if at_scope(p, 0) && is_database(p.name_text(0)) {
             expr::function_call(p);
         } else {
             p.expected("`database(...)` after `cluster(...)`");
@@ -195,6 +201,7 @@ pub(super) fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
             return;
         }
     }
+    proof! { p.0.lemma_length(); }
     if p.call_at(0) {
         // `database("d").f(1)`: a function stored there.
         p.refuse_reserved(Place::Called);
@@ -261,8 +268,6 @@ pub(super) fn join(p: &mut P<'_>) -> K {
     kind
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -274,6 +279,7 @@ pub(super) fn join(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn union_operator(p: &mut P<'_>) {
+    proof! { reveal(g::union_); }
     let m = p.start();
     p.bump();
     options(p);
@@ -281,8 +287,6 @@ pub(super) fn union_operator(p: &mut P<'_>) {
     p.done(m, K::UNION_OPERATOR);
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -292,6 +296,11 @@ pub(super) fn union_operator(p: &mut P<'_>) {
     decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn union_leg(p: &mut P<'_>) {
+    proof! {
+        reveal(g::union_leg);
+        reveal(g::qualified_table);
+        p.0.lemma_length();
+    }
     if p.at(K::L_PAREN) {
         paren_tabular(p);
     } else if p.call_at(0) {
@@ -314,8 +323,9 @@ pub(super) fn union_leg(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         r ==> reads(final(p)@, old(p)@, g::table_run(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.cut() || g::name(old(p)@.toks, old(p)@.pos) || g::on(old(p)@.toks, old(p)@.pos, K::STAR),
         !r ==> final(p)@.quiet(old(p)@),
-        !r ==> final(p)@.cut() || final(p)@.halted || !(g::name(old(p)@.toks, old(p)@.pos) || g::on(old(p)@.toks, old(p)@.pos, K::STAR)),
+        !r ==> final(p)@.cut() || !(g::name(old(p)@.toks, old(p)@.pos) || g::on(old(p)@.toks, old(p)@.pos, K::STAR)),
 )]
 fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
     if !(p.at(K::STAR) || p.name_at(0)) {
@@ -330,6 +340,7 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
             ready(*p),
             p@.follows(old(p)@),
             p@.level(old(p)@),
+            p@.cut() || g::name(old(p)@.toks, old(p)@.pos) || g::on(old(p)@.toks, old(p)@.pos, K::STAR),
         invariant_except_break
             p@.cut() || p@.live(),
             within(p@, old(p)@, whole, Some(g::glued(p@.toks, p@.pos + 1))),
@@ -449,8 +460,6 @@ pub(super) fn print_operator(p: &mut P<'_>) {
 }
 
 /// `datatable (a: string, b: int) [ "x", 1 ]`
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -465,6 +474,7 @@ pub(super) fn print_operator(p: &mut P<'_>) {
     },
 )]
 pub(super) fn datatable(p: &mut P<'_>) {
+    proof! { reveal(g::datatable_); }
     let m = p.start();
     p.bump();
     typed_columns(p);
@@ -477,8 +487,6 @@ pub(super) fn datatable(p: &mut P<'_>) {
 }
 
 /// `externaldata (c: string) [@"https://..."] with (format = "csv")`
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -493,6 +501,7 @@ pub(super) fn datatable(p: &mut P<'_>) {
     },
 )]
 pub(super) fn externaldata(p: &mut P<'_>) {
+    proof! { reveal(g::externaldata_); }
     let m = p.start();
     p.bump();
     options(p);
@@ -500,7 +509,9 @@ pub(super) fn externaldata(p: &mut P<'_>) {
     p.expect(K::L_BRACKET);
     list_until(p, K::R_BRACKET, Item::Expr);
     p.expect(K::R_BRACKET);
-    with_options(p, &[]);
+    let any: [&str; 0] = [];
+    proof! { assert(any@ =~= Seq::<&str>::empty()); }
+    with_options(p, &any);
     p.done(m, K::EXTERNALDATA_EXPRESSION);
 }
 
