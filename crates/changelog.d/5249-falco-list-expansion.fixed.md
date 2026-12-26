@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **Lists expand as Falco expands them, one level deep.** A list that names another list takes that list's items as written, so in a chain of three lists the innermost name stays a value. A condition that its lists make longer than 1 MiB is a `falco_parse_error`, and an exception that writes one is a `falco_exception` ([#5249](https://github.com/opentidehq/opentide/issues/5249)).

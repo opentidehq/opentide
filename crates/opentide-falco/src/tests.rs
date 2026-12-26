@@ -370,6 +370,34 @@ fn lists_expand_as_falco_expands_them() {
 }
 
 #[test]
+fn a_condition_its_lists_make_too_long_is_an_error() {
+    let mut ctx = Context::default();
+    // Each list names the next twice, so the text doubles at each.
+    for n in 0..40 {
+        let next = format!("l{:02}", n + 1);
+        ctx.lists
+            .insert(format!("l{n:02}"), vec![next.clone(), next]);
+    }
+    assert_eq!(
+        codes_of("proc.name in (l00)", &ctx),
+        vec![codes::FALCO_PARSE_ERROR]
+    );
+    let exception = crate::exceptions::Exception {
+        name: "e".into(),
+        fields: Some(crate::exceptions::Strs::One("proc.name".into())),
+        comps: None,
+        values: vec![crate::exceptions::Item::Scalar("l00".into())],
+    };
+    let found: Vec<_> = crate::exceptions::check(&[exception], &ctx)
+        .into_iter()
+        .map(|f| (f.code, f.message))
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, codes::FALCO_EXCEPTION);
+    assert!(found[0].1.contains("too long"), "{found:?}");
+}
+
+#[test]
 fn tunings_append_with_and_or_or() {
     let tuning = Context {
         append: Some(true),
