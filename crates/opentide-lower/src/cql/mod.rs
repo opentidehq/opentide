@@ -22,6 +22,8 @@ mod fields;
 mod filter;
 mod format;
 mod groups;
+#[cfg(verus_keep_ghost)]
+pub mod held;
 mod join;
 mod json;
 mod matches;
@@ -330,7 +332,6 @@ struct Columns {
 }
 
 impl Columns {
-    /// A column the query writes.
     /// Whether a name is that of one element of an array that is one column.
     fn in_list(&self, name: &str) -> bool {
         name.ends_with(']')
@@ -339,6 +340,7 @@ impl Columns {
                 .is_some_and(|(base, _)| self.lists.contains(base))
     }
 
+    /// A column the query writes.
     fn set(&mut self, name: &str, numeric: bool) {
         self.made.insert(name.to_owned());
         for since in self.open.values_mut() {
