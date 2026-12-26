@@ -19,6 +19,7 @@ use vstd::prelude::*;
 
 pub mod aggregates;
 pub mod joins;
+pub mod read;
 pub mod rows;
 
 verus! {

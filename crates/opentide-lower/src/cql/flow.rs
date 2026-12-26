@@ -51,6 +51,8 @@ pub mod columns;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 #[cfg(verus_keep_ghost)]
+pub mod filters;
+#[cfg(verus_keep_ghost)]
 pub mod layouts;
 #[cfg(verus_keep_ghost)]
 pub mod maps;
