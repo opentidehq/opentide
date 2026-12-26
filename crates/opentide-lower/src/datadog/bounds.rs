@@ -605,14 +605,25 @@ spec fn is_plain(v: Value) -> bool {
 spec fn beside_of(q: Asked, name: Text, text: Text, how: Reading) -> Value {
     match meaning::operand(text) {
         meaning::Operand::Number(n) if !(how is Text || how is AsText) => n,
-        meaning::Operand::Duration(n, unit) if q.surface is Search => measured(q, name, n, unit),
+        meaning::Operand::Duration(n, unit) if q.surface is Search && !(how is AsText) => measured(
+            q,
+            name,
+            n,
+            unit,
+        ),
         _ => Value::Str(text),
     }
 }
 
 /// What the test of a bound converts to in a reading.
-spec fn sides_of(text: Text, how: Reading) -> Sides {
-    if meaning::operand(text) is Duration || how is Number {
+spec fn sides_of(q: Asked, text: Text, how: Reading) -> Sides {
+    if meaning::operand(text) is Duration {
+        if q.surface is Search && how is AsText {
+            Sides::Texts
+        } else {
+            Sides::Numbers
+        }
+    } else if how is Number {
         Sides::Numbers
     } else if how is AsText {
         Sides::Texts
@@ -634,7 +645,7 @@ proof fn lemma_beside(
     requires
         b == beside_of(q, name, own.1, how),
         is_plain(b),
-        sides == sides_of(own.1, how),
+        sides == sides_of(q, own.1, how),
     ensures
         !(how is ByKind) ==> forall|x: Value| #[trigger]
             so(own.0, sides, x, b) == within(q, name, own, how, x),
@@ -889,11 +900,17 @@ impl Lower<'_, '_> {
                 Reads::Text | Reads::AsText => (text_term(&bound.text), as_they_are),
                 Reads::Number | Reads::AsItIs | Reads::ByKind => (number_term(n), as_they_are),
             },
-            // A time unit is read in a search, in the unit of the measure, and
-            // matches nothing in a rule: there the text is no number.
+            // A time unit is read in a search, in the unit of the measure or, on
+            // a facet of texts, as it is written. It matches nothing in a rule:
+            // there the text is no number.
             Operand::Duration(n, unit) => match self.surface {
                 Surface::Rule => (text_term(&bound.text), Sides::Numbers),
-                Surface::Search => (self.measured(name, n, unit, bound.at), Sides::Numbers),
+                Surface::Search => match how {
+                    Reads::AsText => (text_term(&bound.text), Sides::Texts),
+                    Reads::Number | Reads::AsItIs | Reads::Text | Reads::ByKind => {
+                        (self.measured(name, n, unit, bound.at), Sides::Numbers)
+                    }
+                },
             },
             Operand::Other => (text_term(&bound.text), as_they_are),
         };
@@ -1111,7 +1128,8 @@ impl Lower<'_, '_> {
             }
             return r;
         }
-        if !number {
+        // Times alone: a rule reads none, so no facet decides there.
+        if !number && matches!(self.surface, Surface::Rule) {
             let r = self.within_all(name, bounds, Reads::Number, at);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
@@ -1123,6 +1141,10 @@ impl Lower<'_, '_> {
         let r = self.by_facet(name, bounds, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
+                // Without a number and a text, a bound is a time.
+                let first = views(bounds@)[0].1;
+                assert(!(meaning::operand(first) is Other));
+                assert(number || (q.surface is Search && meaning::operand(first) is Duration));
                 lemma_readings(q, name@, views(bounds@));
                 assert(true_when(w, r, s, faceted(q, name@, views(bounds@))));
             }
@@ -1158,7 +1180,8 @@ impl Lower<'_, '_> {
         r
     }
 
-    /// A column within bounds that are numbers: one at least, and no text.
+    /// A column within bounds that are numbers or, in a search, times: one at
+    /// least, and no text.
     #[verus_spec(r =>
         requires
             bounds.len() > 0,

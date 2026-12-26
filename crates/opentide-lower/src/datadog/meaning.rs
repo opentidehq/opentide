@@ -1103,11 +1103,14 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
             },
         },
         // "A search reads the unit" in that of the field's measure, which "nothing
-        // in a query says", or the field has none. "A rule does not": there the
-        // text is compared as a number, which it is not.
+        // in a query says", or the field has none. On a facet of texts it
+        // compares what is written. "A rule does not": there the text is
+        // compared as a number, which it is not.
         Operand::Duration(n, unit) => match q.surface {
             Surface::Rule => stands_as_number(sign, v, Value::Str(text)),
-            Surface::Search => {
+            Surface::Search => if how is AsText {
+                stands_as_text(sign, v, text)
+            } else {
                 let nth = picks(q, field_name("facet_unit"@, name), 9);
                 nth < 8 && stands_as_number(sign, v, in_measure(n, unit, measures()[nth]))
             },
@@ -1146,8 +1149,11 @@ pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Se
         } else {
             seq![Reading::Text]
         }
-    } else if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Number {
-        // "What becomes of a text is the facet's to say."
+    } else if exists|i: int|
+        0 <= i < bounds.len() && (operand((#[trigger] bounds[i]).1) is Number || (
+        q.surface is Search && operand(bounds[i].1) is Duration)) {
+        // "What becomes of a text is the facet's to say." In a search the facet
+        // says what a time unit is as well.
         let nth = picks(q, field_name("facet_type"@, name), facet_answers(q));
         if nth == 0 {
             seq![Reading::Number]

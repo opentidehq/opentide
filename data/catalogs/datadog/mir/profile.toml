@@ -66,7 +66,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[open]]
 name = 'facet_type'
-reason = 'In a detection rule a number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). A log search compares numbers on a numerical facet, so there a number may also compare as a text, or the field have no facet and nothing be found. The facet decides, which the query does not say.'
+reason = 'In a detection rule a number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). A log search compares numbers on a numerical facet, so there a number or a time may also compare as a text, or the field have no facet and nothing be found. The facet decides, which the query does not say.'
 
 [[open]]
 name = 'facet_unit'
@@ -320,7 +320,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'value'
 names = ['duration']
-code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open. Other letters behind a number, a size or the whole name of a unit, make the comparison a box."
+code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open, or compares as it is written where the facet is one of texts. Other letters behind a number, a size or the whole name of a unit, make the comparison a box."
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 

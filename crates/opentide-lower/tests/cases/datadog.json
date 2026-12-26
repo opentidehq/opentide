@@ -1560,6 +1560,7 @@
   ],
   "environment": {
    "open": {
+    "datadog:facet_type:@duration": 0,
     "datadog:facet_unit:@duration": 0
    }
   },
@@ -2851,6 +2852,7 @@
   ],
   "environment": {
    "open": {
+    "datadog:facet_type:@duration": 0,
     "datadog:facet_unit:@duration": 2
    }
   },
@@ -2899,6 +2901,7 @@
   ],
   "environment": {
    "open": {
+    "datadog:facet_type:@duration": 0,
     "datadog:facet_unit:@duration": 3
    }
   },
@@ -2937,6 +2940,7 @@
   ],
   "environment": {
    "open": {
+    "datadog:facet_type:@duration": 0,
     "datadog:facet_unit:@duration": 5
    }
   },
@@ -2962,6 +2966,7 @@
   "ids": [],
   "environment": {
    "open": {
+    "datadog:facet_type:@duration": 0,
     "datadog:facet_unit:@duration": 8
    }
   },
@@ -4092,6 +4097,129 @@
   "environment": {
    "open": {
     "datadog:facet_type:@port": 4
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "no_time_comparison_without_a_facet_in_a_search",
+  "query": "@a:>5s",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/: to search on a numerical attribute, first add it as a facet",
+  "events": [
+   {
+    "fields": {
+     "@a": 100000000000
+    }
+   },
+   {
+    "fields": {
+     "@a": "abc"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@a": 4
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "a_time_unit_as_it_is_written_on_a_facet_of_texts",
+  "query": "@elapsed:<20ms",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/facets/: a facet is of numbers or of texts, and a unit is of a measure; that texts compare as texts is assumed",
+  "events": [
+   {
+    "fields": {
+     "@elapsed": 100000000
+    }
+   },
+   {
+    "fields": {
+     "@elapsed": "15ms"
+    }
+   },
+   {
+    "fields": {
+     "@elapsed": "abc"
+    }
+   },
+   {
+    "fields": {
+     "@elapsed": 30
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@elapsed": 3
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "a_number_and_a_time_unit_follow_one_facet_of_texts",
+  "query": "@a:[1 TO 5s]",
+  "covers": [
+   "value::duration",
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/facets/: a facet is of numbers or of texts, and a unit is of a measure; that texts compare as texts is assumed",
+  "events": [
+   {
+    "fields": {
+     "@a": "3"
+    }
+   },
+   {
+    "fields": {
+     "@a": 3
+    }
+   },
+   {
+    "fields": {
+     "@a": 6
+    }
+   },
+   {
+    "fields": {
+     "@a": "abc"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@a": 3
    }
   },
   "with": {
