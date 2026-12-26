@@ -396,14 +396,21 @@ fn asks_open(of: &Value, name: &str) -> bool {
 }
 
 /// What `any` gives on an empty list is open wherever the test can tell. Only
-/// where the side of the comparison is the `any` itself does an empty list
-/// meet a text no more than nothing does.
+/// where the side of the comparison is the `any` itself, and the text is not
+/// empty, does an empty list meet the text no more than nothing does.
 #[test]
 fn an_any_inside_a_call_leaves_the_empty_list_open() {
     let empty = "yaral:empty_list";
-    let bare = module_of(r#"any $e.principal.ip = "x""#);
-    assert!(!asks_open(&bare, empty), "{bare}");
     for query in [
+        r#"any $e.principal.ip = "x""#,
+        r#""x" = any $e.principal.ip"#,
+    ] {
+        let module = module_of(query);
+        assert!(!asks_open(&module, empty), "{query}\n{module}");
+    }
+    for query in [
+        // An empty list padded with its zero is the empty text.
+        r#"any $e.principal.ip = """#,
         r#"strings.coalesce(any $e.principal.ip, "x") = "x""#,
         r#"strings.concat(any $e.principal.ip, "a") = "a""#,
         r#""x" = strings.coalesce(any $e.principal.ip, "x")"#,
@@ -524,6 +531,18 @@ fn n_of_counts_the_parts_that_hold() {
         let module = module_of(&format!("{n} of {parts}"));
         assert_eq!(boxes(&module), [""; 0], "{n}");
     }
+    // A number past what the reader holds is more than the most parts that are
+    // lowered, too: they are counted against the largest number, not taken for
+    // `all`.
+    let part = |_: usize| "$e.a = 1".to_owned();
+    let query = listing("99999999999999999999 of [", &part, 100, "]");
+    let module = module_of(&query);
+    let counted: Vec<Option<i64>> = having(&module, "op")
+        .iter()
+        .filter(|test| test["op"] == "ge")
+        .map(|test| test["values"][0]["const"].as_i64())
+        .collect();
+    assert_eq!(counted, [Some(i64::MAX)], "{query}\n{module}");
 }
 
 /// `left = ` and then `inner` as the argument of nine calls, which puts it past
@@ -610,6 +629,31 @@ fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
         ["principal.hostname", "principal.port"]
     );
     assert_eq!(declared(&bare), DECLARED);
+    // A test past ten levels is asked of the field it is, as a value is.
+    let inner = "$e.network.tls.established";
+    let query = format!("{}{inner}", "not ".repeat(10));
+    let test = box_in(&query, inner);
+    assert_eq!(
+        asked_of(&test),
+        ["network.tls.established", inner],
+        "{query}"
+    );
+    assert_eq!(declared(&test), DECLARED, "{query}");
+    // A data table's column is asked of like a field.
+    let inner = "[%t.c, $e.a]";
+    let query = format!("$e.principal.ip = %t.c {}", past_ten("$e.q", inner));
+    let column = box_in(&query, inner);
+    assert_eq!(asked_of(&column), ["%t.c", "e.a", inner], "{query}");
+    assert_eq!(declared(&column), DECLARED, "{query}");
+    // So is a count of events.
+    let query = format!(
+        "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
+         condition: $e and {}#e > 3 }}",
+        "not ".repeat(10)
+    );
+    let count = box_in(&query, "not #e > 3");
+    assert_eq!(asked_of(&count), ["$count.e", "not #e > 3"], "{query}");
+    assert_eq!(declared(&count), DECLARED, "{query}");
 }
 
 /// Where something in a part reads the event another way than its arguments
@@ -639,10 +683,26 @@ fn a_box_that_is_not_asked_of_all_it_reads_declares_nothing() {
         "[$e.a, window_start]",
         "[$e.a, $nobody]",
         "[$e.a, $e.additional.fields[\"a\\x\"]]",
+        "[%t.write_row(a: $e.a)]",
+        // A number past what the reader holds.
+        "[$e.a, 99999999999999999999]",
+        // Deeper than the reader follows.
+        &format!("{}$e.a + 1{}", "math.abs(".repeat(31), ")".repeat(31)),
     ] {
         let of = deep_box(inner);
         assert_eq!(declared(&of), [None; 3], "{inner}: {of:?}");
     }
+    // Above the group there are no events to read a field of.
+    let sum = vec!["$e.target.port"; 42].join(" + ");
+    let query = format!(
+        "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
+         outcome: $o = {sum} condition: $e }}"
+    );
+    let grouped = box_in(&query, &sum);
+    let mut asked = vec!["target.port"; 42];
+    asked.push(&sum);
+    assert_eq!(asked_of(&grouped), asked, "{query}");
+    assert_eq!(declared(&grouped), [None; 3], "{query}");
     // In a rule a field without an event variable names no field.
     let inner = "[principal.hostname, principal.port]";
     let query = format!(
@@ -685,6 +745,115 @@ fn a_box_is_asked_of_the_outermost_list_that_is_under_any() {
     );
     let expands = having(&module, "node");
     assert!(!expands.iter().any(|n| n["node"] == "expand"), "{module}");
+}
+
+/// Past ten levels too, a list is read as the query reads it: by the element
+/// that an `any` around it is on, by its outermost list where it is under `any`
+/// itself, and whole where a function takes a list. Elsewhere it is unnested.
+#[test]
+fn a_box_past_ten_levels_reads_a_list_as_the_query_does() {
+    let nine = |inner: &str| {
+        let (open, close) = ("strings.concat(".repeat(9), ")".repeat(9));
+        format!("{open}{inner}{close} = \"x\"")
+    };
+    // The `any` is of the test around the box, which is on an element.
+    let inner = r#"strings.concat(any $e.principal.ip, "a")"#;
+    let element = box_in(&nine(inner), inner);
+    assert_eq!(asked_of(&element), ["$m1", inner]);
+    // The box is the `any`: its element stands for the path in it, which is
+    // not asked of again.
+    let inner = "any $e.principal.ip";
+    let each = box_in(&nine(inner), inner);
+    assert_eq!(asked_of(&each), ["$m1", inner]);
+
+    let length = "arrays.length($e.principal.ip)";
+    assert_eq!(asked_of(&deep_box(length)), ["principal.ip", length]);
+    // Every argument of `arrays.concat` is a list.
+    let concat = "arrays.length(arrays.concat($e.principal.ip, $e.target.ip))";
+    assert_eq!(
+        asked_of(&deep_box(concat)),
+        ["principal.ip", "target.ip", concat]
+    );
+    // Only the first argument of `arrays.contains` is: what is looked for is
+    // one value.
+    let contains = "arrays.contains([$e.a], $e.principal.ip)";
+    assert_eq!(
+        asked_of(&deep_box(contains)),
+        ["a", "$element.principal.ip", contains]
+    );
+    // A list is one where the reader no longer follows the parts around its
+    // path, thirty levels down.
+    let deep = format!("{}{length}{}", "math.abs(".repeat(21), ")".repeat(21));
+    assert_eq!(asked_of(&deep_box(&deep)), ["principal.ip", deep.as_str()]);
+}
+
+/// An `any` of a test inside another is a box, also where the inner test is the
+/// `any` alone: what is around it asks for its answer, not for an element that
+/// gives the other one.
+#[test]
+fn an_any_of_a_test_inside_another_is_a_box() {
+    for query in [
+        r#"(any $e.principal.ip = "a") = false"#,
+        "(any $e.principal.ip and $e.d = 1) = false",
+        "(any $e.principal.ip or $e.d = 1) = false",
+        "(not any $e.principal.ip) = false",
+        "(any of [any $e.principal.ip, $e.d = 1]) = false",
+        "(any $e.principal.ip in %l) = false",
+        r#"if(any $e.principal.ip, "a", "b") = "a""#,
+    ] {
+        let module = module_of(query);
+        assert_eq!(boxes(&module), ["yaral"], "{query}");
+        box_in(query, query);
+    }
+    // An aggregate reads the rows of a group, where no element stands.
+    let inner = r#"max(strings.to_lower(any $e.principal.ip)) = "a""#;
+    let query = format!(
+        "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
+         outcome: $o = ({inner}) condition: $e }}"
+    );
+    assert_eq!(boxes(&module_of(&query)), ["yaral"], "{query}");
+    box_in(&query, inner);
+    // Of an `if` it is only the condition that is a test.
+    let query = r#"if($e.d = 1, any $e.principal.ip, "x") = "y""#;
+    assert_eq!(boxes(&module_of(query)), [""; 0], "{query}");
+}
+
+/// A box that says one answer does for every event is given something of the
+/// event, in every case. One that is asked only of literals, with no `$`, `%`,
+/// `#` or field in its text, has one answer for all: the cases that have such a
+/// box are named here, so that a new one is looked at.
+#[test]
+fn no_case_has_a_blind_box() {
+    let path = root().join("crates/opentide-lower/tests/cases/yaral.json");
+    let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut of_literals = Vec::new();
+    for case in &cases {
+        let (name, query) = (
+            case["name"].as_str().unwrap(),
+            case["query"].as_str().unwrap(),
+        );
+        let module = lower(query).unwrap().module.write();
+        for blind in common::blind_boxes(&module) {
+            let of: Value = serde_json::from_str(&blind).unwrap();
+            let args = of["args"].as_array().unwrap();
+            let text = args[0]["const"].as_str();
+            assert!(
+                args.len() == 1 && text.is_some_and(|text| !text.contains(['$', '%', '#'])),
+                "{query}: {blind}"
+            );
+            of_literals.push(name);
+        }
+    }
+    assert_eq!(
+        of_literals,
+        [
+            "an argument past 32 of strings.coalesce is asked of its box",
+            "an argument past 32 of strings.concat is asked of its box",
+            "an array of 1001 items is a box",
+            "a sum past ten levels is asked of its fields",
+            "a field past ten levels is asked of the field",
+        ]
+    );
 }
 
 /// A box that is asked of its text alone, for a variable or a column that names
