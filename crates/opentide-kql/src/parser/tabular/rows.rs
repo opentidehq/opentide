@@ -252,7 +252,7 @@ pub(super) fn sample_distinct_operator(p: &mut P<'_>) -> K {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::unknown_(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 28nat,
+    decreases old(p)@.left(), 27nat,
 )]
 pub(super) fn unknown_operator(p: &mut P<'_>) -> K {
     proof! { reveal(g::unknown_); reveal(g::expr); }
