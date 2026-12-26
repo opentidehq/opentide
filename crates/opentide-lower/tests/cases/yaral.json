@@ -7810,5 +7810,41 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "the host fails on a regular expression that is not read",
+  "query": "rule r {\n  events:\n    $e.target.hostname = /\\p{Greek}+/ or $e.principal.hostname = \"k\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::/regex/",
+   "operator::or"
+  ],
+  "says": "hand",
+  "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "k",
+     "target.hostname": "v"
+    }
+   },
+   {
+    "fields": {
+     "target.hostname": "v"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "regex": "fails"
+   }
+  },
+  "ids": [
+   "a"
+  ]
  }
 ]
