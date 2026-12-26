@@ -397,7 +397,7 @@ source = 'crates/testdata/oracles/datadog/expected.tsv'
 [[row]]
 of = 'operator'
 names = ['&&']
-code = '`all` when it stands alone; glued between free words, both words, which is measured for free text only: under `*:` and `message:` it is a separator like any other. Glued in a term that has `**` or `?`, a box where words are searched: no page says what that finds.'
+code = '`all` when it stands alone; glued between free words, both words, which is measured for free text only: under `*:` and `message:` it is a separator like any other. Glued in a term that has `**` or `?`, a box where words are searched (under `*:` and `message:`, only where the `&&` is written outside quotes): no page says what that finds.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 

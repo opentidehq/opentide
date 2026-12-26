@@ -3746,6 +3746,9 @@
   "ids": [
    "c"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "open": {
     "datadog:term_words": 0
@@ -3789,6 +3792,9 @@
    "b",
    "c"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "open": {
     "datadog:term_words": 1
@@ -3818,7 +3824,10 @@
   ],
   "ids": [
    "b"
-  ]
+  ],
+  "with": {
+   "surface": "search"
+  }
  },
  {
   "name": "star_field_glued_and_may_ask_for_words_side_by_side",
@@ -3934,6 +3943,9 @@
   "ids": [
    "b"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "open": {
     "datadog:term_words": 1
@@ -4054,7 +4066,10 @@
   ],
   "ids": [
    "b"
-  ]
+  ],
+  "with": {
+   "surface": "search"
+  }
  },
  {
   "name": "an_escaped_space_beside_a_dash_in_order",
@@ -4227,6 +4242,9 @@
    "a",
    "c"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "open": {
     "datadog:wildcard_separators": 3
@@ -4356,6 +4374,9 @@
    "a",
    "b"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "boxes": {
     "value": {
@@ -4604,6 +4625,30 @@
     "datadog:wildcard_separators": 1
    }
   }
+ },
+ {
+  "name": "a_quoted_phrase_of_free_text_keeps_its_order",
+  "query": "\"hello-world\"",
+  "covers": [
+   "text::words"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "world hello"
+    }
+   },
+   {
+    "fields": {
+     "message": "hello world"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  },
  {
   "name": "grouping_quotes_keep_their_words_in_order",

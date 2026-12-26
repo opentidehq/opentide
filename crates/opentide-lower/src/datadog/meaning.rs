@@ -893,6 +893,10 @@ pub ghost enum Leaf {
 }
 
 /// Which one a term is. A list of tags holds `key:value`.
+///
+/// It looks at the letters as written, before the quotes are settled. So a gap is
+/// known: in `*:a**"b&&c"`, where the quotes may be characters and the `&&` then
+/// stands beside `**`, the term is no box, under `*:` as under `message:`.
 pub open spec fn leaf(field: Option<Text>, term: Seq<Letter>) -> Leaf {
     if starred(term) {
         Leaf::Presence

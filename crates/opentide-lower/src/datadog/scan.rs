@@ -844,7 +844,8 @@ pub fn segments(of: &[Letter]) -> Vec<Vec<Letter>> {
     out
 }
 
-/// Whether a term is words that escaped spaces join, one in each part.
+/// Whether a term is words that escaped spaces, or spaces in quotes that group,
+/// join: one in each part.
 #[verus_spec(r =>
     ensures
         r == meaning::in_row(of@),

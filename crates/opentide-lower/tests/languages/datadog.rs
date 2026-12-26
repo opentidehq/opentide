@@ -277,8 +277,9 @@ fn a_field_that_no_page_describes_is_a_box() {
     }
 }
 
-/// No page says what `&&` finds beside `**` or `?`, so such a term is a box
-/// wherever words are searched.
+/// No page says what `&&` finds beside `**` or `?`, so such a term is a box in
+/// free text, and under `*:` and `message:` where the `&&` is written outside
+/// quotes: a value's signs are read before its quotes are settled.
 #[test]
 fn both_words_beside_a_wildcard_that_crosses_words_is_a_box() {
     for (query, name) in [
