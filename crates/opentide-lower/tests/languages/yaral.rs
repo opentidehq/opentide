@@ -645,6 +645,10 @@ fn a_box_that_is_not_asked_of_all_it_reads_declares_nothing() {
         past_ten("principal.q", inner)
     );
     assert_eq!(declared(&box_in(&query, inner)), [None; 3], "{query}");
+    // How many rows a table has is not in the count of the joined rows.
+    let query = "rule r { events: $e.principal.ip = %t.c condition: #t > 00 }";
+    let count = box_in(query, "#t > 00");
+    assert_eq!(declared(&count), [None; 3], "{query}");
 }
 
 /// A field that a part reads under `any` is read as its whole list: the box

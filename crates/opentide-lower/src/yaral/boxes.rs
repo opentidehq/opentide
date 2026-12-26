@@ -44,8 +44,7 @@ impl Lowering<'_, '_> {
     // unproved(pending #5246)
     fn part_box(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx, own: bool) -> Term {
         let at = expr.at;
-        // How many rows a table has is not in its count.
-        let mut told = name != "yaral.count";
+        let mut told = true;
         let mut args = Vec::new();
         // Where the paths are that are read as whole lists, and those that an
         // element stands for.
@@ -102,8 +101,9 @@ impl Lowering<'_, '_> {
 
     /// Whether what a part itself says depends on more than the fields, the
     /// columns, the variables and the counts in it: a word that stands alone, a
-    /// list, `any` and `all`, a window's bounds, a part that the reader does not
-    /// know, and a call that reads more than its arguments.
+    /// list, `any` and `all`, a window's bounds, the count of a table's rows, a
+    /// part that the reader does not know, and a call that reads more than its
+    /// arguments.
     // unproved(pending #5246)
     fn reads_more(&self, part: &Part) -> bool {
         match &part.is {
@@ -117,6 +117,11 @@ impl Lowering<'_, '_> {
             | Kind::Broken(_) => true,
             // In a rule, a field without an event variable is of no event.
             Kind::Field(path) => !path.known || (path.of.is_empty() && !self.search),
+            // How many rows a table has is not in its count: rows without an
+            // id are only known as none or some.
+            Kind::Count(name) => self
+                .input_counted(name)
+                .is_some_and(|input| self.has_no_id(input)),
             Kind::Call(call) => call_reads_more(self.profile, call),
             _ => false,
         }
