@@ -20,7 +20,8 @@ use super::texts::{
 };
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    both_of, by_row, compared, element, held_as, pair, property, readings, related, test_of, written,
+    both_of, by_row, compared, element, held_as, pair, property, readings, related, test_of,
+    written,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
