@@ -15,23 +15,13 @@ use crate::grammar as g;
 use crate::parser::reserved::Place;
 use crate::parser::{P, expr, statement};
 #[cfg(verus_keep_ghost)]
-use crate::parser::{bad, reads, ready};
+use crate::parser::{bad, lemma_kinds, reads, ready, within};
 use crate::syntax::SyntaxKind as K;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{Tok, group_follows};
 use vstd::prelude::*;
 
-/// The options of `parse-kv`, which knows no other.
-const PARSE_KV_OPTIONS: &[&str] = &[
-    "pair_delimiter",
-    "kv_delimiter",
-    "quote",
-    "escape",
-    "greedy",
-    "regex",
-];
-
 /// `parse-kv`: the expression, the typed columns and the options.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -43,12 +33,26 @@ const PARSE_KV_OPTIONS: &[&str] = &[
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn parse_kv(p: &mut P<'_>) -> K {
+    proof! {
+        reveal(g::parse_kv_);
+        p.0.lemma_length();
+    }
     p.bump();
     expr::expr(p);
     if p.expect(K::AS_KW) {
         typed_columns(p);
     }
-    with_options(p, PARSE_KV_OPTIONS);
+    // `parse-kv` knows no other option.
+    let options = [
+        "pair_delimiter",
+        "kv_delimiter",
+        "quote",
+        "escape",
+        "greedy",
+        "regex",
+    ];
+    proof! { assert(options@ =~= g::parse_kv_options()); }
+    with_options(p, &options);
     K::PARSE_KV_OPERATOR
 }
 
@@ -101,8 +105,6 @@ pub(super) fn render_operator(p: &mut P<'_>) -> K {
 }
 
 /// `fork` and its branches.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -114,12 +116,59 @@ pub(super) fn render_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn fork_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::fork_); }
     p.bump();
-    fork_branch(p);
-    while p.at(K::L_PAREN) || (p.nth(p.name_width(0)) == K::EQ && p.any_name_at(0)) {
-        fork_branch(p);
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost whole = g::fork_(old(p)@.toks, old(p)@.pos);
+    }
+    proof! {
+        reveal(g::fork_branches);
+        reveal(g::fork_branch);
+        p.0.lemma_length();
+    }
+    let named = at_branch_name(p);
+    fork_branch(p, named);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            begun.toks == p@.toks,
+            begun.left() < old(p)@.left(),
+        invariant_except_break
+            ready(*p),
+            p@.left() <= begun.left(),
+            within(p@, begun, whole, g::more_branches(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            within(p@, begun, whole, Some(p@.pos)),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof! {
+            reveal(g::fork_branches);
+            reveal(g::fork_branch);
+            p.0.lemma_length();
+        }
+        let group = p.at(K::L_PAREN);
+        let named = !group && at_branch_name(p);
+        if !(group || named) {
+            break;
+        }
+        fork_branch(p, named);
     }
     K::FORK_OPERATOR
+}
+
+/// Whether a branch of `fork` has a name here.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::branch_named(p@.toks, p@.pos),
+)]
+fn at_branch_name(p: &P<'_>) -> bool {
+    proof! { p.0.lemma_length(); }
+    matches!(p.nth(p.name_width(0)), K::EQ) && p.any_name_at(0)
 }
 
 // unproved(pending #5185)
@@ -372,20 +421,62 @@ pub(super) fn top_nested_clause(p: &mut P<'_>) {
     p.done(m, K::TOP_NESTED_CLAUSE);
 }
 
-/// `name = (subquery)` or `(subquery)`.
-fn fork_branch(p: &mut P<'_>) {
+/// `name = (subquery)` or `(subquery)`, `named` as [`at_branch_name`] says.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        named ==> old(p)@.live(),
+        old(p)@.cut() || named == g::branch_named(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::fork_branch(old(p)@.toks, old(p)@.pos)),
+        named || old(p)@.live() && g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN)
+            ==> final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 33nat,
+)]
+fn fork_branch(p: &mut P<'_>, named: bool) {
+    proof! {
+        reveal(g::fork_branch);
+        reveal(g::paren_subquery);
+        p.0.lemma_length();
+    }
     let m = p.start();
-    if p.nth(p.name_width(0)) == K::EQ && p.any_name_at(0) {
-        p.refuse_reserved(Place::Listed);
-        p.bump_any_name();
-        p.bump();
+    if named {
+        take_name(p, Place::Listed);
+        p.expect(K::EQ);
     }
     paren_subquery(p);
     p.done(m, K::FORK_BRANCH);
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
+/// Consumes the name at the front, bracketed or not, and reports a word that
+/// Kusto keeps at `place`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.cut() || g::any_name(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+        bad(old(p)@) || final(p)@.cut() || final(p)@.failed() == g::reserved(old(p)@.toks, old(p)@.pos, place),
+        bad(final(p)@) || final(p)@.pos == g::past_name(old(p)@.toks, old(p)@.pos),
+)]
+fn take_name(p: &mut P<'_>, place: Place) {
+    proof! {
+        p.0.lemma_length();
+        lemma_kinds();
+    }
+    p.refuse_reserved(place);
+    // Still at the name, which an error takes nothing of. The look tells the
+    // proof so, and reads nothing new.
+    let _ = p.current();
+    p.bump_any_name();
+}
+
+/// `facet by a, b`, and what `with` hands each column's values to: a
+/// sub-query in parentheses, or one operator.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -397,6 +488,10 @@ fn fork_branch(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn facet(p: &mut P<'_>) -> K {
+    proof! {
+        lemma_facet(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     p.bump();
     p.expect(K::BY_KW);
     list(p, Item::Ident);
@@ -609,3 +704,38 @@ pub(super) fn reduce(p: &mut P<'_>) -> K {
     }
     K::REDUCE_OPERATOR
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+broadcast use group_follows;
+// A rule that calls an opaque rule of its own recursion: Verus unfolds it only
+// where that rule is revealed too, which the function that reads it would pay
+// for at every step.
+
+proof fn lemma_facet(t: Seq<Tok>, i: int)
+    ensures
+        g::facet_(t, i) == (if g::on(t, i, K::FACET_KW) && g::on(t, i + 1, K::BY_KW) {
+            match g::items(t, i + 2, Item::Ident) {
+                Some(e) => if !g::on(t, e, K::WITH_KW) {
+                    Some(e)
+                } else if !g::ahead(t, i, e) {
+                    None
+                } else if g::on(t, e + 1, K::L_PAREN) {
+                    g::paren_subquery(t, e + 1)
+                } else {
+                    g::stage(t, e + 1)
+                },
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::facet_);
+    reveal(g::items);
+    reveal(g::paren_subquery);
+    reveal(g::stage);
+}
+
+} // verus!

@@ -1485,6 +1485,38 @@ fn verdicts(accepted: &[&str], refused: &[&str]) {
     }
 }
 
+/// The edges of `parse-kv`, `facet` and `fork`, with the verdicts of Kusto's
+/// parser: `as`, `by` and each `(` are needed, and each list has its `,` or
+/// none.
+#[test]
+fn parse_kv_facet_and_fork_take_what_their_rules_say() {
+    verdicts(
+        &[
+            "T | parse-kv x as () with (escape=\"a\", regex=\"a\")",
+            "T | facet by a, b with take 1",
+            "T | facet by a with (take 1 | count)",
+            "T | facet by a with take 1 | count",
+            "T | fork a=(count) (take 1) ['b']=(count)",
+        ],
+        &[
+            "T | parse-kv x (a: string)",
+            "T | parse-kv x as (a: string) with (quote=\"a\" escape=\"b\")",
+            "T | parse-kv x as (a: string) with (quote=\"a\",)",
+            "T | facet a",
+            "T | facet by a,",
+            "T | facet by a with",
+            "T | facet by a, with",
+            "T | fork",
+            "T | fork count",
+            "T | fork a (count)",
+            "T | fork a=count",
+            "T | fork (count), (take 1)",
+            "T | fork (count) a",
+            "T | fork kind=(count)",
+        ],
+    );
+}
+
 #[test]
 fn a_name_in_parentheses_starts_a_value() {
     verdicts(
