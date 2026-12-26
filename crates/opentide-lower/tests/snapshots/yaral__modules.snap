@@ -2130,6 +2130,25 @@ rule r {
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,112],"input":{"at":[0,134],"name":"events","node":"source"},"node":"filter","where":{"at":[23,112],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"at":[47,82],"field":"$time"}],"at":[47,82],"call":"cast","to":"int","unit":"1s"}],"at":[23,97],"call":"cast","to":"time","unit":"1s"},{"args":[{"args":[{"args":[{"args":[{"args":[{"at":[47,82],"field":"$time"}],"at":[47,82],"call":"cast","to":"int","unit":"1s"}],"at":[23,97],"call":"cast","to":"time","unit":"1s"}],"at":[23,97],"call":"date_part","part":"weekday","zone":"+02:00"},{"at":[23,97],"const":7}],"at":[23,97],"call":"modulo","result":"truncate"},{"at":[23,97],"const":"1d","type":"duration"}],"at":[23,97],"call":"multiply"}],"at":[23,97],"call":"subtract"}],"at":[23,97],"call":"format_time","format":"%F","zone":"+02:00"},"values":[{"at":[100,112],"const":"2026-01-04"}]}}},"profile":"yaral/1"}
 
+## a box of an any two levels deep does not copy the event
+rule r {
+  events:
+    $e.principal.port = 1
+    (any $e.about.ip = "a") = false
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[49,80],"input":{"at":[23,44],"input":{"at":[0,102],"input":{"at":[0,102],"name":"events","node":"source"},"node":"map","set":[["principal.port",{"args":[{"at":[23,40],"field":"principal.port"},{"const":0}],"at":[23,40],"call":"coalesce"}],["about",{"args":[{"at":[54,65],"field":"about"},{"args":[],"call":"list"}],"at":[54,65],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,44],"missing":false,"op":"eq","test":{"at":[23,40],"field":"principal.port"},"values":[{"at":[43,44],"const":1}]}},"node":"filter","where":{"at":[49,80],"truth":{"args":[{"at":[54,65],"field":"about"},{"at":[49,80],"const":"(any $e.about.ip = \"a\") = false"}],"at":[49,80],"box":"yaral","why":"unsupported"}}}},"profile":"yaral/1"}
+
+## a test of an any beside true
+rule r {
+  events:
+    re.regex(any $e.principal.ip, `^10`) = true
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,66],"input":{"at":[0,88],"input":{"at":[0,88],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[32,51],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[32,51],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,66],"id":"yaral:empty_list","open":[{"as":"$m1","at":[23,66],"some":{"at":[32,51],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,59],"bool":{"at":[23,59],"case":"exact","dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[32,51],"element":"$m1"},"values":[{"at":[23,59],"const":"^10"}]}},"values":[{"at":[62,66],"const":true}]}},{"as":"$m1","at":[23,66],"some":{"at":[32,51],"choose":[[{"at":[32,51],"missing":false,"op":"eq","test":{"args":[{"at":[32,51],"field":"principal.ip"}],"at":[32,51],"call":"size"},"values":[{"at":[32,51],"const":0}]},{"args":[{"at":[32,51],"const":""}],"at":[32,51],"call":"list"}]],"else":{"at":[32,51],"field":"principal.ip"}},"where":{"missing":false,"op":"eq","test":{"at":[23,59],"bool":{"at":[23,59],"case":"exact","dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[32,51],"element":"$m1"},"values":[{"at":[23,59],"const":"^10"}]}},"values":[{"at":[62,66],"const":true}]}}],"reason":"No page says what `any` and `all` give on a repeated field with no element."}}},"profile":"yaral/1"}
+
 ## a field that only a test across two events reads
 rule r {
   events:

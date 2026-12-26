@@ -827,8 +827,8 @@
   "covers": [
    "operator::[\"key\"]"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "says": "hand",
+  "source": "a key is a text, so different texts are different keys; the page has no key of a key",
   "events": [
    {
     "fields": {
@@ -936,7 +936,7 @@
    "operator::[n]"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
   "events": [
    {
     "fields": {
@@ -7721,6 +7721,95 @@
    "a"
   ],
   "quiet": true
+ },
+ {
+  "name": "a box of an any two levels deep does not copy the event",
+  "query": "rule r {\n  events:\n    $e.principal.port = 1\n    (any $e.about.ip = \"a\") = false\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal": {
+      "port": 1
+     },
+     "about": [
+      {
+       "ip": [
+        "a",
+        "b"
+       ]
+      },
+      {
+       "ip": [
+        "b"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal": {
+      "port": 2
+     },
+     "about": [
+      {
+       "ip": [
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "else": true
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a test of an any beside true",
+  "query": "rule r {\n  events:\n    re.regex(any $e.principal.ip, `^10`) = true\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any",
+   "function::re.regex"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal": {
+      "ip": [
+       "10.1",
+       "9.1"
+      ]
+     }
+    }
+   },
+   {
+    "fields": {
+     "principal": {
+      "ip": [
+       "9.1"
+      ]
+     }
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  },
  {
   "name": "a field that only a test across two events reads",

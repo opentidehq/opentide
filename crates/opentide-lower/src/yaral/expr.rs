@@ -14,6 +14,7 @@ use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why};
+use crate::profile::Lowers;
 use crate::seal::Connective;
 use crate::words::Truth;
 
@@ -559,7 +560,7 @@ impl Lowering<'_, '_> {
     /// repeated level.
     // unproved(pending #5246)
     pub(super) fn quantify(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Option<Predicate> {
-        if Self::quantified_inside(expr) {
+        if self.quantified_inside(expr) {
             return None;
         }
         let (at, all, path) = walk(expr).find_map(|p| match &p.is {
@@ -678,12 +679,19 @@ impl Lowering<'_, '_> {
     /// an aggregate reads, over the rows of a group where no element stands.
     /// A quantifier around this test would then say something else.
     // unproved(pending #5246)
-    fn quantified_inside(expr: &Part) -> bool {
+    fn quantified_inside(&self, expr: &Part) -> bool {
         walk(expr).enumerate().any(|(n, part)| match &part.is {
             Kind::Call(call) if AGGREGATES.contains(&call.name.as_str()) => {
                 Self::has_quantifier(part)
             }
             // The first part is the test itself.
+            Kind::Call(call) => {
+                let row = self.profile.row("function", &call.name);
+                n > 0
+                    && row.is_some_and(|row| matches!(row.lowers, Lowers::Test(_)))
+                    && Self::has_quantifier(part)
+                    && !only_asks_whether(expr, part)
+            }
             Kind::And(_)
             | Kind::Or(_)
             | Kind::Not(_)
@@ -694,6 +702,23 @@ impl Lowering<'_, '_> {
             _ => false,
         })
     }
+}
+
+/// Whether a test is `inside = true` or `inside != false`, which says what
+/// `inside` alone does.
+// unproved(pending #5246)
+fn only_asks_whether(test: &Part, inside: &Part) -> bool {
+    let Kind::Compare(left, sign, right, _) = &test.is else {
+        return false;
+    };
+    let same = match sign {
+        Sign::Eq => true,
+        Sign::Ne => false,
+        _ => return false,
+    };
+    let is_inside = |side: &Part| itself(side).at == inside.at;
+    let says = |side: &Part| matches!(side.is, Kind::Bool(truth) if truth == same);
+    is_inside(left) && says(right) || is_inside(right) && says(left)
 }
 
 /// A time as whole seconds since the epoch.

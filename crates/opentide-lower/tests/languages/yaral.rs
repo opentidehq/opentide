@@ -595,8 +595,13 @@ fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
         ["principal.hostname", "$e.principal.hostname"]
     );
     assert_eq!(declared(&field), DECLARED);
+    // A box of its own says no more than the profile does: not what its value is
+    // where it fails.
     let call = "hash.fingerprint2011($e.a)";
-    assert_eq!(declared(&deep_box(call)), DECLARED);
+    assert_eq!(
+        declared(&deep_box(call)),
+        [Some("args"), Some("always"), None]
+    );
     // A search's field has no event variable, and is one all the same.
     let inner = "[principal.hostname, principal.port]";
     let bare = box_in(&past_ten("principal.q", inner), inner);
@@ -663,6 +668,114 @@ fn a_box_unnests_nothing_that_is_under_any() {
             .any(|n| n["node"] == "expand"),
         "{module}"
     );
+}
+
+/// Where the path has a repeated field in another, the box is asked of the
+/// outer list, once: a copy of the event for each of its messages would be more
+/// events than the query has.
+#[test]
+fn a_box_is_asked_of_the_outermost_list_that_is_under_any() {
+    let inner = "any $e.about.ip = \"a\"";
+    let module = module_of(&format!("$e.q = 1 ({inner}) = false"));
+    let of = having(&module, "box");
+    assert_eq!(of.len(), 1, "{module}");
+    assert_eq!(
+        asked_of(of[0]),
+        ["about", "(any $e.about.ip = \"a\") = false"]
+    );
+    let expands = having(&module, "node");
+    assert!(!expands.iter().any(|n| n["node"] == "expand"), "{module}");
+}
+
+/// A box that is asked of its text alone, for a variable or a column that names
+/// no value, has another answer for each event: it can't say that it has one.
+#[test]
+fn a_box_of_a_name_alone_declares_nothing() {
+    let joined = "$h = $e.principal.hostname $h = $f.principal.hostname";
+    for (query, inner) in [
+        (
+            format!(
+                "rule r {{ events: {joined} $x = $e.principal.port + $f.principal.port $x > 5 \
+                 match: $h by 5m condition: $e and $f }}"
+            ),
+            "$x",
+        ),
+        (
+            "rule r { events: $e.principal.hostname = $h $ip = $e.principal.ip \
+             match: $h over 5m outcome: $a = if($ip = \"1\", 1, 0) condition: $e }"
+                .to_owned(),
+            "$ip",
+        ),
+        (
+            "rule r { events: %t.c in %l $e.principal.port = 1 condition: $e }".to_owned(),
+            "%t.c",
+        ),
+        (
+            format!(
+                "rule r {{ events: {joined} match: $h over 5m condition: $f and {}($e or #e > 3) }}",
+                "not ".repeat(9)
+            ),
+            "$e",
+        ),
+    ] {
+        let of = box_in(&query, inner);
+        assert_eq!(asked_of(&of), [inner], "{query}");
+        assert_eq!(declared(&of), [None; 3], "{query}: {of:?}");
+    }
+}
+
+/// A function that is a test is one with its `any`: what is around it asks for
+/// its answer, not for an element that gives the other one.
+#[test]
+fn an_any_in_a_test_that_is_compared_is_a_box() {
+    let test = "re.regex(any $e.principal.ip, \"^10\")";
+    for whole in [
+        format!("{test} = false"),
+        format!("false = {test}"),
+        format!("{test} != true"),
+        format!("{test} > false"),
+        format!("{test} = $e.network.tls.established"),
+        format!("{test} in %l"),
+        format!("cast.as_string({test}) = \"false\""),
+        "strings.starts_with(any $e.principal.ip, \"10.\") = false".to_owned(),
+        "net.ip_in_range_cidr(all $e.principal.ip, \"10.0.0.0/8\") = false".to_owned(),
+    ] {
+        let module = module_of(&whole);
+        assert_eq!(boxes(&module), ["yaral"], "{whole}");
+        box_in(&whole, &whole);
+    }
+    // These say what the test alone does.
+    for whole in [
+        test.to_owned(),
+        format!("not {test}"),
+        format!("{test} = true"),
+        format!("true = {test}"),
+        format!("{test} != false"),
+    ] {
+        assert_eq!(boxes(&module_of(&whole)), [""; 0], "{whole}");
+    }
+}
+
+/// The key of a window that is not lowered has a name that no variable has.
+#[test]
+fn a_window_that_is_a_box_hides_no_variable() {
+    let module = module_of(
+        "$window = principal.hostname match: $window by 1 ms \
+         outcome: $n = count(metadata.id)",
+    );
+    let keys = |module: &Value| -> Vec<String> {
+        having(module, "keys")
+            .iter()
+            .flat_map(|node| node["keys"].as_array().into_iter().flatten())
+            .filter_map(|key| key[0].as_str().map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(keys(&module), ["window", "$window"], "{module}");
+    let module = module_of(
+        "$h = principal.hostname match: $h by 1 ms outcome: $window = count(metadata.id)",
+    );
+    assert_eq!(keys(&module), ["h", "$window"], "{module}");
+    assert_eq!(having(&module, "aggs")[0]["aggs"][0]["name"], "window");
 }
 
 /// `strings.concat` makes a text of every argument that is no string literal.

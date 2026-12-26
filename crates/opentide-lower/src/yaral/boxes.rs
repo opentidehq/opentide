@@ -4,7 +4,7 @@
 //! It is asked of every field, data table column, variable and count in the
 //! part, in the order written, and then of the part's text. Where those are all
 //! that the answer depends on, the box says so. Where something in the part
-//! reads the event another way, it declares nothing.
+//! reads the event another way, or is not asked of, it declares nothing.
 //!
 //! Verus: pending #5246
 
@@ -44,35 +44,34 @@ impl Lowering<'_, '_> {
     // unproved(pending #5246)
     fn part_box(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx, own: bool) -> Term {
         let at = expr.at;
-        let mut told = true;
+        // A read that is not asked of is in the text by its name alone, which is
+        // the same in every event.
+        let mut told = own || !is_read(expr);
+        let mut missing = true;
         let mut args = Vec::new();
-        // Where the paths are that are read as whole lists, and those that an
-        // element stands for.
+        // Where the paths are that a call reads as whole lists, and those under
+        // `any` or `all`, which an element or their outermost list stands for.
         let mut lists = BTreeSet::new();
         let mut stood_for = BTreeSet::new();
         for (n, part) in walk(expr).enumerate() {
             told &= !self.reads_more(part);
+            missing &= !may_fail(self.profile, part);
             match &part.is {
                 Kind::Each(_, path) => {
-                    let start = itself(path).at.start;
-                    match &self.quantified {
-                        Some((found, element)) if *found == part.at => {
-                            args.push(Argument::Of(element.again()));
-                            stood_for.insert(start);
-                        }
-                        _ => {
-                            lists.insert(start);
-                        }
+                    let path = itself(path);
+                    let element = match &self.quantified {
+                        Some((found, element)) if *found == part.at => Some(element.again()),
+                        _ => self.outermost(path, ctx),
+                    };
+                    if let Some(term) = element {
+                        args.push(Argument::Of(term));
+                        stood_for.insert(path.at.start);
                     }
                 }
                 Kind::Call(call) => lists.extend(list_fields(call).map(|p| p.at.start)),
                 _ => {}
             }
-            let read = matches!(
-                part.is,
-                Kind::Field(_) | Kind::Column(..) | Kind::Variable(_) | Kind::Count(_)
-            );
-            if !read || (n == 0 && !own) || stood_for.contains(&part.at.start) {
+            if !is_read(part) || (n == 0 && !own) || stood_for.contains(&part.at.start) {
                 continue;
             }
             let field = matches!(part.is, Kind::Field(_));
@@ -94,9 +93,23 @@ impl Lowering<'_, '_> {
         if told {
             of.reads = Some(Depends::Args);
             of.same_answer = Some(Repeats::Always);
-            of.on_failure = Some(OnFailure::Missing);
+            of.on_failure = missing.then_some(OnFailure::Missing);
         }
         Term::boxed(of).at(self.session.place(at), self.session.via())
+    }
+
+    /// The outermost list of a path under `any` or `all`, with all that the
+    /// path reads in it: reading any less of it would unnest the event, which
+    /// the query does not. Nothing where the path has no repeated field.
+    // unproved(pending #5246)
+    fn outermost(&mut self, path: &Part, ctx: Ctx) -> Option<Term> {
+        if !matches!(path.is, Kind::Field(_)) {
+            return None;
+        }
+        let place = self.session.place(path.at);
+        let (input, path) = self.locate(path)?;
+        let made = self.levels(input, &path, place, ctx)?;
+        made.levels.into_iter().next().map(|(list, _)| list)
     }
 
     /// Whether what a part itself says depends on more than the fields, the
@@ -125,6 +138,31 @@ impl Lowering<'_, '_> {
             Kind::Call(call) => call_reads_more(self.profile, call),
             _ => false,
         }
+    }
+}
+
+/// Whether a part is one that a box is asked of.
+// unproved(pending #5246)
+fn is_read(part: &Part) -> bool {
+    matches!(
+        part.is,
+        Kind::Field(_) | Kind::Column(..) | Kind::Variable(_) | Kind::Count(_)
+    )
+}
+
+/// Whether a part is a call that is a box, and whose row does not say that its
+/// value is missing where it fails.
+// unproved(pending #5246)
+fn may_fail(profile: &Profile, part: &Part) -> bool {
+    let Kind::Call(call) = &part.is else {
+        return false;
+    };
+    match profile.row("function", &call.name).map(|row| &row.lowers) {
+        Some(Lowers::Box(signature)) => !matches!(
+            signature.of(&call.name, Vec::new()).on_failure,
+            Some(OnFailure::Missing)
+        ),
+        _ => false,
     }
 }
 
