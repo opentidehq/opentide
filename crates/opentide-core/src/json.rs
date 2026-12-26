@@ -530,10 +530,13 @@ impl Json {
     /// The value of `key`, if this is an object that has it.
     ///
     /// Proved: the value of the member with that key, and `None` only when
-    /// this is no object or the object has no such key (`has_key`).
+    /// this is no object or the object has no such key (`has_key`). It is what
+    /// [`at`] says is under the key.
     #[verus_spec(r =>
         ensures
             r is Some <==> has_key(*self, key@),
+            r is Some <==> at(*self, key@) is Some,
+            r matches Some(value) ==> at(*self, key@) == Some(*value),
             r matches Some(value) ==> self matches Json::Object(members) && index_of(
                 members@,
                 key@,
@@ -547,6 +550,81 @@ impl Json {
         }
         match self {
             Json::Object(members) => members.member(key),
+            _ => None,
+        }
+    }
+}
+
+#[verus_verify]
+impl Json {
+    /// Whether the value is `null`.
+    #[verus_spec(r => ensures r == (*self is Null))]
+    pub fn is_null(&self) -> bool {
+        matches!(self, Json::Null)
+    }
+
+    /// Whether the value is `true`.
+    #[verus_spec(r => ensures r == (*self == Json::Bool(true)))]
+    pub fn is_true(&self) -> bool {
+        matches!(self, Json::Bool(true))
+    }
+
+    /// The value of a boolean.
+    ///
+    /// Proved: `Some` exactly for a boolean, and then it.
+    #[verus_spec(r =>
+        ensures
+            r is Some == (*self is Bool),
+            r matches Some(value) ==> *self == Json::Bool(value),
+    )]
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Json::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The text of a string value.
+    ///
+    /// Proved: `Some` exactly for a string, and then its characters.
+    #[verus_spec(r =>
+        ensures
+            r is Some == (*self is Str),
+            r matches Some(value) ==> (self matches Json::Str(text) && value@ == text@),
+    )]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::Str(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The items of an array.
+    ///
+    /// Proved: `Some` exactly for an array, and then its items.
+    #[verus_spec(r =>
+        ensures
+            r is Some == (*self is Array),
+            r matches Some(value) ==> *self == Json::Array(*value),
+    )]
+    pub fn as_array(&self) -> Option<&Vec<Json>> {
+        match self {
+            Json::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    /// The members of an object.
+    ///
+    /// Proved: `Some` exactly for an object, and then its members.
+    #[verus_spec(r =>
+        ensures
+            r is Some == (*self is Object),
+            r matches Some(value) ==> *self == Json::Object(*value),
+    )]
+    pub fn as_object(&self) -> Option<&Object> {
+        match self {
+            Json::Object(members) => Some(members),
             _ => None,
         }
     }
@@ -609,6 +687,42 @@ pub open spec fn keys_of(members: Seq<(String, Json)>) -> Seq<Seq<char>> {
 /// `json` is an object, and `key` is one of its keys.
 pub open spec fn has_key(json: Json, key: Seq<char>) -> bool {
     json matches Json::Object(members) && keys_of(members@).contains(key)
+}
+
+/// What is under `key` of `json`: the value of the member with that key, and
+/// `None` when `json` is no object or has none. [`Json::get`] gives it.
+pub open spec fn at(json: Json, key: Seq<char>) -> Option<Json> {
+    match json {
+        Json::Object(members) => match index_of(members@, key) {
+            Some(i) => Some(members@[i].1),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// What is under `key` of what may be there: [`at`] of a path's next step.
+pub open spec fn under(value: Option<Json>, key: Seq<char>) -> Option<Json> {
+    match value {
+        Some(json) => at(json, key),
+        None => None,
+    }
+}
+
+/// The characters of a string that is there.
+pub open spec fn text_of(value: Option<Json>) -> Option<Seq<char>> {
+    match value {
+        Some(Json::Str(text)) => Some(text@),
+        _ => None,
+    }
+}
+
+/// The whole number that is there ([`whole`]).
+pub open spec fn whole_of(value: Option<Json>) -> Option<int> {
+    match value {
+        Some(json) => whole(json),
+        None => None,
+    }
 }
 
 /// Where `key` is in `members`: the last member with that key (the only one
@@ -948,43 +1062,6 @@ impl Json {
         text.map_or(Json::Null, |text| Json::Str(text.into()))
     }
 
-    /// Whether the value is `null`.
-    pub fn is_null(&self) -> bool {
-        matches!(self, Json::Null)
-    }
-
-    /// The value of a boolean.
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            Json::Bool(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    /// The text of a string value.
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Json::Str(text) => Some(text),
-            _ => None,
-        }
-    }
-
-    /// The items of an array.
-    pub fn as_array(&self) -> Option<&Vec<Json>> {
-        match self {
-            Json::Array(items) => Some(items),
-            _ => None,
-        }
-    }
-
-    /// The members of an object.
-    pub fn as_object(&self) -> Option<&Object> {
-        match self {
-            Json::Object(members) => Some(members),
-            _ => None,
-        }
-    }
-
     /// The members of an object, mutably.
     pub fn as_object_mut(&mut self) -> Option<&mut Object> {
         match self {
@@ -1034,11 +1111,6 @@ impl Json {
                     .collect(),
             ),
         }
-    }
-
-    /// Whether the value is `true`.
-    pub fn is_true(&self) -> bool {
-        matches!(self, Json::Bool(true))
     }
 
     /// Whether the value holds something: it is not `null` and not an empty
