@@ -1,8 +1,7 @@
 //! How high a plan stands: what keeps a long or deep query inside the nesting
 //! that a small stack and a module allow.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
 
 use opentide_core::ByteSpan;
 

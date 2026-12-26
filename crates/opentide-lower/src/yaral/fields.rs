@@ -2,13 +2,14 @@
 //! field has the zero value of that type, and each event variable's input,
 //! the source with those values and its repeated fields unnested.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
 
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::catalog::{TypeKind, Udm};
+/// A step as the query writes it: `.name`, `["k"]` or `[0]`.
+pub(super) use opentide_yaral::reading::Step as Raw;
 
 use crate::form::{Constant, Plan, Predicate, Term};
 use crate::profile::Profile;
@@ -70,14 +71,6 @@ pub(super) struct Path {
     pub list: bool,
 }
 
-/// The step of the raw accessors: `.name`, `["k"]` or `[0]`.
-#[derive(Debug, Clone)]
-pub(super) enum Raw {
-    Name(String),
-    Text(String),
-    Number(i64),
-}
-
 /// The data source a path starts with, if it names one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Root {
@@ -129,7 +122,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 });
                 current = field.map(|f| udm.kind_of(f));
             }
-            Raw::Text(key) => {
+            Raw::Key(key) => {
                 let label = match current {
                     Some(TypeKind::Message(m))
                         if m.fields.iter().any(|f| f.name == "key")

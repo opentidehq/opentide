@@ -1,19 +1,15 @@
 //! The functions of many rows, and the counts `condition` makes.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
 
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
-use opentide_parse::ast::AstNode;
-use opentide_yaral::SyntaxKind as K;
-use opentide_yaral::ast::{self, Expr};
+use opentide_yaral::reading::{Call, Kind, Part};
 
-use super::expr::unparen;
 use super::fields::Source;
-use super::funcs::{arguments, call_name};
-use super::{Ctx, Lowering, NEST, span};
+use super::funcs::arguments;
+use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, From, Json, Limit, Order, Predicate, Term,
     Why,
@@ -92,14 +88,8 @@ impl Lowering<'_, '_> {
     }
 
     /// A function of many rows, which only `outcome` has.
-    pub(super) fn aggregate(
-        &mut self,
-        expr: &Expr,
-        name: &str,
-        call: &ast::FunctionCall,
-        depth: u32,
-    ) -> Term {
-        let at = span(expr.syntax());
+    pub(super) fn aggregate(&mut self, expr: &Part, name: &str, call: &Call, depth: u32) -> Term {
+        let at = expr.at;
         let place = self.session.place(at);
         if self.aggregating.is_none() {
             return self.boxed_call(expr, name, call, Why::Unsupported, Ctx::Above, depth);
@@ -217,7 +207,7 @@ impl Lowering<'_, '_> {
     /// The greatest value, beside the least one.
     fn greatest(
         &mut self,
-        args: &[(Option<String>, Expr)],
+        args: &[(Option<&str>, &Part)],
         place: ByteSpan,
         depth: u32,
     ) -> Option<Term> {
@@ -238,7 +228,7 @@ impl Lowering<'_, '_> {
     /// The other of the two middle values: the first past the half.
     fn upper_median(
         &mut self,
-        args: &[(Option<String>, Expr)],
+        args: &[(Option<&str>, &Part)],
         place: ByteSpan,
         depth: u32,
     ) -> Option<Term> {
@@ -265,7 +255,7 @@ impl Lowering<'_, '_> {
     fn ignoring_zeros(
         &mut self,
         name: &str,
-        args: &[(Option<String>, Expr)],
+        args: &[(Option<&str>, &Part)],
         place: ByteSpan,
     ) -> Option<Predicate> {
         if !matches!(name, "window.avg" | "window.median" | "window.range") {
@@ -274,10 +264,9 @@ impl Lowering<'_, '_> {
         let [(_, of), (_, flag)] = args else {
             return None;
         };
-        let Expr::Literal(flag) = unparen(flag.clone()) else {
+        if flag.is != Kind::Bool(true) {
             return None;
-        };
-        flag.true_token()?;
+        }
         let held = self.aggregating.take();
         let of = self.value(of, Ctx::Above, NEST - 8);
         self.aggregating = held;
@@ -292,13 +281,13 @@ impl Lowering<'_, '_> {
     fn aggregate_of(
         &mut self,
         name: &str,
-        args: &[(Option<String>, Expr)],
+        args: &[(Option<&str>, &Part)],
         values: Vec<Term>,
     ) -> Option<Agg> {
         let count = args.len();
         let flag = args
             .get(1)
-            .is_some_and(|(_, of)| matches!(unparen(of.clone()), Expr::Literal(of) if of.true_token().is_some() || of.false_token().is_some()));
+            .is_some_and(|(_, of)| matches!(of.is, Kind::Bool(_)));
         // An argument that nothing here reads is not dropped: the call is a box.
         let read = match name {
             "window.first" | "window.last" => count == 2,
@@ -339,11 +328,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether an expression calls a function of many rows.
-    pub(super) fn aggregates_in(expr: &Expr) -> bool {
-        expr.syntax()
-            .descendants()
-            .filter(|n| n.kind() == K::FUNCTION_CALL)
-            .filter_map(ast::FunctionCall::cast)
-            .any(|c| AGGREGATES.contains(&call_name(&c).as_str()))
+    pub(super) fn aggregates_in(expr: &Part) -> bool {
+        walk(expr).any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))
     }
 }
