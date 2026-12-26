@@ -271,7 +271,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'syntax'
 names = ['comparison']
-code = 'A test as numbers. A bound that is a text leaves open how it compares, and so does the facet of the field, above all in a log search. A `!` in the bound, or letters behind its number that are no unit of time read here, such as `20MB`, make the comparison a box.'
+code = 'A test as numbers. A bound that is a text leaves open how it compares, and so does the facet of the field, above all in a log search. A `!`, `~`, `^`, `*` or `?` by itself in the bound makes the comparison a box. So does a bound that begins as a number and goes on as a unit that is not read here, between quotes or escaped too: `20MB`, `5%`, `1h30m`, `1e3` (an exponent is read with `E` alone).'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -320,7 +320,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'value'
 names = ['duration']
-code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open, or compares as it is written where the facet is one of texts. Other letters behind a number, a size or the whole name of a unit, make the comparison a box."
+code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open, or compares as it is written where the facet is one of texts. A number that goes on as another unit, a size, the whole name of a unit or two units, makes the comparison a box."
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 

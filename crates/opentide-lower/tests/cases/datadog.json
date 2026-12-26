@@ -4491,13 +4491,13 @@
   }
  },
  {
-  "name": "a_size_between_quotes_is_a_text",
+  "name": "a_size_between_quotes_is_a_box_that_finds",
   "query": "@a:>\"20MB\"",
   "covers": [
    "syntax::comparison"
   ],
   "says": "hand",
-  "source": "the profile's rows: quotes make a bound a text",
+  "source": "the profile's rows: quotes take no unit away, as `\"400\"` is a number and `\"20ms\"` a time; no page gives the syntax of a size",
   "events": [
    {
     "fields": {
@@ -4519,12 +4519,136 @@
    }
   ],
   "ids": [
-   "a"
+   "a",
+   "b",
+   "c",
+   "d"
   ],
   "environment": {
-   "open": {
-    "datadog:range_of_text": 0
+   "boxes": {
+    "comparison": {
+     "else": true
+    }
    }
   }
+ },
+ {
+  "name": "a_size_between_quotes_is_a_box_that_finds_nothing",
+  "query": "@a:>\"20MB\"",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "the profile's rows: quotes take no unit away, as `\"400\"` is a number and `\"20ms\"` a time; no page gives the syntax of a size",
+  "events": [
+   {
+    "fields": {
+     "@a": "30"
+    }
+   },
+   {
+    "fields": {
+     "@a": "10"
+    }
+   },
+   {
+    "fields": {
+     "@a": 30
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "boxes": {
+    "comparison": {
+     "else": false
+    }
+   }
+  }
+ },
+ {
+  "name": "a_time_written_with_the_greek_mu_is_a_box",
+  "query": "@a:>5μs",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "the profile's rows: the units of time are written with the micro sign",
+  "events": [
+   {
+    "fields": {
+     "@a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "@a": 6000
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "boxes": {
+    "comparison": {
+     "else": false
+    }
+   }
+  }
+ },
+ {
+  "name": "a_tilde_in_a_bound_is_a_box",
+  "query": "@a:>5~",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/: no page gives it a meaning",
+  "events": [
+   {
+    "fields": {
+     "@a": "zzz"
+    }
+   },
+   {
+    "fields": {
+     "@a": 7
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "boxes": {
+    "comparison": {
+     "else": false
+    }
+   }
+  }
+ },
+ {
+  "name": "a_number_between_quotes_is_a_number",
+  "query": "@a:>\"5\"",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "the profile's rows: quotes take no number away",
+  "events": [
+   {
+    "fields": {
+     "@a": 7
+    }
+   },
+   {
+    "fields": {
+     "@a": "abc"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

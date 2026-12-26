@@ -24,7 +24,7 @@ use super::bounds::views;
 use super::fields::{other_key, same};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, field_of, key_of, other, text_in, value_of};
-use super::number::odd_bound;
+use super::number::{odd_bound, odd_end};
 use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use super::place::each_when;
@@ -379,7 +379,7 @@ impl Lower<'_, '_> {
                 let Some(column) = name else {
                     return self.boxed_in(name, "range", Why::Closed, at);
                 };
-                if odd_bound(&from.text) || odd_bound(&to.text) {
+                if odd_end(&from.text) || odd_end(&to.text) {
                     return self.boxed_in(name, "range", Why::Closed, at);
                 }
                 let bounds = ends(*low, from, *high, to);

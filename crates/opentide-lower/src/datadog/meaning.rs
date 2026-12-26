@@ -1004,30 +1004,38 @@ pub open spec fn operand(text: Text) -> Operand {
     }
 }
 
-/// Whether it is an ASCII letter, written by itself.
-pub open spec fn latin(of: Letter) -> bool {
-    of matches Letter::Plain(c) && ('a' <= c <= 'z' || 'A' <= c <= 'Z')
+/// Whether a character may stand at a place before a unit: it is of a number,
+/// or a sign at its start.
+pub open spec fn before_unit(c: char, at: int) -> bool {
+    '0' <= c <= '9' || c == '.' || c == ',' || c == ' ' || (at == 0 && (c == '+' || c == '-'))
 }
 
-/// Whether there is nothing but such letters from `from` on.
-pub open spec fn lettered(of: Seq<Letter>, from: int) -> bool {
-    forall|i: int| from <= i < of.len() ==> latin(#[trigger] of[i])
+/// Whether a unit may begin with a character: a letter, `%` or either mu.
+pub open spec fn begins_unit(c: char) -> bool {
+    'a' <= c <= 'z' || 'A' <= c <= 'Z' || c == '%' || c == 'µ' || c == 'μ'
 }
 
-/// Whether it is a number with letters behind it that are no unit of time that
-/// is read here. "Measures support units in time or size": no page says how a
-/// size is written, nor a unit's whole name.
-pub open spec fn odd_unit(of: Seq<Letter>) -> bool {
-    operand(text_of(of)) is Other && exists|from: int|
-        0 <= from < of.len() && #[trigger] lettered(of, from) && number_of(
-            text_of(of.take(from)),
-        ) is Some
+/// Whether a text begins as a number and goes on as a unit, and is neither a
+/// number nor a time that is read here. "Measures support units in time or
+/// size": no page says how a size is written, nor a unit's whole name.
+pub open spec fn odd_unit(text: Text) -> bool {
+    operand(text) is Other && exists|i: int|
+        0 < i < text.len() && begins_unit(#[trigger] text[i]) && (forall|k: int|
+            0 <= k < i ==> before_unit(#[trigger] text[k], k)) && exists|k: int|
+            0 <= k < i && '0' <= #[trigger] text[k] <= '9'
 }
 
 /// Whether a comparison or an end of a range writes what no page gives a
-/// meaning: a `!`, or such a unit.
+/// meaning: a `!`, `~`, `^`, `*` or `?` by itself, or such a unit, between
+/// quotes and escaped as well.
 pub open spec fn odd_bound(text: Text) -> bool {
-    has(read(text), '!') || odd_unit(read(text))
+    let of = read(text);
+    has(of, '!') || has(of, '~') || has(of, '^') || wild(of) || odd_unit(text_of(of))
+}
+
+/// The same of an end of a range, where `*` alone leaves the side open.
+pub open spec fn odd_end(text: Text) -> bool {
+    text != "*"@ && odd_bound(text)
 }
 
 /// A number of one unit in another, as a double.
@@ -1252,8 +1260,7 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
             None => unsaid_in(q, field, "range"@, of.at),
             Some(name) => {
                 let bounds = bound(low, from) + bound(high, to);
-                // `*`, which is no bound, writes nothing odd.
-                if odd_bound(from.text@) || odd_bound(to.text@) {
+                if odd_end(from.text@) || odd_end(to.text@) {
                     unsaid_in(q, field, "range"@, of.at)
                 } else if bounds.len() == 0 {
                     is_there(q, field)

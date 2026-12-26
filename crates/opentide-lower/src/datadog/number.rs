@@ -10,8 +10,6 @@ use opentide_semantics::json::value_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::is_finite;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{is_exponent, is_number, leading, unsigned};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, two_to};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse};
@@ -19,9 +17,10 @@ use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_fundamental_div
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
+use super::fields::same;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
-use super::scan::{self, Letter};
+use super::scan;
 use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
@@ -329,143 +328,50 @@ pub fn operand(text: &str) -> Operand {
     Operand::Other
 }
 
-verus! {
-
-/// The digits that a text begins with are digits.
-proof fn lemma_leading(s: Text)
-    ensures
-        leading(s) <= s.len(),
-        forall|i: int| 0 <= i < leading(s) ==> '0' <= #[trigger] s[i] <= '9',
-    decreases s.len(),
-{
-    if s.len() > 0 && '0' <= s[0] <= '9' {
-        let rest = s.skip(1);
-        lemma_leading(rest);
-        assert forall|i: int| 0 <= i < leading(s) implies '0' <= #[trigger] s[i] <= '9' by {
-            if i > 0 {
-                assert(s[i] == rest[i - 1]);
-            }
-        }
-    }
-}
-
-/// An exponent ends in a digit.
-proof fn lemma_exponent(s: Text)
-    requires
-        s.len() > 0,
-        is_exponent(s),
-    ensures
-        '0' <= s.last() <= '9',
-{
-    let digits = unsigned(s.skip(1));
-    lemma_leading(digits);
-    assert(digits[digits.len() - 1] == s.last());
-}
-
-/// No number ends in a letter.
-proof fn lemma_no_number_ends_in_a_letter(t: Text)
-    requires
-        t.len() > 0,
-        'a' <= t.last() <= 'z' || 'A' <= t.last() <= 'Z',
-    ensures
-        meaning::number_of(t) is None,
-{
-    if is_number(t) {
-        let body = unsigned(t);
-        lemma_leading(body);
-        let whole = leading(body) as int;
-        let rest = body.skip(whole);
-        if rest.len() > 0 && rest[0] == '.' {
-            let after = rest.skip(1);
-            lemma_leading(after);
-            let tail = after.skip(leading(after) as int);
-            assert(body.last() == t.last());
-            if tail.len() > 0 {
-                lemma_exponent(tail);
-                assert(tail.last() == body.last());
-            } else if after.len() > 0 {
-                assert(after[after.len() - 1] == body.last());
-            } else {
-                assert(rest[0] == body.last());
-            }
-        } else {
-            assert(body.len() > 0);
-            assert(body.last() == t.last());
-            if rest.len() > 0 {
-                lemma_exponent(rest);
-                assert(rest.last() == body.last());
-            } else {
-                assert(body[whole - 1] == body.last());
-            }
-        }
-    }
-}
-
-} // verus!
-/// Whether it is an ASCII letter, written by itself.
+/// Whether a text begins as a number and goes on as a unit that is not read.
 #[verus_spec(r =>
     ensures
-        r == meaning::latin(of),
+        r == meaning::odd_unit(text@),
 )]
-const fn latin(of: Letter) -> bool {
-    match of {
-        Letter::Plain(c) => c.is_ascii_alphabetic(),
-        _ => false,
-    }
-}
-
-/// Whether a term is a number with letters behind it that are no unit of time
-/// that is read here.
-#[verus_spec(r =>
-    ensures
-        r == meaning::odd_unit(of@),
-)]
-fn odd_unit(of: &[Letter]) -> bool {
-    // Where the letters at its end begin: what is before them in a number ends in
-    // none, so no other split of the term has one.
-    let mut from = of.len();
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            from <= of.len(),
-            meaning::lettered(of@, from as int),
-        ensures
-            from == 0 || !meaning::latin(of@[from - 1]),
-        decreases from
-    ))]
-    while from > 0 {
-        if !latin(of[from - 1]) {
-            break;
-        }
-        from -= 1;
-    }
-    let mut before: Vec<Letter> = Vec::new();
+fn odd_unit(text: &str) -> bool {
+    let all = characters(text);
+    let mut digits = false;
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= from <= of.len(),
-            before@ =~= of@.take(i as int),
-        decreases from - i
+            all@ == text@,
+            i <= all.len(),
+            forall|k: int| 0 <= k < i ==> meaning::before_unit(#[trigger] text@[k], k),
+            digits == exists|k: int| 0 <= k < i && '0' <= #[trigger] text@[k] <= '9',
+        ensures
+            i <= all.len(),
+            i < all.len() ==> !meaning::before_unit(text@[i as int], i as int),
+        decreases all.len() - i
     ))]
-    while i < from {
-        before.push(of[i]);
+    while i < all.len() {
+        let c = all[i];
+        let sign = i == 0 && (c == '+' || c == '-');
+        if !(c.is_ascii_digit() || c == '.' || c == ',' || c == ' ' || sign) {
+            break;
+        }
+        digits = digits || c.is_ascii_digit();
         i += 1;
     }
-    let odd = from < of.len()
-        && number(&scan::text(&before)).is_some()
-        && matches!(operand(&scan::text(of)), Operand::Other);
+    let unit = i < all.len()
+        && (all[i].is_ascii_alphabetic() || all[i] == '%' || all[i] == 'µ' || all[i] == 'μ');
+    let odd = digits && unit && matches!(operand(text), Operand::Other);
     proof! {
-        assert forall|at: int| 0 <= at < of@.len() && #[trigger] meaning::lettered(of@, at) && meaning::number_of(meaning::text_of(of@.take(at))) is Some implies at == from by {
-            if at < from {
-                assert(meaning::latin(of@[from - 1]));
+        // Where a unit begins is the first character that is of no number.
+        assert forall|at: int| 0 < at < text@.len() && meaning::begins_unit(#[trigger] text@[at]) && (forall|k: int| 0 <= k < at ==> meaning::before_unit(#[trigger] text@[k], k)) implies at == i by {
+            if at < i {
+                assert(meaning::before_unit(text@[at], at));
             }
-            if at > from {
-                assert(meaning::latin(of@[at - 1]));
-                assert(of@.take(at).drop_last() =~= of@.take(at - 1));
-                let text = meaning::text_of(of@.take(at));
-                assert(of@.take(at).last() == of@[at - 1]);
-                assert(text =~= meaning::text_of(of@.take(at - 1)) + meaning::shown(of@[at - 1]));
-                lemma_no_number_ends_in_a_letter(text);
+            if at > i {
+                assert(meaning::before_unit(text@[i as int], i as int));
             }
+        }
+        if odd {
+            assert(meaning::begins_unit(text@[i as int]));
         }
     }
     odd
@@ -479,7 +385,21 @@ fn odd_unit(of: &[Letter]) -> bool {
 )]
 pub fn odd_bound(text: &str) -> bool {
     let of = scan::read(text);
-    scan::has(&of, '!') || odd_unit(&of)
+    scan::has(&of, '!')
+        || scan::has(&of, '~')
+        || scan::has(&of, '^')
+        || scan::has(&of, '*')
+        || scan::has(&of, '?')
+        || odd_unit(&scan::text(&of))
+}
+
+/// The same of an end of a range, where `*` alone leaves the side open.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_end(text@),
+)]
+pub fn odd_end(text: &str) -> bool {
+    !same(text, "*") && odd_bound(text)
 }
 
 /// A number of one unit in another, as a double.

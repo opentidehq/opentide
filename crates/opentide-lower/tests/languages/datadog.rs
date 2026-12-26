@@ -285,18 +285,41 @@ fn a_field_that_no_page_describes_is_a_box() {
     }
 }
 
-/// A bound with a `!`, or with letters behind a number that are no unit of time
-/// that is read, is a box. Between quotes, or escaped, they are a text.
+/// A bound with a `!`, `~`, `^`, `*` or `?` by itself, or that begins as a
+/// number and goes on as a unit that is not read, is a box. Quotes and escapes
+/// keep those characters in a text, and no unit.
 #[test]
 fn a_bound_that_no_page_describes_is_a_box() {
     for (query, name) in [
         ("@bytes:>20MB", "comparison"),
         ("-@duration:>5seconds", "comparison"),
         ("@a:<=1EB", "comparison"),
+        ("@a:>.5GB", "comparison"),
+        ("@a:>+5MB", "comparison"),
+        ("@a:>-5MB", "comparison"),
+        ("@a:>1e3MB", "comparison"),
+        ("@a:>1e3", "comparison"),
+        ("@a:>1,5GB", "comparison"),
+        ("@a:>1h30m", "comparison"),
+        ("@a:>5%", "comparison"),
+        ("@a:>5MB/s", "comparison"),
+        // The Greek mu, which looks as the micro sign does.
+        ("@a:>5\u{3bc}s", "comparison"),
+        ("@a:>5\u{b5}B", "comparison"),
+        (r#"@a:>"20MB""#, "comparison"),
+        (r"@a:>20\M\B", "comparison"),
+        (r"@a:>20\ MB", "comparison"),
         ("@a:>5!x", "comparison"),
         ("@a:>=!5", "comparison"),
+        ("@a:>5~", "comparison"),
+        ("@a:>5^2", "comparison"),
+        ("@a:>5*", "comparison"),
+        ("@a:>5?", "comparison"),
+        ("@a:>*", "comparison"),
         ("@a:[1 TO 5!x]", "range"),
         ("@a:{10GB TO *]", "range"),
+        ("@a:[5* TO 9]", "range"),
+        ("@a:[* TO 5~]", "range"),
     ] {
         let mut of = Vec::new();
         boxes(&module(query), &mut of);
@@ -304,14 +327,23 @@ fn a_bound_that_no_page_describes_is_a_box() {
         assert_eq!(names, [name], "{query}");
     }
     for query in [
-        r#"@a:>"20MB""#,
         r#"@a:>"5!x""#,
-        r"@a:>20\M\B",
+        r#"@a:>"5*""#,
+        r#"@a:>"5""#,
         r"@a:>5\!",
         "@a:>5ms",
+        "@a:>5\u{b5}s",
         "@a:>MB",
         "@a:>v20MB",
+        "@a:>10.0.0.1",
+        "@a:>2020-01-01",
+        "@a:>abc",
+        "@a:>1_000",
+        "@a:>+5",
+        "@a:>.MB",
         "@a:[* TO *]",
+        "@a:[* TO 5]",
+        "@a:[5 TO *]",
     ] {
         let mut of = Vec::new();
         boxes(&module(query), &mut of);
