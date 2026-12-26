@@ -1517,6 +1517,33 @@ fn parse_kv_facet_and_fork_take_what_their_rules_say() {
     );
 }
 
+/// The edges of `reduce`, with the verdicts of Kusto's parser: `by` is needed,
+/// `with` may bring nothing, and its options have their names and their `,`.
+#[test]
+fn reduce_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | reduce by x",
+            "T | reduce kind=source kind=mining by x",
+            "T | reduce by x with",
+            "T | reduce by x with | take 1",
+            "T | reduce by x with threshold=0.1, characters=\"ab\", kind=a",
+        ],
+        &[
+            "T | reduce x",
+            "T | reduce by",
+            "T | reduce by x, y",
+            "T | reduce foo=1 by x",
+            "T | reduce by x with (threshold=0.1)",
+            "T | reduce by x with threshold=0.1 characters=\"ab\"",
+            "T | reduce by x with threshold=0.1,",
+            "T | reduce by x with foo=1",
+            "T | reduce by x with threshold=0.1, foo=1",
+            "T | reduce by x with threshold",
+        ],
+    );
+}
+
 #[test]
 fn a_name_in_parentheses_starts_a_value() {
     verdicts(

@@ -5,8 +5,8 @@ use super::{
     operator,
     shared::{
         Item, assignment_or_expr, at_named_option, declared_name, hint_options, list, mv_options,
-        nulls, option_after_name, options, paren_subquery, refuse_own_word, table_call,
-        typed_columns, with_options,
+        named_options, nulls, option_after_name, options, paren_subquery, refuse_own_word,
+        table_call, typed_columns, with_options,
     },
     tabular_expression,
 };
@@ -669,8 +669,6 @@ fn render_with(p: &mut P<'_>) {
 }
 
 /// `reduce kind=source by x with threshold=0.1, characters="ab"`
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -682,27 +680,58 @@ fn render_with(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn reduce(p: &mut P<'_>) -> K {
-    const WITH: &[&str] = &["kind", "threshold", "characters"];
-    p.bump();
-    while at_named_option(p, &["kind"]) {
-        option_after_name(p, K::OPERATOR_OPTION);
+    proof! {
+        reveal(g::reduce_);
+        reveal(g::expr);
+        p.0.lemma_length();
     }
+    p.bump();
+    let kind = ["kind"];
+    proof! { assert(kind@ =~= seq!["kind"]); }
+    named_options(p, &kind);
     p.expect(K::BY_KW);
     expr::expr(p);
     // Kusto accepts a `with` that no option follows.
-    if p.eat(K::WITH_KW) && p.name_at(0) && p.nth(1) == K::EQ {
-        loop {
-            if !at_named_option(p, WITH) {
-                p.expected("`threshold`, `characters` or `kind`");
-                break;
-            }
-            option_after_name(p, K::OPERATOR_OPTION);
-            if !p.eat(K::COMMA) {
-                break;
-            }
-        }
+    if p.eat(K::WITH_KW) && p.name_at(0) && matches!(p.nth(1), K::EQ) {
+        reduce_options(p);
     }
     K::REDUCE_OPERATOR
+}
+
+/// `threshold=0.1, characters="ab"`, after `with`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::option_list(old(p)@.toks, old(p)@.pos, g::reduce_options())),
+)]
+fn reduce_options(p: &mut P<'_>) {
+    let names = ["kind", "threshold", "characters"];
+    proof! { assert(names@ =~= g::reduce_options()); }
+    proof_decl! { let ghost whole = g::option_list(old(p)@.toks, old(p)@.pos, g::reduce_options()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            names@ == g::reduce_options(),
+        invariant_except_break
+            ready(*p),
+            within(p@, old(p)@, whole, g::option_list(p@.toks, p@.pos, g::reduce_options())),
+        ensures
+            ready(*p),
+            reads(p@, old(p)@, whole),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof! { reveal(g::option_list); }
+        if !at_named_option(p, &names) {
+            p.expected("`threshold`, `characters` or `kind`");
+            break;
+        }
+        option_after_name(p, K::OPERATOR_OPTION);
+        if !p.eat(K::COMMA) {
+            break;
+        }
+    }
 }
 
 #[cfg(verus_keep_ghost)]

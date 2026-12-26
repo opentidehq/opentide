@@ -128,6 +128,48 @@ pub open spec fn fork_(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+// ---- `reduce`
+/// `"reduce" ("kind" "=" value)* "by" expr ("with" reduce_options?)?`
+#[verifier::opaque]
+pub open spec fn reduce_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::REDUCE_KW) {
+        match then(t, named_options(t, i + 1, seq!["kind"]), K::BY_KW) {
+            Some(b) => if ahead(t, i, b) {
+                match expr(t, b) {
+                    Some(e) => if on(t, e, K::WITH_KW) {
+                        reduce_with(t, e + 1)
+                    } else {
+                        Some(e)
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// What follows `with` in `reduce`: a list of its options where a `name =`
+/// comes, and else nothing, which Kusto accepts.
+pub open spec fn reduce_with(t: Seq<Tok>, i: int) -> Option<int> {
+    if name(t, i) && on(t, i + 1, K::EQ) {
+        option_list(t, i, reduce_options())
+    } else {
+        Some(i)
+    }
+}
+
+/// The options of `reduce ... with`.
+pub open spec fn reduce_options() -> Seq<&'static str> {
+    seq!["kind", "threshold", "characters"]
+}
+
 // ---- Not stated yet (#5185)
 /// One level of `top-nested`.
 pub uninterp spec fn top_nested_clause(t: Seq<Tok>, i: int) -> Option<int>;
@@ -161,8 +203,5 @@ pub uninterp spec fn partition_(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// `scan`.
 pub uninterp spec fn scan_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `reduce`.
-pub uninterp spec fn reduce_(t: Seq<Tok>, i: int) -> Option<int>;
 
 } // verus!
