@@ -756,6 +756,7 @@ pub open spec fn given(
 }
 
 /// An expression that is no test by its kind.
+#[verifier::rlimit(100)]
 pub open spec fn leaf(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
     decreases part, 0nat,
 {
