@@ -9,6 +9,8 @@ use opentide_s1ql::reading::{Function, Literal, Math, Part, Says};
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -290,17 +292,28 @@ pub const fn is_condition(of: &Part) -> bool {
     )
 }
 
-/// The double of these bits; `None` for one that is no number.
-// unproved(library): the standard library makes it, and says whether it is finite
+/// Whether a double is a number, and no infinity.
+#[verus_spec(r =>
+    ensures
+        r == opentide_semantics::number::is_finite(bits),
+)]
+fn finite(bits: u64) -> bool {
+    let r = bits / 0x10_0000_0000_0000 % 2048 != 2047;
+    proof! {
+        assert(opentide_semantics::value::two_to(52) == 0x10_0000_0000_0000) by (compute);
+    }
+    r
+}
+
+/// The double of these bits.
+// unproved(library): the standard library's own
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        opentide_semantics::number::is_finite(bits) == r is Some,
-        r matches Some(of) ==> of.to_bits_spec() == bits,
+        r.to_bits_spec() == bits,
 )]
-fn double(bits: u64) -> Option<f64> {
-    let of = f64::from_bits(bits);
-    of.is_finite().then_some(of)
+const fn double(bits: u64) -> f64 {
+    f64::from_bits(bits)
 }
 
 /// The number that digits write; `None` for one that no double holds.
@@ -315,7 +328,7 @@ fn double(bits: u64) -> Option<f64> {
 pub fn number(digits: &str) -> Option<Constant> {
     match read_number(digits)? {
         Read::Int(n) => Some(Constant::Int(n)),
-        Read::Real(bits) => Some(Constant::Real(double(bits)?)),
+        Read::Real(bits) if finite(bits) => Some(Constant::Real(double(bits))),
         _ => None,
     }
 }
@@ -338,12 +351,34 @@ pub fn written(of: &Literal) -> Option<Constant> {
     }
 }
 
+verus! {
+
+/// A text has as many bytes as its characters take.
+proof fn lemma_bytes(of: Seq<char>)
+    ensures
+        opentide_spec::utf8_len(of) == opentide_semantics::function::length(
+            of,
+            opentide_semantics::words::TextUnit::Byte,
+        ),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        lemma_bytes(of.drop_last());
+    }
+}
+
+} // verus!
+
 /// Whether a pattern is longer than `matches` takes.
-// unproved(library): it counts the bytes of a text
-#[verus_verify(external_body)]
 #[verus_spec(r => ensures r == meaning::too_long(pattern@))]
-pub const fn too_long(pattern: &str) -> bool {
-    pattern.len() > 1000
+pub fn too_long(pattern: &str) -> bool {
+    let count = pattern.as_bytes().len();
+    proof! {
+        assert(pattern.spec_bytes() == vstd::utf8::encode_utf8(pattern@));
+        opentide_spec::lemma_encode_utf8_len(pattern@);
+        lemma_bytes(pattern@);
+    }
+    count > 1000
 }
 
 #[cfg(test)]
@@ -355,13 +390,26 @@ mod tests {
         assert_eq!(catalogued("tgt.file.size"), Some(Kind::Number));
         assert_eq!(catalogued("src.process.name"), Some(Kind::Text));
         assert_eq!(catalogued("timestamp"), Some(Kind::Time));
+        assert_eq!(
+            catalogued("event.login.loginIsSuccessful"),
+            Some(Kind::Bool)
+        );
+        // Only the event's own time is one: no page says how the others are written.
+        assert_eq!(catalogued("event.time"), None);
+        assert_eq!(catalogued("tgt.file.creation.date"), None);
         assert_eq!(catalogued("no.such.field"), None);
     }
 
     #[test]
     fn a_unit_of_a_bucket_is_a_number_and_a_word() {
         let hours = |of: &str| width(of).map(|of| of.0);
+        let second = hours("1s").unwrap();
+        assert_eq!(second, 1_000_000_000);
+        assert_eq!(hours("2 sec"), Some(2 * second));
+        assert_eq!(hours("minute"), Some(60 * second));
         assert_eq!(hours("1h"), hours("60 minutes"));
+        assert_eq!(hours("1h"), Some(3_600 * second));
+        assert_eq!(hours("0h"), None);
         assert_eq!(hours("d"), hours("24h"));
         assert_eq!(hours("7 fortnights"), None);
         assert_eq!(hours("99999999999999999999s"), None);
@@ -369,12 +417,11 @@ mod tests {
     }
 
     #[test]
-    fn a_double_is_its_bits_and_is_finite() {
-        let bits = |of: f64| double(of.to_bits()).map(f64::to_bits);
-        assert_eq!(bits(1.5), Some(1.5_f64.to_bits()));
-        assert_eq!(bits(-0.0), Some((-0.0_f64).to_bits()));
-        assert_eq!(bits(f64::INFINITY), None);
-        assert_eq!(bits(f64::NAN), None);
+    fn a_double_is_its_bits() {
+        assert_eq!(double(1.5_f64.to_bits()).to_bits(), 1.5_f64.to_bits());
+        assert_eq!(double(1 << 63).to_bits(), (-0.0_f64).to_bits());
+        assert!(finite(1.5_f64.to_bits()) && !finite(f64::INFINITY.to_bits()));
+        assert!(!finite(f64::NAN.to_bits()));
     }
 
     #[test]

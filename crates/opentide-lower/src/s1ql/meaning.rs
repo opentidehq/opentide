@@ -117,12 +117,14 @@ pub open spec fn located(e: Env, name: Text, args: Seq<Value>) -> Value {
     }
 }
 
-/// Whether what is read outside of a query answers one question in one way.
+/// Whether what is read outside of a query answers one question in one way. A box that
+/// vouches for its answer asks another question than one that does not.
 pub open spec fn steady(e: Env) -> bool {
     forall|a: Ask, b: Ask|
         #![trigger (e.boxes)(a), (e.boxes)(b)]
         a.call.name == b.call.name && a.call.reads is Outside && b.call.reads is Outside && a.args
-            == b.args && a.inputs == b.inputs ==> (e.boxes)(a) == (e.boxes)(b)
+            == b.args && a.inputs == b.inputs && a.call.holds == b.call.holds ==> (e.boxes)(a) == (
+        e.boxes)(b)
 }
 
 /// What a function of the definition gives for these: one with no part of its own.

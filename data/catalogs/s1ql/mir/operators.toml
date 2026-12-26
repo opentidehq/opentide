@@ -93,7 +93,7 @@ reason = "No page says what a null adds to a text that it is joined with: nothin
 
 [[open]]
 name = "text-of-null"
-reason = "SentinelOne's inline help says string renders a missing value as null, and not whether that is the value or the word."
+reason = "The inline help of SentinelOne says string renders a missing value as null, and not whether that is the value or the word."
 
 # ---- Connectives ------------------------------------------------------------
 

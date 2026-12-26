@@ -213,6 +213,7 @@ proof fn lemma_outside_gives(w: World, asked: means::Opaque, at: Scope, args: Se
         steady(w.env),
         asked.reads is Outside,
         asked.on_failure == Some(OnFailure::Missing),
+        asked.holds is None,
         asked.args.len() == args.len(),
         forall|i: int|
             0 <= i < args.len() ==> ((#[trigger] asked.args[i]) matches means::Argument::Term(_, x)

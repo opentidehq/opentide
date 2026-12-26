@@ -14,9 +14,14 @@ use crate::ast;
 use crate::catalog::Catalog;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 
-/// How many levels of a module may be around a part. A debug build reads a module
-/// with some 30 kB of stack for each, and a thread may have 1 MB.
-const MOST_LEVELS: u32 = 20;
+/// How many levels of a module may be around a part: a module nests 64 at most, and a
+/// comparison without parts of its own takes the rest. What each form costs is measured
+/// on what the lowering writes (`any_filter_is_as_drafted`).
+const MOST_LEVELS: u32 = 50;
+
+/// The least that a form costs, also where it writes fewer levels: a thread may have
+/// 1 MB of stack, in a debug build too (`deep_queries_survive_a_small_stack`).
+const LEAST_LEVELS: u32 = 4;
 
 /// How many tests a comparison of several fields may become: each field with each value.
 const MOST_TESTS: usize = 10_000;
@@ -314,16 +319,22 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
         ast::Expr::AndExpr(_) | ast::Expr::OrExpr(_) => {
             let and = matches!(of, ast::Expr::AndExpr(_));
             let parts = chain(of);
-            // As a value, `a || b` reads each twice.
-            let cost = if and || parts.iter().all(is_predicate) {
-                2
-            } else {
-                4
-            };
+            let conditions = parts.iter().all(is_predicate);
+            // As a value, `a || b` asks of each whether it is true.
+            let cost = if and || conditions { LEAST_LEVELS } else { 9 };
             let Some(levels) = below(cost) else {
                 return deep;
             };
-            let parts = parts.iter().map(|of| part(of, levels)).collect();
+            let parts: Vec<Part> = parts.iter().map(|of| part(of, levels)).collect();
+            // An `or` of conditions is one, which it would not be with a box for one.
+            if conditions && !and {
+                let boxed = parts
+                    .iter()
+                    .find(|part| matches!(part.says, Says::Other(_)));
+                if let Some(boxed) = boxed {
+                    return Some(boxed.says.clone());
+                }
+            }
             if and {
                 Says::All(parts)
             } else {
@@ -334,7 +345,9 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
             let operand = strip(prefix.operand()?);
             match prefix.operator()?.kind() {
                 K::BANG | K::NOT_KW => {
-                    let Some(levels) = below(2) else { return deep };
+                    let Some(levels) = below(LEAST_LEVELS) else {
+                        return deep;
+                    };
                     Says::Not(boxed(&operand, levels))
                 }
                 K::MINUS => {
@@ -344,7 +357,7 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
                     {
                         return Some(Says::Literal(Literal::Number(format!("-{digits}"))));
                     }
-                    let Some(levels) = below(5) else { return deep };
+                    let Some(levels) = below(12) else { return deep };
                     Says::Minus(boxed(&operand, levels))
                 }
                 // `+a` is `a`.
@@ -354,11 +367,15 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
         }
         ast::Expr::AddExpr(_) | ast::Expr::MulExpr(_) => return math(of, at, levels),
         ast::Expr::Comparison(of) => {
-            let Some(levels) = below(2) else { return deep };
+            let Some(levels) = below(compared(of)) else {
+                return deep;
+            };
             return compare(of, levels);
         }
         ast::Expr::TernaryExpr(of) => {
-            let Some(levels) = below(2) else { return deep };
+            let Some(levels) = below(LEAST_LEVELS) else {
+                return deep;
+            };
             Says::Choose(
                 boxed(&of.condition()?, levels),
                 boxed(&of.then_branch()?, levels),
@@ -428,17 +445,23 @@ fn math(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
     if rest.is_empty() || rest.len() != signs.len() {
         return None;
     }
-    // Each operator is around what is before it: a `+` of no known text four times,
-    // since it reads that twice.
+    // Each operator is around what is before it, and a `+` of no known text reads that
+    // twice.
     let text = |of: &ast::Expr| {
         matches!(strip(of.clone()), ast::Expr::Literal(of)
             if matches!(literal(&of), Some(Literal::Text(_))))
     };
     let mut joined = text(first);
-    let mut around: u32 = 6;
+    let mut around: u32 = if signs.contains(&Math::Over) {
+        17
+    } else if signs.contains(&Math::Plus) {
+        4
+    } else {
+        10
+    };
     for (sign, part) in signs.iter().zip(rest) {
         joined |= text(part);
-        let cost = if *sign == Math::Plus && !joined { 4 } else { 1 };
+        let cost = if *sign == Math::Plus && !joined { 8 } else { 1 };
         around = around.saturating_add(cost);
     }
     let Some(levels) = levels.checked_sub(around) else {
@@ -454,6 +477,25 @@ fn math(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
         };
     }
     Some(made.says)
+}
+
+/// How many levels of the module a comparison is around its sides: an equality of two
+/// that are not known asks what each of them is.
+fn compared(of: &ast::Comparison) -> u32 {
+    let equality = of
+        .operator()
+        .is_some_and(|token| matches!(token.kind(), K::EQ | K::EQ_EQ | K::BANG_EQ));
+    let unknown =
+        |of: Option<ast::Expr>| of.is_some_and(|of| !matches!(strip(of), ast::Expr::Literal(_)));
+    let right = match of.rhs() {
+        Some(ast::Operand::Expr(right)) => Some(right),
+        _ => None,
+    };
+    if equality && unknown(of.lhs()) && unknown(right) {
+        10
+    } else {
+        LEAST_LEVELS
+    }
 }
 
 fn compare(of: &ast::Comparison, levels: u32) -> Option<Says> {
@@ -490,7 +532,28 @@ fn compare(of: &ast::Comparison, levels: u32) -> Option<Says> {
         (_, true) => Sign::Not,
         (_, false) => sign(&token),
     };
+    // `'443' = port` is `port = '443'`: what is compared with a field stands after it.
+    if let (Says::Literal(_), Some(turned)) = (&left.says, turned(sign)) {
+        match against {
+            Against::Part(field) if matches!(field.says, Says::Field(_)) => {
+                return Some(Says::Compare(field, turned, Against::Part(left)));
+            }
+            _ => {}
+        }
+    }
     Some(Says::Compare(left, sign, against))
+}
+
+/// The operator that says the same with its sides the other way round.
+const fn turned(sign: Sign) -> Option<Sign> {
+    match sign {
+        Sign::Eq | Sign::Ne | Sign::EqAnycase => Some(sign),
+        Sign::Lt => Some(Sign::Gt),
+        Sign::Le => Some(Sign::Ge),
+        Sign::Gt => Some(Sign::Lt),
+        Sign::Ge => Some(Sign::Le),
+        _ => None,
+    }
 }
 
 fn sign(token: &SyntaxToken) -> Sign {
@@ -584,16 +647,10 @@ fn function(name: &str) -> Function {
 /// How many levels of the module a function is around its argument.
 const fn around(of: Function) -> u32 {
     match of {
-        Function::Min | Function::Max | Function::Number | Function::Bool => 4,
-        Function::IsEmpty
-        | Function::IsBlank
-        | Function::IsIp
-        | Function::IsIpv4
-        | Function::IsIpv6
-        | Function::InSubnet
-        | Function::IsRfc1918
-        | Function::IsRfc4193 => 3,
-        _ => 1,
+        Function::Min | Function::Max | Function::Number => 9,
+        Function::Text => 6,
+        Function::Bool => 5,
+        _ => LEAST_LEVELS,
     }
 }
 
@@ -839,6 +896,28 @@ mod tests {
                 "geo_ip_city(a) = 'x'",
                 r#"(Eq (Located:geo_ip_city a) Text("x"))"#,
             ),
+            // What is compared with a field stands after it.
+            ("5 < a", r#"(Gt a Number("5"))"#),
+            ("5 >= a", r#"(Le a Number("5"))"#),
+            ("'5' = a", r#"(Eq a Text("5"))"#),
+            ("null != a", "(Ne a Null)"),
+            ("5 = 6", r#"(Eq Number("5") Number("6"))"#),
+            ("5 = a + 1", r#"(Eq Number("5") (Plus a Number("1")))"#),
+            // `not in` is known of one value alone.
+            ("a not in ('x')", r#"(NotIn a [Text("x")])"#),
+            ("a not in ('x', 'y')", r#"(Not a [Text("x"), Text("y")])"#),
+            // A path is read from the left.
+            ("a[*].b.c.len() > 1", r#"(Gt (Len:len a.b.c) Number("1"))"#),
+            (
+                "json_object_value(a, 'b').c.d = 1",
+                r#"(Eq (path (Computed:json_object_value a Text("b")) c/d) Number("1"))"#,
+            ),
+            (
+                "geo_ip_state_iso(a) = 'x'",
+                r#"(Eq (Located:geo_ip_state_iso a) Text("x"))"#,
+            ),
+            (r"a\.b = 1", r#"(Eq a.b Number("1"))"#),
+            (r#"a = """x\n""""#, r#"(Eq a Text("x\\n"))"#),
             // `[*]` is no part of a name.
             ("a[*].b = 1", r#"(Eq a.b Number("1"))"#),
             ("a[0].b = 1", r#"(Eq Refused Number("1"))"#),
@@ -878,8 +957,8 @@ mod tests {
             let query = format!("{}a{}", "abs(".repeat(levels), ")".repeat(levels));
             format!("{:?}", part_of(&query)).contains("Other(Deep)")
         };
-        assert!(!deep(20));
-        assert!(deep(21));
+        assert!(!deep(12));
+        assert!(deep(13));
 
         let fields = |of: usize| {
             let names: Vec<String> = (0..of).map(|n| format!("f{n}")).collect();

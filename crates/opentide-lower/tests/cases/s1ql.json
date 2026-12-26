@@ -3273,5 +3273,202 @@
    "a",
    "c"
   ]
+ },
+ {
+  "name": "or-as-a-value",
+  "query": "(custom.a || custom.b) = 'x'",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.b": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "",
+     "custom.b": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "y",
+     "custom.b": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "or-as-an-argument",
+  "query": "len(custom.a || custom.b || 'none') = 4",
+  "covers": [
+   "operator::or",
+   "scalar::len"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": "four"
+    }
+   },
+   {
+    "fields": {
+     "custom.b": "four"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "custom.a": "x",
+     "custom.b": "four"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "or-of-a-condition-as-a-value",
+  "query": "((custom.a = 1) || custom.b) = 'x'",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": 2,
+     "custom.b": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": 1,
+     "custom.b": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "or-as-a-condition-of-a-ternary",
+  "query": "(custom.a || custom.b ? 'y' : 'n') = 'y'",
+  "covers": [
+   "operator::or",
+   "operator::ternary"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": 1
+    }
+   },
+   {
+    "fields": {
+     "custom.b": 1
+    }
+   },
+   {
+    "fields": {
+     "custom.a": 0
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "where-an-address-is",
+  "query": "geo_ip_country(src.ip.address) = 'RU'",
+  "covers": [
+   "scalar::geo_ip_country"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.ip.address": "192.0.2.1"
+    }
+   },
+   {
+    "fields": {
+     "src.ip.address": "192.0.2.2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "geo_ip_country": {
+     "else": "RU"
+    }
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a-literal-before-a-field",
+  "query": "'443' = dst.port.number and 80 < dst.port.number",
+  "covers": [
+   "operator::=",
+   "operator::<"
+  ],
+  "says": "hand",
+  "source": "No page gives an operator a side: it is the comparison of the field with the literal.",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

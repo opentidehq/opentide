@@ -274,7 +274,7 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
 
 /// Tells the session the parts of a filter that match nothing whatever the event has,
 /// which a module says as `false`.
-// unproved(no-decision): what is left out is for a person; `nothing` says which parts
+// unproved(pending #5247): it only records; which parts, `nothing` is proved to say
 fn aside(of: &Part, session: &mut Session<'_>) {
     let mut open = vec![of];
     while let Some(next) = open.pop() {
@@ -294,7 +294,7 @@ fn aside(of: &Part, session: &mut Session<'_>) {
 }
 
 /// The parts right inside a part.
-// unproved(no-decision): a walk, which has nothing to say but the tree again
+// unproved(pending #5247): it gives the parts of each form
 fn inside(of: &Part) -> Vec<&Part> {
     match &of.says {
         Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(_, _, parts) => {
@@ -332,7 +332,7 @@ fn as_a_rule(of: &Part) -> bool {
 
 /// Tells the session every connective the query writes, from the tree and
 /// before anything is made of it: a chain of one connective is one, whatever
-/// its parentheses.
+/// its parentheses. An `or` that chooses a value is no connective.
 fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
     for node in root.descendants() {
         let Some(expr) = ast::Expr::cast(node.clone()) else {
@@ -348,10 +348,15 @@ fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
                 } else {
                     Connective::Any
                 };
-                let parts: Vec<ByteSpan> = expr::operands(&expr)
-                    .iter()
-                    .map(|part| spanned(part.syntax()))
-                    .collect();
+                let parts = expr::operands(&expr);
+                if what == Connective::Any
+                    && is_a_value(&node)
+                    && !parts.iter().all(expr::is_predicate)
+                {
+                    continue;
+                }
+                let parts: Vec<ByteSpan> =
+                    parts.iter().map(|part| spanned(part.syntax())).collect();
                 session.connective(spanned(&node), what, &parts);
             }
             ast::Expr::PrefixExpr(prefix) if expr::negates(prefix) => {
@@ -363,6 +368,37 @@ fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
             _ => {}
         }
     }
+}
+
+/// Whether an expression stands where its value is asked, and not whether it holds:
+/// in a comparison, in arithmetic, as an argument, as a branch of a ternary.
+// unproved(library): it reads a `rowan` tree
+fn is_a_value(node: &SyntaxNode) -> bool {
+    let mut of = node.clone();
+    while let Some(parent) = of.parent() {
+        match parent.kind() {
+            SyntaxKind::PAREN_EXPR => of = parent,
+            SyntaxKind::PREFIX_EXPR => {
+                return !ast::PrefixExpr::cast(parent).is_some_and(|of| expr::negates(&of));
+            }
+            SyntaxKind::TERNARY_EXPR => {
+                return ast::TernaryExpr::cast(parent)
+                    .and_then(|of| of.condition())
+                    .is_none_or(|condition| *condition.syntax() != of);
+            }
+            kind => {
+                return matches!(
+                    kind,
+                    SyntaxKind::COMPARISON
+                        | SyntaxKind::ADD_EXPR
+                        | SyntaxKind::MUL_EXPR
+                        | SyntaxKind::ARG_LIST
+                        | SyntaxKind::METHOD_CALL
+                );
+            }
+        }
+    }
+    false
 }
 
 /// Whether a chain's node is a part of a chain of the same connective.
