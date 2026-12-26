@@ -46,6 +46,12 @@ fn is_above_zero(node: &Expr) -> bool {
     }
 }
 
+/// Whether a literal is a number that is not whole.
+// unproved(pending #5241)
+fn is_fraction(literal: &Literal) -> bool {
+    matches!(literal, Literal::Real(x, _) if x.fract() != 0.0)
+}
+
 /// What kind of number an expression gives.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -742,7 +748,9 @@ impl Lower<'_> {
                     all.map(|l| as_indexed(kind, l)).collect()
                 };
                 let minus = all.iter().any(is_minus_zero);
-                if minus && !script && kind == Kind::Unknown {
+                // A list is read as the type of the value, which rounds a fraction.
+                let rounded = script && all.iter().any(is_fraction);
+                if kind == Kind::Unknown && (rounded || (minus && !script)) {
                     return self.boxed_lookup(how, values);
                 }
                 if zeros.is_none() {
@@ -814,11 +822,7 @@ impl Lower<'_> {
                 matches!(texts, [only] if opentide_lucene::regexp::the_one_text(only).is_some());
             // It makes one operator of a run of `*`, `+` and `?` before it reads
             // the pattern, so that `**` is the text `*`.
-            let read = if one {
-                texts.to_vec()
-            } else {
-                texts.iter().map(|t| collapse_quantifiers(t)).collect()
-            };
+            let read: Vec<_> = texts.iter().map(|t| collapse_quantifiers(t)).collect();
             let (case, texts) = if matches!(case, Case::Exact) || one {
                 (case, read)
             } else {

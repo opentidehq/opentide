@@ -728,6 +728,13 @@ fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
         ("event.risk_score == 1 + 2", false),
         ("event.risk_score * 1 == 0.0 * -1", true),
         ("event.risk_score == -0.0", false),
+        // The mapping of these says which number a literal is beside them.
+        ("custom.field == -0.0", true),
+        ("custom.field in (-0.0, 1)", true),
+        ("(custom.field * 1) in (0.3)", true),
+        ("(custom.field * 1) in (3.0)", false),
+        ("(custom.field * 1.0) in (0.3)", false),
+        ("(custom.field * event.risk_score) in (0.3)", true),
         ("2 / event.risk_score < 4", true),
         ("event.risk_score * (48 + 1) == 1", true),
         ("event.risk_score * 49 == 0", false),
