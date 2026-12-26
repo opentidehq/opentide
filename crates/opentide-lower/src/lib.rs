@@ -32,6 +32,7 @@ pub mod indexed;
 pub mod kql;
 pub mod kuery;
 pub mod language;
+mod letters;
 pub mod lucene;
 pub mod made;
 mod mend;

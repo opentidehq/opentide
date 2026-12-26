@@ -511,10 +511,17 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 
 [[row]]
 of = "function"
-names = ["trange", "date_unit_count"]
-box = { why = "unsupported" }
+names = ["date_unit_count"]
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "missing" }
 status = "documented"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions"
+
+[[row]]
+of = "function"
+names = ["trange"]
+box = { why = "unsupported", reads = "outside", same_answer = "run", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/date-time-functions: it reads `@timestamp` and the time of the run"
 
 [[row]]
 of = "function"
@@ -833,10 +840,17 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 
 [[row]]
 of = "function"
-names = ["knn", "score", "decay", "embedding", "text_embedding", "top_snippets"]
-box = { why = "closed" }
+names = ["decay", "top_snippets"]
+box = { why = "closed", reads = "args", same_answer = "always", on_failure = "missing" }
 status = "documented"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions"
+
+[[row]]
+of = "function"
+names = ["knn", "score", "embedding", "text_embedding"]
+box = { why = "closed", reads = "outside", same_answer = "run", on_failure = "missing" }
+status = "documented"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/search-functions: they read the index or an inference endpoint"
 
 # Shapes, vectors and ranges -------------------------------------------------
 

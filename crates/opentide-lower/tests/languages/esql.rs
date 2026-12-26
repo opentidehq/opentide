@@ -255,3 +255,112 @@ fn deep_and_long_queries_lower_on_a_small_stack() {
         );
     }
 }
+
+/// `null AND x` is null in the condition that chooses rows, and only there. A
+/// query after `IN` is read by itself: what it has changes nothing of the
+/// condition around it, and it takes nothing from there.
+#[test]
+fn a_subquery_keeps_to_itself() {
+    let nulled = |query: &str| {
+        let module = lower(query, Context::default()).unwrap().module.write();
+        module.matches(r#"{"lit":true}"#).count()
+    };
+    let sub = "a IN (FROM u | WHERE b == 1 | KEEP b)";
+    let null = "NOT (null AND c == 1)";
+    assert_eq!(nulled(&format!("FROM t | WHERE {null} OR {sub}")), 1);
+    assert_eq!(nulled(&format!("FROM t | WHERE {sub} OR {null}")), 1);
+    let eval = "FROM t | WHERE a IN (FROM u | EVAL z = (null AND n == 7) | KEEP z)";
+    assert_eq!(nulled(eval), 0);
+}
+
+/// A box of a call says that its arguments decide it, unless the function reads
+/// more: then it says so, or has the event's row among its arguments.
+#[test]
+fn a_box_of_a_call_says_what_it_reads() {
+    let module = |value: &str| {
+        let query = format!("FROM t | EVAL x = {value}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    for (value, says) in [
+        (
+            "DECAY(a, 1, 2)",
+            r#""reads":"args","same_answer":"always","on_failure":"missing""#,
+        ),
+        (
+            "FIELD_EXTRACT(f, \"k\")",
+            r#""reads":"args","same_answer":"always","on_failure":"missing""#,
+        ),
+        // Nothing said of what it reads is all that it may.
+        ("SCORE(a)", r#""why":"closed","same_answer":"run""#),
+        (
+            "TRANGE(1 hour)",
+            r#""why":"unsupported","same_answer":"run""#,
+        ),
+        ("KQL(\"a:1\", {\"o\": 1})", r#""args":[{"row":true}"#),
+        ("TBUCKET(a)", r#""args":[{"row":true}"#),
+    ] {
+        let of = module(value);
+        assert!(of.contains(says), "{value}: {of}");
+    }
+}
+
+/// A part whose value the text does not give is a box of its text, which has
+/// the event's row where the part names a column.
+#[test]
+fn a_part_that_is_not_read_takes_the_row_where_it_names_a_column() {
+    let module = |value: &str| {
+        let query = format!("FROM t | EVAL x = {value}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    let said = r#""why":"unresolved","reads":"args","same_answer":"always","on_failure":"missing""#;
+    for (value, args) in [("?p", r#""args":[]"#), ("a.?p", r#""args":[{"row":true}]"#)] {
+        let of = module(value);
+        assert!(of.contains(&format!("{args},{said}")), "{value}: {of}");
+    }
+}
+
+/// A function that writes an argument several times writes a large one once: a
+/// query with such calls inside each other grows with their number, and does not
+/// double with each.
+#[test]
+fn calls_inside_each_other_do_not_double() {
+    let size = |open: &str, close: &str, n: usize| {
+        let query = format!("FROM t | EVAL x = {}a{}", open.repeat(n), close.repeat(n));
+        lower(&query, Context::default())
+            .unwrap()
+            .module
+            .write()
+            .len()
+    };
+    for (open, close) in [
+        ("EXP(", ")"),
+        ("GREATEST(", ", b)"),
+        ("LEAST(b, ", ")"),
+        ("LOCATE(", ", \"a\")"),
+        ("MV_SORT(", ")"),
+        ("MV_UNION(", ", b)"),
+        ("MV_SLICE(", ", 0, 1)"),
+        ("SUBSTRING(", ", -2)"),
+        ("TO_LONG(", ")"),
+        ("TO_STRING(", ")"),
+        ("MV_MIN(", ")"),
+        ("RIGHT(", ", 2)"),
+        ("MV_APPEND(", ", b)"),
+        ("CLAMP(", ", 1, 2)"),
+        ("SIGNUM(", ")"),
+        ("MV_AVG(", ")"),
+        ("TO_DOUBLE(TO_DATETIME(", "))"),
+        ("1 / (", ")"),
+    ] {
+        let (four, eight) = (size(open, close, 4), size(open, close, 8));
+        assert!(eight < 3 * four, "{open}: {four} then {eight}");
+    }
+}
+
+/// The last place of a slice may be the greatest whole number there is.
+#[test]
+fn a_slice_to_the_greatest_place_lowers() {
+    let query = "FROM t | EVAL r = MV_SLICE(x, 0, 9223372036854775807)";
+    let module = lower(query, Context::default()).unwrap().module.write();
+    assert!(module.contains(r#""call":"slice""#), "{module}");
+}
