@@ -7808,6 +7808,150 @@
   ]
  },
  {
+  "name": "a sort by number tells the largest whole number from the one past it",
+  "query": "sort(n, order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9223372036854775808"
+    }
+   },
+   {
+    "fields": {
+     "n": "9223372036854775807"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "reverse=true sorts the greatest first",
+  "query": "sort(n, reverse=true, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "reverse=false sorts the least first",
+  "query": "sort(n, reverse=false, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a sort field quoted in backticks is the field",
+  "query": "sort(\"`n`\", order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "hand",
+  "source": "backticks quote the name of a field, and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a table column quoted in backticks is the field",
+  "query": "table([\"`n`\"], limit=1)",
+  "covers": [
+   "function::table"
+  ],
+  "says": "hand",
+  "source": "backticks quote the name of a field, and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "m": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1"
+   }
+  ]
+ },
+ {
+  "name": "a sort by time and then another field takes events of one millisecond as one time",
+  "query": "sort([@timestamp, n], order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01.000000002Z",
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01.000000001Z",
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "a sort by number takes the next field where two numbers are equal",
   "query": "sort([n, m], order=asc, limit=1)",
   "covers": [

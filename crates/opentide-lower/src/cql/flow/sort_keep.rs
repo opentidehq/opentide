@@ -60,9 +60,10 @@ pub(in crate::cql) proof fn lemma_kept(
     kept: Seq<Way>,
     lost: bool,
     is: Before,
+    back: bool,
 )
     requires
-        ready(input, names, query, cols, present, may, order.0@, false, found, sources, lost),
+        ready(input, names, query, cols, present, may, order.0@, back, found, sources, lost),
         is_node(
             j,
             "keep"@,
@@ -82,7 +83,7 @@ pub(in crate::cql) proof fn lemma_kept(
                 by: any_order(),
                 also: ready_also(query, cols, present, found, sources, lost),
             },
-            by_sources(query, cols, found, false, sources),
+            by_sources(query, cols, found, back, sources),
             is,
         ),
         !lost ==> kept == found,
@@ -94,24 +95,110 @@ pub(in crate::cql) proof fn lemma_kept(
             Shape {
                 query,
                 cols,
-                by: by_keys(kept, false),
+                by: by_keys(kept, back),
                 also: |g: Ground, row: Record| all_there(present, row),
+            },
+            kept_may(may, is, n, lost),
+        ),
+{
+    lemma_kept_ready(
+        j,
+        input,
+        names,
+        query,
+        cols,
+        present,
+        may,
+        order,
+        n_of,
+        n,
+        found,
+        sources,
+        kept,
+        lost,
+        is,
+        back,
+    );
+    let s = Shape {
+        query,
+        cols,
+        by: by_keys(kept, back),
+        also: ready_also(query, cols, present, found, sources, lost),
+    };
+    let there = |g: Ground, row: Record| all_there(present, row);
+    let made = kept_may(may, is, n, lost);
+    lemma_weaker(j, names, s, there, made, made);
+}
+
+/// The same, with what the columns of the keys hold still known of the rows.
+pub(in crate::cql) proof fn lemma_kept_ready(
+    j: formal::Json,
+    input: formal::Json,
+    names: Names,
+    query: Text,
+    cols: Layout,
+    present: Set<Text>,
+    may: May,
+    order: Order,
+    n_of: formal::Json,
+    n: nat,
+    found: Seq<Way>,
+    sources: Seq<Says>,
+    kept: Seq<Way>,
+    lost: bool,
+    is: Before,
+    back: bool,
+)
+    requires
+        ready(input, names, query, cols, present, may, order.0@, back, found, sources, lost),
+        is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, n_of),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, order.formal()),
+            ],
+        ),
+        counts(n_of, n),
+        by_fields(is),
+        stands_as(
+            Shape {
+                query,
+                cols,
+                by: any_order(),
+                also: ready_also(query, cols, present, found, sources, lost),
+            },
+            by_sources(query, cols, found, back, sources),
+            is,
+        ),
+        !lost ==> kept == found,
+        lost ==> kept.len() == 0,
+    ensures
+        flows(
+            j,
+            names,
+            Shape {
+                query,
+                cols,
+                by: by_keys(kept, back),
+                also: ready_also(query, cols, present, found, sources, lost),
             },
             kept_may(may, is, n, lost),
         ),
 {
     let also = ready_also(query, cols, present, found, sources, lost);
     let s = Shape { query, cols, by: any_order(), also };
-    let there = |g: Ground, row: Record| all_there(present, row);
     let before = behind(shuffled(may), each_by(super::sort_nodes::unchanged()));
-    let sourced = by_sources(query, cols, found, false, sources);
+    let sourced = by_sources(query, cols, found, back, sources);
     let by = if lost {
         sourced
     } else {
-        by_keys(found, false)
+        by_keys(found, back)
     };
     assert forall|g: Ground, a: Record, b: Record|
-        !lost && fit(g, s, a) && fit(g, s, b) implies #[trigger] by_keys(found, false)(g, a, b)
+        !lost && fit(g, s, a) && fit(g, s, b) implies #[trigger] by_keys(found, back)(g, a, b)
         == sourced(g, a, b) by {
         assert(all_there(present, a) && all_there(present, b));
         assert(in_columns(found, a) == seen(sources, asked(g, query, cols, a)));
@@ -125,7 +212,7 @@ pub(in crate::cql) proof fn lemma_kept(
             event_of(g, s.query, s.cols, b),
         ) by {
             if !lost {
-                assert(by_keys(found, false)(g, a, b) == sourced(g, a, b));
+                assert(by_keys(found, back)(g, a, b) == sourced(g, a, b));
             }
             assert(sourced(g, a, b));
         }
@@ -133,21 +220,21 @@ pub(in crate::cql) proof fn lemma_kept(
     assert forall|g: Ground, a: Record, b: Record|
         fit(g, s, a) && fit(g, s, b) && #[trigger] sourced(g, a, b) implies by(g, a, b) by {
         if !lost {
-            assert(by_keys(found, false)(g, a, b) == sourced(g, a, b));
+            assert(by_keys(found, back)(g, a, b) == sourced(g, a, b));
         }
     }
-    lemma_ordered_keep(j, input, names, s, before, order, n_of, n, found, false, sources, by, is);
+    lemma_ordered_keep(j, input, names, s, before, order, n_of, n, found, back, sources, by, is);
     lemma_taken(may, is, n);
     let taken = behind(may, firsts(is, n));
-    lemma_weaker(j, names, Shape { by, ..s }, there, behind(before, firsts(is, n)), taken);
+    lemma_weaker(j, names, Shape { by, ..s }, also, behind(before, firsts(is, n)), taken);
     if lost {
-        let t = Shape { by, also: there, ..s };
+        let t = Shape { by, ..s };
         lemma_forget(j, names, t, taken);
-        assert(by_keys(kept, false) =~= any_order()) by {
+        assert(by_keys(kept, back) =~= any_order()) by {
             assert(kept =~= Seq::<Way>::empty());
         }
     } else {
-        assert(by_keys(kept, false) == by);
+        assert(by_keys(kept, back) == by);
     }
 }
 

@@ -50,7 +50,8 @@ mod filters;
 mod folds;
 mod keeps;
 mod renames;
-mod written;
+pub(super) mod sorts;
+pub(super) mod written;
 
 #[cfg(verus_keep_ghost)]
 pub(super) use chain::staged;

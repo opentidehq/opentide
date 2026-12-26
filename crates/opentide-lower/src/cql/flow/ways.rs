@@ -97,13 +97,26 @@ pub open spec fn in_letters(e: Env, v: Value) -> Value {
     }
 }
 
+/// The number that a value is, as a key: a whole number that fits, which is kept
+/// exactly, else the double. A bool is a text to LogScale, so it is no number.
+pub open spec fn number_key(v: Value) -> Value {
+    let whole = cast(v, Kind::Int, None, Fraction::Missing);
+    if one(v) is Bool {
+        Value::Missing
+    } else if !(whole is Missing) {
+        whole
+    } else {
+        cast(v, Kind::Real, None, Fraction::Cut)
+    }
+}
+
 /// What decides between two values that no number tells apart: the letters of what
-/// is no number, and the whole value of a number.
+/// is no number. Numbers are told apart before it.
 pub open spec fn tie(e: Env, v: Value) -> Value {
-    if cast(v, Kind::Real, None, Fraction::Cut) is Missing {
+    if number_key(v) is Missing {
         in_letters(e, v)
     } else {
-        cast(v, Kind::Int, None, Fraction::Cut)
+        Value::Int(1)
     }
 }
 
@@ -119,7 +132,7 @@ pub(in crate::cql) open spec fn values_of(e: Env, way: Way, v: Value) -> Seq<Val
             } else {
                 Value::Int(1)
             },
-            cast(v, Kind::Real, None, Fraction::Cut),
+            number_key(v),
             tie(e, v),
         ],
     }

@@ -334,6 +334,32 @@ fn what_would_be_ignored_is_a_box() {
     }
 }
 
+/// A limit past the most that `sort()` keeps, and an `order` or a `type` that is
+/// neither one word for every field nor one for each, are refused by LogScale: a box.
+#[test]
+fn what_a_sort_cannot_be_asked_for_is_a_box() {
+    boxes(
+        "sort",
+        &[
+            ("sort(n, limit=200001)", true),
+            ("sort(n, limit=200000)", false),
+            ("sort(n, limit=max)", false),
+            ("sort([a, b, c], order=[asc, desc])", true),
+            ("sort([a, b, c], order=[asc, desc, asc])", false),
+            ("sort([a, b], type=[number, string, string])", true),
+            ("sort([a, b], type=string)", false),
+        ],
+    );
+    boxes(
+        "table",
+        &[
+            ("table([n], limit=200001)", true),
+            ("table([n], limit=max)", false),
+        ],
+    );
+    boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
+}
+
 /// The module of a query as text, which is lowered without giving up.
 #[expect(
     clippy::unwrap_used,
