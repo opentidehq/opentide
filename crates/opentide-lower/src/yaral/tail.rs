@@ -103,7 +103,8 @@ impl Lowering<'_, '_> {
             let per = Keys::by(per, MissingKey::Same);
             steps.push((After::Keep(1, per, Order::default()), place));
         }
-        self.sorted(parts, ctx, &mut steps);
+        let deduplicated = steps.len();
+        let order = self.sorted(parts, ctx, &mut steps);
         // Before `select`, which may leave out what is sent to a table.
         for statement in &parts.export {
             self.session.stage(statement.at);
@@ -112,6 +113,17 @@ impl Lowering<'_, '_> {
         }
         self.columns(parts, ctx, &mut steps);
         self.options(parts, &mut steps);
+        // The page: the copies of an event are transient, and the event matches
+        // as a whole. `dedup` reads the copies, and `limit` counts events, each
+        // where its first copy sorts.
+        if self.copies() {
+            let place = self.session.place(parts.at);
+            let ids = (0..self.inputs.len())
+                .map(|input| self.identity(input).at(place, &[]))
+                .collect();
+            let once = After::Keep(1, Keys::by(ids, MissingKey::Same), order);
+            steps.insert(deduplicated, (once, place));
+        }
         steps
     }
 
@@ -191,10 +203,11 @@ impl Lowering<'_, '_> {
         false
     }
 
-    /// `order` and `limit`.
+    /// `order` and `limit`. Gives the order that a `limit` cuts, or none.
     // unproved(pending #5246)
-    fn sorted(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) {
+    fn sorted(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) -> Order {
         let mut order = Vec::new();
+        let mut cut = Vec::new();
         for section in &parts.order {
             // Nothing is read for a sort that is left out: a repeated field
             // read here is a row for each of its values.
@@ -209,6 +222,7 @@ impl Lowering<'_, '_> {
             for (value, down) in &section.by {
                 let term = self.value(value, ctx, 0);
                 let dir = if *down { Dir::Desc } else { Dir::Asc };
+                cut.push((term.again(), Choice::of(dir), Choice::of(Place::Last)));
                 order.push((term, Choice::of(dir), Choice::of(Place::Last)));
             }
         }
@@ -219,6 +233,7 @@ impl Lowering<'_, '_> {
             let place = self.session.place(section.at);
             steps.push((After::Keep(section.most, Keys::None, sort), place));
         }
+        Order(cut)
     }
 
     /// The options that a module says something of.

@@ -9443,5 +9443,555 @@
    }
   },
   "quiet": true
+ },
+ {
+  "name": "a search gives an event once however many elements pass",
+  "query": "principal.ip != \"9\"",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "9"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "9",
+      "3",
+      "4"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search gives an event once for lists inside a list",
+  "query": "about.ip != \"9\"",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "1",
+        "2"
+       ]
+      },
+      {
+       "ip": [
+        "3"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search gives an event once for the fields of a group",
+  "query": "group(principal.ip, target.ip) != \"9\"",
+  "covers": [
+   "function::group"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "target.ip": [
+      "3"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "dedup by a repeated field gives each event once",
+  "query": "principal.hostname = \"h\"\ndedup:\n  principal.ip",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3",
+      "4"
+     ],
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a limit counts events and not their elements",
+  "query": "principal.ip != \"9\"\nlimit:\n  2",
+  "covers": [
+   "section::limit"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2",
+      "3"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "4",
+      "5"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event sorts where its last element does",
+  "query": "principal.ip != \"9\"\norder:\n  principal.ip desc\nlimit:\n  1",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "5",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3",
+      "4"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a sort of events with several elements reaches the second event",
+  "query": "principal.ip != \"9\"\norder:\n  principal.ip\nlimit:\n  2",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "4"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search gives a pair of events once",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$e.principal.hostname = $f.principal.hostname\n$e.principal.ip != \"9\"\n$f.target.ip != \"9\"\noutcome:\n  $e_port = $e.principal.port\n  $f_port = $f.principal.port\nselect:\n  $e_port, $f_port",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/joins-without-match-section",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "principal.port": 2,
+     "target.ip": [
+      "3",
+      "4"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "principal.port": 3,
+     "target.ip": [
+      "5"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "e_port": 1,
+    "f_port": 2
+   },
+   {
+    "e_port": 1,
+    "f_port": 3
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event and an entity that share two addresses are one row",
+  "query": "$ip = $e.principal.ip\n$ip = $g.graph.entity.ip\noutcome:\n  $port = $e.principal.port\nselect:\n  $port",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/joins-without-match-section",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.port": 1
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.ip": [
+       "1",
+       "2"
+      ],
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "two entities alike are a row each beside an event",
+  "query": "$ip = $e.principal.ip\n$ip = $g.graph.entity.ip\noutcome:\n  $port = $e.principal.port\nselect:\n  $port",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/joins-without-match-section",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.port": 1
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.ip": [
+       "1",
+       "2"
+      ],
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     },
+     {
+      "entity.ip": [
+       "1",
+       "2"
+      ],
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "port": 1
+   },
+   {
+    "port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search gives an entity once however many elements pass",
+  "query": "graph.entity.ip != \"9\"\nselect:\n  graph.entity.hostname",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.ip": [
+       "1",
+       "2"
+      ]
+     },
+     {
+      "entity.hostname": "h",
+      "entity.ip": [
+       "1",
+       "2"
+      ]
+     },
+     {
+      "entity.hostname": "k",
+      "entity.ip": [
+       "9"
+      ]
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "entity.hostname": "h"
+   },
+   {
+    "entity.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event with several elements is one row for each row of a table",
+  "query": "$e.principal.hostname = %t.host\n$e.principal.ip != \"9\"\noutcome:\n  $port = $e.principal.port\nselect:\n  $port",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "note": "x"
+     },
+     {
+      "host": "h",
+      "note": "y"
+     },
+     {
+      "host": "k",
+      "note": "z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "port": 1
+   },
+   {
+    "port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event with several elements is one row for each row of a stage",
+  "query": "stage s {\n  $h = principal.hostname\n  $h != \"\"\n  $p = principal.port\n  match:\n    $h, $p\n}\n$s.h = target.hostname\nprincipal.ip != \"9\"\noutcome:\n  $port = $s.p\nselect:\n  $port",
+  "covers": [
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "target.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "port": 1
+   },
+   {
+    "port": 2
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a stage without groups has an event once",
+  "query": "stage s {\n  principal.ip != \"9\"\n  outcome:\n    $b = network.sent_bytes\n}\noutcome:\n  $sum = sum($s.b)",
+  "covers": [
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "network.sent_bytes": 5
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "network.sent_bytes": 7
+    }
+   }
+  ],
+  "rows": [
+   {
+    "sum": 12
+   }
+  ],
+  "quiet": true
  }
 ]
