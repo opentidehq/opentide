@@ -1078,6 +1078,7 @@ fn value(p: &mut Parser<'_>, found: Option<(K, K)>) -> Term {
             old(p)@,
             g::value_list(old(p)@.toks, old(p)@.pos, false),
         ),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
 )]
 pub(super) fn value_list(p: &mut Parser<'_>) {
     value_list_with(p, false);
@@ -1099,6 +1100,7 @@ pub(super) fn value_list(p: &mut Parser<'_>) {
             old(p)@,
             g::value_list(old(p)@.toks, old(p)@.pos, search),
         ),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
 )]
 fn value_list_with(p: &mut Parser<'_>, search: bool) {
     let m = p.start();

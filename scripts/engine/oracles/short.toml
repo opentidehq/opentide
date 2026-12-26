@@ -918,3 +918,30 @@ join = ""
 frames = ["index=i | where a={}"]
 tokens = ["1", ".", "e", "e5", "+", "b", "\"x\"", " ", ":", "="]
 length = 4
+
+# The stats family: what groups, what names a result, and where an option may stand.
+[[spl]]
+name = "clauses of stats"
+frames = ["index=i | stats {}", "index=i | chart {}", "index=i | streamstats {}"]
+tokens = ["count", "sum(a)", "by", "over", "a", ",", "limit=5", "where", "as"]
+length = 3
+
+[[spl]]
+name = "a chart's where"
+frames = ["index=i | chart count by a where {}"]
+tokens = ["count", "sum(a)", "in", "notin", "top5", "<", ">", "5", "useother=f"]
+length = 3
+
+# The condition of a reset is `eval`'s, to the next blank.
+[[spl]]
+name = "resets"
+join = ""
+frames = ["index=i | streamstats count reset_after={}"]
+tokens = ["a", "=", "1", "(", ")", " ", "\"x\"", "true()", "-", "AND"]
+length = 3
+
+[[spl]]
+name = "tstats"
+frames = ["| tstats {}"]
+tokens = ["count", "sum(a)", "by", "_time", "a", ",", "span=1h", "where", "prestats=t", "as"]
+length = 3

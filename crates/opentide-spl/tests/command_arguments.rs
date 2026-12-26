@@ -346,7 +346,7 @@ fn what_is_not_known_is_not_reported() {
         "| accum $x$ $y$",
         "| delta a p=$n$",
         "| reverse `nothing`",
-        "| mstats foo(a) where index=b",
+        "| mstats $f$(a) where index=b",
     ] {
         assert_eq!(found(query), [], "{query}");
     }

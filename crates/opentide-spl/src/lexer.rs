@@ -970,6 +970,10 @@ struct Frame {
     clause: bool,
     /// How far the `startswith=(` of a `transaction` was read.
     filter: Filter,
+    /// How far the `reset_after=` of a stats command was read.
+    reset: Reset,
+    /// The next token is of a reset's condition.
+    condition: bool,
     /// Significant tokens since the command word (`by` is an aggregate first).
     stage_tokens: u32,
 }
@@ -989,6 +993,20 @@ enum Filter {
     Open,
 }
 
+/// How far `reset_before=` or `reset_after=` was read. What follows is a condition in the language
+/// of `eval`, as far as no blank ends it: `reset_after=a-b>1` subtracts. A value that starts with a
+/// quote is read as one string (`"("action==\"success\"")"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reset {
+    None,
+    /// The option's name.
+    Named,
+    /// `=`, after which the value is due.
+    Due,
+    /// The value, and what is glued on.
+    Value,
+}
+
 impl Frame {
     fn new(bare: bool) -> Self {
         Self {
@@ -1004,6 +1022,8 @@ impl Frame {
             after_where: false,
             clause: false,
             filter: Filter::None,
+            reset: Reset::None,
+            condition: false,
             stage_tokens: 0,
             prev: None,
             prev_word: "",
@@ -1012,9 +1032,11 @@ impl Frame {
     }
 
     /// How the next token is lexed.
+    // unproved(pending #5394)
     fn mode(&self) -> Paren {
         match (self.class, self.parens.last()) {
             (Class::Expr, _) => Paren::Expr,
+            (_, None) if self.condition => Paren::Expr,
             (_, top) => top.copied().unwrap_or(Paren::Search),
         }
     }
@@ -1262,6 +1284,10 @@ impl Modes<'_> {
         self.raw = false;
         let mut raw = false;
         let f = self.frame();
+        // In a `tstats`, `reset_after=a*` is a term of its `where`.
+        if f.agg && !f.tstats {
+            f.follow_reset(kind, text, start);
+        }
         if f.begin_stage_or_clause(kind, text, source, end) {
             return;
         }
@@ -1460,6 +1486,24 @@ impl Frame {
             return true;
         }
         false
+    }
+
+    /// Follows the `reset_after=` of a stats command past a token.
+    // unproved(pending #5394)
+    fn follow_reset(&mut self, kind: K, text: &str, start: usize) {
+        let glued = self.prev.is_some_and(|(_, end)| end == start);
+        self.reset = match (self.reset, kind) {
+            (Reset::Named, K::EQ) => Reset::Due,
+            (Reset::Due, _) => Reset::Value,
+            (Reset::Value, _) if glued || !self.parens.is_empty() => Reset::Value,
+            (_, K::IDENT)
+                if text.eq_ignore_ascii_case("reset_before")
+                    || text.eq_ignore_ascii_case("reset_after") =>
+            {
+                Reset::Named
+            }
+            _ => Reset::None,
+        };
     }
 
     /// Follows the `startswith=(` of a `transaction` past a token.
@@ -1683,9 +1727,16 @@ fn command_position(modes: &mut Modes<'_>) -> bool {
 
 /// Whether the next token is an expression's, and the frame's flags for a
 /// search token.
+// unproved(pending #5394)
 #[verus_verify(external_body)]
-fn context(modes: &mut Modes<'_>) -> (bool, Ctx) {
+fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
+    let quoted = modes.source.as_bytes().get(pos) == Some(&b'"');
     let f = modes.frame();
+    f.condition = match f.reset {
+        Reset::Due => !quoted,
+        Reset::Value => f.prev.is_some_and(|(_, end)| end == pos),
+        Reset::None | Reset::Named => false,
+    };
     let after_operator = f
         .prev
         .is_some_and(|(k, _)| matches!(k, K::EQ | K::EQ2 | K::NE | K::LT | K::GT | K::LE | K::GE));
@@ -4379,7 +4430,7 @@ fn next_token(
             return (K::IDENT, end - pos);
         }
     }
-    let (expr, ctx) = context(modes);
+    let (expr, ctx) = context(modes, pos);
     if expr {
         expr_token(s, pos, first_char, scans, names)
     } else {
