@@ -930,6 +930,41 @@
   ]
  },
  {
+  "name": "an index of a repeated message with one element",
+  "query": "rule r {\n  events:\n    $e.about[0].hostname = \"bob\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::[n]"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "bob"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      },
+      {
+       "hostname": "bob"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "an address in a network",
   "query": "rule r {\n  events:\n    net.ip_in_range_cidr($e.principal.ip, \"192.0.0.0/8\")\n  condition:\n    $e\n}",
   "covers": [

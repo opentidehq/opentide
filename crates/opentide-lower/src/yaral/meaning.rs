@@ -33,7 +33,7 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, RunId, Scope, Site, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::call;
+use opentide_semantics::function::{call, get, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -180,9 +180,11 @@ pub open spec fn last_unrepeated(steps: Seq<Step>) -> Seq<Step> {
     }
 }
 
-/// A list of labels: a repeated message with a `key`, asked for `["k"]`.
+/// A list of labels: a repeated message with a `key` and a `value`, asked for
+/// `["k"]`.
 pub open spec fn labels(at: Type, done: Seq<Step>) -> bool {
-    done.len() > 0 && (done.last() matches Step::Field(_, true)) && under(at, "key"@) is Some
+    &&& done.len() > 0 && (done.last() matches Step::Field(_, true))
+    &&& under(at, "key"@) is Some && under(at, "value"@) is Some
 }
 
 /// The steps of a path typed one by one, from a value of the type `at`.
@@ -259,84 +261,103 @@ pub open spec fn dotted(before: Text, name: Text) -> Text {
     }
 }
 
-/// What a value has under the names gathered so far.
+/// What a value has under the names gathered so far, a list of one value being
+/// that value.
 pub open spec fn at_name(v: Value, name: Text) -> Value {
-    if name.len() == 0 {
+    one(
+        if name.len() == 0 {
+            v
+        } else {
+            column(v, name)
+        },
+    )
+}
+
+/// What a path has come to: behind a step that is no field (`keyed`) it is the
+/// value itself, and before one it is what the names gathered so far lead to.
+pub open spec fn here(v: Value, name: Text, keyed: bool) -> Value {
+    if keyed {
         v
     } else {
-        column(v, name)
+        at_name(v, name)
     }
 }
 
-/// The first of several values that map access finds.
+/// The first of the values that map access finds.
 pub open spec fn first(v: Value) -> Value {
-    if v is List && v->List_0.len() > 0 {
-        v->List_0[0]
-    } else {
-        v
-    }
-}
-
-/// "The value of that key in a map, or of the entry with that key in a list of
-/// labels."
-pub open spec fn labelled(entries: Value, key: Text) -> Value {
-    let found = elements(entries).filter(|e: Value| column(e, "key"@) == Value::Str(key));
-    if found.len() > 0 {
-        column(found[0], "value"@)
+    let all = present(listed(v));
+    if all.len() > 0 {
+        all[0]
     } else {
         Value::Missing
     }
 }
 
-/// What a copy has at a path from its step `i` on, under the names `name` that
-/// are not yet looked up in `v`.
+/// Whether an entry of a list of labels has this key.
+pub open spec fn keyed_by(entry: Value, key: Text) -> bool {
+    let keys = listed(one(get(entry, Value::Str("key"@))));
+    exists|i: int| 0 <= i < keys.len() && one(#[trigger] keys[i]) == Value::Str(key)
+}
+
+/// "The value of that key in a map, or of the entry with that key in a list of
+/// labels."
+pub open spec fn labelled(entries: Value, key: Text) -> Value {
+    let found = listed(entries).filter(|e: Value| keyed_by(e, key));
+    first(get(Value::List(found), Value::Str("value"@)))
+}
+
+/// One step from a value: a field, "0-indexed" elements, or a key.
+pub open spec fn stepped(v: Value, step: Step) -> Value {
+    match step {
+        Step::Field(n, _) => get(v, Value::Str(n)),
+        Step::Index(n) => get(Value::List(present(listed(v))), Value::Int(n)),
+        Step::Label(k) => labelled(v, k),
+        Step::Key(k) => first(get(v, Value::Str(k))),
+    }
+}
+
+/// What a copy has at a path from its step `i` on, having come to `v` and the
+/// names `name` that are not yet looked up in it.
 pub open spec fn walked(
     v: Value,
     picks: Map<Seq<Step>, nat>,
     steps: Seq<Step>,
     i: nat,
     name: Text,
+    keyed: bool,
 ) -> Value
     decreases steps.len() - i,
 {
     if i >= steps.len() {
-        at_name(v, name)
+        here(v, name, keyed)
     } else {
         match steps[i as int] {
             Step::Field(n, repeated) => if repeated {
-                let all = elements(at_name(v, dotted(name, n)));
+                let all = elements(
+                    if keyed {
+                        stepped(v, steps[i as int])
+                    } else {
+                        at_name(v, dotted(name, n))
+                    },
+                );
                 let key = steps.take(i + 1int);
                 if picks.contains_key(key) && picks[key] < all.len() {
-                    walked(all[picks[key] as int], picks, steps, i + 1, Seq::empty())
+                    walked(all[picks[key] as int], picks, steps, i + 1, Seq::empty(), false)
                 } else {
                     Value::Missing
                 }
+            } else if keyed {
+                walked(stepped(v, steps[i as int]), picks, steps, i + 1, name, true)
             } else {
-                walked(v, picks, steps, i + 1, dotted(name, n))
+                walked(v, picks, steps, i + 1, dotted(name, n), false)
             },
-            // "You can perform array indexing on repeated fields … elements are
-            // 0-indexed".
-            Step::Index(n) => {
-                let all = elements(at_name(v, name));
-                if 0 <= n < all.len() {
-                    walked(all[n], picks, steps, i + 1, Seq::empty())
-                } else {
-                    Value::Missing
-                }
-            },
-            Step::Label(k) => walked(
-                labelled(at_name(v, name), k),
+            _ => walked(
+                stepped(here(v, name, keyed), steps[i as int]),
                 picks,
                 steps,
                 i + 1,
                 Seq::empty(),
-            ),
-            Step::Key(k) => walked(
-                first(column(at_name(v, name), k)),
-                picks,
-                steps,
-                i + 1,
-                Seq::empty(),
+                true,
             ),
         }
     }
@@ -345,15 +366,28 @@ pub open spec fn walked(
 /// Every value of a path in the event as it was, each repeated field with all of
 /// its elements. Where `padded`, a repeated field without any has one absent
 /// value instead.
-pub open spec fn listing(v: Value, steps: Seq<Step>, i: nat, name: Text, padded: bool) -> Seq<Value>
+pub open spec fn listing(
+    v: Value,
+    steps: Seq<Step>,
+    i: nat,
+    name: Text,
+    keyed: bool,
+    padded: bool,
+) -> Seq<Value>
     decreases steps.len() - i,
 {
     if i >= steps.len() {
-        seq![at_name(v, name)]
+        seq![here(v, name, keyed)]
     } else {
         match steps[i as int] {
             Step::Field(n, repeated) => if repeated {
-                let all = elements(at_name(v, dotted(name, n)));
+                let all = elements(
+                    if keyed {
+                        stepped(v, steps[i as int])
+                    } else {
+                        at_name(v, dotted(name, n))
+                    },
+                );
                 if all.len() == 0 {
                     if padded {
                         seq![Value::Missing]
@@ -362,14 +396,22 @@ pub open spec fn listing(v: Value, steps: Seq<Step>, i: nat, name: Text, padded:
                     }
                 } else {
                     all.map_values(
-                        |e: Value| listing(e, steps, i + 1, Seq::empty(), padded),
+                        |e: Value| listing(e, steps, i + 1, Seq::empty(), false, padded),
                     ).flatten()
                 }
+            } else if keyed {
+                listing(stepped(v, steps[i as int]), steps, i + 1, name, true, padded)
             } else {
-                listing(v, steps, i + 1, dotted(name, n), padded)
+                listing(v, steps, i + 1, dotted(name, n), false, padded)
             },
-            // No repeated field is left behind these that a list could be of.
-            _ => seq![walked(v, Map::empty(), steps, i, name)],
+            _ => listing(
+                stepped(here(v, name, keyed), steps[i as int]),
+                steps,
+                i + 1,
+                Seq::empty(),
+                true,
+                padded,
+            ),
         }
     }
 }
@@ -381,7 +423,7 @@ pub open spec fn repeats_at(steps: Seq<Step>, i: int) -> bool {
 
 /// The elements a copy picks one of at step `i` of a path.
 pub open spec fn picked_among(c: Copy, steps: Seq<Step>, i: int) -> Seq<Value> {
-    elements(walked(c.event, c.picks, last_unrepeated(steps.take(i + 1)), 0, Seq::empty()))
+    elements(walked(c.event, c.picks, last_unrepeated(steps.take(i + 1)), 0, Seq::empty(), false))
 }
 
 /// Whether a copy is one of the event's, along a path: it picks an element of
@@ -474,7 +516,7 @@ pub open spec fn found(env: Env, c: Copy, p: Path) -> Value {
         // "`timestamp.seconds` is a number of seconds."
         seconds_of(env, column(c.event, "$time"@))
     } else {
-        walked(c.event, c.picks, p.steps, 0, Seq::empty())
+        walked(c.event, c.picks, p.steps, 0, Seq::empty(), false)
     }
 }
 
@@ -486,7 +528,9 @@ pub open spec fn value_at(env: Env, c: Copy, p: Path) -> Value {
 /// The list that `any` and `all` test: "`any` and `all` test the list of the
 /// original event."
 pub open spec fn original(env: Env, c: Copy, p: Path, padded: bool) -> Seq<Value> {
-    listing(c.event, p.steps, 0, Seq::empty(), padded).map_values(|v: Value| or_zero(env, v, p.ty))
+    listing(c.event, p.steps, 0, Seq::empty(), false, padded).map_values(
+        |v: Value| or_zero(env, v, p.ty),
+    )
 }
 
 /// A repeated field as one value, the argument of an array function: the list of
@@ -2691,7 +2735,7 @@ pub proof fn lemma_empty_list(v: Value, name: Text, padded: bool)
         name.len() > 0,
         column(v, name) is Missing,
     ensures
-        listing(v, seq![Step::Field(name, true)], 0, Seq::empty(), padded) == if padded {
+        listing(v, seq![Step::Field(name, true)], 0, Seq::empty(), false, padded) == if padded {
             seq![Value::Missing]
         } else {
             Seq::<Value>::empty()

@@ -192,7 +192,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,46],"input":{"at":[0,68],"input":{"at":[0,68],"name":"events","node":"source"},"node":"map","set":[["principal.ip[0]",{"args":[{"args":[{"at":[23,41],"field":"principal.ip"},{"const":0}],"at":[23,41],"call":"get"},{"const":""}],"at":[23,41],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,46],"missing":false,"op":"eq","test":{"at":[23,41],"field":"principal.ip[0]"},"values":[{"at":[44,46],"const":""}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,46],"input":{"at":[0,68],"input":{"at":[0,68],"name":"events","node":"source"},"node":"map","set":[["principal.ip[0]",{"args":[{"args":[{"args":[{"at":[23,41],"field":"principal.ip"}],"at":[23,41],"call":"list_concat"},{"const":0}],"at":[23,41],"call":"get"},{"const":""}],"at":[23,41],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,46],"missing":false,"op":"eq","test":{"at":[23,41],"field":"principal.ip[0]"},"values":[{"at":[44,46],"const":""}]}}},"profile":"yaral/1"}
 
 ## an element by its place
 rule r {
@@ -201,7 +201,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,47],"input":{"at":[0,69],"input":{"at":[0,69],"name":"events","node":"source"},"node":"map","set":[["principal.ip[1]",{"args":[{"args":[{"at":[23,41],"field":"principal.ip"},{"const":1}],"at":[23,41],"call":"get"},{"const":""}],"at":[23,41],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,47],"missing":false,"op":"eq","test":{"at":[23,41],"field":"principal.ip[1]"},"values":[{"at":[44,47],"const":"b"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,47],"input":{"at":[0,69],"input":{"at":[0,69],"name":"events","node":"source"},"node":"map","set":[["principal.ip[1]",{"args":[{"args":[{"args":[{"at":[23,41],"field":"principal.ip"}],"at":[23,41],"call":"list_concat"},{"const":1}],"at":[23,41],"call":"get"},{"const":""}],"at":[23,41],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,47],"missing":false,"op":"eq","test":{"at":[23,41],"field":"principal.ip[1]"},"values":[{"at":[44,47],"const":"b"}]}}},"profile":"yaral/1"}
 
 ## a key with two values gives the first
 rule r {
@@ -275,6 +275,15 @@ rule r {
     $e
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,79],"input":{"at":[0,101],"input":{"at":[0,101],"name":"events","node":"source"},"node":"map","set":[["about.file.last_http_response_headers[\"Server\"]",{"args":[{"args":[{"args":[{"args":[{"at":[23,73],"field":"about.file.last_http_response_headers"},{"const":"Server"}],"at":[23,73],"call":"get"}],"at":[23,73],"call":"list_concat"},{"const":0}],"at":[23,73],"call":"get"},{"const":""}],"at":[23,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,79],"missing":false,"op":"eq","test":{"at":[23,73],"field":"about.file.last_http_response_headers[\"Server\"]"},"values":[{"at":[76,79],"const":"x"}]}}},"profile":"yaral/1"}
+
+## an index of a repeated message with one element
+rule r {
+  events:
+    $e.about[0].hostname = "bob"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,51],"input":{"at":[0,73],"input":{"at":[0,73],"name":"events","node":"source"},"node":"map","set":[["about[0].hostname",{"args":[{"args":[{"args":[{"args":[{"at":[23,43],"field":"about"}],"at":[23,43],"call":"list_concat"},{"const":0}],"at":[23,43],"call":"get"},{"const":"hostname"}],"at":[23,43],"call":"get"},{"const":""}],"at":[23,43],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,51],"missing":false,"op":"eq","test":{"at":[23,43],"field":"about[0].hostname"},"values":[{"at":[46,51],"const":"bob"}]}}},"profile":"yaral/1"}
 
 ## an address in a network
 rule r {
@@ -1598,7 +1607,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,103],"input":{"at":[53,81],"input":{"at":[23,48],"input":{"at":[0,103],"input":{"at":[0,103],"columns":[["$list.about.ip","$element.about.ip"]],"empty":"keep","input":{"at":[0,103],"input":{"at":[0,103],"columns":[["about","$element.about"]],"empty":"keep","input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["about",{"args":[{"at":[23,34],"field":"about"},{"args":[],"call":"list"}],"at":[23,34],"call":"coalesce"}],["about[1].hostname",{"args":[{"args":[{"args":[{"at":[53,73],"field":"about"},{"const":1}],"at":[53,73],"call":"get"},{"const":"hostname"}],"at":[53,73],"call":"get"},{"const":""}],"at":[53,73],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$list.about.ip",{"args":[{"at":[23,34],"field":"$element.about.ip"},{"args":[],"call":"list"}],"at":[23,34],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.about.ip",{"args":[{"at":[23,34],"field":"$element.about.ip"},{"const":""}],"at":[23,34],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,48],"missing":false,"op":"eq","test":{"at":[23,34],"field":"$element.about.ip"},"values":[{"at":[37,48],"const":"192.0.2.1"}]}},"node":"filter","where":{"at":[53,81],"missing":false,"op":"eq","test":{"at":[53,73],"field":"about[1].hostname"},"values":[{"at":[76,81],"const":"bob"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,103],"field":"$id"}]}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,103],"input":{"at":[53,81],"input":{"at":[23,48],"input":{"at":[0,103],"input":{"at":[0,103],"columns":[["$list.about.ip","$element.about.ip"]],"empty":"keep","input":{"at":[0,103],"input":{"at":[0,103],"columns":[["about","$element.about"]],"empty":"keep","input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["about",{"args":[{"at":[23,34],"field":"about"},{"args":[],"call":"list"}],"at":[23,34],"call":"coalesce"}],["about[1].hostname",{"args":[{"args":[{"args":[{"args":[{"at":[53,73],"field":"about"}],"at":[53,73],"call":"list_concat"},{"const":1}],"at":[53,73],"call":"get"},{"const":"hostname"}],"at":[53,73],"call":"get"},{"const":""}],"at":[53,73],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$list.about.ip",{"args":[{"at":[23,34],"field":"$element.about.ip"},{"args":[],"call":"list"}],"at":[23,34],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.about.ip",{"args":[{"at":[23,34],"field":"$element.about.ip"},{"const":""}],"at":[23,34],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,48],"missing":false,"op":"eq","test":{"at":[23,34],"field":"$element.about.ip"},"values":[{"at":[37,48],"const":"192.0.2.1"}]}},"node":"filter","where":{"at":[53,81],"missing":false,"op":"eq","test":{"at":[53,73],"field":"about[1].hostname"},"values":[{"at":[76,81],"const":"bob"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,103],"field":"$id"}]}},"profile":"yaral/1"}
 
 ## a search of two fields may ignore the case
 principal.hostname = target.hostname
