@@ -4,6 +4,7 @@
 
 use opentide_schema::configuration::Finding;
 use opentide_schema::configuration::checks::{self, Layers};
+use opentide_schema::configuration::resolve::Resolved;
 use opentide_schema::configuration::toml;
 
 const PATH: &str = "/w/.opentide/configurations/platforms/splunk.toml";
@@ -156,5 +157,27 @@ fn a_document_issue_is_the_named_one_with_its_place_apart() {
         named
             .iter()
             .any(|finding| finding.message == "deployment.toml: the file must be a TOML table.")
+    );
+}
+
+#[test]
+fn a_resolved_configuration_gives_each_issue_with_its_file_apart() {
+    let resolved = Resolved {
+        tree: toml::parse("deployment = 1\n").unwrap(),
+        parsed: 1,
+        exclusions: std::sync::Arc::default(),
+        sysdig_rule_sources: std::sync::Arc::default(),
+    };
+    let found: Vec<(String, String)> = resolved
+        .document_issues()
+        .into_iter()
+        .map(|(file, issue)| (file, issue.message))
+        .collect();
+    assert!(
+        found.contains(&(
+            "deployment.toml".to_owned(),
+            "the file must be a TOML table.".to_owned()
+        )),
+        "{found:?}"
     );
 }
