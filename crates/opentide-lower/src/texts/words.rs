@@ -4,6 +4,7 @@
 
 use vstd::prelude::*;
 
+use opentide_mir::spelled;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
@@ -238,3 +239,150 @@ pub(crate) fn is(c: char) -> Option<Is> {
         _ => return None,
     })
 }
+
+/// Whether the character at a place of a text is in a word.
+#[verus_spec(r =>
+    requires
+        n < s@.len(),
+    ensures
+        r == in_word(s@, n as int),
+)]
+fn within(s: &[char], n: usize) -> bool {
+    match is(s[n]) {
+        Some(Is::Letter | Is::Digit | Is::Under) => true,
+        Some(Is::Joins(letters, digits)) => {
+            if n == 0 || n + 1 >= s.len() {
+                return false;
+            }
+            let around = (is(s[n - 1]), is(s[n + 1]));
+            letters && matches!(around, (Some(Is::Letter), Some(Is::Letter)))
+                || digits && matches!(around, (Some(Is::Digit), Some(Is::Digit)))
+        }
+        _ => false,
+    }
+}
+
+/// Where the word ends that a place is in, and whether it has more than `_` from there on.
+#[verus_spec(r =>
+    requires
+        from <= s@.len(),
+    ensures
+        from <= r.0 <= s@.len(),
+        r.0 == word_end(s@, from as int),
+        r.1 == exists|k: int| from <= k < r.0 && #[trigger] s@[k] != '_',
+)]
+fn reach(s: &[char], from: usize) -> (usize, bool) {
+    let (mut i, mut more) = (from, false);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= s@.len(),
+            word_end(s@, i as int) == word_end(s@, from as int),
+            more == exists|k: int| from <= k < i && #[trigger] s@[k] != '_',
+        decreases s@.len() - i
+    ))]
+    while i < s.len() && within(s, i) {
+        more = more || s[i] != '_';
+        i += 1;
+    }
+    (i, more)
+}
+
+/// Whether every character of a text is followed.
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < s@.len() ==> kind_of(#[trigger] s@[i]) is Some,
+)]
+fn every_followed(s: &[char]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            forall|k: int| 0 <= k < i ==> kind_of(#[trigger] s@[k]) is Some,
+        decreases s@.len() - i
+    ))]
+    while i < s.len() {
+        if is(s[i]).is_none() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The words of a text, each by itself.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(all) => words_of(text@) == Some(all@.map_values(|word: String| word@)),
+            None => words_of(text@) is None,
+        },
+)]
+pub(crate) fn each_word(text: &str) -> Option<Vec<String>> {
+    let s = spelled::characters(text);
+    if !every_followed(s.as_slice()) {
+        return None;
+    }
+    let mut words: Vec<String> = Vec::new();
+    let mut i = 0;
+    proof! {
+        assert(words@.map_values(|word: String| word@) + words_from(s@, 0) =~= words_from(s@, 0));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == text@,
+            words@.map_values(|word: String| word@) + words_from(s@, i as int) == words_from(s@, 0),
+        decreases s@.len() - i
+    ))]
+    while i < s.len() {
+        let (end, more) = reach(s.as_slice(), i);
+        proof_decl! { let ghost before = words@.map_values(|word: String| word@); }
+        proof! { lemma_next_word(s@, i as int); }
+        if more {
+            words.push(spelled::part(s.as_slice(), i, end));
+            proof! {
+                let word = s@.subrange(i as int, end as int);
+                assert(words@.map_values(|word: String| word@) =~= before.push(word));
+                assert(before.push(word) + words_from(s@, end as int) =~= before + (seq![word] + words_from(s@, end as int)));
+            }
+        }
+        i = if end == i { i + 1 } else { end };
+    }
+    proof! {
+        assert(words_from(s@, i as int) =~= Seq::empty());
+        assert(words@.map_values(|word: String| word@) + Seq::<Text>::empty() =~= words@.map_values(|word: String| word@));
+    }
+    Some(words)
+}
+
+verus! {
+
+/// The first word from a place on, and where the next one is looked for.
+proof fn lemma_next_word(text: Text, i: int)
+    requires
+        0 <= i < text.len(),
+    ensures
+        ({
+            let end = word_end(text, i);
+            let next = if end == i { i + 1 } else { end };
+            words_from(text, i) == if exists|k: int| i <= k < end && #[trigger] text[k] != '_' {
+                seq![text.subrange(i, end)] + words_from(text, next)
+            } else {
+                words_from(text, next)
+            }
+        }),
+{
+    lemma_word_end(text, i);
+    let end = word_end(text, i);
+    let word = text.subrange(i, end);
+    if exists|k: int| i <= k < end && #[trigger] text[k] != '_' {
+        let k = choose|k: int| i <= k < end && #[trigger] text[k] != '_';
+        assert(word[k - i] != '_');
+    }
+    if exists|k: int| 0 <= k < word.len() && #[trigger] word[k] != '_' {
+        let k = choose|k: int| 0 <= k < word.len() && #[trigger] word[k] != '_';
+        assert(text[i + k] != '_');
+    }
+}
+
+} // verus!
