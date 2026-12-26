@@ -160,8 +160,8 @@ const KNOWN: &[Known] = &[
         name: "column-of-one",
         issue: "#4928",
         why: "\"a column whose value is a list of one reads as that value before anything sees \
-              it\", so `expand` and the functions of lists see no list there; to `evaluate` it is \
-              the list. And a map stands for the list of it, so `get(map, 0)` is that map",
+              it\", so the functions of lists see no list there; to `evaluate` it is the list. \
+              And a map stands for the list of it, so `get(map, 0)` is that map",
         holds: |case, _| {
             let module = &case["module"];
             calls(module, "get")
@@ -170,11 +170,10 @@ const KNOWN: &[Known] = &[
                     || any_object(module, &|o| {
                         o.get("agg").is_some_and(|a| a == "list" || a == "set")
                     }))
-                    && (any_object(module, &|o| {
-                        o.get("node").is_some_and(|n| n == "expand") || o.contains_key("agg")
-                    }) || ["size", "slice", "type_of", "index_of"]
-                        .iter()
-                        .any(|f| calls(module, f)))
+                    && (any_object(module, &|o| o.contains_key("agg"))
+                        || ["size", "slice", "type_of", "index_of"]
+                            .iter()
+                            .any(|f| calls(module, f)))
         },
     },
 ];
