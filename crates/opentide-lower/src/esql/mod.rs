@@ -6,13 +6,18 @@
 //!
 //! Verus: pending #5242
 
+mod arithmetic;
 mod cased;
+mod coded;
 mod compared;
 mod condition;
+mod dates;
 mod expr;
+mod lists;
 mod matched;
 mod outline;
 mod stats;
+mod texts;
 pub(crate) mod value;
 
 use std::sync::LazyLock;
