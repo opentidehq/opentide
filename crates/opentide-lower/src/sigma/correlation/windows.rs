@@ -97,6 +97,10 @@ impl Whole<'_> {
             proof! { rows::lemma_field_reads(of.formal(), "sigma::rule"@); }
             single(Agg::Distinct(of))
         } else if self.kind == "temporal_ordered" {
+            // As for `temporal`: a field that the condition has is the fault.
+            if !fields.is_empty() {
+                return Err(Not("correlation.condition.field", Why::Unsupported));
+            }
             return Err(Not("temporal_ordered", Why::Unsupported));
         } else if self.kind == "event_count" {
             if !fields.is_empty() {
