@@ -1,0 +1,1009 @@
+//! What an expression of KQL means, apart from its lowering: the profile's
+//! answers (`data/catalogs/kql/mir/profile.toml`), the measured cases
+//! (`tests/cases/kql.json`) and Microsoft's pages as definitions.
+//!
+//! A value comes to some outcomes, and a test to some truth values. More than
+//! one is allowed where a vendor's text leaves it open, and every one where only
+//! a box can say. Nothing here speaks of a module's shape; the lowering is
+//! proved to give only what is allowed here.
+//!
+//! This file walks the tree. [`values`] has conversions, comparisons and rows,
+//! [`texts`] the operators on texts, [`calls`] the functions, [`times`] the
+//! calendar. `checks` proves what this says of measured cases.
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use super::tree::{
+    Argument, Body, Call, Expr, Function, Name, Of, Says, Set, Sign, Stands, Tabular,
+};
+#[cfg(verus_keep_ghost)]
+use super::types::Type;
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
+#[cfg(verus_keep_ghost)]
+use crate::form::Constant;
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::{May, all_of, any_of, not_of, only};
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, just, told_truth, told_value};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Fate, Stop};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::Truth;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, column, one};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+pub(super) mod calls;
+#[cfg(verus_keep_ghost)]
+mod checks;
+#[cfg(verus_keep_ghost)]
+pub(super) mod texts;
+#[cfg(verus_keep_ghost)]
+pub(super) mod times;
+#[cfg(verus_keep_ghost)]
+pub(super) mod values;
+
+#[cfg(verus_keep_ghost)]
+use values::{anything, anything_said};
+
+verus! {
+
+/// What an expression is asked of.
+pub(super) ghost struct Asked {
+    /// What the environment answers where nobody else can say.
+    pub(super) env: Env,
+    /// The tokenizers a module declares by itself.
+    pub(super) own: Map<Text, Text>,
+    /// The time of the run, which `now()` is.
+    pub(super) now: int,
+    /// The row's columns, as a module keeps them.
+    pub(super) row: Record,
+    /// The columns that are known of the row, with their types.
+    pub(super) columns: Seq<(Text, Type)>,
+    /// Whether the row may have other columns.
+    pub(super) open: bool,
+    /// The name a column has in the row, where it is not its own.
+    pub(super) stored: Map<Text, Text>,
+    /// What the numbers of `Stands::Given` stand for.
+    pub(super) given: Map<nat, Bound>,
+    /// What a tabular expression gives, which the tables' meaning says.
+    pub(super) tables: spec_fn(Tabular) -> Tabled,
+}
+
+/// What a parameter or a name of rows stands for.
+pub(super) ghost enum Bound {
+    /// A value's outcomes, with its type.
+    Value(Comes, Type),
+    /// A table.
+    Table(Tabled),
+}
+
+/// A table, as far as an expression reads one.
+pub(super) ghost struct Tabled {
+    /// Its columns, in their order.
+    pub(super) columns: Seq<(Text, Type)>,
+    /// Whether it may have others.
+    pub(super) open: bool,
+    /// The name a column has in its rows, where it is not its own.
+    pub(super) stored: Map<Text, Text>,
+    /// Its rows, in each order that KQL may give them.
+    pub(super) may: spec_fn(Fate<Seq<Record>>) -> bool,
+}
+
+/// What an expression is asked of where no row is.
+pub(super) open spec fn outside(q: Asked) -> Asked {
+    Asked { row: Seq::empty(), columns: Seq::empty(), open: false, stored: Map::empty(), ..q }
+}
+
+/// The type of a column, by the first of the columns that has the name.
+pub(super) open spec fn found(columns: Seq<(Text, Type)>, name: Text) -> Option<Type>
+    decreases columns.len(),
+{
+    if columns.len() == 0 {
+        None
+    } else if columns[0].0 == name {
+        Some(columns[0].1)
+    } else {
+        found(columns.drop_first(), name)
+    }
+}
+
+/// The name a column has in a row: a name with `$` is written with two.
+pub(super) open spec fn kept_as(stored: Map<Text, Text>, name: Text) -> Text {
+    if stored.dom().contains(name) {
+        stored[name]
+    } else {
+        doubled(name)
+    }
+}
+
+// ------------------------------------------------------------------ types
+/// Whether a value of a type may be of several.
+pub(super) open spec fn loose(t: Type) -> bool {
+    t == Type::Dyn || t == Type::Unknown
+}
+
+/// Whether a type is a whole number's.
+pub(super) open spec fn whole_type(t: Type) -> bool {
+    t == Type::Int || t == Type::Long
+}
+
+/// Whether a type is a number's.
+pub(super) open spec fn number_type(t: Type) -> bool {
+    t == Type::Int || t == Type::Long || t == Type::Real
+}
+
+/// The type of one of two values.
+pub(super) open spec fn either_type(a: Type, b: Type) -> Type {
+    if a == b {
+        a
+    } else if whole_type(a) && whole_type(b) {
+        Type::Long
+    } else if number_type(a) && number_type(b) {
+        Type::Real
+    } else if a == Type::Dyn || b == Type::Dyn {
+        Type::Dyn
+    } else {
+        Type::Unknown
+    }
+}
+
+/// The type a name of KQL says.
+pub(super) open spec fn type_named(name: Text) -> Type {
+    if name == "string"@ {
+        Type::Str
+    } else if name == "int"@ || name == "int32"@ {
+        Type::Int
+    } else if name == "long"@ || name == "int64"@ {
+        Type::Long
+    } else if name == "real"@ || name == "double"@ || name == "decimal"@ {
+        Type::Real
+    } else if name == "bool"@ || name == "boolean"@ {
+        Type::Bool
+    } else if name == "datetime"@ || name == "date"@ {
+        Type::Time
+    } else if name == "timespan"@ || name == "time"@ {
+        Type::Span
+    } else if name == "guid"@ || name == "uuid"@ || name == "uniqueid"@ {
+        Type::Guid
+    } else if name == "dynamic"@ {
+        Type::Dyn
+    } else {
+        Type::Unknown
+    }
+}
+
+/// The type of the sum, difference, product, quotient or rest of two values:
+/// "real if one is", a whole number otherwise (a `long`, as measured, also of
+/// two `int`s), and times as KQL counts them.
+pub(super) open spec fn result_type(sign: Sign, a: Type, b: Type) -> Type {
+    // A loose side is taken as the other's type.
+    let (a, b) = (
+        if loose(a) {
+            b
+        } else {
+            a
+        },
+        if loose(b) {
+            a
+        } else {
+            b
+        },
+    );
+    if a == Type::Time && b == Type::Time {
+        Type::Span
+    } else if a == Type::Time || b == Type::Time {
+        Type::Time
+    } else if a == Type::Span && b == Type::Span {
+        if sign == Sign::Over {
+            Type::Real
+        } else {
+            Type::Span
+        }
+    } else if a == Type::Span || b == Type::Span {
+        Type::Span
+    } else if a == Type::Real || b == Type::Real {
+        Type::Real
+    } else if loose(a) || loose(b) {
+        either_type(a, b)
+    } else {
+        Type::Long
+    }
+}
+
+/// The type KQL gives an expression: a column's first, then a `let`'s, then a
+/// parameter's.
+pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
+    decreases e, 1nat, 0nat,
+{
+    match e.says {
+        Says::All(_)
+        | Says::Any(_)
+        | Says::Not(_)
+        | Says::Compare(..)
+        | Says::Among(..)
+        | Says::Between(..) => Type::Bool,
+        Says::Chain(first, rest) => chain_type(q, e, rest@.len()),
+        Says::Minus(a) => type_of(q, *a),
+        Says::Plus(a) => type_of(q, *a),
+        Says::Member(..) | Says::Index(..) => Type::Dyn,
+        Says::Call(c) => call_type(q, e),
+        Says::Scalar(t) => {
+            let columns = (q.tables)(*t).columns;
+            if columns.len() > 0 {
+                columns[0].1
+            } else {
+                Type::Unknown
+            }
+        },
+        Says::Name(n) => match found(q.columns, n.text@) {
+            Some(ty) => ty,
+            None => match n.stands {
+                Stands::Let(l) => match l.of {
+                    Of::Value(v) => type_of(outside(q), v),
+                    Of::Unset(ty) => ty,
+                    _ => Type::Unknown,
+                },
+                Stands::Given(k) => if q.given.dom().contains(k as nat) {
+                    match q.given[k as nat] {
+                        Bound::Value(_, ty) => ty,
+                        Bound::Table(_) => Type::Unknown,
+                    }
+                } else {
+                    Type::Unknown
+                },
+                Stands::Nothing => Type::Unknown,
+            },
+        },
+        Says::Literal(literal) => match literal.value {
+            Some((_, ty)) => ty,
+            None => Type::Unknown,
+        },
+        Says::Dynamic(_) => Type::Dyn,
+        Says::Side(..) | Says::Star | Says::Unread(_) => Type::Unknown,
+    }
+}
+
+/// The type of the first value of a chain and the `n` after it.
+pub(super) open spec fn chain_type(q: Asked, e: Expr, n: nat) -> Type
+    decreases e, 0nat, n + 1,
+{
+    match e.says {
+        Says::Chain(first, rest) => if 0 < n <= rest@.len() {
+            result_type(
+                rest@[n - 1].0,
+                chain_type(q, e, (n - 1) as nat),
+                type_of(q, rest@[n - 1].1),
+            )
+        } else {
+            type_of(q, *first)
+        },
+        _ => Type::Unknown,
+    }
+}
+
+/// The type of an argument that is a value.
+pub(super) open spec fn argument_type(q: Asked, e: Expr, i: int) -> Type
+    decreases e, 0nat, 0nat,
+{
+    match e.says {
+        Says::Call(c) => if 0 <= i < c.args@.len() {
+            match c.args@[i] {
+                Argument::Of(a) => type_of(q, a),
+                _ => Type::Unknown,
+            }
+        } else {
+            Type::Unknown
+        },
+        _ => Type::Unknown,
+    }
+}
+
+/// The type of a call: a function of the query's own gives its body's, a
+/// function of KQL what its page or its row says.
+pub(super) open spec fn call_type(q: Asked, e: Expr) -> Type
+    decreases e, 0nat, 1nat,
+{
+    match e.says {
+        Says::Call(c) => match own_function(c) {
+            Some(f) => match f.body {
+                Body::Value(v) => type_of(
+                    Asked { given: declared(q, f, f.takes@.len()), ..outside(q) },
+                    v,
+                ),
+                _ => Type::Unknown,
+            },
+            None => {
+                let types = Seq::new(
+                    c.args@.len(),
+                    |i: int|
+                        if 0 <= i < c.args@.len() {
+                            argument_type(q, e, i)
+                        } else {
+                            Type::Unknown
+                        },
+                );
+                calls::builtin_type(
+                    c.name@,
+                    types,
+                    if c.args@.len() > 0 {
+                        constant_argument(q, c, 0)
+                    } else {
+                        None
+                    },
+                    calls::typed_by(c.args@),
+                    q.columns,
+                )
+            },
+        },
+        _ => Type::Unknown,
+    }
+}
+
+/// The function of the query's own that a call is of.
+pub(super) open spec fn own_function(c: Call) -> Option<Function> {
+    match c.stands {
+        Stands::Let(l) => match l.of {
+            Of::Function(f) => Some(f),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The first `n` parameters of a function by their declared types alone.
+pub(super) open spec fn declared(q: Asked, f: Function, n: nat) -> Map<nat, Bound>
+    decreases n,
+{
+    if 0 < n <= f.takes@.len() {
+        let p = f.takes@[n - 1];
+        declared(q, f, (n - 1) as nat).insert(
+            p.number as nat,
+            Bound::Value(
+                anything(),
+                match p.ty {
+                    Some(ty) => ty,
+                    None => Type::Unknown,
+                },
+            ),
+        )
+    } else {
+        q.given
+    }
+}
+
+// ------------------------------------------------------------------ constants
+/// The value of an expression that the query itself settles: a literal, a
+/// minus of one, or a name that a `let` gives such a value.
+pub(super) open spec fn constant(q: Asked, e: Expr) -> Option<Value>
+    decreases e,
+{
+    match e.says {
+        Says::Literal(literal) => match literal.value {
+            Some((c, _)) => values::written(c),
+            None => None,
+        },
+        Says::Dynamic(c) => values::written(c),
+        Says::Minus(a) => match constant(q, *a) {
+            Some(Value::Int(n)) => Some(Value::Int(-n)),
+            Some(Value::Duration(n)) => Some(Value::Duration(-n)),
+            _ => None,
+        },
+        Says::Name(n) => if found(q.columns, n.text@) is None {
+            match n.stands {
+                Stands::Let(l) => match l.of {
+                    Of::Value(v) => constant(outside(q), v),
+                    _ => None,
+                },
+                _ => None,
+            }
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The same of an argument of a call.
+pub(super) open spec fn constant_argument(q: Asked, c: Call, i: int) -> Option<Value> {
+    if 0 <= i < c.args@.len() {
+        match c.args@[i] {
+            Argument::Of(a) => constant(q, a),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+// ------------------------------------------------------------------ names
+/// What a column of the row comes to. "A `string` is never null: an absent one
+/// is \"\"." Of a column of no known type either may be, for the profile leaves
+/// "column-type" open. A loose one comes to what it holds, or to its element
+/// where it holds a list of one ([`values::reading`]).
+pub(super) open spec fn read(q: Asked, name: Text, ty: Type) -> Comes {
+    let held = column(Value::Map(q.row), kept_as(q.stored, name));
+    let v = one(held);
+    if v is Missing && ty == Type::Str {
+        just(Value::Str(Seq::empty()))
+    } else if v is Missing && ty == Type::Unknown {
+        |f: Fate<Value>|
+            f == Ok::<Value, Stop>(Value::Missing) || f == Ok::<Value, Stop>(
+                Value::Str(Seq::empty()),
+            )
+    } else {
+        values::held_as(held, ty)
+    }
+}
+
+/// Whether the query itself writes what an expression comes to, so that no
+/// column holds it and it is read one way alone.
+pub(super) open spec fn written_here(q: Asked, e: Expr) -> bool
+    decreases e,
+{
+    match e.says {
+        Says::Literal(_) | Says::Dynamic(_) => true,
+        Says::Minus(a) => written_here(q, *a),
+        Says::Plus(a) => written_here(q, *a),
+        Says::Member(a, _) => written_here(q, *a),
+        Says::Index(a, _) => written_here(q, *a),
+        Says::Name(n) => found(q.columns, n.text@) is None && match n.stands {
+            Stands::Let(l) => match l.of {
+                Of::Value(v) => written_here(outside(q), v),
+                _ => false,
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The same of an argument of a call.
+pub(super) open spec fn written_argument(q: Asked, c: Call, i: int) -> bool {
+    0 <= i < c.args@.len() && match c.args@[i] {
+        Argument::Of(a) => written_here(q, a),
+        _ => false,
+    }
+}
+
+// ------------------------------------------------------------------ values
+/// Whether an expression is a test by its shape.
+pub(super) open spec fn is_test(e: Expr) -> bool {
+    e.says is All || e.says is Any || e.says is Not || e.says is Compare || e.says is Among
+        || e.says is Between
+}
+
+/// What an expression comes to as a value.
+pub(super) open spec fn value(q: Asked, e: Expr) -> Comes
+    decreases e, 2nat, 0nat,
+{
+    if is_test(e) {
+        told_value(shaped(q, e))
+    } else {
+        plain(q, e)
+    }
+}
+
+/// What an expression comes to as a test: of one that is no test by its shape,
+/// its value read as a `bool`.
+pub(super) open spec fn test(q: Asked, e: Expr) -> May
+    decreases e, 2nat, 0nat,
+{
+    if is_test(e) {
+        shaped(q, e)
+    } else {
+        told_truth(values::converted(q, plain(q, e), type_of(q, e), Type::Bool))
+    }
+}
+
+/// "`where` drops what is not true": whether it may keep the row.
+pub(super) open spec fn kept(may: May) -> spec_fn(Fate<bool>) -> bool {
+    |f: Fate<bool>|
+        exists|t: Fate<Truth>| #[trigger]
+            may(t) && f == match t {
+                Ok(t) => Ok(t is True),
+                Err(stop) => Err(stop),
+            }
+}
+
+/// The tests: "the connectives are three-valued".
+pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
+    decreases e, 1nat, 0nat,
+{
+    match e.says {
+        Says::All(of) => all_of(
+            Seq::new(
+                of@.len(),
+                |i: int|
+                    if 0 <= i < of@.len() {
+                        test(q, of@[i])
+                    } else {
+                        anything_said()
+                    },
+            ),
+        ),
+        Says::Any(of) => any_of(
+            Seq::new(
+                of@.len(),
+                |i: int|
+                    if 0 <= i < of@.len() {
+                        test(q, of@[i])
+                    } else {
+                        anything_said()
+                    },
+            ),
+        ),
+        // "`not(a)`": of anything but one value Kusto refuses the call.
+        Says::Not(call) => if call.args@.len() == 1 {
+            match call.args@[0] {
+                Argument::Of(of) => not_of(test(q, of)),
+                _ => anything_said(),
+            }
+        } else {
+            anything_said()
+        },
+        Says::Compare(op, left, right) => if left.says is Star {
+            texts::star(q, op@, value(q, *right), type_of(q, *right), constant(q, *right))
+        } else if right.says is Star {
+            anything_said()
+        } else if op@ == "matches regex"@ {
+            texts::matches_regex(q, value(q, *left), type_of(q, *left), constant(q, *right))
+        } else if texts::text_operator(op@) is Some {
+            texts::on_text(
+                q,
+                op@,
+                value(q, *left),
+                type_of(q, *left),
+                value(q, *right),
+                type_of(q, *right),
+                constant(q, *right),
+            )
+        } else {
+            values::compared(
+                q,
+                op@,
+                value(q, *left),
+                type_of(q, *left),
+                value(q, *right),
+                type_of(q, *right),
+            )
+        },
+        Says::Among(op, left, set) => if left.says is Star {
+            texts::star_among(q, op@, members(q, e))
+        } else {
+            texts::among(q, op@, value(q, *left), type_of(q, *left), members(q, e))
+        },
+        // `a between (b .. c)` is `a >= b and a <= c`, and `a` is read twice. A
+        // `datetime` may end a span after its start: `t between (b .. 1d)`.
+        Says::Between(op, of, low, high) => {
+            let (a, ta) = (value(q, *of), type_of(q, *of));
+            let (lo, tlo) = (value(q, *low), type_of(q, *low));
+            let span = type_of(q, *high) == Type::Span && ta == Type::Time;
+            let hi = if span {
+                values::sum(q, Sign::Plus, lo, tlo, value(q, *high), Type::Span, None)
+            } else {
+                value(q, *high)
+            };
+            let thi = if span {
+                Type::Time
+            } else {
+                type_of(q, *high)
+            };
+            let within = all_of(
+                seq![
+                    values::compared(q, ">="@, a, ta, lo, tlo),
+                    values::compared(q, "<="@, a, ta, hi, thi),
+                ],
+            );
+            if op@ == "between"@ {
+                within
+            } else if op@ == "!between"@ {
+                not_of(within)
+            } else {
+                anything_said()
+            }
+        },
+        _ => anything_said(),
+    }
+}
+
+/// Every expression that is no test by its shape.
+pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
+    decreases e, 1nat, 0nat,
+{
+    match e.says {
+        Says::All(_)
+        | Says::Any(_)
+        | Says::Not(_)
+        | Says::Compare(..)
+        | Says::Among(..)
+        | Says::Between(..) => anything(),
+        Says::Chain(first, rest) => chain(q, e, rest@.len()),
+        Says::Minus(a) => values::negated(value(q, *a), type_of(q, *a)),
+        Says::Plus(a) => value(q, *a),
+        Says::Member(a, name) => values::member(
+            value(q, *a),
+            type_of(q, *a),
+            written_here(q, *a),
+            name@,
+        ),
+        // `join`'s meaning reads the sides.
+        Says::Side(..) => anything(),
+        Says::Index(a, at) => values::indexed(
+            value(q, *a),
+            type_of(q, *a),
+            written_here(q, *a),
+            value(q, *at),
+        ),
+        Says::Call(_) => call(q, e),
+        Says::Scalar(t) => values::scalar_of((q.tables)(*t)),
+        Says::Name(n) => match found(q.columns, n.text@) {
+            Some(ty) => read(q, n.text@, ty),
+            None => match n.stands {
+                Stands::Let(l) => match l.of {
+                    Of::Value(v) => value(outside(q), v),
+                    _ => anything(),
+                },
+                Stands::Given(k) => if q.given.dom().contains(k as nat) {
+                    match q.given[k as nat] {
+                        Bound::Value(may, _) => may,
+                        Bound::Table(_) => anything(),
+                    }
+                } else {
+                    anything()
+                },
+                Stands::Nothing => if q.open {
+                    read(q, n.text@, Type::Unknown)
+                } else {
+                    anything()
+                },
+            },
+        },
+        Says::Literal(literal) => match literal.value {
+            Some((c, _)) => match values::written(c) {
+                Some(v) => just(v),
+                None => anything(),
+            },
+            None => anything(),
+        },
+        Says::Dynamic(c) => match values::written(c) {
+            Some(v) => just(v),
+            None => anything(),
+        },
+        Says::Star | Says::Unread(_) => anything(),
+    }
+}
+
+/// The first value of a chain with the `n` after it, from the left.
+pub(super) open spec fn chain(q: Asked, e: Expr, n: nat) -> Comes
+    decreases e, 0nat, n + 2,
+{
+    match e.says {
+        Says::Chain(first, rest) => if 0 < n <= rest@.len() {
+            values::sum(
+                q,
+                rest@[n - 1].0,
+                chain(q, e, (n - 1) as nat),
+                chain_type(q, e, (n - 1) as nat),
+                value(q, rest@[n - 1].1),
+                type_of(q, rest@[n - 1].1),
+                constant(q, rest@[n - 1].1),
+            )
+        } else {
+            value(q, *first)
+        },
+        _ => anything(),
+    }
+}
+
+// ------------------------------------------------------------------ sets
+/// The table that a member of a set names, if it names one.
+pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled> {
+    match x.says {
+        Says::Name(n) => if found(q.columns, n.text@) is Some {
+            None
+        } else {
+            match n.stands {
+                Stands::Given(k) => if q.given.dom().contains(k as nat) {
+                    match q.given[k as nat] {
+                        Bound::Table(t) => Some(t),
+                        _ => None,
+                    }
+                } else {
+                    None
+                },
+                Stands::Let(l) => match l.of {
+                    Of::Table(t) => Some((q.tables)(t)),
+                    _ => None,
+                },
+                Stands::Nothing => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+/// What `in` and its like look in: each member with its type. A list gives its
+/// elements, a table the values of its first column.
+pub(super) open spec fn members(q: Asked, e: Expr) -> texts::Members
+    decreases e, 0nat, 2nat,
+{
+    match e.says {
+        Says::Among(_, _, set) => match set {
+            Set::Listed(of) => if of@.len() == 1 && table_named(q, of@[0]) is Some {
+                texts::column_members(table_named(q, of@[0])->0)
+            } else {
+                texts::listed_members(member_values(q, e), member_kinds(q, e))
+            },
+            Set::Table(t) => texts::column_members((q.tables)(*t)),
+        },
+        _ => |m: Fate<Seq<texts::Member>>| true,
+    }
+}
+
+/// What each member of a list comes to.
+pub(super) open spec fn member_values(q: Asked, e: Expr) -> Seq<Comes>
+    decreases e, 0nat, 1nat,
+{
+    match e.says {
+        Says::Among(_, _, set) => match set {
+            Set::Listed(of) => Seq::new(
+                of@.len(),
+                |i: int|
+                    if 0 <= i < of@.len() {
+                        value(q, of@[i])
+                    } else {
+                        values::anything()
+                    },
+            ),
+            _ => Seq::empty(),
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// The type of each member, and whether the query writes it.
+pub(super) open spec fn member_kinds(q: Asked, e: Expr) -> Seq<(Type, bool)>
+    decreases e, 0nat, 1nat,
+{
+    match e.says {
+        Says::Among(_, _, set) => match set {
+            Set::Listed(of) => Seq::new(
+                of@.len(),
+                |i: int|
+                    if 0 <= i < of@.len() {
+                        (type_of(q, of@[i]), constant(q, of@[i]) is Some)
+                    } else {
+                        (Type::Unknown, false)
+                    },
+            ),
+            _ => Seq::empty(),
+        },
+        _ => Seq::empty(),
+    }
+}
+
+// ------------------------------------------------------------------ calls
+/// What the argument with this number comes to: a value's outcomes.
+pub(super) open spec fn argument(q: Asked, e: Expr, i: int) -> Comes
+    decreases e, 0nat, 0nat,
+{
+    match e.says {
+        Says::Call(c) => if 0 <= i < c.args@.len() {
+            match c.args@[i] {
+                Argument::Of(a) => value(q, a),
+                Argument::Named(_, Some(a), _) => value(q, a),
+                _ => anything(),
+            }
+        } else {
+            anything()
+        },
+        _ => anything(),
+    }
+}
+
+/// What each argument of a call comes to.
+pub(super) open spec fn arguments(q: Asked, e: Expr) -> Seq<Comes>
+    decreases e, 0nat, 1nat,
+{
+    match e.says {
+        Says::Call(c) => Seq::new(
+            c.args@.len(),
+            |i: int|
+                if 0 <= i < c.args@.len() {
+                    argument(q, e, i)
+                } else {
+                    anything()
+                },
+        ),
+        _ => Seq::empty(),
+    }
+}
+
+/// The type of each.
+pub(super) open spec fn argument_types(q: Asked, e: Expr) -> Seq<Type> {
+    match e.says {
+        Says::Call(c) => Seq::new(c.args@.len(), |i: int| argument_type(q, e, i)),
+        _ => Seq::empty(),
+    }
+}
+
+/// Each that the query itself settles.
+pub(super) open spec fn constants(q: Asked, c: Call) -> Seq<Option<Value>> {
+    Seq::new(c.args@.len(), |i: int| constant_argument(q, c, i))
+}
+
+/// Whether the query writes each.
+pub(super) open spec fn writtens(q: Asked, c: Call) -> Seq<bool> {
+    Seq::new(c.args@.len(), |i: int| written_argument(q, c, i))
+}
+
+/// What a call comes to.
+pub(super) open spec fn call(q: Asked, e: Expr) -> Comes
+    decreases e, 0nat, 3nat,
+{
+    match e.says {
+        Says::Call(c) => match own_function(c) {
+            // "Arguments converted to the declared types, bound by number, the
+            // body asked of no row."
+            Some(f) => match f.body {
+                Body::Value(v) => value(
+                    Asked { given: bound(q, e, f.takes@.len()), ..outside(q) },
+                    v,
+                ),
+                _ => anything(),
+            },
+            None => {
+                let args = arguments(q, e);
+                let types = argument_types(q, e);
+                let consts = constants(q, c);
+                let written = writtens(q, c);
+                if !calls::all_values(c.args@) {
+                    anything()
+                } else if calls::is_parse_json(c.name@) && c.args@.len() == 1 && reread(q, c) {
+                    values::either(
+                        calls::reparsed(q, parsed_again(q, e)),
+                        calls::builtin(q, c.name@, args, types, consts, written, None),
+                    )
+                } else {
+                    calls::builtin(
+                        q,
+                        c.name@,
+                        args,
+                        types,
+                        consts,
+                        written,
+                        calls::typed_by(c.args@),
+                    )
+                }
+            },
+        },
+        _ => anything(),
+    }
+}
+
+/// Whether the one argument of a call is `tostring(x)` of a loose `x`.
+pub(super) open spec fn reread(q: Asked, c: Call) -> bool {
+    c.args@.len() == 1 && match c.args@[0] {
+        Argument::Of(a) => match a.says {
+            Says::Call(inner) => inner.name@ == "tostring"@ && own_function(inner) is None
+                && inner.args@.len() == 1 && match inner.args@[0] {
+                Argument::Of(x) => loose(type_of(q, x)),
+                _ => false,
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// What the `x` of `parse_json(tostring(x))` comes to.
+pub(super) open spec fn parsed_again(q: Asked, e: Expr) -> Comes
+    decreases e, 0nat, 0nat,
+{
+    match e.says {
+        Says::Call(c) => if 0 < c.args@.len() {
+            match c.args@[0] {
+                Argument::Of(a) => match a.says {
+                    Says::Call(inner) => if 0 < inner.args@.len() {
+                        match inner.args@[0] {
+                            Argument::Of(x) => value(q, x),
+                            _ => anything(),
+                        }
+                    } else {
+                        anything()
+                    },
+                    _ => anything(),
+                },
+                _ => anything(),
+            }
+        } else {
+            anything()
+        },
+        _ => anything(),
+    }
+}
+
+/// How many of a call's arguments are positional, from the first.
+pub(super) open spec fn positional(args: Seq<Argument>, i: nat) -> nat
+    decreases args.len() - i,
+{
+    if i < args.len() && args[i as int] is Of {
+        positional(args, i + 1)
+    } else {
+        i
+    }
+}
+
+/// Where a call gives the parameter of this name by name, from `i` on.
+pub(super) open spec fn named(args: Seq<Argument>, name: Text, i: nat) -> Option<nat>
+    decreases args.len() - i,
+{
+    if i >= args.len() {
+        None
+    } else if args[i as int] matches Argument::Named(n, Some(_), _) && n@ == name {
+        Some(i)
+    } else {
+        named(args, name, i + 1)
+    }
+}
+
+/// The first `n` parameters of a call of the query's own function, each with
+/// its argument, converted to its declared type.
+pub(super) open spec fn bound(q: Asked, e: Expr, n: nat) -> Map<nat, Bound>
+    decreases e, 0nat, 2nat, n,
+{
+    match e.says {
+        Says::Call(c) => match c.stands {
+            Stands::Let(l) => match l.of {
+                Of::Function(f) => if 0 < n <= f.takes@.len() {
+                    let p = f.takes@[n - 1];
+                    let at = if n - 1 < positional(c.args@, 0) {
+                        Some((n - 1) as nat)
+                    } else {
+                        named(c.args@, p.name@, 0)
+                    };
+                    let (may, from) = match at {
+                        Some(i) => if i < c.args@.len() {
+                            (
+                                argument(q, e, i as int),
+                                match c.args@[i as int] {
+                                    Argument::Of(a) => type_of(q, a),
+                                    Argument::Named(_, Some(a), _) => type_of(q, a),
+                                    _ => Type::Unknown,
+                                },
+                            )
+                        } else {
+                            (anything(), Type::Unknown)
+                        },
+                        None => match p.default {
+                            Some(d) => (value(outside(q), d), type_of(outside(q), d)),
+                            None => (anything(), Type::Unknown),
+                        },
+                    };
+                    let to = match p.ty {
+                        Some(ty) => ty,
+                        None => from,
+                    };
+                    bound(q, e, (n - 1) as nat).insert(
+                        p.number as nat,
+                        if p.is_table {
+                            Bound::Value(anything(), Type::Unknown)
+                        } else {
+                            Bound::Value(values::converted(q, may, from, to), to)
+                        },
+                    )
+                } else {
+                    q.given
+                },
+                _ => q.given,
+            },
+            _ => q.given,
+        },
+        _ => q.given,
+    }
+}
+
+} // verus!

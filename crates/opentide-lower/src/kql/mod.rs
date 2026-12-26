@@ -24,6 +24,8 @@ mod convert;
 mod copies;
 mod kinds;
 mod literal;
+#[cfg(verus_keep_ghost)]
+pub(super) mod meaning;
 mod outline;
 mod parse;
 mod read;
