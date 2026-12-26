@@ -55,7 +55,7 @@ use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Record, Text, Value, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -394,6 +394,11 @@ struct Columns {
 
 verus! {
 
+/// The fields that every row has, what the rows are ordered by, and whether they stand
+/// in an order that no column has.
+#[cfg(verus_keep_ghost)]
+type Kept = (Set<Text>, Seq<flow::ways::Way>, bool);
+
 /// Where the event is, as the meaning says it.
 spec fn event_of(event: Event) -> meaning::Event {
     match event {
@@ -474,11 +479,7 @@ proof fn lemma_same_elements(a: Seq<Element>, b: Seq<Element>)
 impl Columns {
     /// What the meaning does not say: the names that every row has, the order, and
     /// whether that is lost.
-    pub closed spec fn kept(self) -> (
-        Set<Text>,
-        Seq<(Text, bool, transform::Compared, bool)>,
-        bool,
-    ) {
+    pub closed spec fn kept(self) -> Kept {
         (
             self.present.of(),
             self.sorted@.map_values(|key: transform::SortKey| key.says()),
@@ -667,28 +668,45 @@ struct Flow {
     cols: Columns,
     /// Whether an aggregate function ran, after which no events are cut.
     aggregated: bool,
-    /// Which events it may give, and the order they stand in.
+    /// Which events the stages so far may give.
     #[cfg(verus_keep_ghost_body)]
-    said: Ghost<flow::Said>,
+    said: Ghost<flow::May>,
 }
 
 verus! {
 
+/// What the proofs say of the rows of a flow whose columns these are: what they are
+/// ordered by, and that the fields that every row has are there.
+spec fn shape_of(query: Text, cols: meaning::Layout, kept: Kept) -> flow::Shape {
+    flow::Shape {
+        query,
+        cols,
+        by: flow::ways::by_keys(kept.1, false),
+        also: |g, row| all_there(kept.0, row),
+    }
+}
+
+/// Whether a row has all of some fields.
+spec fn all_there(names: Set<Text>, row: Record) -> bool {
+    forall|name: Text| #[trigger]
+        names.contains(name) ==> !(value_at(row, meaning::column_of(name)) is Missing)
+}
+
 impl Flow {
     /// What the proofs say of its rows, but for the plan.
     pub closed spec fn shape(self, query: Text) -> flow::Shape {
-        flow::Shape { query, cols: self.cols.layout(), by: self.said@.by }
+        shape_of(query, self.cols.layout(), self.cols.kept())
     }
 
     /// Whether its plan gives, in every run, events that the stages so far may give.
     pub closed spec fn told(self, query: Text, names: plans::Names) -> bool {
-        &&& flow::an_order(self.said@.by)
-        &&& flow::flows(self.plan.formal(), names, self.shape(query), self.said@.may)
+        &&& flow::ways::all_own(self.cols.kept().1)
+        &&& flow::flows(self.plan.formal(), names, self.shape(query), self.said@)
     }
 
     /// Which events the stages so far may give.
     pub closed spec fn may(self) -> flow::May {
-        self.said@.may
+        self.said@
     }
 }
 
@@ -704,7 +722,7 @@ impl Lowerer<'_> {
 #[verus_verify]
 impl Flow {
     #[verus_spec(r =>
-        with Ghost(said): Ghost<flow::Said>
+        with Ghost(said): Ghost<flow::May>
         ensures
             r.plan == plan,
             r.said@ == said,

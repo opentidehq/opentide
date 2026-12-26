@@ -5,7 +5,7 @@
 use opentide_core::ByteSpan;
 
 use crate::esql::value::stored;
-use crate::form::{Choice, From, Keys, Limit, Order, Term, Why};
+use crate::form::{Choice, Constant, From, Keys, Limit, Order, Predicate, Term, Why};
 use crate::words::{Dir, Place};
 use vstd::prelude::*;
 
@@ -433,6 +433,12 @@ impl Lowerer<'_> {
             return;
         }
         if key.compared == Compared::Mixed {
+            // A row without the field stands before the numbers and the texts, or
+            // behind both, and not between them.
+            let there = self.at(Predicate::present(read.again()), at);
+            let one = self.at(Term::constant(Constant::Int(1)), at);
+            let there = self.at(Term::choose(vec![(there, one)], None), at);
+            order.push((there, Dir::Asc.into(), either("sort_missing")));
             // Values that are no numbers are put in the order of their text.
             let number = Term::call("cast", vec![read.again()]).with("to", "real");
             let number = self.at(number, at);

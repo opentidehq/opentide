@@ -49,9 +49,19 @@ use super::stages::{Event, Events};
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 #[cfg(verus_keep_ghost)]
+pub mod fields;
+#[cfg(verus_keep_ghost)]
+pub mod layouts;
+#[cfg(verus_keep_ghost)]
+pub mod maps;
+#[cfg(verus_keep_ghost)]
 pub mod orders;
 #[cfg(verus_keep_ghost)]
+pub mod puts;
+#[cfg(verus_keep_ghost)]
 pub mod sets;
+#[cfg(verus_keep_ghost)]
+pub mod ways;
 #[cfg(verus_keep_ghost)]
 use columns::settled;
 #[cfg(verus_keep_ghost)]
@@ -132,6 +142,13 @@ pub ghost struct Shape {
     pub cols: Layout,
     /// What the events stand in the order of.
     pub by: By,
+    /// What else is known of each row.
+    pub also: spec_fn(Ground, Record) -> bool,
+}
+
+/// Whether a row is one of a flow: it is sound, and what else is known of it holds.
+pub open spec fn fit(g: Ground, s: Shape, row: Record) -> bool {
+    sound(g, s.query, s.cols, row) && (s.also)(g, row)
 }
 
 /// The events of a table, in the order it is written in, which says nothing.
@@ -158,7 +175,7 @@ pub open spec fn in_turn(g: Ground, by: By, rows: Table, order: Seq<int>) -> boo
 /// Whether the rows of a table are events that the stages so far may give, in every
 /// order they may stand in, of which there is one.
 pub open spec fn sits(g: Ground, s: Shape, may: May, rows: Table) -> bool {
-    &&& forall|i: int| 0 <= i < rows.len() ==> sound(g, s.query, s.cols, (#[trigger] rows[i]).row)
+    &&& forall|i: int| 0 <= i < rows.len() ==> fit(g, s, (#[trigger] rows[i]).row)
     &&& exists|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order)
     &&& forall|order: Seq<int>| #[trigger]
         in_turn(g, s.by, rows, order) ==> may(g, arranged(events(g, s, rows), order))
@@ -176,13 +193,6 @@ pub open spec fn behind(may: May, stage: Stage) -> May {
     |g: Ground, after: Events|
         exists|before: Events, made: Events| #[trigger]
             may(g, before) && #[trigger] stage(g, before, made) && all_alike(made, after)
-}
-
-/// What is said of a flow at work: which events there may be, and what they stand in
-/// the order of.
-pub ghost struct Said {
-    pub may: May,
-    pub by: By,
 }
 
 /// What is taken for granted of LogScale's answers: a field holds one value, and an
@@ -207,6 +217,12 @@ pub open spec fn is_row(g: Ground, q: Asked, e: Event) -> bool {
 
 /// What an expression, a condition or a function says of what it is asked of.
 pub type Says = spec_fn(Asked) -> Value;
+
+/// What several of them say, one after another.
+pub type Each = spec_fn(Asked) -> Seq<Value>;
+
+/// What a stage may make of one event, in a run.
+pub type Does = spec_fn(Ground, Event, Event) -> bool;
 
 /// `field := value`: "f is unchanged" where the value is none.
 pub open spec fn assigns(name: Text, value: Says) -> spec_fn(Ground, Event, Event) -> bool {
@@ -245,12 +261,6 @@ pub open spec fn holds_field(
         }
 }
 
-/// Whether an order of rows reads nothing of a column.
-pub open spec fn apart_from(by: By, c: Text) -> bool {
-    forall|g: Ground, a: Record, b: Record, v: Value, u: Value| #[trigger]
-        by(g, over(a, seq![(c, v)]), over(b, seq![(c, u)])) == by(g, a, b)
-}
-
 // ---- Orders
 /// Whether one event may stand before another, in a run.
 pub type Before = spec_fn(Ground, Event, Event) -> bool;
@@ -258,7 +268,7 @@ pub type Before = spec_fn(Ground, Event, Event) -> bool;
 /// Whether rows that stand in one order are events that stand in the other.
 pub open spec fn stands_as(s: Shape, by: By, is: Before) -> bool {
     forall|g: Ground, a: Record, b: Record| #[trigger]
-        by(g, a, b) && sound(g, s.query, s.cols, a) && sound(g, s.query, s.cols, b) ==> is(
+        by(g, a, b) && fit(g, s, a) && fit(g, s, b) ==> is(
             g,
             event_of(g, s.query, s.cols, a),
             event_of(g, s.query, s.cols, b),
@@ -304,7 +314,7 @@ proof fn lemma_first_sits(
     let (all, few) = (events(g, s, rows), events(g, t, out));
     assert forall|i: int| 0 <= i < m implies out[i] == rows[#[trigger] found[i]] && few[i]
         == all[found[i]] by {}
-    assert forall|i: int| 0 <= i < m implies sound(g, t.query, t.cols, (#[trigger] out[i]).row) by {
+    assert forall|i: int| 0 <= i < m implies fit(g, t, (#[trigger] out[i]).row) by {
         assert(out[i] == rows[found[i]]);
     }
     let same = Seq::new(m, |i: int| i);
@@ -413,7 +423,7 @@ pub proof fn lemma_keep_flows(
             lemma_table_of(w, input, *q, at.part(0), names, first);
             let rows = table(w, *q, at.part(0))->Ok_0;
             let of = |row: Record| values(g, row);
-            let good = |row: Record| sound(g, s.query, s.cols, row);
+            let good = |row: Record| fit(g, s, row);
             assert forall|here: Scope, k: int|
                 within(here, at) && good(here.row) && 0 <= k
                     < order->Set_0.len() implies #[trigger] gives(
@@ -466,14 +476,14 @@ pub open spec fn keeps_by(
         &&& order matches means::Choice::Set(keys) && {
             &&& forall|row: Record| (#[trigger] values(g, row)).len() == keys.len()
             &&& forall|here: Scope, k: int|
-                sound(g, s.query, s.cols, here.row) && 0 <= k < keys.len() ==> #[trigger] gives(
+                fit(g, s, here.row) && 0 <= k < keys.len() ==> #[trigger] gives(
                     w,
                     keys[k].by,
                     here,
                     values(g, here.row)[k],
                 )
             &&& forall|a: Record, b: Record| #[trigger]
-                sound(g, s.query, s.cols, a) && #[trigger] sound(g, s.query, s.cols, b) && !(stands(
+                fit(g, s, a) && #[trigger] fit(g, s, b) && !(stands(
                     directions(w.env, keys),
                     as_keys(values(g, a)),
                     as_keys(values(g, b)),
@@ -541,7 +551,7 @@ proof fn lemma_kept_sits(
         && few[k] == all[places[k]] by {
         assert(places.contains(places[k]));
     }
-    assert forall|i: int| 0 <= i < m implies sound(g, s.query, s.cols, (#[trigger] out[i]).row) by {
+    assert forall|i: int| 0 <= i < m implies fit(g, s, (#[trigger] out[i]).row) by {
         assert(out[i] == rows[places[i]]);
     }
     let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
@@ -666,7 +676,7 @@ pub open spec fn filters_by(
     p matches means::Plan::Filter { input: q, condition } && {
         &&& says_plan(input, *q)
         &&& forall|here: Scope|
-            sound(g, s.query, s.cols, here.row) ==> #[trigger] tells(
+            fit(g, s, here.row) ==> #[trigger] tells(
                 w,
                 condition,
                 here,
@@ -706,7 +716,7 @@ pub proof fn lemma_filter_flows(
             lemma_table_of(w, input, *q, at.part(0), names, first);
             let rows = table(w, *q, at.part(0))->Ok_0;
             let passes = |row: Record| holds(g, event_of(g, s.query, s.cols, row));
-            let good = |row: Record| sound(g, s.query, s.cols, row);
+            let good = |row: Record| fit(g, s, row);
             lemma_filter_on(w, p, at, passes, good);
             lemma_kept_sits(g, s, may, rows, holds);
         }
@@ -767,7 +777,7 @@ pub proof fn lemma_map_flows(
             lemma_table_of(w, input, *q, at.part(0), names, first);
             let rows = table(w, *q, at.part(0))->Ok_0;
             let of = |row: Record| values(g, row);
-            let good = |row: Record| sound(g, s.query, s.cols, row);
+            let good = |row: Record| fit(g, s, row);
             assert forall|here: Scope, k: int|
                 within(here, at) && good(here.row) && 0 <= k < set.len() implies #[trigger] gives(
                 w,
@@ -781,7 +791,7 @@ pub proof fn lemma_map_flows(
             assert(table(w, p, at)->Ok_0 =~= out);
             let (old, new) = (events(g, s, rows), events(g, t, out));
             assert forall|i: int| 0 <= i < rows.len() implies {
-                &&& sound(g, t.query, t.cols, (#[trigger] out[i]).row)
+                &&& fit(g, t, (#[trigger] out[i]).row)
                 &&& changes(g, does, old[i], new[i])
             } by {
                 assert(good(rows[i].row));
@@ -858,15 +868,15 @@ pub open spec fn maps_by(
         let to = |row: Record| set_on(row, set, keep, drop, values(g, row));
         &&& says_plan(input, *q)
         &&& forall|here: Scope, k: int|
-            sound(g, s.query, s.cols, here.row) && 0 <= k < set.len() ==> #[trigger] gives(
+            fit(g, s, here.row) && 0 <= k < set.len() ==> #[trigger] gives(
                 w,
                 set[k].1,
                 here,
                 values(g, here.row)[k],
             )
         &&& forall|row: Record| #[trigger]
-            sound(g, s.query, s.cols, row) ==> {
-                &&& sound(g, t.query, t.cols, to(row))
+            fit(g, s, row) ==> {
+                &&& fit(g, t, to(row))
                 &&& changes(
                     g,
                     does,
@@ -875,11 +885,7 @@ pub open spec fn maps_by(
                 )
             }
         &&& forall|a: Record, b: Record| #[trigger]
-            sound(g, s.query, s.cols, a) && #[trigger] sound(g, s.query, s.cols, b) ==> (t.by)(
-                g,
-                to(a),
-                to(b),
-            ) == (s.by)(g, a, b)
+            fit(g, s, a) && #[trigger] fit(g, s, b) ==> (t.by)(g, to(a), to(b)) == (s.by)(g, a, b)
     }
 }
 

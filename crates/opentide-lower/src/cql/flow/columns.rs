@@ -334,7 +334,7 @@ pub proof fn lemma_field_settled(g: Ground, query: Text, cols: Layout, row: Reco
 }
 
 /// A list of one element is that element.
-proof fn lemma_flat_one(v: Value)
+pub proof fn lemma_flat_one(v: Value)
     requires
         flat(v),
     ensures
@@ -363,7 +363,7 @@ proof fn lemma_whole(time: Value)
 }
 
 /// The columns of an event that the module names itself have no dot.
-proof fn lemma_own_columns()
+pub proof fn lemma_own_columns()
     ensures
         no_dot("$time"@),
         no_dot("$arrived"@),
@@ -378,7 +378,7 @@ proof fn lemma_own_columns()
 }
 
 /// The column of a list is what stands under its name.
-proof fn lemma_lists(g: Ground, query: Text, cols: Layout, row: Record, list: Text)
+pub proof fn lemma_lists(g: Ground, query: Text, cols: Layout, row: Record, list: Text)
     requires
         forall|c: Text| !own(c) ==> flat(#[trigger] value_at(row, c)),
     ensures

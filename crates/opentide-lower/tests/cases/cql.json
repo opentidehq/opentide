@@ -16339,6 +16339,41 @@
   ]
  },
  {
+  "name": "sort puts a row without the field behind the numbers and the texts, and not between them",
+  "query": "sort(n, order=asc, limit=2)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "s": "none"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:sort_missing": 1
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
   "name": "rows of a table keep the order of a field it leaves out",
   "query": "table([a], sortby=n, order=asc) | accumulate(sum(a))",
   "covers": [

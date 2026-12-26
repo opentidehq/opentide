@@ -1030,4 +1030,23 @@ pub proof fn lemma_ref_tells(w: World, p: means::Plan, at: Scope)
     ref_is(w, p, at);
 }
 
+/// How rows stand by the first parts of an order is an order: turned round it is the
+/// other way round, and it goes on from one row to the next.
+pub proof fn lemma_stands_order(by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>)
+    ensures
+        stands(by, b, a, by.len()) == turned(stands(by, a, b, by.len())),
+        !(stands(by, a, b, by.len()) is After) && !(stands(by, b, c, by.len()) is After) ==> !(
+        stands(by, a, c, by.len()) is After),
+{
+    let order = by.map_values(
+        |one: (Dir, Place)| By { term: arbitrary(), dir: one.0, missing: one.1 },
+    );
+    let n = by.len();
+    lemma_places_order(order, a, b, c, n);
+    lemma_places_stand(order, by, a, b, n);
+    lemma_places_stand(order, by, b, a, n);
+    lemma_places_stand(order, by, b, c, n);
+    lemma_places_stand(order, by, a, c, n);
+}
+
 } // verus!

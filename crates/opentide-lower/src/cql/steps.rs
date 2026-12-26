@@ -3,9 +3,9 @@
 use opentide_core::ByteSpan;
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 use crate::esql::value::stored;
@@ -16,23 +16,32 @@ use crate::form::{Plan, Term, under};
 use crate::made::{lemma_dressed_term, says_plan, says_term};
 use crate::placed;
 #[cfg(verus_keep_ghost)]
-use crate::told::either::lemma_first_there;
-#[cfg(verus_keep_ghost)]
-use crate::told::plans::table_of;
-#[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_plain_gives, worth};
+use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
-use super::flow::columns::{can_set, lemma_field_settled, set_in, settled};
+use super::flow::columns::can_set;
+#[cfg(verus_keep_ghost)]
+use super::flow::fields::*;
+#[cfg(verus_keep_ghost)]
+use super::flow::layouts::sets_in;
 #[cfg(verus_keep_ghost)]
 use super::flow::sets::*;
 #[cfg(verus_keep_ghost)]
-use super::flow::{self, asked, assigns, each_by, sound};
-#[cfg(verus_keep_ghost)]
-use super::held::numeral;
+use super::flow::{self, assigns, each_by};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, column_of, field, is_number};
+#[cfg(verus_keep_ghost)]
+use super::stages::Event;
 use super::{Columns, Flow, Lowerer};
+
+/// A field that a stage sets.
+#[verus_verify]
+pub(super) struct Field {
+    pub name: String,
+    pub value: Term,
+    /// Whether every value of it is a number.
+    pub number: bool,
+}
 
 /// Whether a term is a constant that is there.
 #[verus_spec(r =>
@@ -80,13 +89,87 @@ impl Lowerer<'_> {
         placed::plan(&self.s, plan, at)
     }
 
+    /// Sets some fields, and columns of the module's own beside them, all from what the
+    /// rows held before.
+    #[verus_spec(
+        with
+            Ghost(values): Ghost<flow::Each>,
+            Ghost(does): Ghost<flow::Does>,
+        requires
+            old(flow).told(self.query@, self.plans()),
+            may_put(old(flow).shape(self.query@), old(flow).cols.kept(), fields@, own@),
+            put_says(self.plans(), old(flow).shape(self.query@), fields@, own@, values, does),
+        ensures
+            final(flow).told(self.query@, self.plans()),
+            final(flow).may() == flow::behind(old(flow).may(), each_by(does)),
+            final(flow).cols.layout() == sets_in(old(flow).cols.layout(), fields_of(fields@)),
+            final(flow).cols.kept().1 == old(flow).cols.kept().1,
+            final(flow).cols.kept().2 == old(flow).cols.kept().2,
+            forall|n: Text| #[trigger]
+                final(flow).cols.kept().0.contains(n) <==> old(flow).cols.kept().0.contains(n)
+                    && (forall|i: int| 0 <= i < fields@.len() ==> (#[trigger] fields@[i]).name@ != n),
+    )]
+    pub(super) fn put(
+        &self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        fields: Vec<Field>,
+        mut own: Vec<(String, Term)>,
+    ) {
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (all, more) = (fields@, own@);
+            let ghost to = fields_of(all);
+        }
+        let mut set: Vec<(String, Term)> = Vec::with_capacity(fields.len());
+        proof! {
+            assert(to.take(0) =~= Seq::empty());
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+            invariant
+                it.seq() == all,
+                to == fields_of(all),
+                flow.plan == was.plan,
+                flow.said == was.said,
+                set@.len() == it.index@,
+                forall|i: int| 0 <= i < set@.len() ==> (#[trigger] set@[i]).0@ == column_of(all[i].name@)
+                    && set@[i].1 == all[i].value,
+                flow.cols.layout() == sets_in(was.cols.layout(), to.take(it.index@ as int)),
+                flow.cols.kept().1 == was.cols.kept().1,
+                flow.cols.kept().2 == was.cols.kept().2,
+                forall|n: Text| #[trigger]
+                    flow.cols.kept().0.contains(n) <==> was.cols.kept().0.contains(n)
+                        && (forall|i: int| 0 <= i < it.index@ ==> (#[trigger] all[i]).name@ != n),
+        ))]
+        for field in fields {
+            proof! {
+                let i = it.index@ as int;
+                assert(to.take(i + 1).drop_last() =~= to.take(i));
+                assert(to.take(i + 1).last() == (all[i].name@, all[i].number));
+            }
+            flow.cols.set(&field.name, field.number);
+            set.push((stored(&field.name), field.value));
+        }
+        set.append(&mut own);
+        proof! { assert(to.take(all.len() as int) =~= to); }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let node = input.map(set);
+        flow.plan = self.placed(node, at);
+        proof! {
+            lemma_put(node.formal(), input.formal(), set@, all, more, self.plans(), was.shape(self.query@),
+                was.cols.kept(), flow.cols.kept(), was.said@, values, does);
+            let made = flow::behind(was.said@, each_by(does));
+            flow.said@ = made;
+            lemma_as_flows(flow.plan.formal(), node.formal(), self.plans(), flow.shape(self.query@), made);
+        }
+    }
+
     /// `field := value`: a column that keeps what it held where there is no value.
     #[verus_spec(
         with Ghost(says): Ghost<flow::Says>
         requires
             old(flow).told(self.query@, self.plans()),
             can_set(old(flow).cols.layout(), name@),
-            flow::apart_from(old(flow).said@.by, column_of(name@)),
             flow::worth_there(self.plans(), self.query@, old(flow).cols.layout(), value, says),
             flow::holds_field(self.plans(), self.query@, old(flow).cols.layout(), says, number),
         ensures
@@ -98,8 +181,8 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost (plans, query, cols) = (self.plans(), self.query@, flow.cols.layout());
             let ghost is = |q: Asked| or_else(says(q), field(q, name@));
+            let ghost given = value;
         }
-        proof_decl! { let ghost given = value; }
         let constant = is_there(&value);
         let value = if constant {
             proof! {
@@ -122,25 +205,27 @@ impl Lowerer<'_> {
             }
             made
         };
-        let set = vec![(stored(name), placed::term(&self.s, value, at))];
+        let one = Field {
+            name: name.to_owned(),
+            value: placed::term(&self.s, value, at),
+            number,
+        };
         proof! {
-            lemma_as_worth(plans, query, cols, set@[0].1, value, is);
-            if exists|x: means::Term| #[trigger] says_term(set@[0].1.formal(), x) {
-                let x = choose|x: means::Term| #[trigger] says_term(set@[0].1.formal(), x);
+            lemma_as_worth(plans, query, cols, one.value, value, is);
+            if exists|x: means::Term| #[trigger] says_term(one.value.formal(), x) {
+                let x = choose|x: means::Term| #[trigger] says_term(one.value.formal(), x);
                 assert(says_term(value.formal(), x));
                 lemma_or_else(plans, query, cols, given, says, name@, number, constant);
             }
+            lemma_assigned(plans, flow.shape(query), flow.cols.kept(), one, says);
         }
-        proof_decl! { let ghost was = *flow; }
-        flow.cols.set(name, number);
-        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
-        let node = input.map(set);
-        flow.plan = self.placed(node, at);
+        let fields = vec![one];
+        let own = Vec::new();
         proof! {
-            let made = flow::behind(was.said@.may, each_by(assigns(name@, says)));
-            lemma_assign_flows(node.formal(), input.formal(), set@, plans, was.shape(query), was.said@.may, name@, number, says);
-            flow.said@ = flow::Said { may: made, by: was.said@.by };
-            lemma_as_flows(flow.plan.formal(), node.formal(), plans, flow.shape(query), made);
+            assert(fields@ =~= seq![one]);
+            assert(own@ =~= Seq::empty());
         }
+        proof_with! { Ghost(flow::fields::alone(is)), Ghost(assigns(name@, says)) }
+        self.put(flow, at, fields, own);
     }
 }
