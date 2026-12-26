@@ -11,10 +11,22 @@
 //! one read a token, which the guards `ahead` say to Verus, so that the rules
 //! terminate. They refuse nothing: no rule guarded so is ever empty.
 //!
-//! Not stated yet ([#5185](https://github.com/opentidehq/opentide/issues/5185)):
-//! a table's source (`source`), an operator (`stage`) and a literal table
-//! (`table_literal`). They are names without a definition here, which
-//! `parser::tabular` is trusted to read.
+//! The rules of the operators are in a file per group, under `grammar/`, and
+//! each is recursive with the expressions: a condition is an expression, and
+//! `toscalar` holds a table. So each rule's measure is the tokens left, and a
+//! rank at one position.
+
+mod graph;
+mod rows;
+mod shapes;
+mod shared;
+mod sources;
+
+pub use graph::*;
+pub use rows::*;
+pub use shapes::*;
+pub use shared::*;
+pub use sources::*;
 
 use crate::parser::expr::{ADDITIVE, AND, MULTIPLICATIVE, OR};
 use crate::parser::reserved::Place;
@@ -186,16 +198,181 @@ pub open spec fn named(t: Seq<Tok>, i: int, place: Place) -> bool {
     any_name(t, i) && !reserved(t, i, place)
 }
 
-// ---- Tables: their sources and operators are not stated yet
-/// The table a pipeline starts with: a name, a call, a group, `print`.
-pub uninterp spec fn source(t: Seq<Tok>, i: int) -> Option<int>;
+// ---- Tables
+/// Whether the source at `i` is an expression, which Kusto reads as a query
+/// (`2 * 3`, `"x"`, `T + 1`, `f(1).a`): a literal or a sign starts one; a name,
+/// a call or a group is one when an operator, a `.` or a test follows it; a
+/// word that starts a table never is.
+pub open spec fn scalar_source(t: Seq<Tok>, i: int) -> bool {
+    if on(t, i, K::STRING) || on(t, i, K::NUMBER) || on(t, i, K::TIMESPAN) || on(
+        t,
+        i,
+        K::TYPED_LITERAL,
+    ) || on(t, i, K::BOOLEAN) || on(t, i, K::NULL_KW) || on(t, i, K::MINUS) || on(t, i, K::PLUS) {
+        true
+    } else if on(t, i, K::DYNAMIC_KW) || on(t, i, K::TOSCALAR_KW) {
+        on(t, i + 1, K::L_PAREN)
+    } else if table_word(t, i) || on(t, i, K::RANGE_KW) {
+        false
+    } else if any_name(t, i) {
+        let named = past_name(t, i);
+        let after = if on(t, named, K::L_PAREN) {
+            after_group(t, named)
+        } else {
+            named
+        };
+        goes_on(t, after) && (after == named || !on(t, after, K::DOT))
+    } else {
+        on(t, i, K::L_PAREN) && goes_on(t, after_group(t, i))
+    }
+}
+
+/// Whether the `range` at `i` starts a table: alone, or before what ends a
+/// source, it is a name (`range | take 1`), and `range on` is one unless a
+/// `from` follows.
+pub open spec fn range_starts(t: Seq<Tok>, i: int) -> bool {
+    i + 1 < t.len() && !(on(t, i + 1, K::L_PAREN) || on(t, i + 1, K::PIPE) || on(
+        t,
+        i + 1,
+        K::SEMICOLON,
+    ) || on(t, i + 1, K::R_PAREN) || on(t, i + 1, K::R_BRACE)) && (!on(t, i + 1, K::ON_KW) || on(
+        t,
+        i + 2,
+        K::FROM_KW,
+    ))
+}
+
+/// The table a pipeline starts with, and what a `join` reads on its right: a
+/// scalar, a group, a source operator, a call or a name. `materialize` is an
+/// error there.
+#[verifier::opaque]
+pub open spec fn source(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 30nat,
+{
+    if scalar_source(t, i) {
+        expr(t, i)
+    } else if on(t, i, K::L_PAREN) {
+        then(t, table(t, i + 1), K::R_PAREN)
+    } else if on(t, i, K::PRINT_KW) {
+        print_(t, i)
+    } else if on(t, i, K::UNION_KW) {
+        union_(t, i)
+    } else if on(t, i, K::DATATABLE_KW) {
+        datatable_(t, i)
+    } else if on(t, i, K::EXTERNALDATA_KW) || on(t, i, K::EXTERNAL_DATA_KW) {
+        externaldata_(t, i)
+    } else if on(t, i, K::RANGE_KW) && range_starts(t, i) {
+        range_(t, i)
+    } else if on(t, i, K::MATERIALIZE_KW) {
+        None
+    } else if on(t, i, K::FIND_KW) {
+        find_(t, i)
+    } else if on(t, i, K::SEARCH_KW) {
+        search_(t, i)
+    } else if any_name(t, i) && on(t, past_name(t, i), K::L_PAREN) {
+        qualified_table(t, i, false)
+    } else {
+        table_name(t, i, !on(t, i + 1, K::ON_KW))
+    }
+}
 
 /// One operator of a pipeline, after its `|`.
-pub uninterp spec fn stage(t: Seq<Tok>, i: int) -> Option<int>;
+#[verifier::opaque]
+pub open spec fn stage(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 29nat,
+{
+    if on(t, i, K::UNION_KW) {
+        union_(t, i)
+    } else if on(t, i, K::RANGE_KW) {
+        range_(t, i)
+    } else if on(t, i, K::WHERE_KW) || on(t, i, K::FILTER_KW) {
+        where_(t, i)
+    } else if on(t, i, K::PROJECT_KW) {
+        project_(t, i)
+    } else if on(t, i, K::PROJECT_AWAY_KW) || on(t, i, K::PROJECT_KEEP_KW) {
+        project_away_(t, i)
+    } else if on(t, i, K::PROJECT_REORDER_KW) {
+        project_reorder_(t, i)
+    } else if on(t, i, K::PROJECT_RENAME_KW) {
+        project_rename_(t, i)
+    } else if on(t, i, K::EXTEND_KW) {
+        extend_(t, i)
+    } else if on(t, i, K::SUMMARIZE_KW) {
+        summarize_(t, i)
+    } else if on(t, i, K::JOIN_KW) || on(t, i, K::LOOKUP_KW) {
+        join_(t, i)
+    } else if on(t, i, K::PARSE_KW) || on(t, i, K::PARSE_WHERE_KW) {
+        parse_(t, i)
+    } else if on(t, i, K::PARSE_KV_KW) {
+        parse_kv_(t, i)
+    } else if on(t, i, K::TAKE_KW) || on(t, i, K::LIMIT_KW) {
+        take_(t, i)
+    } else if on(t, i, K::TOP_KW) {
+        top_(t, i)
+    } else if on(t, i, K::COUNT_KW) {
+        count_(t, i)
+    } else if on(t, i, K::SORT_KW) || on(t, i, K::ORDER_KW) {
+        sort_(t, i)
+    } else if on(t, i, K::MV_EXPAND_KW) || on(t, i, K::MVEXPAND_KW) {
+        mv_expand_(t, i)
+    } else if on(t, i, K::MV_APPLY_KW) {
+        mv_apply_(t, i)
+    } else if on(t, i, K::MAKE_SERIES_KW) {
+        make_series_(t, i)
+    } else if on(t, i, K::EVALUATE_KW) {
+        evaluate_(t, i)
+    } else if on(t, i, K::DISTINCT_KW) {
+        distinct_(t, i)
+    } else if on(t, i, K::RENDER_KW) {
+        render_(t, i)
+    } else if on(t, i, K::SERIALIZE_KW) {
+        serialize_(t, i)
+    } else if on(t, i, K::AS_KW) {
+        as_(t, i)
+    } else if on(t, i, K::TOP_HITTERS_KW) {
+        top_hitters_(t, i)
+    } else if on(t, i, K::REDUCE_KW) {
+        reduce_(t, i)
+    } else if on(t, i, K::TOP_NESTED_KW) {
+        top_nested_(t, i)
+    } else if on(t, i, K::SAMPLE_DISTINCT_KW) {
+        sample_distinct_(t, i)
+    } else if on(t, i, K::FORK_KW) {
+        fork_(t, i)
+    } else if on(t, i, K::FACET_KW) {
+        facet_(t, i)
+    } else if on(t, i, K::PARTITION_KW) {
+        partition_(t, i)
+    } else if on(t, i, K::SCAN_KW) {
+        scan_(t, i)
+    } else if on(t, i, K::SEARCH_KW) {
+        search_(t, i)
+    } else if on(t, i, K::MAKE_GRAPH_KW) {
+        make_graph_(t, i)
+    } else if on(t, i, K::GRAPH_MATCH_KW) {
+        graph_match_(t, i)
+    } else if on(t, i, K::GRAPH_SHORTEST_PATHS_KW) {
+        graph_shortest_paths_(t, i)
+    } else if on(t, i, K::GRAPH_TO_TABLE_KW) {
+        graph_to_table_(t, i)
+    } else if on(t, i, K::GRAPH_MARK_COMPONENTS_KW) {
+        graph_mark_components_(t, i)
+    } else if on(t, i, K::FIND_KW) {
+        find_(t, i)
+    } else if on(t, i, K::INVOKE_KW) || on(t, i, K::GETSCHEMA_KW) || on(t, i, K::SAMPLE_KW) || on(
+        t,
+        i,
+        K::EXTERNALDATA_KW,
+    ) || on(t, i, K::CONSUME_KW) {
+        keyword_(t, i)
+    } else {
+        unknown_(t, i)
+    }
+}
 
 /// `stages: ("|" stage)*`.
 pub open spec fn stages(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i),
+    decreases left(t, i), 0nat,
 {
     if on(t, i, K::PIPE) {
         match stage(t, i + 1) {
@@ -212,10 +389,21 @@ pub open spec fn stages(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 /// `table_literal: datatable | externaldata`.
-pub uninterp spec fn table_literal(t: Seq<Tok>, i: int) -> Option<int>;
+#[verifier::opaque]
+pub open spec fn table_literal(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 3nat,
+{
+    if on(t, i, K::DATATABLE_KW) {
+        datatable_(t, i)
+    } else {
+        externaldata_(t, i)
+    }
+}
 
 /// `table: source stages`, a pipeline.
-pub open spec fn table(t: Seq<Tok>, i: int) -> Option<int> {
+pub open spec fn table(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 31nat,
+{
     match source(t, i) {
         Some(e) => if ahead(t, i, e) {
             stages(t, e)
@@ -717,6 +905,15 @@ pub open spec fn type_word(t: Seq<Tok>, i: int) -> bool {
     on(t, i, K::DYNAMIC_KW) || scalar_type(text(t, i), false)
 }
 
+/// The type in `mv-expand x to typeof(t)`: any name, not only a type's.
+pub open spec fn typeof_name(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::DYNAMIC_KW) || name(t, i) {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
 /// What `typeof` takes, and the `)`: one type, the columns of a table with `*`
 /// among them, or nothing. Any name alone is a type to Kusto's parser.
 pub open spec fn types(t: Seq<Tok>, i: int) -> Option<int> {
@@ -1164,11 +1361,24 @@ pub open spec fn query_group(t: Seq<Tok>, i: int) -> bool {
     table_group(t, i) && !lone_item(t, i)
 }
 
-/// The functions that name another scope's table: `tabular::SCOPES`.
-pub uninterp spec fn scope_name(word: Seq<char>) -> bool;
+/// The name that `word` holds, without its brackets and quotes: `a b` of
+/// `['a b']`. The parser is trusted to read it (`tabular::sources::unquoted`).
+pub uninterp spec fn unquoted(word: Seq<char>) -> Seq<char>;
+
+/// The functions that name another scope's table: `cluster("c")`,
+/// `database("d")`, `workspace("w")`, `app("a")`, and those of Azure Monitor
+/// for a table of Resource Graph (`arg("")`) and of Data Explorer
+/// (`adx("https://…/d")`), spelt in lower case.
+pub open spec fn scope_name(word: Seq<char>) -> bool {
+    let name = unquoted(word);
+    name == "cluster"@ || name == "database"@ || name == "workspace"@ || name == "app"@ || name
+        == "arg"@ || name == "adx"@
+}
 
 /// Whether `word` is `cluster`, bracketed or not.
-pub uninterp spec fn cluster_name(word: Seq<char>) -> bool;
+pub open spec fn cluster_name(word: Seq<char>) -> bool {
+    unquoted(word) == "cluster"@
+}
 
 /// Whether a scope is called at `i`: `database("d")`.
 pub open spec fn scope(t: Seq<Tok>, i: int) -> bool {

@@ -1485,6 +1485,170 @@ fn verdicts(accepted: &[&str], refused: &[&str]) {
     }
 }
 
+/// The edges of `parse-kv`, `facet` and `fork`, with the verdicts of Kusto's
+/// parser: `as`, `by` and each `(` are needed, and each list has its `,` or
+/// none.
+#[test]
+fn parse_kv_facet_and_fork_take_what_their_rules_say() {
+    verdicts(
+        &[
+            "T | parse-kv x as () with (escape=\"a\", regex=\"a\")",
+            "T | facet by a, b with take 1",
+            "T | facet by a with (take 1 | count)",
+            "T | facet by a with take 1 | count",
+            "T | fork a=(count) (take 1) ['b']=(count)",
+        ],
+        &[
+            "T | parse-kv x (a: string)",
+            "T | parse-kv x as (a: string) with (quote=\"a\" escape=\"b\")",
+            "T | parse-kv x as (a: string) with (quote=\"a\",)",
+            "T | facet a",
+            "T | facet by a,",
+            "T | facet by a with",
+            "T | facet by a, with",
+            "T | fork",
+            "T | fork count",
+            "T | fork a (count)",
+            "T | fork a=count",
+            "T | fork (count), (take 1)",
+            "T | fork (count) a",
+            "T | fork kind=(count)",
+        ],
+    );
+}
+
+/// The edges of `reduce`, with the verdicts of Kusto's parser: `by` is needed,
+/// `with` may bring nothing, and its options have their names and their `,`.
+#[test]
+fn reduce_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | reduce by x",
+            "T | reduce kind=source kind=mining by x",
+            "T | reduce by x with",
+            "T | reduce by x with | take 1",
+            "T | reduce by x with threshold=0.1, characters=\"ab\", kind=a",
+        ],
+        &[
+            "T | reduce x",
+            "T | reduce by",
+            "T | reduce by x, y",
+            "T | reduce foo=1 by x",
+            "T | reduce by x with (threshold=0.1)",
+            "T | reduce by x with threshold=0.1 characters=\"ab\"",
+            "T | reduce by x with threshold=0.1,",
+            "T | reduce by x with foo=1",
+            "T | reduce by x with threshold=0.1, foo=1",
+            "T | reduce by x with threshold",
+        ],
+    );
+}
+
+/// The edges of `mv-expand` and `mv-apply`, with the verdicts of Kusto's
+/// parser: `limit` is no column, but `mv-apply` takes `limit =`; `to` takes a
+/// `typeof(...)`; and `mv-apply` needs its `on (...)`.
+#[test]
+fn mv_expand_and_mv_apply_take_what_their_rules_say() {
+    verdicts(
+        &[
+            "T | mvexpand a, x = b limit 1 + 2",
+            "T | mv-expand kind=array bagexpansion=bag with_itemindex=i a",
+            "T | mv-expand kind",
+            "T | mv-expand a to typeof(foo)",
+            "T | mv-expand (a, b) = c",
+            "T | mv-apply a limit 2 on (take 1)",
+            "T | mv-apply x = a to typeof(int), b on (take 1 | count) | count",
+            "T | mv-apply on = a on (take 1)",
+            "T | mv-apply limit = a on (take 1)",
+        ],
+        &[
+            "T | mv-expand",
+            "T | mv-expand a,",
+            "T | mv-expand a b",
+            "T | mv-expand a limit",
+            "T | mv-expand a limit 1, b",
+            "T | mv-expand limit = a",
+            "T | mv-expand to = a",
+            "T | mv-expand a to int",
+            "T | mv-expand a to typeof int",
+            "T | mv-expand a to typeof(int, int)",
+            "T | mv-expand bagexpansion a",
+            "T | mv-expand with_itemindex = kind a",
+            "T | mv-apply a",
+            "T | mv-apply a, on (take 1)",
+            "T | mv-apply on (take 1)",
+            "T | mv-apply limit on (take 1)",
+            "T | mv-apply to = a on (take 1)",
+            "T | mv-apply a limit 2 (take 1)",
+            "T | mv-apply a on take 1",
+            "T | mv-apply a on ()",
+        ],
+    );
+}
+
+/// The edges of `partition`, with the verdicts of Kusto's parser: `by` and one
+/// name, `in` with a list or a call, and a table in braces or operators in
+/// parentheses.
+#[test]
+fn partition_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | partition by a (take 1 | count)",
+            "T | partition by ['a'] (take 1)",
+            "T | partition hint.strategy=native by a { U | take 1 } | count",
+            "T | partition by k in dynamic([1]) { U }",
+            "T | partition by k in f(1) (take 1)",
+        ],
+        &[
+            "T | partition a (take 1)",
+            "T | partition by (take 1)",
+            "T | partition by where (take 1)",
+            "T | partition by a, b (take 1)",
+            "T | partition hint.x=1 by a (take 1)",
+            "T | partition by a",
+            "T | partition by a take 1",
+            "T | partition by a ()",
+            "T | partition by a {}",
+            "T | partition by a { U",
+            "T | partition by k in U (take 1)",
+            "T | partition by k in (1, 2) (take 1)",
+            "T | partition by k in materialize(U) (take 1)",
+            "T | partition by k in dynamic([1])",
+        ],
+    );
+}
+
+/// The edges of `parse`, with the verdicts of Kusto's parser: `with` is needed,
+/// each piece is a string, a `*` or a name an assignment may give, with no `,`
+/// between them, and only a name takes a type.
+#[test]
+fn parse_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | parse x with *",
+            "T | parse x with * \"a\" b:long \"c\" *",
+            "T | parse-where x with \"a\" \"b\" c",
+            "T | parse kind=regex flags=i x with a | count",
+            "T | parse x with ['where']:long title",
+            "T | parse x with a:dynamic",
+        ],
+        &[
+            "T | parse x \"a\"",
+            "T | parse with \"a\"",
+            "T | parse x with \"a\", b",
+            "T | parse x with a:",
+            "T | parse x with a:foo",
+            "T | parse x with \"a\":long",
+            "T | parse x with *:long",
+            "T | parse x with project",
+            "T | parse x with kind",
+            "T | parse x with a, *",
+            "T | parse x with 1",
+            "T | parse hint.x=1 x with a",
+        ],
+    );
+}
+
 #[test]
 fn a_name_in_parentheses_starts_a_value() {
     verdicts(
@@ -1887,6 +2051,33 @@ fn tables_and_error(source: &str) -> (usize, Option<(usize, String)>) {
     (tables.saturating_sub(1), error)
 }
 
+/// `cluster("c")` is followed by a `database(...)`, bracketed or not, and by no other
+/// scope.
+#[test]
+fn the_scope_after_a_cluster_is_a_database() {
+    for database in ["database", "['database']", "[\"database\"]"] {
+        let source = format!("cluster('c').{database}('d').T");
+        assert_eq!(parse(&source).errors, [], "{source}");
+    }
+    for other in [
+        "cluster",
+        "workspace",
+        "app",
+        "Database",
+        "databases",
+        "['databas']",
+        "f",
+    ] {
+        let source = format!("cluster('c').{other}('d').T");
+        let errors = parse(&source).errors;
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(
+            errors[0].message, "expected `database(...)` after `cluster(...)`",
+            "{source}"
+        );
+    }
+}
+
 /// The list of `partition by a in` opens with a `(` (#5480). The verdicts are Kusto's.
 #[test]
 fn a_dynamic_list_of_partition_opens() {
@@ -2078,7 +2269,6 @@ fn the_trusted_reads_of_a_text_are_as_stated() {
         assert!(!expr::literal_of(other, "long"), "{other}");
     }
     let scopes = ["cluster", "database", "workspace", "app", "arg", "adx"];
-    assert_eq!(tabular::SCOPES, scopes);
     for scope in scopes {
         for name in [
             scope.to_owned(),
