@@ -29,6 +29,7 @@ use crate::gathered::{of_parts, of_plans, roots_of_alert};
 use crate::heights::refs;
 #[cfg(verus_keep_ghost)]
 use crate::heights::{are_refs, lemma_heights, lemma_no_heights, ref_to, refers};
+use crate::hours::are_times;
 use crate::module::*;
 use crate::names::Name;
 #[cfg(verus_keep_ghost)]
@@ -250,6 +251,13 @@ fn alert_well(m: &Module, of: &Alert) -> Result<(), Fault> {
     }
     if !matches!(of.schedule.timing, Timing::Stream) && of.schedule.lookback.is_none() {
         return Err(whole("a schedule that is no `stream` needs a `lookback`"));
+    }
+    if let Some(hours) = &of.active {
+        if !are_times(hours) {
+            return Err(whole(
+                "`active` hours start and end at a time of day, `00:00` to `23:59`",
+            ));
+        }
     }
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

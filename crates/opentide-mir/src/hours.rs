@@ -5,6 +5,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{self as formal, second_of};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::{hours_well, is_time_of_day};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, month_days};
@@ -20,10 +22,10 @@ use crate::read::characters;
 use crate::view::{counts_of, date_of as nth_of, dates_of, days_of, hours_list_of, hours_of};
 use crate::zone::clock_of;
 
-/// The second of the day that a text names. `None` for one that is not
-/// `HH:MM`.
+/// The second of the day that a text names. `None` for one that is no `HH:MM`.
 #[verus_spec(r =>
     ensures
+        r is Some <==> is_time_of_day(s@),
         r matches Some(n) ==> n == second_of(s@) && 0 <= n <= 1_000_000,
 )]
 fn minute(s: &str) -> Option<i64> {
@@ -34,6 +36,9 @@ fn minute(s: &str) -> Option<i64> {
     let (Some(hours), Some(minutes)) = (digits(c[0], c[1]), digits(c[3], c[4])) else {
         return None;
     };
+    if c[2] != ':' || hours >= 24 || minutes >= 60 {
+        return None;
+    }
     proof! {
         reveal_with_fuel(digits_value, 3);
         let (a, b) = (s@.take(2), s@.skip(3));
@@ -159,8 +164,42 @@ pub open(crate) spec fn in_hours(of: means::Hours, now: int) -> bool {
 }
 
 } // verus!
+/// Whether hours start and end at times of day.
+#[verus_spec(r =>
+    ensures
+        r == hours_well(hours_list_of(*of)),
+)]
+pub(crate) fn are_times(of: &Vec<Hours>) -> bool {
+    proof! { reveal(hours_well); }
+    proof_decl! { let ghost all = hours_list_of(*of); }
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all == hours_list_of(*of),
+            forall|k: int| 0 <= k < i ==> is_time_of_day((#[trigger] all[k]).from)
+                && is_time_of_day(all[k].to),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! { assert(all[i as int] == hours_of(of@[i as int])); }
+        if minute(of[i].from.as_str()).is_none() || minute(of[i].to.as_str()).is_none() {
+            proof! {
+                reveal(hours_well);
+                assert(!is_time_of_day(all[i as int].from) || !is_time_of_day(all[i as int].to));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Whether these hours have a time in them.
 #[verus_spec(r =>
+    requires
+        is_time_of_day(of.from@),
+        is_time_of_day(of.to@),
     ensures
         match r {
             Ok(r) => r == in_hours(hours_of(*of), now as int),
@@ -198,6 +237,7 @@ fn has_time(of: &Hours, now: i64) -> Result<bool, Ended> {
             Some(of) => Some(hours_list_of(of)),
             None => None,
         },
+        rule.active matches Some(of) ==> hours_well(of),
     ensures
         match r {
             Ok(r) => r == formal::is_active(rule, now as int),
@@ -211,11 +251,14 @@ pub(crate) fn is_active(hours: &Option<Vec<Hours>>, now: i64) -> Result<bool, En
     };
     let mut i: usize = 0;
     proof_decl! { let ghost all = hours_list_of(*hours); }
+    proof! { reveal(hours_well); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= hours@.len(),
             all == hours_list_of(*hours),
             rule.active == Some(all),
+            forall|k: int| 0 <= k < all.len() ==> is_time_of_day((#[trigger] all[k]).from)
+                && is_time_of_day(all[k].to),
             forall|k: int| 0 <= k < i ==> !in_hours(#[trigger] all[k], now as int),
         decreases hours@.len() - i,
     ))]
