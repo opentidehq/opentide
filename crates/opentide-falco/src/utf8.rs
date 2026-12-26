@@ -5,6 +5,8 @@
 
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
+use opentide_core::falco::chars_at;
+#[cfg(verus_keep_ghost)]
 use vstd::utf8::{
     char_is_scalar, char_u32_cast, decode_first_codepoint, decode_first_scalar, encode_scalar,
     encode_utf8, encode_utf8_concat, encode_utf8_first_scalar, encode_utf8_push,
@@ -217,11 +219,6 @@ pub(crate) proof fn lemma_byte_before(t: Seq<char>, k: int)
 /// Bytes `p..p + n.len()` of `b` are `n`.
 pub(crate) open spec fn bytes_at(b: Seq<u8>, n: Seq<u8>, p: int) -> bool {
     0 <= p && p + n.len() <= b.len() && b.subrange(p, p + n.len()) == n
-}
-
-/// Characters `k..k + n.len()` of `t` are `n`.
-pub(crate) open spec fn chars_at(t: Seq<char>, n: Seq<char>, k: int) -> bool {
-    0 <= k && k + n.len() <= t.len() && t.subrange(k, k + n.len()) == n
 }
 
 /// A text's encoding that starts with a text's encoding starts with that

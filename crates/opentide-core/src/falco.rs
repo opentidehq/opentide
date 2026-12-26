@@ -169,18 +169,18 @@ fn delimiter(ch: char) -> bool {
         r == chars_at(text@, name@, at as int),
 )]
 fn stands_at(text: &[char], name: &[char], at: usize) -> bool {
+    let (_, rest) = text.split_at(at);
     let mut k = 0;
-    let len = text.len();
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             k <= name@.len(),
-            len == text@.len(),
-            at + name@.len() <= len,
+            rest@ == text@.skip(at as int),
+            at + name@.len() <= text@.len(),
             forall|j: int| 0 <= j < k ==> text@[at + j] == name@[j],
         decreases name@.len() - k,
     ))]
     while k < name.len() {
-        if text[at + k] != name[k] {
+        if rest[k] != name[k] {
             proof! {
                 assert(text@.subrange(at as int, at + name@.len())[k as int] == text@[at + k]);
             }
@@ -1760,6 +1760,13 @@ pub proof fn lemma_step(
             let kept = kept_before(out, sub.len() == 0);
             let stop = behind(out, t, end, sub.len() == 0);
             let now = written_at(kept, sub);
+            &&& stands_alone(u, at, at + n.len()) == alone
+            &&& alone ==> {
+                let (first, last) = bounds(u, at, n.len() as int, sub.len() == 0);
+                &&& replaced(u, first, last, sub) == now + t.skip(stop)
+                &&& written_at(u.take(first), sub) == now
+                &&& first + sub.len() + 2 == now.len() + if kept.len() > 0 { 0int } else { 1int }
+            }
             &&& alone ==> end <= stop <= t.len() && resolve_from(u, n, sub, from) == resolve_from(
                 now + t.skip(stop),
                 n,
