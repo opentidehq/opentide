@@ -1179,10 +1179,12 @@ pub(super) fn written(steps: &[Step]) -> String {
     out
 }
 
+#[verus_spec]
 fn call(name: &str, args: Vec<Term>) -> Term {
     Term::call(name, args)
 }
 
+#[verus_spec]
 fn empty_list() -> Term {
     call("list", Vec::new())
 }
@@ -2348,14 +2350,150 @@ pub(super) struct Input {
     /// Where the query first names it.
     pub at: ByteSpan,
     /// What is set and unnested at each depth.
-    depths: Vec<Level>,
-    names: BTreeSet<String>,
+    pub(super) depths: Vec<Level>,
     /// The paths the reference has to carry.
     pub table: BTreeSet<String>,
     /// The columns with a zero value, and that value.
     pub zeros: Vec<(String, Term)>,
 }
 
+verus! {
+
+/// Whether an input has a column of this name: one it sets, or one that an
+/// unnesting of its makes.
+pub(super) open spec fn has(input: Input, name: Seq<char>) -> bool {
+    exists|d: int|
+        0 <= d < input.depths@.len() && (sets(#[trigger] input.depths@[d], name) || unnests(
+            input.depths@[d],
+            name,
+        ))
+}
+
+pub(super) open spec fn sets(level: Level, name: Seq<char>) -> bool {
+    exists|k: int| 0 <= k < level.0@.len() && (#[trigger] level.0@[k]).0@ == name
+}
+
+pub(super) open spec fn unnests(level: Level, name: Seq<char>) -> bool {
+    exists|k: int| 0 <= k < level.1@.len() && (#[trigger] level.1@[k]).1@ == name
+}
+
+/// Whether all that one level has, another has in the same place.
+pub(super) open spec fn level_extends(old: Level, new: Level) -> bool {
+    &&& old.0@.len() <= new.0@.len() && new.0@.take(old.0@.len() as int) == old.0@
+    &&& old.1@.len() <= new.1@.len() && new.1@.take(old.1@.len() as int) == old.1@
+}
+
+/// Whether an input is another with more columns: the same variable and source,
+/// and every column where it was.
+pub(super) open spec fn input_extends(old: Input, new: Input) -> bool {
+    &&& new.var == old.var && new.shown == old.shown && new.source == old.source && new.at == old.at
+    &&& old.depths@.len() <= new.depths@.len()
+    &&& forall|d: int|
+        0 <= d < old.depths@.len() ==> level_extends(#[trigger] old.depths@[d], new.depths@[d])
+}
+
+pub(super) proof fn lemma_extends_refl(of: Input)
+    ensures
+        input_extends(of, of),
+{
+    assert forall|d: int| 0 <= d < of.depths@.len() implies level_extends(
+        #[trigger] of.depths@[d],
+        of.depths@[d],
+    ) by {
+        let level = of.depths@[d];
+        assert(level.0@.take(level.0@.len() as int) =~= level.0@);
+        assert(level.1@.take(level.1@.len() as int) =~= level.1@);
+    }
+}
+
+pub(super) proof fn lemma_extends_trans(a: Input, b: Input, c: Input)
+    requires
+        input_extends(a, b),
+        input_extends(b, c),
+    ensures
+        input_extends(a, c),
+{
+    assert forall|d: int| 0 <= d < a.depths@.len() implies level_extends(
+        #[trigger] a.depths@[d],
+        c.depths@[d],
+    ) by {
+        let (x, y, z) = (a.depths@[d], b.depths@[d], c.depths@[d]);
+        assert(level_extends(x, y));
+        assert(level_extends(b.depths@[d], c.depths@[d]));
+        assert(z.0@.take(x.0@.len() as int) =~= z.0@.take(y.0@.len() as int).take(x.0@.len() as int));
+        assert(z.1@.take(x.1@.len() as int) =~= z.1@.take(y.1@.len() as int).take(x.1@.len() as int));
+    }
+}
+
+/// An input with the same columns is one with no fewer.
+pub(super) proof fn lemma_other_columns(old: Input, new: Input)
+    requires
+        new.depths == old.depths,
+        new.var == old.var,
+        new.shown == old.shown,
+        new.source == old.source,
+        new.at == old.at,
+    ensures
+        input_extends(old, new),
+{
+    lemma_extends_refl(old);
+    assert forall|d: int| 0 <= d < old.depths@.len() implies level_extends(
+        #[trigger] old.depths@[d],
+        new.depths@[d],
+    ) by {
+        assert(level_extends(old.depths@[d], old.depths@[d]));
+    }
+}
+
+/// An input keeps every name it has.
+pub(super) proof fn lemma_has_kept(old: Input, new: Input, name: Seq<char>)
+    requires
+        input_extends(old, new),
+        has(old, name),
+    ensures
+        has(new, name),
+{
+    let d = choose|d: int|
+        0 <= d < old.depths@.len() && (sets(#[trigger] old.depths@[d], name) || unnests(
+            old.depths@[d],
+            name,
+        ));
+    let (x, y) = (old.depths@[d], new.depths@[d]);
+    assert(level_extends(x, y));
+    if sets(x, name) {
+        let k = choose|k: int| 0 <= k < x.0@.len() && (#[trigger] x.0@[k]).0@ == name;
+        assert(y.0@.take(x.0@.len() as int)[k] == y.0@[k]);
+        assert(y.0@[k].0@ == name);
+        assert(sets(y, name));
+    } else {
+        let k = choose|k: int| 0 <= k < x.1@.len() && (#[trigger] x.1@[k]).1@ == name;
+        assert(y.1@.take(x.1@.len() as int)[k] == y.1@[k]);
+        assert(y.1@[k].1@ == name);
+        assert(unnests(y, name));
+    }
+}
+
+/// The name of the column of a path: what the query writes, and, where the
+/// path ends in a list that is unnested, the element of it.
+pub(super) open spec fn column_name(steps: Seq<meaning::Step>, whole: bool) -> Seq<char> {
+    let name = spelled_path(steps.map_values(|s: meaning::Step| typed_as_written(s)));
+    if ends_repeated(steps) && !whole {
+        "$element."@ + name
+    } else {
+        name
+    }
+}
+
+/// A typed step as the query wrote it.
+pub(super) open spec fn typed_as_written(step: meaning::Step) -> meaning::Written {
+    match step {
+        meaning::Step::Field(name, _) => meaning::Written::Name(name),
+        meaning::Step::Index(n) => meaning::Written::Number(n),
+        meaning::Step::Label(key) | meaning::Step::Key(key) => meaning::Written::Key(key),
+    }
+}
+
+} // verus!
 /// The repeated levels of a path read under `any` or `all`.
 #[verus_verify]
 pub(super) struct Quantified {
@@ -2365,6 +2503,7 @@ pub(super) struct Quantified {
     pub zero: Zero,
 }
 
+#[verus_verify]
 impl Input {
     pub(super) fn new(var: &str, source: Source, at: ByteSpan) -> Self {
         Self {
@@ -2373,37 +2512,145 @@ impl Input {
             source,
             at,
             depths: vec![(Vec::new(), Vec::new())],
-            names: BTreeSet::new(),
             table: BTreeSet::new(),
             zeros: Vec::new(),
         }
     }
 
+    /// Sets a column at a depth, unless one of that name is set there.
+    #[verus_spec(
+        ensures
+            input_extends(*old(self), *final(self)),
+            final(self).depths@.len() > depth,
+            sets(final(self).depths@[depth as int], name@),
+    )]
     fn set(&mut self, depth: usize, name: &str, term: Term) {
-        if !self.names.insert(format!("{depth}\u{0}{name}")) {
-            return;
+        self.reach(depth);
+        proof_decl! { let ghost reached = *self; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == reached,
+                input_extends(*old(self), *self),
+                depth < self.depths@.len(),
+                i <= self.depths@[depth as int].0@.len(),
+            decreases self.depths@[depth as int].0@.len() - i,
+        ))]
+        while i < self.depths[depth].0.len() {
+            if self.depths[depth].0[i].0.as_str() == name {
+                return;
+            }
+            i += 1;
         }
-        while self.depths.len() <= depth {
-            self.depths.push((Vec::new(), Vec::new()));
-        }
-        if let Some((set, _)) = self.depths.get_mut(depth) {
-            set.push((name.to_owned(), term));
+        let column = (name.to_owned(), term);
+        proof_decl! { let ghost before = *self; }
+        self.depths[depth].0.push(column);
+        proof! {
+            let (x, y) = (before.depths@[depth as int], self.depths@[depth as int]);
+            assert(y.0@.last().0@ == name@);
+            assert(sets(y, name@));
+            assert(y.0@.take(x.0@.len() as int) =~= x.0@);
+            assert(y.1@.take(x.1@.len() as int) =~= x.1@);
+            assert(level_extends(x, y));
+            assert(input_extends(before, *self)) by {
+                assert forall|d: int| 0 <= d < before.depths@.len() implies level_extends(
+                    #[trigger] before.depths@[d],
+                    self.depths@[d],
+                ) by {
+                    if d != depth {
+                        let level = before.depths@[d];
+                        assert(level.0@.take(level.0@.len() as int) =~= level.0@);
+                        assert(level.1@.take(level.1@.len() as int) =~= level.1@);
+                    }
+                }
+            }
+            lemma_extends_trans(*old(self), before, *self);
         }
     }
 
-    fn unnest(&mut self, depth: usize, list: &str, element: &str) {
+    /// Makes the levels up to a depth.
+    #[verus_spec(
+        ensures
+            input_extends(*old(self), *final(self)),
+            final(self).depths@.len() > depth,
+    )]
+    fn reach(&mut self, depth: usize) {
+        proof! { lemma_extends_refl(*self); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                input_extends(*old(self), *self),
+            decreases
+                depth + 1 - self.depths@.len(),
+        ))]
         while self.depths.len() <= depth {
+            proof_decl! { let ghost before = *self; }
             self.depths.push((Vec::new(), Vec::new()));
+            proof! {
+                assert(input_extends(before, *self)) by {
+                    assert forall|d: int| 0 <= d < before.depths@.len() implies level_extends(
+                        #[trigger] before.depths@[d],
+                        self.depths@[d],
+                    ) by {
+                        let level = before.depths@[d];
+                        assert(level.0@.take(level.0@.len() as int) =~= level.0@);
+                        assert(level.1@.take(level.1@.len() as int) =~= level.1@);
+                    }
+                }
+                lemma_extends_trans(*old(self), before, *self);
+            }
         }
-        if let Some((_, lists)) = self.depths.get_mut(depth)
-            && !lists.iter().any(|(l, _)| l == list)
-        {
-            lists.push((list.to_owned(), element.to_owned()));
+    }
+
+    /// Unnests a list at a depth, as the elements of this name, unless it is
+    /// unnested there.
+    #[verus_spec(
+        ensures
+            input_extends(*old(self), *final(self)),
+    )]
+    fn unnest(&mut self, depth: usize, list: &str, element: &str) {
+        self.reach(depth);
+        proof_decl! { let ghost reached = *self; }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == reached,
+                input_extends(*old(self), *self),
+                depth < self.depths@.len(),
+                i <= self.depths@[depth as int].1@.len(),
+            decreases self.depths@[depth as int].1@.len() - i,
+        ))]
+        while i < self.depths[depth].1.len() {
+            if self.depths[depth].1[i].0.as_str() == list {
+                return;
+            }
+            i += 1;
+        }
+        let made = (list.to_owned(), element.to_owned());
+        proof_decl! { let ghost before = *self; }
+        self.depths[depth].1.push(made);
+        proof! {
+            assert(input_extends(before, *self)) by {
+                assert forall|d: int| 0 <= d < before.depths@.len() implies level_extends(
+                    #[trigger] before.depths@[d],
+                    self.depths@[d],
+                ) by {
+                    let (x, y) = (before.depths@[d], self.depths@[d]);
+                    assert(y.0@.take(x.0@.len() as int) =~= x.0@);
+                    assert(y.1@.take(x.1@.len() as int) =~= x.1@);
+                }
+            }
+            lemma_extends_trans(*old(self), before, *self);
         }
     }
 
     /// A column of this input, once the zero values and the unnesting of
     /// `path` are in place. `whole` keeps the last field's list as one value.
+    #[verus_spec(r =>
+        ensures
+            input_extends(*old(self), *final(self)),
+            r@ == column_name(steps_of(path.steps@), whole),
+            has(*final(self), r@),
+    )]
     pub(super) fn read(
         &mut self,
         profile: &Profile,
@@ -2413,43 +2660,110 @@ impl Input {
     ) -> String {
         let mut element: Option<String> = None;
         let (mut depth, mut from) = (0, 0);
-        let last = path.steps.len().saturating_sub(1);
-        for (i, step) in path.steps.iter().enumerate() {
-            let Step::Field { repeated: true, .. } = step else {
+        let mut i = 0;
+        proof! { lemma_extends_refl(*self); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant_except_break
+                i <= path.steps@.len(),
+                depth <= i,
+                from <= i,
+                input_extends(*old(self), *self),
+                element matches Some(made) ==> from > 0 && ends_repeated(
+                    steps_of(path.steps@.take(from as int)),
+                ) && made@ == "$element."@ + spelled_path(shapes(path.steps@.take(from as int))),
+                element is None ==> from == 0,
+                from == 0 || element is Some,
+                whole && from > 0 ==> from < path.steps@.len(),
+                forall|k: int| from <= k < i ==> !#[trigger] unnested(path.steps@, k, whole),
+            ensures
+                from <= path.steps@.len(),
+                input_extends(*old(self), *self),
+                element matches Some(made) ==> from > 0 && ends_repeated(
+                    steps_of(path.steps@.take(from as int)),
+                ) && made@ == "$element."@ + spelled_path(shapes(path.steps@.take(from as int))),
+                element is None ==> from == 0,
+                whole && from > 0 ==> from < path.steps@.len(),
+                forall|k: int| from <= k < path.steps@.len() ==> !#[trigger] unnested(
+                    path.steps@,
+                    k,
+                    whole,
+                ),
+            decreases path.steps@.len() - i,
+        ))]
+        while i < path.steps.len() {
+            if !matches!(path.steps[i], Step::Field { repeated: true, .. }) {
+                i += 1;
                 continue;
-            };
-            if whole && i == last {
+            }
+            if whole && i + 1 == path.steps.len() {
                 break;
             }
-            let shown = written(path.steps.get(..=i).unwrap_or_default());
+            let shown = written(path.steps.split_at(i + 1).0);
             let column = if element.is_none() {
                 shown.clone()
             } else {
-                format!("$list.{shown}")
+                joined("$list.", shown.as_str())
             };
-            let value = value_of(
-                element.as_deref(),
-                path.steps.get(from..=i).unwrap_or_default(),
-                at,
-            );
+            let part = path.steps.split_at(i + 1).0.split_at(from).1;
+            let value = match &element {
+                Some(element) => value_of(Some(element.as_str()), part, at),
+                None => value_of(None, part, at),
+            };
             let value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
-            self.set(depth, &column, value);
-            let made = format!("$element.{shown}");
-            self.unnest(depth, &column, &made);
+            proof_decl! { let ghost before = *self; }
+            self.set(depth, column.as_str(), value);
+            let made = joined("$element.", shown.as_str());
+            proof_decl! { let ghost middle = *self; }
+            self.unnest(depth, column.as_str(), made.as_str());
+            proof! {
+                lemma_extends_trans(*old(self), before, middle);
+                lemma_extends_trans(*old(self), middle, *self);
+                let head = path.steps@.take(i + 1);
+                assert(steps_of(head).last() == step_of(path.steps@[i as int]));
+                assert(ends_repeated(steps_of(head)));
+            }
             element = Some(made);
             depth += 1;
             from = i + 1;
+            i += 1;
         }
-        let rest = path.steps.get(from..).unwrap_or_default();
+        let rest = path.steps.split_at(from).1;
+        proof! {
+            let all = steps_of(path.steps@);
+            assert(all.map_values(|s: meaning::Step| typed_as_written(s)) =~= shapes(path.steps@));
+            assert(path.steps@.take(path.steps@.len() as int) =~= path.steps@);
+            // The path ends in an unnested list exactly where nothing is left.
+            if ends_repeated(all) && !whole {
+                let last = path.steps@.len() - 1;
+                assert(all.last() == step_of(path.steps@[last]));
+                assert(unnested(path.steps@, last, whole));
+                assert(from == path.steps@.len());
+            }
+            if from == path.steps@.len() && from > 0 {
+                assert(steps_of(path.steps@.take(from as int)) == all);
+            }
+        }
         let (name, value) = match &element {
-            Some(element) if rest.is_empty() => {
-                (element.clone(), Term::field(element, None).at(at, &[]))
-            }
-            element => {
-                let shown = written(&path.steps);
-                (shown, value_of(element.as_deref(), rest, at))
-            }
+            Some(element) if rest.is_empty() => (
+                element.clone(),
+                Term::field(element.as_str(), None).at(at, &[]),
+            ),
+            Some(element) => (
+                written(path.steps.as_slice()),
+                value_of(Some(element.as_str()), rest, at),
+            ),
+            None => (written(path.steps.as_slice()), value_of(None, rest, at)),
         };
+        proof! {
+            let all = steps_of(path.steps@);
+            if element is Some && rest@.len() == 0 {
+                assert(from == path.steps@.len());
+                assert(ends_repeated(all));
+                // A whole read stops before the last list.
+                assert(!whole);
+            }
+            assert(name@ == column_name(all, whole));
+        }
         // A data table is not the UDM schema: its rows have their columns, so
         // nothing is filled in.
         let zero = if matches!(self.source, Source::Table(_)) {
@@ -2461,15 +2775,49 @@ impl Input {
         };
         let value = match zero {
             Some(zero) => {
-                self.zeros.push((name.clone(), zero.again()));
+                let filled = (name.clone(), zero.again());
+                proof_decl! { let ghost before = *self; }
+                self.zeros.push(filled);
+                proof! {
+                    lemma_other_columns(before, *self);
+                    lemma_extends_trans(*old(self), before, *self);
+                }
                 call("coalesce", vec![value, zero]).at(at, &[])
             }
             None => value,
         };
-        self.set(depth, &name, value);
+        proof_decl! { let ghost before = *self; }
+        self.set(depth, name.as_str(), value);
+        proof! {
+            lemma_extends_trans(*old(self), before, *self);
+            assert(sets(self.depths@[depth as int], name@));
+            assert(has(*self, name@));
+        }
         name
     }
+}
 
+/// A prefix and a name.
+#[verus_spec(r =>
+    ensures
+        r@ == prefix@ + name@,
+)]
+fn joined(prefix: &str, name: &str) -> String {
+    let mut out = prefix.to_owned();
+    out.push_str(name);
+    out
+}
+
+verus! {
+
+/// Whether the step at `k` is a list that a read unnests.
+spec fn unnested(steps: Seq<Step>, k: int, whole: bool) -> bool {
+    &&& steps[k] matches Step::Field { repeated: true, .. }
+    &&& !(whole && k + 1 == steps.len())
+}
+
+} // verus!
+impl Input {
     /// The column that has each value of several fields in a copy of the event
     /// of its own: `group(principal.ip, target.ip)`.
     pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
