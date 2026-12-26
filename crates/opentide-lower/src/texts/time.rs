@@ -503,14 +503,23 @@ fn offset(s: &[char]) -> Option<i64> {
         return None;
     }
     let colons = many > 3 && s[3] == ':';
-    if colons && !(many == 6 || many == 9) || !colons && !(many == 3 || many == 5 || many == 7) {
+    let shaped = if colons {
+        many == 6 || many == 9
+    } else {
+        many == 3 || many == 5 || many == 7
+    };
+    if !shaped {
         return None;
     }
     // Where the minutes and the seconds stand, and the longest zone with no seconds.
     let (at_minutes, at_seconds, short) = if colons { (4, 7, 6) } else { (3, 5, 5) };
     proof! { reveal_with_fuel(tens, 3); }
     let hours = number(s, 1, 2)?;
-    let minutes = if many > 3 { number(s, at_minutes, 2)? } else { 0 };
+    let minutes = if many > 3 {
+        number(s, at_minutes, 2)?
+    } else {
+        0
+    };
     let seconds = if many > short {
         if colons && s[6] != ':' {
             return None;
@@ -715,7 +724,9 @@ pub(crate) fn dated(text: &str) -> bool {
         return false;
     }
     let rounded = many >= 6 && s[4] == '|' && s[5] == '|';
-    let month = many >= 7 && s[4] == '-' && number(s, 5, 2).is_some()
+    let month = many >= 7
+        && s[4] == '-'
+        && number(s, 5, 2).is_some()
         && (many == 7 || s[7] == '-' || s[7] == '|');
     rounded || month
 }
@@ -790,7 +801,11 @@ fn one_move(s: &[char], at: usize) -> Option<(bool, i64, usize)> {
         assert(text.skip(end - at + 1) =~= s@.skip(end + 1));
     }
     // A number that 64 bits do not hold is past what 32 bits do.
-    let count = if end == at + 1 { 1 } else { whole(s, at + 1, end)? };
+    let count = if end == at + 1 {
+        1
+    } else {
+        whole(s, at + 1, end)?
+    };
     if count > 0x7fff_ffff {
         return None;
     }
@@ -888,4 +903,295 @@ pub(crate) fn iso(text: &str) -> Option<String> {
         assert(s@.subrange(0, s@.len() as int) =~= s@);
     }
     Some(part(s.as_slice(), 0, s.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: i64 = 1_000_000_000;
+    const DAY: i64 = 86_400 * SECOND;
+    /// The start of 2024-03-06.
+    const SIXTH: i64 = 1_709_683_200 * SECOND;
+    /// 10:17:36 of that day.
+    const AT: i64 = 1_709_720_256 * SECOND;
+
+    #[test]
+    fn an_instant_is_read_as_elasticsearch_reads_it() {
+        let hour = SIXTH + 36_000 * SECOND;
+        for (text, at) in [
+            ("1970", 0),
+            ("1970-02", 31 * DAY),
+            ("1970-01-02", DAY),
+            ("2024", 1_704_067_200 * SECOND),
+            ("2024-03", 1_709_251_200 * SECOND),
+            ("2024-03-06", SIXTH),
+            ("2024-03-06T", SIXTH),
+            ("2024-03-06T10", hour),
+            ("2024-03-06T10:17", hour + 1_020 * SECOND),
+            ("2024-03-06T10:17:36", AT),
+            ("2024-03-06T10:17:36.1", AT + 100_000_000),
+            ("2024-03-06T10:17:36,5", AT + 500_000_000),
+            ("2024-03-06T10:17:36.012", AT + 12_000_000),
+            ("2024-03-06T10:17:36.123456789", AT + 123_456_789),
+            ("2024-03-06T23:59:59", SIXTH + DAY - SECOND),
+            ("2024-03-06T10Z", hour),
+            ("2024-03-06T10+01", hour - 3_600 * SECOND),
+            ("2024-03-06T10-01", hour + 3_600 * SECOND),
+            ("2024-03-06T10+0130", hour - 5_400 * SECOND),
+            ("2024-03-06T10+01:30", hour - 5_400 * SECOND),
+            ("2024-03-06T10+013015", hour - 5_415 * SECOND),
+            ("2024-03-06T10-01:30:15", hour + 5_415 * SECOND),
+            ("2024-03-06T10+00:59:59", hour - 3_599 * SECOND),
+            ("2024-03-06T10+18:00", hour - 64_800 * SECOND),
+            ("2024-03-06T10-18:00:00", hour + 64_800 * SECOND),
+            ("2024-02-29", 1_709_164_800 * SECOND),
+            ("2000-02-29", 951_782_400 * SECOND),
+            ("2262-04-11T23:47:16.854775807Z", i64::MAX),
+            ("1677-09-21T00:12:43.145224192Z", i64::MIN),
+        ] {
+            assert_eq!(instant(text), Some(at), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_elasticsearch_refuses_is_no_instant() {
+        for text in [
+            "",
+            "202",
+            "20240306",
+            "24-03-06",
+            "2024-3-06",
+            "2024-03-6",
+            "2024/03-06",
+            "2024-03/06",
+            "x024-03-06",
+            "2024-x3-06",
+            "2024-03-x6",
+            "+2024-03-06",
+            "now-1d",
+            "1709720256",
+            "2024-00",
+            "2024-13",
+            "2024-03-00",
+            "2024-03-32",
+            "2024-04-31",
+            "2023-02-29",
+            "2300-02-29",
+            "2024-03T",
+            "2024T10",
+            "2024-03-06 10:17:36",
+            "2024-03-06t10",
+            "2024-03-06T10z",
+            "2024-03-06TZ",
+            "2024-03-06T1",
+            "2024-03-06Tx0",
+            "2024-03-06T24",
+            "2024-03-06T10:1",
+            "2024-03-06T10x17",
+            "2024-03-06T10:x7",
+            "2024-03-06T10:60",
+            "2024-03-06T10:17x36",
+            "2024-03-06T10:17:x6",
+            "2024-03-06T10:17:60",
+            "2024-03-06T10.5",
+            "2024-03-06T10:17.5",
+            "2024-03-06T10:17:36x1",
+            "2024-03-06T10:17:36.",
+            "2024-03-06T10:17:36.x",
+            "2024-03-06T10:17:36.1234567890",
+            "2024-03-06T10+1",
+            "2024-03-06T10+010",
+            "2024-03-06T10+x1",
+            "2024-03-06T10+01x0",
+            "2024-03-06T10+01:x0",
+            "2024-03-06T10+01:0015",
+            "2024-03-06T10+01:00:3",
+            "2024-03-06T10+01:00.15",
+            "2024-03-06T10+01:00:x5",
+            "2024-03-06T10+0100:00",
+            "2024-03-06T10+01:60",
+            "2024-03-06T10+01:00:60",
+            "2024-03-06T10+18:00:01",
+            "2024-03-06T10+19",
+            "2024-03-06T10Z0",
+            "2262-04-11T23:47:16.854775808Z",
+            "1677-09-21T00:12:43.145224191Z",
+        ] {
+            assert_eq!(instant(text), None, "{text}");
+        }
+    }
+
+    /// The span of a date, or whether it is after what a module writes.
+    fn times(text: &str) -> Option<Result<(i64, i64), bool>> {
+        date(text).map(|date| match date {
+            Date::Span(from, to) => Ok((from, to)),
+            Date::Beyond(after) => Err(after),
+        })
+    }
+
+    #[test]
+    fn a_date_is_all_that_it_leaves_unsaid() {
+        let hour = SIXTH + 36_000 * SECOND;
+        let minute = hour + 1_020 * SECOND;
+        for (text, from, width) in [
+            ("2024", 1_704_067_200 * SECOND, DAY),
+            ("2024-03", 1_709_251_200 * SECOND, DAY),
+            ("2024-03-06", SIXTH, DAY),
+            ("2024-03-06T", SIXTH, DAY),
+            ("2024-03-06T10", hour, 3_600 * SECOND),
+            ("2024-03-06T10+01:00", hour - 3_600 * SECOND, 3_600 * SECOND),
+            ("2024-03-06T10:17", minute, 60 * SECOND),
+            ("2024-03-06T10:17Z", minute, 60 * SECOND),
+            ("2024-03-06T10:17:36", AT, SECOND),
+            ("2024-03-06T10:17:36-00:00", AT, SECOND),
+            ("2024-03-06T10:17:36.1", AT + 100_000_000, 1_000_000),
+            ("2024-03-06T10:17:36.1239999", AT + 123_000_000, 1_000_000),
+            ("1969-12-31T23:59:59.9999999", -1_000_000, 1_000_000),
+            (
+                "2262-04-11T23:47:16.853Z",
+                9_223_372_036_853_000_000,
+                1_000_000,
+            ),
+            (
+                "1677-09-21T00:12:43.146Z",
+                -9_223_372_036_854_000_000,
+                1_000_000,
+            ),
+        ] {
+            assert_eq!(times(text), Some(Ok((from, from + width))), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_date_past_64_bits_is_beyond_or_not_read() {
+        for (text, read) in [
+            ("9999-12-31", Some(Err(true))),
+            ("2262-04-12", Some(Err(true))),
+            ("2262-04-11T23:47:16.855Z", Some(Err(true))),
+            ("2262-04-11T23:47:16.854Z", None),
+            ("2262-04-11", None),
+            ("1677-09-21", None),
+            ("1677-09-21T00:12:43.145Z", None),
+            ("1677-09-21T00:12:43.144Z", Some(Err(false))),
+            ("1677-09-20", Some(Err(false))),
+            ("0000-01-01T10:00:00Z", Some(Err(false))),
+            ("9999-13-31", None),
+            ("now", None),
+        ] {
+            assert_eq!(times(text), read, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_text_looks_like_a_date() {
+        for text in [
+            "now",
+            "now/d",
+            "now-1M",
+            "now+1d",
+            "now|x",
+            "2024||",
+            "2024||/y",
+            "2024-03",
+            "2024-13",
+            "2024-03-06",
+            "2024-03|",
+            "2024-03-06||+1d",
+        ] {
+            assert!(dated(text), "{text}");
+        }
+        for text in [
+            "", "no", "nowhere", "now1", "nxw", "noq", "new-1d", "2024", "202||x", "20244||",
+            "2024|x", "2024x|", "2024|x|", "2024-1", "2024-a1", "2024-1a", "2024-abc", "2024-031",
+            "2024/03", "x024-03", "10-20", "4624",
+        ] {
+            assert!(!dated(text), "{text}");
+        }
+    }
+
+    /// What moves the time of the run, where a text speaks of it.
+    fn moved(text: &str) -> Option<Option<Vec<(bool, i64)>>> {
+        match moves(text) {
+            Moves::None => None,
+            Moves::Unread => Some(None),
+            Moves::By(by) => Some(Some(by)),
+        }
+    }
+
+    #[test]
+    fn date_math_moves_the_time_of_the_run() {
+        for (text, by) in [
+            ("now", vec![]),
+            ("now-m", vec![(false, 60 * SECOND)]),
+            ("now+1s", vec![(true, SECOND)]),
+            ("now-1h", vec![(false, 3_600 * SECOND)]),
+            ("now-1H", vec![(false, 3_600 * SECOND)]),
+            ("now+2d", vec![(true, 2 * DAY)]),
+            ("now-1w", vec![(false, 7 * DAY)]),
+            (
+                "now-15m+30s",
+                vec![(false, 900 * SECOND), (true, 30 * SECOND)],
+            ),
+            ("now-2147483647s", vec![(false, 2_147_483_647 * SECOND)]),
+        ] {
+            assert_eq!(moved(text), Some(Some(by)), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_date_math_is_not_read() {
+        for text in [
+            "nowhere",
+            "now/d",
+            "now-1M",
+            "now-1y",
+            "now-1d/d",
+            "now-",
+            "now+",
+            "now-5",
+            "now5m",
+            "now*5m",
+            "now-1s-",
+            "now-1s1m",
+            "now-2147483648s",
+            "now-99999999999999999999s",
+            "now-2147483647w",
+        ] {
+            assert_eq!(moved(text), Some(None), "{text}");
+        }
+        for text in ["", "no", "new-1d", "NOW", "2024"] {
+            assert_eq!(moved(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_million_moves_are_read() {
+        let text = format!("now{}", "-1s".repeat(1_000_000));
+        assert_eq!(moved(&text).flatten().map(|by| by.len()), Some(1_000_000));
+    }
+
+    #[test]
+    fn graylog_has_one_format_of_times() {
+        assert_eq!(
+            iso("2024-03-06 10:17:36.123").as_deref(),
+            Some("2024-03-06T10:17:36.123")
+        );
+        for text in [
+            "",
+            "2024-03-06T10:17:36.123",
+            "2024-03-06x10:17:36.123",
+            "2024-03-06 10:17:36",
+            "2024-03-06 10:17:36,123",
+            "2024-03-06 10:17:36.12",
+            "2024-03-06 10:17:36.1234",
+            "2024-03-06 10:17:36.12x",
+            "2024-03-06 10:17:36.12Z",
+            "2024-03-06 10:17+01.123",
+            "2024-13-06 10:17:36.123",
+            "9999-03-06 10:17:36.123",
+        ] {
+            assert_eq!(iso(text), None, "{text}");
+        }
+    }
 }
