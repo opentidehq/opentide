@@ -502,13 +502,23 @@ proof fn lemma_first(
 }
 
 /// The point that the squarings have come to lies near that at the angle.
-proof fn lemma_last(n: int, d: int, size: int, k: nat, scale: nat, whole: int, some: bool)
+proof fn lemma_last(
+    (n, d): (int, int),
+    size: int,
+    (nn, dd): (int, int),
+    k: nat,
+    scale: nat,
+    whole: int,
+    some: bool,
+)
     requires
         d > 0,
         size == n || size == -n,
-        size * size <= (d * d) * two_to(k),
-        (size * size) * two_to(scale) <= (whole + 1) * ((d * d) * two_to(k)),
-        !some ==> (size * size) * two_to(scale) == whole * ((d * d) * two_to(k)),
+        nn == size * size,
+        dd == d * d,
+        nn <= dd * two_to(k),
+        nn * two_to(scale) <= (whole + 1) * (dd * two_to(k)),
+        !some ==> nn * two_to(scale) == whole * (dd * two_to(k)),
     ensures
         ({
             let x = over(n, d);
@@ -524,8 +534,7 @@ proof fn lemma_last(n: int, d: int, size: int, k: nat, scale: nat, whole: int, s
     let (t, u) = (two_to(k) as int, two_to(scale) as int);
     lemma_unit(k);
     lemma_over(n, d, 0, 1);
-    let (tr, ur, dr, nr) = (t as real, u as real, d as real, n as real);
-    let (nn, dd) = (size * size, d * d);
+    let (tr, dr, nr) = (t as real, d as real, n as real);
     assert(nn == n * n) by (nonlinear_arith)
         requires
             nn == size * size,
@@ -533,8 +542,6 @@ proof fn lemma_last(n: int, d: int, size: int, k: nat, scale: nat, whole: int, s
     ;
     lemma_product(n, n);
     lemma_product(d, d);
-    lemma_product(dd, t);
-    lemma_product(nn, u);
     let (ddr, nnr, xx) = (dd as real, nn as real, x * x);
     assert(ddr > 0real) by (nonlinear_arith)
         requires
@@ -548,43 +555,69 @@ proof fn lemma_last(n: int, d: int, size: int, k: nat, scale: nat, whole: int, s
             nnr == nr * nr,
             x * dr == nr,
     ;
-    assert(xx <= tr) by (nonlinear_arith)
-        requires
-            xx * ddr <= ddr * tr,
-            ddr > 0real,
-    ;
+    lemma_quotient(xx, tr);
+    lemma_share(xx, off(x, k), nn, dd, t, u, whole, some);
+}
+
+/// The square of an angle, `nn / dd`, and its share, in units.
+proof fn lemma_share(
+    xx: real,
+    share: real,
+    nn: int,
+    dd: int,
+    t: int,
+    unit: int,
+    whole: int,
+    some: bool,
+)
+    requires
+        dd > 0,
+        t > 0,
+        xx * dd as real == nn as real,
+        share * t as real == xx,
+        nn <= dd * t,
+        nn * unit <= (whole + 1) * (dd * t),
+        !some ==> nn * unit == whole * (dd * t),
+    ensures
+        xx <= t as real,
+        share * unit as real <= (whole + if some {
+            1int
+        } else {
+            0
+        }) as real,
+{
     let far = whole + if some {
         1int
     } else {
         0
     };
-    lemma_product(far, dd * t);
-    lemma_quotient(xx, tr);
-    let (o, fr) = (off(x, k), far as real);
-    assert(nn * u <= far * (dd * t)) by {
-        assert((whole + 0) * (dd * t) == whole * (dd * t));
-    }
-    let by = (dd * t) as real;
-    assert((nn * u) as real <= (far * (dd * t)) as real);
-    assert((far * (dd * t)) as real == fr * by);
-    assert((nn * u) as real == nnr * ur);
-    assert(by == ddr * tr);
-    assert((o * ur) * by == nnr * ur) by (nonlinear_arith)
+    let by = dd * t;
+    lemma_product(dd, t);
+    lemma_product(nn, unit);
+    lemma_product(far, by);
+    let (d, tr, n, u, b) = (dd as real, t as real, nn as real, unit as real, by as real);
+    assert(xx <= tr) by (nonlinear_arith)
         requires
-            by == ddr * tr,
-            o * tr == xx,
-            xx * ddr == nnr,
+            xx * d <= d * tr,
+            d > 0real,
     ;
-    assert(by > 0real) by (nonlinear_arith)
+    assert((share * u) * b == n * u) by (nonlinear_arith)
         requires
-            by == ddr * tr,
-            ddr > 0real,
-            tr >= 1real,
+            b == d * tr,
+            share * tr == xx,
+            xx * d == n,
     ;
-    assert(o * ur <= fr) by (nonlinear_arith)
+    assert(b > 0real) by (nonlinear_arith)
         requires
-            (o * ur) * by <= fr * by,
-            by > 0real,
+            b == d * tr,
+            d > 0real,
+            tr > 0real,
+    ;
+    let f = far as real;
+    assert(share * u <= f) by (nonlinear_arith)
+        requires
+            (share * u) * b <= f * b,
+            b > 0real,
     ;
 }
 
@@ -746,8 +779,9 @@ pub(crate) fn spot(x: &Ratio, bits: u32) -> Option<Spot> {
     };
     proof! {
         lemma_last(
-            signed_of(x.top), x.under.is() as int, x.top.size.is() as int, k as nat, scale as nat,
-            whole.is() as int, some,
+            (signed_of(x.top), x.under.is() as int), x.top.size.is() as int,
+            ((x.top.size.is() * x.top.size.is()) as int, (x.under.is() * x.under.is()) as int),
+            k as nat, scale as nat, whole.is() as int, some,
         );
         assert(repeated(from, two_to(k as nat)) == turned(at, k as nat));
         lemma_wider(at, k as nat, s, r, far.is() as int);
