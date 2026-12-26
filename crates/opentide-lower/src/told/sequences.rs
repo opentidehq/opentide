@@ -379,7 +379,7 @@ proof fn lemma_slots(s: SequenceOf, n: nat)
 }
 
 /// A filter of the numbers below `n` that all pass.
-proof fn lemma_all_pass(n: nat, p: spec_fn(int) -> bool)
+pub(super) proof fn lemma_all_pass(n: nat, p: spec_fn(int) -> bool)
     requires
         forall|i: int| 0 <= i < n ==> #[trigger] p(i),
     ensures
@@ -400,7 +400,7 @@ proof fn lemma_all_pass(n: nat, p: spec_fn(int) -> bool)
 }
 
 /// And one that only `k` passes.
-proof fn lemma_one_passes(n: nat, p: spec_fn(int) -> bool, k: int)
+pub(super) proof fn lemma_one_passes(n: nat, p: spec_fn(int) -> bool, k: int)
     requires
         forall|i: int| 0 <= i < n ==> (#[trigger] p(i) <==> i == k),
     ensures
@@ -944,24 +944,24 @@ proof fn lemma_in_gathered<T>(n: nat, of: spec_fn(int) -> Seq<T>, p: int, x: T)
 }
 
 /// Whether `made` has one of `all` for each key, and no other.
-spec fn one_of_each(all: Seq<Found>, made: Seq<Found>) -> bool {
+pub(super) open spec fn one_of_each(all: Seq<Found>, made: Seq<Found>) -> bool {
     &&& forall|i: int| 0 <= i < made.len() ==> all.contains(#[trigger] made[i])
     &&& forall|i: int, j: int| 0 <= i < j < made.len() ==> !#[trigger] keys_match(made, i, made, j)
     &&& forall|g: int| 0 <= g < all.len() ==> #[trigger] is_covered(made, all, g)
 }
 
 /// Whether two found, each in its list, are of one key.
-spec fn keys_match(a: Seq<Found>, i: int, b: Seq<Found>, j: int) -> bool {
+pub(super) open spec fn keys_match(a: Seq<Found>, i: int, b: Seq<Found>, j: int) -> bool {
     a[i][0].key == b[j][0].key
 }
 
 /// Whether one of `made` has the key of the one at `g`.
-spec fn is_covered(made: Seq<Found>, all: Seq<Found>, g: int) -> bool {
+pub(super) open spec fn is_covered(made: Seq<Found>, all: Seq<Found>, g: int) -> bool {
     exists|i: int| 0 <= i < made.len() && #[trigger] keys_match(made, i, all, g)
 }
 
 /// "`one`: per key, one that the engine picks": one of each key, and no other.
-proof fn lemma_one_per_key(all: Seq<Found>)
+pub(super) proof fn lemma_one_per_key(all: Seq<Found>)
     ensures
         one_of_each(all, one_per_key(all)),
     decreases all.len(),

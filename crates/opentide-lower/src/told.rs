@@ -94,6 +94,8 @@ pub mod rows;
 #[cfg(verus_keep_ghost)]
 pub mod sequences;
 #[cfg(verus_keep_ghost)]
+pub mod unordered;
+#[cfg(verus_keep_ghost)]
 pub mod windowed;
 
 /// The names of functions, letter by letter.
