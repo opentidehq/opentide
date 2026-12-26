@@ -18,12 +18,13 @@ use opentide_semantics::json as formal;
 use vstd::prelude::*;
 
 use crate::alert::Alert;
-use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, list, object, text};
+use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, copy, list, object, text};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     cut_members, cuts_of, lemma_absent, lemma_after, lemma_cuts_names, lemma_json, lemma_module,
     lemma_module_cuts, lemma_there, members_of, module_says, written,
 };
+use crate::mend::mended;
 use crate::profile::Profile;
 use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
 use crate::unread::boxing;
@@ -55,6 +56,13 @@ pub struct Lowered {
     /// Why the whole query is one box, where it is: a lowering whose draft
     /// did not keep the query, which is a bug here and never the query's.
     pub gave_up: Option<String>,
+    /// What each stage broke that is a box because a module can't say it: a
+    /// column without a name, say. The box has the stage's text, so nothing is
+    /// lost. No query of a real corpus has one.
+    pub mended: Vec<String>,
+    /// Whether the module is the draft that the lowering made, as it made it:
+    /// what is proved of a lowering is said of such a module.
+    pub as_drafted: bool,
     /// Regular expressions of the query that a module does not read: the first of
     /// each part that has one, which is a box.
     pub unread: Vec<String>,
@@ -181,6 +189,13 @@ impl<'q> Session<'q> {
             self.tokenizers.push((name.to_owned(), pattern.to_owned()));
             proof! { assert(self.tokenizers@.drop_last() =~= old(self).tokenizers@); }
         }
+    }
+
+    /// What the query writes at a place.
+    #[must_use]
+    #[verus_verify(external_body)]
+    pub fn written(&self, at: ByteSpan) -> &'q str {
+        self.text.get(at.start..at.end).unwrap_or_default()
     }
 }
 
@@ -387,16 +402,16 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
     /// When the text is too long to say places in.
     #[verus_spec(r =>
         ensures
-            r matches Ok(it) ==> it.gave_up is None ==> module_says(
+            r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
                 boxed_all(self.named().push(("main"@, main.formal()))),
             ),
-            r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 ==> module_says(
+            r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> module_says(
                 it.module@,
                 self.named().push(("main"@, main.formal())),
             ),
-            r matches Ok(it) ==> it.gave_up is None ==> it.left_out@ == self.set_aside(),
-            r matches Ok(it) ==> it.gave_up is None ==> it.module@.tokenizers == self.cuts(),
+            r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
     )]
     pub fn finish_boxing(self, main: Plan) -> Result<Lowered, Refused> {
         let mut unread = Vec::new();
@@ -445,12 +460,12 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
     /// When the text is too long to say places in.
     #[verus_spec(r =>
         ensures
-            r matches Ok(it) ==> it.gave_up is None ==> module_says(
+            r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
                 self.named().push(("main"@, main.formal())),
             ),
-            r matches Ok(it) ==> it.gave_up is None ==> it.left_out@ == self.set_aside(),
-            r matches Ok(it) ==> it.gave_up is None ==> it.module@.tokenizers == self.cuts(),
+            r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
     )]
     pub fn finish(self, main: Plan) -> Result<Lowered, Refused> {
         let mut plans = self.plans;
@@ -485,6 +500,7 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
         }
         let draft = assembled(self.profile, plans, raised(self.alert), more);
         let guide = Guide::of(&draft, &self.outline);
+        let kept = copy(&draft);
         match seal(draft, &self.outline, &guide, self.text.len()) {
             Ok(module) => {
                 proof! {
@@ -496,12 +512,48 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
                     module,
                     left_out: self.left_out,
                     gave_up: None,
+                    mended: Vec::new(),
+                    as_drafted: true,
                     unread: Vec::new(),
                 })
             }
-            Err(broken) => whole(self.profile, self.text, said(&broken, self.text)),
+            Err(broken) => match redrawn(&broken, &kept, self.profile, self.text, &self.outline) {
+                Some((module, mended)) => Ok(Lowered {
+                    module,
+                    left_out: self.left_out,
+                    gave_up: None,
+                    mended,
+                    as_drafted: false,
+                    unread: Vec::new(),
+                }),
+                None => whole(self.profile, self.text, said(&broken, self.text)),
+            },
         }
     }
+}
+
+/// Another draft of a query whose own breaks a rule of a module, with what was
+/// made a box in it. It is sealed as the first one was. That it keeps what the
+/// lowering meant is tested, not proved.
+///
+/// A part that got lost is a bug here, and a box would hide it. A stage that a
+/// module can't say is the query's. One that nests too deep for a module counts
+/// as outside the text too.
+#[verus_verify(external_body)]
+fn redrawn(
+    broken: &Broken,
+    kept: &Json,
+    profile: &'static Profile,
+    query: &str,
+    outline: &Outline,
+) -> Option<(Checked, Vec<String>)> {
+    if !matches!(broken, Broken::Form(_) | Broken::Span) {
+        return None;
+    }
+    let (draft, mended) = mended(kept, &profile.language, query)?;
+    let guide = Guide::of(&draft, outline);
+    let module = seal(draft, outline, &guide, query.len()).ok()?;
+    Some((module, mended))
 }
 
 /// The draft of a module. What else it says goes in under its own names.
@@ -688,7 +740,7 @@ fn inputs(plan: &Json) -> usize {
 /// When the text is too long to say places in.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.gave_up is Some,
+        r matches Ok(it) ==> it.gave_up is Some && !it.as_drafted,
 )]
 pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<Lowered, Refused> {
     match one_box(profile, query) {
@@ -696,6 +748,8 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
             module,
             left_out: Vec::new(),
             gave_up: Some(because),
+            mended: Vec::new(),
+            as_drafted: false,
             unread: Vec::new(),
         }),
         None => Err(Refused::Long),

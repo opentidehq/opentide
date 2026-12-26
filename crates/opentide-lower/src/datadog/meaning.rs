@@ -13,6 +13,8 @@ use opentide_datadog::Profile as Surface;
 #[cfg(verus_keep_ghost)]
 use opentide_datadog::reading::{Asks, Bound, Field, Kind, Part, Says, Sign, Value as Written};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::address::read_network;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::breaks::uax29;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
@@ -278,9 +280,12 @@ pub open spec fn pattern(of: Seq<Letter>, case: Case) -> Seq<Piece>
     }
 }
 
-/// Whether a character has a meaning of its own in a regular expression.
+/// Whether a character is written behind a `\` in a regular expression: each
+/// ASCII mark, which may have a meaning of its own there, but for `_` and for
+/// `<` and `>`, which have none and which a module reads no `\` before.
 pub open spec fn marks(c: char) -> bool {
-    ('!' <= c <= '/' || ':' <= c <= '@' || '[' <= c <= '`' || '{' <= c <= '~') && c != '_'
+    ('!' <= c <= '/' || ':' <= c <= '@' || '[' <= c <= '`' || '{' <= c <= '~') && c != '_' && c
+        != '<' && c != '>'
 }
 
 /// The same term as a regular expression, with one for `*` and one for `?`.
@@ -345,9 +350,9 @@ pub open spec fn odd_field(of: Field) -> bool {
     !(of.kind is All) && odd_name(read(of.text@))
 }
 
-/// The same of a name.
+/// The same of a name. A sigil alone, `@` or `#`, is a field without a name.
 pub open spec fn odd_name(of: Seq<Letter>) -> bool {
-    wild(of) || text_of(of).len() == 0
+    wild(of) || text_of(of).len() == 0 || text_of(of) == "@"@ || text_of(of) == "#"@
 }
 
 /// The reserved attributes.
@@ -1216,11 +1221,17 @@ pub open spec fn clause_holds(q: Asked, field: Field, of: Written, depth: nat) -
     }
 }
 
+/// Whether each of some texts writes a block or an address. What another text
+/// finds is in no page.
+pub open spec fn all_blocks(of: Seq<String>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> read_network(text_of(read((#[trigger] of[i])@))) is Some
+}
+
 /// `CIDR(field,block,…)`: whether an address of the field is in one of the blocks.
 pub open spec fn cidr_holds(q: Asked, field: Field, blocks: Seq<String>, at: ByteSpan) -> bool {
     match field_of(field) {
         None => unsaid(q, "CIDR"@, at),
-        Some(name) => if odd_field(field) || blocks.len() == 0 {
+        Some(name) => if odd_field(field) || blocks.len() == 0 || !all_blocks(blocks) {
             unsaid(q, "CIDR"@, at)
         } else {
             let v = value_of(q, key_of(q, name));

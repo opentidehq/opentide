@@ -1,0 +1,1 @@
+| tstats count where index=main by=1 by host

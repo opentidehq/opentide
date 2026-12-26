@@ -104,6 +104,7 @@ fn a_hostile_query_gives_a_module_or_a_reason() {
         nested("iff(b == 1, 1, ", ")", 150),
         nested("replace_string(", ", 'b', 'c')", 30),
         nested("strcat('x', ", ")", 100),
+        nested("round(b, ", ")", 40),
         format!("{doubles}T | extend y = f39(a)"),
         format!("{}T{}", "(".repeat(100), " | where a == 1)".repeat(100)),
         "let f = (x: long) { f(x) }; T | extend y = f(a)".to_owned(),
@@ -209,7 +210,8 @@ fn the_two_thousandth_use_of_a_let_is_a_box() {
         format!("let c = 1; T | extend {}", columns.join(", "))
     };
     assert_eq!(boxes(&uses(1999)), 0);
-    assert_eq!(boxes(&uses(2000)), 1);
+    // The use, and the `let` that it reads.
+    assert_eq!(boxes(&uses(2000)), 2);
 }
 
 /// An operator that makes the several columns of one function is a box, whose
@@ -237,6 +239,82 @@ fn a_function_of_several_columns_is_a_box() {
     assert!(!module.contains(r#""box":"extend""#), "{module}");
     let module = written("T | summarize make_bag(p) by k");
     assert!(module.contains(r#"["bag_p","#), "{module}");
+}
+
+/// No column and no source of a module has a blank name. The stage that writes
+/// one is a box, which holds its text; `events` is never read for it.
+#[test]
+fn a_blank_name_is_a_box() {
+    for (of, query) in [
+        ("extend", "T | extend ['']=1"),
+        ("project", "T | project ['']"),
+        ("summarize", "T | summarize count() by ['']"),
+        ("kql", "[''] | where a == 1"),
+    ] {
+        let lowered = lower(query).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{of}""#)),
+            "{query}: {module}"
+        );
+        assert!(!module.contains(r#""name":"events""#), "{query}: {module}");
+    }
+}
+
+/// A renamed column takes the place of one that is renamed too, also where the
+/// columns of the table are not known. One that stays may not be taken.
+#[test]
+fn a_rename_is_a_box_only_where_a_name_is_taken() {
+    for (query, boxed) in [
+        ("T_CL | project-rename a=b, b=a", false),
+        ("T_CL | where c_s == a_s | project-rename c_s=a_s", false),
+        ("T_CL | project-rename c=a, c=b", true),
+        ("datatable(a:int, b:int)[1, 2] | project-rename a=b", true),
+    ] {
+        let lowered = lower(query).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert_eq!(
+            module.contains(r#""box":"project-rename""#),
+            boxed,
+            "{query}: {module}"
+        );
+    }
+}
+
+/// A table that is not read keeps its text in the box.
+#[test]
+fn a_datatable_that_is_a_box_keeps_its_text() {
+    let query = "datatable(a:int, a:int)[41, 42]";
+    let module = lower(query).unwrap().module.write();
+    assert!(module.contains(r#""box":"datatable""#), "{module}");
+    assert!(module.contains("[41, 42]"), "{module}");
+}
+
+/// `parse_json` leaves a dynamic value as it is, and reads a text. What a box
+/// gives is not known to be dynamic.
+#[test]
+fn a_box_is_not_taken_for_a_dynamic_value() {
+    for (of, query) in [
+        (".", "T | extend y = parse_json($left.x)"),
+        ("toscalar", "T | extend y = parse_json(toscalar(U))"),
+        ("-", "T | extend y = parse_json('a' - 1)"),
+        ("count_of", "T | summarize y = parse_json(count_of(a))"),
+    ] {
+        let module = lower(query).unwrap().module.write();
+        assert!(module.contains(&format!(r#""box":"{of}""#)), "{module}");
+        assert!(module.contains(r#""call":"parse_json""#), "{module}");
+    }
+}
+
+/// The columns of `U` are not known, so no plan reads its first one, and the
+/// box says what it stands for.
+#[test]
+fn a_toscalar_that_is_a_box_keeps_its_text() {
+    let module = lower("T | extend y = toscalar(U | where z == 41)");
+    let module = module.unwrap().module.write();
+    assert!(module.contains("U | where z == 41"), "{module}");
 }
 
 /// `dynamic([datetime(…)])` holds a value JSON has none for: it is a box, and

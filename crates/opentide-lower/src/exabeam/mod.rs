@@ -229,7 +229,7 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     requires
         s.cuts() == Map::<Text, Text>::empty() || declared(s.cuts()),
     ensures
-        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 ==> {
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& declared(it.module@.tokenizers)
             &&& keeps(it.module@.plans["main"@], query@, runs, Some((of, at)))
@@ -258,7 +258,7 @@ fn filtering(
             lists(tables@, name) <==> looks_in(*of, name),
         filter is None ==> tables@.len() == 0,
     ensures
-        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 ==> {
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& filter is Some ==> declared(it.module@.tokenizers)
             &&& keeps(it.module@.plans["main"@], query@, runs, filter)
@@ -431,7 +431,7 @@ fn searched(
     }
     let r = s.finish_boxing(plan);
     proof! {
-        if r is Ok && r->Ok_0.gave_up is None && r->Ok_0.unread@.len() == 0 {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
             let it = r->Ok_0;
             let plans = named.push(("main"@, main));
             assert(plans.last() == ("main"@, main));

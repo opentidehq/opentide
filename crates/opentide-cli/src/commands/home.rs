@@ -357,7 +357,7 @@ pub fn next_steps(facts: &Facts) -> Vec<(&'static str, &'static str)> {
 /// `path` as the reader types it from `cwd`: `.`, `../..` or `detections`
 /// where one holds the other, else `~/…`, else whole.
 pub fn workspace_path(path: &Path, cwd: &Path, home: Option<&Path>) -> String {
-    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let resolve = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let here = resolve(cwd);
     let target = resolve(path);
     if target.starts_with(&here) || here.starts_with(&target) {

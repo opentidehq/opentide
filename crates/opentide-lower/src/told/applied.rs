@@ -10,7 +10,9 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::demand::{lemma_column, lemma_place, read_from, same_in, stems};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Crumb, Env, Event, Table, as_map, is_order, picked, shuffled, taken_if};
+use opentide_semantics::env::{
+    Crumb, Env, Event, Table, as_map, is_order, picked, shuffled, taken_if,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{apply_is, giving};
 #[cfg(verus_keep_ghost)]
@@ -26,11 +28,11 @@ use opentide_semantics::nodes::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::value::one;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
     Order, Record, column, holds, in_order, over, texts, value_at, with,
 };
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::one;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Clock, Edges, PastApply};
 use vstd::prelude::*;

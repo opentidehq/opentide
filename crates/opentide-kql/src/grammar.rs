@@ -11,11 +11,11 @@
 //! one read a token, which the guards `ahead` say to Verus, so that the rules
 //! terminate. They refuse nothing: no rule guarded so is ever empty.
 //!
-//! Stated so far: expressions and types. A pipeline (`tabular`), a literal
-//! table (`table_literal`) and the look-ahead that tells a table in parentheses
-//! from a value (`table_group`, `query_group`) are names without a definition
-//! here, which `parser::tabular` and `parser::P` are trusted to read
-//! ([#5185](https://github.com/opentidehq/opentide/issues/5185)).
+//! Not stated yet ([#5185](https://github.com/opentidehq/opentide/issues/5185)):
+//! a table's source (`source`), an operator (`stage`), a literal table
+//! (`table_literal`) and the look-ahead that tells a table in parentheses from a
+//! value (`table_group`, `query_group`). They are names without a definition
+//! here, which `parser::tabular` and `parser::P` are trusted to read.
 
 use crate::parser::expr::{ADDITIVE, AND, MULTIPLICATIVE, OR};
 use crate::parser::reserved::Place;
@@ -157,9 +157,30 @@ pub open spec fn named(t: Seq<Tok>, i: int, place: Place) -> bool {
     any_name(t, i) && !reserved(t, i, place)
 }
 
-// ---- Tables, not stated yet
-/// `tabular: source ("|" operator)*`.
-pub uninterp spec fn tabular(t: Seq<Tok>, i: int) -> Option<int>;
+// ---- Tables: their sources and operators are not stated yet
+/// The table a pipeline starts with: a name, a call, a group, `print`.
+pub uninterp spec fn source(t: Seq<Tok>, i: int) -> Option<int>;
+
+/// One operator of a pipeline, after its `|`.
+pub uninterp spec fn stage(t: Seq<Tok>, i: int) -> Option<int>;
+
+/// `stages: ("|" stage)*`.
+pub open spec fn stages(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    if on(t, i, K::PIPE) {
+        match stage(t, i + 1) {
+            Some(e) => if ahead(t, i + 1, e) {
+                stages(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        Some(i)
+    }
+}
 
 /// `table_literal: datatable | externaldata`.
 pub uninterp spec fn table_literal(t: Seq<Tok>, i: int) -> Option<int>;
@@ -170,11 +191,11 @@ pub uninterp spec fn table_group(t: Seq<Tok>, i: int) -> bool;
 /// Whether the group at `i` is a table and can be no value.
 pub uninterp spec fn query_group(t: Seq<Tok>, i: int) -> bool;
 
-/// A table inside a rule: at least one token, or none is there.
+/// `table: source stages`, a pipeline.
 pub open spec fn table(t: Seq<Tok>, i: int) -> Option<int> {
-    match tabular(t, i) {
+    match source(t, i) {
         Some(e) => if ahead(t, i, e) {
-            Some(e)
+            stages(t, e)
         } else {
             None
         },
@@ -904,6 +925,399 @@ pub open spec fn literal(t: Seq<Tok>, i: int) -> Option<int> {
             None => None,
         }
     }
+}
+
+// ---- Groups, looked at before they are read
+/// Whether token `i` opens a group.
+pub open spec fn opens(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::L_PAREN) || on(t, i, K::L_BRACKET) || on(t, i, K::L_BRACE)
+}
+
+/// Whether token `i` closes a group.
+pub open spec fn closes(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::R_PAREN) || on(t, i, K::R_BRACKET) || on(t, i, K::R_BRACE)
+}
+
+/// Where the group ends that has `depth` brackets open at `i`: past the bracket
+/// that closes the last one, whichever it is, or at the end of the text. With
+/// none open, past the one token at `i`, or past the group it opens.
+pub open spec fn group_end(t: Seq<Tok>, i: int, depth: int) -> int
+    decreases left(t, i),
+{
+    if !(0 <= i < t.len()) {
+        i
+    } else if opens(t, i) {
+        group_end(t, i + 1, depth + 1)
+    } else if closes(t, i) {
+        if depth <= 1 {
+            i + 1
+        } else {
+            group_end(t, i + 1, depth - 1)
+        }
+    } else if depth == 0 {
+        i + 1
+    } else {
+        group_end(t, i + 1, depth)
+    }
+}
+
+/// The token after the group that opens at `i`, or after the one token there.
+pub open spec fn after_group(t: Seq<Tok>, i: int) -> int {
+    group_end(t, i, 0)
+}
+
+/// `i`, or the end of the text when `i` is past it.
+pub open spec fn within_text(t: Seq<Tok>, i: int) -> int {
+    if i > t.len() {
+        t.len() as int
+    } else {
+        i
+    }
+}
+
+/// The functions that name another scope's table: `tabular::SCOPES`.
+pub uninterp spec fn scope_name(word: Seq<char>) -> bool;
+
+/// Whether `word` is `cluster`, bracketed or not.
+pub uninterp spec fn cluster_name(word: Seq<char>) -> bool;
+
+/// Whether a scope is called at `i`: `database("d")`.
+pub open spec fn scope(t: Seq<Tok>, i: int) -> bool {
+    any_name(t, i) && on(t, i + 1, K::L_PAREN) && scope_name(text(t, i))
+}
+
+/// The token after the table of another scope that is named at `i`, if one is:
+/// `database("d").T`, `cluster("c").database("d").f(1)`.
+pub open spec fn after_qualified(t: Seq<Tok>, i: int) -> Option<int> {
+    let first = after_group(t, i + 1);
+    if !scope(t, i) || !on(t, first, K::DOT) {
+        None
+    } else if cluster_name(text(t, i)) {
+        let second = after_group(t, first + 2);
+        if !scope(t, first + 1) || !on(t, second, K::DOT) {
+            None
+        } else {
+            Some(after_member(t, second))
+        }
+    } else {
+        Some(after_member(t, first))
+    }
+}
+
+/// The token after the table that follows the `.` at `i`: a name, a bracketed one
+/// (three tokens after a dot) or a call.
+pub open spec fn after_member(t: Seq<Tok>, i: int) -> int {
+    let e = within_text(
+        t,
+        if on(t, i + 1, K::L_BRACKET) {
+            i + 4
+        } else {
+            i + 2
+        },
+    );
+    if on(t, e, K::L_PAREN) {
+        after_group(t, e)
+    } else {
+        e
+    }
+}
+
+// ---- Statements
+/// `parameter: name ":" type ("=" literal)?`.
+pub open spec fn parameter(t: Seq<Tok>, i: int) -> Option<int> {
+    if named(t, i, Place::Declared) && on(t, i + 1, K::COLON) {
+        match type_(t, i + 2) {
+            Some(e) => if on(t, e, K::EQ) {
+                literal(t, e + 1)
+            } else {
+                Some(e)
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `parameters: parameter ("," parameter)*`.
+pub open spec fn parameters(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    match parameter(t, i) {
+        Some(e) => if on(t, e, K::COMMA) && ahead(t, i, e) {
+            parameters(t, e + 1)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// Whether `declare query_parameters(` is at `i`.
+pub open spec fn declares_parameters(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::DECLARE_KW) && on(t, i + 1, K::IDENT) && text(t, i + 1) == "query_parameters"@
+        && on(t, i + 2, K::L_PAREN)
+}
+
+/// `query_parameters: "declare" "query_parameters" "(" parameters ")" end`.
+pub open spec fn query_parameters(t: Seq<Tok>, i: int) -> Option<int> {
+    statement_end(t, then(t, parameters(t, i + 3), K::R_PAREN))
+}
+
+/// `statement_end: ";"?`, where only the last statement of the text may leave it
+/// out.
+pub open spec fn statement_end(t: Seq<Tok>, end: Option<int>) -> Option<int> {
+    match end {
+        Some(e) => if e == t.len() {
+            Some(e)
+        } else {
+            then(t, end, K::SEMICOLON)
+        },
+        None => None,
+    }
+}
+
+/// `let_statement: "let" name "=" (materialized | let_value) statement_end`.
+#[verifier::opaque]
+pub open spec fn let_statement(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::LET_KW) && named(t, i + 1, Place::Listed) && on(t, i + 2, K::EQ) {
+        statement_end(
+            t,
+            if on(t, i + 3, K::MATERIALIZE_KW) && on(t, i + 4, K::L_PAREN) {
+                materialized(t, i + 3)
+            } else {
+                let_value(t, i + 3)
+            },
+        )
+    } else {
+        None
+    }
+}
+
+/// `materialized: "materialize" "(" table ")"`, which no operator follows: the one
+/// place Kusto takes `materialize` in.
+pub open spec fn materialized(t: Seq<Tok>, i: int) -> Option<int> {
+    match then(t, table(t, i + 2), K::R_PAREN) {
+        Some(e) => if on(t, e, K::PIPE) {
+            None
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `let_value: function | table | expr stages`. A lone name or call is a table.
+/// An expression that a `|` follows is a query to Kusto.
+#[verifier::opaque]
+pub open spec fn let_value(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 2nat,
+{
+    if function_starts(t, i) {
+        function(t, i)
+    } else if names_dynamic(t, i) {
+        expr(t, i)
+    } else if table_starts(t, i) {
+        table(t, i)
+    } else {
+        match expr(t, i) {
+            Some(e) => stages(t, e),
+            None => None,
+        }
+    }
+}
+
+/// Whether a function starts at `i`: `(...) {` or `view(...) {`. `view()` is one
+/// whatever follows it, as Kusto reads it.
+pub open spec fn function_starts(t: Seq<Tok>, i: int) -> bool {
+    let open = if view(t, i) {
+        i + 1
+    } else {
+        i
+    };
+    on(t, open, K::L_PAREN) && (view(t, i) && on(t, i + 2, K::R_PAREN) || on(
+        t,
+        after_group(t, open),
+        K::L_BRACE,
+    ))
+}
+
+/// Whether the word at `i` is `view`.
+pub open spec fn view(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::IDENT) && text(t, i) == "view"@
+}
+
+/// The first token from `i` on that is no `(`.
+pub open spec fn past_parens(t: Seq<Tok>, i: int) -> int
+    decreases left(t, i),
+{
+    if on(t, i, K::L_PAREN) {
+        past_parens(t, i + 1)
+    } else {
+        i
+    }
+}
+
+/// Whether the value at `i` starts, past its `(`, with a `dynamic` or `toscalar`
+/// that opens no literal or call: no table has that name.
+pub open spec fn names_dynamic(t: Seq<Tok>, i: int) -> bool {
+    let e = past_parens(t, i);
+    (on(t, e, K::DYNAMIC_KW) || on(t, e, K::TOSCALAR_KW)) && !on(t, e + 1, K::L_PAREN)
+}
+
+/// Whether nothing of a value is left at `i`.
+pub open spec fn value_ends(t: Seq<Tok>, i: int) -> bool {
+    i >= t.len() || on(t, i, K::SEMICOLON) || on(t, i, K::PIPE) || on(t, i, K::R_BRACE) || on(
+        t,
+        i,
+        K::R_PAREN,
+    )
+}
+
+/// Whether token `i` is a word that only starts a table.
+pub open spec fn table_word(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::PRINT_KW) || on(t, i, K::UNION_KW) || on(t, i, K::DATATABLE_KW) || on(
+        t,
+        i,
+        K::EXTERNALDATA_KW,
+    ) || on(t, i, K::EXTERNAL_DATA_KW) || on(t, i, K::MATERIALIZE_KW) || on(t, i, K::SEARCH_KW)
+        || on(t, i, K::FIND_KW)
+}
+
+/// Whether the value of a `let` that starts at `i` is a table: `T`, `f(1)` and
+/// `(T)` are, `(a) / 2` and `f(1).b` are values.
+pub open spec fn table_starts(t: Seq<Tok>, i: int) -> bool {
+    if on(t, i, K::L_PAREN) {
+        table_group(t, i) && !goes_on(t, after_group(t, i))
+    } else if table_word(t, i) || on(t, i, K::RANGE_KW) && any_name(t, i + 1) && on(
+        t,
+        i + 2,
+        K::FROM_KW,
+    ) {
+        true
+    } else if (on(t, i, K::DYNAMIC_KW) || on(t, i, K::TOSCALAR_KW)) && on(t, i + 1, K::L_PAREN)
+        || on(t, i, K::BOOLEAN) || on(t, i, K::NULL_KW) {
+        false
+    } else {
+        any_name(t, i) && value_ends(
+            t,
+            if on(t, i + 1, K::L_PAREN) {
+                match after_qualified(t, i) {
+                    Some(e) => e,
+                    None => after_group(t, i + 1),
+                }
+            } else {
+                i + 1
+            },
+        )
+    }
+}
+
+/// `function: "view"? "(" parameters? ")" "{" body "}"`.
+#[verifier::opaque]
+pub open spec fn function(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    let open = if on(t, i, K::IDENT) {
+        i + 1
+    } else {
+        i
+    };
+    let close = if on(t, open + 1, K::R_PAREN) {
+        Some(open + 1)
+    } else {
+        parameters(t, open + 1)
+    };
+    match then(t, then(t, close, K::R_PAREN), K::L_BRACE) {
+        Some(e) => if ahead(t, i, e) {
+            body(t, e)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// `body: let_statement* let_value ";"? "}"`.
+#[verifier::opaque]
+pub open spec fn body(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 3nat,
+{
+    if on(t, i, K::LET_KW) {
+        match let_statement(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                body(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        match let_value(t, i) {
+            Some(e) => then(
+                t,
+                Some(
+                    if on(t, e, K::SEMICOLON) {
+                        e + 1
+                    } else {
+                        e
+                    },
+                ),
+                K::R_BRACE,
+            ),
+            None => None,
+        }
+    }
+}
+
+/// The end of the names that start at `i`: the words of a control command.
+pub open spec fn names(t: Seq<Tok>, i: int) -> int
+    decreases left(t, i),
+{
+    if name(t, i) {
+        names(t, i + 1)
+    } else {
+        i
+    }
+}
+
+/// `statements: (let_statement | query_parameters | table ";")* (table ";"? |
+/// "." name+)?`, up to the end of the text. A control command follows no query;
+/// `let | take 1` reads a table named `let`.
+pub open spec fn statements(t: Seq<Tok>, i: int, queries: bool) -> bool
+    decreases left(t, i),
+{
+    if on(t, i, K::LET_KW) && !on(t, i + 1, K::PIPE) {
+        match let_statement(t, i) {
+            Some(e) => ahead(t, i, e) && statements(t, e, queries),
+            None => false,
+        }
+    } else if declares_parameters(t, i) {
+        match query_parameters(t, i) {
+            Some(e) => ahead(t, i, e) && statements(t, e, queries),
+            None => false,
+        }
+    } else if on(t, i, K::DOT) && !queries {
+        name(t, i + 1) && names(t, i + 1) == t.len()
+    } else if i == t.len() {
+        true
+    } else {
+        match table(t, i) {
+            Some(e) => if on(t, e, K::SEMICOLON) && ahead(t, i, e) {
+                statements(t, e + 1, true)
+            } else {
+                e == t.len()
+            },
+            None => false,
+        }
+    }
+}
+
+/// Whether the grammar has a query of all the tokens `t`.
+pub open spec fn accepts(t: Seq<Tok>) -> bool {
+    statements(t, 0, false)
 }
 
 } // verus!

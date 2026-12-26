@@ -3019,6 +3019,15 @@ impl Plan {
         two
     }
 
+    /// A plan that is a draft already.
+    #[verus_spec(r =>
+        ensures
+            r.formal() == json(of),
+    )]
+    pub(crate) const fn drafted(of: Json) -> Self {
+        Self(of)
+    }
+
     /// A stage nobody can compute, over its inputs.
     #[must_use]
     #[verus_spec(r =>

@@ -193,7 +193,9 @@ impl Lower<'_> {
         let from = from.and_then(|from| from.expr()).map(strip);
         let (first, fields) = pattern(&parts, false);
         let (second, _) = pattern(&parts, true);
-        if fields.is_empty() {
+        // Two placeholders of one name would set one column twice.
+        let captured: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
+        if fields.is_empty() || !super::pipeline::named_once(&captured) {
             return self.boxed_stage(table, "parse", Why::Closed, at);
         }
         let open = (first != second).then(|| {

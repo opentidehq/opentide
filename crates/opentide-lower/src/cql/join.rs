@@ -53,6 +53,17 @@ impl Lowerer<'_> {
             .collect()
     }
 
+    /// The names in `include`, each once: a field asked for twice is one field.
+    pub(super) fn included(&self, call: &Call) -> Option<Vec<String>> {
+        let mut names: Vec<String> = Vec::new();
+        for name in self.listed(call, "include")? {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        Some(names)
+    }
+
     /// The events a subquery reads: those of the time of the main query, or
     /// from `start` to `end`, each so long before the end of the main query.
     /// `None` for a time that is not a length.
@@ -117,7 +128,7 @@ impl Lowerer<'_> {
             call.get("query").and_then(subquery),
             self.listed(call, "field"),
             self.listed(call, "key"),
-            self.listed(call, "include"),
+            self.included(call),
             number(self, "max", 1),
             number(self, "limit", SUBQUERY_ROWS),
         ) else {
@@ -342,6 +353,7 @@ impl Lowerer<'_> {
             for (test, step) in clause {
                 all.push(test.again());
                 self.node(&mut side, step, |plan| plan.filter(test));
+                self.eased(&mut side);
             }
             any.push(match all.len() {
                 1 => all.remove(0),
@@ -407,7 +419,7 @@ impl Lowerer<'_> {
     /// `defineTable()`: a table a later `match()` reads.
     pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let name = call.literal(self.query, "name");
-        let include = self.listed(call, "include").filter(|i| !i.is_empty());
+        let include = self.included(call).filter(|i| !i.is_empty());
         let pipeline = call.get("query").and_then(subquery);
         let whole = include.iter().flatten().any(|column| column == "*");
         let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
@@ -507,7 +519,7 @@ impl Lowerer<'_> {
         };
         let (Some(files), Some(include), Some(rows), true) = (
             self.listed(call, "file").filter(|f| !f.is_empty()),
-            self.listed(call, "include"),
+            self.included(call),
             rows,
             call.only(&["file", "include", "limit"]) && self.only_source(flow),
         ) else {
@@ -667,7 +679,7 @@ impl Lowerer<'_> {
             call.literal(self.query, "file"),
             self.listed(call, "field"),
             self.listed(call, "column"),
-            self.listed(call, "include"),
+            self.included(call),
             call.flag(self.query, "strict", true),
             call.flag(self.query, "ignoreCase", false),
         ) else {
@@ -678,7 +690,12 @@ impl Lowerer<'_> {
         } else {
             columns
         };
-        if fields.is_empty() || fields.len() != columns.len() || (negated && !strict) {
+        let unnamed = [&fields, &columns, &include]
+            .into_iter()
+            .flatten()
+            .chain([&file])
+            .any(String::is_empty);
+        if unnamed || fields.is_empty() || fields.len() != columns.len() || (negated && !strict) {
             return false;
         }
         let Some((mode, rows)) = self.match_rows(call) else {
