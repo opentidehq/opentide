@@ -41,7 +41,7 @@ use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use super::place::{hidden, same_named};
 #[cfg(verus_keep_ghost)]
-use super::shared::inner;
+use super::shared::{inner, lemma_one_listed};
 use crate::called::mapped;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
@@ -502,6 +502,16 @@ proof fn lemma_size_of_none(e: Env)
     reveal(opentide_semantics::function::function);
 }
 
+/// The list of one value is not there where the value is none, and is there where it is
+/// an empty list.
+proof fn lemma_listed_there(e: Env, v: Value)
+    ensures
+        there(meaning::core(e, means::Function::List, seq![v])) == !(v is Missing),
+{
+    lemma_one_listed(v);
+    reveal(call);
+}
+
 /// A `capture` of every match, with the options that the lowering writes, is read as it.
 proof fn lemma_capture_made(
     made: Seq<formal::Json>,
@@ -783,22 +793,36 @@ fn after(of: &[char], i: usize, k: usize) -> char {
     if k < of.len() - i { of[i + k] } else { ' ' }
 }
 
-/// Whether a pattern has a group: a parenthesis that a backslash does not escape, that
-/// is in no class, and that does not begin with `(?` but for a named group.
-#[verus_spec(r => ensures r == (meaning::groups(of@, false) > 0))]
-fn has_group(of: &str) -> bool {
+/// How many groups a pattern has, as Java reads it: its parentheses that a backslash does
+/// not escape and that are in no class, but for those that begin with `(?` and are no
+/// named group.
+#[verus_spec(r => ensures r == meaning::groups(of@))]
+pub fn groups(of: &str) -> usize {
     let letters = characters(of);
     let mut i = 0;
-    let mut class = false;
+    let mut count: usize = 0;
+    // The classes that a character is in, whether it is the first of the last one, and
+    // whether it is between `\Q` and `\E`.
+    let mut classes: usize = 0;
+    let mut first = false;
+    let mut quoted = false;
     proof! { assert(of@.skip(0) =~= of@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= letters@.len(),
             letters@ == of@,
-            (meaning::groups(of@, false) > 0) == (meaning::groups(of@.skip(i as int), class) > 0),
+            count <= i,
+            classes <= i,
+            meaning::groups(of@) == count + meaning::groups_from(of@.skip(i as int), meaning::Within { classes: classes as nat, first, quoted }),
         decreases letters@.len() - i,
     ))]
     while i < letters.len() {
+        let c = letters[i];
+        let (one, two, three) = (
+            after(letters.as_slice(), i, 1),
+            after(letters.as_slice(), i, 2),
+            after(letters.as_slice(), i, 3),
+        );
         proof! {
             let rest = of@.skip(i as int);
             assert(rest.len() == of@.len() - i && rest[0] == of@[i as int]);
@@ -807,35 +831,47 @@ fn has_group(of: &str) -> bool {
                 assert(rest.skip(2) =~= of@.skip(i + 2));
             }
         }
-        let c = letters[i];
-        if c == '\\' {
+        let mut width = 1;
+        if quoted {
+            if c == '\\' && one == 'E' {
+                quoted = false;
+                width = 2;
+            } else {
+                first = false;
+            }
+        } else if c == '\\' {
             if letters.len() - i == 1 {
-                return false;
+                return count;
             }
-            i += 2;
+            if one == 'Q' {
+                quoted = true;
+            } else {
+                first = false;
+            }
+            width = 2;
         } else if c == '[' {
-            class = true;
-            i += 1;
-        } else if c == ']' {
-            class = false;
-            i += 1;
-        } else {
-            if c == '(' && !class {
-                let (one, two, three) = (
-                    after(letters.as_slice(), i, 1),
-                    after(letters.as_slice(), i, 2),
-                    after(letters.as_slice(), i, 3),
-                );
-                if one != '?' || two == '<' && three != '=' && three != '!' && letters.len() - i > 3
-                {
-                    return true;
-                }
+            classes += 1;
+            first = true;
+            if one == '^' {
+                width = 2;
             }
-            i += 1;
+        } else {
+            if classes > 0 {
+                if c == ']' && !first {
+                    classes -= 1;
+                }
+            } else if c == '('
+                && (one != '?'
+                    || two == '<' && three != '=' && three != '!' && letters.len() - i > 3)
+            {
+                count += 1;
+            }
+            first = false;
         }
+        i += width;
     }
     proof! { assert(of@.skip(i as int) =~= Seq::empty()); }
-    false
+    count
 }
 
 /// Whether a text has letters, of any alphabet.
@@ -952,6 +988,34 @@ impl Lower<'_, '_> {
                     lemma_core(w.env, f, f, vs);
                 }
                 lemma_comes(w, r, given, here, vs, u);
+            }
+        }
+        r
+    }
+
+    /// Whether there is no value: an empty list is one.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v) ==> true_when(w, r, here, v is Missing),
+    )]
+    pub(super) fn is_null(&self, of: Term, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost given = of; }
+        let one = vec![of];
+        proof_decl! { let ghost counted = one@; }
+        proof! { lemma_names(); }
+        let listed = self.applied("list", one, at);
+        proof_decl! { let ghost count = listed; }
+        let some = present(self.s, listed, at);
+        proof_decl! { let ghost is_some = some; }
+        let r = not(self.s, some, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v) implies true_when(w, r, here, v is Missing) by {
+                assert(worth(w, counted[0], here, v));
+                assert(all_worth(w, counted, here, seq![v]));
+                let n = meaning::core(w.env, means::Function::List, seq![v]);
+                assert(worth(w, count, here, n));
+                lemma_listed_there(w.env, v);
+                assert(true_when(w, is_some, here, there(n)));
             }
         }
         r
@@ -1724,7 +1788,7 @@ impl Lower<'_, '_> {
             Some(u32::try_from(most).ok()?)
         };
         #[expect(clippy::bool_to_int_with_if, reason = "Verus specifies no From<bool>")]
-        let group: i64 = if has_group(pattern) { 1 } else { 0 };
+        let group: i64 = if groups(pattern) > 0 { 1 } else { 0 };
         let why = self.unknown("no-match");
         let none = Choice::open(&why, "missing", "empty");
         proof_decl! { let ghost nothing = none.formal(); }
@@ -1980,7 +2044,34 @@ impl Lower<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::has_letters;
+    use super::{groups, has_letters};
+
+    /// A parenthesis in a class or between `\Q` and `\E` is itself, and a `]` that is the
+    /// first of its class closes none.
+    #[test]
+    fn groups_are_counted_as_java_reads_them() {
+        for (pattern, count) in [
+            ("", 0),
+            ("a(b)(c(d))", 3),
+            (r"\((a)\)", 1),
+            ("(?:a)(?=b)(?i)(?<!c)(?<=d)", 0),
+            ("(?<name>a)", 1),
+            ("(?<", 0),
+            ("[(](a)", 1),
+            ("[](](a)", 1),
+            ("[^](](a)", 1),
+            ("[^^(](a)", 1),
+            ("[a[(](](a)", 1),
+            ("[a&&[^(]](a)", 1),
+            (r"[\](](a)", 1),
+            (r"\Q(\E(a)", 1),
+            (r"[\Q](\E(](a)", 1),
+            (r"\Q(a)", 0),
+            ("(a)\\", 1),
+        ] {
+            assert_eq!(groups(pattern), count, "{pattern}");
+        }
+    }
 
     #[test]
     fn a_letter_is_of_any_alphabet() {

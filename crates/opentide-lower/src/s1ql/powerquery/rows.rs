@@ -4,13 +4,14 @@
 
 use opentide_core::ByteSpan;
 use opentide_s1ql::hunt::{Flag, Piece, Set, Stage, Whole, Window};
-use opentide_s1ql::reading::Part;
+use opentide_s1ql::reading::{Part, Says};
 
 use crate::form::{Agg, Aggregate, Frame, From, Keys as Per, Limit, Plan, Term, Why, int};
 use crate::words::{DropKeep, Maps};
 
-use super::super::aside;
 use super::super::kind::kind_of;
+use super::super::lists::groups;
+use super::super::{aside, inside};
 use super::order::{has, size};
 use super::{Known, Making, Refused};
 
@@ -23,8 +24,9 @@ const LIMIT_ROWS: u32 = 10;
 /// The most fields one format of `parse` may name.
 const FIELDS_MOST: usize = 32;
 
-/// The largest value that is written a second time.
-pub(super) const MOST_COPIED: usize = 48;
+/// The largest value that is written a second time. A larger one is a column of its own
+/// first.
+const MOST_COPIED: usize = 48;
 
 /// The names of the columns that are set.
 // unproved(no-decision): it lists the names
@@ -71,37 +73,6 @@ pub(super) fn captured(pieces: &[Piece]) -> Vec<String> {
         i += 1;
     }
     names
-}
-
-/// How many capturing groups a pattern has.
-// unproved(vendor): the dialect of the pattern is Java's
-pub(super) fn groups(pattern: &str) -> usize {
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut count: usize = 0;
-    let mut class = false;
-    let mut i = 0;
-    while i < chars.len() {
-        match chars[i] {
-            '\\' => i += 1,
-            '[' => class = true,
-            ']' => class = false,
-            '(' if !class => {
-                if chars.get(i + 1) == Some(&'?') {
-                    // `(?<name>` captures; `(?<=` and `(?<!` do not.
-                    if chars.get(i + 2) == Some(&'<')
-                        && !matches!(chars.get(i + 3), Some('=' | '!'))
-                    {
-                        count = count.saturating_add(1);
-                    }
-                } else {
-                    count = count.saturating_add(1);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    count
 }
 
 /// The regular expression of a format, and each column with the group that holds
@@ -157,6 +128,29 @@ fn unsaid(of: &[Piece]) -> bool {
     false
 }
 
+/// How many of a command's aggregates over the table each is made of, one inside the
+/// other. One inside another stands before it.
+// unproved(pending #5247): a hunt's stages come next
+fn levels(windows: &[Window]) -> Vec<usize> {
+    let mut levels: Vec<usize> = Vec::with_capacity(windows.len());
+    for window in windows {
+        let mut level = 0;
+        let mut open: Vec<&Part> = window.of.iter().collect();
+        while let Some(next) = open.pop() {
+            if let Says::Column(name, _) = &next.says {
+                for (inner, below) in windows.iter().zip(&levels) {
+                    if inner.column == *name {
+                        level = level.max(below.saturating_add(1));
+                    }
+                }
+            }
+            open.extend(inside(next));
+        }
+        levels.push(level);
+    }
+    levels
+}
+
 impl Making<'_, '_> {
     /// A value of a command that only copies, orders or is a key.
     // unproved(no-decision): the value of one part
@@ -165,7 +159,17 @@ impl Making<'_, '_> {
         self.lower(found).kept(part)
     }
 
-    /// Puts what a command's expressions read of the whole table below it.
+    /// Sets columns beside those of a table.
+    // unproved(no-decision): none are no command
+    pub(super) fn with(&self, plan: Plan, set: Vec<(String, Term)>, at: ByteSpan) -> Plan {
+        if set.is_empty() {
+            return plan;
+        }
+        plan.map(set).at(self.session.place(at), self.session.via())
+    }
+
+    /// Puts what a command's expressions read of the whole table below it, an aggregate
+    /// after those it reads.
     // unproved(pending #5247): a hunt's stages come next
     pub(super) fn windowed(
         &mut self,
@@ -174,54 +178,49 @@ impl Making<'_, '_> {
         stage: &Stage,
         found: &[Term],
     ) -> Plan {
-        if stage.windows.is_empty() {
-            return plan;
-        }
         let at = stage.at;
-        let mut all = Vec::new();
-        let mut so_far = Vec::new();
-        let mut unread = Vec::new();
-        let mut i = 0;
-        while i < stage.windows.len() {
-            let window = &stage.windows[i];
-            match self.table_wide(window, found) {
-                Some(of) => {
-                    let of = of.at(self.session.place(at), self.session.via());
-                    if window.so_far {
-                        so_far.push(of);
-                    } else {
-                        all.push(of);
+        let levels = levels(&stage.windows);
+        let mut plan = plan;
+        let mut left = stage.windows.len();
+        let mut level: usize = 0;
+        while left > 0 {
+            let mut all = Vec::new();
+            let mut so_far = Vec::new();
+            let mut unread = Vec::new();
+            for (window, of) in stage.windows.iter().zip(&levels) {
+                if *of != level {
+                    continue;
+                }
+                left = left.saturating_sub(1);
+                match self.table_wide(window, found) {
+                    Some(of) => {
+                        let of = of.at(self.session.place(at), self.session.via());
+                        if window.so_far {
+                            so_far.push(of);
+                        } else {
+                            all.push(of);
+                        }
+                    }
+                    None => {
+                        let of = self.box_term(&window.name, Why::Unsupported, at);
+                        unread.push((window.column.clone(), of));
                     }
                 }
-                None => {
-                    let of = self.box_term(&window.name, Why::Unsupported, at);
-                    unread.push((window.column.clone(), of));
-                }
             }
-            i += 1;
+            plan = self.with(plan, unread, at);
+            plan = self.over(plan, known, all, Frame::All, at);
+            plan = self.over(plan, known, so_far, Frame::Rows(None, Some(0)), at);
+            level = level.saturating_add(1);
         }
-        let mut plan = plan;
-        if !unread.is_empty() {
-            plan = plan
-                .map(unread)
-                .at(self.session.place(at), self.session.via());
-        }
-        plan = self.over(plan, known, all, Frame::All, at);
-        self.over(plan, known, so_far, Frame::Rows(None, Some(0)), at)
+        plan
     }
 
-    /// One aggregate over the table; `None` where its value is too large to write
-    /// again, or it has none to read.
+    /// One aggregate over the table; `None` where it has no value to read.
     // unproved(pending #5247): a hunt's stages come next
     fn table_wide(&mut self, of: &Window, found: &[Term]) -> Option<Aggregate> {
         let mut value = None;
         if let Some(part) = &of.of {
             value = Some(self.computed(part, found));
-        }
-        if let Some(value) = &value
-            && size(value.draft()) > MOST_COPIED
-        {
-            return None;
         }
         let gives = match (of.gives, value) {
             (Whole::Count, _) => Agg::Rows,
@@ -356,23 +355,42 @@ impl Making<'_, '_> {
         stage: &Stage,
         keys: &[(Part, bool)],
         found: &[Term],
-    ) -> Result<Plan, Refused> {
+    ) -> Plan {
+        let at = stage.at;
+        let mut values = Vec::new();
         let mut set = Vec::with_capacity(keys.len());
         let mut i = 0;
         while i < keys.len() {
             let part = &keys[i].0;
+            let kind = kind_of(part);
             let value = self.kept(part, found);
-            if size(value.draft()) > MOST_COPIED {
-                return Err((plan, "sort", Why::Unsupported));
-            }
-            let made = self.sort_term(value, kind_of(part), stage.at);
-            set.push((format!("$sort{i}"), made));
+            let value = self.once(value, kind.is_none(), i, at, &mut values);
+            set.push((format!("$sort{i}"), self.sort_term(value, kind, at)));
             i += 1;
         }
         let plan = self.windowed(plan, known, stage, found);
-        Ok(plan
-            .map(set)
-            .at(self.session.place(stage.at), self.session.via()))
+        let plan = self.with(plan, values, at);
+        plan.map(set).at(self.session.place(at), self.session.via())
+    }
+
+    /// A value that a command writes `twice`: one that is large is a column of its own
+    /// before the command, which `n` tells from the others.
+    // unproved(pending #5247): a hunt's stages come next
+    pub(super) fn once(
+        &self,
+        value: Term,
+        twice: bool,
+        n: usize,
+        at: ByteSpan,
+        values: &mut Vec<(String, Term)>,
+    ) -> Term {
+        if !twice || size(value.draft()) <= MOST_COPIED {
+            return value;
+        }
+        let column = format!("$value{n}");
+        let read = self.term_at(Term::field(&column, None), at);
+        values.push((column, value));
+        read
     }
 
     /// `limit n`, 10 with no number: the first rows in the order of the table.

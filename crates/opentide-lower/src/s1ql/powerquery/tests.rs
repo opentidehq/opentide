@@ -70,6 +70,7 @@ fn events(query: &str, stages: Vec<Stage>) -> Hunt {
     Hunt {
         at: ByteSpan::new(0, query.len()),
         start: Start::Events(None, Vec::new()),
+        unlimited: false,
         stages,
     }
 }
@@ -347,6 +348,7 @@ fn a_dataset_is_a_table_of_the_tenant() {
             span(q, "dataset 'config://assets'"),
             vec!["a".to_owned()],
         ),
+        unlimited: false,
         stages: vec![stage(q, "columns a", Does::Columns(sets))],
     };
     same(q, &hunt);
@@ -360,6 +362,7 @@ fn branch(q: &str, text: &str, name: &str) -> Branch {
         hunt: Hunt {
             at: span(q, text),
             start: Start::Events(None, Vec::new()),
+            unlimited: false,
             stages: vec![stage(q, columns, Does::Columns(sets))],
         },
         columns: vec![Given {
@@ -379,6 +382,7 @@ fn a_union_has_the_rows_of_each_query() {
             span(q, "union (| columns a), (| columns b)"),
             vec![branch(q, "| columns a", "a"), branch(q, "| columns b", "b")],
         ),
+        unlimited: false,
         stages: Vec::new(),
     };
     same(q, &hunt);
@@ -406,6 +410,7 @@ fn a_join_puts_queries_together_on_their_keys() {
                 ],
                 on: vec![vec!["a".to_owned()], vec!["a".to_owned()]],
             }),
+            unlimited: false,
             stages: Vec::new(),
         };
         same(q, &hunt);
@@ -476,9 +481,11 @@ fn a_subquery_gives_the_values_of_a_column() {
         hunt: Hunt {
             at: span(q, inner),
             start: Start::Events(Some(equal), Vec::new()),
+            unlimited: false,
             stages: vec![stage(q, "columns src.ip.address", Does::Columns(columns))],
         },
         column: "src.ip.address".to_owned(),
+        counted: false,
     };
     let found = Says::Compare(
         Box::new(field(q, "src.ip.address")),
@@ -500,33 +507,80 @@ fn lowered(query: &str) -> String {
     plans(&lowered).to_string()
 }
 
+/// The names of the boxes of a query.
+fn boxes(query: &str) -> Vec<String> {
+    let said = lowered(query);
+    let mut names: Vec<String> = said
+        .split("\"box\":\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_owned())
+        .collect();
+    names.dedup();
+    names
+}
+
 #[test]
-fn what_is_unread_or_too_large_is_a_box_under_its_name() {
-    let large = "a + b + c";
+fn an_aggregate_that_is_not_read_is_a_box_under_its_name() {
     for (query, name) in [
-        ("| group n = x.sum() by y".to_owned(), "sum"),
-        ("| group n = count(x, z) by y".to_owned(), "count"),
-        (format!("| group n = average({large}) by y"), "average"),
-        (format!("| let n = overall_mean({large})"), "overall_mean"),
-        (format!("| sort {large}"), "sort"),
+        ("| group n = x.sum() by y", "sum"),
+        ("| group n = count(x, z) by y", "count"),
     ] {
-        let said = lowered(&query);
-        let boxed = format!("\"box\":\"{name}\"");
-        assert!(said.contains(&boxed), "{query}: {said}");
+        assert_eq!(boxes(query), [name], "{query}");
     }
 }
 
-/// A `sort` that is a box gives any rows, and no order is claimed of them.
+/// A value too large to be written twice is a column of its own before the command: no
+/// box, and the value once.
 #[test]
-fn what_follows_a_sort_that_is_too_large_reads_a_new_table() {
+fn a_large_value_is_a_column_that_a_command_reads() {
     let large = "a + b + c";
-    for query in [
-        format!("| sort {large} | filter timestamp > 0 | limit 5"),
-        format!("| sort {large} | group n = first(x) by y"),
-        format!("| union (| sort {large}), (x = 1)"),
+    for (query, columns) in [
+        (format!("| group n = average({large}) by y"), 1),
+        (format!("| group n = sum({large}), m = max({large})"), 2),
+        (format!("| top 3 max({large}) by y"), 1),
+        (format!("| sort {large}"), 1),
+        (format!("| let n = overall_mean({large})"), 0),
+        ("| group n = sum(a), m = max(b) by y".to_owned(), 0),
+        ("| sort a, -b".to_owned(), 0),
     ] {
-        let said = lowered(&query);
-        assert!(said.contains("\"box\":\"sort\""), "{query}: {said}");
-        assert!(!said.contains("$sort"), "{query}: {said}");
+        let mut names = Vec::new();
+        let mut session = Session::new(search_profile().unwrap(), &query);
+        let (root, _) = opentide_s1ql::tree(&query, true);
+        let parsed = opentide_parse::ast::AstNode::cast(root).unwrap();
+        let hunt = opentide_s1ql::hunt::read(&parsed).unwrap();
+        let plan = super::plan(&mut session, &query, &hunt);
+        let made = session.finish_boxing(plan).unwrap().module.write();
+        for n in 0..4 {
+            if made.contains(&format!("\"$value{n}\"")) {
+                names.push(n);
+            }
+        }
+        assert_eq!(names.len(), columns, "{query}: {made}");
+        assert!(!made.contains("\"box\":\"sort\""), "{query}: {made}");
+        assert!(!made.contains("\"box\":\"average\""), "{query}: {made}");
     }
+}
+
+/// `nolimit` raises the default limits also from inside a command that is a box.
+#[test]
+fn a_nolimit_in_a_box_raises_the_limits() {
+    let limit = "1000";
+    let query = "| join (s = 'a' | nolimit), (s = 'b' | columns k) on k";
+    assert!(!lowered(query).contains(limit), "{query}");
+    let query = "| join (s = 'a' | limit 5), (s = 'b' | columns k) on k";
+    assert!(lowered(query).contains(limit), "{query}");
+}
+
+/// Only the rows of the whole query are cut where it says no limit, not a subquery's.
+#[test]
+fn a_subquery_has_no_default_limit() {
+    let query = "x in (a = 1 | columns x) | limit 5";
+    assert!(!lowered(query).contains("1000"), "{query}");
+}
+
+/// What SentinelOne makes of an element that the function gives null for, no page says.
+#[test]
+fn a_map_that_gives_null_is_a_box_there() {
+    let query = "| let a = array(1, 0) | columns m = a.map(func(x) -> x > 0 ? x : null)";
+    assert_eq!(boxes(query), ["array_map"]);
 }

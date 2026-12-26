@@ -302,7 +302,7 @@ fn inside(of: &Part) -> Vec<&Part> {
             parts.iter().collect()
         }
         Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => vec![of],
-        Says::Math(a, _, b) => vec![a, b],
+        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => vec![a, b],
         Says::Choose(when, a, b) => vec![when, a, b],
         Says::Compare(of, _, Against::Part(with)) => vec![of, with],
         Says::Compare(of, _, Against::List(_)) => vec![of],

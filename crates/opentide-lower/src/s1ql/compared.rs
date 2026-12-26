@@ -941,12 +941,14 @@ impl Lower<'_, '_> {
         r
     }
 
-    /// A field or a literal that stands alone in a filter.
+    /// A field, a column or a literal that stands alone in a filter.
     #[verus_spec(r => ensures self.finds(r, |q: Asked| meaning::word_found(q, *of)))]
     pub fn word(&self, of: &Part) -> Predicate {
         let written = super::place::source(self.query, of.at);
         match &of.says {
-            Says::Field(word) | Says::Literal(Literal::Text(word)) => self.searched(word, of.at),
+            Says::Field(word) | Says::Column(word, _) | Says::Literal(Literal::Text(word)) => {
+                self.searched(word, of.at)
+            }
             Says::Literal(Literal::Number(_)) => self.searched(written, of.at),
             _ => self.boxed_so(written, Why::Closed, of.at),
         }

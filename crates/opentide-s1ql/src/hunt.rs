@@ -32,6 +32,8 @@ pub struct Hunt {
     pub start: Start,
     /// Its commands.
     pub stages: Vec<Stage>,
+    /// Whether a `nolimit` is in it, also in a part that is not said.
+    pub unlimited: bool,
 }
 
 /// Where the rows of a query come from.
@@ -61,6 +63,8 @@ pub struct Within {
     pub hunt: Hunt,
     /// The column.
     pub column: String,
+    /// Whether it holds times, which are then the numbers they are.
+    pub counted: bool,
 }
 
 /// A command.

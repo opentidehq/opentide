@@ -7,7 +7,7 @@ use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
 use rowan::NodeOrToken;
 
-use super::context::{Cx, Kind};
+use super::context::{Cx, Kind, Lists};
 use super::{Agg, Gives, Whole, Window};
 use crate::ast;
 use crate::reading::{
@@ -65,11 +65,11 @@ impl Cx {
         if let Some(window) = self.window(&name, at, &args) {
             return Some(window);
         }
-        let function = if function == Function::Len && args.first().is_some_and(|a| self.is_list(a))
-        {
-            Function::Size
-        } else {
-            function
+        // `len` is of a text or of a list, and of what may be either SentinelOne's answer.
+        let function = match (function, args.first().map(|of| self.lists(of))) {
+            (Function::Len, Some(Lists::All)) => Function::Size,
+            (Function::Len, Some(Lists::Some)) => Function::Computed,
+            _ => function,
         };
         Some(Says::Call(function, name, args))
     }

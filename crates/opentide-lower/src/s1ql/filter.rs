@@ -7,6 +7,8 @@ use opentide_s1ql::reading::{Against, Form, Function, Literal, Math, Over, Part,
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::present;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, key, listed, two_to};
@@ -26,6 +28,8 @@ use super::numbers::{first_there, lemma_gives_throughout, numbered, throughout};
 use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use super::place::{asked_of, hidden};
+#[cfg(verus_keep_ghost)]
+use super::shared::inner;
 #[cfg(verus_keep_ghost)]
 use crate::called::{all_worth, over_each};
 use crate::form::{Constant, Predicate, Term, Why};
@@ -178,6 +182,7 @@ proof fn lemma_over(q: Asked, of: Part)
             n@,
             d,
             meaning::value(q, *l),
+            of.at,
         ),
 {
     hide(meaning::computed);
@@ -199,12 +204,48 @@ proof fn lemma_over(q: Asked, of: Part)
 
 }
 
-/// What the function makes of each element is what `meaning` asks of them.
-proof fn lemma_each(q: Asked, v: Value, name: Seq<char>, asked: Part, f: spec_fn(Value) -> Value)
+/// Values that are all there are what is there of them.
+proof fn lemma_all_present(of: Seq<Value>)
+    requires
+        !of.contains(Value::Missing),
+    ensures
+        present(of) == of,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies !(#[trigger] rest[i] is Missing) by {
+            assert(rest[i] == of[i]);
+        }
+        assert(of.contains(of.last()));
+        lemma_all_present(rest);
+        assert(rest.push(of.last()) =~= of);
+    } else {
+        assert(present(of) =~= of);
+    }
+}
+
+/// What the function makes of each element is what `meaning` asks of them: a box where it
+/// makes nothing of one.
+proof fn lemma_each(
+    q: Asked,
+    v: Value,
+    name: Seq<char>,
+    asked: Part,
+    f: spec_fn(Value) -> Value,
+    none: spec_fn(Value) -> bool,
+    at: ByteSpan,
+)
     requires
         forall|e: Value| #[trigger] f(e) == meaning::value(meaning::with(q, name, e), asked),
+        forall|e: Value| #[trigger] none(e) == (f(e) is Missing),
     ensures
-        meaning::over_all(q, asked, name, Over::Map, v) == over_each(v, f),
+        meaning::over_all(q, asked, name, Over::Map, v, at) == if answered(false, v, none) {
+            meaning::unsaid(q, "array_map"@, at)
+        } else {
+            over_each(v, f)
+        },
 {
     hide(meaning::computed);
     hide(meaning::kind_of);
@@ -225,6 +266,26 @@ proof fn lemma_each(q: Asked, v: Value, name: Seq<char>, asked: Part, f: spec_fn
     let all = listed(v);
     lemma_made_of_each(q, all, name, asked, f, all.len());
     assert(all.take(all.len() as int) =~= all);
+    let made = all.map_values(f);
+    if made.contains(Value::Missing) {
+        let i = choose|i: int| 0 <= i < made.len() && made[i] == Value::Missing;
+        assert(none(all[i]));
+    } else {
+        lemma_all_present(made);
+        assert forall|i: int| 0 <= i < all.len() implies !none(#[trigger] all[i]) by {
+            assert(made[i] == f(all[i]));
+            assert(made.contains(made[i]));
+        }
+    }
+}
+
+/// Whether something holds for an element of no list: nothing, or false.
+spec fn no_array(q: Asked) -> Value {
+    if meaning::other(q, "no-array"@) {
+        Value::Bool(false)
+    } else {
+        Value::Missing
+    }
 }
 
 /// What is said of some element, of every one, and what is kept of them, is what
@@ -235,14 +296,20 @@ proof fn lemma_answered(
     name: Seq<char>,
     asked: Part,
     hold: spec_fn(Value) -> bool,
+    at: ByteSpan,
 )
     requires
         forall|e: Value| #[trigger]
             hold(e) == meaning::holds(meaning::with(q, name, e), asked, false),
     ensures
-        meaning::over_all(q, asked, name, Over::All, v) == Value::Bool(answered(true, v, hold)),
-        meaning::over_all(q, asked, name, Over::Any, v) == Value::Bool(answered(false, v, hold)),
-        meaning::over_all(q, asked, name, Over::Filter, v) == filtered(v, hold),
+        v is Missing ==> meaning::over_all(q, asked, name, Over::All, v, at) == no_array(q)
+            && meaning::over_all(q, asked, name, Over::Any, v, at) == no_array(q),
+        !(v is Missing) ==> meaning::over_all(q, asked, name, Over::All, v, at) == Value::Bool(
+            answered(true, v, hold),
+        ) && meaning::over_all(q, asked, name, Over::Any, v, at) == Value::Bool(
+            answered(false, v, hold),
+        ),
+        meaning::over_all(q, asked, name, Over::Filter, v, at) == filtered(v, hold),
 {
     hide(meaning::computed);
     hide(meaning::kind_of);
@@ -315,6 +382,19 @@ fn is_nonzero(of: &Part) -> bool {
             }
             _ => false,
         },
+        _ => false,
+    }
+}
+
+/// Whether an expression is a field, a column of the query's or a literal by itself.
+#[verus_spec(r => ensures r == meaning::is_word(*of))]
+fn is_word(of: &Part) -> bool {
+    match &of.says {
+        Says::Field(_) | Says::Literal(_) | Says::Refused => true,
+        Says::Column(name, _) => {
+            let letters = characters(name);
+            letters.is_empty() || letters[0] != '$' || letters.len() > 1 && letters[1] == '$'
+        }
         _ => false,
     }
 }
@@ -648,6 +728,7 @@ impl Lower<'_, '_> {
         requires
             of.says matches Says::Over(d, l, n, a) && d is Map && *l == list && n@ == name@
                 && *a == asked,
+            of.at == at,
             !hidden(name@),
             self.gives(of_list, |q: Asked| meaning::value(q, list)),
             self.gives(make, |q: Asked| meaning::value(q, asked)),
@@ -656,17 +737,55 @@ impl Lower<'_, '_> {
     )]
     fn said_of_each(&self, of_list: Term, name: &str, make: Term, at: ByteSpan) -> Term {
         proof_decl! { let ghost (held, said) = (of_list, make); }
-        let r = self.over_map(of_list, name, make, at);
+        let of_shared = self.share(of_list, "$list", at);
+        proof_decl! { let ghost shared = of_shared; }
+        let first = of_shared.read.again();
+        let second = of_shared.read.again();
+        proof_decl! { let ghost (one_read, other_read) = (first, second); }
+        let again = make.again();
+        proof_decl! { let ghost same = again; }
+        let nothing = self.is_null(again, at);
+        proof_decl! { let ghost is_nothing = nothing; }
+        let some = self.over_test(false, first, name, nothing, at);
+        proof_decl! { let ghost is_some = some; }
+        let mapped = self.over_map(second, name, make, at);
+        proof_decl! { let ghost made = mapped; }
+        let unsaid = self.boxed("array_map", Why::Closed, at);
+        proof_decl! { let ghost open = unsaid; }
+        let chosen = self.choose(some, unsaid, mapped, at);
+        proof_decl! { let ghost picked = chosen; }
+        let r = self.unshare(of_shared, chosen, at);
         proof! {
             assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, of)) by {
                 let v = meaning::value(q, list);
                 assert(worth(w, held, here, v));
+                let within = inner(shared, here, v);
+                assert(worth(w, shared.whole(), here, v) && worth(w, shared.read, within, v));
+                assert(worth(w, one_read, within, v) && worth(w, other_read, within, v));
+                reveal_strlit("$list");
+                assert(self.fits(q, w, within));
                 let g = |q: Asked| meaning::value(q, asked);
                 assert(self.gives(said, g));
+                assert(self.gives(same, g));
                 let f = |e: Value| g(meaning::with(q, name@, e));
-                assert(worth(w, r, here, over_each(v, f)));
+                assert(worth(w, made, within, over_each(v, f)));
+                let gone = |q: Asked| g(q) is Missing;
+                assert(self.finds(is_nothing, gone)) by {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, is_nothing, here, gone(q)) by {
+                        assert(worth(w, same, here, g(q)));
+                    }
+                }
+                let none = |e: Value| gone(meaning::with(q, name@, e));
+                assert(true_when(w, is_some, within, answered(false, v, none)));
+                let kept = if answered(false, v, none) {
+                    meaning::unsaid(q, "array_map"@, at)
+                } else {
+                    over_each(v, f)
+                };
+                assert(worth(w, open, within, meaning::unsaid(q, "array_map"@, at)));
+                assert(worth(w, picked, within, kept));
                 lemma_over(q, of);
-                lemma_each(q, v, name@, asked, f);
+                lemma_each(q, v, name@, asked, f, none, at);
             }
         }
         r
@@ -696,7 +815,7 @@ impl Lower<'_, '_> {
                 let hold = |e: Value| g(meaning::with(q, name@, e));
                 assert(worth(w, r, here, filtered(v, hold)));
                 lemma_over(q, of);
-                lemma_answered(q, v, name@, asked, hold);
+                lemma_answered(q, v, name@, asked, hold, of.at);
             }
         }
         r
@@ -723,20 +842,80 @@ impl Lower<'_, '_> {
         at: ByteSpan,
     ) -> Term {
         proof_decl! { let ghost (held, said) = (of_list, meets); }
-        let so = self.over_test(every, of_list, name, meets, at);
+        let of_shared = self.share(of_list, "$list", at);
+        proof_decl! { let ghost shared = of_shared; }
+        let first = of_shared.read.again();
+        let second = of_shared.read.again();
+        proof_decl! { let ghost (one_read, other_read) = (first, second); }
+        let nothing = self.is_null(first, at);
+        proof_decl! { let ghost is_nothing = nothing; }
+        let so = self.over_test(every, second, name, meets, at);
         proof_decl! { let ghost told = so; }
-        let r = self.bool(so, at);
+        let said_it = self.bool(so, at);
+        proof_decl! { let ghost truth = said_it; }
+        let null = self.constant(Constant::Missing, at);
+        let no = self.constant(Constant::Bool(false), at);
+        proof_decl! { let ghost (is_null, is_no) = (null, no); }
+        // No page says what it gives of no list.
+        let unsaid = self.either_term("no-array", null, no, at);
+        proof_decl! { let ghost open = unsaid; }
+        let chosen = self.choose(nothing, unsaid, said_it, at);
+        proof_decl! { let ghost picked = chosen; }
+        let r = self.unshare(of_shared, chosen, at);
         proof! {
             assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, of)) by {
                 let v = meaning::value(q, list);
                 assert(worth(w, held, here, v));
+                let within = inner(shared, here, v);
+                assert(worth(w, shared.whole(), here, v) && worth(w, shared.read, within, v));
+                assert(worth(w, one_read, within, v) && worth(w, other_read, within, v));
+                reveal_strlit("$list");
+                assert(self.fits(q, w, within));
                 let g = |q: Asked| meaning::holds(q, asked, false);
                 assert(self.finds(said, g));
                 let hold = |e: Value| g(meaning::with(q, name@, e));
-                assert(true_when(w, told, here, answered(every, v, hold)));
-                assert(worth(w, r, here, Value::Bool(answered(every, v, hold))));
+                let so = answered(every, v, hold);
+                assert(true_when(w, told, within, so));
+                assert(worth(w, truth, within, Value::Bool(so)));
+                assert(true_when(w, is_nothing, within, v is Missing));
+                assert(worth(w, is_null, within, Value::Missing));
+                assert(worth(w, is_no, within, Value::Bool(false)));
+                assert(worth(w, open, within, no_array(q)));
+                assert(worth(w, picked, within, if v is Missing { no_array(q) } else { Value::Bool(so) }));
                 lemma_over(q, of);
-                lemma_answered(q, v, name@, asked, hold);
+                lemma_answered(q, v, name@, asked, hold, of.at);
+            }
+        }
+        r
+    }
+
+    /// Whether they are true: neither is of no list, whatever it gives.
+    #[verus_spec(r =>
+        with Ghost(alone): Ghost<bool>
+        requires
+            of.says matches Says::Over(d, l, n, a) && (if every { d is All } else { d is Any }) && *l == *list && n@ == name@
+                && *a == *asked,
+            !hidden(name@),
+        ensures
+            self.finds(r, |q: Asked| meaning::holds(q, *of, alone)),
+        decreases *of, 1nat,
+    )]
+    fn asks(&self, every: bool, list: &Part, name: &str, asked: &Part, of: &Part) -> Predicate {
+        let of_list = self.value(list);
+        let meets = self.holds(asked, false);
+        proof_decl! { let ghost (held, said) = (of_list, meets); }
+        let r = self.over_test(every, of_list, name, meets, of.at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, alone)) by {
+                let v = meaning::value(q, *list);
+                assert(worth(w, held, here, v));
+                let g = |q: Asked| meaning::holds(q, *asked, false);
+                assert(self.finds(said, g));
+                let hold = |e: Value| g(meaning::with(q, name@, e));
+                assert(true_when(w, r, here, answered(every, v, hold)));
+                lemma_over(q, *of);
+                lemma_answered(q, v, name@, *asked, hold, of.at);
+                lemma_asked(q, *of, alone, answered(every, v, hold));
             }
         }
         r
@@ -1061,8 +1240,17 @@ impl Lower<'_, '_> {
                 r
             }
             _ => {
-                if alone && matches!(of.says, Says::Field(_) | Says::Literal(_) | Says::Refused) {
+                if alone && is_word(of) {
                     return self.word(of);
+                }
+                if let Says::Over(does @ (Over::Any | Over::All), list, name, asked) = &of.says {
+                    let letters = characters(name);
+                    if letters.is_empty() || letters[0] != '$' {
+                        let every = matches!(does, Over::All);
+                        proof_with! { Ghost(alone) }
+                        let r = self.asks(every, list, name, asked, of);
+                        return r;
+                    }
                 }
                 // A function that is a test is true where its test is.
                 if let Says::Call(f, _, args) = &of.says {
@@ -1493,6 +1681,19 @@ proof fn lemma_tested(
 {
     let so = meaning::tested(q, f, args, vs)->0;
     assert(meaning::made(q, of) == Value::Bool(so));
+    assert(meaning::kind_of(of) == Some(Kind::Bool));
+    lemma_truth(meaning::maybe_nan(of), so);
+}
+
+/// A function that asks something of a list is true where the answer is, and not where
+/// there is none.
+proof fn lemma_asked(q: Asked, of: Part, alone: bool, so: bool)
+    requires
+        of.says matches Says::Over(d, ..) && (d is Any || d is All),
+        meaning::made(q, of) == Value::Bool(so) || meaning::made(q, of) is Missing && !so,
+    ensures
+        meaning::holds(q, of, alone) == so,
+{
     assert(meaning::kind_of(of) == Some(Kind::Bool));
     lemma_truth(meaning::maybe_nan(of), so);
 }

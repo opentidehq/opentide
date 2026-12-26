@@ -35,6 +35,12 @@ impl Making<'_, '_> {
             let (inner, known) = self.pipeline(&within[i].hunt, true);
             let column = known.column(&within[i].column);
             let read = self.term_at(Term::field(&column, None), at);
+            // A time is found as the number it is, which is what it is compared as.
+            let read = if within[i].counted {
+                self.lower(&[]).computed(Some(Kind::Time), read, at)
+            } else {
+                read
+            };
             let values = Aggregate::new("values", Agg::List(read))
                 .at(self.session.place(at), self.session.via());
             let all = inner

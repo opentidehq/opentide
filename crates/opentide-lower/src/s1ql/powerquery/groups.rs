@@ -13,8 +13,7 @@ use crate::words::{Dir, ListKey, Method, MissingKey, OfOne, OnEmpty, Over, PastG
 use super::super::kind::{Kind, kind_of, maybe_nan};
 
 use super::super::aside;
-use super::order::size;
-use super::rows::{MOST_COPIED, named_once};
+use super::rows::named_once;
 use super::{Keys, Known, Making, Refused};
 
 /// The most rows a `group` keeps where no `nolimit` raises it.
@@ -66,13 +65,6 @@ fn percentage(digits: &str) -> Option<Json> {
     })
 }
 
-/// The name that the text of a call writes before its arguments.
-// unproved(library): it cuts a text with the library
-fn called(text: &str) -> String {
-    let name = text.split_once('(').map_or(text, |(name, _)| name);
-    name.trim().to_ascii_lowercase()
-}
-
 /// Whether an aggregate of numbers surely reads a number or null on every row:
 /// there is then no text to tell of.
 // unproved(pending #5247): a hunt's stages come next
@@ -122,11 +114,14 @@ impl Making<'_, '_> {
         let at = stage.at;
         let keys = self.keys(&of.by, found);
         let mut aggs = Vec::new();
+        // The columns that aggregates read, which are set before the `group`.
+        let mut values = Vec::new();
         // The columns that an aggregate is made into after the `group`.
         let mut made = Vec::new();
         let mut i = 0;
         while i < of.aggs.len() {
-            if let Some(term) = self.aggregate(&of.aggs[i], i, known, found, &mut aggs) {
+            let term = self.aggregate(&of.aggs[i], i, known, found, &mut values, &mut aggs);
+            if let Some(term) = term {
                 made.push((of.aggs[i].column.clone(), term));
             }
             i += 1;
@@ -141,6 +136,7 @@ impl Making<'_, '_> {
             i += 1;
         }
         let plan = self.windowed(plan, known, stage, found);
+        let plan = self.with(plan, values, at);
         let many = !keys.is_empty();
         // Measured: no rows give no row.
         let mut plan = plan.group(grouped(keys), aggs, OnEmpty::None);
@@ -148,17 +144,8 @@ impl Making<'_, '_> {
             plan = plan.at_most(Limit::by(From::Default, MOST_GROUPS), PastGroups::Partial);
         }
         plan = plan.at(self.session.place(at), self.session.via());
-        if !made.is_empty() {
-            plan = plan
-                .map(made)
-                .at(self.session.place(at), self.session.via());
-        }
-        if !after.is_empty() {
-            plan = plan
-                .map(after)
-                .at(self.session.place(at), self.session.via());
-        }
-        Ok(plan)
+        plan = self.with(plan, made, at);
+        Ok(self.with(plan, after, at))
     }
 
     /// `top K score by f`: the K groups with the greatest score, and their rank.
@@ -174,7 +161,8 @@ impl Making<'_, '_> {
         let at = stage.at;
         let keys = self.keys(&of.by, found);
         let mut aggs = Vec::new();
-        let made = self.aggregate(&of.score, 0, known, found, &mut aggs);
+        let mut values = Vec::new();
+        let made = self.aggregate(&of.score, 0, known, found, &mut values, &mut aggs);
         if of.estimated {
             let mut estimated = Vec::with_capacity(aggs.len());
             for agg in aggs {
@@ -183,6 +171,7 @@ impl Making<'_, '_> {
             aggs = estimated;
         }
         let plan = self.windowed(plan, known, stage, found);
+        let plan = self.with(plan, values, at);
         let mut plan = plan.group(grouped(keys), aggs, OnEmpty::None);
         if !self.nolimit {
             plan = plan.at_most(Limit::by(From::Default, MOST_GROUPS), PastGroups::Partial);
@@ -232,7 +221,7 @@ impl Making<'_, '_> {
         self.lower(found).holds(of, false)
     }
 
-    /// The aggregates that one of a `group` needs, and, where its column is not one
+    /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
     /// of them as it is, the value that the column is after the `group`. `n` tells
     /// its columns from those of the others.
     // unproved(pending #5247): a hunt's stages come next
@@ -243,6 +232,7 @@ impl Making<'_, '_> {
         n: usize,
         known: &Known,
         found: &[Term],
+        values: &mut Vec<(String, Term)>,
         aggs: &mut Vec<Aggregate>,
     ) -> Option<Term> {
         let at = of.at;
@@ -253,6 +243,7 @@ impl Making<'_, '_> {
             Gives::Unread(name) => return Some(self.box_term(name, Why::Unsupported, at)),
             Gives::Sum(x) => {
                 let value = self.computed(x, found);
+                let value = self.once(value, !sure(x), n, at, values);
                 // The sum of nothing is 0.
                 numbers = Some(Numbers {
                     of: value.again(),
@@ -263,16 +254,19 @@ impl Making<'_, '_> {
             }
             Gives::Mean(x) => {
                 let value = self.computed(x, found);
+                let value = self.once(value, !sure(x), n, at, values);
                 numbers = Some(Numbers::of(x, &value));
                 Agg::Avg(value)
             }
             Gives::Min(x) => {
                 let value = self.kept(x, found);
+                let value = self.once(value, !sure(x), n, at, values);
                 numbers = Some(Numbers::of(x, &value));
                 Agg::Min(value)
             }
             Gives::Max(x) => {
                 let value = self.kept(x, found);
+                let value = self.once(value, !sure(x), n, at, values);
                 numbers = Some(Numbers::of(x, &value));
                 Agg::Max(value)
             }
@@ -281,6 +275,7 @@ impl Making<'_, '_> {
                     return Some(self.box_term("pct", Why::Unsupported, at));
                 };
                 let value = self.computed(x, found);
+                let value = self.once(value, !sure(x), n, at, values);
                 numbers = Some(Numbers::of(x, &value));
                 let why = self.session.profile.unknown("percentile-method");
                 let method = Choice::open(&why, Method::Nearest, Method::Linear);
@@ -288,6 +283,7 @@ impl Making<'_, '_> {
             }
             Gives::Deviation(x) => {
                 let value = self.computed(x, found);
+                let value = self.once(value, !sure(x), n, at, values);
                 numbers = Some(Numbers::of(x, &value));
                 // What one value gives is set on the aggregate below.
                 Agg::Stdev(value, Over::Sample, OfOne::Missing)
@@ -346,12 +342,7 @@ impl Making<'_, '_> {
             agg = agg.with("one", Choice::open(&why, OfOne::Missing, OfOne::Zero));
         }
         self.push(aggs, agg, of);
-        let numbers = numbers?;
-        if size(numbers.of.draft()) > MOST_COPIED {
-            let name = called(self.text_of(at));
-            return Some(self.box_term(&name, Why::Unsupported, at));
-        }
-        self.numeric(of, numbers, n, kept, aggs)
+        self.numeric(of, numbers?, n, kept, aggs)
     }
 
     /// An aggregate of numbers is `NaN` where no row has one, and where a row has

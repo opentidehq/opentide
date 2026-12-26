@@ -26,6 +26,8 @@ pub(super) enum Kind {
     Bool,
     Time,
     List,
+    /// A list on some rows, and something else on others.
+    Mixed,
 }
 
 impl Kind {
@@ -36,7 +38,33 @@ impl Kind {
             Self::Text => Some(What::Text),
             Self::Bool => Some(What::Bool),
             Self::Time => Some(What::Time),
-            Self::List => None,
+            Self::List | Self::Mixed => None,
+        }
+    }
+}
+
+/// Which of the values that an expression may have are lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lists {
+    /// None is.
+    None,
+    /// Some are.
+    Some,
+    /// Each is one, or null.
+    All,
+    /// It is null.
+    Null,
+}
+
+impl Lists {
+    /// The same of one of two values.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    const fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Null, one) | (one, Self::Null) => one,
+            (Self::All, Self::All) => Self::All,
+            (Self::None, Self::None) => Self::None,
+            _ => Self::Some,
         }
     }
 }
@@ -60,6 +88,8 @@ pub(super) struct Scope {
     pub defined: Vec<String>,
     /// Those of them that a `let` only copied from a field of the event.
     pub copied: HashSet<String>,
+    /// The names that a `let` defined last.
+    pub by_let: HashSet<String>,
     /// `== null` is accepted in a filter.
     pub nulls: bool,
     /// A `group`, `sort` or `limit` has passed.
@@ -81,6 +111,7 @@ impl Scope {
         self.fresh = true;
         self.defined.clear();
         self.copied.clear();
+        self.by_let.clear();
         self.kinds = kinds
             .into_iter()
             .filter_map(|(name, kind)| Some((name, kind?)))
@@ -99,6 +130,7 @@ impl Scope {
             }
         }
         self.copied.remove(name);
+        self.by_let.remove(name);
         if !self.defined.iter().any(|defined| defined == name) {
             self.defined.push(name.to_owned());
         }
@@ -247,6 +279,15 @@ impl Cx {
         Says::Column(name, held)
     }
 
+    /// Whether a name holds times after the commands that are read.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
+    fn holds_time(&self, name: &str) -> bool {
+        if self.scope.raw(name) {
+            return catalogued(name) == Some(Kind::Time);
+        }
+        self.scope.kinds.get(name) == Some(&Kind::Time)
+    }
+
     /// Whether a value is a field of the event as it is, or a copy of one.
     // unproved(library): it reads a `rowan` tree or the catalogue
     pub(super) fn copies(&self, of: &ast::Expr) -> bool {
@@ -262,25 +303,36 @@ impl Cx {
     /// What an expression is known to hold.
     // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub(super) fn kind(&self, of: &Part) -> Option<Kind> {
-        if self.is_list(of) {
-            return Some(Kind::List);
+        match self.lists(of) {
+            Lists::All => Some(Kind::List),
+            Lists::Some => Some(Kind::Mixed),
+            Lists::None | Lists::Null => kind_of(of).map(of_what),
         }
-        kind_of(of).map(of_what)
     }
 
+    /// Whether a value is a list. Of several values that it may be, a null says nothing.
     // unproved(pending #5247): what a hunt's commands say of its names is not proved
-    pub(super) fn is_list(&self, of: &Part) -> bool {
+    pub(super) fn lists(&self, of: &Part) -> Lists {
+        let told = |list: bool| if list { Lists::All } else { Lists::None };
         match &of.says {
             Says::Column(name, _) => {
                 match self.group.as_ref().and_then(|group| group.lists.get(name)) {
-                    Some(list) => *list,
-                    None => self.scope.kinds.get(name) == Some(&Kind::List),
+                    Some(list) => told(*list),
+                    None => match self.scope.kinds.get(name) {
+                        Some(Kind::List) => Lists::All,
+                        Some(Kind::Mixed) => Lists::Some,
+                        _ => Lists::None,
+                    },
                 }
             }
-            Says::Call(_, name, _) => gives_list(name),
-            Says::Over(Over::Map | Over::Filter, ..) => true,
-            Says::Either(_, a, b) => self.is_list(a) && self.is_list(b),
-            _ => false,
+            Says::Call(_, name, _) => told(gives_list(name)),
+            Says::Over(Over::Map | Over::Filter, ..) => Lists::All,
+            Says::Choose(_, a, b) | Says::Either(_, a, b) => self.lists(a).or(self.lists(b)),
+            Says::Any(parts) => parts
+                .iter()
+                .fold(Lists::Null, |all, part| all.or(self.lists(part))),
+            Says::Literal(Literal::Null) => Lists::Null,
+            _ => Lists::None,
         }
     }
 
@@ -373,22 +425,25 @@ impl Cx {
     }
 
     /// `field in (query | …)`: what the query finds, where the field is the event's and
-    /// the query gives a column of its name.
+    /// the query gives a column of its name. "On a field created by `let` it matches
+    /// nothing": it is one of no values.
     // unproved(library): it reads a `rowan` tree or the catalogue
-    pub(crate) fn member(&mut self, left: &Part, query: &ast::Subquery, levels: u32) -> Part {
+    pub(crate) fn member(&mut self, left: &Part, query: &ast::Subquery, levels: u32) -> Against {
         let at = spanned(query.syntax());
-        let other = Part {
+        let other = Against::Part(Box::new(Part {
             at,
             says: Says::Other(Form::Subquery),
-        };
-        let name = match &left.says {
-            Says::Field(name) => name,
-            Says::Column(name, held) if held.own => name,
-            _ => return other,
-        };
+        }));
         if self.scope.capped {
             return other;
         }
+        let name = match &left.says {
+            Says::Field(name) => name,
+            Says::Column(name, _) if self.scope.by_let.contains(name) => {
+                return Against::List(Vec::new());
+            }
+            _ => return other,
+        };
         let stages: Vec<ast::Stage> = query.stages().collect();
         let mut inner = self.inner();
         let made = super::read::pipeline(&mut inner, query.expr(), &stages, at, levels);
@@ -399,11 +454,12 @@ impl Cx {
         self.within.push(Within {
             hunt: made.hunt,
             column: name.clone(),
+            counted: inner.holds_time(name),
         });
-        Part {
+        Against::Part(Box::new(Part {
             at,
             says: Says::Found(n),
-        }
+        }))
     }
 }
 
@@ -426,7 +482,7 @@ const fn of_what_kind(kind: Kind) -> What {
         Kind::Text => What::Text,
         Kind::Bool => What::Bool,
         Kind::Time => What::Time,
-        Kind::Number | Kind::List => What::Number,
+        Kind::Number | Kind::List | Kind::Mixed => What::Number,
     }
 }
 

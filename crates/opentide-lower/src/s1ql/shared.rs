@@ -108,7 +108,7 @@ pub open spec fn inner(of: Shared, here: Scope, v: Value) -> Scope {
 }
 
 /// A list of one value: a missing one is left out.
-proof fn lemma_one_listed(v: Value)
+pub proof fn lemma_one_listed(v: Value)
     ensures
         present(seq![v]) == if v is Missing {
             Seq::<Value>::empty()

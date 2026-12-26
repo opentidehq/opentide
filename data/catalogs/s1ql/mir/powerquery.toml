@@ -74,6 +74,10 @@ reason = "A table of a CSV file holds texts, and no page says whether a number o
 name = "wildcard-key-case"
 reason = "No page says whether a =:wildcard key of a lookup ignores letter case."
 
+[[open]]
+name = "no-array"
+reason = "No page says whether array_match_any and array_match_all of a field that is not there are null or false."
+
 [[row]]
 of = "shortcut"
 names = ["cmdline", "dns", "filepath", "hash", "ip", "md5", "name", "sha1", "sha256", "storylineid", "uid", "username"]
@@ -448,7 +452,7 @@ source = "https://app.scalyr.com/help/power-queries#arrayfx"
 [[row]]
 of = "array"
 names = ["map", "filter", "match_any", "match_all", "array_map", "array_filter", "array_match_any", "array_match_all"]
-code = "the function of one element applied to each; one inside another is a box"
+code = "the function of one element applied to each; one inside another is a box, and so is a map whose function gives null for an element"
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#arrayfx"
 

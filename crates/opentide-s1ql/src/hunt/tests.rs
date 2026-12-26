@@ -371,11 +371,83 @@ fn a_subquery_is_read_with_the_command_it_is_of() {
         // The query does not give the column.
         "| filter a in (| columns b = 1)",
         // Only a field of the event is compared with what is found.
-        "| let a = 1 | filter a in (| columns a = 1)",
         "| limit | filter a in (| columns a = 1)",
+        "| columns a | filter a in (| columns a = 1)",
     ] {
         assert!(last(query).contains("Other(Subquery)"), "{query}");
         assert!(hunt(query).stages.last().unwrap().within.is_empty());
+    }
+    // "On a field created by `let` it matches nothing", a copy of a field too.
+    for value in ["1", "src.process.name"] {
+        let query = format!("| let a = {value} | filter a in (| columns a = 1)");
+        assert!(last(&query).ends_with(" [])"), "{query}: {}", last(&query));
+        assert!(hunt(&query).stages.last().unwrap().within.is_empty());
+    }
+}
+
+/// The times that a subquery gives are told, whatever made the column.
+#[test]
+fn a_subquery_of_times_is_told() {
+    for (inner, counted) in [
+        ("| columns timestamp", true),
+        ("| group count() by timestamp", true),
+        ("| limit 3 | columns timestamp", true),
+        ("| group timestamp = max(timestamp) by a", true),
+        ("| columns timestamp = 1", false),
+        ("| columns timestamp = number(timestamp)", false),
+    ] {
+        let query = format!("| filter timestamp in ({inner})");
+        let within = &hunt(&query).stages[0].within;
+        let told: Vec<bool> = within.iter().map(|one| one.counted).collect();
+        assert_eq!(told, [counted], "{query}");
+    }
+}
+
+/// `len` of a list counts its elements, and what may be a list or a text is a box.
+#[test]
+fn the_length_of_one_of_two_lists_counts_elements() {
+    let lists = "| let l = array(1, 2), m = array(3) | let n = ";
+    for (value, function) in [
+        ("len(a ? l : m)", "Size"),
+        ("len(a ? l : null)", "Size"),
+        ("len(l || m)", "Size"),
+        ("len(a ? l : 'x')", "Computed"),
+        ("len(l || 'x')", "Computed"),
+        ("len(a ? 'x' : 'yz')", "Len"),
+    ] {
+        let said = lets(&format!("{lists}{value}"));
+        assert!(said.starts_with(&format!("n=({function} ")), "{said}");
+    }
+    let query = format!("{lists}(a ? l : 'x') | let k = len(n)");
+    assert!(lets(&query).starts_with("k=(Computed "), "{query}");
+    let query = format!("{lists}(a ? l : m) | let k = len(n)");
+    assert!(lets(&query).starts_with("k=(Size "), "{query}");
+}
+
+/// `nolimit` raises the limits wherever it stands, also in a command that is not read.
+#[test]
+fn a_nolimit_is_told_wherever_it_stands() {
+    for (query, unlimited) in [
+        ("a = 1 | limit 5", false),
+        ("a = 1 | nolimit", true),
+        ("a = 1 | filter b in (c = 1 | nolimit | columns b)", true),
+        ("b in (c = 1 | nolimit | columns b)", true),
+        ("| join (s = 'a' | nolimit), (s = 'b' | columns k) on k", true),
+        ("| join (s = 'a' | columns k), (s = 'b' | columns k) on k", false),
+    ] {
+        assert_eq!(hunt(query).unlimited, unlimited, "{query}");
+    }
+}
+
+/// A rank that would be written over a key is not said.
+#[test]
+fn a_top_by_a_column_named_rank_is_unread() {
+    for (query, unread) in [
+        ("| top 3 count() by rank", true),
+        ("| top 3 count() by a", false),
+    ] {
+        let does = stage_of(query, 0).does;
+        assert_eq!(matches!(does, Does::Unread(_)), unread, "{query}: {does:?}");
     }
 }
 

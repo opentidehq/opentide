@@ -13,7 +13,7 @@ use super::context::{Collected, Cx, Kind};
 use super::{Does, Flag, Gives, Group, Hunt, Piece, Set, Stage, Start, Top, Unread};
 use crate::ast;
 use crate::reading::{Literal, MOST_LEVELS, Part, Says, field_name, literal, part, spanned, strip};
-use crate::syntax::SyntaxKind as K;
+use crate::syntax::{SyntaxKind as K, SyntaxNode};
 
 /// The pipelines inside one another that are read: a join's queries, a union's and a
 /// subquery's.
@@ -70,11 +70,22 @@ pub(super) fn pipeline(
     at: ByteSpan,
     levels: u32,
 ) -> Made {
+    let unlimited = initial
+        .iter()
+        .map(AstNode::syntax)
+        .chain(stages.iter().map(AstNode::syntax))
+        .flat_map(SyntaxNode::descendants)
+        .any(|node| ast::NolimitStage::can_cast(node.kind()));
     if cx.nesting >= MOST_PIPELINES {
         let start = Start::Unread(unsupported("nesting"), at);
         let stages = Vec::new();
         return Made {
-            hunt: Hunt { at, start, stages },
+            hunt: Hunt {
+                at,
+                start,
+                stages,
+                unlimited,
+            },
             columns: None,
         };
     }
@@ -110,7 +121,12 @@ pub(super) fn pipeline(
     let stages = rest.iter().map(|of| stage(cx, of, &mut columns)).collect();
     cx.nesting -= 1;
     Made {
-        hunt: Hunt { at, start, stages },
+        hunt: Hunt {
+            at,
+            start,
+            stages,
+            unlimited,
+        },
         columns,
     }
 }
@@ -339,6 +355,7 @@ fn let_stage(
         cx.scope.defines(&name, kind);
     }
     cx.scope.copied.extend(copied);
+    cx.scope.by_let.extend(names);
     Ok(Does::Let(set, expanded))
 }
 
@@ -437,6 +454,9 @@ fn top(cx: &mut Cx, of: &ast::TopStage, columns: &mut Option<Vec<String>>) -> Re
     let mut names: Vec<String> = by.iter().map(|set| set.name.clone()).collect();
     names.push(column);
     names.push("rank".to_owned());
+    if !named_once(&names) {
+        return Err(unsupported("top"));
+    }
     cx.scope.new_table(kinds);
     cx.scope.nulls = true;
     cx.scope.capped = true;

@@ -868,34 +868,68 @@ pub open spec fn sliced(e: Env, args: Seq<Part>, v: Value) -> Option<Value> {
     }
 }
 
-/// How many groups a pattern has: its parentheses that a backslash does not escape and
-/// that are in no class, but for those that begin with `(?` and are no named group.
-pub open spec fn groups(pattern: Text, class: bool) -> nat
-    decreases pattern.len(),
+/// How many groups a pattern has, as Java reads it: its parentheses that a backslash
+/// does not escape and that are in no class, but for those that begin with `(?` and are
+/// no named group.
+pub open spec fn groups(pattern: Text) -> nat {
+    groups_from(pattern, Within { classes: 0, first: false, quoted: false })
+}
+
+/// Where in a pattern a character stands.
+pub struct Within {
+    /// How many classes it is in: Java has one inside another.
+    pub classes: nat,
+    /// Whether it is the first of its class, where a `]` is a character of it.
+    pub first: bool,
+    /// Whether it is between `\Q` and `\E`, where each character is itself.
+    pub quoted: bool,
+}
+
+/// How many groups the rest of a pattern has.
+pub open spec fn groups_from(rest: Text, at: Within) -> nat
+    decreases rest.len(),
 {
-    let at = |i: int|
-        if i < pattern.len() {
-            pattern[i]
+    let next = |i: int|
+        if i < rest.len() {
+            rest[i]
         } else {
             ' '
         };
-    if pattern.len() == 0 {
+    let one = Within { first: false, ..at };
+    if rest.len() == 0 {
         0
-    } else if pattern[0] == '\\' {
-        if pattern.len() == 1 {
-            0
+    } else if at.quoted {
+        if rest[0] == '\\' && next(1) == 'E' {
+            groups_from(rest.skip(2), Within { quoted: false, ..at })
         } else {
-            groups(pattern.skip(2), class)
+            groups_from(rest.skip(1), one)
         }
-    } else if pattern[0] == '[' {
-        groups(pattern.skip(1), true)
-    } else if pattern[0] == ']' {
-        groups(pattern.skip(1), false)
-    } else if pattern[0] == '(' && !class && (at(1) != '?' || at(2) == '<' && at(3) != '=' && at(3)
-        != '!' && pattern.len() > 3) {
-        1 + groups(pattern.skip(1), class)
+    } else if rest[0] == '\\' {
+        if rest.len() == 1 {
+            0
+        } else if next(1) == 'Q' {
+            groups_from(rest.skip(2), Within { quoted: true, ..at })
+        } else {
+            groups_from(rest.skip(2), one)
+        }
+    } else if rest[0] == '[' {
+        let inside = Within { classes: at.classes + 1, first: true, quoted: false };
+        if next(1) == '^' {
+            groups_from(rest.skip(2), inside)
+        } else {
+            groups_from(rest.skip(1), inside)
+        }
+    } else if at.classes > 0 {
+        if rest[0] == ']' && !at.first {
+            groups_from(rest.skip(1), Within { classes: (at.classes - 1) as nat, ..one })
+        } else {
+            groups_from(rest.skip(1), one)
+        }
+    } else if rest[0] == '(' && (next(1) != '?' || next(2) == '<' && next(3) != '=' && next(3)
+        != '!' && rest.len() > 3) {
+        1 + groups_from(rest.skip(1), one)
     } else {
-        groups(pattern.skip(1), class)
+        groups_from(rest.skip(1), one)
     }
 }
 
@@ -920,7 +954,7 @@ pub open spec fn all_matches(q: Asked, exact: bool, args: Seq<Part>, v: Value) -
                     case: means::Choice::Set(case_of(q, exact)),
                     group: Some(
                         means::CaptureGroup::Number(
-                            if groups(pattern, false) > 0 {
+                            if groups(pattern) > 0 {
                                 1
                             } else {
                                 0
@@ -1527,15 +1561,21 @@ pub open spec fn pattern_found(q: Asked, pattern: Text, at: ByteSpan) -> bool {
     }
 }
 
-/// Whether an expression is a field or a literal by itself.
+/// Whether an expression is a field, a column or a literal by itself. A column whose name
+/// begins with `$` is the lowering's own: the query writes a function there.
 pub open spec fn is_word(of: Part) -> bool {
-    of.says is Field || of.says is Literal || of.says is Refused
+    match of.says {
+        Says::Field(_) | Says::Literal(_) | Says::Refused => true,
+        Says::Column(name, _) => !own(name@),
+        _ => false,
+    }
 }
 
-/// "A bare field, word or literal as a predicate": a search for its text.
+/// "A bare field, word or literal as a predicate": a search for its text. So is a name
+/// that a command made: "read as a text search, not as a truthiness test".
 pub open spec fn word_found(q: Asked, of: Part) -> bool {
     match of.says {
-        Says::Field(name) => searched(q, name@),
+        Says::Field(name) | Says::Column(name, _) => searched(q, name@),
         Says::Literal(Literal::Text(word)) => searched(q, word@),
         Says::Literal(Literal::Number(_)) => searched(q, source_at(q.query, of.at)),
         _ => unsaid_so(q, source_at(q.query, of.at), of.at),
@@ -1618,7 +1658,7 @@ pub open spec fn made(q: Asked, of: Part) -> Value
         Says::Over(does, of, name, asked) => if name@.len() > 0 && name@[0] == '$' {
             unsaid(q, "expression"@, at)
         } else {
-            over_all(q, *asked, name@, does, computed(q.env, kind_of(*of), kept(q, *of)))
+            over_all(q, *asked, name@, does, computed(q.env, kind_of(*of), kept(q, *of)), at)
         },
         Says::Found(n) => if n < q.found.len() {
             q.found[n as int]
@@ -1638,8 +1678,17 @@ pub open spec fn made(q: Asked, of: Part) -> Value
     }
 }
 
-/// What the function of one element makes of a list.
-pub open spec fn over_all(q: Asked, asked: Part, name: Text, does: Over, v: Value) -> Value
+/// What the function of one element makes of a list. "No page says" what `array_map`
+/// gives where the function gives null for an element, nor whether `array_match_any` and
+/// `array_match_all` of no list are null, or false.
+pub open spec fn over_all(
+    q: Asked,
+    asked: Part,
+    name: Text,
+    does: Over,
+    v: Value,
+    at: ByteSpan,
+) -> Value
     decreases asked, 5nat, 0nat,
 {
     let all = listed(v);
@@ -1647,23 +1696,33 @@ pub open spec fn over_all(q: Asked, asked: Part, name: Text, does: Over, v: Valu
         Over::Map => if v is Missing {
             Value::Missing
         } else {
-            Value::List(present(made_of_each(q, asked, name, all, all.len())))
+            let made = made_of_each(q, asked, name, all, all.len());
+            if made.contains(Value::Missing) {
+                unsaid(q, "array_map"@, at)
+            } else {
+                Value::List(made)
+            }
         },
         Over::Filter => if v is Missing {
             Value::Missing
         } else {
             Value::List(chosen(all, said_of_each(q, asked, name, all, all.len())))
         },
-        Over::Any => Value::Bool(
-            !(v is Missing) && said_of_each(q, asked, name, all, all.len()).contains(
-                Value::Bool(true),
-            ),
-        ),
-        Over::All => Value::Bool(
-            !(v is Missing) && !said_of_each(q, asked, name, all, all.len()).contains(
-                Value::Bool(false),
-            ),
-        ),
+        _ => if v is Missing {
+            if other(q, "no-array"@) {
+                Value::Bool(false)
+            } else {
+                Value::Missing
+            }
+        } else if does is Any {
+            Value::Bool(
+                said_of_each(q, asked, name, all, all.len()).contains(Value::Bool(true)),
+            )
+        } else {
+            Value::Bool(
+                !said_of_each(q, asked, name, all, all.len()).contains(Value::Bool(false)),
+            )
+        },
     }
 }
 

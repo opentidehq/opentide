@@ -335,7 +335,8 @@ pub enum Sign {
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Against {
-    /// `('a', 'b')`: each, and where it is.
+    /// `('a', 'b')`: each, and where it is. None of them where a subquery is asked of a
+    /// column that it matches nothing of.
     List(Vec<(Literal, ByteSpan)>),
     /// An expression.
     Part(Box<Part>),
@@ -646,7 +647,7 @@ fn compare(
         }
         ast::Operand::Expr(of) => match strip(of) {
             ast::Expr::Subquery(query) if cx.hunt && matches!(sign, Sign::In(_)) => {
-                Against::Part(Box::new(cx.member(&left, &query, levels)))
+                cx.member(&left, &query, levels)
             }
             of => Against::Part(Box::new(part(&of, levels, cx))),
         },

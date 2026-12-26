@@ -10,7 +10,7 @@ mod rows;
 mod tests;
 
 use opentide_core::ByteSpan;
-use opentide_s1ql::hunt::{Does, Hunt, Stage, Start, Unread, Within};
+use opentide_s1ql::hunt::{Does, Hunt, Stage, Start, Unread};
 
 use crate::form::{Argument, Boxed, From, Keys as Per, Limit, Plan, Predicate, Term, Why};
 use crate::session::Session;
@@ -157,54 +157,12 @@ pub(super) fn after(mut known: Known, stage: &Stage) -> Known {
 /// The plan of a hunt.
 // unproved(pending #5247): a hunt's stages come next
 pub(super) fn plan<'q>(session: &mut Session<'q>, query: &'q str, hunt: &Hunt) -> Plan {
-    let nolimit = unlimited(hunt);
     let mut making = Making {
         session,
         query,
-        nolimit,
+        nolimit: hunt.unlimited,
     };
     making.pipeline(hunt, false).0
-}
-
-/// Whether a query has `nolimit`, which raises the limits wherever it stands.
-// unproved(pending #5247): a hunt's stages come next
-fn unlimited(of: &Hunt) -> bool {
-    let mut open = vec![of];
-    while let Some(next) = open.pop() {
-        match &next.start {
-            Start::Events(_, within) => inner(within, &mut open),
-            Start::Join(join) => branches(&join.queries, &mut open),
-            Start::Union(_, queries) => branches(queries, &mut open),
-            Start::Table(..) | Start::Unread(..) => {}
-        }
-        let mut i = 0;
-        while i < next.stages.len() {
-            if matches!(next.stages[i].does, Does::Unlimited) {
-                return true;
-            }
-            inner(&next.stages[i].within, &mut open);
-            i += 1;
-        }
-    }
-    false
-}
-
-// unproved(no-decision): it lists the queries
-fn inner<'h>(of: &'h [Within], open: &mut Vec<&'h Hunt>) {
-    let mut i = 0;
-    while i < of.len() {
-        open.push(&of[i].hunt);
-        i += 1;
-    }
-}
-
-// unproved(no-decision): it lists the queries
-fn branches<'h>(of: &'h [opentide_s1ql::hunt::Branch], open: &mut Vec<&'h Hunt>) {
-    let mut i = 0;
-    while i < of.len() {
-        open.push(&of[i].hunt);
-        i += 1;
-    }
 }
 
 /// Whether the rows of a query are few without the default limit: it says a
@@ -385,7 +343,7 @@ impl<'q> Making<'_, 'q> {
             Does::Let(sets, expand) => self.assign(plan, &mut known, stage, sets, expand, &found),
             Does::Group(group) => self.group(plan, &mut known, stage, group, &found),
             Does::Top(top) => Ok(self.top(plan, &mut known, stage, top, &found)),
-            Does::Sort(keys) => self.sort(plan, &mut known, stage, keys, &found),
+            Does::Sort(keys) => Ok(self.sort(plan, &mut known, stage, keys, &found)),
             Does::Limit(number) => Ok(self.limit(plan, &mut known, *number, at)),
             Does::Unlimited => {
                 self.session
