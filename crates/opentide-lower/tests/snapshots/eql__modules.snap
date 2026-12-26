@@ -2307,7 +2307,7 @@ any where k in ("7", "abc")
 
 ## k == 1e1
 any where k == 1e1
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,18],"missing":false,"op":"eq","test":{"at":[10,11],"field":"k"},"values":[{"const":"1e1"},{"const":10.0,"type":"real"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,18],"missing":false,"op":"eq","test":{"at":[10,11],"field":"k"},"values":[{"const":"10.0"},{"const":10.0,"type":"real"}]}}},"profile":"eql/1"}
 
 ## sequence by k [a where true] [b where true]
 sequence by k [a where true] [b where true]
