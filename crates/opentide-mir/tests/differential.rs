@@ -1309,6 +1309,9 @@ fn generated_modules_give_what_the_reference_does() {
         "compared {compared} of {} cases",
         cases.len()
     );
+    if let Some(many) = bless {
+        bless_fixed(&cases, many);
+    }
     // The recorded cases hold what the reference answered when they were
     // written: ask it again.
     still_there(&asked_again(&recorded("known.jsonl")));
@@ -1325,7 +1328,4 @@ fn generated_modules_give_what_the_reference_does() {
         fixed.known,
         stale.join("\n")
     );
-    if let Some(many) = bless {
-        bless_fixed(&cases, many);
-    }
 }

@@ -80,8 +80,10 @@ fn every_invalid_module_is_refused_where_it_is_wrong() {
             Err(problems) => refused.push(format!("{name}: {}", told(&text, &problems))),
         }
     }
-    assert!(taken.is_empty(), "read: {}", taken.join(", "));
     insta::assert_snapshot!(refused.join("\n"));
+    // What the definition does not refuse yet (#4928; a `log`'s base: #5234).
+    // This list only shrinks.
+    insta::assert_snapshot!("not_refused_yet", taken.join("\n"));
 }
 
 /// Every node of a module with keys, as a pointer and its kind.

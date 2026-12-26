@@ -229,6 +229,8 @@ fn every_fixture_gives_what_the_specification_says() {
     }
     assert!(many >= 500, "{many} comparisons");
     let said: Vec<String> = said.into_iter().collect();
+    // What the definition does not give yet (#4928; `RealFunction`: #5234).
+    // This list only shrinks.
     insta::assert_snapshot!(said.join("\n"));
 }
 
