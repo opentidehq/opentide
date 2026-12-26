@@ -120,6 +120,7 @@ fn field_list(p: &mut Parser<'_>) -> bool {
 
 /// `head [n | expression] options`, with the options also before: `head null=t (count > 5)`.
 /// Another name with a `=` is a comparison: `head user="root"`.
+// unproved(pending #5186)
 fn head(p: &mut Parser<'_>) {
     let mut until = false;
     loop {
@@ -130,7 +131,9 @@ fn head(p: &mut Parser<'_>) {
             break;
         } else {
             until = true;
-            if p.current() == K::NUMBER_TOKEN.raw() && p.nth(1) != K::GT.raw() {
+            // A number is the count but where it starts the condition: `head 1. > 0`.
+            let point = p.nth(1) == K::DOT.raw() && p.touches(0);
+            if p.current() == K::NUMBER_TOKEN.raw() && p.nth(1) != K::GT.raw() && !point {
                 number(p);
             } else if expr::expression(p).is_none() {
                 break;

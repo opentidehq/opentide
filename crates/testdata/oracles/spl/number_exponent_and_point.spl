@@ -1,0 +1,1 @@
+index=main | where a=1e5 or b=1.5e-3 or c=1E+5 or d=.5e3 or e=1. or f=1e-400
