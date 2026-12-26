@@ -292,11 +292,29 @@ fn a_box_of_a_call_says_what_it_reads() {
         ),
         // Nothing said of what it reads is all that it may.
         ("SCORE(a)", r#""why":"closed","same_answer":"run""#),
-        ("TRANGE(1 hour)", r#""why":"unsupported","same_answer":"run""#),
+        (
+            "TRANGE(1 hour)",
+            r#""why":"unsupported","same_answer":"run""#,
+        ),
         ("KQL(\"a:1\", {\"o\": 1})", r#""args":[{"row":true}"#),
         ("TBUCKET(a)", r#""args":[{"row":true}"#),
     ] {
         let of = module(value);
         assert!(of.contains(says), "{value}: {of}");
+    }
+}
+
+/// A part whose value the text does not give is a box of its text, which has
+/// the event's row where the part names a column.
+#[test]
+fn a_part_that_is_not_read_takes_the_row_where_it_names_a_column() {
+    let module = |value: &str| {
+        let query = format!("FROM t | EVAL x = {value}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    let said = r#""why":"unresolved","reads":"args","same_answer":"always","on_failure":"missing""#;
+    for (value, args) in [("?p", r#""args":[]"#), ("a.?p", r#""args":[{"row":true}]"#)] {
+        let of = module(value);
+        assert!(of.contains(&format!("{args},{said}")), "{value}: {of}");
     }
 }

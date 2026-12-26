@@ -419,15 +419,19 @@ impl Lower<'_> {
         self.function(&function, alone(of), expr.at, stands)
     }
 
-    /// Something whose value the query's text does not give: a parameter.
+    /// Something whose value the query's text does not give: a parameter, a
+    /// part that is too deep, a name or a text that does not read. A box of its
+    /// text, which takes the event's row where it may read a column.
     // unproved(pending #5242)
     pub(super) fn opaque(&self, expr: &Expr) -> Val {
-        let why = if expr.has_parameter {
-            Why::Unresolved
-        } else {
-            Why::Unsupported
-        };
-        let of = Boxed::new(&self.of(expr.at), why, Vec::new());
+        let mut args = Vec::new();
+        if expr.has_name || matches!(expr.says, Says::Name(_) | Says::Deep) {
+            args.push(Argument::Row);
+        }
+        let mut of = pure_of(&self.of(expr.at), args);
+        if expr.has_parameter {
+            of.why = Why::Unresolved;
+        }
         Val {
             term: Term::boxed(of),
             ty: Ty::Unknown,
