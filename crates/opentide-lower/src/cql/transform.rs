@@ -39,9 +39,11 @@ use super::filter::RAW;
 #[cfg(verus_keep_ghost)]
 use super::flow::maps::{lemma_sets, says_map};
 #[cfg(verus_keep_ghost)]
+use super::flow::sort_reads;
+#[cfg(verus_keep_ghost)]
 use super::flow::sort_terms::{self, lemma_picks_word, picks};
 #[cfg(verus_keep_ghost)]
-use super::flow::{self, asked, sort_nodes, sorts, sound, ways};
+use super::flow::{self, asked, sort_keys, sort_made, sort_names, sort_ready, sorts, sound, ways};
 #[cfg(verus_keep_ghost)]
 use super::lemma_columns_of;
 #[cfg(verus_keep_ghost)]
@@ -102,7 +104,7 @@ fn because(profile: &Profile, name: &str) -> String {
 /// The column of one key: the module's own, which no query can name.
 #[verus_spec(r =>
     ensures
-        r@ == sorts::order_name(n as nat),
+        r@ == sort_names::order_name(n as nat),
 )]
 fn order_column(n: usize) -> String {
     let mut name = "$order".to_owned();
@@ -525,7 +527,7 @@ impl Lowerer<'_> {
             final(flow).cols.kept().0 == old(flow).cols.kept().0,
             final(flow).aggregated == old(flow).aggregated,
             exists|found: Seq<ways::Way>, sources: Seq<flow::Says>| {
-                &&& #[trigger] sort_nodes::ready(
+                &&& #[trigger] sort_ready::ready(
                     final(flow).plan.formal(),
                     old(self).plans(),
                     old(self).query@,
@@ -538,7 +540,7 @@ impl Lowerer<'_> {
                     sources,
                     final(flow).cols.kept().2,
                 )
-                &&& sort_nodes::keys_of(
+                &&& sort_keys::keys_of(
                     old(flow).cols.layout(),
                     old(flow).cols.kept().0,
                     by@,
@@ -561,7 +563,7 @@ impl Lowerer<'_> {
             let ghost (plans, query, cols) = (self.plans(), self.query@, flow.cols.layout());
             let ghost present = flow.cols.kept().0;
             let ghost (all, first, ahead) = (by@, self.orders as nat, self.ahead);
-            let ghost mut made = sort_nodes::nothing();
+            let ghost mut made = sort_made::nothing();
         }
         // The columns of the keys are numbered, and the numbers do not run out.
         let room = by.len() <= usize::MAX - self.orders;
@@ -571,7 +573,7 @@ impl Lowerer<'_> {
         let mut set: Vec<(String, Term)> = Vec::new();
         let mut lost = false;
         proof! {
-            sort_nodes::lemma_start(plans, query, cols, present, all, reverse, keeps, first);
+            sort_made::lemma_start(plans, query, cols, present, all, reverse, keeps, first);
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(it =>
             invariant
@@ -589,20 +591,20 @@ impl Lowerer<'_> {
                 made.found.len() == it.index@,
                 keys@.map_values(|key: SortKey| key.says()) == made.found,
                 set@ == made.set,
-                sort_nodes::so_far(plans, query, cols, present, all, order@, reverse, keeps, lost,
+                sort_made::so_far(plans, query, cols, present, all, order@, reverse, keeps, lost,
                     first, self.orders as nat, made),
         ))]
         for by in by {
             proof_decl! {
                 let ghost i = it.index@ as int;
-                let ghost source = sort_nodes::source_of(cols, by.field@);
+                let ghost source = sort_keys::source_of(cols, by.field@);
                 let ghost before = made;
             }
             proof_with! { Ghost(all), Ghost(made), Ghost(first), Ghost(lost) }
             let (key, kept) = self.next_key(
                 &flow.cols, at, by, room, keeps, reverse, &mut order, &mut set,
             );
-            proof! { made = sort_nodes::grown(before, key.says(), source, set@, self.orders as nat); }
+            proof! { made = sort_made::grown(before, key.says(), source, set@, self.orders as nat); }
             lost |= !kept;
             keys.push(key);
             proof! { assert(keys@.map_values(|key: SortKey| key.says()) =~= made.found); }
@@ -622,7 +624,7 @@ impl Lowerer<'_> {
             }
         }
         proof! {
-            sort_nodes::lemma_done(flow.plan.formal(), was.plan.formal(), plans, was.shape(query),
+            sort_made::lemma_done(flow.plan.formal(), was.plan.formal(), plans, was.shape(query),
                 present, was.may(), all, order@, reverse, keeps, lost, first, self.orders as nat, made);
         }
         flow.cols.sorted = keys;
@@ -632,7 +634,7 @@ impl Lowerer<'_> {
             if !lost {
                 assert(flow.cols.kept().1 =~= made.found);
             }
-            assert(sort_nodes::ready(flow.plan.formal(), plans, query, cols, present, was.may(), order.0@,
+            assert(sort_ready::ready(flow.plan.formal(), plans, query, cols, present, was.may(), order.0@,
                 reverse, made.found, made.sources, flow.cols.kept().2));
         }
         order
@@ -644,7 +646,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         with
             Ghost(all): Ghost<Seq<By>>,
-            Ghost(made): Ghost<sort_nodes::Made>,
+            Ghost(made): Ghost<sort_made::Made>,
             Ghost(first): Ghost<nat>,
             Ghost(lost): Ghost<bool>
         requires
@@ -654,16 +656,16 @@ impl Lowerer<'_> {
             old(set)@ == made.set,
             keeps == (old(self).ahead && room),
             room ==> old(self).orders < usize::MAX,
-            sort_nodes::so_far(old(self).plans(), old(self).query@, cols.layout(), cols.kept().0, all,
+            sort_made::so_far(old(self).plans(), old(self).query@, cols.layout(), cols.kept().0, all,
                 old(order)@, reverse, keeps, lost, first, old(self).orders as nat, made),
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
             final(self).ahead == old(self).ahead,
             final(self).orders <= old(self).orders + 1,
-            sort_nodes::so_far(old(self).plans(), old(self).query@, cols.layout(), cols.kept().0, all,
+            sort_made::so_far(old(self).plans(), old(self).query@, cols.layout(), cols.kept().0, all,
                 final(order)@, reverse, keeps, lost || !r.1, first, final(self).orders as nat,
-                sort_nodes::grown(made, r.0.says(), sort_nodes::source_of(cols.layout(), all[made.found.len() as int].field@),
+                sort_made::grown(made, r.0.says(), sort_keys::source_of(cols.layout(), all[made.found.len() as int].field@),
                     final(set)@, final(self).orders as nat)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
@@ -686,7 +688,7 @@ impl Lowerer<'_> {
             let ghost (plans, query, layout) = (self.plans(), self.query@, cols.layout());
             let ghost present = cols.kept().0;
             let ghost name = by.field@;
-            let ghost source = sort_nodes::source_of(layout, name);
+            let ghost source = sort_keys::source_of(layout, name);
             let ghost last = self.orders as nat;
         }
         proof! { lemma_columns_of(cols.made.of(), "@timestamp"@); }
@@ -694,7 +696,7 @@ impl Lowerer<'_> {
             by.field.as_str() == TIMESTAMP && !cols.made.contains(TIMESTAMP) && !cols.no_time;
         let (column, read, numeric) = if time {
             let read = placed::term(&self.s, Term::field(TIME, None), at);
-            proof! { sort_nodes::lemma_reads_time(plans, query, layout, read, name); }
+            proof! { sort_keys::lemma_reads_time(plans, query, layout, read, name); }
             (TIME.to_owned(), read, true)
         } else {
             if room {
@@ -705,11 +707,11 @@ impl Lowerer<'_> {
         };
         proof! {
             if !time {
-                sorts::lemma_order_name(self.orders as nat);
+                sort_names::lemma_order_name(self.orders as nat);
             }
-            assert(time == sort_nodes::timed(layout, name));
+            assert(time == sort_keys::timed(layout, name));
             if !time {
-                sort_nodes::lemma_reads_field(plans, query, layout, read, name);
+                sort_keys::lemma_reads_field(plans, query, layout, read, name);
             }
         }
         let kept = time || keeps;
@@ -740,7 +742,7 @@ impl Lowerer<'_> {
         }
         proof! {
             if time || !kept {
-                sort_nodes::lemma_written_alike(plans, query, layout, read, term, source);
+                sort_keys::lemma_written_alike(plans, query, layout, read, term, source);
             } else {
                 sorts::lemma_column_worth(plans, query, layout, term, column);
             }
@@ -757,7 +759,7 @@ impl Lowerer<'_> {
         proof! {
             let more = order@.skip(before.len() as int);
             assert(order@ =~= before + more);
-            sort_nodes::lemma_step(plans, query, layout, present, all, before, more, reverse, keeps,
+            sort_made::lemma_step(plans, query, layout, present, all, before, more, reverse, keeps,
                 lost, first, last, self.orders as nat, made, key.says(), says, given);
         }
         (key, kept)
@@ -919,13 +921,13 @@ impl Lowerer<'_> {
                     assert(more =~= seq![order@[n]]);
                 }
             }
-            sort_terms::lemma_text_term(plans, query, cols, given, says, text_first, text_made,
+            sort_reads::lemma_text_term(plans, query, cols, given, says, text_first, text_made,
                 text_placed, lower_first, lower_made, why, case, more.last().0);
             if way.2 is Mixed {
                 assert(more =~= seq![order@[n], order@[n + 1], order@[n + 2]]);
-                sort_terms::lemma_there_term(plans, query, cols, given, says, chosen, there_cases,
+                sort_reads::lemma_there_term(plans, query, cols, given, says, chosen, there_cases,
                     order@[n].0);
-                sort_terms::lemma_number_term(plans, query, cols, given, says, number_first,
+                sort_reads::lemma_number_term(plans, query, cols, given, says, number_first,
                     number_made, order@[n + 1].0);
             } else {
                 assert(more =~= seq![order@[n]]);
