@@ -39,7 +39,7 @@ use crate::budget::deeper;
 use crate::called::{Ready, call_within, ready, takes};
 #[cfg(verus_keep_ghost)]
 use crate::called::{fits_arity, is_ready, left_of};
-use crate::columns::{column_of_row, columns, leaves};
+use crate::columns::{column_of_row, columns, field_value, leaves};
 #[cfg(verus_keep_ghost)]
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
@@ -365,7 +365,7 @@ fn field(w: &Here<'_>, at: Scope<'_>, name: &str, of: Option<&String>) -> Result
         },
     };
     find_column(w.budget, row, name)?;
-    Ok(again(one(&column_of_row(row, characters(name).as_slice()))))
+    Ok(field_value(row, name))
 }
 
 /// The value of an open one.
