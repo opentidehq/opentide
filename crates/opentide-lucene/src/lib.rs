@@ -86,9 +86,12 @@ use opentide_core::platform::PlatformId;
 use opentide_core::text::cut;
 
 use tree::Tree;
+use vstd::prelude::*;
 
 /// Which product runs the query. One grammar serves them all, but for Carbon
 /// Black's bare networks; the diagnostics differ where the products do.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Dialect {
     /// Elasticsearch `query_string` (Elastic Security `language: lucene`).
