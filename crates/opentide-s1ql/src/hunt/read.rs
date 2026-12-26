@@ -97,14 +97,13 @@ pub(super) fn pipeline(
         Some(first) => {
             let rest = stages.get(1..).unwrap_or_default();
             let start = source(cx, first, rest, &mut columns);
-            cx.scope.piped = true;
             (start, rest)
         }
         None => {
             let filter = initial.map(|filter| {
-                cx.filter = true;
+                (cx.filter, cx.initial) = (true, true);
                 let filter = part(&filter, levels, cx);
-                cx.filter = false;
+                (cx.filter, cx.initial) = (false, false);
                 filter
             });
             let within = std::mem::take(&mut cx.within);
@@ -176,7 +175,6 @@ fn stage(cx: &mut Cx, of: &ast::Stage, columns: &mut Option<Vec<String>>) -> Sta
     });
     let windows = cx.windows.take().unwrap_or_default();
     let within = std::mem::take(&mut cx.within);
-    cx.scope.piped = true;
     cx.assigned.clear();
     Stage {
         at,

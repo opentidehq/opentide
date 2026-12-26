@@ -52,10 +52,6 @@ const fn of_what(what: What) -> Kind {
 
 /// What the commands a pipeline has passed say of its names.
 #[derive(Debug, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each is one fact of its own about the commands passed"
-)]
 pub(super) struct Scope {
     /// A command made the columns: no name is a field of the event any more.
     pub fresh: bool,
@@ -63,8 +59,6 @@ pub(super) struct Scope {
     pub defined: BTreeSet<String>,
     /// Those of them that a `let` only copied from a field of the event.
     pub copied: HashSet<String>,
-    /// A command has passed: this is not the initial filter.
-    pub piped: bool,
     /// `== null` is accepted in a filter.
     pub nulls: bool,
     /// A `group`, `sort` or `limit` has passed.
@@ -139,9 +133,15 @@ impl Collected {
 
 /// What the expression being read may name.
 #[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one fact of its own about where the expression stands"
+)]
 pub(crate) struct Cx {
     /// Whether the expression is of a hunt: a rule body has none of what follows.
     pub(crate) hunt: bool,
+    /// The expression is an initial filter, which alone has the fields of a shortcut.
+    pub(super) initial: bool,
     /// The expression is a condition of a filter, where `== null` waits for a table.
     pub(crate) filter: bool,
     pub(super) scope: Scope,
@@ -523,7 +523,7 @@ impl Cx {
         values: Option<usize>,
         levels: u32,
     ) -> Option<Part> {
-        if !self.hunt || self.scope.piped {
+        if !self.initial {
             return None;
         }
         let token = of.shortcut_token()?;
@@ -553,11 +553,14 @@ impl Cx {
         })
     }
 
-    /// The side of an `in` that is a field: a quoted number is converted for it inside
-    /// an aggregate too.
+    /// The side of an `in` that is a field, or several: a quoted number is converted for
+    /// them inside an aggregate too.
     pub(crate) fn listed(&mut self, of: &ast::Expr, levels: u32) -> Part {
         let strict = self.strict;
-        if matches!(strip(of.clone()), ast::Expr::Field(_)) {
+        if matches!(
+            strip(of.clone()),
+            ast::Expr::Field(_) | ast::Expr::FieldSet(_)
+        ) {
             self.strict = false;
         }
         let made = part(of, levels, self);

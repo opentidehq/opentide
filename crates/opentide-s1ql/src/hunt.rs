@@ -13,6 +13,8 @@ use crate::reading::Part;
 
 mod context;
 mod read;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use context::Cx;
 pub use read::read;
