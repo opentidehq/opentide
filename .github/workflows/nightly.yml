@@ -115,9 +115,8 @@ jobs:
       contents: read
     env:
       RUSTFLAGS: "-Dwarnings"
-      # The whole workspace's test programs in one job: with line tables and the incremental
-      # compiler's state they were 109 GB of the machine's 145, and then they did not fit.
-      # Built as ci.yml's `rust-tests` builds them, they are at most half of that.
+      # The whole workspace's test programs in one job, built as ci.yml's `rust-tests` builds
+      # them: with line tables or the incremental compiler's state they fill the disk.
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
       CARGO_INCREMENTAL: "0"

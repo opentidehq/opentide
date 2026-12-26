@@ -640,8 +640,8 @@ def test_sundays_fuzzing_has_an_issue_no_nights_pass_closes() -> None:
 
 
 def test_a_job_that_builds_every_test_on_linux_fits_its_disk() -> None:
-    """Every test program of the workspace, with debug information and the incremental compiler's
-    state, is 109 GB: the machine stops with no log to read (nightly run 51920185494)."""
+    """With debug information and the incremental compiler's state, the workspace's test programs
+    fill the disk, and the machine stops with no log to read."""
     needed = {
         "CARGO_PROFILE_DEV_DEBUG": "0",
         "CARGO_PROFILE_DEV_STRIP": "debuginfo",
