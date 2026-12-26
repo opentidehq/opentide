@@ -15,6 +15,8 @@
 mod aggregates;
 mod expression;
 mod place;
+#[expect(dead_code, reason = "the lowering moves onto it next (#5244)")]
+mod plain;
 mod search;
 mod stages;
 mod statistics;
