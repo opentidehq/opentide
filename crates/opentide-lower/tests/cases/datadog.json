@@ -1943,8 +1943,8 @@
   "covers": [
    "operator::!"
   ],
-  "says": "measured",
-  "source": "crates/testdata/oracles/datadog/expected.tsv",
+  "says": "hand",
+  "source": "the profile's rows; the probe bang_inside_term holds only that the first two are not found",
   "events": [
    {
     "fields": {
@@ -1965,7 +1965,45 @@
   ],
   "ids": [
    "c"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_value": 0
+   }
+  }
+ },
+ {
+  "name": "a_bang_inside_a_value_may_find_nothing",
+  "query": "@a:foo!bar",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@a": "foo"
+    }
+   },
+   {
+    "fields": {
+     "@a": "foo",
+     "message": "bar"
+    }
+   },
+   {
+    "fields": {
+     "@a": "foo!bar"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:bang_in_value": 1
+   }
+  }
  },
  {
   "name": "a_wildcard_reads_the_message_alone",
@@ -3368,7 +3406,12 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_value": 0
+   }
+  }
  },
  {
   "name": "star_field_reads_numbers_as_text",
@@ -3710,5 +3753,121 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a_bang_in_free_text_is_not",
+  "query": "alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha!beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "beta"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 0
+   }
+  }
+ },
+ {
+  "name": "a_bang_in_free_text_may_find_nothing",
+  "query": "alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha!beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "beta"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 1
+   }
+  }
+ },
+ {
+  "name": "a_bang_in_free_text_may_separate_words",
+  "query": "alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha!beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "beta"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 2
+   }
+  }
  }
 ]

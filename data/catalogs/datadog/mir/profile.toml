@@ -113,6 +113,14 @@ name = 'glued_quotes'
 reason = 'Quotes that touch the text before them are in the pages of Observability Pipelines (`tags:service\:"web-store"` finds the tag `service:web-store`), and in none of the log search syntax: they may group the text, or be characters of it, which in free text separate words.'
 
 [[open]]
+name = 'bang_in_value'
+reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside a value it may negate the rest as free text, or the term may find nothing.'
+
+[[open]]
+name = 'bang_in_text'
+reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside free text it may negate the rest, the term may find nothing, or it may separate words as other punctuation does.'
+
+[[open]]
 name = 'question_mark'
 reason = '`?` is documented for one special character or space. Nothing says whether it also matches a letter or a digit.'
 
@@ -390,7 +398,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'operator'
 names = ['!']
-code = '`not(settle(p))`; glued inside a term it negates the rest as free text.'
+code = '`not(settle(p))`. What one glued inside a term does is open.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 

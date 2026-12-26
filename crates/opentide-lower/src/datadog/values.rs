@@ -478,7 +478,28 @@ impl Lower<'_, '_> {
                         proof! { assert(terms(values@) =~= seq![meaning::read(source@).take(meaning::bang(meaning::read(source@)))]); }
                         self.matched(name, &values, at)
                     };
-                    self.both(has, not, at)
+                    let split = self.both(has, not, at);
+                    // Or it finds nothing.
+                    let nothing = self.literal(false, at);
+                    let r = self.either("bang_in_value", split, nothing, at);
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at)) by {
+                            let term = meaning::read(source@);
+                            let value = term.take(meaning::bang(term));
+                            let is = if meaning::starred(value) {
+                                meaning::is_there(q, named(name))
+                            } else {
+                                meaning::matched(q, named(name), seq![value])
+                            };
+                            let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at);
+                            assert(true_when(w, free, s, behind));
+                            assert(true_when(w, not, s, !behind));
+                            assert(true_when(w, has, s, is));
+                            assert(true_when(w, split, s, is && !behind));
+                            assert(true_when(w, nothing, s, false));
+                        }
+                    }
+                    r
                 }
             },
         }

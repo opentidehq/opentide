@@ -778,8 +778,7 @@ pub open spec fn has_term(q: Asked, term: Seq<Letter>, phrase: bool) -> bool {
     }
 }
 
-/// Free text: a term or a phrase that no field stands before. "`a!b`" is `a`
-/// and not `b`.
+/// Free text: a term or a phrase that no field stands before.
 pub open spec fn free(q: Asked, source: Text, at: ByteSpan) -> bool {
     free_letters(q, read(source), at)
 }
@@ -793,11 +792,21 @@ pub open spec fn free_letters(q: Asked, term: Seq<Letter>, at: ByteSpan) -> bool
     } else if !self::has(term, '!') {
         has_term(q, term, phrase)
     } else if one_bang(term) {
-        has_term(q, term.take(bang(term)), false) && !self::has_term(
-            q,
-            term.skip(bang(term) + 1),
-            false,
-        )
+        // "`!` is one of the characters that need a `\`", and no page says what
+        // one inside a term does: `a!b` is `a` and not `b`, finds nothing, or has
+        // a separator like other punctuation.
+        let nth = picks(q, open_name("bang_in_text"@), 3);
+        if nth == 0 {
+            has_term(q, term.take(bang(term)), false) && !self::has_term(
+                q,
+                term.skip(bang(term) + 1),
+                false,
+            )
+        } else if nth == 1 {
+            false
+        } else {
+            self::has_term(q, term, false)
+        }
     } else {
         unsaid(q, "!"@, at)
     }
@@ -862,10 +871,11 @@ pub open spec fn has_value(q: Asked, field: Option<Text>, source: Text, at: Byte
         Leaf::Presence => is_there(q, field),
         Leaf::Plain => matched(q, field, seq![term]),
         Leaf::Odd => unsaid_in(q, field, "value"@, at),
-        // `value!rest`: the value, and not the free text behind the `!`.
+        // `value!rest`: the value, and not the free text behind the `!`; or it
+        // finds nothing, which the pages allow as well.
         Leaf::Bang => if one_bang(term) {
             let value = term.take(bang(term));
-            (if starred(value) {
+            !other(q, "bang_in_value"@) && (if starred(value) {
                 is_there(q, field)
             } else {
                 matched(q, field, seq![value])

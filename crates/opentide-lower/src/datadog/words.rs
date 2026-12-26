@@ -742,7 +742,28 @@ impl Lower<'_, '_> {
                 let has = self.term(&value, false, at);
                 let other = self.term(&rest, false, at);
                 let not = self.not(other, at);
-                self.both(has, not, at)
+                let split = self.both(has, not, at);
+                // Or it finds nothing, or the `!` only separates words.
+                let nothing = self.literal(false, at);
+                let whole = self.term(term, false, at);
+                let why = unknown("bang_in_text");
+                let all = vec![split, nothing, whole];
+                proof_decl! { let ghost given = all@; }
+                let r = self.one_of(&why, all, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, free_of(q, term@, phrase, at)) by {
+                        let a = meaning::has_term(q, value@, false);
+                        let b = meaning::has_term(q, rest@, false);
+                        assert(true_when(w, has, s, a));
+                        assert(true_when(w, other, s, b));
+                        assert(true_when(w, not, s, !b));
+                        assert(true_when(w, split, s, a && !b));
+                        let hold = seq![a && !b, false, meaning::has_term(q, term@, false)];
+                        assert(given =~= seq![split, nothing, whole]);
+                        assert(each_when(w, given, s, hold));
+                    }
+                }
+                r
             }
             None => self.boxed("!", Why::Closed, at),
         }
@@ -795,7 +816,14 @@ pub open spec fn free_of(q: Asked, term: Seq<Letter>, phrase: bool, at: ByteSpan
         meaning::has_term(q, term, phrase)
     } else if meaning::one_bang(term) {
         let not = meaning::has_term(q, term.skip(meaning::bang(term) + 1), false);
-        meaning::has_term(q, term.take(meaning::bang(term)), false) && !not
+        let nth = meaning::picks(q, meaning::open_name("bang_in_text"@), 3);
+        if nth == 0 {
+            meaning::has_term(q, term.take(meaning::bang(term)), false) && !not
+        } else if nth == 1 {
+            false
+        } else {
+            meaning::has_term(q, term, false)
+        }
     } else {
         meaning::unsaid(q, "!"@, at)
     }
