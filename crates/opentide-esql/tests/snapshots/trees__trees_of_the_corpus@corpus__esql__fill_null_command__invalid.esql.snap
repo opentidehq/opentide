@@ -33,5 +33,5 @@ SOURCE_FILE@0..79
           ID_PATTERN_TEXT@73..78 "bytes"
   WHITESPACE@78..79 "\n"
 --- errors
-69..70: expected a constant
+69..70: expected a constant (expected DEFAULT_KW)
 72..73: expected `on` (expected ON_KW)

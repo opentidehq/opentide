@@ -63,6 +63,7 @@ pub(super) const KEYWORDS: Option<Keywords> = Some(&[
     ("highlight", Capture::KEYWORD),
     ("dense_vector", Capture::KEYWORD),
     ("fillnull", Capture::KEYWORD),
+    ("default", Capture::KEYWORD),
     ("and", Capture::KEYWORD),
     ("or", Capture::KEYWORD),
     ("not", Capture::KEYWORD),
