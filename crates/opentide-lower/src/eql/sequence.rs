@@ -1,12 +1,11 @@
 //! `sequence by ... with maxspan=... [...] [...] until [...]`.
 //!
 //! Verus: pending #5241
-
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
 
 use super::Work;
-use super::parts::{conjuncts, is_shared, open_or};
+use super::parts::{conjuncts, is_shared, open_or, too_deep};
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, of_keys,
     optional_key,
@@ -160,6 +159,8 @@ impl Work<'_, '_> {
             // A forbidden step reads the last row of a step of several, and the time
             // of its first is what a missing event before it is told apart by.
             || (self.context.tiebreaker.is_some() && missing_before_runs(terms))
+            // What a step that nests too deep asks of its keys is not known.
+            || terms.iter().chain(&sequence.until).any(too_deep)
             // A step that loses its alternatives reads every event.
             || self.loses_or(sequence, terms)
     }
@@ -197,8 +198,9 @@ impl Work<'_, '_> {
 
     /// A sequence that is not lowered, whole: one that only both ends rule out,
     /// one with `until` after a missing event, one whose steps have keys that do not
-    /// pair up, which Elasticsearch refuses, or one with a tiebreaker and a missing
-    /// event before several runs.
+    /// pair up, which Elasticsearch refuses, one with a step that nests too deep or
+    /// loses its `or`, or one with a tiebreaker and a missing event before several
+    /// runs.
     // unproved(pending #5241)
     fn unread_sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
         let of = Argument::Of(Term::text(&sequence.text));

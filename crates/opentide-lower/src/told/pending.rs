@@ -114,8 +114,7 @@ pub open spec fn entries_in(
 ) -> Seq<Entry> {
     gathered(
         table.len(),
-        |i: int|
-            keys_at(s, says, table[i].row).map_values(|k: RowKey| entry(r, table, i, k->0)),
+        |i: int| keys_at(s, says, table[i].row).map_values(|k: RowKey| entry(r, table, i, k->0)),
     )
 }
 
@@ -207,10 +206,7 @@ pub open spec fn is_search(x: Search, s: SequenceOf, r: Readings) -> bool {
     &&& x.seq == s
     &&& x.slots == slots(s, s.steps.len())
     &&& x.wanted == wanted_of(s)
-    &&& x.tables == Seq::new(
-        s.steps.len(),
-        |n: int| entries_in(s, r, s.steps[n].table, r.keys[n]),
-    )
+    &&& x.tables == Seq::new(s.steps.len(), |n: int| entries_in(s, r, s.steps[n].table, r.keys[n]))
     &&& x.until == match s.until {
         Some((table, _, _)) => entries_in(s, r, table, r.until),
         None => Seq::empty(),

@@ -3,7 +3,6 @@
 //! `opentide_eql::reading`.
 //!
 //! Verus: pending #5241
-
 mod condition;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
@@ -288,7 +287,13 @@ impl Work<'_, '_> {
     spec fn met(self, events: Events) -> read::Asks {
         |w: World, row: Record|
             matches(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 category_field(self.context),
                 events,
             )
@@ -298,7 +303,13 @@ impl Work<'_, '_> {
     spec fn in_category(self, name: Text) -> read::Asks {
         |w: World, row: Record|
             is_of(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 category_field(self.context),
                 name,
             )
@@ -308,7 +319,13 @@ impl Work<'_, '_> {
     spec fn selected(self, condition: Expr) -> read::Asks {
         |w: World, row: Record|
             selects(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 condition,
             )
     }
