@@ -27,8 +27,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::sequences::{
-    Reading, is_bare, is_covered, joined, keys_match, lemma_all_pass, lemma_each_row_is, lemma_one_passes,
-    lemma_one_per_key, occurrence, one_of_each, reads_steps, rows_at, times_at,
+    Reading, is_bare, is_covered, joined, keys_match, lemma_all_pass, lemma_each_row_is,
+    lemma_one_passes, lemma_one_per_key, occurrence, one_of_each, reads_steps, rows_at, times_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::windowed::{gathered, values_of};
@@ -57,7 +57,12 @@ pub open spec fn is_part(list: ListKey, v: Value, k: Key) -> bool {
 }
 
 /// Whether a row whose key terms have these values has this key.
-pub open spec fn is_key(missing: MissingKey, list: ListKey, values: Seq<Value>, k: Seq<Key>) -> bool {
+pub open spec fn is_key(
+    missing: MissingKey,
+    list: ListKey,
+    values: Seq<Value>,
+    k: Seq<Key>,
+) -> bool {
     &&& k.len() == values.len()
     &&& forall|j: int| 0 <= j < k.len() ==> #[trigger] is_part(list, values[j], k[j])
     &&& missing is Drop ==> forall|j: int| 0 <= j < k.len() ==> !(#[trigger] k[j] is Missing)
@@ -119,8 +124,7 @@ pub open spec fn entries_of(s: SequenceOf, r: Reading, d: Drawn) -> Found {
 /// What lists hold, one after the other.
 proof fn lemma_gathered_has<T>(n: nat, of: spec_fn(int) -> Seq<T>, x: T)
     ensures
-        gathered(n, of).contains(x) <==> exists|g: int|
-            0 <= g < n && #[trigger] of(g).contains(x),
+        gathered(n, of).contains(x) <==> exists|g: int| 0 <= g < n && #[trigger] of(g).contains(x),
     decreases n,
 {
     if n > 0 {
@@ -147,6 +151,78 @@ proof fn lemma_gathered_has<T>(n: nat, of: spec_fn(int) -> Seq<T>, x: T)
     }
 }
 
+/// The same of a list of lists.
+proof fn lemma_flat_has<T>(of: Seq<Seq<T>>, x: T)
+    ensures
+        of.flatten().contains(x) <==> exists|g: int|
+            0 <= g < of.len() && (#[trigger] of[g]).contains(x),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let (a, rest) = (of.first(), of.drop_first());
+        let b = rest.flatten();
+        lemma_flat_has(rest, x);
+        assert(of.flatten() == a + b);
+        if a.contains(x) {
+            let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+            assert((a + b)[i] == x);
+            assert(of[0].contains(x));
+        }
+        if b.contains(x) {
+            let i = choose|i: int| 0 <= i < b.len() && b[i] == x;
+            assert((a + b)[a.len() + i] == x);
+            let g = choose|g: int| 0 <= g < rest.len() && (#[trigger] rest[g]).contains(x);
+            assert(of[g + 1].contains(x));
+        }
+        if (a + b).contains(x) {
+            let i = choose|i: int| 0 <= i < (a + b).len() && (a + b)[i] == x;
+            if i < a.len() {
+                assert(a[i] == x);
+            } else {
+                assert(b[i - a.len()] == x);
+            }
+        }
+        if exists|g: int| 0 <= g < of.len() && (#[trigger] of[g]).contains(x) {
+            let g = choose|g: int| 0 <= g < of.len() && (#[trigger] of[g]).contains(x);
+            if g > 0 {
+                assert(rest[g - 1].contains(x));
+            }
+        }
+    }
+}
+
+/// What is kept of a list is in it and passes.
+proof fn lemma_filter_has<T>(of: Seq<T>, p: spec_fn(T) -> bool, x: T)
+    ensures
+        of.filter(p).contains(x) <==> of.contains(x) && p(x),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let less = of.drop_last();
+        lemma_filter_has(less, p, x);
+        let kept = less.filter(p);
+        if of.contains(x) {
+            let i = choose|i: int| 0 <= i < of.len() && of[i] == x;
+            if i < less.len() {
+                assert(less[i] == x);
+            }
+        }
+        if less.contains(x) {
+            let i = choose|i: int| 0 <= i < less.len() && less[i] == x;
+            assert(of[i] == x);
+        }
+        if p(of.last()) {
+            assert(kept.push(of.last())[kept.len() as int] == of.last());
+            if kept.contains(x) {
+                let i = choose|i: int| 0 <= i < kept.len() && kept[i] == x;
+                assert(kept.push(of.last())[i] == x);
+            }
+        }
+        assert(of[of.len() - 1] == of.last());
+    }
+}
+
 /// The ways to take one value of every column hold each way.
 proof fn lemma_product_has(columns: Seq<Seq<Value>>, w: Seq<Value>)
     ensures
@@ -167,7 +243,7 @@ proof fn lemma_product_has(columns: Seq<Seq<Value>>, w: Seq<Value>)
         let add = |front: Seq<Value>| last.map_values(|v: Value| front.push(v));
         let nested = fronts.map_values(add);
         if product(columns).contains(w) {
-            nested.lemma_flatten_contains(w);
+            lemma_flat_has(nested, w);
             let g = choose|g: int| 0 <= g < nested.len() && (#[trigger] nested[g]).contains(w);
             let front = fronts[g];
             let h = choose|h: int| 0 <= h < nested[g].len() && nested[g][h] == w;
@@ -197,7 +273,7 @@ proof fn lemma_product_has(columns: Seq<Seq<Value>>, w: Seq<Value>)
             assert(front.push(w.last()) =~= w);
             assert(nested[g][h] == w);
             assert(nested[g].contains(w));
-            nested.lemma_flatten_contains(w);
+            lemma_flat_has(nested, w);
         }
     }
 }
@@ -280,12 +356,14 @@ pub proof fn lemma_keys_are(by: KeyedBy, values: Seq<Value>)
     requires
         !(by.missing is Alone),
     ensures
-        forall|i: int| 0 <= i < keys_of(by, values).len() ==> #[trigger] keys_of(by, values)[i] is Some
-            && is_key(by.missing, by.list, values, as_keys(keys_of(by, values)[i]->0)),
+        forall|i: int|
+            0 <= i < keys_of(by, values).len() ==> #[trigger] keys_of(by, values)[i] is Some
+                && is_key(by.missing, by.list, values, as_keys(keys_of(by, values)[i]->0)),
         forall|k: Seq<Key>| #[trigger]
             is_key(by.missing, by.list, values, k) ==> exists|i: int|
-                0 <= i < keys_of(by, values).len() && as_keys((#[trigger] keys_of(by, values)[i])->0)
-                    == k,
+                0 <= i < keys_of(by, values).len() && as_keys(
+                    (#[trigger] keys_of(by, values)[i])->0,
+                ) == k,
 {
     let columns = values.map_values(|v: Value| choices(v, by.list));
     let ways = product(columns);
@@ -313,7 +391,7 @@ pub proof fn lemma_keys_are(by: KeyedBy, values: Seq<Value>)
         assert(made[i] == Some(w));
         assert(kept.contains(w));
         if by.missing is Drop {
-            found.lemma_filter_contains(stays, w);
+            lemma_filter_has(found, stays, w);
         }
         assert(found.contains(w));
         assert(ways.contains(w));
@@ -340,7 +418,8 @@ pub proof fn lemma_keys_are(by: KeyedBy, values: Seq<Value>)
     }
     assert forall|k: Seq<Key>| #[trigger] is_key(by.missing, by.list, values, k) implies exists|
         i: int,
-    | 0 <= i < made.len() && as_keys((#[trigger] made[i])->0) == k by {
+    |
+        0 <= i < made.len() && as_keys((#[trigger] made[i])->0) == k by {
         lemma_key_is_there(by, values, k);
     }
 }
@@ -400,7 +479,7 @@ proof fn lemma_key_is_there(by: KeyedBy, values: Seq<Value>, k: Seq<Key>)
                 assert(!(k[j] is Missing));
             }
         }
-        found.lemma_filter_contains(stays, v);
+        lemma_filter_has(found, stays, v);
     }
     assert(kept.contains(v));
     let i = choose|i: int| 0 <= i < kept.len() && kept[i] == v;
@@ -477,17 +556,13 @@ proof fn lemma_step_holds(s: SequenceOf, r: Reading, n: int)
     let table = s.steps[n].table;
     let keyed = KeyedBy { terms: s.steps[n].by, missing: s.missing, list: s.list };
     let of = row_entries(s, r, n);
-    assert forall|e: Entry| #[trigger] step_entries(s, r, n).contains(e) <==> is_entry(
-        s,
-        r,
-        n,
-        e,
-    ) by {
+    assert forall|e: Entry| #[trigger]
+        step_entries(s, r, n).contains(e) <==> is_entry(s, r, n, e) by {
         lemma_gathered_has(table.len(), of, e);
         if step_entries(s, r, n).contains(e) {
             let i = choose|i: int| 0 <= i < table.len() && #[trigger] of(i).contains(e);
             let values = values_of(r.keys[n], table[i].row);
-            let k = choose|k: int| 0 <= k < of(i).len() && of(i)[k] == e;
+            let k = choose|k: int| 0 <= k < of(i).len() && #[trigger] of(i)[k] == e;
             lemma_keys_are(keyed, values);
             assert(keys_of(keyed, values)[k] is Some);
             assert(e == entry(s, r, n, i, as_keys(keys_of(keyed, values)[k]->0)));
@@ -597,76 +672,148 @@ spec fn goes_on(x: Search, m: int, f: Found) -> bool {
         m <= i < f.len() ==> x.tables[i].contains(#[trigger] f[i]) && extends(x, f.take(i), f[i])
 }
 
+/// Whether these are all that go on from some rows.
+spec fn all_from(x: Search, found: Found, all: Seq<Found>) -> bool {
+    forall|f: Found| #[trigger]
+        all.contains(f) <==> goes_on(x, found.len() as int, f) && f.take(found.len() as int)
+            == found
+}
+
+/// What goes on from some rows with the row `i` of the next step.
+spec fn with_row(x: Search, found: Found) -> spec_fn(int) -> Seq<Found> {
+    let rows = x.tables[found.len() as int];
+    |i: int|
+        if !extends(x, found, rows[i]) {
+            Seq::empty()
+        } else {
+            every(x, found.push(rows[i]))->Ok_0
+        }
+}
+
+/// From a row of each step on, there is that alone.
+proof fn lemma_every_whole(x: Search, s: SequenceOf, r: Reading, found: Found)
+    requires
+        is_loose(s),
+        is_search(x, s, r),
+        found.len() == s.steps.len(),
+    ensures
+        every(x, found) == Ok::<Seq<Found>, Stop>(seq![found]),
+        all_from(x, found, seq![found]),
+{
+    lemma_none_forbidden(x, s, r, found, s.steps.len());
+    assert(!cut_off(x, found));
+    assert(has_settled(x, found));
+    assert(allowed(x, found) == Ok::<bool, Stop>(true));
+    let all = seq![found];
+    assert forall|f: Found| #[trigger]
+        all.contains(f) <==> goes_on(x, found.len() as int, f) && f.take(found.len() as int)
+            == found by {
+        assert(all[0] == found);
+        if f.len() == found.len() {
+            assert(f.take(found.len() as int) =~= f);
+        }
+    }
+}
+
+/// From fewer on, there is what goes on with each row of the next step.
+proof fn lemma_every_unfold(x: Search, s: SequenceOf, r: Reading, found: Found)
+    requires
+        is_loose(s),
+        is_search(x, s, r),
+        found.len() < s.steps.len(),
+        forall|i: int|
+            0 <= i < x.tables[found.len() as int].len() ==> every(
+                x,
+                found.push(#[trigger] x.tables[found.len() as int][i]),
+            ) is Ok,
+    ensures
+        every(x, found) == Ok::<Seq<Found>, Stop>(
+            gathered(x.tables[found.len() as int].len(), with_row(x, found)),
+        ),
+{
+    let m = found.len() as int;
+    assert(x.slots[x.wanted[m]].step == m);
+    assert(is_bare(s.steps[m]));
+    broadcast use lemma_each_row_is;
+
+    let of = with_row(x, found);
+    assert(every(x, found) == Ok::<Seq<Found>, Stop>(gathered(x.tables[m].len(), of)));
+}
+
+/// Those are all that go on from fewer rows.
+proof fn lemma_every_goes(x: Search, found: Found, f: Found)
+    requires
+        found.len() < x.wanted.len(),
+        forall|i: int|
+            0 <= i < x.tables[found.len() as int].len() ==> ({
+                let grown = found.push(#[trigger] x.tables[found.len() as int][i]);
+                all_from(x, grown, every(x, grown)->Ok_0)
+            }),
+    ensures
+        gathered(x.tables[found.len() as int].len(), with_row(x, found)).contains(f) <==> goes_on(
+            x,
+            found.len() as int,
+            f,
+        ) && f.take(found.len() as int) == found,
+{
+    hide(every);
+    hide(extends);
+    let m = found.len() as int;
+    let rows = x.tables[m];
+    let of = with_row(x, found);
+    let all = gathered(rows.len(), of);
+    lemma_gathered_has(rows.len(), of, f);
+    if all.contains(f) {
+        let i = choose|i: int| 0 <= i < rows.len() && #[trigger] of(i).contains(f);
+        let grown = found.push(rows[i]);
+        assert(extends(x, found, rows[i]));
+        assert(all_from(x, grown, every(x, grown)->Ok_0));
+        assert((every(x, grown)->Ok_0).contains(f));
+        assert(f[m] == f.take(m + 1)[m]);
+        assert(f.take(m) =~= f.take(m + 1).take(m));
+        assert(grown.take(m) =~= found);
+        assert(rows.contains(rows[i]));
+    }
+    if goes_on(x, m, f) && f.take(m) == found {
+        assert(rows.contains(f[m]));
+        let i = choose|i: int| 0 <= i < rows.len() && rows[i] == f[m];
+        let grown = found.push(rows[i]);
+        assert(f.take(m + 1) =~= grown);
+        assert(all_from(x, grown, every(x, grown)->Ok_0));
+        assert((every(x, grown)->Ok_0).contains(f));
+        assert(of(i).contains(f));
+    }
+}
+
 /// All that is found from some rows on.
-proof fn lemma_every(x: Search, s: SequenceOf, r: Reading, found: Found) -> (all: Seq<Found>)
+proof fn lemma_every(x: Search, s: SequenceOf, r: Reading, found: Found)
     requires
         is_loose(s),
         is_search(x, s, r),
         found.len() <= s.steps.len(),
     ensures
-        every(x, found) == Ok::<Seq<Found>, Stop>(all),
-        forall|f: Found| #[trigger]
-            all.contains(f) <==> goes_on(x, found.len() as int, f) && f.take(found.len() as int)
-                == found,
+        every(x, found) is Ok,
+        all_from(x, found, every(x, found)->Ok_0),
     decreases s.steps.len() - found.len(),
 {
+    hide(every);
+    hide(extends);
     let m = found.len() as int;
     if m == s.steps.len() {
-        lemma_none_forbidden(x, s, r, found, s.steps.len());
-        assert(allowed(x, found) == Ok::<bool, Stop>(true));
-        let all = seq![found];
-        assert forall|f: Found| #[trigger] all.contains(f) <==> goes_on(x, m, f) && f.take(m)
-            == found by {
-            assert(all[0] == found);
-            if f.len() == m {
-                assert(f.take(m) =~= f);
-            }
-        }
-        all
+        lemma_every_whole(x, s, r, found);
     } else {
-        let step = x.slots[x.wanted[m]].step;
-        assert(step == m);
-        assert(is_bare(s.steps[m]));
         let rows = x.tables[m];
-        let of = |i: int|
-            if !extends(x, found, rows[i]) {
-                Seq::empty()
-            } else {
-                every(x, found.push(rows[i]))->Ok_0
-            };
         assert forall|i: int| 0 <= i < rows.len() implies every(
             x,
             found.push(#[trigger] rows[i]),
-        ) is Ok by {
-            let _ = lemma_every(x, s, r, found.push(rows[i]));
+        ) is Ok && all_from(x, found.push(rows[i]), every(x, found.push(rows[i]))->Ok_0) by {
+            lemma_every(x, s, r, found.push(rows[i]));
         }
-        broadcast use lemma_each_row_is;
-
-        assert(every(x, found) == Ok::<Seq<Found>, Stop>(gathered(rows.len(), of)));
-        let all = gathered(rows.len(), of);
-        assert forall|f: Found| #[trigger] all.contains(f) <==> goes_on(x, m, f) && f.take(m)
-            == found by {
-            lemma_gathered_has(rows.len(), of, f);
-            if all.contains(f) {
-                let i = choose|i: int| 0 <= i < rows.len() && #[trigger] of(i).contains(f);
-                let grown = found.push(rows[i]);
-                let more = lemma_every(x, s, r, grown);
-                assert(more.contains(f));
-                assert(f[m] == f.take(m + 1)[m]);
-                assert(f.take(m) =~= f.take(m + 1).take(m));
-                assert(grown.take(m) =~= found);
-            }
-            if goes_on(x, m, f) && f.take(m) == found {
-                assert(rows.contains(f[m]));
-                let i = choose|i: int| 0 <= i < rows.len() && rows[i] == f[m];
-                let grown = found.push(rows[i]);
-                let more = lemma_every(x, s, r, grown);
-                assert(f.take(m + 1) =~= grown);
-                assert(more.contains(f));
-                assert(of(i).contains(f));
-            }
+        lemma_every_unfold(x, s, r, found);
+        assert forall|f: Found| #[trigger]
+            (every(x, found)->Ok_0).contains(f) <==> goes_on(x, m, f) && f.take(m) == found by {
+            lemma_every_goes(x, found, f);
         }
-        all
     }
 }
 
@@ -721,7 +868,13 @@ proof fn lemma_whole(x: Search, s: SequenceOf, r: Reading, f: Found) -> (d: Draw
     ) by {
         assert(is_entry(s, r, n, f[n]));
     }
-    assert forall|n: int| 0 <= n < d.at.len() implies row_has(s, r, n, #[trigger] d.at[n], d.key) by {
+    assert forall|n: int| 0 <= n < d.at.len() implies row_has(
+        s,
+        r,
+        n,
+        #[trigger] d.at[n],
+        d.key,
+    ) by {
         assert(is_entry(s, r, n, f[n]));
     }
     if !s.reuse {
@@ -835,13 +988,17 @@ pub open spec fn draws(s: SequenceOf, r: Reading, all: Seq<Drawn>) -> bool {
     &&& forall|i: int, j: int|
         0 <= i < j < all.len() ==> (#[trigger] all[i]).key != (#[trigger] all[j]).key
     &&& forall|d: Drawn| #[trigger]
-        together(s, r, d) ==> exists|i: int|
-            0 <= i < all.len() && (#[trigger] all[i]).key == d.key
+        together(s, r, d) ==> exists|i: int| 0 <= i < all.len() && (#[trigger] all[i]).key == d.key
 }
 
 /// One of each key of all that is found are occurrences, one for each key.
-proof fn lemma_drawn(x: Search, s: SequenceOf, r: Reading, all: Seq<Found>, made: Seq<Found>) -> (of:
-    Seq<Drawn>)
+proof fn lemma_drawn(
+    x: Search,
+    s: SequenceOf,
+    r: Reading,
+    all: Seq<Found>,
+    made: Seq<Found>,
+) -> (of: Seq<Drawn>)
     requires
         is_loose(s),
         is_search(x, s, r),
@@ -906,7 +1063,8 @@ pub proof fn lemma_loose_sequence(e: Env, s: SequenceOf, r: Reading, run: Run, s
     let n = s.steps.len();
     let tables = lemma_tables(s, r, scope);
     let x = lemma_search(e, s, r, run, scope, tables);
-    let all = lemma_every(x, s, r, Seq::empty());
+    lemma_every(x, s, r, Seq::empty());
+    let all = every(x, Seq::empty())->Ok_0;
     assert forall|f: Found| #[trigger] all.contains(f) <==> goes_on(x, 0, f) by {
         assert(f.take(0) =~= Seq::<Entry>::empty());
     }
@@ -986,11 +1144,7 @@ proof fn lemma_search(
                 rows_of(
                     x,
                     one_per_key(
-                        shuffled(
-                            e,
-                            scope.site.at(opentide_semantics::env::Crumb::Part(4)),
-                            found,
-                        ),
+                        shuffled(e, scope.site.at(opentide_semantics::env::Crumb::Part(4)), found),
                     ),
                     s.steps.len(),
                 ),
