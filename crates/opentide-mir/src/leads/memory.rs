@@ -36,8 +36,9 @@ const LEAST_EACH: u64 = 8;
 #[verus_verify]
 const MOST_EACH: u64 = 64;
 
-/// How many failures one memory keeps. Behind that no more is remembered, and
-/// the search goes on without.
+/// How many failures one memory keeps. With that many it is given up, and the
+/// search goes on without: it could learn no more, and to look in it at each
+/// state would take longer than to try.
 #[verus_verify]
 const MOST_KEPT: usize = 1 << 21;
 
@@ -103,7 +104,7 @@ enum Worth {
     Nothing(u32),
     /// It saved one.
     Saving,
-    /// It is given up: it saved none in many, or there was no room for it.
+    /// It is given up: it saved none in many, it is full, or there was no room.
     GivenUp,
 }
 
@@ -1002,8 +1003,8 @@ impl Memory {
     }
 
     /// Takes room for this many bytes in all, 1 KB at least at a time. Where
-    /// there is none it is given up: the search then goes on without it, as one
-    /// that never remembered, and has the same answer.
+    /// there is none, or it is full, it is given up: the search then goes on
+    /// without it, as one that never remembered, and has the same answer.
     #[verus_spec(
         ensures
             final(self).remembers() ==> old(self).remembers() && is_more(*old(self), *final(self)),
@@ -1012,13 +1013,15 @@ impl Memory {
                 old(self).is_right(of, s, w) ==> #[trigger] final(self).is_right(of, s, w),
     )]
     pub(super) fn takes(&mut self, bytes: u64, budget: &Budget) {
-        let more = bytes.saturating_sub(self.room);
-        if more < 1024 {
-            return;
-        }
-        if budget.remember(more) {
-            self.room = bytes;
-            return;
+        if self.failed.len() < MOST_KEPT {
+            let more = bytes.saturating_sub(self.room);
+            if more < 1024 {
+                return;
+            }
+            if budget.remember(more) {
+                self.room = bytes;
+                return;
+            }
         }
         self.rests(budget);
         self.give_up();
@@ -1456,6 +1459,22 @@ mod tests {
     }
 
     #[test]
+    fn the_tags_and_marks_of_a_search_take_room_too() {
+        // What is left to do behind a thousand `a` has a tag for each cell and a
+        // mark for each way that is open: they take more than the shapes and
+        // failures do, which are few until the search turns back.
+        let budget = Budget::new(100_000);
+        let mut memory = Memory::of(true, 0);
+        assert_eq!(tried(&mut memory, &budget, 1_000), Ok(false));
+        let alone = memory.bytes();
+        // Room for the shapes and failures, and for no more.
+        assert!(budget.remember(MOST_REMEMBERED - alone - 1_024));
+        let mut memory = Memory::of(true, 0);
+        assert_eq!(tried(&mut memory, &budget, 1_000), Err(()));
+        assert!(!memory.is_on(), "it is given up");
+    }
+
+    #[test]
     fn one_that_is_given_up_leaves_its_room_to_others() {
         let budget = Budget::new(0);
         let mut memory = Memory::of(true, 0);
@@ -1538,6 +1557,17 @@ mod tests {
         assert!(memory.knows(known, MOST_KEPT - 1));
         assert!(!memory.knows(known, MOST_KEPT));
         assert_eq!(memory.failed.len(), MOST_KEPT);
+
+        // One that is full is given up, and one that is nearly full is not.
+        memory.on = true;
+        let budget = Budget::new(0);
+        memory.failed.pop();
+        memory.takes(memory.bytes(), &budget);
+        assert!(memory.is_on());
+        memory.keep(known, 0);
+        memory.takes(memory.bytes(), &budget);
+        assert!(!memory.is_on());
+        assert!(budget.remember(MOST_REMEMBERED), "its room is free");
     }
 
     #[test]
