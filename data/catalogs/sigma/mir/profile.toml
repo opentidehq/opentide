@@ -33,7 +33,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 
 [[answer]]
 to = "conversion"
-says = "Every value is a text: both sides of a comparison are read as one. The comparisons of size take numbers, and whether a field that holds the text `10` is one is the open value `conversion`."
+says = "Every value is a text: both sides of a comparison are read as one. The comparisons of size take numbers, and whether a field that holds the text `10` is one is the open value `conversion`, also where a correlation adds the field up."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
 
@@ -95,7 +95,7 @@ reason = "Sigma says that the meaning of `''` depends on the system the rule is 
 
 [[open]]
 name = "conversion"
-reason = "Sigma compares sizes of numbers and does not say what a field does that holds a number as a text."
+reason = "Sigma compares sizes of numbers and adds them up, and does not say what a field does that holds a number as a text."
 
 [[open]]
 name = "regex_span"

@@ -30,18 +30,20 @@ use super::is_whole;
 #[cfg(verus_keep_ghost)]
 use super::says::{all_give_columns, by_column, gives_columns, is_named, value_column};
 use super::{FIRST, LAST, Not, RULE, Read, TIME, Whole, by, counted, once_each};
-use crate::form::{Constant, Plan, Term, Value as _, Why, text};
+use crate::form::{Constant, Op, Plan, Predicate, Term, Value as _, Why, text};
+use crate::index::test;
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, each as each_json, says_plan, says_term, written};
 #[cfg(verus_keep_ghost)]
 use crate::told::windowed::reads_row;
-use crate::words::{Case, Kind};
+use crate::words::{Case, Kind, Truth};
 #[cfg(verus_keep_ghost)]
 use rows::{
-    alike_read, all_there, called, converted_read, field_read, given_right, is_there, lemma_alike,
-    lemma_all_there, lemma_cast, lemma_fields, lemma_given, lemma_nested_time, lemma_number,
-    lemma_plain_time, lemma_reads_field, lemma_rule_number, means_str, names_set, number_read,
-    readings, reads_term, right_at, rule_read, sets_right, time_read, under_row,
+    alike_read, all_there, any_number_read, called, converted_read, field_read, given_right,
+    is_there, lemma_alike, lemma_all_there, lemma_as_number, lemma_cast, lemma_fields, lemma_given,
+    lemma_nested_time, lemma_number, lemma_plain_time, lemma_reads_field, lemma_rule_number,
+    means_str, names_set, number_read, readings, reads_term, right_at, rule_read, sets_right,
+    time_read, under_row,
 };
 
 // The proof: what the columns read, and what the plan with them has.
@@ -504,13 +506,13 @@ fn looks_near(kind: &str) -> bool {
     kind == "temporal" || kind == "temporal_ordered"
 }
 
-/// A value as a number: a whole one where it is that, so that a large one keeps every digit.
+/// A value read as a number, also a text: a whole one where it is that, so that a large one keeps every digit.
 #[verus_spec(r =>
     ensures
         forall|w: World, says: spec_fn(Record) -> Means|
-            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, number_read(says)),
+            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, any_number_read(says)),
 )]
-fn number(of: &Term) -> Term {
+fn any_number(of: &Term) -> Term {
     let to_int = vec![("to", Kind::Int.json()), ("fraction", text("missing"))];
     let to_real = vec![("to", Kind::Real.json())];
     proof_decl! { let ghost (first, second) = (written(to_int@), written(to_real@)); }
@@ -529,15 +531,57 @@ fn number(of: &Term) -> Term {
         assert(each_json(b)->List_0 =~= seq![of.formal()]);
         assert(each_json(all)->List_0 =~= seq![all[0].formal(), all[1].formal()]);
         assert forall|w: World, says: spec_fn(Record) -> Means|
-            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, number_read(says)) by {
+            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, any_number_read(says)) by {
             assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
                 w,
                 x,
-                number_read(says),
+                any_number_read(says),
             ) by {
                 assert(all[0].formal() == called("cast"@, each_json(a), first));
                 assert(all[1].formal() == called("cast"@, each_json(b), second));
                 lemma_number(w, of.formal(), all[0].formal(), all[1].formal(), says, x);
+            }
+        }
+    }
+    r
+}
+
+/// A value as a number, where the product reads it as one: a text is one, or numbers are alone.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, number_read(w.env, says)),
+)]
+fn number(of: &Term) -> Term {
+    let why = unknown("conversion");
+    let args = vec![of.again()];
+    proof_decl! { let ghost arg = args@[0]; }
+    proof! { assert(args@ =~= seq![arg]); }
+    let kind = Term::call("type_of", args);
+    let numbers = vec![Term::text("int"), Term::text("real")];
+    proof_decl! { let ghost (kind_is, words) = (kind, numbers@); }
+    // To add a value up is to read it beside other numbers: the first two are one here.
+    let ways = vec![
+        Predicate::literal(Truth::True),
+        Predicate::literal(Truth::True),
+        test(kind, Op::Eq(None), numbers),
+    ];
+    proof_decl! { let ghost ways_are = ways@; }
+    let is_one = Predicate::one_of(&why, ways);
+    let read = any_number(of);
+    let cases = vec![(is_one, read)];
+    proof! { assert(cases@ =~= seq![(is_one, read)]); }
+    let r = Term::choose(cases, None);
+    proof! {
+        assert forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, number_read(w.env, says)) by {
+            assert(reads_term(w, arg, says));
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
+                w,
+                x,
+                number_read(w.env, says),
+            ) by {
+                lemma_as_number(w, is_one, why, kind_is, arg, words, ways_are, read, says, x);
             }
         }
     }
