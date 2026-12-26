@@ -71,23 +71,6 @@ pub assume_specification[ core::time::Duration::from_secs ](secs: u64) -> (r: co
         nanos(r) == secs * 1_000_000_000,
 ;
 
-/// So many minutes. It panics where their seconds do not fit in a `u64`.
-pub assume_specification[ core::time::Duration::from_mins ](mins: u64) -> (r: core::time::Duration)
-    requires
-        mins * 60 <= u64::MAX,
-    ensures
-        nanos(r) == mins * 60 * 1_000_000_000,
-;
-
-/// So many hours. It panics where their seconds do not fit in a `u64`.
-pub assume_specification[ core::time::Duration::from_hours ](hours: u64) -> (r:
-    core::time::Duration)
-    requires
-        hours * 3600 <= u64::MAX,
-    ensures
-        nanos(r) == hours * 3600 * 1_000_000_000,
-;
-
 // ---- Text ----
 /// `s` without its leading white space (Unicode's `White_Space`).
 pub open spec fn trim_start(s: Seq<char>) -> Seq<char>
