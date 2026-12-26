@@ -809,7 +809,8 @@ proof fn lemma_all_of(q: Asked, of: Part, parts: Vec<Part>, alone: bool, hold: S
     requires
         of.says == Says::All(parts),
         hold.len() == parts@.len(),
-        forall|k: int| 0 <= k < hold.len() ==> #[trigger] hold[k] == meaning::holds(q, parts@[k], alone),
+        forall|k: int|
+            0 <= k < hold.len() ==> #[trigger] hold[k] == meaning::holds(q, parts@[k], alone),
     ensures
         meaning::holds(q, of, alone) == (forall|i: int| 0 <= i < hold.len() ==> hold[i]),
 {
@@ -818,12 +819,16 @@ proof fn lemma_all_of(q: Asked, of: Part, parts: Vec<Part>, alone: bool, hold: S
             // The quantifier of `meaning` is of the parts as the match names them.
             match of.says {
                 Says::All(them) => assert(meaning::holds(q, them@[i], alone)),
-                _ => {}
+                _ => {},
             }
         }
     }
     if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
-        assert forall|i: int| 0 <= i < parts@.len() implies meaning::holds(q, #[trigger] parts@[i], alone) by {
+        assert forall|i: int| 0 <= i < parts@.len() implies meaning::holds(
+            q,
+            #[trigger] parts@[i],
+            alone,
+        ) by {
             assert(hold[i]);
         }
     }
@@ -834,19 +839,21 @@ proof fn lemma_any_of(q: Asked, of: Part, parts: Vec<Part>, alone: bool, hold: S
     requires
         of.says == Says::Any(parts),
         hold.len() == parts@.len(),
-        forall|k: int| 0 <= k < hold.len() ==> #[trigger] hold[k] == meaning::holds(q, parts@[k], alone),
+        forall|k: int|
+            0 <= k < hold.len() ==> #[trigger] hold[k] == meaning::holds(q, parts@[k], alone),
     ensures
         meaning::holds(q, of, alone) == (exists|i: int| 0 <= i < hold.len() && hold[i]),
 {
     if meaning::holds(q, of, alone) {
-        let i = choose|i: int| 0 <= i < parts@.len() && meaning::holds(q, #[trigger] parts@[i], alone);
+        let i = choose|i: int|
+            0 <= i < parts@.len() && meaning::holds(q, #[trigger] parts@[i], alone);
         assert(hold[i]);
     }
     if exists|i: int| 0 <= i < hold.len() && hold[i] {
         let i = choose|i: int| 0 <= i < hold.len() && hold[i];
         match of.says {
             Says::Any(them) => assert(meaning::holds(q, them@[i], alone)),
-            _ => {}
+            _ => {},
         }
     }
 }
@@ -866,7 +873,8 @@ proof fn lemma_every(
         left.says matches Says::Each(true, them) && them@ == fields,
         meaning::refused(q, sign, of.at) is None,
         hold.len() == fields.len(),
-        forall|k: int| 0 <= k < hold.len() ==> #[trigger] hold[k] == one_of(q, fields[k], sign, with, of.at),
+        forall|k: int|
+            0 <= k < hold.len() ==> #[trigger] hold[k] == one_of(q, fields[k], sign, with, of.at),
     ensures
         meaning::holds(q, of, false) == (forall|i: int| 0 <= i < hold.len() ==> hold[i]),
 {
@@ -877,7 +885,13 @@ proof fn lemma_every(
         }
     }
     if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
-        assert forall|i: int| 0 <= i < fields.len() implies one_of(q, #[trigger] fields[i], sign, with, of.at) by {
+        assert forall|i: int| 0 <= i < fields.len() implies one_of(
+            q,
+            #[trigger] fields[i],
+            sign,
+            with,
+            of.at,
+        ) by {
             assert(hold[i]);
         }
     }
@@ -898,12 +912,14 @@ proof fn lemma_some(
         left.says matches Says::Each(false, them) && them@ == fields,
         meaning::refused(q, sign, of.at) is None,
         hold.len() == fields.len(),
-        forall|k: int| 0 <= k < hold.len() ==> #[trigger] hold[k] == one_of(q, fields[k], sign, with, of.at),
+        forall|k: int|
+            0 <= k < hold.len() ==> #[trigger] hold[k] == one_of(q, fields[k], sign, with, of.at),
     ensures
         meaning::holds(q, of, false) == (exists|i: int| 0 <= i < hold.len() && hold[i]),
 {
     if meaning::holds(q, of, false) {
-        let i = choose|i: int| 0 <= i < fields.len() && one_of(q, #[trigger] fields[i], sign, with, of.at);
+        let i = choose|i: int|
+            0 <= i < fields.len() && one_of(q, #[trigger] fields[i], sign, with, of.at);
         assert(hold[i]);
     }
     if exists|i: int| 0 <= i < hold.len() && hold[i] {
@@ -1032,7 +1048,8 @@ proof fn lemma_powers()
         two_to(52) == 0x10_0000_0000_0000,
         two_to(63) == 0x8000_0000_0000_0000,
 {
-    assert(two_to(52) == 0x10_0000_0000_0000 && two_to(63) == 0x8000_0000_0000_0000) by (compute_only);
+    assert(two_to(52) == 0x10_0000_0000_0000 && two_to(63) == 0x8000_0000_0000_0000)
+        by (compute_only);
 }
 
 } // verus!

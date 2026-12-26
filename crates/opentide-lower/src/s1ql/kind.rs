@@ -345,3 +345,42 @@ pub fn written(of: &Literal) -> Option<Constant> {
 pub const fn too_long(pattern: &str) -> bool {
     pattern.len() > 1000
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_published_field_holds_what_the_catalogue_says() {
+        assert_eq!(catalogued("tgt.file.size"), Some(Kind::Number));
+        assert_eq!(catalogued("src.process.name"), Some(Kind::Text));
+        assert_eq!(catalogued("timestamp"), Some(Kind::Time));
+        assert_eq!(catalogued("no.such.field"), None);
+    }
+
+    #[test]
+    fn a_unit_of_a_bucket_is_a_number_and_a_word() {
+        let hours = |of: &str| width(of).map(|of| of.0);
+        assert_eq!(hours("1h"), hours("60 minutes"));
+        assert_eq!(hours("d"), hours("24h"));
+        assert_eq!(hours("7 fortnights"), None);
+        assert_eq!(hours("99999999999999999999s"), None);
+        assert_ne!(hours("1m"), hours("1h"));
+    }
+
+    #[test]
+    fn a_double_is_its_bits_and_is_finite() {
+        let bits = |of: f64| double(of.to_bits()).map(f64::to_bits);
+        assert_eq!(bits(1.5), Some(1.5_f64.to_bits()));
+        assert_eq!(bits(-0.0), Some((-0.0_f64).to_bits()));
+        assert_eq!(bits(f64::INFINITY), None);
+        assert_eq!(bits(f64::NAN), None);
+    }
+
+    #[test]
+    fn a_pattern_is_as_long_as_its_bytes() {
+        assert!(!too_long(&"a".repeat(1000)));
+        assert!(too_long(&"a".repeat(1001)));
+        assert!(too_long(&"é".repeat(501)));
+    }
+}

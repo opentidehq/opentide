@@ -156,14 +156,7 @@ proof fn lemma_counting_made(of: Term, first: Term, second: Term, r: Term)
     let args = each(seq![of]);
     lemma_calls("cast"@, args);
     lemma_option(first.formal(), "cast"@, args, "to"@, Type::Int.formal(), second.formal());
-    lemma_option(
-        second.formal(),
-        "cast"@,
-        args,
-        "unit"@,
-        formal::Json::Str("1ns"@),
-        r.formal(),
-    );
+    lemma_option(second.formal(), "cast"@, args, "unit"@, formal::Json::Str("1ns"@), r.formal());
     Type::Int.lemma_reads();
     lemma_nanosecond();
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
@@ -215,12 +208,7 @@ proof fn lemma_nanosecond_written()
 
 /// A box of what is outside of the query has SentinelOne's answer for the values
 /// of its arguments.
-proof fn lemma_outside_gives(
-    w: World,
-    asked: means::Opaque,
-    at: Scope,
-    args: Seq<Value>,
-)
+proof fn lemma_outside_gives(w: World, asked: means::Opaque, at: Scope, args: Seq<Value>)
     requires
         steady(w.env),
         asked.reads is Outside,
@@ -234,8 +222,11 @@ proof fn lemma_outside_gives(
 {
     reveal(gives);
     let x = means::Term::Opaque(asked);
-    assert forall|here: Scope| #[trigger] alike(here, at) implies (value_of_term(w, x, here) matches Ok(u)
-        && u == meaning::located(w.env, asked.name, args)) by {
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (value_of_term(
+        w,
+        x,
+        here,
+    ) matches Ok(u) && u == meaning::located(w.env, asked.name, args)) by {
         let f = nth_argument(w, asked.args, here);
         lemma_box(w, asked, here);
         lemma_each(args.len(), f);
@@ -711,5 +702,13 @@ mod tests {
         // A place that no parser gives: past the end, or inside a character.
         assert_eq!(source("a:é b", ByteSpan::new(2, 9)), "");
         assert_eq!(source("a:é b", ByteSpan::new(3, 4)), "");
+    }
+    #[test]
+    fn an_open_value_has_the_reason_of_the_profile() {
+        let known = because("number-against-text");
+        assert!(
+            known.len() > 20 && known != because("no-such-value"),
+            "{known}"
+        );
     }
 }

@@ -75,14 +75,15 @@ proof fn lemma_misses(q: Asked, of: Part, alone: bool)
                     of.at,
                 ),
             Says::Star | Says::Shortcut => false,
-            _ => forall|v: Value| !#[trigger] meaning::meets(
-                q,
-                meaning::subject(*left, meaning::kept(q, *left)),
-                sign,
-                with,
-                v,
-                of.at,
-            ),
+            _ => forall|v: Value|
+                !#[trigger] meaning::meets(
+                    q,
+                    meaning::subject(*left, meaning::kept(q, *left)),
+                    sign,
+                    with,
+                    v,
+                    of.at,
+                ),
         },
     ensures
         !meaning::holds(q, of, alone),
@@ -124,22 +125,43 @@ proof fn lemma_misses(q: Asked, of: Part, alone: bool)
 }
 
 /// An operator on texts, against literals, is not met by what has no text.
-proof fn lemma_no_text(q: Asked, s: meaning::Subject, sign: Sign, with: Against, v: Value, at: ByteSpan)
+proof fn lemma_no_text(
+    q: Asked,
+    s: meaning::Subject,
+    sign: Sign,
+    with: Against,
+    v: Value,
+    at: ByteSpan,
+)
     requires
         meaning::matches_text(sign),
-        literals_of(with) matches Some(of) && can_be_written(of) && !meaning::text_meets(q, s, sign, of, at),
+        literals_of(with) matches Some(of) && can_be_written(of) && !meaning::text_meets(
+            q,
+            s,
+            sign,
+            of,
+            at,
+        ),
     ensures
         !meaning::meets(q, s, sign, with, v, at),
 {
 }
 
 /// No order and no equality is met by nulls.
-proof fn lemma_no_null(q: Asked, s: meaning::Subject, sign: Sign, with: Against, v: Value, at: ByteSpan)
+proof fn lemma_no_null(
+    q: Asked,
+    s: meaning::Subject,
+    sign: Sign,
+    with: Against,
+    v: Value,
+    at: ByteSpan,
+)
     requires
         !meaning::matches_text(sign),
         !(sign is Ne),
         with is List,
-        literals_of(with) matches Some(of) && forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] is Null,
+        literals_of(with) matches Some(of) && forall|i: int|
+            0 <= i < of.len() ==> #[trigger] of[i] is Null,
     ensures
         !meaning::meets(q, s, sign, with, v, at),
 {

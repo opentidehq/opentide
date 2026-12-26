@@ -249,7 +249,12 @@ proof fn lemma_first_worth(w: World, r: Term, of: Term, zero: Term, at: Scope, v
         worth(w, r, at, v),
 {
     let values = seq![Value::List(present(seq![v])), Value::Int(0)];
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, v) by {
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
         let f = x->Call_0;
         let xs = x->Call_1;
         lemma_get_named(each(seq![of, zero]), f);
@@ -455,5 +460,20 @@ impl Lower<'_, '_> {
             }
         }
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::Constant;
+
+    #[test]
+    fn a_value_of_many_parts_is_not_small() {
+        let one = || Term::constant(Constant::Int(1));
+        assert!(is_small(&one()));
+        assert!(is_small(&Term::call("add", vec![one(), one()])));
+        let many = (0..MOST_COPIED).map(|_| one()).collect();
+        assert!(!is_small(&Term::call("concat", many)));
     }
 }

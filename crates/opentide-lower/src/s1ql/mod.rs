@@ -183,13 +183,7 @@ verus! {
 
 /// What a filter is asked of an event in a module.
 spec fn asked_of(w: World, query: &str, row: Record) -> Asked {
-    Asked {
-        env: w.env,
-        own: w.module.tokenizers,
-        language: "s1ql"@,
-        query: query@,
-        row,
-    }
+    Asked { env: w.env, own: w.module.tokenizers, language: "s1ql"@, query: query@, row }
 }
 
 /// Whether a plan gives, in every run, the events that meet a filter, in their order.

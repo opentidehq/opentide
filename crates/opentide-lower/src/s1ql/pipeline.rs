@@ -77,6 +77,7 @@ impl Lower<'_> {
         (table, passed)
     }
 
+    // unproved(pending #5247): a hunt's stages come next
     fn stages(
         &mut self,
         initial: Option<ast::Expr>,

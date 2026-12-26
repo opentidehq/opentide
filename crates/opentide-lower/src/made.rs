@@ -1326,8 +1326,17 @@ pub proof fn lemma_filter_from(
         ),
 {
     letters!["node" "input" "where" "from" "filter"];
-    let all = seq![("node"@, formal::Json::Str("filter"@)), ("input"@, input), ("where"@, meets), ("from"@, who)];
-    assert(all =~= seq![("node"@, formal::Json::Str("filter"@))] + seq![("input"@, input), ("where"@, meets), ("from"@, who)]);
+    let all = seq![
+        ("node"@, formal::Json::Str("filter"@)),
+        ("input"@, input),
+        ("where"@, meets),
+        ("from"@, who),
+    ];
+    assert(all =~= seq![("node"@, formal::Json::Str("filter"@))] + seq![
+        ("input"@, input),
+        ("where"@, meets),
+        ("from"@, who),
+    ]);
     lemma_there(all, 0);
     lemma_there(all, 1);
     lemma_there(all, 2);
@@ -1569,8 +1578,8 @@ pub proof fn lemma_module_cuts(j: formal::Json, of: Seq<(String, String)>, m: me
                 assert(keys[i] == name);
             }
         }
-        assert forall|name: Seq<char>| #[trigger] m.tokenizers.dom().contains(name) implies m.tokenizers[name]
-            == cuts_of(of)[name] by {
+        assert forall|name: Seq<char>| #[trigger]
+            m.tokenizers.dom().contains(name) implies m.tokenizers[name] == cuts_of(of)[name] by {
             lemma_cut_member(of, name);
             lemma_known_as(all, name);
             let i = choose|i: int|

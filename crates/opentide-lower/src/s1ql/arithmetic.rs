@@ -221,6 +221,7 @@ impl Lower<'_> {
     }
 
     /// Dividing a number by zero gives the text `Infinity`.
+    // unproved(pending #5247): a hunt's stages come next, with the proved `numbers`
     fn divide(&mut self, left: Term, right: Term, at: ByteSpan) -> Term {
         let infinity = self.term_at(Term::text("Infinity"), at);
         let constant = right.as_constant().map(|(value, _)| match value.kind {

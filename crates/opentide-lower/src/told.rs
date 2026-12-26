@@ -1578,7 +1578,11 @@ proof fn lemma_kept(
 verus! {
 
 /// Rows that are kept twice are those that are so both times.
-pub proof fn lemma_kept_twice(rows: Table, first: spec_fn(Record) -> bool, then: spec_fn(Record) -> bool)
+pub proof fn lemma_kept_twice(
+    rows: Table,
+    first: spec_fn(Record) -> bool,
+    then: spec_fn(Record) -> bool,
+)
     ensures
         kept(kept(rows, first), then) == kept(rows, |row: Record| first(row) && then(row)),
     decreases rows.len(),
@@ -1609,7 +1613,14 @@ pub proof fn lemma_kept_all(rows: Table, holds: spec_fn(Record) -> bool)
 
 /// The first `n` rows in an order, or all there are.
 pub open spec fn first_in(rows: Table, order: Seq<int>, n: nat) -> Table {
-    Seq::new(if n < rows.len() { n } else { rows.len() }, |i: int| rows[order[i]])
+    Seq::new(
+        if n < rows.len() {
+            n
+        } else {
+            rows.len()
+        },
+        |i: int| rows[order[i]],
+    )
 }
 
 /// "The first n rows": with no `per` and no order, a `keep` that lets no tie stay
@@ -1624,8 +1635,8 @@ pub proof fn lemma_keep_first_tells(w: World, p: means::Plan, at: Scope)
     ensures
         p matches means::Plan::Keep { input, n, .. } && match table(w, *input, at.part(0)) {
             Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
-            Ok(rows) => table(w, p, at) matches Ok(out) && exists|order: Seq<int>|
-                #[trigger] is_order(order, rows.len()) && out == first_in(rows, order, taken(w.env, n)),
+            Ok(rows) => table(w, p, at) matches Ok(out) && exists|order: Seq<int>| #[trigger]
+                is_order(order, rows.len()) && out == first_in(rows, order, taken(w.env, n)),
         },
 {
     keep_is(w, p, at);
@@ -1648,9 +1659,10 @@ proof fn lemma_first_rows(e: Env, rows: Table, n: nat, per: KeyedBy, at: Scope)
     requires
         per.terms.len() == 0,
     ensures
-        nodes::keep(e, rows, n, per, Seq::empty(), KeepTies::Pick, PastKeep::Cut, at) matches Ok(out)
-            && exists|order: Seq<int>|
-            #[trigger] is_order(order, rows.len()) && out == first_in(rows, order, n),
+        nodes::keep(e, rows, n, per, Seq::empty(), KeepTies::Pick, PastKeep::Cut, at) matches Ok(
+            out,
+        ) && exists|order: Seq<int>| #[trigger]
+            is_order(order, rows.len()) && out == first_in(rows, order, n),
 {
     reveal(nodes::keep);
     reveal_with_fuel(each_row, 2);

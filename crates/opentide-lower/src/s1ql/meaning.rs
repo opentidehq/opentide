@@ -324,8 +324,7 @@ pub open spec fn maybe_nan(of: Part) -> bool
     match of.says {
         Says::Minus(_) => true,
         Says::Math(..) => kind_of(of) != Some(Kind::Text),
-        Says::Any(parts) => exists|i: int|
-            0 <= i < parts.len() && maybe_nan(#[trigger] parts[i]),
+        Says::Any(parts) => exists|i: int| 0 <= i < parts.len() && maybe_nan(#[trigger] parts[i]),
         Says::Choose(_, a, b) => maybe_nan(*a) || maybe_nan(*b),
         Says::Call(Function::Number, _, _) => true,
         Says::Call(Function::Min | Function::Max, _, args) => exists|i: int|
@@ -421,23 +420,12 @@ pub open spec fn joined(q: Asked, a: Value, b: Value) -> Value {
     } else {
         "spread"@
     };
-    core(
-        q.env,
-        means::Function::Concat { missing: means::Choice::Set(missing) },
-        seq![a, b],
-    )
+    core(q.env, means::Function::Concat { missing: means::Choice::Set(missing) }, seq![a, b])
 }
 
 /// "Arithmetic of two numbers, the text NaN where one is none; + with a text joins;
 /// dividing by zero gives the text Infinity." The sign of a remainder is open.
-pub open spec fn math(
-    q: Asked,
-    ka: Side,
-    a: Value,
-    op: Math,
-    kb: Side,
-    b: Value,
-) -> Value {
+pub open spec fn math(q: Asked, ka: Side, a: Value, op: Math, kb: Side, b: Value) -> Value {
     let of = seq![operand(ka.kind, a), operand(kb.kind, b)];
     match op {
         Math::Plus => if is_text(ka, a) || is_text(kb, b) {
@@ -652,12 +640,9 @@ pub open spec fn tested(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) 
 }
 
 /// `trim` of white space, "or of the characters of a constant second argument".
-pub open spec fn trimmed(
-    q: Asked,
-    side: TextSide,
-    args: Seq<Part>,
-    vs: Seq<Value>,
-) -> Option<Value> {
+pub open spec fn trimmed(q: Asked, side: TextSide, args: Seq<Part>, vs: Seq<Value>) -> Option<
+    Value,
+> {
     let of = |chars: Option<Text>|
         core(q.env, means::Function::Trim { chars, side: means::Choice::Set(side) }, seq![vs[0]]);
     if args.len() == 1 {
@@ -885,13 +870,9 @@ pub open spec fn matches_text(sign: Sign) -> bool {
 /// that number"; against a field of no known type it is both. "A number orders no text,
 /// and whether it equals a text of its digits is open" (`digits`). "in does not match"
 /// null.
-pub open spec fn stands_for(
-    e: Env,
-    s: Subject,
-    sign: Sign,
-    of: Literal,
-    digits: bool,
-) -> Seq<Value> {
+pub open spec fn stands_for(e: Env, s: Subject, sign: Sign, of: Literal, digits: bool) -> Seq<
+    Value,
+> {
     match of {
         Literal::Text(text) => match written_number(text@) {
             Some(n) if s.own && s.kind == Some(Kind::Time) => seq![moment(e, n)],
@@ -922,13 +903,9 @@ pub open spec fn asks_digits(s: Subject, sign: Sign, of: Literal) -> bool {
 }
 
 /// The same of several literals.
-pub open spec fn stand_for(
-    e: Env,
-    s: Subject,
-    sign: Sign,
-    of: Seq<Literal>,
-    digits: bool,
-) -> Seq<Value>
+pub open spec fn stand_for(e: Env, s: Subject, sign: Sign, of: Seq<Literal>, digits: bool) -> Seq<
+    Value,
+>
     decreases of.len(),
 {
     if of.len() == 0 {
@@ -1030,13 +1007,8 @@ pub open spec fn literal_meets(
         text_meets(q, s, sign, of, at)
     } else {
         let digits = other(q, "number-against-text"@);
-        meets_one(
-            q,
-            op_of(sign),
-            sign_case(q, sign),
-            s.v,
-            stand_for(q.env, s, sign, of, digits),
-        ) != (sign is Ne)
+        meets_one(q, op_of(sign), sign_case(q, sign), s.v, stand_for(q.env, s, sign, of, digits))
+            != (sign is Ne)
     }
 }
 
@@ -1265,11 +1237,7 @@ pub open spec fn first_true(q: Asked, of: Part, from: nat) -> Value
         Says::Any(parts) => if from >= parts.len() {
             Value::Missing
         } else {
-            let v = computed(
-                q.env,
-                kind_of(parts[from as int]),
-                kept(q, parts[from as int]),
-            );
+            let v = computed(q.env, kind_of(parts[from as int]), kept(q, parts[from as int]));
             if from + 1 == parts.len() || truthy(maybe_nan(parts[from as int]), v) {
                 v
             } else {
