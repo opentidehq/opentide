@@ -282,7 +282,16 @@ pub open spec fn named_as(q: Asked, args: Seq<(Text, Arg)>) -> bool {
     argument(args, "as"@) is Some ==> field_of(q, args, "as"@) is Some
 }
 
-/// The values of the arguments in the order written, as a box is told them.
+/// The values of the arguments in the order written: what a box of a call is
+/// told, of a filter ([`super::boxed_call`]) and of a value
+/// ([`vendors_value`]).
+///
+/// An argument that is no value of its own is worth what [`arg_value`] says:
+/// `[…]` the list of its items' values; a bare word behind `name=` its own
+/// text, also where the parameter takes the name of a field; a pattern in the
+/// place of a field, `{ … }` and `name: { … }` the vendor's answer for that
+/// form, asked of the event and the form's text; `field := value` the value;
+/// and the attributes behind a `{ … }` nothing.
 pub open spec fn arg_values(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Seq<Value>
     decreases room(depth), 0nat, 0nat,
 {
