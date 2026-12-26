@@ -266,6 +266,16 @@ fn once_each(of: &[Word]) -> Vec<&Word> {
 
 /// What a row without a key does.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        exists|why: crate::form::Unknown| #[trigger]
+            why.name() == "sigma:"@ + "missing_key"@ && r.formal() == crate::made::open_json(
+                why,
+                opentide_semantics::json::Json::List(
+                    seq![MissingKey::Drop.formal(), MissingKey::Same.formal()],
+                ),
+            ),
+)]
 fn missing_key() -> Choice<MissingKey> {
     Choice::open(&unknown("missing_key"), MissingKey::Drop, MissingKey::Same)
 }
