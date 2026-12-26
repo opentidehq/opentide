@@ -1675,22 +1675,6 @@ impl Lower<'_> {
         Some(if negated { of.negated() } else { of })
     }
 
-    /// The name an expression is written as, where it is one. A call of nothing
-    /// counts as the name of its function.
-    // unproved(pending #5242)
-    fn written(&self, of: &Expr) -> Option<String> {
-        match &of.says {
-            Says::Name(name) => name.clone(),
-            Says::Call(call) if call.args.is_empty() => {
-                let text = self.of(of.at);
-                let called = text.split('(').next().unwrap_or_default().trim_end();
-                let quoted = called.strip_prefix('`').and_then(|c| c.strip_suffix('`'));
-                Some(quoted.map_or_else(|| called.to_owned(), |c| c.replace("``", "`")))
-            }
-            _ => None,
-        }
-    }
-
     /// The operator `:`, `MATCH` and `MATCH_PHRASE`: whether any value of a field
     /// matches, by the field's mapping.
     // unproved(pending #5242)
@@ -1700,11 +1684,12 @@ impl Lower<'_> {
             Says::Cast(of, _) => (&**of, of.at == of.outer),
             _ => (field, true),
         };
-        let mapped = self
-            .written(field)
-            .filter(|_| direct && self.env.open && self.env.ecs)
-            .and_then(|name| opentide_ecs::field(&name))
-            .map(|field| field.type_name.as_str());
+        let mapped = match &field.says {
+            Says::Name(Some(name)) if direct && self.env.open && self.env.ecs => {
+                opentide_ecs::field(name).map(|field| field.type_name.as_str())
+            }
+            _ => None,
+        };
         let (of, query) = (self.value(field), self.value(query));
         let called = if phrase { "MATCH_PHRASE" } else { "MATCH" };
         let boxed = |of: &Val, query: &Val| {

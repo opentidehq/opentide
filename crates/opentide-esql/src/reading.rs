@@ -2,8 +2,9 @@
 //! (`opentide-lower`): no parentheses, one list for a chain of one connective, and each
 //! name, text and pattern read once. [`read`] makes it of the parser's tree.
 //!
-//! It holds no answer about ES|QL. A type, a constant's value and what a name stands for
-//! are the reader's of these values to find.
+//! It says how a query is written, and of the catalogue only which function a call names.
+//! The type of a part, the value of a constant and the column that a name stands for are
+//! not in it: whoever reads the data finds them.
 //!
 //! Verus: out of scope (rule 4): [`read`] walks `rowan` trees. The types are plain data
 
@@ -55,7 +56,7 @@ pub struct Query {
     /// Whether a `LIMIT` without a `BY` is anywhere in it: in a branch or a subquery too.
     pub is_limited: bool,
     /// Each name and name pattern that it writes, at any depth, in the order of the text,
-    /// as [`Pattern::name`] has it; one with a parameter is left out.
+    /// as [`Pattern::name`] has it. One with a parameter or a comment in it is left out.
     pub names: Vec<String>,
 }
 
@@ -164,7 +165,7 @@ pub enum Title {
     Name(String),
     /// The text of the whole field.
     Text,
-    /// None: the name before the `=` has a parameter.
+    /// None: the name before the `=` has a parameter or a comment in it.
     Parameter,
 }
 
@@ -189,7 +190,7 @@ pub struct Pattern {
     /// Where the query writes it.
     pub at: ByteSpan,
     /// The whole name, its backquotes read, with its stars; none for one with a
-    /// parameter.
+    /// parameter or a comment in it.
     pub name: Option<String>,
     /// The texts between its stars: one for a name without any. A `*` in backquotes is a
     /// character.
@@ -203,7 +204,8 @@ pub struct Pattern {
 pub struct Rename {
     /// Where the query writes it.
     pub at: ByteSpan,
-    /// The old name and the new one; none where one of them has a parameter.
+    /// The old name and the new one; none where one of them has a parameter or a
+    /// comment in it.
     pub names: Option<(String, String)>,
 }
 
@@ -359,7 +361,7 @@ pub enum Says {
     Interval(String, String),
     /// `[1, -2]`: each, and whether a `-` stands before it.
     List(Vec<(bool, Expr)>),
-    /// A column, its backquotes read; none for a name with a parameter.
+    /// A column, its backquotes read; none for a name with a parameter or a comment in it.
     Name(Option<String>),
     /// `-a`.
     Minus(Box<Expr>),
@@ -650,7 +652,8 @@ impl Reader<'_> {
         self.source.get(at.start..at.end).unwrap_or_default()
     }
 
-    /// A dotted name with its backquotes read; `None` for one with a parameter.
+    /// A dotted name with its backquotes read; `None` for one with a parameter or a
+    /// comment in it.
     fn name(&self, node: &SyntaxNode) -> Option<String> {
         crate::columns::qualified_of(node, self.source)
     }

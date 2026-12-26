@@ -1,8 +1,8 @@
 //! ES|QL (#4520): a pipeline of commands. Its profile is
 //! `data/catalogs/esql/mir/`.
 //!
-//! It reads [`opentide_esql::reading`], plain data, and of the query's text only the
-//! names of boxes and of unnamed columns.
+//! It reads [`opentide_esql::reading`], plain data. The query's text gives the names of
+//! boxes and of unnamed columns, and says whether two parts are written the same.
 //!
 //! Verus: pending #5242
 
