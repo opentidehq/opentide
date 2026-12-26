@@ -1,911 +1,990 @@
-//! The advanced form: statements joined by pipes, and the clauses of each.
+//! The advanced form: the stages of a search, one after the other, as
+//! `opentide_exabeam::statements` reads them.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
-
-use std::collections::{HashMap, HashSet};
-
+//! What is proved: a search gives rows that `results` says it may give, for every stage
+//! that has a meaning there.
 use opentide_core::ByteSpan;
-use opentide_exabeam::ast::{self, Expr, Part, Query};
-use opentide_parse::ast::AstNode;
+use opentide_exabeam::reading::Part;
+use opentide_exabeam::statements::{Each, Limited, Stage, Stages, Statement};
+use vstd::prelude::*;
 
-use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, From, Keys, Limit, Order, Plan, Term, Why,
+use super::column::Shown;
+#[cfg(verus_keep_ghost)]
+use super::column::names_of;
+#[cfg(verus_keep_ghost)]
+use super::each::holds_no_list;
+#[cfg(verus_keep_ghost)]
+use super::extracted_told::extracts_to;
+#[cfg(verus_keep_ghost)]
+use super::filtered_told::{
+    lemma_fits, lemma_given_kept_or_named, lemma_given_none_found, lemma_given_one_more,
+    lemma_looks_one_more, lemma_placed,
 };
-use crate::words::{
-    BoxRows, Dir, KeepTies, ListKey, MissingKey, OnEmpty, PastApply, PastKeep, Place,
+#[cfg(verus_keep_ghost)]
+use super::first::{Sorted, sorts_of, ways_of};
+#[cfg(verus_keep_ghost)]
+use super::given::{How, May, given, known_by, knows, lowers, place_of, sorts, then};
+#[cfg(verus_keep_ghost)]
+use super::given::{
+    beside, is_read, lemma_given_dressed, lemma_given_events, lemma_given_filter, lemma_given_more,
+    lemma_given_wider, setting,
 };
+use super::glyphs::{is, lower};
+#[cfg(verus_keep_ghost)]
+use super::looked_told::{flat_at, flat_in, lemma_flat};
+use super::lookup::filled;
+#[cfg(verus_keep_ghost)]
+use super::lookup::lists;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Asked, Named, looks_in, value_of};
+use super::names::{copied, distinct, groups, listed, unread, with_extractions};
+#[cfg(verus_keep_ghost)]
+use super::piped_told::looked_at;
+use super::place::Lower;
+#[cfg(verus_keep_ghost)]
+use super::place::declared;
+#[cfg(verus_keep_ghost)]
+use super::results::{self, Known, Row, Setting, asked, asked_names, passes};
+#[cfg(verus_keep_ghost)]
+use super::search_told::{
+    are_looked, emptied, ends_limited, gathered, lemma_emptied_none, lemma_emptied_one,
+    lemma_search_first, lemma_search_whole, the_events,
+};
+#[cfg(verus_keep_ghost)]
+use super::stages_told::{
+    apart, arrived, lemma_each, lemma_given_eased, lemma_kept, lemma_kept_sorted, lemma_looked,
+    lemma_stage_unread, lemma_staged_none, lemma_staged_one, lemma_statement_limit,
+    lemma_statement_unread, lemma_statement_whole, lemma_unread_same, making,
+};
+use super::stated::sorted_by;
+use super::{DEFAULT_ROWS, Lowering, events};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{From, Plan, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, lemma_filter_from, nodes, says, says_plan};
+#[cfg(verus_keep_ghost)]
+use crate::told::true_when;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{env::Scope, json::Json, meaning::World, module as means};
 
-use super::column::{Column, Holds};
-use super::glyphs::{Scalar, unescaped};
-use super::patterns::refused;
-use super::{Lowering, events, span};
-
-/// The most distinct values `FOREACH` takes.
-const FOREACH_VALUES: u32 = 100_000;
-/// The column that holds the value `FOREACH` is at.
-const EACH: &str = "$each";
-
-/// The columns of an `ORDER-BY`, each with its direction where one is written.
-type Sorting = Vec<(String, Option<Dir>)>;
-
-/// A sort that waits for the `keep` that reads it.
-pub(super) struct Sorted {
-    /// The columns, and which way.
-    keys: Sorting,
-    at: ByteSpan,
-    read: bool,
-}
-
-/// One column of a `SELECT`.
-struct Selected {
-    what: What,
-    alias: Option<String>,
-}
-
-enum What {
-    Star,
-    Field(String),
-    /// A function of the rows of a group: its name and the field, if any.
-    Aggregated(String, Option<String>),
-    /// `RGX_EXTRACT`: the field, if any, and the pattern as written.
-    Extract(Option<String>, String),
-}
-
-/// What a `SELECT` shows.
-#[derive(Default)]
-struct Shown {
-    out: Vec<(String, Column)>,
-    aggs: Vec<Aggregate>,
-    /// The names of the aggregates.
-    counted: Vec<String>,
-    star: bool,
-}
-
-/// The clauses of a statement.
-#[derive(Default)]
-struct Clauses {
-    filters: Vec<(Expr, ByteSpan)>,
-    select: Option<(Vec<Selected>, bool, ByteSpan)>,
-    from: Option<(String, ByteSpan)>,
-    alias: Option<(String, ByteSpan)>,
-    group: Option<(Vec<String>, ByteSpan)>,
-    order: Option<(Sorting, ByteSpan)>,
-    limit: Option<(u32, ByteSpan)>,
-}
-
-impl Clauses {
-    fn grouped(&self) -> bool {
-        self.group.is_some()
-            || self.select.as_ref().is_some_and(|(columns, ..)| {
-                columns
-                    .iter()
-                    .any(|c| matches!(c.what, What::Aggregated(..)))
-            })
-    }
-}
-
-/// How many groups a pattern captures.
-fn groups(pattern: &str) -> usize {
-    let mut chars = pattern.chars();
-    let mut count = 0;
-    let mut class = false;
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '[' => class = true,
-            ']' => class = false,
-            '(' if !class => {
-                let rest = chars.as_str();
-                if !rest.starts_with('?') || rest.starts_with("?P<") || rest.starts_with("?<") {
-                    count += 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    count
-}
-
-fn column_of(column: &ast::Column) -> Option<Selected> {
-    let alias = column
-        .alias()
-        .and_then(|a| a.word_token())
-        .map(|t| t.text().to_owned());
-    let what = if column.star_token().is_some() {
-        What::Star
-    } else if let Some(name) = column.field_name().and_then(|n| n.word_token()) {
-        What::Field(name.text().to_owned())
-    } else {
-        let call = column.aggregate()?;
-        let name = call.word_token()?.text().to_ascii_uppercase();
-        let fields: Vec<String> = call
-            .field_names()
-            .filter_map(|n| n.word_token())
-            .map(|t| t.text().to_owned())
-            .collect();
-        let others: Vec<String> = call
-            .arguments()
-            .iter()
-            .map(|t| t.text().to_owned())
-            .filter(|t| t != ",")
-            .collect();
-        if fields.len() > 1 {
-            return None;
-        }
-        let field = fields.into_iter().next();
-        if name == "RGX_EXTRACT" {
-            let [pattern] = others.as_slice() else {
-                return None;
-            };
-            let pattern = Scalar::read(pattern).body;
-            let read = patterns(&pattern);
-            if read.is_empty() || read.iter().any(|(pattern, _)| groups(pattern) > 1) {
-                return None;
-            }
-            What::Extract(field, pattern)
-        } else {
-            let star = matches!(others.as_slice(), [one] if one == "*");
-            let known = matches!(name.as_str(), "COUNT" | "MIN" | "MAX" | "SUM" | "AVG");
-            let counted = name == "COUNT" && star && field.is_none();
-            if !known || !(counted || (others.is_empty() && field.is_some())) {
-                return None;
-            }
-            What::Aggregated(name, field)
-        }
-    };
-    Some(Selected { what, alias })
-}
-
-fn order_of(clause: &ast::OrderByClause) -> Sorting {
-    let mut keys = Sorting::new();
-    for part in clause.syntax().children_with_tokens().skip(1) {
-        if let Some(token) = part.as_token() {
-            let dir = match token.text().to_ascii_uppercase().as_str() {
-                "ASC" => Dir::Asc,
-                "DESC" => Dir::Desc,
-                _ => continue,
-            };
-            if let Some(last) = keys.last_mut() {
-                last.1 = Some(dir);
-            }
-        } else if let Some(name) = part
-            .into_node()
-            .and_then(ast::FieldName::cast)
-            .and_then(|n| n.word_token())
-        {
-            keys.push((name.text().to_owned(), None));
-        }
-    }
-    keys
-}
-
-/// The clauses of a statement, `None` where one is written twice or is not
-/// read.
-fn clauses(statement: &ast::Statement) -> Option<Clauses> {
-    fn once<T>(slot: &mut Option<T>, value: T) -> Option<()> {
-        slot.replace(value).is_none().then_some(())
-    }
-    let mut of = Clauses::default();
-    for part in statement.parts() {
-        match part {
-            Part::Filter(filter) => {
-                let at = span(filter.syntax());
-                of.filters.push((filter.expr()?, at));
-            }
-            Part::WhereClause(clause) => {
-                let at = span(clause.syntax());
-                of.filters.push((clause.filter()?.expr()?, at));
-            }
-            Part::SelectClause(clause) => {
-                let distinct = clause
-                    .syntax()
-                    .children_with_tokens()
-                    .filter_map(|p| p.into_token())
-                    .any(|t| t.text().eq_ignore_ascii_case("distinct"));
-                let columns: Option<Vec<Selected>> =
-                    clause.columns().map(|c| column_of(&c)).collect();
-                once(&mut of.select, (columns?, distinct, span(clause.syntax())))?;
-            }
-            Part::FromClause(clause) => {
-                let name = clause.table_name()?.word_token()?.text().to_owned();
-                once(&mut of.from, (name, span(clause.syntax())))?;
-            }
-            Part::AsClause(clause) => {
-                let name = clause.table_name()?.word_token()?.text().to_owned();
-                once(&mut of.alias, (name, span(clause.syntax())))?;
-            }
-            Part::GroupByClause(clause) => {
-                let keys = clause
-                    .field_names()
-                    .filter_map(|n| n.word_token())
-                    .map(|t| t.text().to_owned())
-                    .collect();
-                once(&mut of.group, (keys, span(clause.syntax())))?;
-            }
-            Part::OrderByClause(clause) => {
-                once(&mut of.order, (order_of(&clause), span(clause.syntax())))?;
-            }
-            Part::LimitClause(clause) => {
-                let rows = clause.word_token()?.text().parse().ok()?;
-                once(&mut of.limit, (rows, span(clause.syntax())))?;
-            }
-        }
-    }
-    Some(of)
-}
+verus! {
 
 impl Lowering<'_> {
-    /// The statements, one after the other. `preceded` says that a filter
-    /// stands before them.
-    pub(super) fn statements(&mut self, mut plan: Plan, queries: &[Query], preceded: bool) -> Plan {
-        for (place, query) in queries.iter().enumerate() {
-            self.limited = false;
-            plan = match query {
-                Query::Statement(statement) => self.statement(plan, statement),
-                Query::ForeachStatement(each) => self.foreach(plan, each, preceded || place > 0),
-            };
-            plan = self.session.eased(plan);
+    /// What a query can say of the result at hand.
+    pub(super) open(super) spec fn known(self) -> Known {
+        known_by(
+            self.shown,
+            ways_of(self.order),
+            match self.named {
+                Some((name, _)) => Some(name@),
+                None => None,
+            },
+        )
+    }
+
+    /// How a plan made now is read, in the runs that `when` looks at.
+    pub(super) open(super) spec fn how(self, when: spec_fn(Setting) -> bool) -> How {
+        How {
+            query: self.query@,
+            each: match self.each {
+                Some(field) => Some(field@),
+                None => None,
+            },
+            named: self.session.named(),
+            cut: declared(self.session.cuts()),
+            when,
         }
-        plan
     }
 
-    /// A stage that is not lowered.
-    fn unread_stage(&mut self, name: &str, why: Why, plan: Plan, at: ByteSpan) -> Plan {
-        let written = self.text(at);
-        let of = Boxed::new(name, why, vec![Argument::Of(Term::text(written))]);
-        let plan = Plan::boxed(of, vec![plan], BoxRows::Any);
-        self.placed_plan(plan, at)
+    /// Whether what it knows of the order is of one length, and the session has none of
+    /// the tokenizers or all three.
+    pub(super) open(super) spec fn is_well(self) -> bool {
+        &&& self.order matches Some(of) ==> of.by@.len() == of.ways@.len()
+        &&& self.session.cuts() == Map::<Text, Text>::empty() || declared(self.session.cuts())
     }
 
-    /// Says why the name of the result just before is not in the module, and
-    /// whether a statement reads that result by it.
-    fn leave_name(
-        &mut self,
-        previous: Option<(String, ByteSpan)>,
-        from: Option<&(String, ByteSpan)>,
+    /// Whether a step from an earlier state kept what no stage changes, kept the
+    /// tokenizers, and only added plans with a name, which no other has.
+    pub(super) open(super) spec fn follows(self, before: Self) -> bool {
+        &&& self.query@ == before.query@
+        &&& declared(before.session.cuts()) ==> declared(self.session.cuts())
+        &&& self.session.alone() == before.session.alone()
+        &&& self.session.call() == before.session.call()
+        &&& before.session.named().is_prefix_of(self.session.named())
+        &&& apart(before.session.named()) ==> apart(self.session.named())
+    }
+
+    /// Whether it also kept what is known of the result at hand and the statement.
+    pub(super) open(super) spec fn stays(self, before: Self) -> bool {
+        &&& self.follows(before)
+        &&& self.each == before.each
+        &&& self.shown == before.shown
+        &&& self.limited == before.limited
+    }
+
+    /// Whether it adds the tables that these filters look in.
+    pub(super) open(super) spec fn looks_too(
+        self,
+        before: Self,
+        filters: Seq<(Part, ByteSpan)>,
     ) -> bool {
-        let Some((given, named)) = previous else {
-            return false;
-        };
-        let read = from.is_some_and(|(name, _)| given.eq_ignore_ascii_case(name));
-        let because = if read {
-            "the next statement reads the result it names"
-        } else {
-            "no FROM reads the name"
-        };
-        self.session.leave_out(named, because);
-        read
+        forall|table: Text| #[trigger]
+            lists(self.tables@, table) <==> lists(before.tables@, table) || exists|i: int|
+                0 <= i < filters.len() && looks_in((#[trigger] filters[i]).0, table)
     }
+}
 
-    fn statement(&mut self, mut plan: Plan, statement: &ast::Statement) -> Plan {
-        let at = span(statement.syntax());
-        let previous = self.named.take();
-        let Some(mut of) = clauses(statement) else {
-            self.forget_order();
-            self.forget_names();
-            if let Some((_, named)) = previous {
-                self.session
-                    .leave_out(named, "the next stage is a box over the result it names");
-            }
-            return self.unread_stage("statement", Why::Unsupported, plan, at);
-        };
-        if of.select.is_none()
-            && let Some((keys, at)) = &of.group
-        {
-            // "Outputs a row for each value": the keys are what it shows.
-            let columns = keys.iter().map(|key| Selected {
-                what: What::Field(key.clone()),
-                alias: None,
-            });
-            of.select = Some((columns.collect(), false, *at));
-        }
-        if !self.one_of_a_name(&mut of) {
-            self.forget_order();
-            self.forget_names();
-            self.leave_name(previous, of.from.as_ref());
-            return self.unread_stage("SELECT", Why::Unsupported, plan, at);
-        }
-        if of.grouped() && !self.groups(&of) {
-            self.forget_order();
-            self.forget_names();
-            self.leave_name(previous, of.from.as_ref());
-            return self.unread_stage("GROUP-BY", Why::Unsupported, plan, at);
-        }
-        let read = self.leave_name(previous, of.from.as_ref());
-        if let Some((_, at)) = &of.from {
-            // The result just before, by the name it was given, is what a
-            // statement reads anyway.
-            if read {
-                self.session
-                    .leave_out(*at, "it reads the result just before it");
-            } else {
-                plan = self.unread_stage("FROM", Why::Unresolved, plan, *at);
-                self.forget_order();
-                self.forget_names();
-            }
-        }
-        plan = self.extracted(plan, &of);
-        let early = self.early_aliases(&of);
-        for (expr, at) in std::mem::take(&mut of.filters) {
-            let meets = self.meets(expr);
-            let filtered = plan.filter(meets);
-            plan = self.placed_plan(filtered, at);
-            plan = self.session.eased(plan);
-        }
-        for name in early {
-            self.shown.names.retain(|(of, _)| *of != name);
-        }
-        let mut order = of.order.take();
-        if of.select.is_some() {
-            // The rows are new ones: an order of the old ones is gone.
-            self.forget_order();
-            plan = self.selected(plan, &of, order.as_mut());
-        }
-        if let Some((keys, at)) = order {
-            self.forget_order();
-            self.order = Some(Sorted {
-                keys,
-                at,
-                read: false,
-            });
-        }
-        if let Some((rows, at)) = of.limit {
-            let kept = self.kept(plan, Limit::stated(rows), Keys::None);
-            plan = self.placed_plan(kept, at);
-            self.limited = true;
-        }
-        if let Some((name, at)) = of.alias {
-            self.named = Some((name, at));
-        }
-        plan
+/// Whether what is known says that `AS` gave the result this name.
+pub open spec fn calls(k: Known, named: Option<(String, ByteSpan)>) -> bool {
+    k.called == match named {
+        Some((name, _)) => Some(name@),
+        None => None,
     }
+}
 
-    /// Whether no two columns of the result share a name, which a row cannot
-    /// hold. A column or a key written twice is one.
-    fn one_of_a_name(&self, of: &mut Clauses) -> bool {
-        if let Some((keys, _)) = &mut of.group {
-            let mut seen = HashSet::new();
-            keys.retain(|key| seen.insert(self.shown.column(key).name.to_ascii_lowercase()));
-        }
-        let Some((columns, ..)) = &mut of.select else {
-            return true;
-        };
-        // Each name, with the field it is where it is one.
-        let mut names: HashMap<String, Option<String>> = HashMap::new();
-        let mut clash = false;
-        columns.retain(|column| {
-            let field = match &column.what {
-                What::Star => return true,
-                What::Field(written) => Some(self.shown.column(written).name.to_ascii_lowercase()),
-                What::Aggregated(..) | What::Extract(..) => None,
-            };
-            let Some(name) = column.alias.as_ref().or(match &column.what {
-                What::Field(written) => Some(written),
-                _ => None,
-            }) else {
-                return true;
-            };
-            let name = name.to_ascii_lowercase();
-            if let Some(before) = names.get(&name) {
-                clash |= field.is_none() || *before != field;
-                return false;
-            }
-            names.insert(name, field);
-            true
-        });
-        !clash
+/// The step of a filter that is every one of these.
+pub open spec fn finding(k: Known, filters: Seq<(Part, ByteSpan)>) -> spec_fn(
+    Setting,
+    Seq<Row>,
+    Seq<Row>,
+) -> bool {
+    |s: Setting, before: Seq<Row>, out: Seq<Row>|
+        out == before.filter(|one: Row| passes(asked(s, k, one.row), filters))
+}
+
+/// The step of a statement.
+pub open spec fn stating(k: Known, of: Statement, at: ByteSpan, later: Seq<Stage>) -> spec_fn(
+    Setting,
+    Seq<Row>,
+    Seq<Row>,
+) -> bool {
+    |s: Setting, before: Seq<Row>, out: Seq<Row>|
+        results::may_give(s, k, of, at, later, before, out)
+}
+
+/// The step of a stage.
+pub open spec fn staging(k: Known, of: Stage, preceded: bool, later: Seq<Stage>) -> spec_fn(
+    Setting,
+    Seq<Row>,
+    Seq<Row>,
+) -> bool {
+    |s: Setting, before: Seq<Row>, out: Seq<Row>|
+        results::stage_gives(s, k, of, preceded, later, before, out)
+}
+
+/// The step of some stages.
+pub open spec fn staged(stages: Seq<Stage>, preceded: bool, n: int) -> spec_fn(
+    Setting,
+    Seq<Row>,
+    Seq<Row>,
+) -> bool {
+    |s: Setting, before: Seq<Row>, out: Seq<Row>|
+        results::stages_give(s, stages, preceded, n, before, out)
+}
+
+/// The rows that a search may give.
+pub open spec fn searching(filter: Seq<(Part, ByteSpan)>, stages: Seq<Stage>) -> May {
+    |s: Setting, out: Seq<Row>| results::search_gives(s, first_filter(filter), stages, out)
+}
+
+/// The filter that a search begins with, where there is one.
+pub open spec fn first_filter(of: Seq<(Part, ByteSpan)>) -> Option<Part> {
+    if of.len() == 0 {
+        None
+    } else {
+        Some(of[0].0)
     }
+}
 
-    /// Nothing is known of the columns after a box.
-    fn forget_names(&mut self) {
-        self.shown = super::column::Shown::default();
+} // verus!
+
+/// Whether the names of a statement are of the result just before it: it has no `FROM`,
+/// or one with the name that `AS` gave that result.
+#[verus_spec(r =>
+    ensures
+        forall|k: Known| #[trigger] calls(k, *named) ==> r == results::reads_before(*of, k),
+)]
+#[expect(
+    clippy::ref_option,
+    reason = "its contract speaks of the field as it is"
+)]
+fn reads_before(of: &Statement, named: &Option<(String, ByteSpan)>) -> bool {
+    match (&of.from, named) {
+        (None, _) => true,
+        (Some((name, _)), Some((given, _))) => is(name, &lower(given)),
+        (Some(_), None) => false,
     }
+}
 
-    /// The names `AS` gives in a statement whose own filter may not know them:
-    /// the guide has a filter read those of `RGX_EXTRACT`, and says nothing of
-    /// others. A name that is a field of the event stays that field.
-    fn early_aliases(&mut self, of: &Clauses) -> Vec<String> {
-        let mut early = Vec::new();
-        for column in of.select.iter().flat_map(|(columns, ..)| columns) {
-            let Some(alias) = &column.alias else { continue };
-            let name = alias.to_ascii_lowercase();
-            if matches!(column.what, What::Extract(..))
-                || self.shown.has(&name)
-                || Column::of_event(alias).holds != Holds::Unknown
+/// The statement that a `FOREACH` repeats, where it is one that it takes: one that shows
+/// the rows it reads, one by one, and names nothing. With it, where it is written.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((inner, at)) => results::repeated(*of) == Some(*inner) && at == of.inner->0.at,
+            None => results::repeated(*of) is None,
+        },
+)]
+fn repeated(of: &Each) -> Option<(&Statement, ByteSpan)> {
+    match &of.inner {
+        Some(inner) => match &inner.says {
+            Stages::Statement(of)
+                if !groups(of)
+                    && of.order.is_none()
+                    && of.from.is_none()
+                    && of.alias.is_none()
+                    && !distinct(of) =>
             {
-                continue;
+                Some((of, inner.at))
             }
-            self.shown
-                .names
-                .push((name.clone(), Column::unsaid(alias, "alias_in_where")));
-            early.push(name);
-        }
-        early
+            _ => None,
+        },
+        None => None,
     }
+}
 
-    /// Whether a grouping statement is one this lowering reads.
-    fn groups(&mut self, of: &Clauses) -> bool {
-        let Some((columns, distinct, _)) = &of.select else {
-            return false;
-        };
-        let keys: Vec<String> = of
-            .group
-            .as_ref()
-            .map(|(keys, _)| keys.iter().map(|k| self.shown.column(k).name).collect())
-            .unwrap_or_default();
-        let grouped = |name: &str| keys.iter().any(|k| k.eq_ignore_ascii_case(name));
-        let mut selected = 0;
-        for column in columns {
-            match &column.what {
-                What::Star => return false,
-                What::Aggregated(..) => {}
-                What::Field(name) => {
-                    let name = self.shown.column(name).name;
-                    if !grouped(&name) {
-                        return false;
-                    }
-                    selected += 1;
-                }
-                What::Extract(..) => {
-                    if !column.alias.as_deref().is_some_and(grouped) {
-                        return false;
-                    }
-                    selected += 1;
-                }
-            }
-        }
-        // DISTINCT changes nothing when every key is shown.
-        !distinct || selected >= keys.len()
-    }
-
-    /// The columns `RGX_EXTRACT` adds, under the filter, which may read them.
-    fn extracted(&mut self, plan: Plan, of: &Clauses) -> Plan {
-        let Some((columns, _, at)) = &of.select else {
-            return plan;
-        };
-        let at = *at;
-        let mut set = Vec::new();
-        for (place, column) in columns.iter().enumerate() {
-            let What::Extract(field, pattern) = &column.what else {
-                continue;
-            };
-            let name = column
-                .alias
-                .clone()
-                .unwrap_or_else(|| unnamed(columns, place));
-            let value = match field {
-                Some(field) => {
-                    let field = self.shown.column(field);
-                    let mut read = patterns(pattern)
-                        .into_iter()
-                        .map(|(pattern, folds)| self.captured(&field, &pattern, folds));
-                    match (read.next(), read.next()) {
-                        (Some(one), Some(other)) => {
-                            Term::open(&self.profile.unknown("regex_backslash"), one, other)
-                        }
-                        (Some(one), None) => one,
-                        _ => continue,
-                    }
-                }
-                // The raw log, which the fields of an event need not have.
-                None => Term::boxed(Boxed::new(
-                    "RGX_EXTRACT",
-                    Why::Unsupported,
-                    vec![Argument::Row, Argument::Of(Term::text(pattern))],
-                )),
-            };
-            set.push((
-                name.clone(),
-                value.at(self.session.place(at), self.session.via()),
-            ));
-            self.shown
-                .names
-                .push((name.to_ascii_lowercase(), Column::new(name, Holds::Text)));
-        }
-        if set.is_empty() {
-            return plan;
-        }
-        let mapped = plan.map(set);
-        self.placed_plan(mapped, at)
-    }
-
-    /// What a pattern of `RGX_EXTRACT` takes from a field.
-    fn captured(&self, field: &Column, pattern: &str, folds: bool) -> Term {
-        let of = |group: u32| {
-            Term::call("capture", vec![field.term()])
-                .with("pattern", pattern)
-                .with("dialect", "re2")
-                .with("case", if folds { "simple" } else { "exact" })
-                .with("group", group)
-        };
-        if groups(pattern) == 0 {
-            of(0)
-        } else {
-            Term::open(&self.profile.unknown("extract_group"), of(0), of(1))
+#[verus_verify]
+impl Lowering<'_> {
+    /// What lowers the parts of a statement whose clauses read these names.
+    #[verus_spec(r =>
+        ensures
+            forall|when: spec_fn(Setting) -> bool| lowers(r, #[trigger] self.how(when)),
+            *r.shown == *shown,
+            r.query@ == self.query@,
+    )]
+    pub(super) fn reading<'l>(&'l self, shown: &'l Shown) -> Lower<'l, 'l> {
+        Lower {
+            s: &self.session,
+            query: self.query,
+            each: match &self.each {
+                Some(field) => Some(field.as_str()),
+                None => None,
+            },
+            shown,
         }
     }
 
-    /// The columns a `SELECT` shows, each with what it is read from and what
-    /// it holds, and the aggregates among them.
-    fn shown(&mut self, columns: &[Selected], at: ByteSpan) -> Shown {
-        let mut shown = Shown::default();
-        for (place, column) in columns.iter().enumerate() {
-            let alias = column.alias.clone();
-            match &column.what {
-                What::Star => shown.star = true,
-                What::Field(written) => {
-                    let from = self.shown.column(written);
-                    let name = alias.unwrap_or_else(|| {
-                        if from.name.starts_with('$') {
-                            written.clone()
-                        } else {
-                            from.name.clone()
-                        }
-                    });
-                    shown.out.push((name, from));
-                }
-                What::Extract(..) => {
-                    let name = alias.unwrap_or_else(|| unnamed(columns, place));
-                    let from = self.shown.column(&name);
-                    shown.out.push((name, from));
-                }
-                What::Aggregated(function, field) => {
-                    let name = alias.unwrap_or_else(|| unnamed(columns, place));
-                    let field = field.as_ref().map(|f| self.shown.column(f));
-                    let holds = match (function.as_str(), &field) {
-                        ("MIN" | "MAX", Some(field)) => field.holds,
-                        _ => Holds::Number,
-                    };
-                    let agg = match (function.as_str(), field.map(|f| f.term())) {
-                        (_, None) => Agg::Rows,
-                        ("COUNT", Some(f)) => Agg::Count(f),
-                        ("MIN", Some(f)) => Agg::Min(f),
-                        ("MAX", Some(f)) => Agg::Max(f),
-                        ("SUM", Some(f)) => Agg::Sum(f),
-                        (_, Some(f)) => Agg::Avg(f),
-                    };
-                    let agg = Aggregate::new(&name, agg);
-                    let agg = agg.at(self.session.place(at), self.session.via());
-                    shown.aggs.push(agg);
-                    shown.counted.push(name.clone());
-                    let from = Column::new(name.clone(), holds);
-                    shown.out.push((name, from));
-                }
-            }
-        }
-        shown
-    }
-
-    /// `SELECT`, with the group it asks for.
-    fn selected(
+    /// The rows of a search: of the events that its filter finds, where it begins with
+    /// one, what its stages give, and no more than a search returns. None come where a
+    /// context table that it looks in is empty.
+    #[verus_spec(r =>
+        requires
+            old(self).known() == results::as_events(),
+            old(self).each is None,
+            old(self).order is None,
+            old(self).is_well(),
+            !old(self).limited,
+            old(self).tables@.len() == 0,
+            filter@.len() <= 1,
+            given(plan.formal(), old(self).how(looked_at(first_filter(filter@), stages@)), Seq::empty(),
+                |s: Setting, out: Seq<Row>| out == s.events),
+        ensures
+            final(self).follows(*old(self)),
+            final(self).each is None,
+            exists|by: Seq<Named>| #[trigger] given(r.formal(), final(self).how(looked_at(first_filter(filter@), stages@)), by,
+                searching(filter@, stages@)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
+    pub(super) fn search(
         &mut self,
         plan: Plan,
-        of: &Clauses,
-        order: Option<&mut (Sorting, ByteSpan)>,
+        filter: &[(Part, ByteSpan)],
+        stages: &[Stage],
+        all: ByteSpan,
     ) -> Plan {
-        let Some((columns, distinct, at)) = &of.select else {
-            return plan;
-        };
-        let at = *at;
-        let shown = self.shown(columns, at);
-        let (star, grouped) = (shown.star, of.grouped());
-        if *distinct && star && !grouped {
-            self.forget_names();
-            return self.unread_stage("DISTINCT", Why::Unsupported, plan, at);
+        proof_decl! {
+            let ghost events = plan.formal();
+            let ghost when = looked_at(first_filter(filter@), stages@);
+            let ghost how = self.how(when);
         }
-        let mut set = Vec::new();
-        let mut keep = Vec::new();
-        for (name, from) in &shown.out {
-            if shown.counted.contains(name) || (*name == from.name && from.unsaid.is_none()) {
-                keep.push(name.clone());
-            } else {
-                set.push((name.clone(), self.beside_star(star, name, from)));
-            }
+        let none = Shown::of_events();
+        proof! {
+            assert(names_of(none.names@) =~= Seq::<(Text, Named)>::empty());
+            assert(knows(none, results::as_events()));
+            assert(given(events, how, Seq::empty(), the_events()));
         }
-        // The columns a group has, which is every row's where there is none.
-        let keys: Vec<Column> = if grouped {
-            let written = of.group.as_ref().map_or(&[][..], |(keys, _)| keys);
-            written.iter().map(|k| self.shown.column(k)).collect()
-        } else if *distinct {
-            // A field that is shown under two names is one key.
-            let mut seen = HashSet::new();
-            (shown.out.iter())
-                .filter(|(_, from)| seen.insert(from.name.to_ascii_lowercase()))
-                .map(|(_, from)| from.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if let Some((order, _)) = order
-            && !star
-        {
-            let only = (grouped || *distinct).then_some(&keys);
-            self.carry(order, &shown.out, only, &mut set);
+        let mut plan = self.filtered(plan, filter, &none);
+        proof_decl! {
+            let ghost first = then(the_events(), finding(results::as_events(), filter@));
+            assert(given(plan.formal(), self.how(when), Seq::empty(), first));
+            lemma_flat(filter@, stages@);
+            assert(flat_in(when, first, stages@, filter@.len() > 0));
+            assert(sorts_of(self.order) =~= Seq::<Named>::empty());
+            assert(given(plan.formal(), self.how(when), sorts_of(self.order), first));
         }
-        let plan = if grouped {
-            let group_at = of.group.as_ref().map_or(at, |(_, at)| *at);
-            let plan = self.group(plan, &keys, shown.aggs, group_at);
-            if keys.is_empty() {
-                plan
-            } else {
-                let project = plan.project(set, keep);
-                self.placed_plan(project, at)
-            }
-        } else if *distinct {
-            let plan = self.group(plan, &keys, Vec::new(), at);
-            if set.is_empty() {
-                plan
-            } else {
-                let project = plan.project(set, keep);
-                self.placed_plan(project, at)
-            }
-        } else if star {
-            let made = plan.map(set);
-            self.placed_plan(made, at)
-        } else {
-            let made = plan.project(set, keep);
-            self.placed_plan(made, at)
-        };
-        if !star {
-            self.shown.names.clear();
-            self.shown.closed = true;
+        proof_decl! { let ghost of_filter = self.tables@; }
+        proof! {
+            assert forall|name: Text| #[trigger] lists(of_filter, name)
+                <==> exists|i: int| 0 <= i < filter@.len() && looks_in((#[trigger] filter@[i]).0, name) by {}
         }
-        let mut hidden = Vec::new();
-        for (name, from) in shown.out {
-            if name.starts_with('$') {
-                hidden.push(Argument::Of(Term::field(&name, None)));
-                continue;
-            }
-            self.shown
-                .names
-                .push((name.to_ascii_lowercase(), Column::new(name, from.holds)));
+        plan = self.stages(plan, stages, !filter.is_empty());
+        proof_decl! {
+            let ghost preceded = filter@.len() > 0;
+            let ghost many = stages@.len() as int;
+            let ghost k = results::known(stages@, preceded, many);
+            let ghost after = then(first, staged(stages@, preceded, many));
+            assert(given(plan.formal(), self.how(when), sorts_of(self.order), after));
+            assert(k.sorted == ways_of(self.order));
         }
-        if hidden.is_empty() {
-            return plan;
-        }
-        // The columns are there, and nobody says what they are called.
-        let named = Boxed::new("column name", Why::Unresolved, hidden);
-        let named = Plan::boxed(named, vec![plan], BoxRows::Each);
-        self.placed_plan(named, at)
-    }
-
-    /// A sort by a column that the result does not show keeps it under a name
-    /// of the module's own. `keys` are those of a group, or of a
-    /// DISTINCT, which has no other columns.
-    fn carry(
-        &self,
-        order: &mut [(String, Option<Dir>)],
-        out: &[(String, Column)],
-        keys: Option<&Vec<Column>>,
-        set: &mut Vec<(String, Term)>,
-    ) {
-        for (place, (name, _)) in order.iter_mut().enumerate() {
-            if out
-                .iter()
-                .any(|(shown, _)| shown.eq_ignore_ascii_case(name))
-            {
-                continue;
-            }
-            let from = self.shown.column(name);
-            // A column the result shows under another name is read from there.
-            if let Some((shown, _)) = out.iter().find(|(_, c)| c.name == from.name) {
-                name.clone_from(shown);
-                continue;
-            }
-            let from = match keys {
-                Some(keys) if !keys.iter().any(|k| k.name == from.name) => {
-                    Column::unsaid(name, "not_selected")
+        self.leave_name("no FROM reads the name");
+        self.table_bounds();
+        proof_decl! {
+            let ghost how = self.how(when);
+            let ghost by = sorts_of(self.order);
+            let ghost looked = self.tables@;
+            assert(are_looked(filter@, stages@, looked)) by {
+                assert forall|name: Text| #[trigger] lists(looked, name) <==> results::looks_anywhere(
+                    super::stages::first_filter(filter@),
+                    stages@,
+                    name,
+                ) by {
+                    lemma_looked(filter@, stages@, name);
+                    assert((first_filter(filter@) is Some) == !(filter@.len() == 0));
+                    assert(lists(looked, name) <==> lists(of_filter, name) || exists|i: int|
+                        0 <= i < stages@.len() && #[trigger] results::nth_looks_in(stages@, first_filter(filter@) is Some, i, name));
                 }
-                _ => from,
-            };
-            let kept = format!("$s{place}");
-            set.push((kept.clone(), from.term()));
-            *name = kept;
+            }
+            lemma_emptied_none(plan.formal(), how, by, after, looked);
         }
-    }
-
-    /// The value of a column under the name `AS` gives it. Where `*` has a
-    /// column of that name too, no page says whose value stays.
-    fn beside_star(&self, star: bool, name: &str, from: &Column) -> Term {
-        let there = self.shown.column(name);
-        let known = there.holds != Holds::Unknown || self.shown.has(name);
-        if star && known {
-            let why = self.profile.unknown("alias_beside_star");
-            Term::open(&why, from.term(), there.term())
-        } else {
-            from.term()
-        }
-    }
-
-    /// A `group` by some columns.
-    fn group(&mut self, plan: Plan, keys: &[Column], aggs: Vec<Aggregate>, at: ByteSpan) -> Plan {
-        let mut lists = false;
-        let by: Vec<(String, Term)> = keys
-            .iter()
-            .map(|key| {
-                lists |= key.holds == Holds::List;
-                let term = match key.holds {
-                    Holds::Text | Holds::Unknown | Holds::List => Term::open(
-                        &self.profile.unknown("group_case"),
-                        key.term(),
-                        Term::call("lower", vec![key.term()]).with("case", "simple"),
-                    ),
-                    _ => key.term(),
-                };
-                (key.name.clone(), term)
-            })
-            .collect();
-        let empty = Choice::open(
-            &self.profile.unknown("empty_aggregate"),
-            OnEmpty::Row,
-            OnEmpty::None,
-        );
-        let keys = if by.is_empty() {
-            Keys::None
-        } else {
-            let missing = Choice::open(
-                &self.profile.unknown("group_missing"),
-                MissingKey::Same,
-                MissingKey::Drop,
-            );
-            let list: Choice<ListKey> = if lists {
-                let why = self.profile.unknown("list_elements");
-                Choice::open(&why, ListKey::Each, ListKey::Whole)
-            } else {
-                ListKey::Whole.into()
-            };
-            Keys::By(by, missing, Some(list))
-        };
-        let grouped = plan.group(keys, aggs, empty);
-        self.placed_plan(grouped, at)
-    }
-
-    /// The first rows, in the order at hand.
-    pub(super) fn kept(&mut self, plan: Plan, rows: Limit<u32>, per: Keys<Term>) -> Plan {
-        let mut order = Order::default();
-        if let Some(sorted) = &mut self.order {
-            sorted.read = true;
-            for (column, dir) in &sorted.keys {
-                let by = if column.starts_with('$') {
-                    Term::field(column, None)
-                } else {
-                    self.shown.column(column).term()
-                };
-                let dir: Choice<Dir> = match dir {
-                    Some(dir) => (*dir).into(),
-                    None => Choice::open(
-                        &self.profile.unknown("order_direction"),
-                        Dir::Asc,
-                        Dir::Desc,
-                    ),
-                };
-                let nulls = Choice::open(
-                    &self.profile.unknown("order_nulls"),
-                    Place::Last,
-                    Place::First,
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.tables@.len(),
+                self.tables@ == looked,
+                self.how(when) == how,
+                sorts_of(self.order) == by,
+                given(plan.formal(), how, by, then(after, emptied(looked, i as int))),
+            decreases self.tables@.len() - i,
+        ))]
+        while i < self.tables.len() {
+            let table = &self.tables[i];
+            let meets = filled(&self.session, table);
+            proof_decl! {
+                let ghost input = plan.formal();
+                let ghost condition = meets;
+                let ghost name = looked[i as int].name@;
+                let ghost finds = |s: Setting, row: Record| (s.env.references)(name).len() > 0;
+                let ghost before = then(after, emptied(looked, i as int));
+            }
+            let filtered = plan.filter(meets);
+            proof_decl! { let ghost plain = filtered.formal(); }
+            let filtered = filtered.from(From::Engine);
+            proof_decl! { let ghost node = filtered.formal(); }
+            plan = filtered.at(self.session.place(table.at), self.session.via());
+            proof! {
+                assert(nodes::is_node(node, "filter"@, seq![("input"@, input), ("where"@, condition.formal()), ("from"@, From::Engine.formal())])) by {
+                    assert(nodes::is_node(plain, "filter"@, seq![("input"@, input), ("where"@, condition.formal())]));
+                    assert(seq![("input"@, input), ("where"@, condition.formal())] + seq![("from"@, From::Engine.formal())]
+                        =~= seq![("input"@, input), ("where"@, condition.formal()), ("from"@, From::Engine.formal())]);
+                }
+                assert forall|p: means::Plan| #[trigger] says_plan(node, p) implies (p matches means::Plan::Filter { input: q, condition: c }
+                    && says_plan(input, *q) && says(condition.formal(), c)) by {
+                    lemma_filter_from(node, input, condition.formal(), From::Engine.formal(), p);
+                }
+                assert forall|w: World, here: Scope| is_read(how, w, here)
+                    implies #[trigger] true_when(w, condition, here, finds(setting(how, w, here), here.row)) by {}
+                lemma_given_filter(input, node, condition, how, by, before, finds);
+                lemma_given_dressed(
+                    plan.formal(),
+                    node,
+                    how,
+                    by,
+                    then(before, |s: Setting, rows: Seq<Row>, out: Seq<Row>| out == rows.filter(|one: Row| finds(s, one.row))),
                 );
-                let by = by.at(self.session.place(sorted.at), self.session.via());
-                order.0.push((by, dir, nulls));
+                lemma_emptied_one(plan.formal(), how, by, after, looked, i as int, finds);
+            }
+            i += 1;
+        }
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost all_of = gathered(filter@, stages@, looked);
+            assert(given(input, how, by, all_of));
+            if self.limited {
+                lemma_search_whole(plan.formal(), how, by, filter@, stages@, looked);
             }
         }
-        plan.keep(rows, per, order)
-            .past(PastKeep::Cut)
-            .ties(KeepTies::Pick)
+        if !self.limited {
+            plan = self
+                .reading(&self.shown)
+                .first(plan, &self.order, DEFAULT_ROWS, false, all);
+            proof! {
+                let top = |s: Setting, before: Seq<Row>, out: Seq<Row>|
+                    results::is_first(s, k, DEFAULT_ROWS as nat, before, out);
+                assert(k.sorted == ways_of(self.order));
+                assert(given(plan.formal(), how, by, then(all_of, top)));
+                assert(!ends_limited(filter@, stages@));
+                lemma_search_first(plan.formal(), how, by, filter@, stages@, looked);
+            }
+            self.is_read();
+        }
+        self.forget_order();
+        proof! {
+            assert(given(plan.formal(), self.how(when), by, searching(filter@, stages@)));
+        }
+        plan
+    }
+
+    /// The stages, one after the other. `preceded` says that a filter stands before them.
+    #[verus_spec(r =>
+        requires
+            old(self).is_well(),
+            old(self).each is None,
+            old(self).known() == results::as_events(),
+        ensures
+            final(self).is_well(),
+            final(self).follows(*old(self)),
+            final(self).each is None,
+            final(self).known() == results::known(stages@, preceded, stages@.len() as int),
+            stages@.len() > 0 ==> final(self).limited == results::has_limit(
+                results::known(stages@, preceded, stages@.len() - 1),
+                stages@.last(),
+                preceded || stages@.len() > 1,
+            ),
+            stages@.len() == 0 ==> final(self).limited == old(self).limited,
+            forall|table: Text| #[trigger] lists(final(self).tables@, table) <==> lists(old(self).tables@, table)
+                || exists|i: int| 0 <= i < stages@.len() && #[trigger] results::nth_looks_in(stages@, preceded, i, table),
+            forall|when: spec_fn(Setting) -> bool, may: May|
+                #[trigger] given(plan.formal(), old(self).how(when), sorts_of(old(self).order), may)
+                    && flat_in(when, may, stages@, preceded)
+                ==> given(r.formal(), final(self).how(when), sorts_of(final(self).order), then(may, staged(stages@, preceded, stages@.len() as int))),
+    )]
+    pub(super) fn stages(&mut self, plan: Plan, stages: &[Stage], preceded: bool) -> Plan {
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost by = sorts_of(self.order);
+        }
+        let mut plan = plan;
+        proof! {
+            assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                implies given(plan.formal(), self.how(when), sorts_of(self.order), then(may, staged(stages@, preceded, 0))) by {
+                lemma_staged_none(input, old(self).how(when), by, may, stages@, preceded);
+            }
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= stages@.len(),
+                self.is_well(),
+                self.follows(*old(self)),
+                self.each is None,
+                self.known() == results::known(stages@, preceded, i as int),
+                i > 0 ==> self.limited == results::has_limit(
+                    results::known(stages@, preceded, i - 1),
+                    stages@[i - 1],
+                    preceded || i > 1,
+                ),
+                i == 0 ==> self.limited == old(self).limited,
+                forall|table: Text| #[trigger] lists(self.tables@, table) <==> lists(old(self).tables@, table)
+                    || exists|j: int| 0 <= j < i && #[trigger] results::nth_looks_in(stages@, preceded, j, table),
+                forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                    && flat_in(when, may, stages@, preceded)
+                    ==> given(plan.formal(), self.how(when), sorts_of(self.order), then(may, staged(stages@, preceded, i as int))),
+            decreases stages@.len() - i,
+        ))]
+        while i < stages.len() {
+            self.limited = false;
+            proof_decl! {
+                let ghost before = plan.formal();
+                let ghost state_before = *self;
+                let ghost by_before = sorts_of(self.order);
+                let ghost tables_before = self.tables@;
+                let ghost k = self.known();
+            }
+            let later = &stages[i + 1..];
+            proof! { assert(later@ =~= stages@.skip(i + 1)); }
+            plan = self.stage(plan, &stages[i], preceded || i > 0, later);
+            proof_decl! {
+                let ghost made = plan.formal();
+                let ghost state_made = *self;
+                let ghost by_made = sorts_of(self.order);
+                let ghost known_made = self.known();
+            }
+            plan = self.session.eased(plan);
+            proof! {
+                assert(self.known() == known_made);
+                assert((preceded || i + 1 > 1) == (preceded || i > 0));
+                assert(self.known() == results::known(stages@, preceded, i + 1));
+                assert forall|table: Text| #[trigger] lists(self.tables@, table) <==> lists(old(self).tables@, table)
+                    || exists|j: int| 0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages@, preceded, j, table) by {
+                    assert(results::nth_looks_in(stages@, preceded, i as int, table)
+                        == results::stage_looks_in(k, stages@[i as int], preceded || i > 0, table));
+                    assert(lists(self.tables@, table) <==> lists(tables_before, table)
+                        || results::nth_looks_in(stages@, preceded, i as int, table));
+                    if exists|j: int| 0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages@, preceded, j, table) {
+                        let j = choose|j: int| 0 <= j < i + 1 && #[trigger] results::nth_looks_in(stages@, preceded, j, table);
+                        if j < i {
+                            assert(lists(tables_before, table));
+                        }
+                    }
+                }
+                assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                    && flat_in(when, may, stages@, preceded)
+                    implies given(plan.formal(), self.how(when), sorts_of(self.order), then(may, staged(stages@, preceded, i + 1))) by {
+                    let so_far = then(may, staged(stages@, preceded, i as int));
+                    let how_made = state_made.how(when);
+                    assert(given(before, state_before.how(when), by_before, so_far));
+                    assert(super::looked_told::flat_before(when, may, stages@, preceded, i as int));
+                    assert(flat_at(when, so_far, k, stages@[i as int], preceded || i > 0));
+                    assert(given(made, how_made, by_made, then(so_far, staging(k, stages@[i as int], preceded || i > 0, stages@.skip(i + 1)))));
+                    lemma_staged_one(made, how_made, by_made, may, stages@, preceded, i as int);
+                    lemma_given_eased(made, plan.formal(), how_made, self.how(when).named, by_made, then(may, staged(stages@, preceded, i + 1)));
+                    assert(beside(how_made, self.how(when).named) == self.how(when));
+                }
+            }
+            i += 1;
+        }
+        plan
+    }
+
+    /// One of them.
+    #[verus_spec(r =>
+        requires
+            old(self).is_well(),
+            old(self).each is None,
+            !old(self).limited,
+        ensures
+            final(self).is_well(),
+            final(self).follows(*old(self)),
+            final(self).each is None,
+            final(self).known() == results::stage_after(old(self).known(), *stage, preceded, later@),
+            final(self).limited == results::has_limit(old(self).known(), *stage, preceded),
+            forall|table: Text| #[trigger] lists(final(self).tables@, table) <==> lists(old(self).tables@, table)
+                || results::stage_looks_in(old(self).known(), *stage, preceded, table),
+            forall|when: spec_fn(Setting) -> bool, may: May|
+                #[trigger] given(plan.formal(), old(self).how(when), sorts_of(old(self).order), may)
+                    && flat_at(when, may, old(self).known(), *stage, preceded)
+                ==> given(r.formal(), final(self).how(when), sorts_of(final(self).order), then(may, staging(old(self).known(), *stage, preceded, later@))),
+    )]
+    fn stage(&mut self, plan: Plan, stage: &Stage, preceded: bool, later: &[Stage]) -> Plan {
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost by = sorts_of(self.order);
+            let ghost k = self.known();
+            let ghost tables_before = self.tables@;
+        }
+        match &stage.says {
+            Stages::Statement(of) => {
+                let r = self.statement(plan, of, stage.at, later);
+                proof! {
+                    let read = results::filters_read(results::start(k, *of), *of);
+                    assert forall|table: Text| #[trigger] lists(self.tables@, table) <==> lists(tables_before, table)
+                        || results::stage_looks_in(k, *stage, preceded, table) by {
+                        assert(!results::unread_stage(k, *stage, preceded));
+                        assert(results::stage_looks_in(k, *stage, preceded, table) == results::any_looks_in(read, table));
+                    }
+                    assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                        implies given(r.formal(), self.how(when), sorts_of(self.order), then(may, staging(k, *stage, preceded, later@))) by {
+                        let (from, to) = (then(may, stating(k, *of, stage.at, later@)), then(may, staging(k, *stage, preceded, later@)));
+                        assert forall|s: Setting, out: Seq<Row>| #[trigger] from(s, out) implies to(s, out) by {
+                            let before = choose|before: Seq<Row>| #[trigger] may(s, before) && stating(k, *of, stage.at, later@)(s, before, out);
+                            let step = staging(k, *stage, preceded, later@);
+                            assert(step(s, before, out));
+                        }
+                        lemma_given_wider(r.formal(), self.how(when), sorts_of(self.order), from, to);
+                    }
+                }
+                r
+            }
+            Stages::Each(each) => {
+                proof! { assert(*stage == (Stage { at: stage.at, says: Stages::Each(*each) })); }
+                {
+                    proof_with! { Ghost(later@) }
+                    self.foreach(plan, each, stage.at, preceded)
+                }
+            }
+            Stages::Unread => {
+                self.leave_name("the next stage is a box over the result it names");
+                proof_decl! { let ghost state_left = *self; }
+                let r = self.unlowered("statement", plan, stage.at);
+                proof! {
+                    assert(self.known() == results::as_events());
+                    assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                        implies given(r.formal(), self.how(when), sorts_of(self.order), then(may, staging(k, *stage, preceded, later@))) by {
+                        assert(state_left.how(when) == old(self).how(when));
+                        assert(results::unread_stage(k, *stage, preceded));
+                        lemma_stage_unread(r.formal(), self.how(when), may, k, *stage, preceded, later@);
+                    }
+                }
+                r
+            }
+        }
+    }
+
+    /// Says why the name of the result just before is not in the module.
+    #[verus_spec(
+        ensures
+            final(self).stays(*old(self)),
+            final(self).session.named() == old(self).session.named(),
+            final(self).session.cuts() == old(self).session.cuts(),
+            final(self).tables == old(self).tables,
+            final(self).order == old(self).order,
+            final(self).named is None,
+    )]
+    pub(super) fn leave_name(&mut self, because: &'static str) {
+        if let Some((_, at)) = self.named.take() {
+            self.session.leave_out(at, because);
+        }
     }
 
     /// Drops the order at hand, saying so where nothing read it.
+    #[verus_spec(
+        ensures
+            final(self).stays(*old(self)),
+            final(self).session.named() == old(self).session.named(),
+            final(self).session.cuts() == old(self).session.cuts(),
+            final(self).tables == old(self).tables,
+            final(self).named == old(self).named,
+            final(self).order is None,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus takes no let-chains")
+    )]
     pub(super) fn forget_order(&mut self) {
-        if let Some(sorted) = self.order.take()
-            && !sorted.read
-        {
-            self.session
-                .leave_out(sorted.at, "no LIMIT reads the order");
+        if let Some(sorted) = self.order.take() {
+            if !sorted.read {
+                self.session
+                    .leave_out(sorted.at, "no LIMIT reads the order");
+            }
         }
     }
 
-    /// `FOREACH field [ … ]`: the sub-query for each value of the field.
-    fn foreach(&mut self, plan: Plan, each: &ast::ForeachStatement, preceded: bool) -> Plan {
-        let at = span(each.syntax());
-        self.forget_order();
-        if let Some((_, named)) = self.named.take() {
-            self.session.leave_out(named, "no FROM reads the name");
+    /// One statement, each clause at the point of the search where it applies.
+    #[verus_spec(r =>
+        requires
+            old(self).is_well(),
+        ensures
+            final(self).is_well(),
+            final(self).follows(*old(self)),
+            final(self).each == old(self).each,
+            final(self).known() == results::after(old(self).known(), *of, later@),
+            final(self).limited == (old(self).limited || of.limit is Some && !results::unread(results::start(old(self).known(), *of), *of)),
+            final(self).looks_too(*old(self), results::filters_read(results::start(old(self).known(), *of), *of)),
+            forall|when: spec_fn(Setting) -> bool, may: May|
+                #[trigger] given(plan.formal(), old(self).how(when), sorts_of(old(self).order), may)
+                ==> given(r.formal(), final(self).how(when), sorts_of(final(self).order), then(may, stating(old(self).known(), *of, at, later@))),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
+    fn statement(&mut self, plan: Plan, of: &Statement, at: ByteSpan, later: &[Stage]) -> Plan {
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost by = sorts_of(self.order);
+            let ghost k = self.known();
+            let ghost start = results::start(k, *of);
         }
-        let field = each.field_name().and_then(|n| n.word_token());
-        let inner = match each.query() {
-            Some(Query::Statement(statement)) => Some(statement),
-            _ => None,
-        };
-        let limit = each
-            .limit_clause()
-            .map(|c| (c.word_token().and_then(|t| t.text().parse().ok()), c));
-        let readable = inner.as_ref().and_then(clauses).is_some_and(|of| {
-            !of.grouped()
-                && of.order.is_none()
-                && of.from.is_none()
-                && of.alias.is_none()
-                && !of.select.as_ref().is_some_and(|(_, distinct, _)| *distinct)
+        let mut plan = plan;
+        let reads = reads_before(of, &self.named);
+        proof! { assert(calls(k, self.named)); }
+        self.leave_name(if of.from.is_some() && reads {
+            "the next statement reads the result it names"
+        } else {
+            "no FROM reads the name"
         });
-        let (Some(field), Some(inner), true) = (field, inner, readable && preceded) else {
-            self.forget_names();
-            return self.unread_stage("FOREACH", Why::Unsupported, plan, at);
+        // Another FROM reads a result of which nothing is known.
+        let before = if reads {
+            copied(&self.shown)
+        } else {
+            Shown::of_events()
         };
-        if matches!(limit, Some((None, _))) {
-            self.forget_names();
-            return self.unread_stage("FOREACH", Why::Unsupported, plan, at);
+        proof! {
+            assert(names_of(before.names@) =~= start.shown);
+            assert(knows(before, start));
         }
-        let column = self.shown.column(field.text());
-        let values = Keys::By(
-            vec![(EACH.to_owned(), column.term())],
-            MissingKey::Drop.into(),
-            Some(ListKey::Each.into()),
-        );
-        let values = plan.group(values, Vec::new(), OnEmpty::None);
-        let values = self.placed_plan(values, at);
-
-        self.forget_names();
-        self.each = Some(field.text().to_owned());
-        let source = self.placed_plan(events(), at);
-        let sub = self.statement(source, &inner);
-        self.forget_order();
-        self.each = None;
-        if let Some((_, named)) = self.named.take() {
-            self.session.leave_out(named, "no FROM reads the name");
+        let shows = listed(of);
+        if let Some((columns, _)) = &shows {
+            let named = with_extractions(&before, columns);
+            if let Some(clause) = unread(&before, &named, of, columns) {
+                proof! { assert(results::unread(start, *of)); }
+                proof_decl! { let ghost state_left = *self; }
+                let r = self.unlowered(clause, plan, at);
+                proof! {
+                    assert(self.known() == results::as_events());
+                    assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                        implies given(r.formal(), self.how(when), sorts_of(self.order), then(may, stating(k, *of, at, later@))) by {
+                        assert(state_left.how(when) == old(self).how(when));
+                        lemma_statement_unread(r.formal(), self.how(when), may, k, *of, at, later@);
+                    }
+                }
+                return r;
+            }
         }
-        self.limited = false;
-
-        let made = values
-            .apply(vec![("v".to_owned(), Term::field(EACH, None))], sub, false)
-            .runs(Limit::by(From::Engine, FOREACH_VALUES), PastApply::Cut);
-        let mut made = self.placed_plan(made, at);
-        if let Some((Some(rows), clause)) = limit {
-            let at = span(clause.syntax());
-            let per = Term::open(
-                &self.profile.unknown("foreach_limit"),
-                Term::text("all"),
-                Term::field(EACH, None),
-            );
-            let per = Keys::by(vec![per], MissingKey::Same);
-            let kept = self.kept(made, Limit::stated(rows), per);
-            made = self.placed_plan(kept, at);
+        proof! { assert(!results::unread(start, *of)); }
+        if let Some((_, at)) = &of.from {
+            if reads {
+                self.session
+                    .leave_out(*at, "it reads the result just before it");
+            } else {
+                self.forget_order();
+                plan = self.boxed("FROM", Why::Unresolved, plan, *at);
+                proof! { assert(results::from_at(*of) == *at); }
+            }
+        }
+        proof_decl! {
+            let ghost came = plan.formal();
+            let ghost by_came = sorts_of(self.order);
+            let ghost state_came = *self;
+            assert(ways_of(self.order) == start.sorted);
+            assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                implies given(came, state_came.how(when), by_came, arrived(may, reads, results::from_at(*of))) by {
+                assert(state_came.how(when) == old(self).how(when));
+                assert(given(input, state_came.how(when), by, may));
+            }
+        }
+        match &shows {
+            Some((columns, select_at)) => {
+                // The rows are new ones: an order of the old ones is gone.
+                self.forget_order();
+                proof! {
+                    assert forall|x: Known| #[trigger] knows(before, x) implies !results::unread(x, *of) by {
+                        lemma_unread_same(x, start, *of);
+                    }
+                }
+                proof_decl! { let ghost state_shown = *self; }
+                plan = self.selecting(plan, of, columns, &before, *select_at, later);
+                proof! {
+                    assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                        implies given(plan.formal(), self.how(when), sorts_of(self.order), then(arrived(may, reads, results::from_at(*of)), making(start, *of, later@))) by {
+                        assert(given(came, state_came.how(when), by_came, arrived(may, reads, results::from_at(*of))));
+                        assert(state_shown.how(when) == state_came.how(when));
+                        assert(knows(before, start));
+                    }
+                }
+            }
+            None => {
+                plan = self.filtered(plan, &of.filters, &before);
+                proof_decl! {
+                    let ghost found = plan.formal();
+                    let ghost state_found = *self;
+                }
+                if let Some((fields, at)) = &of.order {
+                    self.forget_order();
+                    let sorted = sorted_by(&before, fields, *at);
+                    proof! {
+                        assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                            implies given(found, state_found.how(when), sorts(sorted.by@), then(arrived(may, reads, results::from_at(*of)), making(start, *of, later@))) by {
+                            let how_found = state_found.how(when);
+                            assert(given(came, state_came.how(when), by_came, arrived(may, reads, results::from_at(*of))));
+                            assert(knows(before, start));
+                            assert(given(found, how_found, by_came, then(arrived(may, reads, results::from_at(*of)), finding(start, of.filters@))));
+                            assert forall|s: Setting, row: Record| #[trigger] place_of(s.env, sorts(sorted.by@), row)
+                                == fields@.map_values(|field: (String, Option<bool>)| {
+                                    let q = asked(s, start, row);
+                                    value_of(q, super::meaning::field_of(q, field.0@))
+                                }) by {
+                                assert(asked(s, start, row).row == row);
+                            }
+                            lemma_kept_sorted(found, how_found, by_came, sorts(sorted.by@), arrived(may, reads, results::from_at(*of)), start, *of, later@);
+                        }
+                    }
+                    proof_decl! { let ghost by_sorted = sorts(sorted.by@); }
+                    self.order = Some(sorted);
+                    self.shown = before;
+                    proof! {
+                        assert(sorts_of(self.order) == by_sorted);
+                        assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                            implies given(plan.formal(), self.how(when), sorts_of(self.order), then(arrived(may, reads, results::from_at(*of)), making(start, *of, later@))) by {
+                            assert(self.how(when) == state_found.how(when));
+                            assert(given(found, state_found.how(when), by_sorted, then(arrived(may, reads, results::from_at(*of)), making(start, *of, later@))));
+                        }
+                    }
+                } else {
+                    proof! {
+                        assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                            implies given(plan.formal(), self.how(when), sorts_of(self.order), then(arrived(may, reads, results::from_at(*of)), making(start, *of, later@))) by {
+                            let how_found = state_found.how(when);
+                            assert(given(came, state_came.how(when), by_came, arrived(may, reads, results::from_at(*of))));
+                            assert(knows(before, start));
+                            assert(given(found, how_found, by_came, then(arrived(may, reads, results::from_at(*of)), finding(start, of.filters@))));
+                            lemma_kept(found, how_found, by_came, arrived(may, reads, results::from_at(*of)), start, *of, later@);
+                            assert(self.how(when) == how_found);
+                        }
+                    }
+                    self.shown = before;
+                }
+            }
+        }
+        proof_decl! {
+            let ghost made = plan.formal();
+            let ghost state_made = *self;
+            let ghost by_made = sorts_of(self.order);
+            let ghost after = results::after(start, *of, later@);
+            assert(after.sorted == ways_of(self.order));
+            assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                implies given(made, state_made.how(when), by_made, then(arrived(may, reads, results::from_at(*of)), making(start, *of, later@))) by {}
+        }
+        if let Some((rows, limit_at)) = of.limit {
+            plan = self
+                .reading(&self.shown)
+                .first(plan, &self.order, rows, true, limit_at);
+            proof! {
+                let top = |s: Setting, before: Seq<Row>, out: Seq<Row>|
+                    results::is_first(s, after, rows as nat, before, out);
+                assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                    implies given(plan.formal(), state_made.how(when), by_made, then(may, stating(k, *of, at, later@))) by {
+                    let how_made = state_made.how(when);
+                    let so_far = then(arrived(may, reads, results::from_at(*of)), making(start, *of, later@));
+                    assert(given(made, how_made, by_made, so_far));
+                    assert(after.sorted == ways_of(self.order));
+                    assert(given(plan.formal(), how_made, by_made, then(so_far, top)));
+                    lemma_statement_limit(plan.formal(), how_made, by_made, may, k, *of, at, later@, rows);
+                }
+            }
+            self.is_read();
             self.limited = true;
+        } else {
+            proof! {
+                assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                    implies given(plan.formal(), state_made.how(when), by_made, then(may, stating(k, *of, at, later@))) by {
+                    let how_made = state_made.how(when);
+                    assert(given(made, how_made, by_made, then(arrived(may, reads, results::from_at(*of)), making(start, *of, later@))));
+                    lemma_statement_whole(plan.formal(), how_made, by_made, may, k, *of, at, later@);
+                }
+            }
         }
-        made
+        if let Some((name, at)) = &of.alias {
+            self.named = Some((name.clone(), *at));
+        }
+        proof! {
+            assert(sorts_of(self.order) == by_made);
+            assert(self.known() == results::after(k, *of, later@));
+            assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                implies given(plan.formal(), self.how(when), sorts_of(self.order), then(may, stating(k, *of, at, later@))) by {
+                assert(self.how(when) == state_made.how(when));
+            }
+        }
+        plan
     }
-}
 
-/// The name of a column that the query gives none. "Count columns default to a
-/// heading of `f0_`", which says nothing of a second one, nor of
-/// `RGX_EXTRACT`: those get a name of the module's own.
-fn unnamed(columns: &[Selected], place: usize) -> String {
-    let nameless = |c: &Selected| {
-        c.alias.is_none() && matches!(c.what, What::Aggregated(..) | What::Extract(..))
-    };
-    let alone = columns.iter().filter(|c| nameless(c)).count() == 1;
-    let counted = columns
-        .get(place)
-        .is_some_and(|c| matches!(c.what, What::Aggregated(..)));
-    if alone && counted {
-        "f0_".to_owned()
-    } else {
-        format!("$f{place}")
+    /// `FOREACH field [ … ]`: the statement for each value of the field.
+    #[verus_spec(r =>
+        with Ghost(later): Ghost<Seq<Stage>>
+        requires
+            old(self).is_well(),
+            old(self).each is None,
+            !old(self).limited,
+        ensures
+            final(self).is_well(),
+            final(self).follows(*old(self)),
+            final(self).each is None,
+            ({
+                let of = Stage { at, says: Stages::Each(*each) };
+                let k = old(self).known();
+                &&& final(self).known() == results::stage_after(k, of, preceded, later)
+                &&& final(self).limited == results::has_limit(k, of, preceded)
+                &&& forall|table: Text| #[trigger] lists(final(self).tables@, table) <==> lists(old(self).tables@, table)
+                    || results::stage_looks_in(k, of, preceded, table)
+                &&& forall|when: spec_fn(Setting) -> bool, may: May|
+                    #[trigger] given(plan.formal(), old(self).how(when), sorts_of(old(self).order), may)
+                        && flat_at(when, may, k, of, preceded)
+                    ==> given(r.formal(), final(self).how(when), sorts_of(final(self).order), then(may, staging(k, of, preceded, later)))
+            }),
+    )]
+    fn foreach(&mut self, plan: Plan, each: &Each, at: ByteSpan, preceded: bool) -> Plan {
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost by = sorts_of(self.order);
+            let ghost k = self.known();
+            let ghost stage = Stage { at, says: Stages::Each(*each) };
+        }
+        self.leave_name("no FROM reads the name");
+        let limit = match each.limit {
+            Limited::Rows(rows, at) => Some((rows, at)),
+            Limited::Absent | Limited::Unread => None,
+        };
+        let (Some(field), Some((inner, inner_at)), true) = (
+            &each.field,
+            repeated(each),
+            preceded && !matches!(each.limit, Limited::Unread),
+        ) else {
+            proof_decl! { let ghost state_left = *self; }
+            let r = self.unlowered("FOREACH", plan, at);
+            proof! {
+                assert(results::unread_stage(k, stage, preceded));
+                assert(self.known() == results::as_events());
+                assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                    implies given(r.formal(), self.how(when), sorts_of(self.order), then(may, staging(k, stage, preceded, later))) by {
+                    assert(state_left.how(when) == old(self).how(when));
+                    lemma_stage_unread(r.formal(), self.how(when), may, k, stage, preceded, later);
+                }
+            }
+            return r;
+        };
+        self.forget_order();
+        let outer = copied(&self.shown);
+        self.shown = Shown::of_events();
+        self.each = Some(field.clone());
+        proof! {
+            assert(names_of(self.shown.names@) =~= Seq::<(Text, Named)>::empty());
+            assert(self.known() == results::as_events());
+        }
+        proof_decl! { let ghost state_inner = *self; }
+        let source = events();
+        proof_decl! { let ghost bare = source.formal(); }
+        let source = source.at(self.session.place(at), self.session.via());
+        proof_decl! {
+            let ghost from = source.formal();
+            assert forall|when: spec_fn(Setting) -> bool| given(from, #[trigger] state_inner.how(when), Seq::empty(), the_events()) by {
+                lemma_given_events(bare, state_inner.how(when));
+                lemma_given_dressed(from, bare, state_inner.how(when), Seq::empty(), the_events());
+            }
+        }
+        // No stage comes behind the statement that is repeated.
+        let none_behind: &[Stage] = &[];
+        proof! { assert(none_behind@ =~= Seq::<Stage>::empty()); }
+        let sub = self.statement(source, inner, inner_at, none_behind);
+        proof_decl! {
+            let ghost made = sub.formal();
+            let ghost own = then(the_events(), stating(results::as_events(), *inner, inner_at, Seq::empty()));
+            assert(inner_at == each.inner->0.at);
+            assert(sorts_of(None::<Sorted>) =~= Seq::<Named>::empty());
+            assert(ways_of(self.order) is None);
+            assert(self.order is None);
+            assert forall|when: spec_fn(Setting) -> bool|
+                given(made, #[trigger] self.how(when), Seq::empty(), own) by {
+                assert(given(from, state_inner.how(when), Seq::empty(), the_events()));
+            }
+        }
+        proof_decl! { let ghost state_ran = *self; }
+        self.each = None;
+        self.limited = limit.is_some();
+        proof_decl! { let ghost state_after = *self; }
+        let r = self.reading(&outer).each_value(plan, field, sub, limit, at);
+        proof! {
+            assert(self.known() == results::stage_after(k, stage, preceded, later));
+            assert(knows(outer, k));
+            assert forall|when: spec_fn(Setting) -> bool, may: May| #[trigger] given(input, old(self).how(when), by, may)
+                && flat_at(when, may, k, stage, preceded)
+                implies given(r.formal(), self.how(when), sorts_of(self.order), then(may, staging(k, stage, preceded, later))) by {
+                let how_after = state_after.how(when);
+                assert(self.how(when) == how_after);
+                lemma_given_more(input, old(self).how(when), how_after, by, may);
+                assert(given(input, how_after, by, may));
+                assert(holds_no_list(when, may, k, field@));
+                assert((How { each: Some(field@), ..how_after }) == state_ran.how(when));
+                assert(given(made, How { each: Some(field@), ..how_after }, Seq::empty(), own));
+                let most = match limit {
+                    Some((most, _)) => Some(most as nat),
+                    None => None,
+                };
+                assert(given(r.formal(), how_after, Seq::empty(), then(may, |s: Setting, before: Seq<Row>, out: Seq<Row>|
+                    results::repeats(s, k, field@, match limit {
+                        Some((most, _)) => Some(most as nat),
+                        None => None,
+                    }, own, before, out))));
+                lemma_each(r.formal(), how_after, may, k, at, *each, preceded, later, *field, *inner, limit);
+            }
+        }
+        r
     }
-}
-
-/// The patterns RE2 may be given for a written one, each with whether it begins with
-/// `(?i)`, which is then left out.
-fn patterns(written: &str) -> Vec<(String, bool)> {
-    let mut out = vec![unescaped(written)];
-    if written.contains(r"\\") {
-        out.push(written.to_owned());
-    }
-    out.into_iter()
-        .filter(|pattern| !refused(pattern))
-        .map(|pattern| match pattern.strip_prefix("(?i)") {
-            Some(rest) => (rest.to_owned(), true),
-            None => (pattern, false),
-        })
-        .collect()
 }

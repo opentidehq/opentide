@@ -624,3 +624,7 @@ proc.name in (e)
 ## a list of a macro's name is put there before the macro is looked for
 m
 {"alert":null,"context":["macro::sh_proc","list::m"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,1],"input":{"at":[0,1],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,1],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"sh"}],"via":[{"at":[0,1],"definition":"rule","name":"sh_proc"}]}}},"profile":"falco/1"}
+
+## the host fails on a regular expression that is not read
+proc.name regex "a{1001}" or evt.type = k
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"at":[0,41],"name":"syscall","node":"source"},"node":"filter","where":{"any":[{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"field":"proc.name"},{"const":"a{1001}"},["case",{"const":"exact"}],["dialect",{"const":"re2"}],["flags",{"const":"m"}],["span",{"const":"whole"}]],"box":"regex","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":true}]},{"at":[29,41],"missing":false,"op":"eq","test":{"field":"evt.type"},"values":[{"const":"k"}]}],"at":[0,41]}}},"profile":"falco/1"}
