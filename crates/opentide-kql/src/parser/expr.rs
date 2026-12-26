@@ -164,6 +164,7 @@ fn not_a_literal(place: &str) -> String {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::literal(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 24nat,
 )]
 pub(super) fn literal(p: &mut P<'_>, place: &str) {
     proof! { reveal(g::call); }
@@ -562,6 +563,7 @@ fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::signed(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 10nat,
 )]
 pub(super) fn signed(p: &mut P<'_>) {
     if unary(p).is_none() {
@@ -577,6 +579,7 @@ pub(super) fn signed(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 9nat,
 )]
 pub(super) fn postfix(p: &mut P<'_>) {
     if primary(p).is_none() {
@@ -716,7 +719,7 @@ fn at_star(p: &P<'_>) -> bool {
         reads(final(p)@, old(p)@, Some(g::strings(old(p)@.toks, old(p)@.pos))),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
 )]
-fn string_run(p: &mut P<'_>) {
+pub(super) fn string_run(p: &mut P<'_>) {
     p.bump();
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -847,6 +850,7 @@ fn quoted_index(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
         reads(final(p)@, old(p)@, g::postfix(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 5nat,
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn member(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
     proof! { reveal(g::postfix); reveal(g::call_rest); }
     let m = p.precede(lhs);
@@ -1139,8 +1143,9 @@ fn argument_value(p: &mut P<'_>) {
         r == (g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) && g::query_group(old(p)@.toks, old(p)@.pos)) || bad(final(p)@),
         r ==> reads(final(p)@, old(p)@, g::argument_value(old(p)@.toks, old(p)@.pos)),
         !r ==> final(p)@ == old(p)@,
-    decreases old(p)@.left(), 0nat,
+    decreases old(p)@.left(), 23nat,
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn table_argument(p: &mut P<'_>) -> bool {
     proof! { reveal(g::argument_value); reveal(g::expr); }
     let table = matches!(p.current(), K::L_PAREN) && p.paren_is_query(0);
@@ -1232,6 +1237,7 @@ fn range(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::primary(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 0nat,
 )]
 fn toscalar(p: &mut P<'_>) -> CompletedMarker {
     proof! { reveal(g::primary); }

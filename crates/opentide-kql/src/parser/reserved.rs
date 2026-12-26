@@ -181,8 +181,9 @@ pub(super) fn in_calls(word: &str) -> bool {
 
 /// Whether Kusto refuses `word` as the name of a function that returns a
 /// table: `where(1) | take 1`, `T | union toscalar()`.
+#[verus_spec(r => ensures r == g::table_uncallable(word@))]
 pub(super) fn in_table_calls(word: &str) -> bool {
-    in_calls(word) || matches!(word, "dynamic" | "materialize" | "toscalar")
+    in_calls(word) || same(word, "dynamic") || same(word, "materialize") || same(word, "toscalar")
 }
 
 /// Whether Kusto refuses `word` as a `find … project` column.

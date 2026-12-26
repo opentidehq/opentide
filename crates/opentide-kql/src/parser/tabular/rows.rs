@@ -5,11 +5,28 @@ use super::shared::{
     Item, assignment_or_expr, at_known_hint, at_named_option, column_types, hint_options, list,
     option_after_name, sort_item,
 };
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::parser::reserved::{self, Place};
 use crate::parser::{P, expr};
+#[cfg(verus_keep_ghost)]
+use crate::parser::{bad, reads, ready};
 use crate::syntax::SyntaxKind as K;
+use vstd::prelude::*;
 
 /// `count`, or `count as Total`: the name a bare word.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::COUNT_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::count_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn count_operator(p: &mut P<'_>) -> K {
     p.bump();
     if p.eat(K::AS_KW) {
@@ -24,6 +41,18 @@ pub(super) fn count_operator(p: &mut P<'_>) -> K {
 }
 
 /// `top n by x`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::TOP_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::top_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn top_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
@@ -42,6 +71,18 @@ pub(super) fn top_operator(p: &mut P<'_>) -> K {
 }
 
 /// `evaluate` and its plugin call.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::EVALUATE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::evaluate_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn evaluate_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
@@ -71,6 +112,18 @@ fn evaluate_schema(p: &mut P<'_>) {
 }
 
 /// `distinct` and its columns, `*` among them.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::DISTINCT_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::distinct_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn distinct_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
@@ -79,6 +132,16 @@ pub(super) fn distinct_operator(p: &mut P<'_>) -> K {
 }
 
 /// A column, or `*` for all of them.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::distinct_item(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn distinct_item(p: &mut P<'_>) {
     if p.at(K::STAR) {
         let star = p.start();
@@ -90,6 +153,18 @@ pub(super) fn distinct_item(p: &mut P<'_>) {
 }
 
 /// `as` and its hint and name.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::AS_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::as_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn as_operator(p: &mut P<'_>) -> K {
     p.bump();
     // `hint.materialized` is the one hint `as` takes.
@@ -101,6 +176,18 @@ pub(super) fn as_operator(p: &mut P<'_>) -> K {
 }
 
 /// `top-hitters n of x by y`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::TOP_HITTERS_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::top_hitters_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn top_hitters_operator(p: &mut P<'_>) -> K {
     p.bump();
     expr::expr(p);
@@ -116,6 +203,18 @@ pub(super) fn top_hitters_operator(p: &mut P<'_>) -> K {
 }
 
 /// `sample-distinct n of x`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::SAMPLE_DISTINCT_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::sample_distinct_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn sample_distinct_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
@@ -126,6 +225,16 @@ pub(super) fn sample_distinct_operator(p: &mut P<'_>) -> K {
 }
 
 /// An operator keyword the grammar does not know: a name and an optional expression.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::unknown_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn unknown_operator(p: &mut P<'_>) -> K {
     let print = p.current() == K::PRINT_KW;
     if p.name_at(0) {
@@ -140,9 +249,38 @@ pub(super) fn unknown_operator(p: &mut P<'_>) -> K {
     K::UNKNOWN_OPERATOR
 }
 
+/// `project` and its columns.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::PROJECT_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::project_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+pub(super) fn project(p: &mut P<'_>) -> K {
+    proof! { reveal(g::project_); }
+    p.bump();
+    list(p, Item::AssignmentOrExpr);
+    K::PROJECT_OPERATOR
+}
+
 /// `project-away` and `project-keep`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::PROJECT_AWAY_KW) || g::on(old(p)@.toks, old(p)@.pos, K::PROJECT_KEEP_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::project_away_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn project_away_keep(p: &mut P<'_>) -> K {
-    let kind = if p.current() == K::PROJECT_AWAY_KW {
+    proof! { reveal(g::project_away_); }
+    let kind = if matches!(p.current(), K::PROJECT_AWAY_KW) {
         K::PROJECT_AWAY_OPERATOR
     } else {
         K::PROJECT_KEEP_OPERATOR
@@ -152,7 +290,55 @@ pub(super) fn project_away_keep(p: &mut P<'_>) -> K {
     kind
 }
 
+/// `project-reorder`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::PROJECT_REORDER_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::project_reorder_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+pub(super) fn project_reorder(p: &mut P<'_>) -> K {
+    proof! { reveal(g::project_reorder_); }
+    p.bump();
+    list(p, Item::Reorder);
+    K::PROJECT_REORDER_OPERATOR
+}
+
+/// `project-rename`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::PROJECT_RENAME_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::project_rename_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+pub(super) fn project_rename(p: &mut P<'_>) -> K {
+    proof! { reveal(g::project_rename_); }
+    p.bump();
+    list(p, Item::Rename);
+    K::PROJECT_RENAME_OPERATOR
+}
+
 /// `take n` and `limit n`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::TAKE_KW) || g::on(old(p)@.toks, old(p)@.pos, K::LIMIT_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::take_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn take_limit(p: &mut P<'_>) -> K {
     let kind = if p.current() == K::TAKE_KW {
         K::TAKE_OPERATOR
@@ -167,6 +353,25 @@ pub(super) fn take_limit(p: &mut P<'_>) -> K {
     kind
 }
 
+/// `extend` and its columns.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::EXTEND_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::extend_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+pub(super) fn extend(p: &mut P<'_>) -> K {
+    p.bump();
+    list(p, Item::AssignmentOrExpr);
+    K::EXTEND_OPERATOR
+}
+
 /// The option names Kusto reads after `serialize`: those of every operator.
 #[rustfmt::skip]
 const SERIALIZE_OPTIONS: &[&str] = &[
@@ -177,6 +382,18 @@ const SERIALIZE_OPTIONS: &[&str] = &[
 ];
 
 /// `serialize` and its optional columns.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::SERIALIZE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::serialize_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn serialize_operator(p: &mut P<'_>) -> K {
     p.bump();
     // Kusto reads any operator's option before the columns: `kind = 1` here
@@ -191,6 +408,18 @@ pub(super) fn serialize_operator(p: &mut P<'_>) -> K {
 }
 
 /// `invoke f()`, `getschema`, `sample 5`, `consume`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::INVOKE_KW) || g::on(old(p)@.toks, old(p)@.pos, K::GETSCHEMA_KW) || g::on(old(p)@.toks, old(p)@.pos, K::SAMPLE_KW) || g::on(old(p)@.toks, old(p)@.pos, K::EXTERNALDATA_KW) || g::on(old(p)@.toks, old(p)@.pos, K::CONSUME_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::keyword_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn keyword_operator(p: &mut P<'_>) -> K {
     match p.current() {
         K::INVOKE_KW => {
@@ -262,6 +491,18 @@ fn at_calls(p: &P<'_>) -> bool {
 }
 
 /// `sort by` and `order by`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::SORT_KW) || g::on(old(p)@.toks, old(p)@.pos, K::ORDER_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::sort_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn sort_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
@@ -271,12 +512,35 @@ pub(super) fn sort_operator(p: &mut P<'_>) -> K {
 }
 
 /// `where predicate`
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::WHERE_KW) || g::on(old(p)@.toks, old(p)@.pos, K::FILTER_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::where_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn predicate(p: &mut P<'_>, kind: K) -> K {
+    proof! { reveal(g::where_); }
     p.bump();
     expr::expr(p);
     kind
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::SUMMARIZE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::summarize_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn summarize(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);

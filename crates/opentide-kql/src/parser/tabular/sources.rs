@@ -5,17 +5,17 @@
 use super::{
     paren_tabular,
     shared::{
-        HINTS, Item, at_named_option, list, list_until, option_after_name, options,
+        Item, at_named_option, is_hint, list, list_until, option_after_name, options,
         refuse_unless_pattern, table_call, typed_columns, with_options,
     },
     source,
 };
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
-#[cfg(verus_keep_ghost)]
-use crate::parser::ready;
 use crate::parser::reserved::{self, Place};
 use crate::parser::{P, expr, statement};
+#[cfg(verus_keep_ghost)]
+use crate::parser::{bad, reads, ready};
 use crate::syntax::SyntaxKind as K;
 #[cfg(verus_keep_ghost)]
 use opentide_parse::group_follows;
@@ -118,6 +118,15 @@ pub(in crate::parser) fn is_cluster(name: &str) -> bool {
 
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".
 /// `starts` when it starts a query, and is no operand (`union T`, `join T`).
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::table_name(old(p)@.toks, old(p)@.pos, starts)),
+)]
 pub(super) fn table_name(p: &mut P<'_>, starts: bool) {
     let m = p.start();
     // `.['My Table']` after a scope: the lexer reads a `[` after a dot as an
@@ -141,6 +150,18 @@ pub(super) fn table_name(p: &mut P<'_>, starts: bool) {
 /// (`database("d").Sec*`) only where a union takes one (`patterns`). Kusto's
 /// scope functions are spelled in lower case; a scope call with no dot after
 /// it stays a call, and one with a dot but no table after it is an error.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::any_name(old(p)@.toks, old(p)@.pos) && g::on(old(p)@.toks, g::past_name(old(p)@.toks, old(p)@.pos), K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::qualified_table(old(p)@.toks, old(p)@.pos, patterns)),
+    decreases old(p)@.left(), 8nat,
+)]
 pub(super) fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
     let scope = |p: &P<'_>| {
         if !p.call_at(0) {
@@ -184,6 +205,18 @@ pub(super) fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
 }
 
 /// `search` as an operator.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::SEARCH_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::search_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn search_operator(p: &mut P<'_>) -> K {
     // `T | search kind=case_sensitive in (U) "x"`: a source's grammar.
     p.bump();
@@ -195,6 +228,18 @@ pub(super) fn search_operator(p: &mut P<'_>) -> K {
 /// `join` and `lookup`: options, the right side, `on`, conditions. A `join`
 /// may say `where` and one predicate over both sides in place of its `on`
 /// (#5200); Kusto refuses that of a `lookup`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::JOIN_KW) || g::on(old(p)@.toks, old(p)@.pos, K::LOOKUP_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::join_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn join(p: &mut P<'_>) -> K {
     let kind = if p.current() == K::JOIN_KW {
         K::JOIN_OPERATOR
@@ -215,6 +260,18 @@ pub(super) fn join(p: &mut P<'_>) -> K {
     kind
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::UNION_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::union_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn union_operator(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
@@ -223,6 +280,16 @@ pub(super) fn union_operator(p: &mut P<'_>) {
     p.done(m, K::UNION_OPERATOR);
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::union_leg(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn union_leg(p: &mut P<'_>) {
     if p.at(K::L_PAREN) {
         paren_tabular(p);
@@ -289,6 +356,16 @@ fn quoted_or_expect_name(p: &mut P<'_>) {
 
 /// One table of a search's `in` list: a name, a pattern, or a table in
 /// another scope (`database("d").T`, `cluster("c").database("d").T*`).
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::search_table(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn search_table(p: &mut P<'_>) {
     if p.call_at(0)
         && SCOPES.contains(&crate::schema::unquote_name(p.name_text(0)))
@@ -301,6 +378,18 @@ pub(super) fn search_table(p: &mut P<'_>) {
 }
 
 /// `range x from 1 to 10 step 1`
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::RANGE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::range_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn range_operator(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
@@ -315,6 +404,18 @@ pub(super) fn range_operator(p: &mut P<'_>) {
 }
 
 /// `print a = 1, 2`
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::PRINT_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::print_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn print_operator(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
@@ -323,6 +424,21 @@ pub(super) fn print_operator(p: &mut P<'_>) {
 }
 
 /// `datatable (a: string, b: int) [ "x", 1 ]`
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::DATATABLE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::datatable_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), if old(p)@.live() {
+        3nat
+    } else {
+        41nat
+    },
+)]
 pub(super) fn datatable(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
@@ -336,6 +452,21 @@ pub(super) fn datatable(p: &mut P<'_>) {
 }
 
 /// `externaldata (c: string) [@"https://..."] with (format = "csv")`
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::EXTERNALDATA_KW) || g::on(old(p)@.toks, old(p)@.pos, K::EXTERNAL_DATA_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::externaldata_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), if old(p)@.live() {
+        3nat
+    } else {
+        41nat
+    },
+)]
 pub(super) fn externaldata(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
@@ -349,6 +480,22 @@ pub(super) fn externaldata(p: &mut P<'_>) {
 }
 
 /// `search "x"`, `search in (A, B) x`, `find in (T) where x`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::SEARCH_KW) || g::on(old(p)@.toks, old(p)@.pos, K::FIND_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, if g::on(old(p)@.toks, old(p)@.pos, K::FIND_KW) {
+            g::find_(old(p)@.toks, old(p)@.pos)
+        } else {
+            g::search_(old(p)@.toks, old(p)@.pos)
+        }),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn search_source(p: &mut P<'_>) {
     let m = p.start();
     if p.at(K::FIND_KW) {
@@ -364,6 +511,18 @@ pub(super) fn search_source(p: &mut P<'_>) {
 /// `find in (T) where x project a`, at the start of a query or after a pipe.
 /// The `where` may be left out only when neither an option nor an `in`
 /// list comes before it (`find "x"`), as Kusto reads it.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::FIND_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::find_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 27nat,
+)]
 pub(super) fn find_rest(p: &mut P<'_>) {
     p.bump();
     let options = find_options(p);
@@ -385,6 +544,7 @@ pub(super) fn find_rest(p: &mut P<'_>) {
 /// `with_source`), `isfuzzy`, `bagexpansion`, `decodeblocks` and the hints
 /// Kusto knows. Any other name is no option (`find foo=1 where x`), nor is
 /// a `datascope` after another option. Whether there was one.
+// unproved(pending #5185): a part of `find`, which the grammar does not state yet
 fn find_options(p: &mut P<'_>) -> bool {
     const NAMES: &[&str] = &[
         "kind",
@@ -404,7 +564,7 @@ fn find_options(p: &mut P<'_>) -> bool {
         any = true;
     }
     while at_named_option(p, NAMES)
-        || (p.at(K::HINT_NAME) && p.nth(1) == K::EQ && HINTS.contains(&p.nth_text(0)))
+        || (p.at(K::HINT_NAME) && p.nth(1) == K::EQ && is_hint(p.nth_text(0)))
     {
         option_after_name(p, K::OPERATOR_OPTION);
         any = true;
@@ -516,6 +676,16 @@ fn find_project(p: &mut P<'_>) {
 /// `name` or `name: type`, the type a scalar one. A word Kusto keeps
 /// (`project long`, `project where`, `project kind`) is no column unless
 /// bracketed.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::find_column(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn find_column(p: &mut P<'_>) {
     let m = p.start();
     if p.name_at(0) && (p.current() == K::BOOLEAN || reserved::in_find_project(p.nth_text(0))) {

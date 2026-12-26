@@ -5,11 +5,28 @@ use super::{
     shared::{Item, at_named_option, list, option_after_name, paren_subquery},
     source,
 };
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::parser::reserved::Place;
 use crate::parser::{P, expr};
+#[cfg(verus_keep_ghost)]
+use crate::parser::{bad, reads, ready};
 use crate::syntax::SyntaxKind as K;
+use vstd::prelude::*;
 
 /// `graph-mark-components` and its options.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::GRAPH_MARK_COMPONENTS_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::graph_mark_components_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn graph_mark_components(p: &mut P<'_>) -> K {
     p.bump();
     while at_named_option(p, &["kind", "with_component_id"]) {
@@ -38,6 +55,18 @@ fn at_arrow_head(p: &P<'_>, n: usize, text: &str) -> bool {
 
 /// `make-graph a --> b`, with `with Nodes on id` or `with_node_id=id`, and
 /// `partitioned-by p (operators)`. The arrow's tokens touch.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::MAKE_GRAPH_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::make_graph_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn make_graph(p: &mut P<'_>) -> K {
     p.bump();
     graph_name(p);
@@ -112,6 +141,16 @@ fn graph_node_source(p: &mut P<'_>) {
 }
 
 /// `Nodes on id`, the table a source.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::make_graph_node_table(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 39nat,
+)]
 pub(super) fn make_graph_node_table(p: &mut P<'_>) {
     let m = p.start();
     let s = p.start();
@@ -140,6 +179,40 @@ pub(super) fn graph_match(p: &mut P<'_>, kind: K, names: &[&str]) -> K {
         p.done(m, K::GRAPH_PROJECT);
     }
     kind
+}
+
+/// `graph-match`, whose one option is `cycles`.
+// Trusted until `graph_match` is proved (#5185).
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::GRAPH_MATCH_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::graph_match_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+pub(super) fn graph_match_operator(p: &mut P<'_>) -> K {
+    graph_match(p, K::GRAPH_MATCH_OPERATOR, &["cycles"])
+}
+
+/// `graph-shortest-paths`, which takes `output` too.
+// Trusted until `graph_match` is proved (#5185).
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::GRAPH_SHORTEST_PATHS_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::graph_shortest_paths_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+pub(super) fn graph_shortest_paths_operator(p: &mut P<'_>) -> K {
+    graph_match(p, K::GRAPH_SHORTEST_PATHS_OPERATOR, &["output", "cycles"])
 }
 
 /// Paths separated by commas.
@@ -242,12 +315,34 @@ fn graph_edge(p: &mut P<'_>) {
 }
 
 /// `graph-to-table nodes as N with_node_id=id, edges as E with_source_id=s`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::GRAPH_TO_TABLE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::graph_to_table_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn graph_to_table(p: &mut P<'_>) -> K {
     p.bump();
     list(p, Item::GraphToTable);
     K::GRAPH_TO_TABLE_OPERATOR
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::graph_to_table_item(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn graph_to_table_item(p: &mut P<'_>) {
     let names: &[&str] = if !p.name_at(0) {
         &[]

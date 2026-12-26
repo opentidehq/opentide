@@ -10,9 +10,14 @@ use super::{
     },
     tabular_expression,
 };
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::parser::reserved::Place;
 use crate::parser::{P, expr, statement};
+#[cfg(verus_keep_ghost)]
+use crate::parser::{bad, reads, ready};
 use crate::syntax::SyntaxKind as K;
+use vstd::prelude::*;
 
 /// The options of `parse-kv`, which knows no other.
 const PARSE_KV_OPTIONS: &[&str] = &[
@@ -25,6 +30,18 @@ const PARSE_KV_OPTIONS: &[&str] = &[
 ];
 
 /// `parse-kv`: the expression, the typed columns and the options.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::PARSE_KV_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::parse_kv_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn parse_kv(p: &mut P<'_>) -> K {
     p.bump();
     expr::expr(p);
@@ -36,6 +53,18 @@ pub(super) fn parse_kv(p: &mut P<'_>) -> K {
 }
 
 /// `render` and its legacy properties.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::RENDER_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::render_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn render_operator(p: &mut P<'_>) -> K {
     p.bump();
     // `3Dchart` is Kusto's one chart type that starts with a digit (#3440):
@@ -72,6 +101,18 @@ pub(super) fn render_operator(p: &mut P<'_>) -> K {
 }
 
 /// `fork` and its branches.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::FORK_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::fork_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn fork_operator(p: &mut P<'_>) -> K {
     p.bump();
     fork_branch(p);
@@ -81,6 +122,18 @@ pub(super) fn fork_operator(p: &mut P<'_>) -> K {
     K::FORK_OPERATOR
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::PARSE_KW) || g::on(old(p)@.toks, old(p)@.pos, K::PARSE_WHERE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::parse_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn parse_operator(p: &mut P<'_>) -> K {
     let kind = if p.current() == K::PARSE_KW {
         K::PARSE_OPERATOR
@@ -118,6 +171,18 @@ fn parse_piece(p: &mut P<'_>) {
     }
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::MV_EXPAND_KW) || g::on(old(p)@.toks, old(p)@.pos, K::MVEXPAND_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::mv_expand_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn mv_expand(p: &mut P<'_>) -> K {
     p.bump();
     mv_options(p);
@@ -129,12 +194,32 @@ pub(super) fn mv_expand(p: &mut P<'_>) -> K {
 }
 
 /// `col`, `x = col`, `col to typeof(int)`.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::mv_expand_item(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn mv_expand_item(p: &mut P<'_>) {
     refuse_own_word(p, &[K::LIMIT_KW, K::TO_KW]);
     mv_item(p);
 }
 
 /// The same after `mv-apply`, which takes `limit = col` too.
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::mv_apply_item(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn mv_apply_item(p: &mut P<'_>) {
     if p.nth(1) != K::EQ || p.current() != K::LIMIT_KW {
         refuse_own_word(p, &[K::LIMIT_KW, K::TO_KW]);
@@ -154,6 +239,18 @@ fn mv_item(p: &mut P<'_>) {
     p.done(m, K::MV_EXPAND_ITEM);
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::MV_APPLY_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::mv_apply_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn mv_apply(p: &mut P<'_>) -> K {
     p.bump();
     mv_options(p);
@@ -169,6 +266,18 @@ pub(super) fn mv_apply(p: &mut P<'_>) -> K {
     K::MV_APPLY_OPERATOR
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::MAKE_SERIES_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::make_series_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn make_series(p: &mut P<'_>) -> K {
     p.bump();
     mv_options(p);
@@ -199,6 +308,16 @@ pub(super) fn make_series(p: &mut P<'_>) -> K {
 }
 
 /// `x = avg(y) default = 0`
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::series_aggregate(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn series_aggregate(p: &mut P<'_>) {
     refuse_own_word(p, &[K::FROM_KW, K::IN_KW, K::ON_KW]);
     let m = p.start();
@@ -214,6 +333,16 @@ pub(super) fn series_aggregate(p: &mut P<'_>) {
 }
 
 /// `top-nested 3 of x with others = "o" by count() desc nulls last`
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::top_nested_clause(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
+)]
 pub(super) fn top_nested_clause(p: &mut P<'_>) {
     let m = p.start();
     p.expect(K::TOP_NESTED_KW);
@@ -255,6 +384,18 @@ fn fork_branch(p: &mut P<'_>) {
     p.done(m, K::FORK_BRANCH);
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::FACET_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::facet_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn facet(p: &mut P<'_>) -> K {
     p.bump();
     p.expect(K::BY_KW);
@@ -270,6 +411,18 @@ pub(super) fn facet(p: &mut P<'_>) -> K {
     K::FACET_OPERATOR
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::PARTITION_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::partition_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn partition(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
@@ -294,6 +447,18 @@ pub(super) fn partition(p: &mut P<'_>) -> K {
     K::PARTITION_OPERATOR
 }
 
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::SCAN_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::scan_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn scan(p: &mut P<'_>) -> K {
     p.bump();
     options(p);
@@ -409,6 +574,18 @@ fn render_with(p: &mut P<'_>) {
 }
 
 /// `reduce kind=source by x with threshold=0.1, characters="ab"`
+// unproved(pending #5185)
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::REDUCE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::reduce_(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
 pub(super) fn reduce(p: &mut P<'_>) -> K {
     const WITH: &[&str] = &["kind", "threshold", "characters"];
     p.bump();

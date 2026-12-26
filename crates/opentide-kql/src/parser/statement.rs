@@ -478,6 +478,7 @@ fn body(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::parameter(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn parameter(p: &mut P<'_>) {
     let m = p.start();

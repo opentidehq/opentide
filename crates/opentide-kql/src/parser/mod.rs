@@ -12,13 +12,13 @@
 //!
 //! The lexer cuts a bracketed name (`['a b']`) as one token or as three, by the
 //! token before it. The grammar and the parser take both, everywhere. Not proved
-//! yet, and trusted to be functions of the tokens: a pipeline's source and its
-//! operators (`source`, `stage`, `table_literal`).
+//! yet, and trusted to be functions of the tokens: most operators and source
+//! operators, each by its own function under `tabular/`.
 
 pub(crate) mod expr;
 pub(crate) mod reserved;
 mod statement;
-mod tabular;
+pub(crate) mod tabular;
 #[cfg(test)]
 mod tests;
 
