@@ -6187,13 +6187,14 @@
   ]
  },
  {
-  "name": "a filter with action is left out",
-  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\naction: global\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: not u\n",
+  "name": "a filter names a rule by its id in braces",
+  "query": "title: r\nid: 6f3e2987-db24-4c78-a860-b4f4095a7095\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - '{6f3e2987-db24-4c78-a860-b4f4095a7095}'\n  u:\n    u: admin\n  condition: not u\n",
   "covers": [
-   "filter::filter"
+   "filter::filter.rules",
+   "detection::id"
   ],
   "says": "hand",
-  "source": "A document with `action` is a part of a collection of Sigma 1, which had no filters.",
+  "source": "pySigma 2.5.0 compares the ids of rules as UUIDs, which may stand in braces.",
   "events": [
    {
     "source": "t::c::s",
@@ -6211,7 +6212,6 @@
    }
   ],
   "ids": [
-   "a",
    "b"
   ]
  },

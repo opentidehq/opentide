@@ -1,6 +1,6 @@
 //! The modifiers of an entry of a search, by name: `endswith` in `Image|endswith: '\a.exe'`.
 //!
-//! What is proved: a name is read as the modifier that [`modifier_of`] says. What each of them
+//! What is proved: a name is read as the modifier that `modifier_of` says. What each of them
 //! means is in `meaning`.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;

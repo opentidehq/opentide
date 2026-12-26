@@ -26,7 +26,11 @@ use crate::form::Why;
 pub(super) struct Cannot(pub(super) String, pub(super) Why);
 
 /// One that no lowering reads.
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        r.0@ == name@,
+        r.1 is Unsupported,
+)]
 pub(super) fn unsupported(name: &str) -> Cannot {
     Cannot(name.to_owned(), Why::Unsupported)
 }

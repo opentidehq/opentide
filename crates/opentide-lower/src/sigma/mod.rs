@@ -150,7 +150,7 @@ fn filters<'r>(own: &'r File, others: &'r [(&'r str, File)]) -> Vec<Added<'r>> {
         .iter()
         .flat_map(|(name, file)| file.documents.iter().map(|d| (d, Some(*name))));
     own.chain(others)
-        // A collection of Sigma 1 (`action`) has no filters.
+        // One with `action` is a part of a collection of Sigma 1, which is one box.
         .filter_map(|(document, file)| match &document.what {
             What::Filter(of) if document.action.is_none() => Some(Added {
                 of,
@@ -258,7 +258,11 @@ impl<'r> Rules<'r> {
             .all
             .iter()
             .enumerate()
-            .filter(|(_, (d, file))| file.is_none() && !matches!(d.what, What::Filter(_)))
+            .filter(|(_, (d, file))| {
+                // A filter is of the rules it is for, but where it is a part of a collection of
+                // Sigma 1 nobody says what it is.
+                file.is_none() && (d.action.is_some() || !matches!(d.what, What::Filter(_)))
+            })
             .map(|(n, _)| n)
             .collect();
         let named: HashSet<Id> = own.iter().flat_map(|n| self.names(*n)).collect();

@@ -2546,8 +2546,9 @@ filter:
 
 {"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[134,135],"input":{"at":[58,95],"name":"t::c::*","node":"source"},"node":"filter","where":{"as":"string","at":[116,120],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[134,135],"definition":"query","name":"s"}]}}},"profile":"sigma/1"}
 
-## a filter with action is left out
+## a filter names a rule by its id in braces
 title: r
+id: 6f3e2987-db24-4c78-a860-b4f4095a7095
 name: r
 logsource:
   product: t
@@ -2557,18 +2558,18 @@ detection:
     f: a
   condition: s
 ---
-action: global
 title: f
 logsource:
   product: t
   category: c
 filter:
-  rules: any
+  rules:
+    - '{6f3e2987-db24-4c78-a860-b4f4095a7095}'
   u:
     u: admin
   condition: not u
 
-{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[93,94],"input":{"at":[17,54],"name":"t::c::*","node":"source"},"node":"filter","where":{"as":"string","at":[75,79],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[93,94],"definition":"query","name":"s"}]}}},"profile":"sigma/1"}
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[134,135],"input":{"at":[58,95],"name":"t::c::*","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[116,120],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[134,135],"definition":"query","name":"s"}]},{"at":[282,287],"not":{"as":"string","at":[260,268],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"u"},"values":[{"const":"admin"}],"via":[{"at":[187,287],"definition":"query","name":"filter::f"},{"at":[286,287],"definition":"query","name":"u"}]},"via":[{"at":[187,287],"definition":"query","name":"filter::f"}]}]}}},"profile":"sigma/1"}
 
 ## a correlation names a rule by its id in upper case
 title: c

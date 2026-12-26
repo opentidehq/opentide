@@ -525,7 +525,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "detection"
 names = ["id", "name"]
-code = "What a correlation or a filter calls the rule."
+code = "What a correlation or a filter calls the rule. A UUID also names a rule that has it as its `name`, where pySigma looks among the ids alone."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#related-rules"
 

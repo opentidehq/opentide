@@ -2099,7 +2099,7 @@ mod tests {
         );
     }
 
-    /// As Python's `\w` has it, which is not what Unicode calls alphabetic: a vowel's sign is a
+    /// As `\w` of pySigma's regular expressions has it, which is not what Unicode calls alphabetic: a vowel's sign is a
     /// mark.
     #[test]
     fn a_letter_or_a_number_is_one_of_any_script() {

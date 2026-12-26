@@ -552,7 +552,7 @@ impl<T: Value> Choice<T> {
         }
     }
 
-    /// One of these, two or more. How it is read is [`crate::made::several`].
+    /// One of these, two or more. How it is read is `crate::made::several`.
     #[must_use]
     #[verus_spec(r =>
         ensures

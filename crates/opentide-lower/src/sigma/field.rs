@@ -287,9 +287,13 @@ fn signature(s: &Session<'_>, name: &str) -> Option<&'static Signature> {
     }
 }
 
-/// The box of an entry with an error: its modifiers, or what is wrong with its value.
-// unproved(no-promise): the name of a box is for a person, and `meaning` takes any
-#[verus_spec]
+/// The box of an entry with an error: its last modifier, or its value where it has none.
+#[verus_spec(r =>
+    ensures
+        r.1 is Unsupported,
+        r.0@ == "value"@ || exists|i: int|
+            0 <= i < f.modifiers@.len() && #[trigger] f.modifiers@[i].text@ == r.0@,
+)]
 fn fault(f: &Field) -> Cannot {
     match f.modifiers.last() {
         Some(last) => unsupported(&last.text),

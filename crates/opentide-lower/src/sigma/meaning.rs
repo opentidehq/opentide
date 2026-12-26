@@ -1938,9 +1938,10 @@ pub open spec fn is_hex(c: char) -> bool {
     '0' <= c <= '9' || 'a' <= c <= 'f'
 }
 
-/// The UUID that a text writes, as its 32 digits in lower case: Python's `uuid.UUID` drops the
-/// braces at the ends and then every `-`, and takes the digits in either case. It drops `urn:` and
-/// `uuid:` too, which are not read here.
+/// The UUID that a text writes, as its 32 digits in lower case. pySigma reads ids with
+/// `uuid.UUID`, which drops the braces at the ends and then every `-`, and takes the digits in
+/// either case. It also takes `urn:`, `uuid:`, `0x`, `_`, a sign, spaces at the ends and digits
+/// outside ASCII, which are not read here: such an id is only that of a rule that writes the same.
 pub open spec fn uuid_of(text: Text) -> Option<Text> {
     let digits = unhyphened(unbraced(text));
     if digits.len() == 32 && forall|i: int| 0 <= i < digits.len() ==> is_hex(#[trigger] digits[i]) {
@@ -1985,8 +1986,8 @@ pub open spec fn filter_condition(q: Asked, f: Filter, i: int) -> May {
 
 /// What a filter says of an event: its condition. The specification says only that `rules` are
 /// those "where to add the filter"; pySigma writes `(rule) and (filter)`. No source says how a list
-/// of conditions of a filter joins, and pySigma refuses one: that, like none, is a question to the
-/// product.
+/// of conditions of a filter joins, and pySigma refuses even a list of one, which is
+/// read as its condition here: several, like none, are a question to the product.
 pub open spec fn filter_says(q: Asked, f: Filter) -> May {
     if f.conditions.of@.len() == 1 {
         filter_condition(q, f, 0)
