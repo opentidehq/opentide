@@ -113,8 +113,8 @@ pub type Stage = spec_fn(Ground, Events, Events) -> bool;
 /// What the stages so far may have given, in a run.
 pub type May = spec_fn(Ground, Events) -> bool;
 
-/// Whether one event may stand before another, in a run.
-pub type By = spec_fn(Ground, Event, Event) -> bool;
+/// Whether one row may stand before another, in a run.
+pub type By = spec_fn(Ground, Record, Record) -> bool;
 
 /// A flow, but for its plan.
 pub ghost struct Shape {
@@ -136,20 +136,24 @@ pub open spec fn arranged(of: Events, order: Seq<int>) -> Events {
     order.map_values(|i: int| of[i])
 }
 
-/// Whether an order puts no event behind one that has to stand after it.
-pub open spec fn in_turn(g: Ground, by: By, of: Events, order: Seq<int>) -> bool {
-    &&& is_order(order, of.len())
+/// Whether an order puts no row behind one that has to stand after it.
+pub open spec fn in_turn(g: Ground, by: By, rows: Table, order: Seq<int>) -> bool {
+    &&& is_order(order, rows.len())
     &&& forall|i: int, j: int|
-        0 <= i < j < order.len() ==> by(g, of[#[trigger] order[i]], of[#[trigger] order[j]])
+        0 <= i < j < order.len() ==> by(
+            g,
+            rows[#[trigger] order[i]].row,
+            rows[#[trigger] order[j]].row,
+        )
 }
 
 /// Whether the rows of a table are events that the stages so far may give, in every
 /// order they may stand in, of which there is one.
 pub open spec fn sits(g: Ground, s: Shape, may: May, rows: Table) -> bool {
     &&& forall|i: int| 0 <= i < rows.len() ==> sound(g, s.query, s.cols, (#[trigger] rows[i]).row)
-    &&& exists|order: Seq<int>| #[trigger] in_turn(g, s.by, events(g, s, rows), order)
+    &&& exists|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order)
     &&& forall|order: Seq<int>| #[trigger]
-        in_turn(g, s.by, events(g, s, rows), order) ==> may(g, arranged(events(g, s, rows), order))
+        in_turn(g, s.by, rows, order) ==> may(g, arranged(events(g, s, rows), order))
 }
 
 /// Whether a plan of a draft is a flow of this shape: it gives a table in every run,
@@ -167,8 +171,21 @@ pub open spec fn behind(may: May, stage: Stage) -> May {
 }
 
 // ---- Orders
+/// Whether one event may stand before another, in a run.
+pub type Before = spec_fn(Ground, Event, Event) -> bool;
+
+/// Whether rows that stand in one order are events that stand in the other.
+pub open spec fn stands_as(s: Shape, by: By, is: Before) -> bool {
+    forall|g: Ground, a: Record, b: Record| #[trigger]
+        by(g, a, b) && sound(g, s.query, s.cols, a) && sound(g, s.query, s.cols, b) ==> is(
+            g,
+            event_of(g, s.query, s.cols, a),
+            event_of(g, s.query, s.cols, b),
+        )
+}
+
 /// The first `n` of the events in an order: `rows::first_of`, with the order apart.
-pub open spec fn firsts(by: By, n: nat) -> Stage {
+pub open spec fn firsts(by: Before, n: nat) -> Stage {
     |g: Ground, before: Events, after: Events|
         super::stages::rows::first_of(before, |a: Event, b: Event| by(g, a, b), n, after)
 }
@@ -185,6 +202,7 @@ proof fn lemma_first_sits(
     g: Ground,
     s: Shape,
     by: By,
+    is: Before,
     may: May,
     rows: Table,
     found: Seq<int>,
@@ -192,44 +210,36 @@ proof fn lemma_first_sits(
 )
     requires
         sits(g, s, may, rows),
-        in_turn(g, by, events(g, s, rows), found),
+        stands_as(s, by, is),
+        in_turn(g, by, rows, found),
     ensures
-        sits(
-            g,
-            Shape { by, ..s },
-            behind(may, firsts(by, n)),
-            first_in(rows, found, n),
-        ),
+        sits(g, Shape { by, ..s }, behind(may, firsts(is, n)), first_in(rows, found, n)),
 {
-    let stage = firsts(by, n);
+    let stage = firsts(is, n);
     let t = Shape { by, ..s };
     let out = first_in(rows, found, n);
     let m = out.len();
     let len = rows.len();
     let (all, few) = (events(g, s, rows), events(g, t, out));
-    assert forall|i: int| 0 <= i < m implies sound(
-        g,
-        t.query,
-        t.cols,
-        (#[trigger] out[i]).row,
-    ) by {
+    assert forall|i: int| 0 <= i < m implies out[i] == rows[#[trigger] found[i]] && few[i]
+        == all[found[i]] by {}
+    assert forall|i: int| 0 <= i < m implies sound(g, t.query, t.cols, (#[trigger] out[i]).row) by {
         assert(out[i] == rows[found[i]]);
     }
-    assert forall|i: int| 0 <= i < m implies #[trigger] few[i] == all[found[i]] by {}
     let same = Seq::new(m, |i: int| i);
-    assert(in_turn(g, by, few, same)) by {
+    assert(in_turn(g, by, out, same)) by {
         assert forall|i: int, j: int| 0 <= i < j < m implies by(
             g,
-            few[#[trigger] same[i]],
-            few[#[trigger] same[j]],
+            out[#[trigger] same[i]].row,
+            out[#[trigger] same[j]].row,
         ) by {
-            assert(by(g, all[found[i]], all[found[j]]));
+            assert(by(g, rows[found[i]].row, rows[found[j]].row));
         }
     }
-    let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, all, order);
+    let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
     let before = arranged(all, was);
     assert(may(g, before));
-    assert forall|order: Seq<int>| #[trigger] in_turn(g, by, few, order) implies behind(may, stage)(
+    assert forall|order: Seq<int>| #[trigger] in_turn(g, by, out, order) implies behind(may, stage)(
         g,
         arranged(few, order),
     ) by {
@@ -238,7 +248,7 @@ proof fn lemma_first_sits(
         lemma_moved(found, order, len, m);
         let seen = seen_from(was, turned);
         lemma_seen_from(was, turned, len);
-        let not_after = |a: Event, b: Event| by(g, a, b);
+        let not_after = |a: Event, b: Event| is(g, a, b);
         assert forall|i: int| 0 <= i < len implies before[#[trigger] seen[i]] == all[turned[i]] by {
             assert(was[seen[i]] == turned[i]);
         }
@@ -246,14 +256,17 @@ proof fn lemma_first_sits(
             before[#[trigger] seen[i]],
             before[#[trigger] seen[j]],
         ) by {
-            if j < m {
-                assert(by(g, few[order[i]], few[order[j]]));
-                assert(0 <= order[i] < m && 0 <= order[j] < m);
-            } else if i < m {
-                assert(0 <= order[i] < m);
-                assert(by(g, all[found[order[i]]], all[found[j]]));
-            } else {
-                assert(by(g, all[found[i]], all[found[j]]));
+            assert(0 <= turned[i] < len && 0 <= turned[j] < len);
+            assert(by(g, rows[turned[i]].row, rows[turned[j]].row)) by {
+                if j < m {
+                    assert(by(g, out[order[i]].row, out[order[j]].row));
+                    assert(0 <= order[i] < m && 0 <= order[j] < m);
+                } else if i < m {
+                    assert(0 <= order[i] < m);
+                    assert(by(g, rows[found[order[i]]].row, rows[found[j]].row));
+                } else {
+                    assert(by(g, rows[found[i]].row, rows[found[j]].row));
+                }
             }
         }
         assert(after =~= Seq::new(
@@ -267,17 +280,15 @@ proof fn lemma_first_sits(
         }
         assert(is_order(seen, before.len()));
         assert(super::stages::rows::first_of(before, not_after, n, after));
-        assert(stage(g, before, after));
-        assert(all_alike(after, after));
         assert(may(g, before) && stage(g, before, after) && all_alike(after, after));
         assert(behind(may, stage)(g, after));
     }
-    assert(in_turn(g, t.by, events(g, t, out), same));
+    assert(in_turn(g, t.by, out, same));
 }
 
 /// A `keep` gives the first events in the order that its keys say, whatever the engine
-/// makes of a tie. `by` is that order as the stage says it, and `values` what the keys
-/// read of a row.
+/// makes of a tie. `by` is that order, `is` the same as the stage says it, and `values`
+/// what the keys read of a row.
 pub proof fn lemma_keep_flows(
     j: formal::Json,
     input: formal::Json,
@@ -285,11 +296,13 @@ pub proof fn lemma_keep_flows(
     s: Shape,
     may: May,
     by: By,
+    is: Before,
     n: nat,
     values: spec_fn(Ground, Record) -> Seq<Value>,
 )
     requires
         flows(input, names, s, may),
+        stands_as(s, by, is),
         forall|w: World, p: means::Plan| #[trigger]
             says_plan(j, p) && #[trigger] has_plans(w, names) ==> keeps_by(
                 w,
@@ -305,10 +318,10 @@ pub proof fn lemma_keep_flows(
             j,
             names,
             Shape { by, ..s },
-            behind(may, firsts(by, n)),
+            behind(may, firsts(is, n)),
         ),
 {
-    let stage = firsts(by, n);
+    let stage = firsts(is, n);
     let t = Shape { by, ..s };
     let last = |g: Ground, rows: Table| sits(g, t, behind(may, stage), rows);
     let first = |g: Ground, rows: Table| sits(g, s, may, rows);
@@ -339,18 +352,18 @@ pub proof fn lemma_keep_flows(
             let found = choose|found: Seq<int>| #[trigger]
                 is_order(found, rows.len()) && is_sorted(rows, found, ways, of) && table(w, p, at)
                     == Ok::<Table, Stop>(first_in(rows, found, taken(w.env, count)));
-            assert(in_turn(g, by, events(g, s, rows), found)) by {
+            assert(in_turn(g, by, rows, found)) by {
                 assert forall|i: int, k: int| 0 <= i < k < found.len() implies by(
                     g,
-                    events(g, s, rows)[#[trigger] found[i]],
-                    events(g, s, rows)[#[trigger] found[k]],
+                    rows[#[trigger] found[i]].row,
+                    rows[#[trigger] found[k]].row,
                 ) by {
                     assert(0 <= found[i] < rows.len() && 0 <= found[k] < rows.len());
                     let (a, b) = (rows[found[i]].row, rows[found[k]].row);
                     assert(good(a) && good(b));
                 }
             }
-            lemma_first_sits(g, s, by, may, rows, found, n);
+            lemma_first_sits(g, s, by, is, may, rows, found, n);
         }
     }
     reveal(table_of);
@@ -389,19 +402,15 @@ pub open spec fn keeps_by(
                     as_keys(values(g, a)),
                     as_keys(values(g, b)),
                     keys.len(),
-                ) is After) ==> by(
-                    g,
-                    event_of(g, s.query, s.cols, a),
-                    event_of(g, s.query, s.cols, b),
-                )
+                ) is After) ==> by(g, a, b)
         }
     }
 }
 
-/// Of any two events one may stand before the other, and so on from one to the next.
+/// Of any two rows one may stand before the other, and so on from one to the next.
 pub open spec fn an_order(by: By) -> bool {
-    &&& forall|g: Ground, a: Event, b: Event| #[trigger] by(g, a, b) || by(g, b, a)
-    &&& forall|g: Ground, a: Event, b: Event, c: Event| #[trigger]
+    &&& forall|g: Ground, a: Record, b: Record| #[trigger] by(g, a, b) || by(g, b, a)
+    &&& forall|g: Ground, a: Record, b: Record, c: Record| #[trigger]
         by(g, a, b) && #[trigger] by(g, b, c) ==> by(g, a, c)
 }
 
@@ -437,7 +446,7 @@ proof fn lemma_kept_sits(
     let is = |e: Event| holds(g, e);
     let p = |i: int| 0 <= i < n && is(all[i]);
     let not = |i: int| !p(i);
-    let le = |i: int, j: int| (s.by)(g, all[i], all[j]);
+    let le = |i: int, j: int| (s.by)(g, rows[i].row, rows[j].row);
     assert(a_line(le));
     // Where each row that is kept stood.
     let numbers = Seq::new(n, |i: int| i);
@@ -452,8 +461,8 @@ proof fn lemma_kept_sits(
         }
     }
     let m = out.len();
-    assert forall|k: int| 0 <= k < m implies p(#[trigger] places[k]) && few[k]
-        == all[places[k]] by {
+    assert forall|k: int| 0 <= k < m implies p(#[trigger] places[k]) && out[k]
+        == rows[places[k]] && few[k] == all[places[k]] by {
         assert(places.contains(places[k]));
     }
     assert forall|i: int| 0 <= i < m implies sound(
@@ -464,7 +473,7 @@ proof fn lemma_kept_sits(
     ) by {
         assert(out[i] == rows[places[i]]);
     }
-    let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, all, order);
+    let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
     assert(in_line(was, le));
     assert(was.no_duplicates());
     assert forall|x: int| #[trigger] was.contains(x) <==> 0 <= x < n by {
@@ -500,17 +509,17 @@ proof fn lemma_kept_sits(
         }
     }
     lemma_is_order(first, m);
-    assert(in_turn(g, s.by, few, first)) by {
+    assert(in_turn(g, s.by, out, first)) by {
         assert forall|i: int, j: int| 0 <= i < j < first.len() implies (s.by)(
             g,
-            few[#[trigger] first[i]],
-            few[#[trigger] first[j]],
+            out[#[trigger] first[i]].row,
+            out[#[trigger] first[j]].row,
         ) by {
             assert(le(stay[i], stay[j]));
         }
     }
     // And each is what is left of one that all may stand in.
-    assert forall|order: Seq<int>| #[trigger] in_turn(g, s.by, few, order) implies behind(
+    assert forall|order: Seq<int>| #[trigger] in_turn(g, s.by, out, order) implies behind(
         may,
         only(holds),
     )(g, arranged(few, order)) by {
@@ -527,7 +536,7 @@ proof fn lemma_kept_sits(
                 #[trigger] a[i],
                 #[trigger] a[j],
             ) by {
-                assert((s.by)(g, few[order[i]], few[order[j]]));
+                assert((s.by)(g, out[order[i]].row, out[order[j]].row));
             }
         }
         assert forall|i: int| 0 <= i < lost.len() implies !p(#[trigger] lost[i]) by {
@@ -557,7 +566,7 @@ proof fn lemma_kept_sits(
             }
         }
         lemma_is_order(whole, n);
-        assert(in_turn(g, s.by, events(g, s, rows), whole));
+        assert(in_turn(g, s.by, rows, whole));
         let before = arranged(all, whole);
         assert(may(g, before));
         assert forall|i: int| 0 <= i < whole.len() implies p(#[trigger] whole[i]) == is(
@@ -634,6 +643,17 @@ pub proof fn lemma_filter_flows(
     reveal(table_of);
 }
 
+/// Whether an event is what a stage may make of another, but for the parts of the row
+/// that no field reads.
+pub open spec fn changes(
+    g: Ground,
+    does: spec_fn(Ground, Event, Event) -> bool,
+    before: Event,
+    after: Event,
+) -> bool {
+    exists|made: Event| #[trigger] does(g, before, made) && alike(made, after)
+}
+
 /// A `map` changes each event as the stage says, and no order: `does` is what the
 /// stage may make of one event.
 pub proof fn lemma_map_flows(
@@ -696,49 +716,55 @@ pub proof fn lemma_map_flows(
             let (old, new) = (events(g, s, rows), events(g, t, out));
             assert forall|i: int| 0 <= i < rows.len() implies {
                 &&& sound(g, t.query, t.cols, (#[trigger] out[i]).row)
-                &&& does(g, old[i], new[i])
+                &&& changes(g, does, old[i], new[i])
             } by {
                 assert(good(rows[i].row));
             }
             assert forall|i: int, k: int|
-                0 <= i < rows.len() && 0 <= k < rows.len() implies #[trigger] (t.by)(g, new[i], new[k])
-                == (s.by)(g, old[i], old[k]) by {
+                0 <= i < rows.len() && 0 <= k < rows.len() implies #[trigger] (t.by)(
+                g,
+                out[i].row,
+                out[k].row,
+            ) == (s.by)(g, rows[i].row, rows[k].row) by {
                 assert(good(rows[i].row) && good(rows[k].row));
             }
-            assert forall|order: Seq<int>| #[trigger] in_turn(g, t.by, new, order) implies in_turn(
+            assert forall|order: Seq<int>| #[trigger] in_turn(g, t.by, out, order) implies in_turn(
                 g,
                 s.by,
-                old,
+                rows,
                 order,
             ) && behind(may, stage)(g, arranged(new, order)) by {
                 assert forall|i: int, k: int| 0 <= i < k < order.len() implies (s.by)(
                     g,
-                    old[#[trigger] order[i]],
-                    old[#[trigger] order[k]],
+                    rows[#[trigger] order[i]].row,
+                    rows[#[trigger] order[k]].row,
                 ) by {
                     assert(0 <= order[i] < rows.len() && 0 <= order[k] < rows.len());
-                    assert((t.by)(g, new[order[i]], new[order[k]]));
+                    assert((t.by)(g, out[order[i]].row, out[order[k]].row));
                 }
                 let (before, after) = (arranged(old, order), arranged(new, order));
-                assert(in_turn(g, s.by, events(g, s, rows), order));
+                assert(in_turn(g, s.by, rows, order));
                 assert(may(g, before));
+                let made = Seq::new(
+                    before.len(),
+                    |i: int| choose|e: Event| #[trigger] does(g, before[i], e) && alike(e, after[i]),
+                );
                 assert forall|i: int| 0 <= i < before.len() implies does(
                     g,
                     before[i],
-                    #[trigger] after[i],
-                ) by {
+                    #[trigger] made[i],
+                ) && alike(made[i], after[i]) by {
                     assert(0 <= order[i] < rows.len());
-                    assert(does(g, old[order[i]], new[order[i]]));
+                    assert(changes(g, does, old[order[i]], new[order[i]]));
                 }
-                assert(stage(g, before, after));
-                assert(all_alike(after, after));
+                assert(may(g, before) && stage(g, before, made) && all_alike(made, after));
             }
-            let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, old, order);
-            assert(in_turn(g, t.by, new, was)) by {
+            let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
+            assert(in_turn(g, t.by, out, was)) by {
                 assert forall|i: int, k: int| 0 <= i < k < was.len() implies (t.by)(
                     g,
-                    new[#[trigger] was[i]],
-                    new[#[trigger] was[k]],
+                    out[#[trigger] was[i]].row,
+                    out[#[trigger] was[k]].row,
                 ) by {
                     assert(0 <= was[i] < rows.len() && 0 <= was[k] < rows.len());
                 }
@@ -774,8 +800,9 @@ pub open spec fn maps_by(
         &&& forall|row: Record| #[trigger]
             sound(g, s.query, s.cols, row) ==> {
                 &&& sound(g, t.query, t.cols, to(row))
-                &&& does(
+                &&& changes(
                     g,
+                    does,
                     event_of(g, s.query, s.cols, row),
                     event_of(g, t.query, t.cols, to(row)),
                 )
@@ -783,9 +810,9 @@ pub open spec fn maps_by(
         &&& forall|a: Record, b: Record| #[trigger]
             sound(g, s.query, s.cols, a) && #[trigger] sound(g, s.query, s.cols, b) ==> (t.by)(
                 g,
-                event_of(g, t.query, t.cols, to(a)),
-                event_of(g, t.query, t.cols, to(b)),
-            ) == (s.by)(g, event_of(g, s.query, s.cols, a), event_of(g, s.query, s.cols, b))
+                to(a),
+                to(b),
+            ) == (s.by)(g, a, b)
     }
 }
 
