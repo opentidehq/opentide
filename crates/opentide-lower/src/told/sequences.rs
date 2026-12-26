@@ -40,9 +40,9 @@ use opentide_semantics::words::{Dir, ListKey, MissingKey, PickKind, StepTies};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::lemma_each;
-#[cfg(verus_keep_ghost)]
 use super::windowed::{gathered, has_key, lemma_gathered_once, lemma_whole_keys, ones, values_of};
+#[cfg(verus_keep_ghost)]
+use super::{lemma_each, lemma_is_order};
 
 verus! {
 
@@ -211,7 +211,7 @@ pub open spec fn occurrence(s: SequenceOf, r: Reading, at: Seq<int>) -> Tuple {
 }
 
 /// `each_row` of what never stops is what its numbers give, one after the other.
-broadcast proof fn lemma_each_row_is<T>(
+pub(super) broadcast proof fn lemma_each_row_is<T>(
     n: nat,
     f: spec_fn(int) -> Fate<Seq<T>>,
     of: spec_fn(int) -> Seq<T>,
@@ -1077,7 +1077,7 @@ proof fn lemma_shuffled<T>(e: Env, site: opentide_semantics::env::Site, items: S
     let order = picked(e, site, n);
     assert(is_order(Seq::new(n, |i: int| i), n));
     assert(is_order(order, n));
-    lemma_order_holds(order, n);
+    lemma_is_order(order, n);
     let out = shuffled(e, site, items);
     assert forall|i: int, j: int| 0 <= i < out.len() && 0 <= j < out.len() && i != j implies out[i]
         != out[j] by {
@@ -1094,38 +1094,6 @@ proof fn lemma_shuffled<T>(e: Env, site: opentide_semantics::env::Site, items: S
             let i = choose|i: int| 0 <= i < order.len() && order[i] == g;
             assert(out[i] == x);
         }
-    }
-}
-
-/// An order of `n` things holds each of their numbers once.
-proof fn lemma_order_holds(s: Seq<int>, n: nat)
-    requires
-        is_order(s, n),
-    ensures
-        s.no_duplicates(),
-        forall|j: int| 0 <= j < n ==> #[trigger] s.contains(j),
-{
-    assert forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s.len() && i != j implies s[i]
-        != s[j] by {
-        if i < j {
-            assert(s[i] != s[j]);
-        } else {
-            assert(s[j] != s[i]);
-        }
-    }
-    s.unique_seq_to_set();
-    let all = vstd::set_lib::set_int_range(0, n as int);
-    vstd::set_lib::lemma_int_range(0, n as int);
-    assert(s.to_set().subset_of(all)) by {
-        assert forall|x: int| #[trigger] s.to_set().contains(x) implies all.contains(x) by {
-            let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
-            assert(0 <= s[i] < n);
-        }
-    }
-    vstd::set_lib::lemma_subset_equality(s.to_set(), all);
-    assert forall|j: int| 0 <= j < n implies #[trigger] s.contains(j) by {
-        assert(all.contains(j));
-        assert(s.to_set().contains(j));
     }
 }
 
