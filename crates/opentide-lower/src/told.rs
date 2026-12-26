@@ -82,6 +82,8 @@ pub mod fields;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
 #[cfg(verus_keep_ghost)]
+pub mod joined;
+#[cfg(verus_keep_ghost)]
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
