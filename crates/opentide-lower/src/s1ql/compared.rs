@@ -17,7 +17,7 @@ use super::kind::{Kind, kind_of, number, too_long, written};
 use super::meaning::{self, Asked};
 use super::place::Lower;
 use crate::form::{Constant, Op, Predicate, Term, Why};
-use crate::placed::{literal, present, put, term};
+use crate::placed::{any, both, literal, not, present, put, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{true_when, value_in, worth};
 use crate::words::{Dialect, Span, Truth};
@@ -257,8 +257,8 @@ impl Lower<'_, '_> {
         }
         let left = of.term.again();
         // Two times are compared as they are.
-        let both = matches!(of.kind, Some(Kind::Time)) && matches!(kind, Some(Kind::Time));
-        let (left, value) = if both {
+        let both_times = matches!(of.kind, Some(Kind::Time)) && matches!(kind, Some(Kind::Time));
+        let (left, value) = if both_times {
             (left, value)
         } else {
             (
@@ -266,15 +266,27 @@ impl Lower<'_, '_> {
                 self.computed(kind, value, at),
             )
         };
-        let negated = matches!(sign, Sign::Ne);
-        let missing = if negated { Truth::True } else { Truth::False };
-        let test = Predicate::test(left, self.op(sign), vec![value], missing);
-        let test = match sign {
-            Sign::Eq => test.both_missing(Truth::True),
-            Sign::Ne => test.negated().both_missing(Truth::False),
-            _ => test,
-        };
-        put(self.s, test, at)
+        let values = vec![value.again()];
+        let test = Predicate::test(left.again(), self.op(sign), values, Truth::False);
+        let test = put(self.s, test, at);
+        if !matches!(sign, Sign::Eq | Sign::Ne) {
+            return test;
+        }
+        // "Two absent ones are equal."
+        let a_absent = self.absent(left, at);
+        let b_absent = self.absent(value, at);
+        let absent = both(self.s, a_absent, b_absent, at);
+        let equal = any(self.s, vec![test, absent], at);
+        if matches!(sign, Sign::Ne) {
+            return not(self.s, equal, at);
+        }
+        equal
+    }
+
+    /// Whether a value is absent.
+    fn absent(&self, of: Term, at: ByteSpan) -> Predicate {
+        let is = present(self.s, of, at);
+        not(self.s, is, at)
     }
 
     /// A comparison of a subject. `value` is what an expression has that it is with.
