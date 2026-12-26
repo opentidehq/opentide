@@ -293,9 +293,9 @@ opentide-cli = 1
 opentide-connectors = 1
 opentide-cql = 37
 opentide-esql = 20
-opentide-falco = 17
+opentide-falco = 20
 opentide-kql = 9
-opentide-lower = 18
+opentide-lower = 28
 opentide-spl = 1
 
 # Source files of the verified crates that hold no proof and carry no
