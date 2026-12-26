@@ -18,9 +18,7 @@ use super::super::correlation::says::{correlates, finds};
 use super::super::detection::{joins, together};
 use super::{Rules, all_lowered, may_name, named_of};
 use crate::form::{Boxed, Plan, Value as _};
-use crate::made::nodes::{
-    is_node, lemma_box_says, lemma_ref_says, lemma_union_says,
-};
+use crate::made::nodes::{is_node, lemma_box_says, lemma_ref_says, lemma_union_says};
 use crate::made::{dressed, each, lemma_dressed_plan, lemma_under, module_says, says_plan};
 use crate::words::{BoxRows, Dialect};
 use opentide_sigma::rule::{Correlation, Document, File, Word};
@@ -185,15 +183,7 @@ pub(super) proof fn lemma_one_more_plan(
         find_from(all, word, 0) == Some(n),
         forall|k: int| 0 <= k < plans.len() ==> (#[trigger] named_of(all, plans)[k]).1 != n,
         forall|p: means::Plan| #[trigger]
-            says_plan(plan, p) ==> is_lowered(
-                all,
-                dialect,
-                named_of(all, plans),
-                path,
-                n,
-                true,
-                p,
-            ),
+            says_plan(plan, p) ==> is_lowered(all, dialect, named_of(all, plans), path, n, true, p),
     ensures
         all_lowered(all, dialect, plans.push((name, plan))),
         named_of(all, plans.push((name, plan))) == named_of(all, plans).push((name, n)),
@@ -232,7 +222,8 @@ pub(super) proof fn lemma_one_more_plan(
             assert(named.take(k) =~= before);
             assert forall|p: means::Plan| #[trigger] says_plan(has[k].1, p) implies exists|
                 way: Seq<int>,
-            | #[trigger] is_lowered(all, dialect, named.take(k), way, named[k].1, true, p) by {
+            | #[trigger]
+                is_lowered(all, dialect, named.take(k), way, named[k].1, true, p) by {
                 assert(is_lowered(all, dialect, named.take(k), path, named[k].1, true, p));
             }
         }
@@ -287,12 +278,7 @@ pub(super) proof fn lemma_union_read(j: formal::Json, parts: Seq<Plan>, p: means
 }
 
 /// A box over some plans, with nothing else said of it, is read as its call over them.
-proof fn lemma_box_over(
-    of: Boxed,
-    parts: Seq<Plan>,
-    j: formal::Json,
-    p: means::Plan,
-)
+proof fn lemma_box_over(of: Boxed, parts: Seq<Plan>, j: formal::Json, p: means::Plan)
     requires
         of.reads is None,
         of.same_answer is None,
@@ -333,7 +319,6 @@ proof fn lemma_box_over(
 }
 
 // ---- the whole file: `file` ----
-
 /// Whether each of some plans has what the rule at its place raises.
 pub(super) open spec fn all_raise(
     all: Seq<Document>,
@@ -493,7 +478,6 @@ pub(super) proof fn lemma_book(
 }
 
 // ---- the plan of a correlation: `correlation::lower` ----
-
 /// The words of the correlation being lowered are ones that its rule names.
 pub(in crate::sigma) proof fn lemma_named_here(
     rules: Rules<'_>,
@@ -633,8 +617,7 @@ pub(in crate::sigma) proof fn lemma_found_is_of(
         finds(rules_of(all), of, inner, drafts, made),
         dressed(r, made.formal()),
     ensures
-        forall|p: means::Plan| #[trigger]
-            says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
+        forall|p: means::Plan| #[trigger] says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
 {
     let said = rules_of(all);
     assert forall|p: means::Plan| #[trigger] says_plan(r, p) implies is_of(
@@ -673,8 +656,7 @@ pub(in crate::sigma) proof fn lemma_none_is_of(
         !has_meaning(rules_of(all), of),
         forall|p: means::Plan| #[trigger] says_plan(r, p) ==> is_a_question(p),
     ensures
-        forall|p: means::Plan| #[trigger]
-            says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
+        forall|p: means::Plan| #[trigger] says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
 {
     assert forall|p: means::Plan| #[trigger] says_plan(r, p) implies is_of(
         all,
@@ -708,8 +690,8 @@ pub(in crate::sigma) proof fn lemma_boxed_is_of(
         drafts.len() == of.rules@.len(),
         others.len() == drafts.len(),
         others.len() > 0,
-        forall|i: int| 0 <= i < others.len() ==> (#[trigger] others[i]).formal()
-            == drafts[i].formal(),
+        forall|i: int|
+            0 <= i < others.len() ==> (#[trigger] others[i]).formal() == drafts[i].formal(),
         !has_meaning(rules_of(all), of),
         call.reads is None,
         call.same_answer is None,
@@ -721,8 +703,7 @@ pub(in crate::sigma) proof fn lemma_boxed_is_of(
         ),
         dressed(r, boxed),
     ensures
-        forall|p: means::Plan| #[trigger]
-            says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
+        forall|p: means::Plan| #[trigger] says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
 {
     assert forall|p: means::Plan| #[trigger] says_plan(r, p) implies is_of(
         all,

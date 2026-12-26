@@ -40,8 +40,7 @@ use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use read::{
     all_raise, lemma_book, lemma_found, lemma_lowered_wider, lemma_named_grows,
-    lemma_one_more_main, lemma_one_more_plan, lemma_ref_read, lemma_stands_wider,
-    lemma_union_read,
+    lemma_one_more_main, lemma_one_more_plan, lemma_ref_read, lemma_stands_wider, lemma_union_read,
 };
 
 /// How many correlations may name one another in a chain. Past it, the next is a box.
@@ -67,10 +66,7 @@ verus! {
 
 /// The plans that a session has names for, each with the rule it is of. A plan has the name that
 /// a correlation has for its rule, after `rule::`.
-pub(super) open spec fn named_of(
-    all: Seq<Document>,
-    plans: Seq<(Text, formal::Json)>,
-) -> Named {
+pub(super) open spec fn named_of(all: Seq<Document>, plans: Seq<(Text, formal::Json)>) -> Named {
     plans.map_values(
         |m: (Text, formal::Json)|
             (
@@ -104,6 +100,10 @@ pub(super) open spec fn all_lowered(
         }
 }
 
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "what uses the name is ghost, which a normal build has none of"
+)]
 impl<'r> Rules<'r> {
     /// The documents by their names.
     pub(super) closed spec fn by_names(self) -> Names<'r> {
@@ -150,8 +150,8 @@ impl<'r> Rules<'r> {
 
 /// Whether all of some documents are detection rules and filters.
 pub(super) open spec fn is_alone(of: Seq<Document>) -> bool {
-    forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).action is None && !(
-    of[i].what is Correlation)
+    forall|i: int|
+        0 <= i < of.len() ==> (#[trigger] of[i]).action is None && !(of[i].what is Correlation)
 }
 
 /// Whether a word is one that the rule being lowered names, or no rule is.
@@ -360,6 +360,7 @@ impl<'r> Rules<'r> {
                     p,
                 ),
     )]
+    #[expect(clippy::too_many_lines, reason = "most are its proof")]
     fn alerts(&mut self, session: &mut Session<'_>, n: usize) -> Plan {
         proof_decl! { let ghost (was, had) = (*self, session.named()); }
         let plan = self.rows(session, n, false);
@@ -566,6 +567,7 @@ impl<'r> Rules<'r> {
                 ),
         decreases deep() + 2 - old(self).path().len(), 1int,
     )]
+    #[expect(clippy::too_many_lines, reason = "most are its proof")]
     pub(super) fn reference(&mut self, session: &mut Session<'_>, word: &Word) -> Plan {
         proof_decl! { let ghost (was, had) = (*self, session.named()); }
         let mut name = "rule::".to_owned();

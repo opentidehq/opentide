@@ -20,19 +20,19 @@ use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::book::{correlation_at, deep, is_of};
+#[cfg(verus_keep_ghost)]
 use super::correlated::{fields_of, has_meaning, looks_near, seconds, span};
 use super::detection::joined;
-use super::rules::{Rules, question};
+use super::names::Names;
 #[cfg(verus_keep_ghost)]
 use super::rules::read::{
-    lemma_boxed_is_of, lemma_found_is_of, lemma_named_here, lemma_none_is_of,
-    lemma_one_more_input, stand_for_first,
+    lemma_boxed_is_of, lemma_found_is_of, lemma_named_here, lemma_none_is_of, lemma_one_more_input,
+    stand_for_first,
 };
+use super::rules::{Rules, question};
 #[cfg(verus_keep_ghost)]
 use super::rules::{goes_on, may_name, named_of};
-#[cfg(verus_keep_ghost)]
-use super::book::{correlation_at, deep, is_of};
-use super::names::Names;
 use super::unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -138,7 +138,6 @@ spec fn inner_of(rules: super::correlated::Rules, of: Correlation, n: int) -> Op
 
 // The three parts of [`are_once`], by names of their own: the loop of [`once_each`] takes them one
 // at a time, for together their quantifiers call each other up.
-
 /// Whether each of those kept is a word of the list.
 spec fn each_is_of(once: Seq<&Word>, of: Seq<Word>) -> bool {
     forall|i: int| 0 <= i < once.len() ==> of.contains(*#[trigger] once[i])
@@ -249,8 +248,7 @@ proof fn lemma_new_has_one(once: Seq<&Word>, of: Seq<Word>, word: &Word)
         if i < of.len() {
             assert(all[i] == of[i]);
             assert(has_text(once, of[i].text@));
-            let j = choose|j: int|
-                0 <= j < once.len() && (#[trigger] once[j]).text@ == of[i].text@;
+            let j = choose|j: int| 0 <= j < once.len() && (#[trigger] once[j]).text@ == of[i].text@;
             assert(now[j] == once[j]);
         } else {
             assert(now[once.len() as int] == word);
