@@ -367,10 +367,14 @@ fn check_value(
     let text = query.text(range);
     let name = &row.name;
     // A keyword (`kind=where`) the parser has refused already, in general terms:
-    // what the option takes says more.
+    // what the option takes says more, in the same place of the list, whose
+    // first is the syntax error.
     let mut wrong = |d: Diagnostic| {
-        out.retain(|o| o.code != codes::KQL_PARSE_ERROR || o.range != d.range);
-        out.push(d);
+        let refused = |o: &&mut Diagnostic| o.code == codes::KQL_PARSE_ERROR && o.range == d.range;
+        match out.iter_mut().find(refused) {
+            Some(o) => *o = d,
+            None => out.push(d),
+        }
     };
     let what = match row.kind.as_deref() {
         Some("enum") => {

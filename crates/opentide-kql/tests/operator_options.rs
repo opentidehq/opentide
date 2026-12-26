@@ -429,6 +429,15 @@ const CASES: &[(&str, &str)] = &[
         "T | render timechart kind=bogus",
         "`bogus` is not a value of `render kind`",
     ),
+    // The check of `render` finds something before the option: the error stays.
+    (
+        "T | render timechart kind=by",
+        "`by` is not a value of `render kind`",
+    ),
+    (
+        "T | render timechart accumulate=by",
+        "`render accumulate` takes `true` or `false`, not `by`",
+    ),
     ("T | render timechart accumulate=true", ""),
     (
         "T | render timechart accumulate=bogus",
