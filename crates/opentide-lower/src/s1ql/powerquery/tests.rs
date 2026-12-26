@@ -388,7 +388,7 @@ fn a_join_puts_queries_together_on_their_keys() {
         let hunt = Hunt {
             at: ByteSpan::new(0, q.len()),
             start: Start::Join(Join {
-                at: span(q, &q[2..]),
+                at: span(q, q.trim_start_matches("| ")),
                 keeps,
                 every,
                 queries: vec![

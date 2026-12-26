@@ -214,10 +214,10 @@ impl Making<'_, '_> {
     /// again, or it has none to read.
     // unproved(pending #5247): a hunt's stages come next
     fn table_wide(&mut self, of: &Window, found: &[Term]) -> Option<Aggregate> {
-        let value = match &of.of {
-            Some(part) => Some(self.computed(part, found)),
-            None => None,
-        };
+        let mut value = None;
+        if let Some(part) = &of.of {
+            value = Some(self.computed(part, found));
+        }
         if let Some(value) = &value
             && size(value.draft()) > MOST_COPIED
         {
