@@ -52,6 +52,8 @@ use crate::told::{gives, worth};
 #[cfg(verus_keep_ghost)]
 mod alike;
 #[cfg(verus_keep_ghost)]
+mod node;
+#[cfg(verus_keep_ghost)]
 mod shape;
 mod tidy;
 #[cfg(verus_keep_ghost)]

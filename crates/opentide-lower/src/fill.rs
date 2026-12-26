@@ -161,7 +161,7 @@ pub open spec fn parts_to(t: formal::Json, n: nat) -> nat
 }
 
 /// More of them are made of no fewer.
-proof fn lemma_more(t: formal::Json, m: nat, n: nat)
+pub(crate) proof fn lemma_more(t: formal::Json, m: nat, n: nat)
     requires
         m <= n <= breadth(t),
     ensures
