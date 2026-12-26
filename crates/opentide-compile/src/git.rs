@@ -4998,6 +4998,38 @@ mod tests {
     }
 
     #[test]
+    fn applied_exclusions_hidden_by_an_ignore_file_are_named_with_their_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(exclusions_ignore(root, &no_env), None);
+        std::fs::write(
+            root.join(".gitignore"),
+            "target/\n.opentide/states/exclusions/\n",
+        )
+        .unwrap();
+        let rule = exclusions_ignore(root, &no_env).unwrap();
+        assert_eq!(
+            rule.describe(),
+            ".gitignore:2: .opentide/states/exclusions/"
+        );
+    }
+
+    /// Only a hyphenated uuid names a rule: not the 32-digit form, and not 36
+    /// characters of its alphabet that are no uuid.
+    #[test]
+    fn a_text_names_only_its_hyphenated_uuids() {
+        let text = format!(
+            "uuid: 0A0A0A0A-1111-4222-8333-444444444444\n\
+             simple: 0a0a0a0a111142228333444444444444\nrule: {}\n",
+            "-".repeat(36)
+        );
+        assert_eq!(
+            uuids(&text),
+            BTreeSet::from(["0a0a0a0a-1111-4222-8333-444444444444".to_owned()])
+        );
+    }
+
+    #[test]
     fn rule_paths_with_multi_byte_folders() {
         // #1946: the folder is split off, never sliced by byte.
         let changed = vec![

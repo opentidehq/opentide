@@ -4476,3 +4476,187 @@ fn a_clean_filter_from_the_environment_is_applied() {
     write(&root, "rules/a.yaml", "abd\n");
     assert_eq!(differing(&root, &env, &folder), ["rules/a.yaml"]);
 }
+
+/// The tip of the default branch is the one commit `retire-staging` reads its
+/// facts from.
+#[test]
+fn only_the_default_branch_tip_is_the_head_retirement_reads() {
+    let h = history();
+    let env = |name: &str| (name == git::DEFAULT_BRANCH_ENV).then(|| "main".to_owned());
+    let tip = "refs/remotes/origin/main";
+    git_cmd(&h.root, &["update-ref", tip, &h.m]);
+    assert_eq!(git::head_is_default_tip(&h.root, &env), Ok(()));
+    git_cmd(&h.root, &["update-ref", tip, &h.b]);
+    assert_eq!(
+        git::head_is_default_tip(&h.root, &env),
+        Err(format!(
+            "HEAD is {}, not the default-branch tip {tip} ({}): check out the default branch",
+            h.m, h.b
+        ))
+    );
+}
+
+#[test]
+fn a_merged_pull_request_is_the_events_own_number_marked_merged() {
+    let dir = tempfile::tempdir().unwrap();
+    let event = dir.path().join("event.json");
+    let env = |name: &str| (name == "GITHUB_EVENT_PATH").then(|| event.display().to_string());
+    // No event file to read.
+    assert!(!git::github_pull_request_merged(&env, 12));
+    let merged = |text: &str| {
+        std::fs::write(&event, text).unwrap();
+        git::github_pull_request_merged(&env, 12)
+    };
+    assert!(merged(r#"{"pull_request":{"number":12,"merged":true}}"#));
+    assert!(!merged(r#"{"pull_request":{"number":12,"merged":false}}"#));
+    assert!(!merged(r#"{"pull_request":{"number":13,"merged":true}}"#));
+    assert!(!merged(r#"{"pull_request":{"number":12}}"#));
+    assert!(!merged(r#"{"number":12,"merged":true}"#));
+}
+
+/// A repository on `main` whose one commit holds `a.yaml` with `text`.
+fn one_file_repository(text: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.yaml", text);
+    commit(&root, "one");
+    (dir, root)
+}
+
+/// What the lifetime base of `root` holds of its `a.yaml`.
+fn base_text(root: &Path) -> opentide_workspace::validate::Committed {
+    git::base_revision(root, &|_| None)
+        .expect("a base")
+        .file(&root.join("a.yaml"))
+}
+
+/// One thread reads the base of one repository after another.
+#[test]
+fn each_repositorys_lifetime_base_is_read_from_that_repository() {
+    use opentide_workspace::validate::Committed;
+    let (_one, first) = one_file_repository("one\n");
+    let (_two, second) = one_file_repository("two\n");
+    assert_eq!(base_text(&first), Committed::Text("one\n".to_owned()));
+    assert_eq!(base_text(&second), Committed::Text("two\n".to_owned()));
+}
+
+/// A base is kept for each workspace: another workspace's does not evict it.
+#[test]
+fn a_lifetime_base_is_kept_while_another_workspaces_is_read() {
+    use opentide_workspace::validate::Committed;
+    let (_one, first) = one_file_repository("one\n");
+    let (_two, second) = one_file_repository("two\n");
+    assert_eq!(base_text(&first), Committed::Text("one\n".to_owned()));
+    assert_eq!(base_text(&second), Committed::Text("two\n".to_owned()));
+    // The object is gone, so only the kept base still has its text.
+    let object = git_cmd(&first, &["rev-parse", "HEAD:a.yaml"]);
+    remove_object(&first, &object);
+    assert_eq!(base_text(&first), Committed::Text("one\n".to_owned()));
+}
+
+/// An exclusion's longest lifetime counts from the date of HEAD, not of the
+/// base it is compared with.
+#[test]
+fn a_lifetime_base_carries_the_head_commits_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.yaml", "one\n");
+    commit_at(&root, "base", 19_000 * 86_400);
+    git_cmd(&root, &["switch", "-q", "-c", "feature"]);
+    write(&root, "a.yaml", "two\n");
+    commit_at(&root, "head", 19_500 * 86_400);
+    let base = git::base_revision(&root, &|_| None).expect("main");
+    assert_eq!(base.head_date(), jiff::civil::date(2023, 5, 23));
+}
+
+#[test]
+fn a_head_commit_dated_at_the_epoch_has_no_head_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.yaml", "one\n");
+    commit_at(&root, "epoch", 0);
+    assert_eq!(git::head_date(&root, &|_| None), None);
+    write(&root, "a.yaml", "two\n");
+    commit_at(&root, "a second later", 1);
+    assert_eq!(
+        git::head_date(&root, &|_| None),
+        Some(jiff::civil::date(1970, 1, 1))
+    );
+}
+
+/// `validate` and the language server read the base by the process's own
+/// variables. The branch is `development`: the one this repository's CI names,
+/// and the first name tried outside CI.
+#[test]
+fn the_lifetime_base_of_the_run_is_the_merge_base() {
+    use opentide_workspace::validate::Committed;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "development"]);
+    write(&root, "a.yaml", "one\n");
+    commit(&root, "one");
+    git_cmd(&root, &["switch", "-q", "-c", "feature"]);
+    write(&root, "a.yaml", "two\n");
+    commit(&root, "two");
+    let base = git::lifetime_base(&root).expect("a base");
+    assert_eq!(
+        base.file(&root.join("a.yaml")),
+        Committed::Text("one\n".to_owned())
+    );
+}
+
+/// A folder in another repository is read from that one, also where `GIT_DIR`
+/// names the repository the search starts in.
+#[test]
+fn files_a_second_repository_holds_and_its_work_tree_does_not_are_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for (repository, file) in [("one", "rules/a.yaml"), ("two", "rules/b.yaml")] {
+        let top = root.join(repository);
+        std::fs::create_dir_all(&top).unwrap();
+        git_cmd(&top, &["init", "-q", "-b", "main"]);
+        write(&top, file, "a: 1\n");
+        commit(&top, "all");
+        std::fs::remove_file(top.join(file)).unwrap();
+    }
+    let start = root.join("one");
+    let folders = [root.join("one/rules"), root.join("two/rules")];
+    let left_out = |env: git::Env<'_>| {
+        git::left_out_files(&start, env, &folders, &|_| true)
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect::<Vec<_>>()
+    };
+    let both = [root.join("one/rules/a.yaml"), root.join("two/rules/b.yaml")];
+    assert_eq!(left_out(&|_| None), both);
+    let git_dir = start.join(".git").display().to_string();
+    let named = |name: &str| (name == "GIT_DIR").then(|| git_dir.clone());
+    assert_eq!(left_out(&named), both);
+}
+
+/// A submodule that is not checked out is listed only where a folder asked for
+/// is in it or holds it.
+#[test]
+fn a_submodule_outside_the_folders_is_not_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "rules/a.yaml", "a: 1\n");
+    let head = commit(&root, "rules");
+    let gitlink = format!("160000,{head},vendor/lib");
+    git_cmd(&root, &["update-index", "--add", "--cacheinfo", &gitlink]);
+    git_cmd(&root, &["commit", "-q", "-m", "submodule"]);
+    let left_out = |folder: &str| {
+        git::left_out_files(&root, &|_| None, &[root.join(folder)], &|_| true).unwrap()
+    };
+    assert_eq!(left_out("rules"), []);
+    let submodule = git::LeftOut {
+        path: root.join("vendor/lib"),
+        bytes: None,
+    };
+    assert_eq!(left_out("vendor/lib/rules"), [submodule]);
+}
