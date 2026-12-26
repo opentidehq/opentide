@@ -17,6 +17,8 @@ use super::super::flow::boxes::lemma_no_keys;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::chain::*;
 #[cfg(verus_keep_ghost)]
+use super::super::flow::drops::drop_all;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::fields::{fields_of, may_put, nth, put_says};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::layouts::{columns_of, sets_in, with_all};
@@ -45,6 +47,24 @@ pub(in crate::cql) open spec fn staged(flow: Flow) -> bool {
     &&& flow.cols.layout().elements == Map::<Text, Text>::empty()
     &&& !columns(flow.cols.kept().1).contains("$event"@)
     &&& closed(flow.may())
+}
+
+/// What a stage leaves as it was, or takes away: the names that stand for elements, and
+/// the columns that the rows are ordered by.
+pub(in crate::cql) open spec fn between(was: Flow, is: Flow) -> bool {
+    &&& is.cols.layout().elements == was.cols.layout().elements
+    &&& (is.cols.kept().1 == was.cols.kept().1 || is.cols.kept().1.len() == 0)
+}
+
+/// Dropping columns leaves the names that stand for elements.
+pub(super) proof fn lemma_drops_keep(cols: Layout, names: Seq<Text>)
+    ensures
+        drop_all(cols, names).elements == cols.elements,
+    decreases names.len(),
+{
+    if names.len() > 0 {
+        lemma_drops_keep(cols, names.drop_last());
+    }
 }
 
 } // verus!

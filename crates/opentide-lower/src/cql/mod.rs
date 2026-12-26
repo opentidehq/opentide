@@ -848,15 +848,57 @@ impl Columns {
     }
 }
 
+#[verus_verify]
 impl Columns {
     /// Whether a name can be written: it is no element of an array that is one
     /// column, and not that array, whose elements would then be lost.
+    #[verus_spec(r =>
+        ensures
+            r == steps::writable(self.layout(), name@),
+    )]
     fn free(&self, name: &str) -> bool {
-        let within = |list: &String| {
-            name.strip_prefix(list.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('['))
-        };
-        !name.is_empty() && !self.lists.list().iter().any(within)
+        let all = names::chars_of(name);
+        if all.is_empty() {
+            return false;
+        }
+        let lists = self.lists.list();
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= lists@.len(),
+                all@ == name@,
+                names::texts_of(lists@).to_set() == self.lists_named(),
+                forall|i: int| 0 <= i < next ==> !names::is_part(name@, (#[trigger] lists@[i])@),
+            decreases lists@.len() - next,
+        ))]
+        while next < lists.len() {
+            if names::part_of(&all, &lists[next]) {
+                proof! {
+                    let list = lists@[next as int]@;
+                    lemma_columns_of(self.lists_named(), list);
+                    assert(names::texts_of(lists@)[next as int] == list);
+                    assert(self.lists_named().contains(list));
+                    assert(name@.take(list.len() as int) == list);
+                }
+                return false;
+            }
+            next += 1;
+        }
+        proof! {
+            assert forall|k: int| #![trigger name@.take(k)]
+                0 <= k <= name@.len() && (k == name@.len() || name@[k] == '[')
+                implies !self.layout().lists.contains(meaning::column_of(name@.take(k))) by {
+                let part = name@.take(k);
+                lemma_columns_of(self.lists_named(), part);
+                if self.lists_named().contains(part) {
+                    assert(names::texts_of(lists@).contains(part));
+                    let i = choose|i: int| 0 <= i < lists@.len() && names::texts_of(lists@)[i] == part;
+                    assert(lists@[i]@ == part);
+                    assert(names::is_part(name@, lists@[i]@));
+                }
+            }
+        }
+        true
     }
 }
 

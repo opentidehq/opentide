@@ -36,6 +36,8 @@ use super::{Flow, Lowerer};
 
 mod assigns;
 mod boxes;
+#[cfg(verus_keep_ghost)]
+pub(super) use boxes::{lemma_writable_set, writable};
 mod chain;
 mod defaults;
 mod drops;
@@ -174,6 +176,8 @@ impl Lowerer<'_> {
         ensures
             final(flow).told(self.query@, self.plans()),
             final(flow).may() == flow::behind(old(flow).may(), each_by(assigns(name@, says))),
+            final(flow).cols.kept().1 == old(flow).cols.kept().1,
+            final(flow).cols.layout().elements == old(flow).cols.layout().elements,
     )]
     pub(super) fn set(&self, flow: &mut Flow, at: ByteSpan, name: &str, value: Term, number: bool) {
         let mut number = number;
@@ -226,5 +230,6 @@ impl Lowerer<'_> {
         }
         proof_with! { Ghost(flow::fields::alone(is)), Ghost(assigns(name@, says)) }
         self.put(flow, at, fields, own);
+        proof! { flow::filters::lemma_sets_elements(cols, fields_of(seq![one])); }
     }
 }

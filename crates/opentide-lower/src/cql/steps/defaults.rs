@@ -57,6 +57,8 @@ use super::super::stages::read::columns::*;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, Events, rows};
 use super::super::{DEPTH, Flow, Lowerer};
+#[cfg(verus_keep_ghost)]
+use super::chain::between;
 use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::drops::lemma_columns_of_list;
@@ -479,7 +481,9 @@ impl Lowerer<'_> {
         ensures
             final(self).query == old(self).query,
             final(self).plans() == old(self).plans(),
+            final(self).depth == old(self).depth,
             !r ==> *final(flow) == *old(flow),
+            between(*old(flow), *final(flow)),
             r ==> default_stage(*call) is Some
                 && final(flow).told(final(self).query@, final(self).plans())
                 && final(flow).may() == flow::behind(old(flow).may(), default_stage(*call)->0),
@@ -574,6 +578,7 @@ impl Lowerer<'_> {
                 flow.told(self.query@, self.plans()),
                 flow.may() == flow::behind(start, each_by(made_by(filled_in(next as int)))),
                 flow.cols.layout().lists == layout.lists,
+                between(*old(flow), *flow),
                 forall|i: int| 0 <= i < names@.len() ==> can_set(layout, #[trigger] names@[i]@),
             decreases names@.len() - next,
         ))]

@@ -28,7 +28,7 @@ use super::super::flow::ways::{columns, lemma_by_keys};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, Shape, a_row, answers_rows, fit};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Layout, column_of};
+use super::super::meaning::{Layout, column_of, last_open};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::boxes::{any_events, left_open};
 use super::super::{Columns, Event, Flow, Lowerer};
@@ -51,8 +51,43 @@ pub open spec fn after_any(cols: Layout) -> Layout {
     }
 }
 
-/// The names that a column can be written under: what `settable` answers.
-pub uninterp spec fn writable(cols: Layout, name: Text) -> bool;
+/// Whether a name can be written as a column: it is not empty, and neither it nor what
+/// stands before one of its `[` is an array that is one column.
+pub open spec fn writable(cols: Layout, name: Text) -> bool {
+    &&& name.len() > 0
+    &&& forall|k: int|
+        #![trigger name.take(k)]
+        0 <= k <= name.len() && (k == name.len() || name[k] == '[') ==> !cols.lists.contains(
+            column_of(name.take(k)),
+        )
+}
+
+/// The last `[` of a name is one of its characters.
+proof fn lemma_last_open(name: Text)
+    ensures
+        last_open(name) >= 0 ==> last_open(name) < name.len() && name[last_open(name)] == '[',
+    decreases name.len(),
+{
+    if name.len() > 0 && name.last() != '[' {
+        lemma_last_open(name.drop_last());
+    }
+}
+
+/// A name that can be written is one that a field can be set under.
+pub proof fn lemma_writable_set(cols: Layout, name: Text)
+    requires
+        writable(cols, name),
+    ensures
+        can_set(cols, name),
+{
+    lemma_last_open(name);
+    assert(name.take(name.len() as int) =~= name);
+    assert(!cols.lists.contains(column_of(name.take(name.len() as int))));
+    let at = last_open(name);
+    if at >= 0 {
+        assert(!cols.lists.contains(column_of(name.take(at))));
+    }
+}
 
 /// Some names as the meaning writes them.
 pub open spec fn names_in(of: Seq<String>) -> Seq<Text> {
@@ -482,15 +517,19 @@ fn aggregate_call(call: &Call) -> bool {
 }
 
 /// Whether a field can be written: it is no part of an array that is one column.
-/// Another proof is to say which names those are.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == writable(cols.layout(), name@),
         r ==> can_set(cols.layout(), name@),
 )]
 pub(super) fn settable(cols: &Columns, name: &str) -> bool {
-    cols.free(name)
+    let r = cols.free(name);
+    proof! {
+        if r {
+            lemma_writable_set(cols.layout(), name@);
+        }
+    }
+    r
 }
 
 #[verus_verify]
