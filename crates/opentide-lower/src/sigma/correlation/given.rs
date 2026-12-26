@@ -86,7 +86,9 @@ impl Whole<'_> {
                 return match entry(rules, &aliases[i].fields, &rule.text) {
                     Some(field) => named(field, "correlation.aliases"),
                     // One of the entries can have the other name of a rule that nobody supplied.
-                    None if rules.find(&rule.text).is_none() => {
+                    None if rules.find(&rule.text).is_none()
+                        && has_unknown(rules, &aliases[i].fields) =>
+                    {
                         Err(Not("correlation.aliases", Why::Unresolved))
                     }
                     None => named(&name.text, of),
@@ -492,6 +494,34 @@ fn entry<'a>(rules: &Names<'_>, fields: &'a [(Word, Word)], rule: &str) -> Optio
         i += 1;
     }
     None
+}
+
+/// Whether one of an alias' entries is for a rule that nobody supplied.
+#[verus_spec(r =>
+    ensures
+        r == correlated::has_unknown(rules.said(), fields@),
+)]
+fn has_unknown(rules: &Names<'_>, fields: &[(Word, Word)]) -> bool {
+    proof! { reveal(correlated::has_unknown); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= fields@.len(),
+            forall|j: int|
+                0 <= j < i ==> (rules.said().find)((#[trigger] fields@[j]).0.text@) is Some,
+        decreases fields@.len() - i,
+    ))]
+    while i < fields.len() {
+        if rules.find(&fields[i].0.text).is_none() {
+            proof! {
+                reveal(correlated::has_unknown);
+                assert((rules.said().find)(fields@[i as int].0.text@) is None);
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether a name is one of some words.

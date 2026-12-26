@@ -61,6 +61,8 @@ pub(super) struct Rules<'r> {
     open: Vec<usize>,
     /// Of each document, whether it was lowered.
     used: Vec<bool>,
+    /// The correlations that have a plan which is no box.
+    read: Vec<usize>,
 }
 
 verus! {
@@ -344,6 +346,7 @@ impl<'r> Rules<'r> {
             plans: nones(names.len()),
             open: Vec::new(),
             used: vec![false; names.len()],
+            read: Vec::new(),
         };
         proof! {
             assert(r.path() =~= Seq::<int>::empty());
@@ -359,6 +362,22 @@ impl<'r> Rules<'r> {
     )]
     pub(super) fn names(&self) -> &'r Names<'r> {
         self.names
+    }
+
+    /// The correlation being lowered has a plan which is no box.
+    #[verus_spec(
+        ensures
+            final(self).by_names() == old(self).by_names(),
+            final(self).regexes() == old(self).regexes(),
+            final(self).path() == old(self).path(),
+            forall|n: int| #[trigger] final(self).has(n) == old(self).has(n),
+            forall|plans: Seq<(Text, formal::Json)>|
+                old(self).knows(plans) ==> #[trigger] final(self).knows(plans),
+    )]
+    pub(super) fn has_read(&mut self) {
+        if let Some(&n) = self.open.last() {
+            self.read.push(n);
+        }
     }
 
     /// The parts of `main`: the rows of the mains, then the rows of each rule that `generate`
@@ -792,15 +811,16 @@ impl<'r> Rules<'r> {
                 let why = "only a rule that is a box names this rule";
                 notes.push(Note::Left(document.at, why));
             }
-            if let What::Correlation(of) = &document.what
-                && *used
-            {
+        }
+        // Of a box the whole correlation is asked.
+        for &n in &self.read {
+            if let Some(What::Correlation(of)) = own.get(n).map(|document| &document.what) {
                 let more = correlation::asks_for_more(self.names, of);
                 notes.extend(unread_of(of, more));
             }
         }
         for &(n, at) in left {
-            if self.used[n] {
+            if self.read.contains(&n) {
                 notes.push(Note::Left(at, "`rules` names this rule before"));
             }
         }

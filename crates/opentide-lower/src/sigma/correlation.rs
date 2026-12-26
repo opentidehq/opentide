@@ -415,6 +415,7 @@ pub(super) fn lower(
         Ok(plan) => {
             proof_decl! { let ghost bare = plan; }
             let r = plan.at(at, via);
+            rules.has_read();
             proof! {
                 lemma_found_is_of(docs, named, path, *of, inner, given, bare, r.formal());
             }

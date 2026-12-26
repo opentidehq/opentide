@@ -448,11 +448,13 @@ fn an_alias_says_nothing_of_a_rule_that_nobody_supplied() {
     let unknown = "99999999-ac70-491d-8465-2a65075e0d86";
     let module = of(unknown, "other");
     assert!(boxes(&module).contains(&"correlation.aliases"), "{module}");
-    // Of one that is there its names are known, and so it is of a UUID in another spelling.
+    // Of one that is there its names are known, and so it is of a UUID in another spelling; and an
+    // entry for one that is there is for no other.
     for (rule, entry, field) in [
         ("a", "other", "who"),
         ("a", "5638F7C0-AC70-491D-8465-2A65075E0D86", "u"),
         (unknown, "99999999-AC70-491D-8465-2A65075E0D86", "u"),
+        (unknown, "b", "who"),
     ] {
         let module = of(rule, entry);
         assert!(!boxes(&module).contains(&"correlation.aliases"), "{module}");
@@ -565,4 +567,14 @@ fn what_a_correlation_does_not_read_is_left_out() {
         of("type: temporal_ordered\n  rules: [a, b, c]\n  condition: {gte: 3}"),
         []
     );
+    // Of a box the whole correlation is asked.
+    for boxed in [
+        "type: temporal_ordered\n  rules: [a, b, c]\n  group-by: ['']\n  condition: {gte: 2}",
+        "type: temporal\n  rules: [a, b, c]\n  group-by: ['']\n  condition: {gte: 2, field: v}",
+        "type: temporal_ordered\n  rules: [a, b, a, c]\n  condition: {gte: 2, field: v}",
+        "type: event_count\n  rules: [a, b, c]\n  condition: {field: v}",
+        "type: temporal\n  rules: [a, 5638f7c0-ac70-491d-8465-2a65075e0d86, b, c]\n  group-by: ['']",
+    ] {
+        assert_eq!(of(boxed), [], "{boxed}");
+    }
 }

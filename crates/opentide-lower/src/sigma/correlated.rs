@@ -160,16 +160,26 @@ pub open spec fn entry_from(
     }
 }
 
+/// Whether one of the entries of an alias is for a rule that nobody supplied.
+#[verifier::opaque]
+pub open spec fn has_unknown(rules: Rules, fields: Seq<(Word, Word)>) -> bool {
+    exists|i: int| 0 <= i < fields.len() && (rules.find)((#[trigger] fields[i]).0.text@) is None
+}
+
 /// The field in the events of a rule that a name of the correlation is: "the alias field names […]
 /// are resolved to their respective field names"; a name that is no alias is a field's own. For a
 /// rule that the alias leaves out it is that too, as in pySigma, which renames a field of the rules
 /// that the alias has and groups by the name in every one. Of a rule that nobody supplied nobody
-/// knows that it is left out: an entry can have its other name. No field has the empty name.
+/// knows that it is left out where an entry is for such a rule too, for that can be its other name.
+/// No field has the empty name.
 pub open spec fn resolved(rules: Rules, of: Correlation, name: Text, rule: int) -> Option<Text> {
     let field = match alias_from(of.aliases@, name, 0) {
         Some(alias) => match entry_from(rules, alias.fields@, of.rules@[rule].text@, 0) {
             Some(field) => field,
-            None => if (rules.find)(of.rules@[rule].text@) is Some {
+            None => if (rules.find)(of.rules@[rule].text@) is Some || !has_unknown(
+                rules,
+                alias.fields@,
+            ) {
                 name
             } else {
                 Seq::empty()

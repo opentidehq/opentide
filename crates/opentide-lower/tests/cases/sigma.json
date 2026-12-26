@@ -6688,7 +6688,7 @@
    "correlation::correlation.aliases"
   ],
   "says": "documented",
-  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma/matching",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma/conversion",
   "events": [
    {
     "source": "t::c::s",
