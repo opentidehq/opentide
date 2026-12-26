@@ -21,9 +21,11 @@ use opentide_semantics::words::Fraction;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as Part;
-use crate::form::{Choice, Constant, From, Keys, Limit, Order, Predicate, Term, Unknown, Why};
+use crate::form::{
+    Choice, Constant, From, Keys, Limit, Order, Plan, Predicate, Term, Unknown, Why,
+};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads, each, says_term};
+use crate::made::{Reads, each, says_plan, says_term};
 use crate::placed;
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
@@ -35,14 +37,20 @@ use vstd::prelude::*;
 
 use super::filter::RAW;
 #[cfg(verus_keep_ghost)]
+use super::flow::maps::{lemma_sets, says_map};
+#[cfg(verus_keep_ghost)]
 use super::flow::sort_terms::{self, lemma_picks_word, picks};
 #[cfg(verus_keep_ghost)]
-use super::flow::{self, asked, sorts, sound, ways};
+use super::flow::{self, asked, sort_nodes, sorts, sound, ways};
+#[cfg(verus_keep_ghost)]
+use super::lemma_columns_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::names::Names;
+#[cfg(verus_keep_ghost)]
+use super::stages::digits;
 use super::values::plain_pattern;
-use super::{Event, Flow, KEPT, Lowerer};
+use super::{Columns, Event, Flow, KEPT, Lowerer};
 use opentide_cql::reading::{Arg, Assignment, Call, Kind};
 
 /// The columns a module keeps through a `project`: the event's own.
@@ -52,7 +60,9 @@ pub(super) const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
 const INGESTED: &str = "@ingesttimestamp";
 
 /// The field that orders events, and the column that holds it.
+#[verus_verify]
 const TIMESTAMP: &str = "@timestamp";
+#[verus_verify]
 const TIME: &str = "$time";
 
 /// How many rows `sort()`, `head()`, `tail()` and `table()` keep unless told.
@@ -72,6 +82,8 @@ pub(super) const READ_ORDER: [&str; 6] = [
 ];
 
 /// A field that a query orders rows by.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub(super) struct By {
     pub field: String,
@@ -85,6 +97,57 @@ pub(super) struct By {
 #[verus_verify(external_body)]
 fn because(profile: &Profile, name: &str) -> String {
     profile.unknown(name).reason
+}
+
+/// The column of one key: the module's own, which no query can name.
+#[verus_spec(r =>
+    ensures
+        r@ == sorts::order_name(n as nat),
+)]
+fn order_column(n: usize) -> String {
+    let mut name = "$order".to_owned();
+    push_digits(&mut name, n);
+    name
+}
+
+/// Writes the digits of a number behind a text.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + digits(n as nat),
+    decreases n,
+)]
+fn push_digits(out: &mut String, n: usize) {
+    if n >= 10 {
+        push_digits(out, n / 10);
+    }
+    let digit = match n % 10 {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        _ => "9",
+    };
+    out.push_str(digit);
+    proof! {
+        reveal_strlit("0");
+        reveal_strlit("1");
+        reveal_strlit("2");
+        reveal_strlit("3");
+        reveal_strlit("4");
+        reveal_strlit("5");
+        reveal_strlit("6");
+        reveal_strlit("7");
+        reveal_strlit("8");
+        reveal_strlit("9");
+        let last = seq![(('0' as u32) + (n as nat % 10)) as u32 as char];
+        assert(digit@ =~= last);
+        assert(final(out)@ =~= old(out)@ + digits(n as nat));
+    }
 }
 
 /// How the values of a column are compared.
@@ -447,6 +510,45 @@ impl Lowerer<'_> {
     /// Orders the rows by some fields from here on, and says that order. Where a
     /// later stage reads it, the rows keep what the fields hold now in columns of the
     /// module's own.
+    ///
+    /// The rows are then ready for a `keep` by that order: they stand in any order,
+    /// and the keys read what each field asked for holds.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(self.query@, old(self).plans()),
+            forall|i: int| 0 <= i < by@.len() ==> (#[trigger] by@[i]).field@.len() > 0,
+        ensures
+            final(self).plans() == old(self).plans(),
+            final(self).query == old(self).query,
+            final(self).ahead == old(self).ahead,
+            final(flow).cols.layout() == old(flow).cols.layout(),
+            final(flow).cols.kept().0 == old(flow).cols.kept().0,
+            final(flow).aggregated == old(flow).aggregated,
+            exists|found: Seq<ways::Way>, sources: Seq<flow::Says>| {
+                &&& #[trigger] sort_nodes::ready(
+                    final(flow).plan.formal(),
+                    old(self).plans(),
+                    old(self).query@,
+                    old(flow).cols.layout(),
+                    old(flow).cols.kept().0,
+                    old(flow).may(),
+                    r.0@,
+                    reverse,
+                    found,
+                    sources,
+                    final(flow).cols.kept().2,
+                )
+                &&& sort_nodes::keys_of(
+                    old(flow).cols.layout(),
+                    old(flow).cols.kept().0,
+                    by@,
+                    found,
+                    sources,
+                )
+                &&& !final(flow).cols.kept().2 ==> final(flow).cols.kept().1 == found
+            },
+            final(flow).cols.kept().2 ==> final(flow).cols.kept().1.len() == 0,
+    )]
     pub(super) fn order_by(
         &mut self,
         flow: &mut Flow,
@@ -454,55 +556,211 @@ impl Lowerer<'_> {
         by: Vec<By>,
         reverse: bool,
     ) -> Order {
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (plans, query, cols) = (self.plans(), self.query@, flow.cols.layout());
+            let ghost present = flow.cols.kept().0;
+            let ghost (all, first, ahead) = (by@, self.orders as nat, self.ahead);
+            let ghost mut made = sort_nodes::nothing();
+        }
+        // The columns of the keys are numbered, and the numbers do not run out.
+        let room = by.len() <= usize::MAX - self.orders;
+        let keeps = self.ahead && room;
         let mut order = Vec::new();
-        let mut keys = Vec::new();
-        let mut set = Vec::new();
+        let mut keys: Vec<SortKey> = Vec::new();
+        let mut set: Vec<(String, Term)> = Vec::new();
         let mut lost = false;
+        proof! {
+            sort_nodes::lemma_start(plans, query, cols, present, all, reverse, keeps, first);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+            invariant
+                it.seq() == all,
+                *flow == was,
+                self.plans() == plans,
+                self.query == old(self).query,
+                self.query@ == query,
+                self.ahead == ahead,
+                cols == was.cols.layout(),
+                present == was.cols.kept().0,
+                keeps == (ahead && room),
+                room ==> first + all.len() <= usize::MAX && self.orders <= first + it.index@,
+                forall|i: int| 0 <= i < all.len() ==> (#[trigger] all[i]).field@.len() > 0,
+                made.found.len() == it.index@,
+                keys@.map_values(|key: SortKey| key.says()) == made.found,
+                set@ == made.set,
+                sort_nodes::so_far(plans, query, cols, present, all, order@, reverse, keeps, lost,
+                    first, self.orders as nat, made),
+        ))]
         for by in by {
-            let time =
-                by.field == TIMESTAMP && !flow.cols.made.contains(TIMESTAMP) && !flow.cols.no_time;
-            let (column, read, numeric) = if time {
-                let read = self.at(Term::field(TIME, None), at);
-                (TIME.to_owned(), read, true)
-            } else {
-                self.orders += 1;
-                let (read, numeric) = self.read(&by.field, &flow.cols, at);
-                (format!("$order{}", self.orders), read, numeric)
-            };
-            let kept = time || self.ahead;
-            let key = SortKey {
-                column,
-                descending: by.descending,
-                compared: match (by.number, numeric) {
-                    _ if time => Compared::AsTheyAre,
-                    (true, true) => Compared::AsTheyAre,
-                    (true, false) => Compared::Mixed,
-                    (false, _) => Compared::Texts,
-                },
-                present: time || flow.cols.present.contains(&by.field),
-                field: by.field,
-            };
-            let term = if time || !kept {
-                read.again()
-            } else {
-                self.at(Term::field(&key.column, None), at)
-            };
-            self.sort_key(&key, term, at, reverse, &mut order);
-            if kept && !time {
-                set.push((key.column.clone(), read));
+            proof_decl! {
+                let ghost i = it.index@ as int;
+                let ghost source = sort_nodes::source_of(cols, by.field@);
+                let ghost before = made;
             }
+            proof_with! { Ghost(all), Ghost(made), Ghost(first), Ghost(lost) }
+            let (key, kept) = self.next_key(
+                &flow.cols, at, by, room, keeps, reverse, &mut order, &mut set,
+            );
+            proof! { made = sort_nodes::grown(before, key.says(), source, set@, self.orders as nat); }
             lost |= !kept;
             keys.push(key);
+            proof! { assert(keys@.map_values(|key: SortKey| key.says()) =~= made.found); }
         }
         if lost {
             keys.clear();
         }
         if !set.is_empty() {
-            self.node(flow, at, |plan| plan.map(set));
+            let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+            let node = input.map(set);
+            flow.plan = placed::plan(&self.s, node, at);
+            proof! {
+                assert forall|p: means::Plan| #[trigger] says_plan(flow.plan.formal(), p)
+                    implies says_map(p, was.plan.formal(), made.set, None, Seq::empty()) by {
+                    lemma_sets(node.formal(), was.plan.formal(), made.set, p);
+                }
+            }
+        }
+        proof! {
+            sort_nodes::lemma_done(flow.plan.formal(), was.plan.formal(), plans, was.shape(query),
+                present, was.may(), all, order@, reverse, keeps, lost, first, self.orders as nat, made);
         }
         flow.cols.sorted = keys;
         flow.cols.lost = lost;
-        Order(order)
+        let order = Order(order);
+        proof! {
+            if !lost {
+                assert(flow.cols.kept().1 =~= made.found);
+            }
+            assert(sort_nodes::ready(flow.plan.formal(), plans, query, cols, present, was.may(), order.0@,
+                reverse, made.found, made.sources, flow.cols.kept().2));
+        }
+        order
+    }
+
+    /// The key of one field of `order_by`, its keys behind those there are, and the
+    /// column it is kept in among those to set, where it is kept in one. The second
+    /// answer says whether the order still has what it reads.
+    #[verus_spec(r =>
+        with
+            Ghost(all): Ghost<Seq<By>>,
+            Ghost(made): Ghost<sort_nodes::Made>,
+            Ghost(first): Ghost<nat>,
+            Ghost(lost): Ghost<bool>
+        requires
+            made.found.len() < all.len(),
+            all[made.found.len() as int] == by,
+            by.field@.len() > 0,
+            old(set)@ == made.set,
+            keeps == (old(self).ahead && room),
+            room ==> old(self).orders < usize::MAX,
+            sort_nodes::so_far(old(self).plans(), old(self).query@, cols.layout(), cols.kept().0, all,
+                old(order)@, reverse, keeps, lost, first, old(self).orders as nat, made),
+        ensures
+            final(self).plans() == old(self).plans(),
+            final(self).query == old(self).query,
+            final(self).ahead == old(self).ahead,
+            final(self).orders <= old(self).orders + 1,
+            sort_nodes::so_far(old(self).plans(), old(self).query@, cols.layout(), cols.kept().0, all,
+                final(order)@, reverse, keeps, lost || !r.1, first, final(self).orders as nat,
+                sort_nodes::grown(made, r.0.says(), sort_nodes::source_of(cols.layout(), all[made.found.len() as int].field@),
+                    final(set)@, final(self).orders as nat)),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parts of the order being made"
+    )]
+    fn next_key(
+        &mut self,
+        cols: &Columns,
+        at: ByteSpan,
+        by: By,
+        room: bool,
+        keeps: bool,
+        reverse: bool,
+        order: &mut Vec<(Term, Choice<Dir>, Choice<Place>)>,
+        set: &mut Vec<(String, Term)>,
+    ) -> (SortKey, bool) {
+        proof_decl! {
+            let ghost (plans, query, layout) = (self.plans(), self.query@, cols.layout());
+            let ghost present = cols.kept().0;
+            let ghost name = by.field@;
+            let ghost source = sort_nodes::source_of(layout, name);
+            let ghost last = self.orders as nat;
+        }
+        proof! { lemma_columns_of(cols.made.of(), "@timestamp"@); }
+        let time =
+            by.field.as_str() == TIMESTAMP && !cols.made.contains(TIMESTAMP) && !cols.no_time;
+        let (column, read, numeric) = if time {
+            let read = placed::term(&self.s, Term::field(TIME, None), at);
+            proof! { sort_nodes::lemma_reads_time(plans, query, layout, read, name); }
+            (TIME.to_owned(), read, true)
+        } else {
+            if room {
+                self.orders += 1;
+            }
+            let (read, numeric) = self.field(&by.field, cols, at);
+            (order_column(self.orders), read, numeric)
+        };
+        proof! {
+            if !time {
+                sorts::lemma_order_name(self.orders as nat);
+            }
+            assert(time == sort_nodes::timed(layout, name));
+            if !time {
+                sort_nodes::lemma_reads_field(plans, query, layout, read, name);
+            }
+        }
+        let kept = time || keeps;
+        let key = SortKey {
+            column,
+            descending: by.descending,
+            compared: match (by.number, numeric) {
+                _ if time => Compared::AsTheyAre,
+                (true, true) => Compared::AsTheyAre,
+                (true, false) => Compared::Mixed,
+                (false, _) => Compared::Texts,
+            },
+            present: time || cols.present.contains(&by.field),
+            field: by.field,
+        };
+        let term = if time || !kept {
+            read.again()
+        } else {
+            placed::term(&self.s, Term::field(&key.column, None), at)
+        };
+        proof_decl! {
+            let ghost column = key.says().0;
+            let ghost says = if time || !kept {
+                source
+            } else {
+                sorts::column_says(column)
+            };
+        }
+        proof! {
+            if time || !kept {
+                sort_nodes::lemma_written_alike(plans, query, layout, read, term, source);
+            } else {
+                sorts::lemma_column_worth(plans, query, layout, term, column);
+            }
+        }
+        proof_decl! { let ghost before = order@; }
+        proof_with! { Ghost(layout), Ghost(says) }
+        self.sort_key(&key, term, at, reverse, order);
+        proof_decl! { let ghost mut given = None::<(String, Term)>; }
+        if kept && !time {
+            let column = key.column.clone();
+            proof! { given = Some((column, read)); }
+            set.push((column, read));
+        }
+        proof! {
+            let more = order@.skip(before.len() as int);
+            assert(order@ =~= before + more);
+            sort_nodes::lemma_step(plans, query, layout, present, all, before, more, reverse, keeps,
+                lost, first, last, self.orders as nat, made, key.says(), says, given);
+        }
+        (key, kept)
     }
 
     /// One key of an order, whose column `read` reads.
@@ -867,5 +1125,18 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
         self.only(flow, at, names);
         flow.aggregated = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::because;
+
+    #[test]
+    fn an_open_value_says_why_as_the_profile_does() {
+        let profile = crate::cql::profile().expect("the profile of CQL reads");
+        let why = because(profile, "sort_missing");
+        assert!(!why.is_empty());
+        assert_eq!(why, profile.unknown("sort_missing").reason);
     }
 }

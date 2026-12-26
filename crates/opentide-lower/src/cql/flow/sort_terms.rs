@@ -113,7 +113,7 @@ pub open spec fn cast_to(to: Kind) -> means::Function {
 }
 
 /// A value that is one already.
-proof fn lemma_one_one(v: Value)
+pub(in crate::cql) proof fn lemma_one_one(v: Value)
     ensures
         one(one(v)) == one(v),
     decreases v,

@@ -367,6 +367,11 @@ pub(in crate::cql) open spec fn column_reads(ways: Seq<Way>) -> Seq<Says> {
     ways.map_values(|way: Way| |q: Asked| read(q, way.0))
 }
 
+/// What stands in one column of what is asked.
+pub(in crate::cql) open spec fn column_says(column: Text) -> Says {
+    |q: Asked| read(q, column)
+}
+
 /// A term of a column has what stands in it.
 pub(in crate::cql) proof fn lemma_column_worth(
     names: Names,
@@ -379,9 +384,9 @@ pub(in crate::cql) proof fn lemma_column_worth(
         forall|x: means::Term| #[trigger]
             says_term(term.formal(), x) ==> x == means::Term::Field(column, None),
     ensures
-        worth_there(names, query, cols, term, |q: Asked| read(q, column)),
+        worth_there(names, query, cols, term, column_says(column)),
 {
-    let says = |q: Asked| read(q, column);
+    let says = column_says(column);
     assert forall|w: World, here: Scope|
         has_plans(w, names) && #[trigger] sound(
             ground(w),
@@ -437,14 +442,6 @@ pub(in crate::cql) open spec fn order_name(n: nat) -> Text {
     "$order"@ + digits(n)
 }
 
-/// Whether each column of an order is the time's, or one that a number up to `upto`
-/// names.
-pub(in crate::cql) open spec fn numbered(ways: Seq<Way>, upto: nat) -> bool {
-    forall|i: int|
-        0 <= i < ways.len() ==> (#[trigger] ways[i]).0 == "$time"@ || exists|k: nat|
-            k <= upto && ways[i].0 == #[trigger] order_name(k)
-}
-
 /// Digits of a number: the last one and those before.
 proof fn lemma_digits(n: nat)
     ensures
@@ -480,6 +477,21 @@ pub proof fn lemma_digits_apart(a: nat, b: nat)
     }
 }
 
+/// Two numbers make two names.
+pub(in crate::cql) proof fn lemma_order_names_apart(a: nat, b: nat)
+    requires
+        a != b,
+    ensures
+        order_name(a) != order_name(b),
+{
+    if order_name(a) == order_name(b) {
+        let n = "$order"@.len() as int;
+        assert(order_name(a).skip(n) =~= digits(a));
+        assert(order_name(b).skip(n) =~= digits(b));
+        lemma_digits_apart(a, b);
+    }
+}
+
 /// The column of a key is one of the module's own that reads what stands in it, and
 /// is none of the event's.
 pub(in crate::cql) proof fn lemma_order_name(n: nat)
@@ -500,26 +512,6 @@ pub(in crate::cql) proof fn lemma_order_name(n: nat)
         if i >= 6 {
             assert(c[i] == digits(n)[i - 6]);
         }
-    }
-}
-
-/// A higher number names a column that no key has.
-pub(in crate::cql) proof fn lemma_new_name(ways: Seq<Way>, upto: nat, n: nat)
-    requires
-        numbered(ways, upto),
-        upto < n,
-    ensures
-        !columns(ways).contains(order_name(n)),
-{
-    if columns(ways).contains(order_name(n)) {
-        let i = choose|i: int| 0 <= i < ways.len() && columns(ways)[i] == order_name(n);
-        assert(ways[i].0 == order_name(n));
-        lemma_order_name(n);
-        let k = choose|k: nat| k <= upto && ways[i].0 == #[trigger] order_name(k);
-        reveal_strlit("$order");
-        assert(digits(k) =~= order_name(k).skip(6));
-        assert(digits(n) =~= order_name(n).skip(6));
-        lemma_digits_apart(k, n);
     }
 }
 

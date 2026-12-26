@@ -61,6 +61,8 @@ pub mod puts;
 #[cfg(verus_keep_ghost)]
 pub mod sets;
 #[cfg(verus_keep_ghost)]
+pub mod sort_nodes;
+#[cfg(verus_keep_ghost)]
 pub mod sort_terms;
 #[cfg(verus_keep_ghost)]
 pub mod sorts;
