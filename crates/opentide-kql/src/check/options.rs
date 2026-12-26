@@ -116,6 +116,8 @@ fn child_node(
 
 /// Every finding on the operators' options in `nodes`, the nodes of
 /// `source`.
+// unproved(library): it walks rowan's nodes, which Verus cannot read, and asks
+// a function below of each
 pub(super) fn check(
     nodes: &[SyntaxNode],
     source: &str,
@@ -170,6 +172,8 @@ pub(super) fn check(
 
 /// Whether `node` is an option of `parent` whose value Kusto takes whatever it
 /// is: one of `partition`'s, or of `externaldata`'s `with` list.
+// unproved(vendor): which options are left unchecked is Kusto's to say; the
+// cases of tests/operator_options.rs have its verdicts
 fn unchecked(node: &SyntaxNode, parent: &SyntaxNode) -> bool {
     parent.kind() == K::PARTITION_OPERATOR
         || parent.kind() == K::EXTERNALDATA_EXPRESSION
@@ -227,6 +231,8 @@ fn given_twice(
 
 /// `name=value` after an operator: the name, then the value. `green` is the
 /// option's node, which starts at `start`.
+// unproved(vendor): which options an operator has is Kusto's to say; the cases
+// of tests/operator_options.rs have its verdicts
 fn option(
     green: &GreenNodeData,
     start: TextSize,
@@ -260,6 +266,8 @@ fn option(
 /// An error for a value in brackets where the option `name` does not name a
 /// column (`getschema kind=['csl']`): Kusto reads a column there, and finds
 /// none of that name (KS142).
+// unproved(vendor): which options name a column is Kusto's to say; the cases
+// of tests/operator_options.rs have its verdicts
 fn word_in_brackets(
     green: &GreenNodeData,
     start: TextSize,
