@@ -25,6 +25,7 @@ use opentide_semantics::words::{DateCount, DatePart, DateUnit};
 
 use crate::arithmetic::{Operation, arithmetic, divide, int};
 use crate::as_text::as_text;
+use crate::bounds::Unsettled;
 use crate::budget::{self, Budget};
 use crate::captures::{Sought, capture_all, capture_named, capture_one, replace_matches};
 use crate::cast::cast;
@@ -150,8 +151,8 @@ pub open spec fn is_call(
 )]
 fn real(f: Real, x: &Value, y: &Value) -> Result<Value, Ended> {
     match real_call(f, x, y) {
-        Some(v) => Ok(v),
-        None => Err(Ended::Lacks(Lacks::Budget)),
+        Ok(v) => Ok(v),
+        Err(Unsettled) => Err(Ended::Lacks(Lacks::Budget)),
     }
 }
 

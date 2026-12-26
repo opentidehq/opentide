@@ -38,6 +38,10 @@ pub(crate) const FIRST_BITS: u32 = 72;
 #[verus_verify]
 pub(crate) const MOST_BITS: u32 = 72 * 64;
 
+/// That `MOST_BITS` do not tell which double is the nearest to a value.
+#[verus_verify]
+pub(crate) struct Unsettled;
+
 /// Two fractions, one at most a value and one at least it.
 #[verus_verify]
 pub(crate) struct Bounds {
@@ -78,16 +82,16 @@ fn near(of: &Ratio) -> Option<u64> {
 }
 
 /// The double that a value between two fractions rounds to, `None` past the
-/// greatest; nothing when they are not close enough to tell.
+/// greatest; `Unsettled` when they are not close enough to tell.
 #[verus_spec(r =>
     requires
         by.low.under.is() > 0,
         by.high.under.is() > 0,
     ensures
-        r matches Some(r) ==> forall|of: Told| is_apart(of) && around(*by, of)
+        r matches Ok(r) ==> forall|of: Told| is_apart(of) && around(*by, of)
             ==> #[trigger] formal::rounded_once(of) == r,
 )]
-pub(crate) fn settled(by: &Bounds) -> Option<Option<u64>> {
+pub(crate) fn settled(by: &Bounds) -> Result<Option<u64>, Unsettled> {
     let (low, high) = (near(&by.low), near(&by.high));
     let alike = match (low, high) {
         (Some(a), Some(b)) => a == b,
@@ -95,7 +99,7 @@ pub(crate) fn settled(by: &Bounds) -> Option<Option<u64>> {
         _ => false,
     };
     if !alike {
-        return None;
+        return Err(Unsettled);
     }
     proof! {
         let ((n, d), (m, e)) = (ratio_of(by.low), ratio_of(by.high));
@@ -105,7 +109,7 @@ pub(crate) fn settled(by: &Bounds) -> Option<Option<u64>> {
             lemma_rounds_once(of, low);
         }
     }
-    Some(low)
+    Ok(low)
 }
 
 /// The whole part of a quotient, and whether anything is left.

@@ -19,7 +19,7 @@ use std::cmp::Ordering;
 use crate::big::Big;
 #[cfg(verus_keep_ghost)]
 use crate::bounds::around;
-use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, settled, whole_part};
+use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, Unsettled, settled, whole_part};
 use crate::ratio::{Ratio, Signed};
 #[cfg(verus_keep_ghost)]
 use crate::ratio::{ratio_of, signed_of};
@@ -177,25 +177,26 @@ proof fn lemma_square(n: int, d: int, s: int, t: int)
 
 } // verus!
 
-/// The square root of a fraction, in `Some`: the double nearest to it, or
-/// `None` below 0; nothing when `MOST_BITS` do not settle it.
+/// The square root of a fraction: the double nearest to it, or `None` below 0;
+/// `Unsettled` when `MOST_BITS` do not settle it.
 #[verus_spec(r =>
     requires
         of.under.is() > 0,
     ensures
-        r matches Some(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
+        r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Sqrt, ratio_of(*of), y),
 )]
-pub(crate) fn root(of: &Ratio) -> Option<Option<u64>> {
+pub(crate) fn root(of: &Ratio) -> Result<Option<u64>, Unsettled> {
     proof_decl! { let ghost (n, d) = (signed_of(of.top), of.under.is() as int); }
     proof! {
+        reveal(real_function);
         lemma_over(n, d, 0, 1);
         lemma_over(0, 1, n, d);
         assert(over(0, 1) == 0real);
         lemma_root_apart(over(n, d));
     }
     if of.top.is_below() {
-        return Some(None);
+        return Ok(None);
     }
     let mut bits = FIRST_BITS;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -208,13 +209,16 @@ pub(crate) fn root(of: &Ratio) -> Option<Option<u64>> {
         decreases 2 * MOST_BITS - bits,
     ))]
     while 0 < bits && bits <= MOST_BITS {
-        let by = bounds(&of.top.size, &of.under, bits)?;
-        if let Some(r) = settled(&by) {
-            return Some(r);
+        let Some(by) = bounds(&of.top.size, &of.under, bits) else {
+            return Err(Unsettled);
+        };
+        if let Ok(r) = settled(&by) {
+            proof! { reveal(real_function); }
+            return Ok(r);
         }
         bits *= 2;
     }
-    None
+    Err(Unsettled)
 }
 
 /// Bounds of the root of a fraction to so many bits, or a few more.
