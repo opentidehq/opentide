@@ -64,17 +64,12 @@ pub proof fn lemma_union_tells(w: World, p: means::Plan, at: Scope)
     ensures
         p matches means::Plan::Union { inputs, .. } && {
             &&& (forall|i: int|
-                0 <= i < inputs.len() ==> (#[trigger] input_table(w, inputs, at, i)) is Ok) ==> table(
-                w,
-                p,
-                at,
-            ) == Ok::<Table, Stop>(input_tables(w, inputs, at).flatten())
+                0 <= i < inputs.len() ==> (#[trigger] input_table(w, inputs, at, i)) is Ok)
+                ==> table(w, p, at) == Ok::<Table, Stop>(input_tables(w, inputs, at).flatten())
             &&& forall|i: int|
-                0 <= i < inputs.len() && (#[trigger] input_table(w, inputs, at, i)) is Err && (forall|
-                    j: int,
-                |
-                    0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok) ==> table(w, p, at)
-                    == Err::<Table, Stop>(input_table(w, inputs, at, i)->Err_0)
+                0 <= i < inputs.len() && (#[trigger] input_table(w, inputs, at, i)) is Err && (
+                forall|j: int| 0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok)
+                    ==> table(w, p, at) == Err::<Table, Stop>(input_table(w, inputs, at, i)->Err_0)
         },
 {
     union_is(w, p, at);
@@ -89,7 +84,12 @@ pub proof fn lemma_union_tells(w: World, p: means::Plan, at: Scope)
         assert(tables(w, inputs, at) == each(n, f)) by {
             reveal(opentide_semantics::meaning::tables);
         }
-        assert forall|i: int| 0 <= i < n implies #[trigger] f(i) == input_table(w, inputs, at, i) by {}
+        assert forall|i: int| 0 <= i < n implies #[trigger] f(i) == input_table(
+            w,
+            inputs,
+            at,
+            i,
+        ) by {}
         if forall|i: int| 0 <= i < n ==> (#[trigger] input_table(w, inputs, at, i)) is Ok {
             lemma_each(n, f);
             assert forall|i: int| 0 <= i < n implies (#[trigger] f(i)) is Ok by {
@@ -108,8 +108,11 @@ pub proof fn lemma_union_tells(w: World, p: means::Plan, at: Scope)
         }
         assert forall|i: int|
             0 <= i < n && (#[trigger] input_table(w, inputs, at, i)) is Err && (forall|j: int|
-                0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok) implies table(w, p, at)
-            == Err::<Table, Stop>(input_table(w, inputs, at, i)->Err_0) by {
+                0 <= j < i ==> (#[trigger] input_table(w, inputs, at, j)) is Ok) implies table(
+            w,
+            p,
+            at,
+        ) == Err::<Table, Stop>(input_table(w, inputs, at, i)->Err_0) by {
             assert(f(i) == input_table(w, inputs, at, i));
             assert forall|j: int| 0 <= j < i implies (#[trigger] f(j)) is Ok by {
                 assert(input_table(w, inputs, at, j) is Ok);
@@ -242,16 +245,12 @@ pub proof fn lemma_expand_tells(w: World, p: means::Plan, at: Scope)
             &&& taken(w.env, maps) is One
         },
     ensures
-        p matches means::Plan::Expand { input, columns, empty, .. } && table(w, p, at) == match table(
-            w,
-            *input,
-            at.part(0),
-        ) {
+        p matches means::Plan::Expand { input, columns, empty, .. } && table(w, p, at)
+            == match table(w, *input, at.part(0)) {
             Err(stop) => Err(stop),
             Ok(rows) => Ok::<Table, Stop>(
                 rows.map_values(
-                    |t: Tuple|
-                        opened(t, columns[0].0, columns[0].1, taken(w.env, empty) is Keep),
+                    |t: Tuple| opened(t, columns[0].0, columns[0].1, taken(w.env, empty) is Keep),
                 ).flatten(),
             ),
         },
@@ -382,10 +381,7 @@ pub proof fn lemma_numbered_on(
                     turn,
                     directions(w.env, order->Set_0),
                     values,
-                ) && out == Seq::new(
-                    rows.len(),
-                    |i: int| numbered(rows[turn[i]], aggs[0].name, i),
-                ),
+                ) && out == Seq::new(rows.len(), |i: int| numbered(rows[turn[i]], aggs[0].name, i)),
         },
 {
     window_is(w, p, at);
@@ -564,8 +560,10 @@ pub open spec fn in_span(
     high: Option<Value>,
     edges: Edges,
 ) -> bool {
-    distance(here, there) matches Some(away) && (low matches Some(limit) ==> against(away, limit)
-        is After || (against(away, limit) is Tied && first_in(edges))) && (high matches Some(limit)
+    distance(here, there) matches Some(away) && (low matches Some(limit) ==> against(
+        away,
+        limit,
+    ) is After || (against(away, limit) is Tied && first_in(edges))) && (high matches Some(limit)
         ==> against(away, limit) is Before || (against(away, limit) is Tied && last_in(edges)))
 }
 
@@ -589,13 +587,7 @@ pub open spec fn frame_rows(
             };
             near(part, first, last, i).filter(
                 |m: int|
-                    in_span(
-                        span(rows[part[i]].row),
-                        span(rows[m].row),
-                        from,
-                        to,
-                        taken(e, edges),
-                    ),
+                    in_span(span(rows[part[i]].row), span(rows[m].row), from, to, taken(e, edges)),
             )
         },
     }
@@ -704,8 +696,7 @@ pub open spec fn is_parted(
         0 <= g < parts.len() ==> (#[trigger] parts[g]).len() > 0 && parts[g].no_duplicates()
             && is_sorted(rows, parts[g], ways, values)
     &&& forall|g: int, i: int|
-        0 <= g < parts.len() && 0 <= i < parts[g].len() ==> 0 <= #[trigger] parts[g][i]
-            < rows.len()
+        0 <= g < parts.len() && 0 <= i < parts[g].len() ==> 0 <= #[trigger] parts[g][i] < rows.len()
     &&& forall|r: int| 0 <= r < rows.len() ==> #[trigger] in_a_part(parts, r)
     &&& forall|g: int, h: int, i: int, j: int|
         0 <= g < parts.len() && 0 <= h < parts.len() && 0 <= i < parts[g].len() && 0 <= j
@@ -740,7 +731,12 @@ pub open spec fn reads_over(
         #![trigger within(here, at), aggs[k]]
         within(here, at) && good(here.row) && 0 <= k < aggs.len() ==> {
             &&& aggs[k].of matches Some(x) ==> gives(w, x, here, (read[k]->Some_0)(here.row))
-            &&& aggs[k].condition matches Some(q) ==> tells(w, q, here, (meets[k]->Some_0)(here.row))
+            &&& aggs[k].condition matches Some(q) ==> tells(
+                w,
+                q,
+                here,
+                (meets[k]->Some_0)(here.row),
+            )
         }
 }
 
@@ -775,15 +771,7 @@ pub proof fn lemma_window_on(
     good: spec_fn(Record) -> bool,
 )
     requires
-        p matches means::Plan::Window {
-            partition,
-            order,
-            frame,
-            before,
-            after,
-            aggs,
-            ..
-        } && {
+        p matches means::Plan::Window { partition, order, frame, before, after, aggs, .. } && {
             &&& partition.missing matches Some(missing) ==> taken(w.env, missing) is Same
             &&& taken(w.env, partition.list) is Whole
             &&& forall|here: Scope, k: int|
@@ -890,15 +878,7 @@ pub proof fn lemma_window_whole(
     good: spec_fn(Record) -> bool,
 )
     requires
-        p matches means::Plan::Window {
-            partition,
-            order,
-            frame,
-            before,
-            after,
-            aggs,
-            ..
-        } && {
+        p matches means::Plan::Window { partition, order, frame, before, after, aggs, .. } && {
             &&& partition.terms.len() == 0
             &&& partition.missing matches Some(missing) ==> taken(w.env, missing) is Same
             &&& taken(w.env, partition.list) is Whole
@@ -1128,12 +1108,7 @@ proof fn lemma_grouped_one(
 }
 
 /// The next row joins the group of its key, or starts one.
-proof fn lemma_one_more(
-    rows: Table,
-    key: spec_fn(Record) -> Seq<Value>,
-    n: int,
-    groups: Seq<Group>,
-)
+proof fn lemma_one_more(rows: Table, key: spec_fn(Record) -> Seq<Value>, n: int, groups: Seq<Group>)
     requires
         0 <= n,
         holds_rows(rows, key, n, groups),
@@ -1202,9 +1177,10 @@ proof fn lemma_joins(
         && got[g].rows.no_duplicates() by {
         assert(groups[g].rows.len() > 0 && groups[g].rows.no_duplicates());
     }
-    assert forall|g: int, i: int|
-        0 <= g < got.len() && 0 <= i < got[g].rows.len() implies 0 <= #[trigger] got[g].rows[i] < n
-        + 1 && as_keys(key(rows[got[g].rows[i]].row)) == as_keys(got[g].values) by {
+    assert forall|g: int, i: int| 0 <= g < got.len() && 0 <= i < got[g].rows.len() implies 0
+        <= #[trigger] got[g].rows[i] < n + 1 && as_keys(key(rows[got[g].rows[i]].row)) == as_keys(
+        got[g].values,
+    ) by {
         if g != at || i < old.rows.len() {
             assert(got[g].rows[i] == groups[g].rows[i]);
             assert(0 <= groups[g].rows[i] < n);
@@ -1231,12 +1207,7 @@ proof fn lemma_joins(
 }
 
 /// A row that has a key that none had before starts a group.
-proof fn lemma_starts(
-    rows: Table,
-    key: spec_fn(Record) -> Seq<Value>,
-    n: int,
-    groups: Seq<Group>,
-)
+proof fn lemma_starts(rows: Table, key: spec_fn(Record) -> Seq<Value>, n: int, groups: Seq<Group>)
     requires
         0 <= n,
         holds_rows(rows, key, n, groups),
@@ -1262,9 +1233,10 @@ proof fn lemma_starts(
             assert(got[g] == groups[g - 1]);
         }
     }
-    assert forall|g: int, i: int|
-        0 <= g < got.len() && 0 <= i < got[g].rows.len() implies 0 <= #[trigger] got[g].rows[i] < n
-        + 1 && as_keys(key(rows[got[g].rows[i]].row)) == as_keys(got[g].values) by {
+    assert forall|g: int, i: int| 0 <= g < got.len() && 0 <= i < got[g].rows.len() implies 0
+        <= #[trigger] got[g].rows[i] < n + 1 && as_keys(key(rows[got[g].rows[i]].row)) == as_keys(
+        got[g].values,
+    ) by {
         if g > 0 {
             assert(got[g] == groups[g - 1]);
             assert(0 <= groups[g - 1].rows[i] < n);
@@ -1453,7 +1425,12 @@ proof fn lemma_window_parts(
         },
         forall|row: Record| #[trigger] values(row).len() == p->Window_order->Set_0.len(),
         all_rows_are(rows, good),
-        holds_rows(rows, |row: Record| keys(row).map_values(|v: Value| one(v)), rows.len() as int, groups),
+        holds_rows(
+            rows,
+            |row: Record| keys(row).map_values(|v: Value| one(v)),
+            rows.len() as int,
+            groups,
+        ),
         grouped_by(keyed(w, p->Window_partition), rows, at.part(9).part(0), rows.len()) == Ok::<
             Groups,
             Stop,
@@ -1463,8 +1440,7 @@ proof fn lemma_window_parts(
             let (parts, outs) = r;
             &&& is_parted(rows, keys, directions(w.env, order->Set_0), values, parts)
             &&& outs.len() == parts.len()
-            &&& forall|g: int|
-                0 <= g < parts.len() ==> (#[trigger] outs[g]).len() == parts[g].len()
+            &&& forall|g: int| 0 <= g < parts.len() ==> (#[trigger] outs[g]).len() == parts[g].len()
             &&& forall|g: int, i: int|
                 0 <= g < parts.len() && 0 <= i < parts[g].len() ==> is_over(
                     w.env,
@@ -1562,8 +1538,7 @@ proof fn lemma_window_parts(
         }
         lemma_made_row(w, aggs, frame, ways, rows, turn, i, at, top, read, meets, span, good);
     }
-    assert forall|g: int, i: int|
-        0 <= g < parts.len() && 0 <= i < parts[g].len() implies is_over(
+    assert forall|g: int, i: int| 0 <= g < parts.len() && 0 <= i < parts[g].len() implies is_over(
         w.env,
         rows,
         aggs,
@@ -1578,14 +1553,7 @@ proof fn lemma_window_parts(
         assert(made_row(w.env, made, framing, ways, rows, turns[g], i, top) is Ok);
     }
     lemma_window_node(w.env, rows, by, ways, framing, made, top, groups, turns, outs);
-    lemma_parted(
-        rows,
-        keys,
-        directions(w.env, of),
-        values,
-        groups,
-        parts,
-    );
+    lemma_parted(rows, keys, directions(w.env, of), values, groups, parts);
     (parts, outs)
 }
 
@@ -1621,9 +1589,10 @@ proof fn lemma_parted(
         && parts[g].no_duplicates() && is_sorted(rows, parts[g], ways, values) by {
         assert(groups[g].rows.len() > 0);
     }
-    assert forall|g: int, i: int|
-        0 <= g < parts.len() && 0 <= i < parts[g].len() implies 0 <= #[trigger] parts[g][i]
-        < rows.len() && as_keys(keys(rows[parts[g][i]].row)) == as_keys(groups[g].values) by {
+    assert forall|g: int, i: int| 0 <= g < parts.len() && 0 <= i < parts[g].len() implies 0
+        <= #[trigger] parts[g][i] < rows.len() && as_keys(keys(rows[parts[g][i]].row)) == as_keys(
+        groups[g].values,
+    ) by {
         let x = parts[g][i];
         assert(groups[g].rows.len() > 0);
         assert(parts[g].contains(x));
@@ -1659,7 +1628,9 @@ proof fn lemma_single_keys(of: Seq<Value>)
         as_keys(of.map_values(|v: Value| one(v))) == as_keys(of),
 {
     let single = of.map_values(|v: Value| one(v));
-    assert forall|i: int| 0 <= i < of.len() implies as_keys(single)[i] == #[trigger] as_keys(of)[i] by {
+    assert forall|i: int| 0 <= i < of.len() implies as_keys(single)[i] == #[trigger] as_keys(
+        of,
+    )[i] by {
         lemma_one_is_the_same_key(of[i]);
     }
     assert(as_keys(single) =~= as_keys(of));
@@ -1771,18 +1742,7 @@ proof fn lemma_made_row(
     assert(made_row(w.env, made, framing, ways, rows, turn, i, top) == Ok::<Table, Stop>(
         seq![Tuple { row, ..t }],
     ));
-    assert(is_over(
-        w.env,
-        rows,
-        aggs,
-        frame,
-        span,
-        read,
-        meets,
-        part,
-        i,
-        Tuple { row, ..t },
-    ));
+    assert(is_over(w.env, rows, aggs, frame, span, read, meets, part, i, Tuple { row, ..t }));
 }
 
 /// What one aggregate says for the row at place `i` of a part.
@@ -1944,7 +1904,9 @@ proof fn lemma_frame_members(
 {
     match frame {
         means::Frame::All => {
-            assert forall|j: int| 0 <= j < part.len() implies part.contains(#[trigger] part[j]) by {}
+            assert forall|j: int| 0 <= j < part.len() implies part.contains(
+                #[trigger] part[j],
+            ) by {}
         },
         means::Frame::Rows(from, to) => {
             lemma_near(part, from, to, i);
@@ -2397,12 +2359,10 @@ proof fn lemma_passing(
             #![trigger within(there, here)]
             within(there, here) && good(there.row) ==> tells(w, q, there, holds(there.row)),
     ensures
-        passing(
-            opentide_semantics::equation::saying(w, q),
-            table,
-            members,
-            here.part(1),
-        ) == Ok::<Seq<int>, Stop>(members.filter(|m: int| holds(table[m].row))),
+        passing(opentide_semantics::equation::saying(w, q), table, members, here.part(1)) == Ok::<
+            Seq<int>,
+            Stop,
+        >(members.filter(|m: int| holds(table[m].row))),
 {
     let says = opentide_semantics::equation::saying(w, q);
     let at = here.part(1);
@@ -2684,9 +2644,8 @@ proof fn lemma_sorted_members(
         members.no_duplicates(),
         forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < rows.len(),
     ensures
-        ordered(w.env, opentide_semantics::meaning::by(w, of), rows, members, here) matches Ok(
-            out,
-        ) && {
+        ordered(w.env, opentide_semantics::meaning::by(w, of), rows, members, here) matches Ok(out)
+            && {
             let turn = out.map_values(|x: Placed| x.row);
             &&& turn.len() == members.len()
             &&& turn.no_duplicates()
@@ -3369,7 +3328,6 @@ proof fn lemma_sorted_order<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, of: sp
 }
 
 } // verus!
-
 /// Each lemma on a table of a few rows: an answer it allows and one it refuses.
 #[cfg(verus_keep_ghost)]
 mod sane {
@@ -3381,6 +3339,7 @@ mod sane {
     use opentide_semantics::value::{Key, Order, Record, below, column, place, texts, with};
     use opentide_semantics::words::{Dir, DropKeep, Edges, ListKey, Maps, MissingKey, Place};
 
+    #[rustfmt::skip]
     verus! {
 
 /// A row that only its number tells from another.
@@ -3546,9 +3505,7 @@ proof fn expand_of_lists(w: World, p: means::Plan, at: Scope)
         table(w, p, at) == Ok::<Table, Stop>(
             seq![holding(Value::Int(1)), holding(Value::Int(2)), holding(Value::Missing)],
         ),
-        table(w, p, at) != Ok::<Table, Stop>(
-            seq![holding(Value::Int(1)), holding(Value::Int(2))],
-        ),
+        table(w, p, at) != Ok::<Table, Stop>(seq![holding(Value::Int(1)), holding(Value::Int(2))]),
 {
     lemma_expand_tells(w, p, at);
     reveal(column);
@@ -3666,15 +3623,7 @@ proof fn count_set(
 /// A running count by time: one for the earlier row and two for the later.
 proof fn running_count(w: World, p: means::Plan, at: Scope)
     requires
-        p matches means::Plan::Window {
-            input,
-            partition,
-            order,
-            frame,
-            before,
-            after,
-            aggs,
-        } && {
+        p matches means::Plan::Window { input, partition, order, frame, before, after, aggs } && {
             &&& partition.terms.len() == 0 && partition.missing is None
             &&& partition.list == means::Choice::Set(ListKey::Whole)
             &&& frame == means::Frame::Rows(None, Some(0int))
@@ -3826,15 +3775,7 @@ proof fn lemma_counts_apart(t: Tuple, name: Text)
 /// A count by the time of each row: two parts of one row, each counted by itself.
 proof fn counts_by_part(w: World, p: means::Plan, at: Scope)
     requires
-        p matches means::Plan::Window {
-            input,
-            partition,
-            order,
-            frame,
-            before,
-            after,
-            aggs,
-        } && {
+        p matches means::Plan::Window { input, partition, order, frame, before, after, aggs } && {
             &&& partition.terms.len() == 1 && partition.missing == Some(
                 means::Choice::Set(MissingKey::Same),
             )
@@ -4059,5 +4000,5 @@ proof fn span_of_a_minute(a: int)
     lemma_time_span(a, a - 60, 60);
 }
 
-    } // verus!
+} // verus!
 }
