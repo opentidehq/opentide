@@ -39,11 +39,11 @@ use opentide_semantics::meaning::{World, pred, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::test;
+use opentide_semantics::test::{compare, compared_with, test};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, read_pattern};
+use opentide_semantics::text::{Asks, fold, read_pattern};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::truth::Truth;
+use opentide_semantics::truth::{Truth, any};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -959,20 +959,19 @@ pub open spec fn compared(
     }
 }
 
-/// A regular expression test: "a `/regex/` matches anywhere in" the value. A
-/// leading `(?i)` is its case.
+/// A pattern without a leading `(?i)`, and the case it is asked in: the flag
+/// says its own.
+pub open spec fn cased_pattern(q: Asked, pattern: Text, nocase: bool) -> (Text, words::Case) {
+    if pattern.len() >= 4 && pattern.take(4) == "(?i)"@ {
+        (pattern.skip(4), words::Case::Simple)
+    } else {
+        (pattern, case_of(q, nocase, None))
+    }
+}
+
+/// A regular expression test: "a `/regex/` matches anywhere in" the value.
 pub open spec fn matches_pattern(q: Asked, v: Value, pattern: Text, nocase: bool) -> bool {
-    let flagged = pattern.len() >= 4 && pattern.take(4) == "(?i)"@;
-    let pattern = if flagged {
-        pattern.skip(4)
-    } else {
-        pattern
-    };
-    let case = if flagged {
-        words::Case::Simple
-    } else {
-        case_of(q, nocase, None)
-    };
+    let (pattern, case) = cased_pattern(q, pattern, nocase);
     passes(q, regex(), case, v, Value::Str(pattern), Truth::False, None)
 }
 
@@ -1556,7 +1555,13 @@ pub open spec fn of_time(
 /// The functions whose row says `code =`, from their pages: `given` has the
 /// arguments' values, `otherwise` the box of a call that is not one of the
 /// forms here.
-pub open spec fn coded(q: Asked, c: Call, given: Seq<Value>, otherwise: Value) -> Value {
+pub open spec fn coded(
+    q: Asked,
+    c: Call,
+    at: ByteSpan,
+    given: Seq<Value>,
+    otherwise: Value,
+) -> Value {
     let env = q.world.env;
     let name = c.name@;
     let args = c.args@;
@@ -1568,28 +1573,17 @@ pub open spec fn coded(q: Asked, c: Call, given: Seq<Value>, otherwise: Value) -
         // "If the regular expression contains 0 capture groups, the function
         // returns the first entire matching substring. If … 1 capture group, it
         // returns the first matching substring for the capture group."
-        if n == 2 && pattern_text(env, arg(1)) is Some && groups(pattern_text(env, arg(1))->Some_0)
-            <= 1 {
-            let p = pattern_text(env, arg(1))->Some_0;
-            let flagged = p.len() >= 4 && p.take(4) == "(?i)"@;
+        let p = pattern_text(env, arg(1));
+        if n == 2 && p is Some && groups(cased_pattern(q, p->Some_0, c.nocase).0) <= 1 {
+            let (pattern, case) = cased_pattern(q, p->Some_0, c.nocase);
             applied(
                 env,
                 means::Function::Capture {
-                    pattern: if flagged {
-                        p.skip(4)
-                    } else {
-                        p
-                    },
+                    pattern,
                     dialect: means::Choice::Set(words::Dialect::Re2),
-                    case: means::Choice::Set(
-                        if flagged {
-                            words::Case::Simple
-                        } else {
-                            case_of(q, c.nocase, None)
-                        },
-                    ),
+                    case: means::Choice::Set(case),
                     flags: Seq::empty(),
-                    group: Some(means::CaptureGroup::Number(groups(p))),
+                    group: Some(means::CaptureGroup::Number(groups(pattern))),
                     no_match: means::Choice::Set(words::NoMatch::Empty),
                     all: means::Choice::Set(name == "re.capture_all"@),
                     max: None,
@@ -1600,33 +1594,19 @@ pub open spec fn coded(q: Asked, c: Call, given: Seq<Value>, otherwise: Value) -
             otherwise
         }
     } else if name == "re.replace"@ {
-        if n == 3 && pattern_text(env, arg(1)) is Some && literal_text(arg(2)) is Some {
-            let p = pattern_text(env, arg(1))->Some_0;
-            let flagged = p.len() >= 4 && p.take(4) == "(?i)"@;
+        // "Performs a regular expression replacement."
+        let p = pattern_text(env, arg(1));
+        if n == 3 && p is Some && literal_text(arg(2)) is Some {
+            let (pattern, case) = cased_pattern(q, p->Some_0, c.nocase);
+            let with = replacement(literal_text(arg(2))->Some_0);
             applied(
                 env,
                 means::Function::Replace {
                     dialect: Some((means::Choice::Set(words::Dialect::Re2), Seq::empty())),
-                    case: means::Choice::Set(
-                        if flagged {
-                            words::Case::Simple
-                        } else {
-                            case_of(q, c.nocase, None)
-                        },
-                    ),
+                    case: means::Choice::Set(case),
                     first: means::Choice::Set(false),
                 },
-                seq![
-                    given[0],
-                    Value::Str(
-                        if flagged {
-                            p.skip(4)
-                        } else {
-                            p
-                        },
-                    ),
-                    Value::Str(replacement(literal_text(arg(2))->Some_0)),
-                ],
+                seq![given[0], Value::Str(pattern), Value::Str(with)],
             )
         } else {
             otherwise
@@ -1803,7 +1783,7 @@ pub open spec fn coded(q: Asked, c: Call, given: Seq<Value>, otherwise: Value) -
     } else if name == "group"@ {
         // "Supported in: Search".
         if q.search {
-            (q.read)(Read::Group(arg(0).at))
+            (q.read)(Read::Group(at))
         } else {
             otherwise
         }
@@ -2310,13 +2290,160 @@ pub open spec fn call_worth(q: Asked, part: Part, depth: nat) -> Value
                     } else {
                         otherwise
                     },
-                    Row::Code => coded(q, c, given, otherwise),
+                    Row::Code => coded(q, c, part.at, given, otherwise),
                     Row::Box => otherwise,
                 }
             }
         },
         _ => Value::Missing,
     }
+}
+
+// ---- Sanity -----------------------------------------------------------------
+/// `not` turns a comparison round, one expression further in.
+pub proof fn lemma_not(q: Asked, part: Part, depth: nat)
+    requires
+        depth < nest(),
+        part.is is Not,
+    ensures
+        match part.is {
+            Kind::Not(of) => holds(q, part, depth) == !holds(q, *of, depth + 1),
+            _ => true,
+        },
+{
+}
+
+/// An absent text is `""`.
+pub proof fn lemma_absent_text(env: Env, c: Copy, p: Path)
+    requires
+        p.ty is Text,
+        found(env, c, p) is Missing,
+    ensures
+        value_at(env, c, p) == Value::Str(Seq::empty()),
+{
+}
+
+/// The one comparison of `""` with a text, as written.
+proof fn lemma_compares_empty(e: Env, p: means::Test, a: Text)
+    requires
+        p.op is Eq,
+        p.case == means::Choice::<words::Case>::Set(words::Case::Exact),
+        p.convert is None,
+    ensures
+        compare(e, Map::empty(), p, Value::Str(Seq::empty()), Value::Str(a)) == if a.len() == 0 {
+            Truth::True
+        } else {
+            Truth::False
+        },
+{
+    reveal_with_fuel(one, 2);
+    assert(fold(words::Case::Exact, a) == a);
+    assert(fold(words::Case::Exact, Seq::<char>::empty()) == Seq::<char>::empty());
+    if a.len() == 0 {
+        assert(a =~= Seq::empty());
+    }
+}
+
+/// A text is the one value a test compares with.
+proof fn lemma_one_text(v: Value)
+    requires
+        v is Str,
+    ensures
+        compared_with(seq![v], words::Elements::Any) == seq![v],
+{
+    reveal_with_fuel(one, 2);
+    let each = seq![v].map_values(
+        |x: Value|
+            match one(x) {
+                Value::List(items) => if items.len() == 0 {
+                    seq![Value::Missing]
+                } else {
+                    items
+                },
+                x => seq![x],
+            },
+    );
+    assert(each =~= seq![seq![v]]);
+    each.lemma_flatten_one_element();
+    assert(compared_with(seq![v], words::Elements::Any) =~= each.flatten());
+}
+
+/// `""` is equal to `""` and to no other text, as written.
+pub proof fn lemma_text_equals(q: Asked, a: Text)
+    ensures
+        equals(q, words::Case::Exact, Value::Str(Seq::empty()), Value::Str(a)) <==> a.len() == 0,
+{
+    hide(compare);
+    reveal(test);
+    reveal_with_fuel(one, 2);
+    let v = Value::Str(a);
+    let empty = Value::Str(Seq::empty());
+    lemma_one_text(v);
+    let p = means::Test {
+        test: means::Term::Const(empty),
+        op: means::Op::Eq,
+        values: Seq::empty(),
+        matches: means::Choice::Set(words::Quantor::Any),
+        case: means::Choice::Set(words::Case::Exact),
+        convert: None,
+        elements: means::Choice::Set(words::Elements::Any),
+        negated: means::Choice::Set(false),
+        missing: means::Choice::Set(Truth::False),
+        both_missing: means::Choice::Set(Truth::False),
+    };
+    lemma_compares_empty(q.world.env, p, a);
+    let c = compare(q.world.env, Map::empty(), p, empty, v);
+    assert forall|of: Seq<Truth>| of.len() == 1 && of[0] == c implies (#[trigger] any(of) is True)
+        == (c is True) by {
+        assert(of =~= seq![c]);
+        if c is True {
+            assert(of[0] == Truth::True);
+            assert(of.contains(Truth::True));
+        }
+    }
+}
+
+/// So `x != "a"` holds of an absent field, and `x = ""` does.
+pub proof fn lemma_absent_differs(q: Asked, a: Text)
+    requires
+        a.len() > 0,
+    ensures
+        compared(
+            q,
+            Sign::Ne,
+            words::Case::Exact,
+            Value::Str(Seq::empty()),
+            Value::Str(a),
+            false,
+            false,
+        ),
+        compared(
+            q,
+            Sign::Eq,
+            words::Case::Exact,
+            Value::Str(Seq::empty()),
+            Value::Str(Seq::empty()),
+            false,
+            false,
+        ),
+{
+    lemma_text_equals(q, a);
+    lemma_text_equals(q, Seq::empty());
+}
+
+/// An event with no element of a repeated field has one absent value of it
+/// where padded, and none otherwise.
+pub proof fn lemma_empty_list(v: Value, name: Text, padded: bool)
+    requires
+        name.len() > 0,
+        column(v, name) is Missing,
+    ensures
+        listing(v, seq![Step::Field(name, true)], 0, Seq::empty(), padded) == if padded {
+            seq![Value::Missing]
+        } else {
+            Seq::<Value>::empty()
+        },
+{
 }
 
 } // verus!
