@@ -232,19 +232,19 @@ fn read_clock(of: &str) -> Option<DateTime> {
         texts(r@) == texts(of@),
 )]
 fn names(of: &[String]) -> Vec<String> {
-    let mut r = Vec::with_capacity(of.len());
+    let mut r: Vec<String> = Vec::with_capacity(of.len());
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
-            texts(r@) =~= texts(of@.take(iter.index@)),
+            iter.seq() == of@.map(|_i, one: String| &one),
+            r@.len() == iter.index(),
+            iter.index() <= of@.len(),
+            forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i])@ == of@[i]@,
     ))]
     for name in of {
-        proof! {
-            assert(of@.take(iter.index@ + 1).drop_last() =~= of@.take(iter.index@));
-        }
         r.push(name.clone());
     }
     proof! {
-        assert(of@.take(of@.len() as int) =~= of@);
+        assert(texts(r@) =~= texts(of@));
     }
     r
 }
