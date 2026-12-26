@@ -20,6 +20,8 @@
 mod absent;
 #[cfg(verus_keep_ghost)]
 mod book;
+#[cfg(verus_keep_ghost)]
+mod book_rows;
 mod column;
 mod comes;
 #[cfg(verus_keep_ghost)]
