@@ -34,11 +34,11 @@ pub(super) use rows::lemma_kinds;
 use rows::{Says, distinct_plan, drafts_are, plan_of, says_reading};
 
 #[cfg(verus_keep_ghost)]
-mod drafted;
+pub(super) mod drafted;
 #[cfg(verus_keep_ghost)]
-mod frames;
+pub(super) mod frames;
 #[cfg(verus_keep_ghost)]
-mod rows;
+pub(super) mod rows;
 #[cfg(verus_keep_ghost)]
 mod totals;
 

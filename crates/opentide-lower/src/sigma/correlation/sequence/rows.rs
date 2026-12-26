@@ -14,21 +14,22 @@ use opentide_sigma::rule::Word as Named;
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, alike, choice, finds_near, holds_both_ends, in_order, is_grouped, near, occurs,
-    span, together, under, when, within,
+    Hit, Rules, alike, choice, holds_both_ends, in_order, is_grouped, occurs, on_a_grid, span,
+    together, under, when, within,
 };
 use super::super::are_once;
 use super::super::says::{
-    all_lined_up, all_prepared, by_column, is_near_each_other, is_time, rows_of, seen, time_column,
-    times_of,
+    all_lined_up, all_prepared, by_column, is_time, rows_of, seen, time_column, times_of,
 };
+use super::super::windows::drafted::lemma_span;
+use super::super::windows::frames::lemma_steps;
+use super::frame::{frame_read, lemma_part, part_of};
 use super::node::texts_of;
 use crate::form::{Duration, Value as _};
 use crate::made::Reads as _;
 use crate::told::sequences::{
     Reading, entry, fit, has_row, in_turn, is_plain, lemma_occurrence_ends, lemma_occurrence_reads,
-    names_apart, occurrence, pair_at, pair_fits, reads_steps, rows_at, same_key, times_at, turn_at,
-    values,
+    names_apart, occurrence, pair_at, pair_fits, reads_steps, rows_at, times_at, turn_at, values,
 };
 
 verus! {
@@ -44,10 +45,26 @@ pub(in super::super) open spec fn column_reading(name: Text) -> spec_fn(Record) 
     |row: Record| seen(row, name)
 }
 
+/// What the time frame of a step reads of a row.
+pub(in super::super) open spec fn frame_reading(e: Env, time: Text, s: int) -> spec_fn(
+    Record,
+) -> Value {
+    frame_read(e, |row: Record| Value::Int(0), time, s)
+}
+
 /// What the terms of the node read of the rows of `n` rules.
-pub(in super::super) open spec fn readings(n: nat, names: Seq<Text>, time: Text) -> Reading {
+pub(in super::super) open spec fn readings(
+    e: Env,
+    n: nat,
+    names: Seq<Text>,
+    time: Text,
+    s: int,
+) -> Reading {
     Reading {
-        keys: Seq::new(n, |i: int| names.map_values(|f: Text| key_reading(f))),
+        keys: Seq::new(
+            n,
+            |i: int| names.map_values(|f: Text| key_reading(f)).push(frame_reading(e, time, s)),
+        ),
         time: column_reading(time),
     }
 }
@@ -68,7 +85,7 @@ pub(in super::super) open spec fn is_taken(
     &&& names_apart(s)
     &&& s.steps.len() == n
     &&& s.steps[0].name == decimal(1)
-    &&& r == readings(n, names, time)
+    &&& r == readings(e, n, names, time, longest)
     &&& s.in_order == ordered
     &&& s.reuse == (ordered ==> choice(e, "same_event"@, 2) == 1)
     &&& s.ties == if ordered && choice(e, "same_time"@, 2) != 1 {
@@ -84,11 +101,7 @@ pub(in super::super) open spec fn is_taken(
             Edge::Splits
         },
     )
-    &&& s.pick == if choice(e, "occurrences"@, 2) == 0 {
-        PickKind::Every
-    } else {
-        PickKind::One
-    }
+    &&& s.pick is Every
     &&& s.missing == if names.len() > 0 && choice(e, "missing_key"@, 2) == 0 {
         MissingKey::Drop
     } else {
@@ -231,8 +244,17 @@ pub(in super::super) open spec fn is_lined(
 }
 
 /// The values of the key of a row.
-spec fn key_of(keys: Seq<&Named>, row: Record) -> Seq<Value> {
+pub(super) open spec fn key_of(keys: Seq<&Named>, row: Record) -> Seq<Value> {
     texts_of(keys).map_values(|f: Text| seen(row, by_column(f)))
+}
+
+/// The time frame of a step that a row of this hit is in.
+spec fn frame_of(e: Env, hit: Hit, s: int) -> Value {
+    if on_a_grid(e) {
+        part_of(when(e, hit)->Time_0, s)
+    } else {
+        Value::Int(0)
+    }
 }
 
 /// A value that is compared is a text, or none.
@@ -244,17 +266,17 @@ proof fn lemma_alike_is(e: Env, v: Value)
 }
 
 /// Where among the names of the correlation the key at `j` stands.
-spec fn at_group(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>, j: int) -> int {
+pub(super) open spec fn at_group(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>, j: int) -> int {
     choose|g: int| 0 <= g < of.group_by@.len() && of.group_by@[g] == *keys[j]
 }
 
 /// Which key the name at `g` is.
-spec fn at_key(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>, g: int) -> int {
+pub(super) open spec fn at_key(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>, g: int) -> int {
     choose|j: int| 0 <= j < keys.len() && keys[j].text@ == of.group_by@[g].text@
 }
 
 /// Each key is a name of the correlation and each name a key.
-proof fn lemma_indexes(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>)
+pub(super) proof fn lemma_indexes(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>)
     requires
         are_once(keys, of.group_by@),
     ensures
@@ -280,7 +302,7 @@ proof fn lemma_indexes(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>)
 }
 
 /// Whether the columns of a row's keys are the group of a hit.
-spec fn has_group(
+pub(super) open spec fn has_group(
     e: Env,
     rules: Rules,
     of: opentide_sigma::rule::Correlation,
@@ -293,7 +315,7 @@ spec fn has_group(
 }
 
 /// What is grouped by and what is keyed by are the same values.
-proof fn lemma_key_values(
+pub(super) proof fn lemma_key_values(
     e: Env,
     rules: Rules,
     of: opentide_sigma::rule::Correlation,
@@ -368,12 +390,13 @@ spec fn is_row(
     row: Record,
 ) -> bool {
     let x = entry(s, r, n, i);
+    let all = key_of(keys, row).push(frame_of(e, hit, span(of)->0));
     &&& when(e, hit) is Time
     &&& x.who == hit.who
     &&& x.at == when(e, hit)
     &&& x.place == seq![key(when(e, hit))]
-    &&& x.key == Shared::Is(as_keys(key_of(keys, row)))
-    &&& values(s, r, n, i) == key_of(keys, row)
+    &&& x.key == Shared::Is(as_keys(all))
+    &&& values(s, r, n, i) == all
     &&& has_row(s, r, n, i) == is_grouped(e, rules, of, hit)
 }
 
@@ -414,17 +437,15 @@ proof fn lemma_lined(
                 Edge::Splits
             },
         ),
-        s.pick == if choice(e, "occurrences"@, 2) == 0 {
-            PickKind::Every
-        } else {
-            PickKind::One
-        },
+        s.pick is Every,
+        0 < span(of)->0 <= i64::MAX,
         s.order.len() == 1,
         s.order[0].dir is Asc,
         s.missing is Drop <==> keys.len() > 0 && choice(e, "missing_key"@, 2) == 0,
         s.missing is Same || s.missing is Drop,
 {
     reveal(is_lined);
+    lemma_span(of);
     assert forall|n: int| 0 <= n < hits.len() implies (#[trigger] hits[n]).len()
         == tabs[n].len() by {
         assert(all_prepared(e, rules, of, hits[n], tabs[n]));
@@ -458,7 +479,14 @@ proof fn lemma_prepared(
         has_group(e, rules, of, hits[n][i], tabs[n][i].row),
         seen(tabs[n][i].row, time_column(rules, of)) == when(e, hits[n][i]),
         (r.time)(tabs[n][i].row) == when(e, hits[n][i]),
-        r.keys[n] == texts_of(keys).map_values(|f: Text| key_reading(f)),
+        r.keys[n] == texts_of(keys).map_values(|f: Text| key_reading(f)).push(
+            frame_reading(e, time_column(rules, of), span(of)->0),
+        ),
+        (frame_reading(e, time_column(rules, of), span(of)->0))(tabs[n][i].row) == frame_of(
+            e,
+            hits[n][i],
+            span(of)->0,
+        ),
         s.steps[n].table == tabs[n],
 {
     reveal(is_lined);
@@ -469,6 +497,9 @@ proof fn lemma_prepared(
     assert(is_time(of, hit.first) && is_time(of, hit.last));
     assert(when(e, hit) is Time);
     assert((r.time)(t.row) == seen(t.row, time_column(rules, of)));
+    lemma_span(of);
+    let at = when(e, hit)->Time_0;
+    lemma_part(t.row, time_column(rules, of), at, at, span(of)->0);
     assert(s.steps[n].table == tabs[n]);
 }
 
@@ -504,14 +535,51 @@ proof fn lemma_row(
     let hit = hits[n][i];
     let row = tabs[n][i].row;
     lemma_key_values(e, rules, of, keys, hit, row);
-    assert(values(s, r, n, i) =~= key_of(keys, row));
-    assert(crate::told::windowed::ones(values(s, r, n, i)) =~= key_of(keys, row)) by {
+    let frame = frame_of(e, hit, span(of)->0);
+    let all = key_of(keys, row).push(frame);
+    assert(values(s, r, n, i) =~= all);
+    assert(crate::told::windowed::ones(values(s, r, n, i)) =~= all) by {
         assert forall|j: int| 0 <= j < keys.len() implies #[trigger] one(key_of(keys, row)[j])
             == key_of(keys, row)[j] by {
             assert(key_of(keys, row)[j] is Str || key_of(keys, row)[j] is Missing);
         }
     }
     lemma_grouped(e, rules, of, keys, hit, row);
+    lemma_frame_there(key_of(keys, row), frame);
+}
+
+/// A time frame is never missing, so it makes no key lack a part.
+pub(super) proof fn lemma_frame_there(values: Seq<Value>, frame: Value)
+    requires
+        !(frame is Missing),
+    ensures
+        lacks(values.push(frame)) == lacks(values),
+{
+    let all = values.push(frame);
+    if lacks(values) {
+        let j = choose|j: int| 0 <= j < values.len() && (#[trigger] values[j]) is Missing;
+        assert(all[j] is Missing);
+    }
+    if lacks(all) {
+        let j = choose|j: int| 0 <= j < all.len() && (#[trigger] all[j]) is Missing;
+        assert(values[j] is Missing);
+    }
+}
+
+/// Two keys with a time frame are one where both parts are.
+pub(super) proof fn lemma_keys_with(a: Seq<Value>, x: Value, b: Seq<Value>, y: Value)
+    ensures
+        as_keys(a.push(x)) == as_keys(b.push(y)) <==> as_keys(a) == as_keys(b) && key(x) == key(y),
+{
+    let (p, q) = (as_keys(a), as_keys(b));
+    assert(as_keys(a.push(x)) =~= p.push(key(x)));
+    assert(as_keys(b.push(y)) =~= q.push(key(y)));
+    if p.push(key(x)) == q.push(key(y)) {
+        assert(p =~= p.push(key(x)).drop_last());
+        assert(q =~= q.push(key(y)).drop_last());
+        assert(p.push(key(x)).last() == key(x));
+        assert(q.push(key(y)).last() == key(y));
+    }
 }
 
 /// A row has a key where its hit is in a group.
@@ -573,7 +641,7 @@ proof fn lemma_as_keys(a: Seq<Value>, b: Seq<Value>)
 }
 
 /// Two rows have one key where their hits have one group.
-proof fn lemma_same_group(
+pub(super) proof fn lemma_same_group(
     e: Env,
     rules: Rules,
     of: opentide_sigma::rule::Correlation,
@@ -624,9 +692,10 @@ proof fn lemma_same_group(
     }
 }
 
-/// Two rows are near each other where their hits are within the time frame.
+/// Two rows of one time frame are near each other where their hits are within it.
 proof fn lemma_near(e: Env, a: Entry, b: Entry, x: Hit, y: Hit, longest: int, edge: Edge)
     requires
+        0 < longest,
         (when(e, x)) is Time,
         (when(e, y)) is Time,
         a.at == when(e, x),
@@ -637,8 +706,13 @@ proof fn lemma_near(e: Env, a: Entry, b: Entry, x: Hit, y: Hit, longest: int, ed
             Edge::Splits
         },
     ensures
-        opentide_semantics::sequence::near(a, b, Some(Value::Duration(longest)), Some(edge))
-            == within(e, longest, x, y),
+        within(e, longest, x, y) <==> key(frame_of(e, x, longest)) == key(frame_of(e, y, longest))
+            && opentide_semantics::sequence::near(
+            a,
+            b,
+            Some(Value::Duration(longest)),
+            Some(edge),
+        ),
 {
     let (s, t) = (a.at->Time_0, b.at->Time_0);
     assert(one(a.at) == a.at);
@@ -655,6 +729,12 @@ proof fn lemma_near(e: Env, a: Entry, b: Entry, x: Hit, y: Hit, longest: int, ed
     assert(opentide_semantics::keys::against(away, Value::Duration(longest))
         == opentide_semantics::value::numbers(apart * 1, longest * 1));
     assert(holds_both_ends(e) == (edge == Edge::Stays));
+    if on_a_grid(e) {
+        lemma_steps(s, t, longest);
+        lemma_steps(t, s, longest);
+        assert(key(part_of(s, longest)) == Key::Time((s / longest) * longest));
+        assert(key(part_of(t, longest)) == Key::Time((t / longest) * longest));
+    }
 }
 
 /// And stand in turn where their hits do.
@@ -741,7 +821,14 @@ proof fn lemma_pair(
     let (a, b) = (entry(s, r, m, i), entry(s, r, n, j));
     let (x, y) = (hits[m][i], hits[n][j]);
     lemma_same_group(e, rules, of, keys, x, tabs[m][i].row, y, tabs[n][j].row);
-    lemma_near(e, a, b, x, y, span(of)->0, s.edge->0);
+    let long = span(of)->0;
+    lemma_keys_with(
+        key_of(keys, tabs[m][i].row),
+        frame_of(e, x, long),
+        key_of(keys, tabs[n][j].row),
+        frame_of(e, y, long),
+    );
+    lemma_near(e, a, b, x, y, long, s.edge->0);
 }
 
 /// And come in turn where they do.
@@ -974,11 +1061,6 @@ pub(in super::super) open spec fn is_picked(s: SequenceOf, r: Reading, at: Seq<S
         0 <= i < at.len() ==> (#[trigger] at[i]).len() == s.steps.len() && fit(s, r, at[i])
     &&& s.pick is Every ==> forall|one: Seq<int>| #[trigger]
         fit(s, r, one) && one.len() == s.steps.len() ==> at.contains(one)
-    &&& s.pick is One ==> forall|one: Seq<int>| #[trigger]
-        fit(s, r, one) && one.len() == s.steps.len() ==> exists|i: int|
-            0 <= i < at.len() && same_key(s, r, #[trigger] at[i], one)
-    &&& s.pick is One ==> forall|i: int, j: int|
-        0 <= i < j < at.len() ==> !same_key(s, r, #[trigger] at[i], #[trigger] at[j])
 }
 
 /// What the sequence keeps occurs, each once.
@@ -1063,162 +1145,17 @@ proof fn lemma_finds_all(
     assert(places_of(tabs, at)[i] == one);
 }
 
-/// With one for each key, one of the key of each that occurs.
-proof fn lemma_finds_one(
+/// Whether some occurrences are all of them, each once.
+pub(in super::super) open spec fn finds_every(
     e: Env,
     rules: Rules,
     of: opentide_sigma::rule::Correlation,
-    keys: Seq<&Named>,
-    s: SequenceOf,
-    r: Reading,
-    tabs: Seq<Table>,
-    hits: Seq<Seq<Hit>>,
-    at: Seq<Seq<int>>,
-    one: Seq<int>,
-) -> (i: int)
-    requires
-        is_lined(e, rules, of, keys, s, r, tabs, hits),
-        is_picked(s, r, at),
-        s.pick is One,
-        occurs(e, rules, of, hits.flatten(), one),
-    ensures
-        0 <= i < at.len(),
-        together(e, rules, of, hits.flatten()[one[0]], hits.flatten()[placed(tabs, at[i])[0]]),
-{
-    hide(occurs);
-    lemma_lined(e, rules, of, keys, s, r, tabs, hits);
-    lemma_occurs_fit(e, rules, of, keys, s, r, tabs, hits, one);
-    let rows = unplaced(tabs, one);
-    assert(fit(s, r, rows) && rows.len() == s.steps.len());
-    let i = choose|i: int| 0 <= i < at.len() && same_key(s, r, #[trigger] at[i], rows);
-    let kept = at[i];
-    assert(kept.len() == s.steps.len() && fit(s, r, kept));
-    lemma_first_keys(e, rules, of, keys, s, r, tabs, hits, rows, kept);
-    assert(placed(tabs, rows)[0] == one[0]);
-    i
-}
-
-/// Two that fit have one key where their first hits are of one group.
-proof fn lemma_first_keys(
-    e: Env,
-    rules: Rules,
-    of: opentide_sigma::rule::Correlation,
-    keys: Seq<&Named>,
-    s: SequenceOf,
-    r: Reading,
-    tabs: Seq<Table>,
-    hits: Seq<Seq<Hit>>,
-    a: Seq<int>,
-    b: Seq<int>,
-)
-    requires
-        is_lined(e, rules, of, keys, s, r, tabs, hits),
-        fit(s, r, a),
-        fit(s, r, b),
-        a.len() == s.steps.len(),
-        b.len() == s.steps.len(),
-    ensures
-        same_key(s, r, a, b) || same_key(s, r, b, a) <==> together(
-            e,
-            rules,
-            of,
-            hits.flatten()[placed(tabs, a)[0]],
-            hits.flatten()[placed(tabs, b)[0]],
-        ),
-        together(
-            e,
-            rules,
-            of,
-            hits.flatten()[placed(tabs, a)[0]],
-            hits.flatten()[placed(tabs, b)[0]],
-        ) <==> together(
-            e,
-            rules,
-            of,
-            hits.flatten()[placed(tabs, b)[0]],
-            hits.flatten()[placed(tabs, a)[0]],
-        ),
-{
-    lemma_lined(e, rules, of, keys, s, r, tabs, hits);
-    assert(has_row(s, r, 0, a[0]));
-    assert(has_row(s, r, 0, b[0]));
-    assert(s.steps[0].table == tabs[0]);
-    lemma_placed(e, rules, of, keys, s, r, tabs, hits, 0, a[0]);
-    lemma_placed(e, rules, of, keys, s, r, tabs, hits, 0, b[0]);
-    lemma_row(e, rules, of, keys, s, r, tabs, hits, 0, a[0]);
-    lemma_row(e, rules, of, keys, s, r, tabs, hits, 0, b[0]);
-    lemma_same_group(
-        e,
-        rules,
-        of,
-        keys,
-        hits[0][a[0]],
-        tabs[0][a[0]].row,
-        hits[0][b[0]],
-        tabs[0][b[0]].row,
-    );
-    assert(placed(tabs, a)[0] == off(tabs, 0) + a[0]);
-    assert(placed(tabs, b)[0] == off(tabs, 0) + b[0]);
-}
-
-/// What the sequence keeps is what the correlation finds.
-proof fn lemma_finds(
-    e: Env,
-    rules: Rules,
-    of: opentide_sigma::rule::Correlation,
-    keys: Seq<&Named>,
-    s: SequenceOf,
-    r: Reading,
-    tabs: Seq<Table>,
-    hits: Seq<Seq<Hit>>,
-    at: Seq<Seq<int>>,
-)
-    requires
-        is_lined(e, rules, of, keys, s, r, tabs, hits),
-        is_picked(s, r, at),
-    ensures
-        finds_near(e, rules, of, hits.flatten(), places_of(tabs, at)),
-{
-    hide(occurs);
-    hide(together);
-    let all = hits.flatten();
-    let found = places_of(tabs, at);
-    lemma_lined(e, rules, of, keys, s, r, tabs, hits);
-    lemma_kept_occur(e, rules, of, keys, s, r, tabs, hits, at);
-    if choice(e, "occurrences"@, 2) == 0 {
-        assert forall|one: Seq<int>| #[trigger]
-            occurs(e, rules, of, all, one) implies found.contains(one) by {
-            lemma_finds_all(e, rules, of, keys, s, r, tabs, hits, at, one);
-        }
-    } else {
-        assert forall|one: Seq<int>| #[trigger] occurs(e, rules, of, all, one) implies exists|
-            i: int,
-        |
-            0 <= i < found.len() && together(
-                e,
-                rules,
-                of,
-                all[one[0]],
-                all[(#[trigger] found[i])[0]],
-            ) by {
-            let i = lemma_finds_one(e, rules, of, keys, s, r, tabs, hits, at, one);
-            assert(found[i] == placed(tabs, at[i]));
-        }
-        assert forall|i: int, j: int| 0 <= i < j < found.len() implies !together(
-            e,
-            rules,
-            of,
-            all[(#[trigger] found[i])[0]],
-            all[(#[trigger] found[j])[0]],
-        ) by {
-            assert(at[i].len() == s.steps.len() && fit(s, r, at[i]));
-            assert(at[j].len() == s.steps.len() && fit(s, r, at[j]));
-            assert(!same_key(s, r, at[i], at[j]));
-            lemma_first_keys(e, rules, of, keys, s, r, tabs, hits, at[i], at[j]);
-            assert(found[i] == placed(tabs, at[i]));
-            assert(found[j] == placed(tabs, at[j]));
-        }
-    }
+    hits: Seq<Hit>,
+    found: Seq<Seq<int>>,
+) -> bool {
+    &&& found.no_duplicates()
+    &&& forall|k: int| 0 <= k < found.len() ==> occurs(e, rules, of, hits, #[trigger] found[k])
+    &&& forall|one: Seq<int>| #[trigger] occurs(e, rules, of, hits, one) ==> found.contains(one)
 }
 
 /// What the rows of the sequence show beside what is found: what a map over it reads.
@@ -1240,6 +1177,29 @@ pub(in super::super) open spec fn shows(
                 ) == alike(e, under(rules, of, of.group_by@[g], hits[one[0]]))
             &&& seen(out[k].row, "first"@) == extreme(times_of(e, hits, one), false)
             &&& seen(out[k].row, "last"@) == extreme(times_of(e, hits, one), true)
+        }
+}
+
+/// Whether the rows of a table are these occurrences: the events behind each, the keys of its first
+/// event, and the times of its first and its last.
+pub(in super::super) open spec fn are_shown(
+    e: Env,
+    rules: Rules,
+    of: opentide_sigma::rule::Correlation,
+    rows: Table,
+    hits: Seq<Hit>,
+    out: Table,
+    found: Seq<Seq<int>>,
+) -> bool {
+    &&& found.len() == out.len()
+    &&& shows(e, rules, of, hits, out, found)
+    &&& forall|k: int|
+        0 <= k < out.len() ==> {
+            let one = #[trigger] found[k];
+            &&& out[k].behind == behind(rows_of(rows, one))
+            &&& opentide_semantics::value::in_order(out[k].row)
+            &&& extreme(times_of(e, hits, one), false) is Time
+            &&& extreme(times_of(e, hits, one), true) is Time
         }
 }
 
@@ -1400,27 +1360,26 @@ pub(in super::super) proof fn lemma_found(
         out.len() == at.len(),
         forall|k: int| 0 <= k < out.len() ==> #[trigger] out[k] == occurrence(s, r, at[k]),
     ensures
-        is_near_each_other(
+        finds_every(e, rules, of, hits.flatten(), places_of(tabs, at)),
+        are_shown(
             e,
             rules,
             of,
-            false,
             tabs.flatten(),
             hits.flatten(),
             out,
             places_of(tabs, at),
         ),
-        shows(e, rules, of, hits.flatten(), out, places_of(tabs, at)),
-        forall|k: int|
-            0 <= k < out.len() ==> {
-                let one = #[trigger] places_of(tabs, at)[k];
-                &&& extreme(times_of(e, hits.flatten(), one), false) is Time
-                &&& extreme(times_of(e, hits.flatten(), one), true) is Time
-            },
 {
     let all = hits.flatten();
     let found = places_of(tabs, at);
-    lemma_finds(e, rules, of, keys, s, r, tabs, hits, at);
+    lemma_kept_occur(e, rules, of, keys, s, r, tabs, hits, at);
+    lemma_lined(e, rules, of, keys, s, r, tabs, hits);
+    assert forall|one: Seq<int>| #[trigger] occurs(e, rules, of, all, one) implies found.contains(
+        one,
+    ) by {
+        lemma_finds_all(e, rules, of, keys, s, r, tabs, hits, at, one);
+    }
     assert forall|k: int| 0 <= k < out.len() implies {
         let one = #[trigger] found[k];
         &&& out[k].behind == behind(rows_of(tabs.flatten(), one))

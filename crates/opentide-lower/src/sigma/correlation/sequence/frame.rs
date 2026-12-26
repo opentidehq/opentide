@@ -29,19 +29,21 @@ use super::super::windows::frames::{bin_read, lemma_bin, lemma_steps};
 use super::super::windows::rows::{Says, read_of};
 #[cfg(verus_keep_ghost)]
 use super::node::field;
+#[cfg(verus_keep_ghost)]
+use crate::form::Constant;
 use crate::form::{Term, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::{says_term, term_opens};
+use crate::made::{constant_says, says_term, term_opens};
 
 verus! {
 
 /// Whether a draft of a term is read as nothing but this one.
-pub(super) open spec fn is_term(j: formal::Json, x: means::Term) -> bool {
+pub open spec fn is_term(j: formal::Json, x: means::Term) -> bool {
     forall|y: means::Term| #[trigger] says_term(j, y) ==> y == x
 }
 
 /// The part of the grid that the time in a column lies in.
-pub(super) open spec fn binned(of: Text, s: int) -> means::Term {
+pub open spec fn binned(of: Text, s: int) -> means::Term {
     means::Term::Call(
         means::Function::Bin { width: means::Choice::Set(Value::Duration(s)), origin: None },
         seq![field(of)],
@@ -50,7 +52,7 @@ pub(super) open spec fn binned(of: Text, s: int) -> means::Term {
 }
 
 /// That, or `sliding` where the time frames of the product slide.
-pub(super) open spec fn framed(sliding: means::Term, of: Text, s: int) -> means::Term {
+pub open spec fn framed(sliding: means::Term, of: Text, s: int) -> means::Term {
     means::Term::Open(
         means::Open {
             id: "sigma:"@ + "time_frame"@,
@@ -59,8 +61,13 @@ pub(super) open spec fn framed(sliding: means::Term, of: Text, s: int) -> means:
     )
 }
 
+/// The one of a step: where time frames slide, how far apart the hits are is all that is asked.
+pub open spec fn step_frame(of: Text, s: int) -> means::Term {
+    framed(means::Term::Const(Value::Int(0)), of, s)
+}
+
 /// What it reads of a row, where `sliding` reads `other`.
-pub(super) open spec fn frame_read(
+pub open spec fn frame_read(
     e: Env,
     other: spec_fn(Record) -> Value,
     of: Text,
@@ -96,7 +103,7 @@ pub(super) proof fn lemma_framed_reads(
 }
 
 /// The value of a time frame, where the column has a time.
-pub(super) open spec fn part_of(t: int, s: int) -> Value {
+pub open spec fn part_of(t: int, s: int) -> Value {
     Value::Time((t / s) * s)
 }
 
@@ -112,6 +119,23 @@ pub(super) proof fn lemma_part(row: Record, of: Text, a: int, b: int, s: int)
 {
     lemma_bin(row, of, a, s);
     lemma_steps(a, b, s);
+}
+
+/// The constant of a step is read as itself.
+pub(super) proof fn lemma_zero(of: Term)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Int(0).says(),
+                v,
+            )),
+    ensures
+        is_term(of.formal(), means::Term::Const(Value::Int(0))),
+{
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies x
+        == means::Term::Const(Value::Int(0)) by {
+        crate::told::lemma_constant_is(Constant::Int(0), x->Const_0);
+    }
 }
 
 } // verus!

@@ -511,7 +511,7 @@ pub open spec fn bin_json(of: formal::Json, width: Seq<char>) -> formal::Json {
 }
 
 /// The draft reads as a `bin` of the term.
-proof fn lemma_bin_form(s: int, of: formal::Json, x: means::Term) -> (y: means::Term)
+pub(in super::super) proof fn lemma_bin_form(s: int, of: formal::Json, x: means::Term) -> (y: means::Term)
     requires
         0 < s <= i64::MAX,
         says_term(bin_json(of, opentide_semantics::text::duration_text(s)), x),
@@ -595,7 +595,7 @@ proof fn lemma_bin_reads(w: World, tc: Text, s: int, y: means::Term)
 }
 
 /// The same at one place.
-proof fn lemma_bin_at(w: World, tc: Text, s: int, y: means::Term, at: Scope)
+pub(in super::super) proof fn lemma_bin_at(w: World, tc: Text, s: int, y: means::Term, at: Scope)
     requires
         reads_row(w, y, read_of(Says::Column(tc))),
     ensures
@@ -1161,7 +1161,7 @@ proof fn lemma_least(w: World, j: formal::Json, name: Text, agg: Agg, a: means::
 
 // ---- the whole plan ----
 /// A time frame is some time that can be written.
-pub(super) proof fn lemma_span(of: Correlation)
+pub(in super::super) proof fn lemma_span(of: Correlation)
     ensures
         span(of) matches Some(s) ==> 0 < s <= i64::MAX,
 {

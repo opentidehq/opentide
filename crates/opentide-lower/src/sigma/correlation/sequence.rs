@@ -10,6 +10,8 @@ mod kept;
 #[cfg(verus_keep_ghost)]
 pub(super) mod node;
 #[cfg(verus_keep_ghost)]
+mod picked;
+#[cfg(verus_keep_ghost)]
 mod plan;
 #[cfg(verus_keep_ghost)]
 pub(super) mod rows;
@@ -21,6 +23,8 @@ use super::super::unknown;
 use super::is_whole;
 #[cfg(verus_keep_ghost)]
 use super::says::{are_plans, gives_occurrences};
+#[cfg(verus_keep_ghost)]
+use super::windows::drafted::{lemma_span, time_of};
 use super::{FIRST, LAST, Whole, by, missing_key};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -28,6 +32,8 @@ use crate::form::{Choice, Constant, Limit, Order, Plan, Sequence, Step, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term};
 use crate::words::{Dir, Edge, MissingKey, PickKind, Place, StepTies};
+#[cfg(verus_keep_ghost)]
+use frame::lemma_zero;
 #[cfg(verus_keep_ghost)]
 use node::{
     is_looked_for, is_mark, is_step, lemma_first_members, lemma_looked_for, lemma_put_in_order,
@@ -127,34 +133,43 @@ impl Whole<'_> {
     #[verus_spec(r =>
         ensures
             r@.len() == inputs@.len(),
-            forall|n: int, s: means::Step|
+            0 < self.within.0 ==> forall|n: int, s: means::Step|
                 0 <= n < r@.len() && #[trigger] crate::made::nodes::says_step(r@[n].formal(), s)
-                    ==> is_step(s, n, inputs@[n], texts_of(keys@)),
+                    ==> is_step(s, n, inputs@[n], texts_of(keys@), time_of(self.nested),
+                        self.within.0 as int),
     )]
     fn steps(&self, keys: &[&Word], inputs: Vec<Plan>) -> Vec<Step> {
-        proof_decl! { let ghost all = inputs@; }
+        proof_decl! {
+            let ghost all = inputs@;
+            let ghost (names, time, longest) = (texts_of(keys@), time_of(self.nested), self.within.0 as int);
+        }
         let total = inputs.len();
         let mut out: Vec<Step> = Vec::with_capacity(total);
         #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
             invariant
                 iter.seq() == all,
                 total == all.len(),
+                names == texts_of(keys@),
+                time == time_of(self.nested),
+                longest == self.within.0,
                 out@.len() == iter.index(),
-                forall|n: int, s: means::Step|
+                0 < longest ==> forall|n: int, s: means::Step|
                     0 <= n < out@.len() && #[trigger] crate::made::nodes::says_step(out@[n].formal(), s)
-                        ==> is_step(s, n, all[n], texts_of(keys@)),
+                        ==> is_step(s, n, all[n], names, time, longest),
         ))]
         for plan in inputs {
             let n = out.len();
             let name = step_name(n as u64 + 1);
             let mut key = key_terms(keys);
-            key.push(self.frame(Term::constant(Constant::Int(0)), self.time_column()));
+            let no_frame = Term::constant(Constant::Int(0));
+            proof! { lemma_zero(no_frame); }
+            key.push(self.frame(no_frame, self.time_column()));
             proof_decl! { let ghost (terms, input) = (key@, plan); }
             let step = Step::new(&name, plan, key);
             proof! {
-                assert forall|s: means::Step| #[trigger] crate::made::nodes::says_step(step.formal(), s)
-                    implies is_step(s, n as int, input, texts_of(keys@)) by {
-                    lemma_step(step, name@, input, terms, texts_of(keys@), n as int, s);
+                assert forall|s: means::Step| 0 < longest && #[trigger] crate::made::nodes::says_step(step.formal(), s)
+                    implies is_step(s, n as int, input, names, time, longest) by {
+                    lemma_step(step, name@, input, terms, names, time, longest, n as int, s);
                 }
             }
             out.push(step);
@@ -169,7 +184,7 @@ impl Whole<'_> {
                 says_plan(r.formal(), p) ==> is_looked_for(
                     p,
                     steps@,
-                    if self.nested { "sigma::time"@ } else { "$time"@ },
+                    time_of(self.nested),
                     self.within.0 as int,
                     keyed,
                     ordered,
@@ -178,7 +193,7 @@ impl Whole<'_> {
     fn looked_for(&self, steps: Vec<Step>, keyed: bool, ordered: bool) -> Plan {
         proof_decl! {
             let ghost all = steps@;
-            let ghost time = if self.nested { "sigma::time"@ } else { "$time"@ };
+            let ghost time = time_of(self.nested);
         }
         let why = unknown("edge");
         let edge = Choice::open(&why, Edge::Stays, Edge::Splits);
@@ -196,6 +211,7 @@ impl Whole<'_> {
         let missing = if keyed {
             missing_key()
         } else {
+            proof! { lemma_reads_set(MissingKey::Same); }
             Choice::of(MissingKey::Same)
         };
         let order = Order(vec![(
@@ -214,11 +230,7 @@ impl Whole<'_> {
                 within.formal(),
                 edge.formal(),
             ];
-            let ghost missing_given = missing;
-            let ghost missing_is = match missing_given {
-                Some(m) => Some(m.formal()),
-                None => None,
-            };
+            let ghost missing_is = Some(missing.formal());
         }
         let plan = Plan::sequence(
             steps,
@@ -285,6 +297,7 @@ impl Whole<'_> {
         proof_decl! { let ghost made = steps@; }
         let ordered = self.kind == "temporal_ordered";
         let found = self.looked_for(steps, !keys.is_empty(), ordered);
+        proof_decl! { let ghost every = found; }
         let plan = self.kept(found, &keys);
         if !self.inner {
             proof! {
@@ -292,7 +305,8 @@ impl Whole<'_> {
                     && near(self.kind@) && #[trigger] says_plan(plan.formal(), p)
                     implies exists|qs: Seq<means::Plan>| #[trigger] are_plans(all, qs)
                         && gives_occurrences(rules, *self.of, self.inner, qs, p) by {
-                    lemma_correlation(*self, rules, p, all, made, keys@, ordered);
+                    lemma_span(*self.of);
+                    lemma_correlation(*self, rules, p, every, all, made, keys@, ordered);
                 }
             }
             return plan;
@@ -305,7 +319,8 @@ impl Whole<'_> {
                 && near(self.kind@) && #[trigger] says_plan(r.formal(), p)
                 implies exists|qs: Seq<means::Plan>| #[trigger] are_plans(all, qs)
                     && gives_occurrences(rules, *self.of, self.inner, qs, p) by {
-                lemma_mapped(*self, rules, p, r.formal(), below, all, made, keys@, marked, ordered);
+                lemma_span(*self.of);
+                lemma_mapped(*self, rules, p, r.formal(), below, every, all, made, keys@, marked, ordered);
             }
         }
         r
