@@ -54,7 +54,7 @@ source = 'https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/cust
 
 [[answer]]
 to = 'words'
-says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way. `a&&b` asks for both words. Whether the words of a term such as `hello-world` must stand next to each other is open; words that escaped spaces join do.'
+says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way, but for `&&`: in free text `a&&b` asks for both words, which is measured for free text only, and under `*:` and `message:` `&&` is a separator like any other. Whether the words of a term such as `hello-world` must stand next to each other is open; words that escaped spaces join do. A wildcard term with a separator, also right beside a wildcard as in `version.*`, is open too.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -98,7 +98,7 @@ reason = '`**` matches across words. Nothing says whether what it matches starts
 
 [[open]]
 name = 'wildcard_separators'
-reason = 'A wildcard term that holds a separator of words, or letters that are a word each, as `日本*` does, may be a pattern of one word, or be cut into words that follow each other, as the page says of a query, or ask for those words wherever they are, or match across the message.'
+reason = 'A wildcard term that holds a separator of words, also right beside a wildcard, or letters that are a word each, as `日本*` does, may be a pattern of one word, or be cut into words that follow each other, as the page says of a query, or match across the message, or ask for those words wherever they are.'
 
 [[open]]
 name = 'tag_case'
@@ -348,14 +348,14 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['all_attributes']
-code = 'A search of the words of every value of the event, as free text reads a term: a quoted text is a phrase, `a&&b` asks for both words, words that escaped spaces join stand next to each other, and whether those that other separators join do is open.'
+code = 'A search of the words of every value of the event, as free text reads a term: a quoted text is a phrase, words that escaped spaces join stand next to each other, and whether those that other separators join do, `&&` among them, is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'text'
 names = ['wildcard']
-code = 'A pattern of one word matches a word of the message, by the default word boundaries of Unicode: `日*語` does not match `日本語`, which is three words. Escaped spaces join words that follow each other. What a pattern of several words matches is open, and so is one with a separator beside a wildcard, where `my.friend` is one word and `version.2` two, and one of signs without a word, as `_*`.'
+code = 'A pattern of one word matches a word of the message, by the word boundary rules of Unicode without a tailoring: `日*語` does not match `日本語`, which is three words. Escaped spaces join words that follow each other. A wildcard stays in the word that it touches. What it stands for may or may not join a separator beside it, so what `192.168.*` or `*.exe` matches is open, as it is for a pattern of several words, and for one of signs without a word, as `_*`.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -397,7 +397,7 @@ source = 'crates/testdata/oracles/datadog/expected.tsv'
 [[row]]
 of = 'operator'
 names = ['&&']
-code = '`all` when it stands alone; glued between free words, both words. Glued in a term that has `**` or `?`, a box where words are searched: no page says what that finds.'
+code = '`all` when it stands alone; glued between free words, both words, which is measured for free text only: under `*:` and `message:` it is a separator like any other. Glued in a term that has `**` or `?`, a box where words are searched (under `*:` and `message:`, only where the `&&` is written outside quotes): no page says what that finds.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 

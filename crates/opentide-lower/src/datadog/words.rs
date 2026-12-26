@@ -802,8 +802,8 @@ impl Lower<'_, '_> {
     )]
     pub fn several(&self, of: Searched, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
         let text = scan::text(term);
-        // `a&&b` asks for both words, wherever they are.
-        if scan::twice(term, '&') {
+        // In free text `a&&b` asks for both words, wherever they are.
+        if matches!(of, Searched::Text) && scan::twice(term, '&') {
             return self.words(of, &text, WordPart::AllWords, at);
         }
         let row = self.words(of, &text, WordPart::Phrase, at);

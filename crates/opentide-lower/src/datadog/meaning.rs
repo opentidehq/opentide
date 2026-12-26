@@ -754,9 +754,9 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
         } else if forall|i: int| 0 <= i < parts.len() ==> one_word(#[trigger] parts[i]) {
             in_a_row(q, of, parts, case)
         } else {
-            // "It may be a pattern of one word, or be cut
-            // into words that follow each other, as the page says of a query, or
-            // ask for those words wherever they are, or match across the message."
+            // "It may be a pattern of one word, or be cut into words that follow each
+            // other, as the page says of a query, or match across the message, or
+            // ask for those words wherever they are."
             let cut = begun(ended(all_words(parts)));
             let nth = picks(q, open_name("wildcard_separators"@), 4);
             if nth == 0 || ((nth == 1 || nth == 3) && cut.len() == 0) {
@@ -786,13 +786,13 @@ pub open spec fn in_row(of: Seq<Letter>) -> bool {
 /// as one. "The same rules apply to full-text searches that use `*:`."
 pub open spec fn has_several(q: Asked, of: Searched, term: Seq<Letter>, phrase: bool) -> bool {
     let text = text_of(term);
-    // `a&&b` asks for both words, wherever they are. "A term without quotes that
-    // holds a separator is several words. Nothing says whether they must stand
-    // next to each other."
-    let apart = twice(term, '&') || (!phrase && !in_row(term) && uax29(text).len() >= 2 && other(
-        q,
-        "term_words"@,
-    ));
+    // In free text `a&&b` asks for both words, wherever they are. That was
+    // measured there only: behind a field `&&` is characters of the value, so
+    // under `*:` and `message:` it is a separator like others. "A term without
+    // quotes that holds a separator is several words. Nothing says whether they
+    // must stand next to each other."
+    let apart = (of is Text && twice(term, '&')) || (!phrase && !in_row(term) && uax29(text).len()
+        >= 2 && other(q, "term_words"@));
     has_words(
         q,
         of,
@@ -891,6 +891,10 @@ pub ghost enum Leaf {
 }
 
 /// Which one a term is. A list of tags holds `key:value`.
+///
+/// It looks at the letters as written, before the quotes are settled. So a gap is
+/// known: in `*:a**"b&&c"`, where the quotes may be characters and the `&&` then
+/// stands beside `**`, the term is no box, under `*:` as under `message:`.
 pub open spec fn leaf(field: Option<Text>, term: Seq<Letter>) -> Leaf {
     if starred(term) {
         Leaf::Presence

@@ -4233,7 +4233,6 @@
    }
   ],
   "ids": [
-   "a",
    "b"
   ],
   "environment": {
@@ -4468,6 +4467,9 @@
   "ids": [
    "c"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "open": {
     "datadog:term_words": 0
@@ -4511,6 +4513,9 @@
    "b",
    "c"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "open": {
     "datadog:term_words": 1
@@ -4540,10 +4545,13 @@
   ],
   "ids": [
    "b"
-  ]
+  ],
+  "with": {
+   "surface": "search"
+  }
  },
  {
-  "name": "star_field_glued_and_asks_for_both_words",
+  "name": "star_field_glued_and_may_ask_for_words_side_by_side",
   "query": "*:alpha&&beta",
   "covers": [
    "syntax::all_attributes",
@@ -4565,14 +4573,72 @@
    },
    {
     "fields": {
+     "@x": "alpha beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 0
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "star_field_glued_and_may_ask_for_words_anywhere",
+  "query": "*:alpha&&beta",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes",
+   "operator::&&"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "beta alpha"
+    }
+   },
+   {
+    "fields": {
+     "@x": "beta, alpha"
+    }
+   },
+   {
+    "fields": {
+     "@x": "alpha beta"
+    }
+   },
+   {
+    "fields": {
      "message": "alpha"
     }
    }
   ],
   "ids": [
    "a",
-   "b"
-  ]
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 1
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
  },
  {
   "name": "star_field_phrase_beside_a_term_stays_a_phrase",
@@ -4598,6 +4664,9 @@
   "ids": [
    "b"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "open": {
     "datadog:term_words": 1
@@ -4718,7 +4787,10 @@
   ],
   "ids": [
    "b"
-  ]
+  ],
+  "with": {
+   "surface": "search"
+  }
  },
  {
   "name": "an_escaped_space_beside_a_dash_in_order",
@@ -4891,6 +4963,9 @@
    "a",
    "c"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "open": {
     "datadog:wildcard_separators": 3
@@ -5020,6 +5095,9 @@
    "a",
    "b"
   ],
+  "with": {
+   "surface": "search"
+  },
   "environment": {
    "boxes": {
     "value": {
@@ -5118,6 +5196,180 @@
     "datadog:wildcard_separators": 0
    }
   }
+ },
+ {
+  "name": "stars_beside_a_comma_cut_the_term",
+  "query": "foo*,*bar",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foo, bar"
+    }
+   },
+   {
+    "fields": {
+     "message": "bar, foo"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_star_before_a_dot_and_a_digit_may_end_a_word",
+  "query": "foo*.5",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "food.5"
+    }
+   },
+   {
+    "fields": {
+     "message": "food 6"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_star_beside_a_dot_may_be_cut_from_an_extension",
+  "query": "web*.exe",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "web1.exe"
+    }
+   },
+   {
+    "fields": {
+     "message": "web1.dll"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_star_beside_a_dot_may_stay_in_one_word",
+  "query": "web*.exe",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "webapp.exe"
+    }
+   },
+   {
+    "fields": {
+     "message": "web1.exe"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_star_after_a_dot_may_be_dropped_at_the_end",
+  "query": "version.*",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "version.2"
+    }
+   },
+   {
+    "fields": {
+     "message": "release.2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_quoted_phrase_of_free_text_keeps_its_order",
+  "query": "\"hello-world\"",
+  "covers": [
+   "text::words"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "world hello"
+    }
+   },
+   {
+    "fields": {
+     "message": "hello world"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  },
  {
   "name": "grouping_quotes_keep_their_words_in_order",
