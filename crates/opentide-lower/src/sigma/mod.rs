@@ -103,7 +103,7 @@ pub struct Context<'c> {
 /// # Errors
 ///
 /// When it does not parse, or has no rule to run.
-// unproved(rule 4): reads the files; `rules::file` is proved of what `opentide-sigma` made of them
+// unproved(library): reads the files; `rules::file` is proved of what `opentide-sigma` made of them
 pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
     let own = rule::read(source, context.dialect)
         .map_err(|(at, says)| Refused::Syntax(Some(at), says))?;
