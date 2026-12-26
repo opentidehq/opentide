@@ -42,7 +42,8 @@ mod drops;
 mod filters;
 mod keeps;
 mod renames;
-mod written;
+pub(super) mod sorts;
+pub(super) mod written;
 
 /// A field that a stage sets.
 #[verus_verify]

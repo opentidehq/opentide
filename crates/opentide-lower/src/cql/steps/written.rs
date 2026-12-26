@@ -74,7 +74,7 @@ pub(super) fn text_written(arg: &Arg) -> Option<&String> {
         r matches Some(arg) ==> argument(args_of(*call), parameter@) == Some(*arg),
         r is None ==> argument(args_of(*call), parameter@) is None,
 )]
-pub(super) fn given<'a>(call: &'a Call, parameter: &str) -> Option<&'a Arg> {
+pub(in crate::cql) fn given<'a>(call: &'a Call, parameter: &str) -> Option<&'a Arg> {
     proof_decl! { let ghost args = args_of(*call); }
     let mut next = 0;
     proof! { assert(args.skip(0) =~= args); }
@@ -297,7 +297,7 @@ pub(super) fn pairs_written(call: &Call) -> Option<Vec<(String, String)>> {
     ensures
         r matches Some(names) ==> names_given(args_of(*call), parameter@) == Some(texts_of(names@)),
 )]
-pub(super) fn names_written(call: &Call, parameter: &str) -> Option<Vec<String>> {
+pub(in crate::cql) fn names_written(call: &Call, parameter: &str) -> Option<Vec<String>> {
     proof_decl! { let ghost args = args_of(*call); }
     let mut names = Vec::new();
     let mut next = 0;

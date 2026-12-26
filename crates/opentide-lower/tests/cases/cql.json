@@ -7832,6 +7832,100 @@
   ]
  },
  {
+  "name": "reverse=true sorts the greatest first",
+  "query": "sort(n, reverse=true, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "reverse=false sorts the least first",
+  "query": "sort(n, reverse=false, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a sort field quoted in backticks is the field",
+  "query": "sort(\"`n`\", order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "hand",
+  "source": "backticks quote the name of a field, and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a table column quoted in backticks is the field",
+  "query": "table([\"`n`\"], limit=1)",
+  "covers": [
+   "function::table"
+  ],
+  "says": "hand",
+  "source": "backticks quote the name of a field, and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "m": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1"
+   }
+  ]
+ },
+ {
   "name": "a sort by number takes the next field where two numbers are equal",
   "query": "sort([n, m], order=asc, limit=1)",
   "covers": [

@@ -6,6 +6,8 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
@@ -48,11 +50,17 @@ use super::flow::{
 #[cfg(verus_keep_ghost)]
 use super::lemma_columns_of;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, Asked};
+use super::meaning::{self, Asked, args_of};
 use super::names::bare;
 #[cfg(verus_keep_ghost)]
+use super::stages::read::orders;
+#[cfg(verus_keep_ghost)]
 use super::stages::digits;
+use super::steps::sorts::{keys_written, limit_written, only};
+use super::steps::written::{given, names_written};
 use super::values::plain_pattern;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{by_whom, lemma_count};
 use super::{Columns, Flow, Lowerer};
 use opentide_cql::reading::{Assignment, Call, Kind};
 
@@ -67,12 +75,6 @@ const INGESTED: &str = "@ingesttimestamp";
 const TIMESTAMP: &str = "@timestamp";
 #[verus_verify]
 const TIME: &str = "$time";
-
-/// How many rows `sort()`, `head()`, `tail()` and `table()` keep unless told.
-const ROWS: u32 = 200;
-
-/// The most they keep, which `limit=max` asks for.
-const MOST_ROWS: u32 = 200_000;
 
 /// The functions that read which order the rows stand in, in lower case.
 pub(super) const READ_ORDER: [&str; 6] = [
@@ -259,14 +261,6 @@ impl Lowerer<'_> {
         if !self.renaming(call, flow, at) {
             self.box_call(call, flow, at);
         }
-    }
-
-    /// The names written for a parameter that takes several, none a pattern.
-    fn names(&self, call: &Call, parameter: &str) -> Option<Vec<String>> {
-        call.all(parameter)
-            .iter()
-            .map(|a| a.literal().filter(|n| !n.contains('*')))
-            .collect()
     }
 
     // unproved(pending #5245): the box of a call is not proved yet
@@ -1158,14 +1152,30 @@ impl Lowerer<'_> {
     }
 
     /// The `limit` of a function that keeps rows.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(l) ==> orders::limit_given(args_of(*call)) is Some && sorts::counts(
+                l.formal(),
+                orders::limit_given(args_of(*call))->0,
+            ),
+    )]
     pub(super) fn rows(&self, call: &Call) -> Option<Limit<u32>> {
-        match call.get("limit") {
-            None => Some(Limit::by(From::Default, ROWS)),
-            Some(limit) => match limit.literal()?.as_str() {
-                "max" => Some(Limit::stated(MOST_ROWS)),
-                n => n.parse().ok().map(Limit::stated),
-            },
+        let n = limit_written(call)?;
+        let rows = if given(call, "limit").is_none() {
+            Limit::by(From::Default, n)
+        } else {
+            Limit::stated(n)
+        };
+        proof! {
+            assert forall|c: means::Choice<nat>| #[trigger] form::count(rows.formal()) == Some(c)
+                implies c == means::Choice::Set(n as nat) by {
+                lemma_count(n, c);
+                if rows.formal() != n.formal() {
+                    assert(rows.formal() == by_whom(n.formal(), From::Default));
+                }
+            }
         }
+        Some(rows)
     }
 
     /// `head()` and `tail()`.
@@ -1210,63 +1220,13 @@ impl Lowerer<'_> {
         Some(self.order_by(flow, at, vec![by], tail))
     }
 
-    /// The words of a parameter that takes one, or one for each field.
-    fn words(&self, call: &Call, parameter: &str, default: &str) -> Option<Vec<String>> {
-        let words: Vec<String> = call
-            .all(parameter)
-            .iter()
-            .map(|a| a.literal().map(|w| w.to_ascii_lowercase()))
-            .collect::<Option<_>>()?;
-        Some(if words.is_empty() {
-            vec![default.to_owned()]
-        } else {
-            words
-        })
-    }
-
-    /// The keys `sort()` and `table()` order by.
-    fn sort_keys(&self, call: &Call, parameter: &str, default: &str) -> Option<Vec<By>> {
-        let mut fields: Vec<String> = call
-            .all(parameter)
-            .iter()
-            .map(|a| a.literal())
-            .collect::<Option<_>>()?;
-        if fields.is_empty() {
-            fields.push(default.to_owned());
-        }
-        let orders = self.words(call, "order", "desc")?;
-        let types = self.words(call, "type", "number")?;
-        let reverse = call.flag("reverse", false)?;
-        fields
-            .into_iter()
-            .enumerate()
-            .map(|(i, column)| {
-                let descending = match orders.get(i).or_else(|| orders.first())?.as_str() {
-                    "desc" | "descending" => true,
-                    "asc" | "ascending" => false,
-                    _ => return None,
-                };
-                let number = match types.get(i).or_else(|| types.first())?.as_str() {
-                    "number" => true,
-                    "string" => false,
-                    _ => return None,
-                };
-                Some(By {
-                    field: column,
-                    descending: descending != reverse,
-                    number,
-                })
-            })
-            .collect()
-    }
-
     pub(super) fn sort(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let keys = self.sort_keys(call, "field", "_count");
+        let keys = keys_written(call, "field", "_count");
         let rows = self.rows(call);
         let (Some(keys), Some(rows), true) = (
             keys,
             rows,
-            call.only(&["field", "order", "type", "reverse", "limit"]),
+            only(call, &["field", "order", "type", "reverse", "limit"]),
         ) else {
             return self.box_call(call, flow, at);
         };
@@ -1276,16 +1236,15 @@ impl Lowerer<'_> {
     }
 
     pub(super) fn table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = self
-            .names(call, "fields")
+        let names = names_written(call, "fields")
             .filter(|n| !n.is_empty() && n.iter().all(|name| !name.is_empty()));
-        let keys = self.sort_keys(call, "sortby", TIMESTAMP);
+        let keys = keys_written(call, "sortby", TIMESTAMP);
         let rows = self.rows(call);
         let (Some(names), Some(keys), Some(rows), true) = (
             names,
             keys,
             rows,
-            call.only(&["fields", "sortby", "order", "type", "reverse", "limit"]),
+            only(call, &["fields", "sortby", "order", "type", "reverse", "limit"]),
         ) else {
             return self.box_call(call, flow, at);
         };
