@@ -368,7 +368,7 @@ fn bound(of: &impl AstNode<Language = Lang>, source: &str) -> Bound {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asks, Kind, Part, Says, Value, read};
+    use super::{Asks, DEEPEST, Kind, Part, Says, Value, read};
     use crate::ast::{Expr, ValueExpr};
 
     fn all<T>(of: &[T], with: &str, line: fn(&T) -> String) -> String {
@@ -500,6 +500,29 @@ mod tests {
         };
         assert_eq!(at(of[0].at), "x");
         assert_eq!(at(of[1].at), "y");
+    }
+
+    /// A connective is read in [`DEEPEST`] others and not in one more: of clauses
+    /// and of a field's values alike.
+    #[test]
+    fn a_connective_in_more_than_the_bound_is_deep() {
+        // `inner` in `n` negations, and what that reads as.
+        let negated =
+            |n: usize, inner: &str| format!("{}{inner}{}", "-(".repeat(n), ")".repeat(n));
+        let nots = |n: usize, inner: &str| format!("{}{inner}", "not ".repeat(n));
+        for (inner, is) in [
+            ("a OR b", "(term a or term b)"),
+            ("a AND b", "(term a and term b)"),
+            ("-a", "not term a"),
+        ] {
+            for (n, is) in [(DEEPEST, is), (DEEPEST + 1, "Deep")] {
+                let clause = negated(n, inner);
+                assert_eq!(line(&part(&clause)), nots(n, is), "{clause}");
+                let values = format!("@x:({clause})");
+                let read = format!("@x = {}", nots(n, is));
+                assert_eq!(line(&part(&values)), read, "{values}");
+            }
+        }
     }
 
     /// Whether a query of the names `a` to `d` holds where some are there, read
