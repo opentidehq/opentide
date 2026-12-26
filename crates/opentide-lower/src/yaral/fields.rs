@@ -199,8 +199,6 @@ pub(super) fn written(steps: &[Step]) -> String {
                 out.push_str(&n.to_string());
                 out.push(']');
             }
-            // Its quotes and backslashes are escaped, so that no key is read
-            // as two.
             Step::Label(key) | Step::Key(key) => {
                 out.push_str("[\"");
                 for c in key.chars() {
@@ -229,7 +227,12 @@ fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
     let got = |base: Term, key: Term| call("get", vec![base, key]).at(at, &[]);
     match step {
         Step::Field { name, .. } => got(base, Term::text(name)),
-        Step::Index(n) => got(base, Term::constant(Constant::Int(*n))),
+        // As a list: a column with one message is that message, of which `get`
+        // of a number would read a key.
+        Step::Index(n) => {
+            let all = call("list_concat", vec![base]).at(at, &[]);
+            got(all, Term::constant(Constant::Int(*n)))
+        }
         // "Map access refers to multiple values" under a repeated field, and
         // "will deterministic return the first value".
         Step::Key(key) => {
