@@ -1,13 +1,13 @@
 //! `sample by ... [...] [...]`.
 //!
 //! Verus: pending #5241
-
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Sample, Term as Written};
 
 use super::Work;
+use super::parts::too_deep;
 use super::steps::{may_be_missing, missing_key, name_of, of_keys};
 use crate::form::{Argument, Boxed, Order, Plan, Sequence, Step, Term, Why};
 use crate::words::{BoxRows, Dir, ListKey, PickKind, Place, StepTies};
@@ -18,7 +18,8 @@ impl Work<'_, '_> {
         let terms = sample.terms.as_slice();
         let optional = may_be_missing(&sample.by, terms);
         let same = same_keys(sample);
-        if !same && (optional || !unlike_keys(sample)) {
+        let deep = terms.iter().any(too_deep);
+        if deep || (!same && (optional || !unlike_keys(sample))) {
             return self.unread_sample(sample, at);
         }
         let mut keys = Vec::new();
@@ -71,8 +72,9 @@ impl Work<'_, '_> {
     }
 
     /// A sample that is not lowered: one whose steps read keys that are alike in
-    /// some and not in others, or unlike ones where one may be missing, or one that
-    /// asks something of its keys where each may be missing.
+    /// some and not in others, or unlike ones where one may be missing, one that asks
+    /// something of its keys where each may be missing, or one with a step that nests too
+    /// deep.
     // unproved(pending #5241)
     fn unread_sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
         let of = Argument::Of(Term::text(&sample.text));
