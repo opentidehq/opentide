@@ -2874,7 +2874,7 @@ impl Identifier {
     }
 }
 
-/// `Number = '.'? 'number'`
+/// `Number = '.'? 'number' '.'?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Number {
     syntax: SyntaxNode,
@@ -7077,10 +7077,11 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::NUMBER as u16,
         name: "Number",
-        text: "'.'? 'number'",
+        text: "'.'? 'number' '.'?",
         rule: Rule::Seq(&[
             Rule::Opt(&Rule::Kind(T![.] as u16)),
             Rule::Kind(T![number] as u16),
+            Rule::Opt(&Rule::Kind(T![.] as u16)),
         ]),
     },
     NodeRule {

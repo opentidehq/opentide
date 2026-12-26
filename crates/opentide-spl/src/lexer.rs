@@ -437,18 +437,17 @@ enum Search {
 }
 
 /// Eval and where expressions, and the arguments of a call outside an
-/// aggregate: names, numbers and operators, each its own token. A dynamic name
-/// (`a{b.c}d`) and a token name (`$name$`) are not read here: `dynamic_end` and
-/// `token_name_end` read them, proved, before this (#2748); logos reads the rest,
-/// and ends none of them past its token and four more bytes.
+/// aggregate: names and operators, each its own token. A dynamic name
+/// (`a{b.c}d`), a token name (`$name$`) and a number are not read here:
+/// `dynamic_end`, `token_name_end` and `number_end` read them, proved, before
+/// this (#2748, #5291); logos reads the rest, and ends none of them past its
+/// token and four more bytes.
 #[derive(Logos, Clone, Copy, Debug, PartialEq, Eq)]
 enum Expr {
     #[regex(r"[ \t\n\x0B\x0C\r]", space_tail)]
     Whitespace,
     #[regex(r"[A-Za-z_][A-Za-z0-9_:]*", ident_tail)]
     Ident,
-    #[regex(r"[0-9]+(\.[0-9]+)?")]
-    Number,
     #[token("|")]
     Pipe,
     #[token("[")]
@@ -1585,11 +1584,11 @@ fn search_kind(token: Search, text: &str) -> K {
     }
 }
 
+// unproved(pending #5186)
 fn expr_kind(token: Expr) -> K {
     match token {
         Expr::Whitespace => K::WHITESPACE,
         Expr::Ident => K::IDENT,
-        Expr::Number => K::NUMBER_TOKEN,
         Expr::Pipe => K::PIPE,
         Expr::LBracket => K::L_BRACKET,
         Expr::RBracket => K::R_BRACKET,
@@ -2503,10 +2502,9 @@ fn search_at(s: &str, pos: usize) -> Option<(Search, usize)> {
 
 /// The expression token at `pos` of `s`, logos's longest match (`Expr`): its
 /// kind and length. Trusted, as `search_at`. The bytes it reads (`reads`) are at
-/// most the token's and four more: a name or a number reads the character that ends it (a
-/// number, one more, the `.` and the character after it), a dotted name's tail (`ident_tail`)
-/// reads the `.` and the character after it, and white space reads its run and the character
-/// after it (`space_tail`, up to four bytes). The two tokens whose regexes read a run past the
+/// most the token's and four more: a name reads the character that ends it, a dotted name's tail
+/// (`ident_tail`) reads the `.` and the character after it, and white space reads its run and the
+/// character after it (`space_tail`, up to four bytes). The two tokens whose regexes read a run past the
 /// token before they fail, a dynamic name (`a{b}c`) and a token name (`$name$`), are not in
 /// `Expr`: `dynamic_end` and `token_name_end` read them, with proofs of their own.
 #[verus_verify(external_body)]
@@ -2554,7 +2552,7 @@ fn expr_at(s: &str, pos: usize) -> Option<(K, usize)> {
         i <= end <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), end as int),
         end == run_end(s.spec_bytes(), class, i as int),
-        final(reads)@ <= old(reads)@ + (end - i) + 1,
+        old(reads)@ <= final(reads)@ <= old(reads)@ + (end - i) + 1,
 )]
 fn run_of(s: &str, i: usize, class: u8) -> usize {
     let b = s.as_bytes();
@@ -2584,6 +2582,7 @@ fn run_of(s: &str, i: usize, class: u8) -> usize {
             4 => is_name(c) || c == b'.',
             5 => is_alpha(c) || c == b'_',
             6 => is_name(c) || c == b'.' || c == b':',
+            7 => b'0' <= c && c <= b'9',
             _ => (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') || c == b'_',
         };
         proof! { assert(takes == class_takes(class, c)); }
@@ -3570,6 +3569,125 @@ fn token_name_end(s: &str, pos: usize, memo: &mut NameMemo) -> Option<usize> {
     }
 }
 
+/// Whether byte `i` of `b` is `c`.
+#[verus_spec(r => ensures r == byte_is(b@, i as int, c))]
+fn is_byte(b: &[u8], i: usize, c: u8) -> bool {
+    i < b.len() && b[i] == c
+}
+
+/// Whether byte `i` of `b` is a digit.
+#[verus_spec(r => ensures r == digit_at(b@, i as int))]
+fn is_digit_at(b: &[u8], i: usize) -> bool {
+    i < b.len() && b'0' <= b[i] && b[i] <= b'9'
+}
+
+/// Whether byte `i` of `b` starts an exponent: `e` or `E`.
+#[verus_spec(r => ensures r == exponent_at(b@, i as int))]
+fn is_exponent_at(b: &[u8], i: usize) -> bool {
+    is_byte(b, i, b'e') || is_byte(b, i, b'E')
+}
+
+/// The number at the digit at `pos` of `s`, as Splunk reads one as far as it goes (`number_ref`,
+/// #5291): its end, and whether it is a number. Digits, a point with digits or an exponent after
+/// it, and an exponent; what goes on where no number can (`1.2.3`, `1..2`, `1e`, `1e5.5`) is
+/// taken with it, and it is none. A point that neither a digit nor an exponent follows is left to
+/// the parser (`1.`, `5.b`). Whether the value is finite is not asked here (`crate::operands`).
+///
+/// It reads each byte of the token once but those it looks at first and the runs read again, and
+/// at most four more in all (`reads`).
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        digit_at(s.spec_bytes(), pos as int),
+    ensures
+        (r.0 as int, r.1) == number_ref(s.spec_bytes(), pos as int),
+        pos < r.0 <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), r.0 as int),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + (r.0 - pos) + 4,
+)]
+pub(crate) fn number_end(s: &str, pos: usize) -> (usize, bool) {
+    let b = s.as_bytes();
+    // No position in the text overflows one past it.
+    let _ = b.len();
+    proof_with! { Tracked(reads) }
+    let whole = run_of(s, pos, 7);
+    proof! {
+        assert(run_end(s.spec_bytes(), 7, pos as int) == run_end(s.spec_bytes(), 7, pos + 1));
+        lemma_run_grows_past(s.spec_bytes(), 7, pos + 1);
+    }
+    let mut pointed = false;
+    let mut fraction = whole;
+    if is_byte(b, whole, b'.') {
+        proof! {
+            lemma_after_ascii(s, whole as int);
+            *reads = Ghost(reads@ + 1);
+        }
+        if is_byte(b, whole + 1, b'.') {
+            proof_with! { Tracked(reads) }
+            let end = run_of(s, whole + 1, 4);
+            return (end, false);
+        }
+        if is_digit_at(b, whole + 1) || is_exponent_at(b, whole + 1) {
+            pointed = true;
+            proof_with! { Tracked(reads) }
+            let digits = run_of(s, whole + 1, 7);
+            fraction = digits;
+        }
+    }
+    if is_exponent_at(b, fraction) {
+        proof! {
+            lemma_after_ascii(s, fraction as int);
+            *reads = Ghost(reads@ + 1);
+        }
+        let mut power = fraction + 1;
+        if is_byte(b, power, b'+') || is_byte(b, power, b'-') {
+            proof! {
+                lemma_after_ascii(s, power as int);
+            }
+            power += 1;
+        }
+        if !is_digit_at(b, power) {
+            proof_with! { Tracked(reads) }
+            let end = run_of(s, power, 4);
+            return (end, false);
+        }
+        proof_with! { Tracked(reads) }
+        let last = run_of(s, power, 7);
+        if is_exponent_at(b, last) {
+            proof_with! { Tracked(reads) }
+            let end = run_of(s, last, 4);
+            return (end, false);
+        }
+        if is_byte(b, last, b'.') {
+            proof! {
+                lemma_after_ascii(s, last as int);
+                *reads = Ghost(reads@ + 1);
+            }
+            if is_digit_at(b, last + 1) || is_byte(b, last + 1, b'.') {
+                proof_with! { Tracked(reads) }
+                let end = run_of(s, last + 1, 4);
+                return (end, false);
+            }
+        }
+        return (last, true);
+    }
+    if pointed && is_byte(b, fraction, b'.') {
+        proof! {
+            lemma_after_ascii(s, fraction as int);
+            *reads = Ghost(reads@ + 1);
+        }
+        if is_digit_at(b, fraction + 1) || is_byte(b, fraction + 1, b'.') {
+            proof_with! { Tracked(reads) }
+            let end = run_of(s, fraction + 1, 4);
+            return (end, false);
+        }
+    }
+    (fraction, true)
+}
+
 /// Where the first hit from `from` is (`at`), when `from <= at`; nothing known
 /// when `from > at`.
 #[verus_verify]
@@ -3910,9 +4028,10 @@ impl Names {
 }
 
 /// The expression token at `pos` that is no string, the longest match of what logos's `Expr` was
-/// before #2748: a dynamic name when one starts here (it contains a `{` and a `}`, which no other
-/// token does, so nothing is longer or equal), else a token name (the only token that starts with a
-/// `$`), else the longest match of the rest (`expr_at`). It is read through the name scans' memos,
+/// before #2748, but for a number (#5291): a dynamic name when one starts here (it contains a `{`
+/// and a `}`, which no other token does, so nothing is longer or equal), else a token name (the
+/// only token that starts with a `$`), else at a digit a number (`number_end`), else the longest
+/// match of the rest (`expr_at`). It is read through the name scans' memos,
 /// which this moves on (`names_memos` at the next byte: the token is at least one long); the
 /// bytes they read are the growth of their memos' ends and the token's, and four (three) more.
 #[verus_spec(r =>
@@ -3953,6 +4072,11 @@ fn expr_found(s: &str, pos: usize, names: &mut Names) -> Option<(K, usize)> {
     let call_2 = token_name_end(s, pos, &mut names.tm);
     if let Some(end) = call_2 {
         return Some((K::TOKEN_NAME, end - pos));
+    }
+    if is_digit_at(s.as_bytes(), pos) {
+        proof_with! { Tracked(logos) }
+        let call_3 = number_end(s, pos);
+        return Some((K::NUMBER_TOKEN, call_3.0 - pos));
     }
     proof_with! { Tracked(logos) }
     expr_at(s, pos)
@@ -4608,7 +4732,7 @@ pub open spec fn alpha(c: u8) -> bool {
 
 /// Whether the byte class `class` takes `c`: `0` letters, digits and `_`;
 /// `1` those and `:`; `2` those and `.`, `*`; `4` those and `.`; `5` letters and
-/// `_`; `6` those of `0` and `.`, `:`; any other, upper-case letters, digits and `_`.
+/// `_`; `6` those of `0` and `.`, `:`; `7` digits; any other, upper-case letters, digits and `_`.
 pub open spec fn class_takes(class: u8, c: u8) -> bool {
     let name = alpha(c) || (0x30u8 <= c <= 0x39u8) || c == 0x5Fu8;
     if class == 0 {
@@ -4623,6 +4747,8 @@ pub open spec fn class_takes(class: u8, c: u8) -> bool {
         alpha(c) || c == 0x5Fu8
     } else if class == 6 {
         name || c == 0x2Eu8 || c == 0x3Au8
+    } else if class == 7 {
+        0x30u8 <= c <= 0x39u8
     } else {
         (0x41u8 <= c <= 0x5Au8) || (0x30u8 <= c <= 0x39u8) || c == 0x5Fu8
     }
@@ -4946,6 +5072,89 @@ spec fn no_template(b: Seq<u8>, m: NoTemplate) -> bool {
         &&& m.hi <= b.len()
         &&& forall|p: int| m.lo <= p <= m.hi ==> #[trigger] run_end(b, 4, p) == m.hi
         &&& !marker_at(b, m.hi as int)
+    }
+}
+
+/// A run ends no earlier than it starts.
+proof fn lemma_run_grows_past(b: Seq<u8>, class: u8, i: int)
+    ensures
+        run_end(b, class, i) >= i,
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && class_takes(class, b[i]) {
+        lemma_run_grows_past(b, class, i + 1);
+    }
+}
+
+/// Whether byte `i` of `b` is `c`.
+pub open spec fn byte_is(b: Seq<u8>, i: int, c: u8) -> bool {
+    0 <= i < b.len() && b[i] == c
+}
+
+/// Whether byte `i` of `b` is a digit.
+pub open spec fn digit_at(b: Seq<u8>, i: int) -> bool {
+    0 <= i < b.len() && 0x30u8 <= b[i] <= 0x39u8
+}
+
+/// Whether byte `i` of `b` is `e` or `E`, which start an exponent.
+pub open spec fn exponent_at(b: Seq<u8>, i: int) -> bool {
+    byte_is(b, i, 0x65u8) || byte_is(b, i, 0x45u8)
+}
+
+/// Whether a point at `i` goes on where a number has ended: a digit or a point follows it.
+pub open spec fn point_goes_on(b: Seq<u8>, i: int) -> bool {
+    byte_is(b, i, 0x2Eu8) && (digit_at(b, i + 1) || byte_is(b, i + 1, 0x2Eu8))
+}
+
+/// The number that starts at the digit at `p`, as Splunk 10.6.1 reads one as far as it goes
+/// (#5291): where it ends, and whether it is a number.
+///
+/// Digits; then a point, when a digit or an exponent follows it, and digits; then an exponent:
+/// `e` or `E`, a sign or none, and digits. Where no number can go on and the text does, the number
+/// takes the letters, digits, `_` and points from there, and is none: two points, an exponent with
+/// no digit (`1e`, `1e+b`, `5.eb`), and after a fraction or an exponent a second one (`1.2.3`,
+/// `1e5e5`, `1e5.5`). A point that neither a digit nor an exponent follows ends the number: the
+/// grammar takes it (`1.`) or joins with it (`5.b`).
+pub open spec fn number_ref(b: Seq<u8>, p: int) -> (int, bool) {
+    let whole = run_end(b, 7, p);
+    if byte_is(b, whole, 0x2Eu8) && byte_is(b, whole + 1, 0x2Eu8) {
+        (run_end(b, 4, whole + 1), false)
+    } else {
+        let pointed = byte_is(b, whole, 0x2Eu8) && (digit_at(b, whole + 1) || exponent_at(
+            b,
+            whole + 1,
+        ));
+        let fraction = if pointed {
+            run_end(b, 7, whole + 1)
+        } else {
+            whole
+        };
+        if exponent_at(b, fraction) {
+            exponent_ref(b, fraction)
+        } else if pointed && point_goes_on(b, fraction) {
+            (run_end(b, 4, fraction + 1), false)
+        } else {
+            (fraction, true)
+        }
+    }
+}
+
+/// The number whose exponent's `e` is at `e`: `number_ref` from there.
+pub open spec fn exponent_ref(b: Seq<u8>, e: int) -> (int, bool) {
+    let power = if byte_is(b, e + 1, 0x2Bu8) || byte_is(b, e + 1, 0x2Du8) {
+        e + 2
+    } else {
+        e + 1
+    };
+    let last = run_end(b, 7, power);
+    if !digit_at(b, power) {
+        (run_end(b, 4, power), false)
+    } else if exponent_at(b, last) {
+        (run_end(b, 4, last), false)
+    } else if point_goes_on(b, last) {
+        (run_end(b, 4, last + 1), false)
+    } else {
+        (last, true)
     }
 }
 
@@ -7834,11 +8043,51 @@ mod tests {
         }
     }
 
+    /// The number at the start of `s`, which starts with a digit, as the lexer's scan should read
+    /// it (#5291): its length, and whether it is a number. Written apart from `number_ref`: the
+    /// form of a number first, then what takes the rest with it.
+    fn number_reference(s: &str) -> (usize, bool) {
+        let b = s.as_bytes();
+        let at = |i: usize| b.get(i).copied().unwrap_or(0);
+        let digits = |i: usize| i + b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let spoilt = |i: usize| {
+            let rest = b[i..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.'));
+            (i + rest.count(), false)
+        };
+        let mut end = digits(0);
+        if at(end) == b'.' && at(end + 1) == b'.' {
+            return spoilt(end);
+        }
+        let mut closed = false;
+        if at(end) == b'.' && (at(end + 1).is_ascii_digit() || matches!(at(end + 1), b'e' | b'E')) {
+            end = digits(end + 1);
+            closed = true;
+        }
+        if matches!(at(end), b'e' | b'E') {
+            let power = end + 1 + usize::from(matches!(at(end + 1), b'+' | b'-'));
+            if !at(power).is_ascii_digit() {
+                return spoilt(power);
+            }
+            end = digits(power);
+            closed = true;
+            if matches!(at(end), b'e' | b'E') {
+                return spoilt(end);
+            }
+        }
+        if closed && at(end) == b'.' && (at(end + 1).is_ascii_digit() || at(end + 1) == b'.') {
+            return spoilt(end);
+        }
+        (end, true)
+    }
+
     /// The expression token at every start of `source`, as the driver reads it now: the proved
     /// scans (`expr_found`), through the memos of the starts before it, which are every start in
     /// turn, not only the starts of tokens, so that the memos answer for starts the lexer does not
     /// make. It is the token logos read at that start before the two moved out of it, or its
-    /// absence.
+    /// absence, but for a number that goes on since #5291: there it is the longer number of
+    /// `number_reference`, where an `e`, a point or both follow what logos read.
     fn check_expr_found_against_before(source: &str) {
         let mut names = Names::new();
         for pos in 0..source.len() {
@@ -7846,7 +8095,85 @@ mod tests {
                 continue;
             }
             let found = expr_found(source, pos, &mut names);
-            assert_eq!(found, expr_before(source, pos), "{source:?} at {pos}");
+            let before = expr_before(source, pos);
+            if found != before
+                && let Some((K::NUMBER_TOKEN, was)) = before
+            {
+                let read = number_reference(source.get(pos..).unwrap()).0;
+                assert_eq!(found, Some((K::NUMBER_TOKEN, read)), "{source:?} at {pos}");
+                assert!(read > was, "{source:?} at {pos}");
+                let next = source.as_bytes()[pos + was];
+                assert!(matches!(next, b'.' | b'e' | b'E'), "{source:?} at {pos}");
+                continue;
+            }
+            assert_eq!(found, before, "{source:?} at {pos}");
+        }
+    }
+
+    /// `number_end` is `number_reference` (#5291) at every digit of every text of up to six
+    /// characters of the alphabet that makes or spoils a number, and it reads at most four bytes
+    /// more than the number holds.
+    #[test]
+    fn the_number_scan_is_its_reference() {
+        let alphabet = ['1', '.', 'e', 'E', '+', '-', 'a', '_', ' '];
+        for len in 1..=6_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                for (pos, _) in source.match_indices('1') {
+                    let (read, number) = number_reference(source.get(pos..).unwrap());
+                    assert_eq!(
+                        number_end(&source, pos),
+                        (pos + read, number),
+                        "{source:?} at {pos}"
+                    );
+                }
+                check_expr_found_against_before(&source);
+            }
+        }
+    }
+
+    /// A number is one token, whether it is one or not.
+    #[test]
+    fn a_number_is_one_token() {
+        for (written, number) in [
+            ("1e5", true),
+            ("1E+5", true),
+            ("1.5e-3", true),
+            ("1.e5", true),
+            ("5e3", true),
+            ("007", true),
+            ("1.5", true),
+            ("1.2.3", false),
+            ("1.2.3.4", false),
+            ("1..2", false),
+            ("5..", false),
+            ("1e", false),
+            ("1e+", false),
+            ("1ex", false),
+            ("5.eb", false),
+            ("5e5e", false),
+            ("1e5e5", false),
+            ("1e5.5", false),
+            ("1.5..2", false),
+        ] {
+            let source = format!("| where a={written} ");
+            let tokens = kinds(&source);
+            assert!(
+                tokens.contains(&(K::NUMBER_TOKEN, written)),
+                "{written}: {tokens:?}"
+            );
+            assert_eq!(number_end(written, 0), (written.len(), number), "{written}");
+        }
+        // The point neither a digit nor an exponent follows is the parser's.
+        for (source, number) in [
+            ("1.", "1"),
+            ("5.b", "5"),
+            ("1e5.b", "1e5"),
+            ("1.5.x", "1.5"),
+        ] {
+            assert_eq!(number_end(source, 0), (number.len(), true), "{source}");
         }
     }
 
@@ -7914,16 +8241,42 @@ mod tests {
         }
     }
 
+    /// Whether `source` may hold a number that is read otherwise than before #5291: digits, then
+    /// two points, or a point, digits, a point and a digit or a point. Such a text is left out of
+    /// the frozen hashes below; `the_number_scan_is_its_reference` holds what it lexes to now.
+    fn reads_a_number_anew(source: &str) -> bool {
+        let b = source.as_bytes();
+        let digits = |mut i: usize| {
+            while b.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+            i
+        };
+        let dot = |i: usize| b.get(i) == Some(&b'.');
+        (0..b.len()).filter(|&i| b[i].is_ascii_digit()).any(|i| {
+            let whole = digits(i);
+            let fraction = digits(whole + 1);
+            dot(whole)
+                && (dot(whole + 1)
+                    || fraction > whole + 1
+                        && dot(fraction)
+                        && b.get(fraction + 1)
+                            .is_some_and(|c| c.is_ascii_digit() || *c == b'.'))
+        })
+    }
+
     /// The expression lexer's name tokens (`a{b}c`, `$name$`) and the tokens around them lex as
     /// they did when logos read them (#2748): a hash of every lexeme's kind and range, FNV-1a,
     /// over every text of up to six characters of the alphabet that makes or breaks one (a name
     /// character, a digit, `_`, `.`, `:`, `{`, `}`, `$`, `(`, `=`, a space) behind a prefix that
     /// opens an expression. It was computed with the lexer of the commit before the two moved out
     /// of logos (`f915c0077`); a deliberate change of what the lexer returns is the only reason to
-    /// compute it again.
+    /// compute it again. It was computed again for #5291, over the texts that hold no number read
+    /// otherwise since (`reads_a_number_anew`), with the lexer of the commit before that change
+    /// (`5c47019c5`): every other text lexes as it did.
     #[test]
     fn name_tokens_lex_as_they_did_when_logos_read_them() {
-        const EXPECTED: [u64; 2] = [0xb494_89b3_ea2a_dd29, 0x559d_d74f_1270_4582];
+        const EXPECTED: [u64; 2] = [0x7e09_7fb5_e35e_ac5c, 0xd6ed_d9e2_02fb_4a84];
         const PREFIXES: [(&str, u32); 2] = [("| eval x=f(", 6), ("| where ", 5)];
         let alphabet = ['a', '1', '_', '.', ':', '{', '}', '$', '(', '=', ' '];
         let mut got = [0_u64; 2];
@@ -7940,6 +8293,9 @@ mod tests {
                     for i in 0..len {
                         source.push(alphabet[n / alphabet.len().pow(i) % alphabet.len()]);
                     }
+                    if reads_a_number_anew(&source) {
+                        continue;
+                    }
                     for lexeme in lex(&source) {
                         feed(u64::from(lexeme.kind.0));
                         feed(u64::from(u32::from(lexeme.range.start())));
@@ -7955,10 +8311,12 @@ mod tests {
 
     /// The same as `name_tokens_lex_as_they_did_when_logos_read_them`, over long random texts:
     /// names, dots, braces and dollar signs in runs, so that a name token, a failed one and a
-    /// number cut short of one follow each other (a xorshift generator with a fixed seed).
+    /// number cut short of one follow each other (a xorshift generator with a fixed seed). A
+    /// piece that would make a number read otherwise since #5291 is left out
+    /// (`reads_a_number_anew`), and the hash was computed again then, as above.
     #[test]
     fn long_random_texts_lex_as_they_did_when_logos_read_the_name_tokens() {
-        const EXPECTED: u64 = 0xbdc6_2823_b7d0_a717;
+        const EXPECTED: u64 = 0x165f_b943_6daa_db3c;
         let pieces = [
             "a", "ab", "b1", "_", "1", "12", ".", ":", "{", "}", "{a}", "{a.b}", "$", "$a$",
             "$a.b:c$", "$a", "(", ")", "=", " ", ",", "x{y}z", "1{a}", "\"", "|", "\u{e9}",
@@ -7985,7 +8343,11 @@ mod tests {
             let count = 20 + usize::try_from(next() % 180).unwrap_or(0);
             for _ in 0..count {
                 let piece = pieces[usize::try_from(next()).unwrap_or(0) % pieces.len()];
+                let before = source.len();
                 source.push_str(piece);
+                if reads_a_number_anew(&source) {
+                    source.truncate(before);
+                }
             }
             for lexeme in lex(&source) {
                 feed(u64::from(lexeme.kind.0));
