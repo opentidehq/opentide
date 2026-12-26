@@ -1617,6 +1617,37 @@ fn partition_takes_what_its_rule_says() {
     );
 }
 
+/// The edges of `parse`, with the verdicts of Kusto's parser: `with` is needed,
+/// each piece is a string, a `*` or a name an assignment may give, with no `,`
+/// between them, and only a name takes a type.
+#[test]
+fn parse_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | parse x with *",
+            "T | parse x with * \"a\" b:long \"c\" *",
+            "T | parse-where x with \"a\" \"b\" c",
+            "T | parse kind=regex flags=i x with a | count",
+            "T | parse x with ['where']:long title",
+            "T | parse x with a:dynamic",
+        ],
+        &[
+            "T | parse x \"a\"",
+            "T | parse with \"a\"",
+            "T | parse x with \"a\", b",
+            "T | parse x with a:",
+            "T | parse x with a:foo",
+            "T | parse x with \"a\":long",
+            "T | parse x with *:long",
+            "T | parse x with project",
+            "T | parse x with kind",
+            "T | parse x with a, *",
+            "T | parse x with 1",
+            "T | parse hint.x=1 x with a",
+        ],
+    );
+}
+
 #[test]
 fn a_name_in_parentheses_starts_a_value() {
     verdicts(

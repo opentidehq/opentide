@@ -355,12 +355,75 @@ pub open spec fn partition_body(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+// ---- `parse`, `parse-where`
+/// `("parse" | "parse-where") option* expr "with" parse_piece+`
+#[verifier::opaque]
+pub open spec fn parse_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::PARSE_KW) || on(t, i, K::PARSE_WHERE_KW) {
+        match options(t, i + 1) {
+            Some(o) => if ahead(t, i, o) {
+                match then(t, expr(t, o), K::WITH_KW) {
+                    Some(w) => if ahead(t, i, w) {
+                        parse_pieces(t, w)
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `parse_pieces: parse_piece parse_pieces?`: another comes where a string,
+/// a `*` or a name does.
+#[verifier::opaque]
+pub open spec fn parse_pieces(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 2nat,
+{
+    match parse_piece(t, i) {
+        Some(e) => if !ahead(t, i, e) {
+            None
+        } else if parse_piece_starts(t, e) {
+            parse_pieces(t, e)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// Whether a piece of a pattern starts at `i`.
+pub open spec fn parse_piece_starts(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::STRING) || on(t, i, K::STAR) || any_name(t, i)
+}
+
+/// `parse_piece: STRING | "*" | NAME (":" type)?`: one string, not a run of
+/// them, and a name that an assignment may give.
+pub open spec fn parse_piece(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    if on(t, i, K::STRING) || on(t, i, K::STAR) {
+        Some(i + 1)
+    } else if !named(t, i, Place::Declared) {
+        None
+    } else if on(t, past_name(t, i), K::COLON) {
+        type_(t, past_name(t, i) + 1)
+    } else {
+        Some(past_name(t, i))
+    }
+}
+
 // ---- Not stated yet (#5185)
 /// One level of `top-nested`.
 pub uninterp spec fn top_nested_clause(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `parse`, `parse-where`.
-pub uninterp spec fn parse_(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// `make-series`.
 pub uninterp spec fn make_series_(t: Seq<Tok>, i: int) -> Option<int>;

@@ -35,6 +35,7 @@ use vstd::prelude::*;
 pub(super) fn parse_kv(p: &mut P<'_>) -> K {
     proof! {
         reveal(g::parse_kv_);
+        reveal(g::expr);
         p.0.lemma_length();
     }
     p.bump();
@@ -171,8 +172,7 @@ fn at_branch_name(p: &P<'_>) -> bool {
     matches!(p.nth(p.name_width(0)), K::EQ) && p.any_name_at(0)
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
+/// `parse kind=regex x with * "a" b:long`
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -184,7 +184,13 @@ fn at_branch_name(p: &P<'_>) -> bool {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn parse_operator(p: &mut P<'_>) -> K {
-    let kind = if p.current() == K::PARSE_KW {
+    proof! {
+        reveal(g::parse_);
+        reveal(g::options);
+        reveal(g::expr);
+        p.0.lemma_length();
+    }
+    let kind = if matches!(p.current(), K::PARSE_KW) {
         K::PARSE_OPERATOR
     } else {
         K::PARSE_WHERE_OPERATOR
@@ -193,26 +199,81 @@ pub(super) fn parse_operator(p: &mut P<'_>) -> K {
     options(p);
     expr::expr(p);
     p.expect(K::WITH_KW);
-    let mut pieces = 0;
-    while matches!(p.current(), K::STRING | K::STAR) || p.any_name_at(0) {
-        parse_piece(p);
-        pieces += 1;
-    }
-    if pieces == 0 {
-        p.expected("a pattern");
-    }
+    parse_pattern(p);
     kind
 }
 
-/// `"text"`, `*` or `name:type`.
+/// The pattern of `parse`: at least one piece.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::parse_pieces(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+)]
+fn parse_pattern(p: &mut P<'_>) {
+    proof_decl! { let ghost whole = g::parse_pieces(old(p)@.toks, old(p)@.pos); }
+    if !at_parse_piece(p) {
+        proof! {
+            reveal(g::parse_pieces);
+            p.0.lemma_length();
+        }
+        p.expected("a pattern");
+        return;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            ready(*p),
+            p@.cut() || g::parse_piece_starts(p@.toks, p@.pos),
+            within(p@, old(p)@, whole, g::parse_pieces(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            within(p@, old(p)@, whole, Some(p@.pos)),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof! {
+            reveal(g::parse_pieces);
+            p.0.lemma_length();
+        }
+        parse_piece(p);
+        if !at_parse_piece(p) {
+            break;
+        }
+    }
+}
+
+/// Whether a piece of a pattern starts here.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::parse_piece_starts(p@.toks, p@.pos),
+)]
+fn at_parse_piece(p: &P<'_>) -> bool {
+    proof! { p.0.lemma_length(); }
+    matches!(p.current(), K::STRING | K::STAR) || p.any_name_at(0)
+}
+
+/// `"text"`, `*` or `name:type`, where one of them starts.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.cut() || g::parse_piece_starts(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::parse_piece(old(p)@.toks, old(p)@.pos)),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+)]
 fn parse_piece(p: &mut P<'_>) {
+    proof! { p.0.lemma_length(); }
     let m = p.start();
     if matches!(p.current(), K::STRING | K::STAR) {
         p.bump();
         p.done(m, K::PARSE_PIECE);
     } else {
-        p.refuse_reserved(Place::Declared);
-        p.bump_any_name();
+        take_name(p, Place::Declared);
         if p.eat(K::COLON) {
             statement::type_(p);
         }
