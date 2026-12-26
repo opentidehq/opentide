@@ -293,6 +293,11 @@ impl Session<'_> {
         false
     }
 
+    /// The plans that have a name, as they are drafted.
+    pub(crate) fn drafts(&self) -> impl Iterator<Item = &Json> {
+        self.plans.iter().map(|(_, plan)| plan)
+    }
+
     /// The same plan, or, when it nests too deep for more, a reference to it as
     /// one with a name. Called after each stage.
     #[verus_spec(r =>
