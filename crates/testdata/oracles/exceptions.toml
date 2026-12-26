@@ -138,6 +138,12 @@ ours = "rejects"
 short = ['int = f\)']
 
 [[kql]]
+id = "kql-short-table-in-a-list"
+reason = "Kept on purpose. Kusto.Language parses a pipeline as one of several values of an `in` list, and then refuses its type: a list holds values, or one table."
+ours = "rejects"
+short = ['a in \(((a|g\(1\)) , \( (a|g\(1\))( \| count)+ \)|\( (a|g\(1\))( \| count)+ \) , (a|g\(1\)))\)$']
+
+[[kql]]
 id = "kql-short-empty-lists"
 reason = "Kept on purpose. Kusto.Language parses a function with no body and lists with nothing in them, or nothing before their first comma, where a query always means a value: `{ }`, `{ let g = 1; }`, `datatable (a:int) [, 1]`, `externaldata (a:int) []`, `parse a with`, `scan with ()`."
 ours = "rejects"
