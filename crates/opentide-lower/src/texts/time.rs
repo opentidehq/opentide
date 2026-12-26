@@ -623,3 +623,59 @@ pub(crate) fn instant(text: &str) -> Option<i64> {
     let at = from_epoch(s.as_slice())?;
     i64::try_from(at).ok()
 }
+
+/// What a text that is a date stands for.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub(crate) enum Date {
+    /// Every time from one to another, that one left out.
+    Span(i64, i64),
+    /// A time after every one a module can write, or before.
+    Beyond(bool),
+}
+
+/// How much time a text that is one leaves unsaid, in nanoseconds.
+#[verus_spec(r =>
+    ensures
+        r == width_in(s@),
+        0 < r <= 86_400_000_000_000,
+)]
+fn width(s: &[char]) -> i128 {
+    let at = place_of(s, 'T');
+    if s.len() - at <= 1 {
+        return 86_400_000_000_000;
+    }
+    let time = &s[at + 1..];
+    proof! { assert(time@ =~= s@.skip(at + 1)); }
+    match zone_of(time) {
+        2 => 3_600_000_000_000,
+        5 => 60_000_000_000,
+        8 => 1_000_000_000,
+        _ => 1_000_000,
+    }
+}
+
+/// The times a text stands for: a date is all of its day, a month and a year their first,
+/// and a minute all of its seconds.
+#[verus_spec(r =>
+    ensures
+        date_in(text@) == match r {
+            Some(Date::Span(from, to)) => Some(Stands::Span(from as int, to as int)),
+            Some(Date::Beyond(after)) => Some(Stands::Beyond(after)),
+            None => None,
+        },
+)]
+pub(crate) fn date(text: &str) -> Option<Date> {
+    let s = characters(text);
+    let s = s.as_slice();
+    let at = from_epoch(s)?;
+    // A fraction is cut to its milliseconds.
+    let from = at - at.checked_rem_euclid(1_000_000)?;
+    let to = from + width(s);
+    match (i64::try_from(from), i64::try_from(to)) {
+        (Ok(from), Ok(to)) => Some(Date::Span(from, to)),
+        _ if from > i128::from(i64::MAX) => Some(Date::Beyond(true)),
+        _ if to <= i128::from(i64::MIN) => Some(Date::Beyond(false)),
+        _ => None,
+    }
+}
