@@ -2,10 +2,14 @@
 //!
 //! Verus: out of scope (rule 3): a finite table
 
+use vstd::prelude::*;
+
 use crate::form::{Choice, Order, Plan, Term};
 use crate::words::{Dir, Place};
 
 /// A type of KQL, as far as a lowering tells them apart.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Type {
     Str,
