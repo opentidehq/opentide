@@ -368,11 +368,6 @@ impl Lowering<'_, '_> {
         let text = |t: &str| Term::text(t).at(place, &[]);
         let int_of = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
-        let ne_empty = |t: Term| {
-            Predicate::test(t, crate::form::Op::Eq(None), vec![text("")], Truth::False)
-                .negated()
-                .at(place, &[])
-        };
         Some(match name {
             "re.capture" | "re.capture_all" => {
                 let [(_, of), (_, pattern)] = args.as_slice() else {
@@ -499,13 +494,7 @@ impl Lowering<'_, '_> {
                     .collect();
                 coded::concat(parts, place)
             }
-            "strings.coalesce" => {
-                let mut cases = Vec::new();
-                for value in values(self) {
-                    cases.push((ne_empty(value.again()), value));
-                }
-                Term::choose(cases, Some(text("")))
-            }
+            "strings.coalesce" => coded::coalesced(values(self), place),
             "strings.split" => {
                 let (of, by) = coded::split_form(&args)?;
                 let of = self.value(of, ctx, depth + 1);

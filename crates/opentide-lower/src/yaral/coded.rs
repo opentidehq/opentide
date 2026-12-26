@@ -9,6 +9,8 @@
 //! Verus: pending #5246
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::each as each_of_these;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
@@ -19,14 +21,24 @@ use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, term};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{first_case, pred};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::{lemma_case, lemma_choose, lemma_pred, nth_term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, test};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::any as some_true;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words as said;
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Call;
-use opentide_yaral::reading::{Kind, Part};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Kind;
+use opentide_yaral::reading::Part;
 use vstd::prelude::*;
 
 use super::funcs::string_of;
@@ -38,20 +50,27 @@ use crate::called::{
     all_worth, calls, lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls,
     lemma_option, made_call,
 };
-use crate::form::Term;
+#[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::term_opens;
+use crate::made::{Reads as _, call_json, each, each as each_of, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, call_json, each, says_term};
+use crate::made::{
+    compares, lemma_dressed, lemma_plain_options, lemma_test, put_in, put_later, says, term_opens,
+};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
+use crate::told::{alike, gives, lemma_compared, lemma_each, tells, true_when};
+#[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, second, worth};
+use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
 use crate::words::{Case, Dialect};
 use opentide_semantics::words::TextSide;
 
@@ -967,3 +986,387 @@ pub(super) fn trimmed(of: &Term, cut: &str, side: TextSide, place: ByteSpan) -> 
         r
     }
 }
+
+// ---- `strings.coalesce` -------------------------------------------------------
+verus! {
+
+/// Whether `strings.coalesce` stops at a value: it is there and is not `""`.
+pub open spec fn filled(q: meaning::Asked, v: Value) -> bool {
+    !(v is Missing) && !meaning::equals(q, said::Case::Exact, v, Value::Str(Seq::empty()))
+}
+
+/// `x != ""` written as a test holds just where `coalesce` stops.
+proof fn lemma_filled(q: meaning::Asked, t: means::Test, v: Value)
+    requires
+        t.op is Eq,
+        t.matches == means::Choice::Set(said::Quantor::Any),
+        t.case == means::Choice::Set(said::Case::Exact),
+        t.convert is None,
+        t.elements == means::Choice::Set(said::Elements::Any),
+        t.negated == means::Choice::Set(true),
+        t.missing == means::Choice::Set(Truth::False),
+        t.both_missing == means::Choice::Set(Truth::False),
+        !(v is List),
+    ensures
+        (test(q.world.env, q.world.module.tokenizers, t, v, seq![Value::Str(Seq::empty())]) is True)
+            == filled(q, v),
+{
+    reveal(test);
+    let e = q.world.env;
+    let values = seq![Value::Str(Seq::empty())];
+    let same = means::Test {
+        test: means::Term::Const(v),
+        op: means::Op::Eq,
+        values: Seq::empty(),
+        matches: means::Choice::Set(said::Quantor::Any),
+        case: means::Choice::Set(said::Case::Exact),
+        convert: None,
+        elements: means::Choice::Set(said::Elements::Any),
+        negated: means::Choice::Set(false),
+        missing: means::Choice::Set(Truth::False),
+        both_missing: means::Choice::Set(Truth::False),
+    };
+    lemma_compared(values);
+    let c = compare(e, q.world.module.tokenizers, t, v, values[0]);
+    assert(c == compare(e, Map::empty(), same, v, values[0]));
+    let each = |own: Map<Text, Text>, p: means::Test|
+        values.map_values(|u: Value| compare(e, own, p, v, u));
+    assert(each(q.world.module.tokenizers, t) =~= seq![c]);
+    assert(each(Map::empty(), same) =~= seq![c]);
+    assert(some_true(seq![c]) is True <==> c is True) by {
+        if c is True {
+            assert(seq![c].contains(seq![c][0]));
+        }
+    }
+    assert(some_true(seq![c]) is Unknown <==> c is Unknown) by {
+        assert(seq![c].contains(seq![c][0]));
+    }
+}
+
+/// The reading of `x != ""` as [`ne_empty`] writes it.
+proof fn lemma_ne_reading(
+    first: formal::Json,
+    second: formal::Json,
+    of: Term,
+    empty: Term,
+    p: means::Predicate,
+)
+    requires
+        compares(first, of.formal(), Op::Eq(None), each_of(seq![empty]), Truth::False.formal()),
+        put_in(first, "negated"@, formal::Json::Bool(true), second),
+        says(second, p),
+    ensures
+        p matches means::Predicate::Test(t) && t.op is Eq && t.case == means::Choice::Set(
+            said::Case::Exact,
+        ) && t.matches == means::Choice::Set(said::Quantor::Any) && t.elements
+            == means::Choice::Set(said::Elements::Any) && t.negated == means::Choice::Set(true)
+            && t.missing == means::Choice::Set(Truth::False) && t.both_missing
+            == means::Choice::Set(Truth::False) && t.convert is None && says_term(
+            of.formal(),
+            t.test,
+        ) && t.values.len() == 1 && says_term(empty.formal(), t.values[0]),
+{
+    reveal_strlit("match");
+    reveal_strlit("as");
+    reveal_strlit("elements");
+    reveal_strlit("negated");
+    reveal_strlit("both_missing");
+    reveal_strlit("from");
+    reveal_strlit("at");
+    reveal_strlit("via");
+    reveal_strlit("written");
+    Truth::False.lemma_reads();
+    let missing = Truth::False.formal();
+    let values = each_of(seq![empty]);
+    lemma_plain_options(first, of.formal(), Op::Eq(None), values, missing);
+    assert forall|k: Seq<char>| !put_later(k) implies #[trigger] opentide_semantics::canonical::get(
+        second,
+        k,
+    ) == opentide_semantics::canonical::get(first, k) by {}
+    lemma_test(first, second, of.formal(), Op::Eq(None), values, missing, p);
+    let yes = formal::Json::Bool(true);
+    opentide_semantics::alike::lemma_word(true, yes);
+    let t = p->Test_0;
+    assert(values->List_0[0] == empty.formal());
+}
+
+} // verus!
+/// `of != ""`, at its place.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, at: Scope, v: Value|
+            #![trigger worth(q.world, of, at, v), filled(q, v)]
+            worth(q.world, of, at, v) && !(v is List) ==> true_when(q.world, r, at, filled(q, v)),
+)]
+fn ne_empty(of: Term, place: ByteSpan) -> Predicate {
+    proof_decl! { let ghost first_term = of; }
+    let empty = text_at("", place);
+    proof_decl! { let ghost empty_term = empty; }
+    let values = vec![empty];
+    proof_decl! { let ghost given = values@; }
+    let test = Predicate::test(of, Op::Eq(None), values, Truth::False);
+    proof_decl! { let ghost t0 = test.formal(); }
+    let negated = test.negated();
+    proof_decl! { let ghost t1 = negated.formal(); }
+    let r = negated.at(place, &[]);
+    proof! {
+        reveal_strlit("");
+        assert(""@ =~= Seq::<char>::empty());
+        assert(given =~= seq![empty_term]);
+        assert forall|q: meaning::Asked, at: Scope, v: Value|
+            #![trigger worth(q.world, first_term, at, v), filled(q, v)]
+            worth(q.world, first_term, at, v) && !(v is List) implies true_when(q.world, r, at, filled(q, v)) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(q.world, p, at, filled(q, v)) by {
+                lemma_dressed(r.formal(), t1, p);
+                lemma_ne_reading(t0, t1, first_term, empty_term, p);
+                let t = p->Test_0;
+                assert(worth(q.world, empty_term, at, Value::Str(Seq::empty())));
+                assert(gives(q.world, t.test, at, v));
+                assert(gives(q.world, t.values[0], at, Value::Str(Seq::empty())));
+                lemma_filled_tells(q, t, at, v);
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Such a test tells whether `coalesce` stops.
+proof fn lemma_filled_tells(q: meaning::Asked, t: means::Test, at: Scope, v: Value)
+    requires
+        t.op is Eq,
+        t.matches == means::Choice::Set(said::Quantor::Any),
+        t.case == means::Choice::Set(said::Case::Exact),
+        t.convert is None,
+        t.elements == means::Choice::Set(said::Elements::Any),
+        t.negated == means::Choice::Set(true),
+        t.missing == means::Choice::Set(Truth::False),
+        t.both_missing == means::Choice::Set(Truth::False),
+        !(v is List),
+        t.values.len() == 1,
+        gives(q.world, t.test, at, v),
+        gives(q.world, t.values[0], at, Value::Str(Seq::empty())),
+    ensures
+        tells(q.world, means::Predicate::Test(t), at, filled(q, v)),
+{
+    reveal(tells);
+    reveal(gives);
+    let p = means::Predicate::Test(t);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(
+        q.world,
+        p,
+        here,
+    ) matches Ok(u) && (u is True <==> filled(q, v))) by {
+        lemma_pred(q.world, p, here);
+        assert(alike(here.part(0), at));
+        assert(alike(here.part(1).part(0), at));
+        let values = each_of_these(t.values.len(), nth_term(q.world, t.values, here.part(1)));
+        lemma_each(t.values.len(), nth_term(q.world, t.values, here.part(1)));
+        assert(nth_term(q.world, t.values, here.part(1))(0) == term(
+            q.world,
+            t.values[0],
+            here.part(1).part(0),
+        ));
+        assert(values matches Ok(of) && of =~= seq![Value::Str(Seq::empty())]);
+        lemma_filled(q, t, v);
+    }
+}
+
+/// The first case of `strings.coalesce` from `i` on that holds is the value
+/// that [`meaning::coalesced`] finds.
+proof fn lemma_coalesced_from(
+    q: meaning::Asked,
+    ps: Seq<(means::Predicate, means::Term)>,
+    given: Seq<Value>,
+    here: Scope,
+    i: nat,
+)
+    requires
+        ps.len() == given.len(),
+        i <= given.len(),
+        forall|k: int|
+            0 <= k < given.len() ==> !((#[trigger] given[k]) is List) && tells(
+                q.world,
+                ps[k].0,
+                here,
+                filled(q, given[k]),
+            ) && gives(q.world, ps[k].1, here, given[k]),
+    ensures
+        match first_case(q.world, ps, here, i) {
+            Ok(Some(v)) => v == meaning::coalesced(q, given, i),
+            Ok(None) => meaning::coalesced(q, given, i) == Value::Str(Seq::empty()),
+            Err(_) => false,
+        },
+    decreases given.len() - i,
+{
+    reveal(tells);
+    reveal(gives);
+    lemma_case(q.world, ps, here, i);
+    if i < given.len() {
+        let k = i as int;
+        assert(alike(here.part(i), here));
+        assert(filled(q, given[k]) ==> meaning::coalesced(q, given, i) == given[k]);
+        assert(tells(q.world, ps[k].0, here, filled(q, given[k])));
+        assert(gives(q.world, ps[k].1, here, given[k]));
+        lemma_coalesced_from(q, ps, given, here, i + 1);
+    }
+}
+
+} // verus!
+/// `strings.coalesce`: "returns the value of the first expression that does not
+/// evaluate to an empty string … If all arguments evaluate to an empty string,
+/// the function call returns an empty string."
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger all_worth(q.world, values@, here, given), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "strings.coalesce"@ && all_worth(q.world, values@, here, given)
+                && (forall|i: int| 0 <= i < given.len() ==> !((#[trigger] given[i]) is List))
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn coalesced(values: Vec<Term>, place: ByteSpan) -> Term {
+    proof_decl! { let ghost all = values@; }
+    let mut cases: Vec<(Predicate, Term)> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            cases@.len() == iter.index(),
+            forall|k: int|
+                0 <= k < cases@.len() ==> (#[trigger] cases@[k]).1.formal() == all[k].formal()
+                    && forall|q: meaning::Asked, at: Scope, v: Value|
+                        worth(q.world, all[k], at, v) && !(v is List) ==> #[trigger] true_when(
+                            q.world,
+                            cases@[k].0,
+                            at,
+                            filled(q, v),
+                        ),
+    ))]
+    for value in values {
+        let same = value.again();
+        proof_decl! { let ghost again = same; }
+        let test = ne_empty(same, place);
+        proof! {
+            assert forall|q: meaning::Asked, at: Scope, v: Value|
+                worth(q.world, value, at, v) && !(v is List) implies #[trigger] true_when(q.world, test, at, filled(q, v)) by {
+                assert(worth(q.world, again, at, v));
+            }
+        }
+        cases.push((test, value));
+    }
+    let otherwise = text_at("", place);
+    proof_decl! { let ghost (made, rest) = (cases@, otherwise); }
+    let r = Term::choose(cases, Some(otherwise));
+    proof! {
+        reveal_strlit("");
+        assert(""@ =~= Seq::<char>::empty());
+        assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger all_worth(q.world, all, here, given), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "strings.coalesce"@ && all_worth(q.world, all, here, given)
+                && (forall|i: int| 0 <= i < given.len() ==> !((#[trigger] given[i]) is List))
+                implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+            names!();
+            let v = meaning::coalesced(q, given, 0);
+            assert(meaning::coded(q, c, span, given, otherwise) == v);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies opentide_lower_gives(q.world, x, here, v) by {
+                let (ps, other) = (x->Choose_0, x->Choose_1);
+                assert(worth(q.world, rest, here, Value::Str(Seq::empty())));
+                assert(says_term(rest.formal(), *other->0));
+                assert forall|k: int| 0 <= k < given.len() implies !((#[trigger] given[k]) is List)
+                    && tells(q.world, ps[k].0, here, filled(q, given[k])) && gives(q.world, ps[k].1, here, given[k]) by {
+                    assert(worth(q.world, all[k], here, given[k]));
+                    assert(true_when(q.world, made[k].0, here, filled(q, given[k])));
+                    assert(says(made[k].0.formal(), ps[k].0));
+                    assert(says_term(made[k].1.formal(), ps[k].1));
+                }
+                lemma_choice(q, ps, *other->0, given, here);
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// What is told at a place is told at every place like it.
+proof fn lemma_from_here(
+    w: World,
+    p: means::Predicate,
+    x: means::Term,
+    at: Scope,
+    here: Scope,
+    holds: bool,
+    v: Value,
+)
+    requires
+        tells(w, p, at, holds),
+        gives(w, x, at, v),
+        alike(here, at),
+    ensures
+        tells(w, p, here, holds),
+        gives(w, x, here, v),
+{
+    reveal(tells);
+    reveal(gives);
+    assert forall|there: Scope| #[trigger] alike(there, here) implies (pred(w, p, there) matches Ok(
+        t,
+    ) && (t is True <==> holds)) by {
+        assert(alike(there, at));
+    }
+    assert forall|there: Scope| #[trigger] alike(there, here) implies (term(w, x, there) matches Ok(
+        u,
+    ) && u == v) by {
+        assert(alike(there, at));
+    }
+}
+
+/// Such a choice has the value [`meaning::coalesced`] says.
+proof fn lemma_choice(
+    q: meaning::Asked,
+    ps: Seq<(means::Predicate, means::Term)>,
+    other: means::Term,
+    given: Seq<Value>,
+    at: Scope,
+)
+    requires
+        ps.len() == given.len(),
+        gives(q.world, other, at, Value::Str(Seq::empty())),
+        forall|k: int|
+            0 <= k < given.len() ==> !((#[trigger] given[k]) is List) && tells(
+                q.world,
+                ps[k].0,
+                at,
+                filled(q, given[k]),
+            ) && gives(q.world, ps[k].1, at, given[k]),
+    ensures
+        gives(
+            q.world,
+            means::Term::Choose(ps, Some(Box::new(other))),
+            at,
+            meaning::coalesced(q, given, 0),
+        ),
+{
+    reveal(gives);
+    let x = means::Term::Choose(ps, Some(Box::new(other)));
+    let v = meaning::coalesced(q, given, 0);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(
+        q.world,
+        x,
+        here,
+    ) matches Ok(u) && u == v) by {
+        lemma_choose(q.world, ps, Some(Box::new(other)), here);
+        assert forall|k: int| 0 <= k < given.len() implies !((#[trigger] given[k]) is List)
+            && tells(q.world, ps[k].0, here, filled(q, given[k])) && gives(
+            q.world,
+            ps[k].1,
+            here,
+            given[k],
+        ) by {
+            lemma_from_here(q.world, ps[k].0, ps[k].1, at, here, filled(q, given[k]), given[k]);
+        }
+        lemma_coalesced_from(q, ps, given, here, 0);
+        assert(alike(here.part(ps.len()), at));
+    }
+}
+
+} // verus!
