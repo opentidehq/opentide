@@ -11,7 +11,7 @@ use opentide_mir::{Kind as Is, Value as Known, as_text};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::fits::{number_says, refused};
+use super::fits::{number_says, refused, with_type};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term, under};
@@ -52,9 +52,11 @@ pub enum Ty {
     Other,
 }
 
+#[verus_verify]
 impl Ty {
     /// The type a profile's row names.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn read(word: &str) -> Self {
         if word == "boolean" {
             Self::Bool
@@ -85,6 +87,7 @@ impl Ty {
 
     /// The type a mapping gives a field.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn mapped(type_name: &str) -> Self {
         let is = type_name;
         if is == "boolean" {
@@ -124,6 +127,10 @@ impl Ty {
     }
 
     /// The type of a sum of two.
+    #[verus_spec(r =>
+        ensures
+            r == with_type(self, other),
+    )]
     pub const fn with(self, other: Self) -> Self {
         match (self, other) {
             (Self::Null, of) | (of, Self::Null) => of,

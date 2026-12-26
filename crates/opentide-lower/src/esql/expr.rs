@@ -19,9 +19,9 @@ use vstd::prelude::*;
 use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    casts, cols_of, column_of, fits, gives_column, gives_constant, gives_each, gives_expr,
-    gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first, named_type, said_single,
-    spans,
+    calendar, casts, cols_of, column_of, fits, gives_column, gives_constant, gives_each,
+    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first, named_type,
+    representable, said_single, spans,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -684,6 +684,8 @@ impl Lower<'_> {
             r matches Some(n) ==> expr.says is Interval || expr.says is Text,
             r matches Some(n) ==> (expr.says is Interval ==> meaning::interval_value(*expr)
                     == Value::Duration(n as int)),
+            r is None && expr.says is Interval && representable(meaning::span_of(*expr))
+                ==> meaning::span_of(*expr) is None || calendar(meaning::span_of(*expr)),
     )]
     pub(super) fn fixed_span(&self, expr: &Expr) -> Option<i64> {
         match self.span(expr) {

@@ -16,10 +16,11 @@
 
 use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_semantics::canonical::get;
-use opentide_semantics::env::Scope;
+use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
+use opentide_semantics::number::{Operation, arithmetic, divide};
 use opentide_semantics::text::{digits_value, leading, read_number};
 use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::value::{Text, Value, column, one};
@@ -84,12 +85,44 @@ pub(super) open spec fn singles_hold(q: Asked) -> bool {
     forall|name: Text| said_single(q.cols, name) ==> !(#[trigger] meaning::read(q, name) is List)
 }
 
+/// What the row of `-x` gives.
+pub(super) open spec fn negation_row(e: Env, own: Map<Text, Text>, now: int, v: Value) -> Value {
+    meaning::by_row(e, own, now, "operator"@, "neg"@, seq![v])
+}
+
+/// What the row of `a % b` gives.
+pub(super) open spec fn rest_row(
+    e: Env,
+    own: Map<Text, Text>,
+    now: int,
+    a: Value,
+    b: Value,
+) -> Value {
+    meaning::by_row(e, own, now, "operator"@, "mod"@, seq![a, b])
+}
+
 /// What the profile's data is taken to be: each row that is a term or a test is
-/// one that [`crate::told::filled`] covers. A test of the profile reads them
-/// all.
+/// one that [`crate::told::filled`] covers, which a test of the profile reads of
+/// them all. The rows of `-x` and `%` are strict, give no list, and read a list
+/// of one value as that value, which no test reads.
 pub(super) open spec fn rows_hold() -> bool {
     &&& meaning::row_written("operator"@, "neg"@)
     &&& meaning::row_written("operator"@, "mod"@)
+    &&& forall|e: Env, own: Map<Text, Text>, now: int, v: Value|
+        {
+            let r = #[trigger] negation_row(e, own, now, v);
+            &&& !(r is List)
+            &&& r == negation_row(e, own, now, one(v))
+            &&& one(v) is Missing || one(v) is List ==> r is Missing
+        }
+    &&& forall|e: Env, own: Map<Text, Text>, now: int, a: Value, b: Value|
+        {
+            let r = #[trigger] rest_row(e, own, now, a, b);
+            &&& !(r is List)
+            &&& r == rest_row(e, own, now, one(a), one(b))
+            &&& one(a) is Missing || one(a) is List || one(b) is Missing || one(b) is List
+                ==> r is Missing
+        }
     &&& forall|of: Text, name: Text|
         if meaning::row_is_test(of, name) {
             tidy_test(#[trigger] meaning::row_of(of, name))
@@ -153,23 +186,59 @@ pub(super) open spec fn everywhere(of: Expr, f: spec_fn(Expr) -> bool) -> bool
 }
 
 // Where the two differ: types -----------------------------------------------------
-/// A chain: no operand is `null`, whose type the lowering leaves to the other,
-/// and no step adds a span to what has no known type, which the lowering then
-/// takes for a date.
+/// The type of a sum of two as the lowering has it, `Ty::with`.
+pub open spec fn with_type(a: Ty, b: Ty) -> Ty {
+    if a is Null {
+        b
+    } else if b is Null {
+        a
+    } else if a is Time || b is Time {
+        Ty::Time
+    } else if a is Span && b is Span {
+        Ty::Span
+    } else if a is Double || b is Double {
+        Ty::Double
+    } else if a is Unknown || b is Unknown {
+        Ty::Unknown
+    } else if a is Long || b is Long {
+        Ty::Long
+    } else {
+        Ty::Int
+    }
+}
+
+/// The type the lowering gives one step: a span beside what has no known type
+/// makes it a date.
+pub(super) open spec fn lowered_sum(before: Ty, next: Ty) -> Ty {
+    if next is Span && before is Unknown {
+        Ty::Time
+    } else {
+        with_type(before, next)
+    }
+}
+
+/// A chain: each step has the type here that the lowering gives it, and none is
+/// one that the lowering asks of the engine as a whole. So no operand is `null`
+/// beside another type, no span stands beside a number or a value of no known
+/// type, no `boolean` or `keyword` is added, no step adds months, and what
+/// stands before a step is no address, version or the like.
 pub(super) open spec fn agrees_chain_types(cols: meaning::Columns, of: Expr) -> bool {
     of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
-            let before = #[trigger] meaning::chain_type(cols, of, i as nat);
-            let next = meaning::type_of(cols, rest@[i].1);
-            &&& !(before is Null) && !(next is Null)
-            &&& !(before is Unknown && next is Span)
+            let next = (#[trigger] rest@[i]).1;
+            let before = meaning::chain_type(cols, of, i as nat);
+            let added = meaning::type_of(cols, next);
+            &&& lowered_sum(before, added) == meaning::joined_type(before, added)
+            &&& !uncomputed(before)
+            &&& !calendar(meaning::span_of(next))
         }
 }
 
-/// `-2147483648` is an `integer` to the lowering and a `long` here.
+/// `-x`: `-2147483648` is an `integer` to the lowering and a `long` here, and a
+/// text that writes a span is none here.
 pub(super) open spec fn agrees_minus_types(of: Expr) -> bool {
-    of.says matches Says::Minus(x) ==> (x.says matches Says::Number(s) ==> digits_value(s@)
-        != 0x8000_0000)
+    of.says matches Says::Minus(x) ==> !(x.says is Text) && (x.says matches Says::Number(s)
+        ==> digits_value(s@) != 0x8000_0000)
 }
 
 /// A number is written with no sign: the reader takes a `-` or a `+` apart.
@@ -191,28 +260,103 @@ pub(super) open spec fn uncomputed(t: Ty) -> bool {
     t is Other || t is Ip || t is Version || t is Vector || t is Summary
 }
 
-/// A chain: no step adds months, which the lowering asks of the engine by their
-/// text, and no operand is of a type whose arithmetic it asks of the engine.
+/// A chain: no operand is of a type whose arithmetic the lowering asks of the
+/// engine, and two dates or two spans are not divided.
 pub(super) open spec fn agrees_chain(q: Asked, of: Expr) -> bool {
     of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
-            let next = (#[trigger] rest@[i]).1;
-            &&& !calendar(meaning::span_of(next))
-            &&& !uncomputed(meaning::chain_type(q.cols, of, i as nat))
-            &&& !uncomputed(meaning::type_of(q.cols, next))
+            let (sign, next) = #[trigger] rest@[i];
+            let added = meaning::type_of(q.cols, next);
+            let joined = meaning::joined_type(meaning::chain_type(q.cols, of, i as nat), added);
+            &&& !uncomputed(added)
+            &&& sign is Over ==> joined is Int || joined is Long || joined is Double
+                || joined is Unknown
         }
 }
 
-/// `-x`: a duration is negated as a number only where the query writes the span,
-/// and a text that writes a span is none here.
+/// `-x`: a duration is negated as a number only where the query writes the span.
+/// A number that is too large for a `long` once negated is asked of the engine.
 pub(super) open spec fn agrees_minus(q: Asked, of: Expr) -> bool {
-    of.says matches Says::Minus(x) ==> !(x.says is Text) && (meaning::value(q, *x) is Duration
-        ==> x.says is Interval)
+    of.says matches Says::Minus(x) ==> (meaning::value(q, *x) is Duration ==> x.says is Interval)
+        && (x.says matches Says::Number(s) ==> !refused(seq!['-'] + s@))
 }
 
-/// A span of months or years is a text here and a box to the lowering.
+/// Whether the lowering has a length for a span: its nanoseconds, or its months,
+/// fit 64 bits.
+pub(super) open spec fn representable(of: Option<meaning::Span>) -> bool {
+    match of {
+        Some(meaning::Span::Clock(n)) => fits_64(n),
+        Some(meaning::Span::Days(n)) => fits_64(n * 86_400_000_000_000),
+        Some(meaning::Span::Months(n)) => fits_64(n),
+        Some(meaning::Span::Years(n)) => fits_64(n * 12),
+        None => true,
+    }
+}
+
+/// Whether a number fits 64 bits with a sign.
+pub(super) open spec fn fits_64(n: int) -> bool {
+    -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff
+}
+
+/// A span of months or years is a text here and a box to the lowering, and one
+/// that is too long has no length there.
 pub(super) open spec fn agrees_interval(of: Expr) -> bool {
-    of.says is Interval ==> !calendar(meaning::span_literal(of))
+    of.says is Interval ==> !calendar(meaning::span_literal(of)) && representable(
+        meaning::span_literal(of),
+    )
+}
+
+// Where the two differ: the range of `integer` -------------------------------------
+/// What a step of a chain gives before `integer` cuts it to 32 bits.
+pub(super) open spec fn unnarrowed(
+    q: Asked,
+    sign: Sign,
+    a: Value,
+    ta: Ty,
+    name_a: Text,
+    b: Value,
+    tb: Ty,
+    name_b: Text,
+) -> Value {
+    let (a, b) = (one(a), one(b));
+    match sign {
+        Sign::Plus => arithmetic(Operation::Add, a, b),
+        Sign::Minus => arithmetic(Operation::Subtract, a, b),
+        Sign::Times => arithmetic(Operation::Multiply, a, b),
+        Sign::Over => divide(a, b, meaning::quotient(q.env, ta, tb, name_a, name_b)),
+        Sign::Modulo => meaning::of_row(q, "operator"@, "mod"@, seq![a, b]),
+    }
+}
+
+/// No step of a chain of `integer`s and no negation of one leaves 32 bits. The
+/// module computes with 64 and declares the bounds; `meaning` gives no value.
+pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
+    &&& of.says matches Says::Chain(first, rest) ==> forall|i: int|
+        0 <= i < rest@.len() ==> {
+            let (sign, next) = #[trigger] rest@[i];
+            let ta = meaning::chain_type(q.cols, of, i as nat);
+            let tb = meaning::type_of(q.cols, next);
+            let t = meaning::joined_type(ta, tb);
+            let raw = unnarrowed(
+                q,
+                sign,
+                meaning::chain_value(q, of, i as nat),
+                ta,
+                if i == 0 {
+                    meaning::operand_name(q.cols, *first)
+                } else {
+                    "?"@
+                },
+                meaning::value(q, next),
+                tb,
+                meaning::operand_name(q.cols, next),
+            );
+            meaning::narrow(t, raw) == raw
+        }
+    &&& of.says matches Says::Minus(x) ==> {
+        let raw = meaning::of_row(q, "operator"@, "neg"@, seq![one(meaning::value(q, *x))]);
+        meaning::narrow(meaning::type_of(q.cols, *x), raw) == raw
+    }
 }
 
 /// A number that no `long` and no finite `double` holds is asked of the engine.
@@ -279,6 +423,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_chain(q, e)
                 &&& agrees_minus(q, e)
                 &&& agrees_interval(e)
+                &&& agrees_range(q, e)
                 &&& agrees_number(e)
                 &&& agrees_call(q, e)
                 &&& agrees_any(e)
@@ -649,16 +794,21 @@ pub(super) open spec fn calendar(of: Option<meaning::Span>) -> bool {
     }
 }
 
-/// What the span a query writes is, by the length the lowering reads of it.
+/// What the span a query writes is, by the length the lowering reads of it. It
+/// reads none of a span that is not [`representable`].
 pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
-    &&& of.says is Interval ==> match r {
-        Some(Length::Fixed(n)) => meaning::span_of(of) == Some(meaning::Span::Clock(n as int)),
-        Some(Length::Days(n)) => meaning::span_of(of) == Some(meaning::Span::Days(n as int)),
-        Some(Length::Months(_)) => calendar(meaning::span_of(of)),
-        None => meaning::span_of(of) is None,
-    }
+    &&& r matches Some(Length::Months(_)) ==> calendar(meaning::span_of(of))
+    &&& of.says is Interval ==> (r matches Some(Length::Fixed(n)) ==> meaning::span_of(of) == Some(
+        meaning::Span::Clock(n as int),
+    ))
+    &&& of.says is Interval ==> (r matches Some(Length::Days(n)) ==> meaning::span_of(of) == Some(
+        meaning::Span::Days(n as int),
+    ))
     &&& !(of.says is Interval || of.says is Text) ==> r is None
-    &&& of.says is Text ==> (calendar(meaning::span_of(of)) <==> r matches Some(Length::Months(_)))
+    &&& r is None && of.says is Interval && representable(meaning::span_of(of))
+        ==> meaning::span_of(of) is None
+    &&& of.says is Text && representable(meaning::span_of(of)) ==> (calendar(meaning::span_of(of))
+        ==> r matches Some(Length::Months(_)))
 }
 
 /// A term of a list, as nothing where the list is empty.
