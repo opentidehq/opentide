@@ -12,8 +12,9 @@
 //! it open, the environment says which candidate is taken. Where a form has no
 //! meaning at all, it is a box: the vendor's answer.
 //!
-//! The functions that are not filters (`lower`, `format`, `replace`, …) are a
-//! later part: [`call_value`] and [`call_kind`].
+//! The functions that are not filters (`lower`, `format`, `replace`, …) are in
+//! the modules below: `values` says what [`values::call_value`] of one is, and
+//! [`values::call_kind`] what is known of it beforehand.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -54,6 +55,15 @@ use vstd::prelude::*;
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, says_so, second, there};
+
+#[cfg(verus_keep_ghost)]
+use self::values::{arg_values, call_kind, call_value};
+
+pub mod format;
+pub mod numbers;
+pub mod texts;
+pub mod times;
+pub mod values;
 
 verus! {
 
@@ -312,11 +322,11 @@ pub open spec fn ignoring(q: Asked, ignore: bool) -> Case {
     }
 }
 
-/// The dialect a pattern is read in. LogScale's is "similar … to Perl,
-/// JavaScript, and re2" (syntax-regex), and no page or profile names one of the
-/// module's dialects for it.
+/// The dialect a pattern is read in: Java's. LogScale's engine "closely follows
+/// re2j … very close to Java's" (functions-replace), and no dialect of a
+/// module's is closer to what the pages say.
 pub open spec fn dialect() -> Dialect {
-    Dialect::Pcre
+    Dialect::Java
 }
 
 /// The flags of LogScale's: `i`, `m`, `d`, `g` and `F` (syntax-regex-flags).
@@ -847,13 +857,6 @@ pub open spec fn truth(q: Asked, expr: Expr, depth: nat) -> bool
         }
     }
 }
-
-// ---- Values that are no filters
-/// The value of a function that is no filter. These follow in a later part.
-pub uninterp spec fn call_value(q: Asked, call: Call, depth: nat) -> Value;
-
-/// What is known of it. This follows with [`call_value`].
-pub uninterp spec fn call_kind(q: Asked, call: Call) -> Ty;
 
 // ---- Arguments
 /// The arguments of a call, each with the name of its parameter.
@@ -1467,23 +1470,7 @@ pub open spec fn said(
 pub open spec fn boxed_call(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: nat) -> bool
     decreases room(depth), 1nat, 0nat,
 {
-    says_so(
-        q.env,
-        name,
-        if depth >= DEPTH {
-            Seq::empty()
-        } else {
-            Seq::new(
-                args.len(),
-                |i: int|
-                    if 0 <= i < args.len() {
-                        arg_value(q, args[i].1, depth + 1)
-                    } else {
-                        Value::Missing
-                    },
-            )
-        },
-    )
+    says_so(q.env, name, arg_values(q, args, depth))
 }
 
 /// Whether a call of a filter keeps the row: `!` turns it, "the inverse of the
