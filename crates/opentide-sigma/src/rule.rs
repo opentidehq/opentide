@@ -291,7 +291,7 @@ pub struct Correlation {
     pub at: ByteSpan,
     /// `type`.
     pub kind: Option<Word>,
-    /// `rules`, by id or name.
+    /// `rules`, by id or name. Without any, those that a `condition` written as a text names.
     pub rules: Vec<Word>,
     /// `group-by`.
     pub group_by: Vec<Word>,
@@ -299,7 +299,7 @@ pub struct Correlation {
     pub timespan: Option<Timespan>,
     /// `aliases`.
     pub aliases: Vec<Alias>,
-    /// `condition`.
+    /// `condition`. A text that asks for every rule (`a and b`) is as none, which asks the same.
     pub condition: Option<Threshold>,
     /// Whether the rules it names raise alerts of their own as well.
     pub generate: bool,
@@ -730,6 +730,9 @@ impl Reader {
             of.unread = Some(at);
             return of;
         };
+        // What is read once all entries are: `rules` without any, and a condition that is a text.
+        let mut bare = None;
+        let mut said = None;
         for entry in self.entries(map) {
             let shape = entry.shape();
             let whole = entry.at(&shape);
@@ -740,7 +743,10 @@ impl Reader {
                 }
                 "rules" => {
                     of.rules = words(&shape);
-                    !of.rules.is_empty() && all_words(&shape)
+                    if of.rules.is_empty() {
+                        bare = Some(whole);
+                    }
+                    all_words(&shape)
                 }
                 "group-by" => {
                     of.group_by = words(&shape);
@@ -756,8 +762,13 @@ impl Reader {
                     read
                 }
                 "condition" => {
-                    of.condition = self.threshold(whole, &shape);
-                    of.condition.is_some()
+                    if let Shape::Scalar(text) = shape {
+                        said = Some((whole, text));
+                        true
+                    } else {
+                        of.condition = self.threshold(whole, &shape);
+                        of.condition.is_some()
+                    }
                 }
                 "generate" => {
                     of.generate |= is_true(&shape);
@@ -768,6 +779,14 @@ impl Reader {
             if !read {
                 of.unread.get_or_insert(whole);
             }
+        }
+        if let Some((whole, text)) = said
+            && !in_words(&mut of, whole, &text)
+        {
+            of.unread.get_or_insert(whole);
+        }
+        if let Some(whole) = bare.filter(|_| of.rules.is_empty()) {
+            of.unread.get_or_insert(whole);
         }
         of
     }
@@ -823,19 +842,180 @@ impl Reader {
                         return None;
                     }
                 }
-                "percentile" => of.percentile = Some(value(&shape, entry.key)),
+                "percentile" => {
+                    of.percentile = Some(in_digits(value(&shape, entry.key), percentile));
+                }
                 "gt" | "gte" | "lt" | "lte" | "eq" | "neq" => of.compare.push((
                     Word {
                         text: entry.name.clone(),
                         at: entry.key,
                     },
-                    value(&shape, entry.key),
+                    in_digits(value(&shape, entry.key), count),
                 )),
                 _ => return None,
             }
         }
         Some(of)
     }
+}
+
+/// Reads the condition of a correlation that is a text over the names of rules, as pySigma does
+/// (`SigmaExtendedCorrelationCondition`): for the two temporal types alone, and with the rules it
+/// names in place of `rules` where that has none. Whether it says something that a [`Correlation`]
+/// can: that every rule matches or, where their order does not matter, that any does.
+fn in_words(of: &mut Correlation, whole: ByteSpan, text: &model::Scalar) -> bool {
+    let ordered = match of.kind.as_ref().map(|kind| kind.text.as_str()) {
+        Some("temporal") => false,
+        Some("temporal_ordered") => true,
+        _ => return false,
+    };
+    let Some((expr, names)) = over_rules(text) else {
+        return false;
+    };
+    let mut rules = Vec::new();
+    of.rules.iter().for_each(|rule| once(&mut rules, rule));
+    if rules.is_empty() {
+        of.rules.clone_from(&names);
+    } else {
+        // pySigma refuses a text that leaves out a rule or names another. In what order the rules
+        // are where the two lists differ, nobody says.
+        let mut said: Vec<&str> = names.iter().map(|name| name.text.as_str()).collect();
+        let mut listed: Vec<&str> = rules.iter().map(|rule| rule.text.as_str()).collect();
+        if !ordered {
+            said.sort_unstable();
+            listed.sort_unstable();
+        }
+        if said != listed {
+            return false;
+        }
+    }
+    let plain = |parts: &[Expr]| parts.iter().all(|part| matches!(part, Expr::Name(_)));
+    match &expr {
+        Expr::Name(_) => true,
+        Expr::And(_, parts) => plain(parts),
+        Expr::Or(_, parts) if plain(parts) => {
+            let any = names.len() > 1;
+            if any {
+                of.condition = Some(Threshold {
+                    at: whole,
+                    compare: vec![(
+                        Word {
+                            text: "gte".to_owned(),
+                            at: whole,
+                        },
+                        Value {
+                            of: Scalar::Int(1),
+                            at: whole,
+                        },
+                    )],
+                    fields: Vec::new(),
+                    percentile: None,
+                });
+            }
+            !(any && ordered)
+        }
+        _ => false,
+    }
+}
+
+/// The expression of such a text and the rules it names, each once: ASCII letters, digits and `_`,
+/// parentheses, and `and`, `or` and `not` in lower case. Read with the grammar of a rule's
+/// condition, which has the same operators in the same order, and more besides.
+fn over_rules(text: &model::Scalar) -> Option<(Expr, Vec<Word>)> {
+    const BEFORE: &str = "detection:\n  condition: ";
+    if text.ty != Type::Str {
+        return None;
+    }
+    let blank = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    let taken = text
+        .text
+        .split(|c| blank(c) || matches!(c, '(' | ')'))
+        .all(|word| {
+            word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !word.starts_with(|c: char| c.is_ascii_digit())
+                && !matches!(word, "AND" | "OR")
+        });
+    if !taken {
+        return None;
+    }
+    let (root, parse) = parser::parse(&format!("{BEFORE}{}\n", text.text.replace(blank, " ")));
+    if !parse.errors.is_empty() {
+        return None;
+    }
+    let node = root.descendants().find_map(ast::Condition::cast)?;
+    let expr = expr(&node.expr()?, 0);
+    let mut names = Vec::new();
+    if !names_in(&expr, &mut names) {
+        return None;
+    }
+    // Where the text is written as it reads, each name has its own place.
+    let written = text.span.end - text.span.start == text.text.len();
+    for name in &mut names {
+        name.at = if written {
+            let from = text.span.start + name.at.start - BEFORE.len();
+            ByteSpan::new(from, from + name.text.len())
+        } else {
+            text.span
+        };
+    }
+    Some((expr, names))
+}
+
+/// Adds the names of an expression, each once. Whether it has nothing but names.
+fn names_in(of: &Expr, names: &mut Vec<Word>) -> bool {
+    match of {
+        Expr::Name(name) => {
+            once(names, name);
+            true
+        }
+        Expr::And(_, parts) | Expr::Or(_, parts) => parts.iter().all(|p| names_in(p, names)),
+        Expr::Not(_, part) => names_in(part, names),
+        Expr::Selector { .. } | Expr::Unread(_) => false,
+    }
+}
+
+/// Adds a word that is not there yet.
+fn once(words: &mut Vec<Word>, word: &Word) {
+    if words.iter().all(|other| other.text != word.text) {
+        words.push(word.clone());
+    }
+}
+
+/// A value that may be a number in a text (`'3'`), which pySigma reads in a correlation's
+/// condition. A text that is none stays one.
+fn in_digits(value: Value, read: impl Fn(&str) -> Option<Scalar>) -> Value {
+    let of = match &value.of {
+        Scalar::Text(text) => digits(text).and_then(|text| read(&text)),
+        _ => None,
+    };
+    Value {
+        of: of.unwrap_or(value.of),
+        at: value.at,
+    }
+}
+
+/// A number's text as Python takes it: blanks around it, and a `_` between two digits, are nothing.
+fn digits(text: &str) -> Option<String> {
+    let text = text.trim();
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    text.match_indices('_')
+        .all(|(n, _)| {
+            digit(text.get(..n).and_then(|t| t.chars().next_back()))
+                && digit(text.get(n + 1..).and_then(|t| t.chars().next()))
+        })
+        .then(|| text.replace('_', ""))
+}
+
+/// What a text compares with: Python's `float`, and a whole one is an integer.
+fn count(text: &str) -> Option<Scalar> {
+    let x = text.parse::<f64>().ok().filter(|x| x.is_finite())?;
+    let whole = x.to_string().parse().map(Scalar::Int);
+    Some(whole.unwrap_or(Scalar::Real(x)))
+}
+
+/// The percentile a text gives: Python's `int`.
+fn percentile(text: &str) -> Option<Scalar> {
+    text.parse().ok().map(Scalar::Int)
 }
 
 /// A scalar's text, where it has one.
@@ -1041,7 +1221,7 @@ fn text(token: &SyntaxToken) -> String {
     reason = "a span of the reader is on characters; a panic fails the test"
 )]
 mod tests {
-    use super::{Expr, Of, Scalar, What, read};
+    use super::{Correlation, Expr, Of, Scalar, What, read};
     use crate::Dialect;
 
     fn rule(detection: &str) -> String {
@@ -1186,6 +1366,168 @@ mod tests {
         let condition = of.condition.as_ref().unwrap();
         assert_eq!(condition.compare.len(), 2);
         assert_eq!(condition.fields[0].text, "host");
+    }
+
+    /// The correlation of this type and these entries, and its source.
+    fn correlated(kind: &str, rest: &str) -> (Correlation, String) {
+        let source = format!("title: c\ncorrelation:\n  type: {kind}\n  timespan: 5m\n{rest}");
+        let file = read(&source, Dialect::Standard).unwrap();
+        let Some(What::Correlation(of)) = file.documents.into_iter().next().map(|d| d.what) else {
+            panic!("a correlation");
+        };
+        (of, source)
+    }
+
+    /// Its rules, each as the text at its place, and what its condition asks: every rule, any, or
+    /// what has no reading.
+    fn asked(kind: &str, rest: &str) -> (Vec<String>, &'static str) {
+        let (of, source) = correlated(kind, rest);
+        let rules = of.rules.iter().map(|rule| {
+            let at = &source[rule.at.start..rule.at.end];
+            assert!(at.contains(&rule.text), "{at}");
+            at.to_owned()
+        });
+        let what = match (&of.condition, of.unread) {
+            (_, Some(_)) => "unread",
+            (None, None) => "every",
+            (Some(any), None) => {
+                let [(op, one)] = any.compare.as_slice() else {
+                    panic!("one comparison");
+                };
+                assert_eq!((op.text.as_str(), &one.of), ("gte", &Scalar::Int(1)));
+                assert!(source[any.at.start..any.at.end].starts_with("condition: "));
+                "any"
+            }
+        };
+        (rules.collect(), what)
+    }
+
+    #[test]
+    fn a_condition_in_words_names_the_rules_where_no_other_entry_does() {
+        let of = |text: &str| asked("temporal", &format!("  condition: {text}\n"));
+        let ab = || vec!["a".to_owned(), "b".to_owned()];
+        assert_eq!(of("a and b"), (ab(), "every"));
+        assert_eq!(of("a or b"), (ab(), "any"));
+        assert_eq!(of("(a) and (b and a)"), (ab(), "every"));
+        assert_eq!(
+            of("a\n    and\tb"),
+            (vec!["a\n    and\tb".to_owned(); 2], "every")
+        );
+        assert_eq!(of("'a and b'"), (vec!["'a and b'".to_owned(); 2], "every"));
+        assert_eq!(of("_a1"), (vec!["_a1".to_owned()], "every"));
+        assert_eq!(of("a or (a)"), (vec!["a".to_owned()], "every"));
+        // The rules are known, so they raise no alerts of their own, and the rest is asked.
+        assert_eq!(of("a and not b"), (ab(), "unread"));
+        assert_eq!(of("not a"), (vec!["a".to_owned()], "unread"));
+        assert_eq!(of("a and (b or a)"), (ab(), "unread"));
+        assert_eq!(of("a or b and a"), (ab(), "unread"));
+        for bare in ["  rules: []\n", "  rules:\n"] {
+            let rest = format!("{bare}  condition: a and b\n");
+            assert_eq!(asked("temporal", &rest), (ab(), "every"), "{bare}");
+        }
+        assert_eq!(
+            asked("temporal_ordered", "  condition: b and a\n").1,
+            "every"
+        );
+        assert_eq!(
+            asked("temporal_ordered", "  condition: b and a\n").0,
+            ["b", "a"]
+        );
+    }
+
+    #[test]
+    fn a_condition_in_words_is_about_the_rules_of_the_correlation() {
+        let of = |kind: &str, rules: &str, text: &str| {
+            asked(kind, &format!("  rules: {rules}\n  condition: {text}\n")).1
+        };
+        assert_eq!(of("temporal", "[a, b]", "a and b"), "every");
+        assert_eq!(of("temporal", "[a, b]", "b and a"), "every");
+        assert_eq!(of("temporal", "[a, b, a]", "a and b"), "every");
+        assert_eq!(of("temporal", "a", "a"), "every");
+        assert_eq!(of("temporal", "[b, a]", "a or b"), "any");
+        assert_eq!(of("temporal", "[a, b]", "a"), "unread");
+        assert_eq!(of("temporal", "[a]", "a and b"), "unread");
+        assert_eq!(of("temporal", "[a, b]", "a and c"), "unread");
+        assert_eq!(of("temporal", "[a, {x: b}]", "a"), "unread");
+        assert_eq!(of("temporal_ordered", "[a, b]", "a and b"), "every");
+        assert_eq!(of("temporal_ordered", "[a, b]", "b and a"), "unread");
+        assert_eq!(of("temporal_ordered", "[a, b]", "a or b"), "unread");
+        assert_eq!(of("temporal_ordered", "[a]", "a or a"), "every");
+        assert_eq!(of("event_count", "[a, b]", "a and b"), "unread");
+    }
+
+    #[test]
+    fn a_condition_that_pysigma_does_not_read_names_no_rules() {
+        // The last two nest deeper than anything here is read.
+        let deep = format!("{}a{}", "(".repeat(300), ")".repeat(300));
+        let some = format!("{}a{}", "(".repeat(60), ")".repeat(60));
+        for text in [
+            "a AND b",
+            "a OR b",
+            "a-b",
+            "1a",
+            "a b",
+            "a and",
+            "a.b",
+            "a and é",
+            "1 of a",
+            "all of them",
+            "all of a",
+            "''",
+            "5",
+            "yes",
+            "[a, b]",
+            "'a: b'",
+            "a | count() > 1",
+            &deep,
+            &some,
+        ] {
+            let rest = format!("  condition: {text}\n");
+            assert_eq!(asked("temporal", &rest), (Vec::new(), "unread"), "{text}");
+        }
+        assert_eq!(asked("event_count", "  condition: a and b\n").0.len(), 0);
+        let (of, source) = correlated("temporal", "  rules: []\n");
+        let at = of.unread.unwrap();
+        assert_eq!(&source[at.start..at.end], "rules: []");
+        assert!(correlated("temporal", "  rules: [a]\n").0.unread.is_none());
+        // Its last value counts, whatever the first was.
+        let twice = "  rules: [a, b]\n  condition: a and\n  condition: a and b\n";
+        assert_eq!(asked("temporal", twice).1, "every");
+    }
+
+    #[test]
+    fn a_number_in_a_text_compares_as_pysigma_reads_it() {
+        let of = |text: &str| {
+            let rest =
+                format!("  rules: [a]\n  condition:\n    gte: {text}\n    percentile: {text}\n");
+            let (of, source) = correlated("value_percentile", &rest);
+            assert!(of.unread.is_none());
+            let of = of.condition.unwrap();
+            let percentile = of.percentile.unwrap();
+            for at in [of.compare[0].1.at, percentile.at] {
+                assert_eq!(&source[at.start..at.end], text);
+            }
+            (of.compare[0].1.of.clone(), percentile.of)
+        };
+        let both = |n| (Scalar::Int(n), Scalar::Int(n));
+        assert_eq!(of("'3'"), both(3));
+        assert_eq!(of("\" +0_95 \""), both(95));
+        assert_eq!(of("'-3'"), both(-3));
+        assert_eq!(of("3"), both(3));
+        let count = |text: &str, n: Scalar| {
+            let text_of = text.trim_matches('\'').to_owned();
+            assert_eq!(of(text), (n, Scalar::Text(text_of)), "{text}");
+        };
+        count("'3.0'", Scalar::Int(3));
+        count("'3.5'", Scalar::Real(3.5));
+        count("1e3", Scalar::Int(1000));
+        count("'1e30'", Scalar::Real(1e30));
+        for text in [
+            "'1__0'", "'_1'", "'1_'", "'1_.5'", "'0x10'", "'inf'", "'nan'", "'1e400'", "''", "'3m'",
+        ] {
+            count(text, Scalar::Text(text.trim_matches('\'').to_owned()));
+        }
+        assert_eq!(of("yes"), (Scalar::Bool(true), Scalar::Bool(true)));
     }
 
     #[test]
