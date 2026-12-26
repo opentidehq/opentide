@@ -74,8 +74,10 @@ pub closed spec fn formal(self) -> formal::Json {
     #[verus_spec(r =>
         ensures
             json(*r) == self.formal(),
+            sized(*r),
     )]
     pub const fn as_json(&self) -> &Json {
+        proof! { use_type_invariant(self); }
         &self.0
     }
 }
@@ -442,7 +444,7 @@ pub open spec fn row_gives(
     ensures
         r == hole_of(json(*of)),
 )]
-fn hole(of: &Json) -> Option<Hole> {
+pub(crate) fn hole(of: &Json) -> Option<Hole> {
     proof! { lemma_json(*of); }
     let Is::Object(members) = &of.kind else {
         return None;
@@ -842,7 +844,7 @@ fn ask(template: &Json, of: &mut Asks) {
         r == (if count(json(*template)) < usize::MAX { count(json(*template)) } else { usize::MAX as nat }),
     decreases json(*template),
 )]
-fn holes(template: &Json) -> usize {
+pub(crate) fn holes(template: &Json) -> usize {
     proof_decl! { let ghost t = json(*template); }
     if hole(template).is_some() {
         return 1;
