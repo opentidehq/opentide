@@ -370,6 +370,10 @@ proof fn lemma_bytes(of: Seq<char>)
 } // verus!
 
 /// Whether a pattern is longer than `matches` takes.
+#[expect(
+    clippy::needless_as_bytes,
+    reason = "Verus specifies a slice's length, not a str's"
+)]
 #[verus_spec(r => ensures r == meaning::too_long(pattern@))]
 pub fn too_long(pattern: &str) -> bool {
     let count = pattern.as_bytes().len();
