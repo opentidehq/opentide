@@ -5,7 +5,7 @@ use super::ops::{self, Op};
 use super::pipeline::Layout;
 use super::platforms::{
     BITDEFENDER, CARBON_BLACK_CLOUD, CROWDSTRIKE, DATADOG, ELASTIC, GRAYLOG, HARFANGLAB, Platform,
-    SENTINEL_ONE, SPLUNK, SYSDIG,
+    SENTINEL, SENTINEL_ONE, SPLUNK, SYSDIG,
 };
 
 /// A history that breaks a law today, and must until its bug is fixed.
@@ -83,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 70] = [
+pub const FIXED: [Fixed; 71] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -901,5 +901,18 @@ pub const FIXED: [Fixed; 70] = [
                   next job: request 0 refused
                   close 1
                   push 2: new b",
+    },
+    Fixed {
+        bug: "Not a bug of a deploy: two names of one tenant retire a rule, the first deletes it \
+              and the second cannot be reached. Its row says `not_attempted`, which is so, and \
+              the law on reports read it as a claim that the rule is still there (#5464).",
+        platforms: &[&SENTINEL],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  next job: request 0 killed
+                  merge 1
+                  push 1: delete file a
+                  next job: request 2 unanswered
+                  merge 1",
     },
 ];
