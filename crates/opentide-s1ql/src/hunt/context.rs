@@ -29,6 +29,7 @@ pub(super) enum Kind {
 }
 
 impl Kind {
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub(super) const fn what(self) -> Option<What> {
         match self {
             Self::Number => Some(What::Number),
@@ -40,6 +41,7 @@ impl Kind {
     }
 }
 
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 const fn of_what(what: What) -> Kind {
     match what {
         What::Number => Kind::Number,
@@ -68,11 +70,13 @@ pub(super) struct Scope {
 
 impl Scope {
     /// Whether a name is the event's own field.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub fn raw(&self, name: &str) -> bool {
         !self.fresh && !self.defined.iter().any(|defined| defined == name)
     }
 
     /// The columns a command made are all there are.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub fn new_table(&mut self, kinds: Vec<(String, Option<Kind>)>) {
         self.fresh = true;
         self.defined.clear();
@@ -84,6 +88,7 @@ impl Scope {
     }
 
     /// A column beside the others, which is no copy.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub fn defines(&mut self, name: &str, kind: Option<Kind>) {
         match kind {
             Some(kind) => {
@@ -121,6 +126,7 @@ impl Collected {
         }
     }
 
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub(super) fn column(&mut self, at: ByteSpan) -> String {
         match &self.direct {
             Some((whole, name)) if *whole == at => name.clone(),
@@ -191,6 +197,7 @@ impl Cx {
     }
 
     /// What a name stands for where it is written.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub(crate) fn name(&self, name: String, at: ByteSpan, levels: u32) -> Says {
         if !self.hunt {
             return Says::Field(name);
@@ -216,6 +223,7 @@ impl Cx {
     }
 
     /// A name as the command finds it: a field of the event, or a column.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub(super) fn column(&self, name: String) -> Says {
         if self.scope.raw(&name) {
             if !self.strict {
@@ -240,6 +248,7 @@ impl Cx {
     }
 
     /// Whether a value is a field of the event as it is, or a copy of one.
+    // unproved(library): it reads a `rowan` tree or the catalogue
     pub(super) fn copies(&self, of: &ast::Expr) -> bool {
         let ast::Expr::Field(field) = of else {
             return false;
@@ -251,6 +260,7 @@ impl Cx {
     }
 
     /// What an expression is known to hold.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub(super) fn kind(&self, of: &Part) -> Option<Kind> {
         if self.is_list(of) {
             return Some(Kind::List);
@@ -258,6 +268,7 @@ impl Cx {
         kind_of(of).map(of_what)
     }
 
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub(super) fn is_list(&self, of: &Part) -> bool {
         match &of.says {
             Says::Column(name, _) => {
@@ -274,6 +285,7 @@ impl Cx {
     }
 
     /// `x == null` where SentinelOne accepts it: `x` is not there.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     pub(crate) fn absent(at: ByteSpan, left: Part, null: Part) -> Says {
         let missing = |of: Part| {
             let present = Says::Compare(
@@ -310,6 +322,7 @@ impl Cx {
     /// `#hash` compared with something in an initial filter: the fields SentinelOne
     /// documents of that kind, and whatever else it searches. `None` where it stays a
     /// shortcut.
+    // unproved(library): it reads a `rowan` tree or the catalogue
     pub(crate) fn shortcut(
         &self,
         of: &ast::ShortcutField,
@@ -348,6 +361,7 @@ impl Cx {
 
     /// The side of an `in` that is a field: a quoted number is converted for it inside
     /// an aggregate too.
+    // unproved(library): it reads a `rowan` tree or the catalogue
     pub(crate) fn listed(&mut self, of: &ast::Expr, levels: u32) -> Part {
         let strict = self.strict;
         if matches!(strip(of.clone()), ast::Expr::Field(_)) {
@@ -360,6 +374,7 @@ impl Cx {
 
     /// `field in (query | …)`: what the query finds, where the field is the event's and
     /// the query gives a column of its name.
+    // unproved(library): it reads a `rowan` tree or the catalogue
     pub(crate) fn member(&mut self, left: &Part, query: &ast::Subquery, levels: u32) -> Part {
         let at = spanned(query.syntax());
         let other = Part {
@@ -393,6 +408,7 @@ impl Cx {
 }
 
 /// What a published field holds.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn catalogued(name: &str) -> Option<Kind> {
     match Catalog::cached().field(name)?.ty.as_str() {
         "number" => Some(Kind::Number),
@@ -404,6 +420,7 @@ fn catalogued(name: &str) -> Option<Kind> {
 }
 
 /// The kinds a field has are all ones a module says.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 const fn of_what_kind(kind: Kind) -> What {
     match kind {
         Kind::Text => What::Text,
@@ -414,6 +431,7 @@ const fn of_what_kind(kind: Kind) -> What {
 }
 
 /// What an expression is known to give, as the lowering's `meaning::kind_of` defines it.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn kind_of(of: &Part) -> Option<What> {
     let plain = |what: Option<What>| match what {
         Some(What::Time) => Some(What::Number),
@@ -452,6 +470,7 @@ fn kind_of(of: &Part) -> Option<What> {
     }
 }
 
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn kind_of_call(f: Function, args: &[Part]) -> Option<What> {
     use Function as F;
     match f {
@@ -483,6 +502,7 @@ fn kind_of_call(f: Function, args: &[Part]) -> Option<What> {
 }
 
 /// Whether a `timebucket` has a width that is read, of a time where it names one.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn bucketed(args: &[Part]) -> bool {
     let unit = match args {
         [unit] => unit,
@@ -496,6 +516,7 @@ fn bucketed(args: &[Part]) -> bool {
 }
 
 /// Whether a text names a length of `timebucket`: `1h`, `5 minutes`.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn is_width(unit: &str) -> bool {
     let unit = unit.trim();
     let word = unit.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -552,6 +573,7 @@ fn shortcut_fields(name: &str) -> Vec<&'static str> {
 }
 
 /// How many parts a part is made of, itself one.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn parts_of(of: &Part) -> u32 {
     let mut count: u32 = 0;
     let mut open = vec![of];

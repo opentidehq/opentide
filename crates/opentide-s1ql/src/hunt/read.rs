@@ -29,6 +29,7 @@ const FORMAT_MOST: usize = 2000;
 const FIELDS_MOST: usize = 32;
 
 /// What a hunt says; `None` where it has neither a filter nor a command.
+// unproved(library): it reads a `rowan` tree or the catalogue
 #[must_use]
 pub fn read(query: &ast::Query) -> Option<Hunt> {
     let initial = query.expr();
@@ -61,6 +62,7 @@ pub(super) const fn closed(name: &'static str) -> Unread {
 
 /// One query, read in a context of its own, which then says what its commands say of
 /// its names.
+// unproved(library): it reads a `rowan` tree or the catalogue
 pub(super) fn pipeline(
     cx: &mut Cx,
     initial: Option<ast::Expr>,
@@ -114,6 +116,7 @@ pub(super) fn pipeline(
 }
 
 /// The rows are no longer the events', and nothing is known of their columns.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn opaque(cx: &mut Cx, columns: &mut Option<Vec<String>>) {
     cx.scope.new_table(Vec::new());
     cx.scope.capped = true;
@@ -123,6 +126,7 @@ fn opaque(cx: &mut Cx, columns: &mut Option<Vec<String>>) {
 }
 
 /// The command that the rows of a query come from.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn source(
     cx: &mut Cx,
     first: &ast::Stage,
@@ -152,6 +156,7 @@ fn source(
 }
 
 /// A command after the source.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn stage(cx: &mut Cx, of: &ast::Stage, columns: &mut Option<Vec<String>>) -> Stage {
     let at = spanned(of.syntax());
     cx.windows = matches!(
@@ -179,6 +184,7 @@ fn stage(cx: &mut Cx, of: &ast::Stage, columns: &mut Option<Vec<String>>) -> Sta
     }
 }
 
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn command(
     cx: &mut Cx,
     of: &ast::Stage,
@@ -223,6 +229,7 @@ fn command(
 }
 
 /// The column an assignment names: its name, else the field or the text it is.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn assigned_name(of: &ast::Assignment) -> String {
     if let Some(name) = of.name() {
         return named(&name);
@@ -239,6 +246,7 @@ fn assigned_name(of: &ast::Assignment) -> String {
 }
 
 /// Whether every column a command makes has a name, and each a name of its own.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn named_once<'n>(names: impl IntoIterator<Item = &'n String>) -> bool {
     let mut seen = HashSet::new();
     names
@@ -247,6 +255,7 @@ fn named_once<'n>(names: impl IntoIterator<Item = &'n String>) -> bool {
 }
 
 /// The assignments that have a value, each read, and what each holds.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn sets(
     cx: &mut Cx,
     of: impl Iterator<Item = ast::Assignment>,
@@ -264,6 +273,7 @@ fn sets(
 }
 
 /// `columns a, b = x`: these columns and no others.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn columns_stage(
     cx: &mut Cx,
     of: &ast::ColumnsStage,
@@ -281,6 +291,7 @@ fn columns_stage(
 }
 
 /// `let a = x`: new columns beside the row's own.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn let_stage(
     cx: &mut Cx,
     of: &ast::LetStage,
@@ -332,6 +343,7 @@ fn let_stage(
 }
 
 /// `group a, b by c, d`.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn group(
     cx: &mut Cx,
     of: &ast::GroupStage,
@@ -376,6 +388,7 @@ fn group(
 }
 
 /// `top 10 count() by a`: the groups with the greatest score, and their rank.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn top(cx: &mut Cx, of: &ast::TopStage, columns: &mut Option<Vec<String>>) -> Result<Does, Unread> {
     let n = of
         .number_token()
@@ -438,6 +451,7 @@ fn top(cx: &mut Cx, of: &ast::TopStage, columns: &mut Option<Vec<String>>) -> Re
 }
 
 /// `sort a, -b`.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn sort(cx: &mut Cx, of: &ast::SortStage) -> Result<Does, Unread> {
     let mut keys = Vec::new();
     for key in of.sort_keys() {
@@ -454,6 +468,7 @@ fn sort(cx: &mut Cx, of: &ast::SortStage) -> Result<Does, Unread> {
 }
 
 /// `limit n`.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn limit(cx: &mut Cx, of: &ast::LimitStage) -> Result<Does, Unread> {
     let n = match of.number_token() {
         Some(token) => Some(
@@ -471,6 +486,7 @@ fn limit(cx: &mut Cx, of: &ast::LimitStage) -> Result<Does, Unread> {
 }
 
 /// The parts of a format: `$$` is a `$`, and at the end it is the end of the line.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn pieces(format: &str) -> Option<Vec<Piece>> {
     let mut found = Vec::new();
     let mut text = String::new();
@@ -535,6 +551,7 @@ fn closing_brace(of: &str) -> Option<(&str, &str)> {
 }
 
 /// `parse "format" from field`.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn parse(
     cx: &mut Cx,
     of: &ast::ParseStage,

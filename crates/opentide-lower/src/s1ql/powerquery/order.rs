@@ -23,7 +23,6 @@ pub(super) fn has(names: &[String], name: &str) -> bool {
 }
 
 /// Whether a column is one of the module's own, which no command writes over.
-// unproved(pending #5247): a hunt's stages come next
 fn hidden(name: &str) -> bool {
     name.starts_with('$')
 }

@@ -47,7 +47,6 @@ pub(super) struct Known {
 
 impl Known {
     /// The table of the events.
-    // unproved(no-decision): nothing is known yet
     fn events() -> Self {
         Self {
             fresh: false,
@@ -235,7 +234,6 @@ pub(super) struct Making<'s, 'q> {
 
 impl<'q> Making<'_, 'q> {
     /// What lowers an expression of a command, whose subqueries found these.
-    // unproved(no-decision): the parts of one lowering
     pub(super) fn lower<'l>(&'l self, found: &'l [Term]) -> place::Lower<'l, 'q> {
         place::Lower {
             s: &*self.session,
@@ -245,24 +243,20 @@ impl<'q> Making<'_, 'q> {
         }
     }
 
-    // unproved(no-decision): it places a term
     pub(super) fn term_at(&self, of: Term, at: ByteSpan) -> Term {
         of.at(self.session.place(at), self.session.via())
     }
 
-    // unproved(no-decision): it places a predicate
     pub(super) fn pred_at(&self, of: Predicate, at: ByteSpan) -> Predicate {
         of.at(self.session.place(at), self.session.via())
     }
 
     /// The text at a place.
-    // unproved(library): it cuts the text at bytes, which the parser gave
     pub(super) fn text_of(&self, at: ByteSpan) -> &'q str {
         self.query.get(at.start..at.end).unwrap_or_default()
     }
 
     /// The text at a place, as the argument of a box.
-    // unproved(no-decision): the argument of a box
     pub(super) fn argument(&self, at: ByteSpan) -> Argument {
         Argument::Of(self.term_at(Term::text(self.text_of(at)), at))
     }

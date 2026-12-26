@@ -382,7 +382,7 @@ impl Making<'_, '_> {
         }
     }
 
-    // unproved(no-decision): one test
+    // unproved(no-decision): it writes the one test of a pair of keys
     fn both_or_equal(&self, held: Term, value: Term, at: ByteSpan) -> Predicate {
         let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False);
         self.pred_at(test.both_missing(Truth::True), at)

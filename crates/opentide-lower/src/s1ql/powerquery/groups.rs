@@ -210,7 +210,6 @@ impl Making<'_, '_> {
             .at(self.session.place(at), self.session.via())
     }
 
-    // unproved(no-decision): it places an aggregate
     fn push(&self, aggs: &mut Vec<Aggregate>, agg: Aggregate, of: &hunt::Agg) {
         aggs.push(agg.at(self.session.place(of.at), self.session.via()));
     }
@@ -227,7 +226,7 @@ impl Making<'_, '_> {
         made
     }
 
-    // unproved(no-decision): one condition
+    // unproved(no-decision): it hands one condition to the proved lowering
     fn condition(&mut self, of: &Part, found: &[Term]) -> Predicate {
         aside(of, self.session);
         self.lower(found).holds(of, false)
@@ -389,7 +388,7 @@ impl Making<'_, '_> {
     }
 
     /// Whether a count of rows is not 0.
-    // unproved(no-decision): one test
+    // unproved(no-decision): it writes one test of a count
     fn some(&self, column: &str, of: &hunt::Agg) -> Predicate {
         let zero = self.term_at(Term::constant(Constant::Int(0)), of.at);
         let count = self.term_at(Term::field(column, None), of.at);
@@ -398,7 +397,7 @@ impl Making<'_, '_> {
     }
 
     /// `array_agg` and `array_agg_distinct`, with the most values they give.
-    // unproved(no-decision): one aggregate
+    // unproved(no-decision): it writes one aggregate with its option
     fn listed(
         &mut self,
         of: &hunt::Agg,
@@ -518,7 +517,7 @@ impl Making<'_, '_> {
         None
     }
 
-    // unproved(no-decision): which end
+    // unproved(no-decision): it picks the aggregate of one end of an order
     fn end(&self, value: Term, order: Order, first: bool) -> Agg {
         if first {
             Agg::First(value, Choice::of(order))
@@ -530,7 +529,6 @@ impl Making<'_, '_> {
 
 impl Numbers {
     /// Those of an aggregate that is `NaN` where no row has a value.
-    // unproved(no-decision): what the aggregate reads
     fn of(x: &Part, value: &Term) -> Self {
         Self {
             of: value.again(),

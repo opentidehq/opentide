@@ -54,6 +54,7 @@ pub(super) fn read_columns(stages: &[ast::Stage]) -> Vec<String> {
 }
 
 /// `lookup a, b from table by key = field`.
+// unproved(library): it reads a `rowan` tree or the catalogue
 pub(super) fn lookup(
     cx: &mut Cx,
     of: &ast::LookupStage,
@@ -99,6 +100,7 @@ pub(super) fn lookup(
 /// The keys of a `lookup`: each column of the table, how it is compared, and the value
 /// of the row, else its column of the same name. `None` where there is no key, two
 /// ranges, or a mode that is not read.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn lookup_keys(cx: &mut Cx, of: &ast::LookupStage, at: ByteSpan) -> Option<Vec<Key>> {
     let mut keys: Vec<Key> = Vec::new();
     for key in of.lookup_by().into_iter().flat_map(|by| by.lookup_keys()) {
@@ -139,16 +141,19 @@ struct Query {
 type Kinds = Vec<(String, Option<Kind>)>;
 
 impl Query {
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     fn kind(&self, column: &str) -> Option<Kind> {
         let found = self.kinds.iter().find(|(name, _)| name == column);
         found.and_then(|(_, kind)| *kind)
     }
 
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     fn has(&self, column: &str) -> bool {
         self.columns.iter().any(|given| given.name == column)
     }
 
     /// Makes a column that is a time the number it is.
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     fn untimed(&mut self, column: &str) {
         for (name, kind) in &mut self.kinds {
             if name == column && *kind == Some(Kind::Time) {
@@ -160,6 +165,7 @@ impl Query {
         }
     }
 
+    // unproved(pending #5247): what a hunt's commands say of its names is not proved
     fn gives(&mut self, from: &str, name: &str, kind: Option<Kind>) {
         self.columns.push(Given {
             from: from.to_owned(),
@@ -179,6 +185,7 @@ impl Query {
 
 /// What is known of the columns of several queries: what every query that has the
 /// column says.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn agreed(queries: &[Query]) -> Kinds {
     let mut found: Kinds = Vec::new();
     for (name, kind) in queries.iter().flat_map(|query| &query.kinds) {
@@ -192,6 +199,7 @@ fn agreed(queries: &[Query]) -> Kinds {
 }
 
 /// The names of the columns of several queries, each once.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn all_columns(queries: &[Query]) -> Vec<String> {
     let mut names = Vec::new();
     for given in queries.iter().flat_map(|query| &query.columns) {
@@ -203,6 +211,7 @@ fn all_columns(queries: &[Query]) -> Vec<String> {
 }
 
 /// One query of a `join` or a `union`, and what its commands say of its names.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn branch(cx: &Cx, of: &ast::Branch) -> (Cx, Made) {
     let mut inner = cx.inner();
     let stages: Vec<ast::Stage> = of.stages().collect();
@@ -212,6 +221,7 @@ fn branch(cx: &Cx, of: &ast::Branch) -> (Cx, Made) {
 }
 
 /// The query that gives all of these columns by name.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn named_query(inner: &Cx, name: Option<String>, hunt: Hunt, columns: &[String]) -> Query {
     let mut query = Query {
         name,
@@ -226,6 +236,7 @@ fn named_query(inner: &Cx, name: Option<String>, hunt: Hunt, columns: &[String])
 }
 
 /// `join (…), (…) on x`.
+// unproved(library): it reads a `rowan` tree or the catalogue
 pub(super) fn join(
     cx: &mut Cx,
     of: &ast::JoinStage,
@@ -278,6 +289,7 @@ pub(super) fn join(
 
 /// The key columns of each query, as `on` names them: `x`, or `a.x = b.y` between two
 /// queries. `None` where it is something else.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn join_keys(of: &ast::JoinStage, queries: &[Query]) -> Option<Vec<Vec<String>>> {
     let mut keys: Vec<Vec<String>> = vec![Vec::new(); queries.len()];
     let Some(on) = of.on_clause() else {
@@ -324,6 +336,7 @@ fn join_keys(of: &ast::JoinStage, queries: &[Query]) -> Option<Vec<Vec<String>>>
 
 /// `a` as a column of the first query and `b` of the second, each with or without its
 /// query's name before it.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, String)> {
     let column = |name: &str, query: &Query| {
         let bare = query
@@ -337,6 +350,7 @@ fn sides(a: &str, b: &str, first: &Query, second: &Query) -> Option<(String, Str
 }
 
 /// A key that is a time in one query and not in another is the number it is.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn key_times(queries: &mut [Query], keys: &[Vec<String>]) {
     let count = keys.first().map_or(0, Vec::len);
     for place in 0..count {
@@ -357,6 +371,7 @@ fn key_times(queries: &mut [Query], keys: &[Vec<String>]) {
 
 /// Puts the query's name before a column that two queries have and that is no key.
 /// `false` where a query that has one has no name.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn prefix(queries: &mut [Query], keys: &[Vec<String>]) -> bool {
     let all: Vec<Vec<String>> = queries
         .iter()
@@ -390,6 +405,7 @@ fn prefix(queries: &mut [Query], keys: &[Vec<String>]) -> bool {
 }
 
 /// `union (…), (…)`: the rows of every query.
+// unproved(library): it reads a `rowan` tree or the catalogue
 pub(super) fn union(
     cx: &mut Cx,
     of: &ast::UnionStage,
@@ -424,6 +440,7 @@ pub(super) fn union(
 
 /// The columns a query of a `union` gives of events: what its commands defined, their
 /// time and their message.
+// unproved(pending #5247): what a hunt's commands say of its names is not proved
 fn of_events(inner: &Cx, hunt: Hunt) -> Query {
     let mut query = named_query(inner, None, hunt, &inner.scope.defined);
     if inner.scope.raw("timestamp") {
