@@ -278,6 +278,31 @@ spec fn sound(c: Civil) -> bool {
     &&& 0 <= c.nano < 1_000_000_000
 }
 
+/// The hours, minutes and seconds of a second of a day are, together, that second.
+proof fn lemma_of_day(second: int)
+    requires
+        0 <= second < 86400,
+    ensures
+        (second / 3600) * 3600 + (second / 60 % 60) * 60 + second % 60 == second,
+{
+}
+
+/// A time that 64 bits of nanoseconds hold is its day, the second of that day and
+/// the nanosecond, and the day is one that has a date.
+proof fn lemma_split(at: int)
+    requires
+        fits(at),
+    ensures
+        ({
+            let wall = at / second();
+            &&& -719468 <= wall / 86400 <= 2_000_000
+            &&& 0 <= wall % 86400 < 86400
+            &&& 0 <= at % second() < 1_000_000_000
+            &&& (wall / 86400 * 86400 + wall % 86400) * second() + at % second() == at
+        }),
+{
+}
+
 /// The parts of a time are, together, the time.
 proof fn lemma_civil(at: int)
     requires
@@ -290,7 +315,14 @@ proof fn lemma_civil(at: int)
                 / 60 % 60) * 60 + c.second % 60) * second() + c.nano == at
         }),
 {
-    lemma_date(at / second() / 86400);
+    // The calendar is `lemma_date`'s alone: here the date is only passed on.
+    hide(date);
+    hide(day_number);
+    hide(month_days);
+    let wall = at / second();
+    lemma_split(at);
+    lemma_date(wall / 86400);
+    lemma_of_day(wall % 86400);
 }
 
 /// The digits before the fraction, and what stands between them.
