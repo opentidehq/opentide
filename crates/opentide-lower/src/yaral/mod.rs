@@ -237,6 +237,10 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let mut stages: BTreeMap<String, Stage> = BTreeMap::new();
     let main = match (rules.as_slice(), &search) {
         ([], None) => return Err(Refused::Empty),
+        // `$name` of a later stage, or of the query, would name either.
+        ([], Some(search)) if plans::twice(search.stages.iter().map(|(name, _)| name.clone())) => {
+            whole("yaral.stage", "two stages of one name", query.len())
+        }
         ([parts], None) => {
             if query::is_empty(parts) {
                 return Err(Refused::Empty);
@@ -260,15 +264,14 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
             query::assemble(&mut Lowering::new(&mut session, true, &stages), parts).0
         }
         // Several rules, or a rule with a search beside it, are not one query.
-        _ => {
-            let at = ByteSpan::new(0, query.len());
-            let of = Boxed::new(
-                "yaral",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(query))],
-            );
-            Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[])
-        }
+        _ => whole("yaral", query, query.len()),
     };
     session.finish_boxing(main)
+}
+
+/// The box a whole text of `length` bytes is, with what it says of it.
+// unproved(pending #5246)
+fn whole(name: &str, says: &str, length: usize) -> Plan {
+    let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(says))]);
+    Plan::boxed(of, Vec::new(), BoxRows::Any).at(ByteSpan::new(0, length), &[])
 }

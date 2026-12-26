@@ -8,6 +8,7 @@ use std::slice;
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Call, Kind, Operator, Part, Path, Sign, Write};
 
+use super::aggs::AGGREGATES;
 use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
@@ -568,6 +569,9 @@ impl Lowering<'_, '_> {
     /// repeated level.
     // unproved(pending #5246)
     pub(super) fn quantify(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Option<Predicate> {
+        if Self::quantified_inside(expr) {
+            return None;
+        }
         let (at, all, path) = walk(expr).find_map(|p| match &p.is {
             Kind::Each(all, path) => Some((p.at, *all, path)),
             _ => None,
@@ -672,6 +676,28 @@ impl Lowering<'_, '_> {
     // unproved(pending #5246)
     pub(super) fn has_quantifier(expr: &Part) -> bool {
         walk(expr).any(|p| matches!(p.is, Kind::Each(..)))
+    }
+
+    /// Whether an `any` or `all` in a test is not one the test itself reads: it
+    /// is of a test inside it, which what is around can turn round, or of what
+    /// an aggregate reads, over the rows of a group where no element stands.
+    /// A quantifier around this test would then say something else.
+    // unproved(pending #5246)
+    fn quantified_inside(expr: &Part) -> bool {
+        walk(expr).enumerate().any(|(n, part)| match &part.is {
+            Kind::Call(call) if AGGREGATES.contains(&call.name.as_str()) => {
+                Self::has_quantifier(part)
+            }
+            // The first part is the test itself.
+            Kind::And(_)
+            | Kind::Or(_)
+            | Kind::Not(_)
+            | Kind::Compare(..)
+            | Kind::In(..)
+            | Kind::Of(..) => n > 0 && Self::has_quantifier(part),
+            Kind::If(of) => of.first().is_some_and(Self::has_quantifier),
+            _ => false,
+        })
     }
 }
 

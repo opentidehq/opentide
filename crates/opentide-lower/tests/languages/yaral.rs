@@ -351,3 +351,39 @@ fn a_write_in_parentheses_is_a_box() {
     assert!(!written(&wrapped));
     assert_eq!(boxes(&wrapped), ["export"]);
 }
+
+/// That the whole query is one box, which says why.
+fn assert_boxed_whole(query: &str, name: &str, why: &str) {
+    let module = module_of(query);
+    let main = &module["plans"]["main"];
+    assert_eq!(main["box"], name, "{query}");
+    assert_eq!(main["args"][0]["const"], why, "{query}");
+}
+
+/// `$a.x` would be a column of either stage.
+#[test]
+fn two_stages_of_one_name_make_the_query_a_box() {
+    assert_boxed_whole(
+        "stage a { $e.a = 1 } stage a { $a.x = 2 } $a.x = 1",
+        "yaral.stage",
+        "two stages of one name",
+    );
+    let apart = module_of("stage a { $e.a = 1 } stage b { $a.x = 2 } $b.x = 1");
+    assert!(!boxes(&apart).contains(&"yaral.stage"), "{apart}");
+}
+
+/// A match variable and a window bound are columns of the result already.
+#[test]
+fn an_outcome_named_as_another_column_makes_the_query_a_box() {
+    let why = "an outcome variable named as another column";
+    for name in ["$h", "$window_start", "$window_end"] {
+        let rule = format!(
+            "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
+             outcome: {name} = count($e.metadata.id) condition: $e }}"
+        );
+        assert_boxed_whole(&rule, "yaral.outcome", why);
+    }
+    // Where no window is, none has that column.
+    let search = module_of("$x = principal.ip outcome: $window_start = 1");
+    assert!(!boxes(&search).contains(&"yaral.outcome"), "{search}");
+}
