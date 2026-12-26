@@ -666,7 +666,7 @@ pub ghost struct Asked {
     pub sort: spec_fn(Read) -> Sort,
     /// The rows of the profile's functions.
     pub row: spec_fn(Text) -> Option<Row>,
-    /// How high the term of an operand is that is no sum, literal or field.
+    /// How high the term of an operand is that is no sum or literal.
     pub high: spec_fn(Part) -> nat,
     /// The `any` or `all` whose element a test is being asked of, and the
     /// element.
@@ -2060,13 +2060,14 @@ pub open spec fn operation(operator: Operator) -> means::Function {
     }
 }
 
-/// How high the term of an operand is: a literal or a field is 1, and each
-/// operator stands one over the higher of what it joins.
+/// How high the term of an operand is: a literal is 1, and each operator stands
+/// one over the higher of what it joins. A field, a column or a variable can
+/// stand higher than one column, as a time's whole seconds do, so its height is
+/// the term's ([`Asked::high`]).
 pub open spec fn height(q: Asked, part: Part) -> nat
     decreases part,
 {
     match part.is {
-        Kind::Field(_) | Kind::Column(..) | Kind::Variable(_) => 1,
         Kind::Int(_) | Kind::Real(_) | Kind::Duration(_) | Kind::Bool(_) => 1,
         Kind::Math(first, rest) => Seq::new(
             rest@.len(),
