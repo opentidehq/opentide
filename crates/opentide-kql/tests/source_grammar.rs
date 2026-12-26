@@ -98,17 +98,31 @@ fn a_hint_and_a_bracketed_column_are_options() {
             "T | join hint.pass_filters_column=a U on a",
             "G | graph-to-table edges with_target_id=['a b']",
             "T | serialize with_itemindex=['a b'] c",
+            "T | summarize hint.shufflekey=['a b'] count() by ['a b']",
+            "T | join hint.shufflekey=['a b'] U on ['a b']",
+            "T | join hint.pass_filters_column=['a b'] U on ['a b']",
+            "T | scan with_match_id=['m'] with (step a: b;)",
+            "T | mv-expand hint.shufflekey=['a b'] a",
+            "T | parse-kv a as (b:int) with (quote=['x'])",
+            "T | where step ['a'] == 1 | join hint.shufflekey=['a b'] U on ['a b']",
         ],
         true,
     );
-    // Kusto takes these: open differences (#5512).
+}
+
+#[test]
+fn an_option_takes_one_name_in_brackets() {
+    // The last parses, and the analysis refuses it.
     all(
         &[
-            "T | summarize hint.shufflekey=['a b'] count() by ['a b']",
-            "T | join hint.pass_filters_column=['a b'] U on ['a b']",
+            "T | join hint.shufflekey=[a] U on a",
+            "T | join hint.shufflekey=['a' U on a",
+            "T | join hint.shufflekey=['a']['b'] U on a",
+            "T | join hint.shufflekey=-['a'] U on a",
         ],
         false,
     );
+    all(&["T | join kind=['inner'] U on a"], true);
 }
 
 #[test]
