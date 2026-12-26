@@ -9,6 +9,7 @@ use std::time::Duration;
 use opentide_compile::json::Json;
 use opentide_connectors::connector::TenantContext;
 use opentide_connectors::credentials::Mode;
+use opentide_connectors::retry::RetryPolicy;
 use opentide_connectors::token::{Issued, TokenCache, lifetime};
 use opentide_connectors::transport::Method;
 use opentide_connectors::{ConnectorError, Environment, HttpClient, HttpSettings, Secret, Tenant};
@@ -519,4 +520,54 @@ async fn the_secret_reaches_the_token_endpoint_intact() {
         .into_owned()
         .collect();
     assert_eq!(form, [("client_secret".to_owned(), SECRET.to_owned())]);
+}
+
+/// A `503` the transport sent again, then a `401`: the copy the gateway
+/// answered may have run, and the answer to the new token's request still
+/// says so.
+#[tokio::test]
+async fn a_resend_before_a_401_is_still_told_after_the_new_sign_in() {
+    let mut stand = Stand::start("a", SECRET).await;
+    let settings = HttpSettings {
+        retry: RetryPolicy {
+            max_retries: 1,
+            base_delay: Duration::ZERO,
+        },
+        ..stand.tenant.http.clone()
+    };
+    let env = Environment::default();
+    stand.http = HttpClient::new(&stand.tenant.label, &settings, &env, None).unwrap();
+    stand.issuing().await;
+    for (token, status, times, priority) in [
+        ("Bearer t1", 503, 1, 1),
+        ("Bearer t1", 401, 1, 2),
+        ("Bearer t2", 200, 1, 3),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/rules"))
+            .and(header("authorization", token))
+            .respond_with(ResponseTemplate::new(status).insert_header("retry-after", "0"))
+            .up_to_n_times(times)
+            .with_priority(priority)
+            .mount(&stand.server)
+            .await;
+    }
+    let base = stand.server.uri();
+    let cx = stand.cx();
+    let answer = TokenCache::new()
+        .send(
+            cx,
+            "api",
+            || sign_in(cx, &base),
+            |token| {
+                cx.http
+                    .request(Method::GET, &format!("{base}/rules"))
+                    .header("Authorization", format!("Bearer {}", token.expose()))
+            },
+            &stand.cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 200);
+    assert!(answer.earlier_copy_may_have_run);
 }
