@@ -53,6 +53,14 @@ pub(in crate::cql) open spec fn source_of(cols: Layout, name: Text) -> Says {
     }
 }
 
+/// The column of the time is one of the module's own that reads what stands in it.
+pub(in crate::cql) proof fn lemma_time_column()
+    ensures
+        plain_column("$time"@),
+{
+    reveal_strlit("$time");
+}
+
 /// What is true of the way and the source of one key that was asked for.
 pub(in crate::cql) open spec fn key_of(
     cols: Layout,
@@ -62,6 +70,7 @@ pub(in crate::cql) open spec fn key_of(
     source: Says,
 ) -> bool {
     &&& way.0 == "$time"@ <==> timed(cols, by.field@)
+    &&& plain_column(way.0)
     &&& way.1 == by.descending
     &&& way.3 == (timed(cols, by.field@) || present.contains(by.field@))
     &&& timed(cols, by.field@) ==> way.2 is AsTheyAre

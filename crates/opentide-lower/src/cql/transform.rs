@@ -43,7 +43,10 @@ use super::flow::sort_reads;
 #[cfg(verus_keep_ghost)]
 use super::flow::sort_terms::{self, lemma_picks_word, picks};
 #[cfg(verus_keep_ghost)]
-use super::flow::{self, asked, sort_keys, sort_made, sort_names, sort_ready, sorts, sound, ways};
+use super::flow::{
+    self, asked, sort_keep, sort_keys, sort_made, sort_names, sort_nodes, sort_ready, sorts, sound,
+    ways,
+};
 #[cfg(verus_keep_ghost)]
 use super::lemma_columns_of;
 #[cfg(verus_keep_ghost)]
@@ -640,6 +643,67 @@ impl Lowerer<'_> {
         order
     }
 
+    /// Keeps the first rows in the order that `order_by` made.
+    #[verus_spec(
+        with
+            Ghost(may): Ghost<flow::May>,
+            Ghost(found): Ghost<Seq<ways::Way>>,
+            Ghost(sources): Ghost<Seq<flow::Says>>,
+            Ghost(is): Ghost<flow::Before>,
+            Ghost(n): Ghost<nat>
+        requires
+            sort_ready::ready(old(flow).plan.formal(), self.plans(), self.query@, old(flow).cols.layout(),
+                old(flow).cols.kept().0, may, order.0@, false, found, sources, old(flow).cols.kept().2),
+            sorts::counts(rows.formal(), n),
+            sort_nodes::by_fields(is),
+            flow::stands_as(
+                flow::Shape {
+                    query: self.query@,
+                    cols: old(flow).cols.layout(),
+                    by: sort_nodes::any_order(),
+                    also: sort_ready::ready_also(self.query@, old(flow).cols.layout(), old(flow).cols.kept().0,
+                        found, sources, old(flow).cols.kept().2),
+                },
+                sorts::by_sources(self.query@, old(flow).cols.layout(), found, false, sources),
+                is,
+            ),
+            !old(flow).cols.kept().2 ==> old(flow).cols.kept().1 == found,
+            old(flow).cols.kept().2 ==> old(flow).cols.kept().1.len() == 0,
+            !old(flow).cols.kept().2 ==> ways::all_own(found),
+        ensures
+            final(flow).told(self.query@, self.plans()),
+            final(flow).may() == sort_keep::kept_may(may, is, n, old(flow).cols.kept().2),
+            final(flow).cols.layout() == old(flow).cols.layout(),
+            final(flow).cols.kept() == old(flow).cols.kept(),
+            final(flow).aggregated == old(flow).aggregated,
+    )]
+    fn keep_in_order(&self, flow: &mut Flow, at: ByteSpan, rows: Limit<u32>, order: Order) {
+        proof_decl! { let ghost was = *flow; }
+        proof_decl! { let ghost (given, count) = (order, rows); }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let node = input.keep(rows, Keys::None, order);
+        flow.plan = placed::plan(&self.s, node, at);
+        proof! {
+            let (query, cols, present) = (self.query@, was.cols.layout(), was.cols.kept().0);
+            let lost = was.cols.kept().2;
+            let members = seq![
+                ("input"@, was.plan.formal()),
+                ("n"@, count.formal()),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, given.formal()),
+            ];
+            let none = Seq::<Term>::empty();
+            assert(each(none)->List_0 =~= Seq::<formal::Json>::empty());
+            assert(seq![("input"@, was.plan.formal()), ("n"@, count.formal()), ("per"@, each(Seq::<Term>::empty()))]
+                + Seq::<(Seq<char>, formal::Json)>::empty() + seq![("order"@, given.formal())] =~= members);
+            sort_keep::lemma_kept(node.formal(), was.plan.formal(), self.plans(), query, cols, present, may,
+                given, count.formal(), n, found, sources, was.cols.kept().1, lost, is);
+            let made = sort_keep::kept_may(may, is, n, lost);
+            flow.said@ = made;
+            flow::sets::lemma_as_flows(flow.plan.formal(), node.formal(), self.plans(), flow.shape(query), made);
+        }
+    }
+
     /// The key of one field of `order_by`, its keys behind those there are, and the
     /// column it is kept in among those to set, where it is kept in one. The second
     /// answer says whether the order still has what it reads.
@@ -706,7 +770,9 @@ impl Lowerer<'_> {
             (order_column(self.orders), read, numeric)
         };
         proof! {
-            if !time {
+            if time {
+                sort_keys::lemma_time_column();
+            } else {
                 sort_names::lemma_order_name(self.orders as nat);
             }
             assert(time == sort_keys::timed(layout, name));
@@ -1105,7 +1171,7 @@ impl Lowerer<'_> {
             return self.box_call(call, flow, at);
         };
         let order = self.order_by(flow, at, keys, false);
-        self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
+        self.keep_in_order(flow, at, rows, order);
         flow.aggregated = true;
     }
 
@@ -1124,7 +1190,7 @@ impl Lowerer<'_> {
             return self.box_call(call, flow, at);
         };
         let order = self.order_by(flow, at, keys, false);
-        self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
+        self.keep_in_order(flow, at, rows, order);
         self.only(flow, at, names);
         flow.aggregated = true;
     }
