@@ -50,6 +50,9 @@ use super::super::meaning::numbers::{ceil_of, double, floor_of, math_of, mod_of,
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, open_name};
 
+#[path = "numeric/arithmetic.rs"]
+pub(in crate::cql) mod arithmetic;
+
 /// The names of keys and functions, letter by letter.
 #[cfg(verus_keep_ghost)]
 macro_rules! letters {
