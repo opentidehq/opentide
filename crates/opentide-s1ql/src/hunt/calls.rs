@@ -52,7 +52,7 @@ impl Cx {
         };
         if let Some(over) = over {
             let on = on(levels, self);
-            return Some(self.over(over, on, &written, levels));
+            return Some(self.over(over, name, on, &written, levels));
         }
         if aggregates {
             return Some(self.aggregate(name, at, method, on, &written, &wheres, levels));
@@ -73,24 +73,41 @@ impl Cx {
         Some(Says::Call(function, name, args))
     }
 
-    /// `array_map(list, func(x) -> …)` and its like. A function inside another is none
-    /// that SentinelOne takes.
-    fn over(&mut self, over: Over, on: Option<Part>, written: &[ast::Expr], levels: u32) -> Says {
+    /// `array_map(list, func(x) -> …)` and its like. One that does not have a list and a
+    /// function of one element, and one inside another, which SentinelOne does not take,
+    /// is a call that no module computes.
+    fn over(
+        &mut self,
+        over: Over,
+        name: String,
+        on: Option<Part>,
+        written: &[ast::Expr],
+        levels: u32,
+    ) -> Says {
         let lambda = |of: &ast::Expr| matches!(strip(of.clone()), ast::Expr::Lambda(_));
-        let (list, function) = match (on, written) {
-            (Some(list), [function]) => (list, function),
+        let asked = match (&on, written) {
+            (Some(_), [function]) => Some((None, function)),
             (None, [function, array]) if lambda(function) && !lambda(array) => {
-                (part(array, levels, self), function)
+                Some((Some(array), function))
             }
-            (None, [array, function]) => (part(array, levels, self), function),
-            _ => return Says::Other(Form::Lambda),
+            (None, [array, function]) => Some((Some(array), function)),
+            _ => None,
         };
-        let Some((parameter, body)) = parameter_of(function) else {
-            return Says::Other(Form::Lambda);
+        let asked = asked
+            .filter(|_| self.params.is_empty())
+            .and_then(|(array, function)| Some((array, parameter_of(function)?)));
+        let Some((array, (parameter, body))) = asked else {
+            let mut args: Vec<Part> = on.into_iter().collect();
+            for of in written {
+                args.push(part(of, levels, self));
+            }
+            return Says::Call(Function::Computed, name, args);
         };
-        if !self.params.is_empty() {
-            return Says::Other(Form::Lambda);
-        }
+        let list = match (on, array) {
+            (Some(list), _) => list,
+            (None, Some(array)) => part(array, levels, self),
+            (None, None) => return Says::Other(Form::Broken),
+        };
         self.params.push(parameter.clone());
         let body = part(&body, levels, self);
         self.params.pop();
@@ -299,6 +316,11 @@ fn hunt_function(name: &str, count: usize) -> Function {
         "intersect" | "array_intersect" => Function::Intersect,
         "to_string" | "array_to_string" => Function::Join,
         "slice" | "array_slice" => Function::Slice,
+        // A module has none of these; `expand` makes rows only at the top of a `let`.
+        "set" | "zip" | "reduce" | "sort_desc" | "median" | "expand" | "array_set"
+        | "array_zip" | "array_reduce" | "array_sort_desc" | "array_median" | "array_expand" => {
+            Function::Computed
+        }
         _ => function(name),
     }
 }

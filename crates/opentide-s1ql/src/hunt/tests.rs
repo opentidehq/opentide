@@ -345,7 +345,7 @@ fn a_hunt_has_arrays_and_functions_of_their_elements() {
             // SentinelOne takes no function inside another.
             (
                 "| filter match_all(a, func(x) -> match_any(x, func(y) -> y = 1))",
-                "(All a x Other(Lambda))",
+                "(All a x (Computed @x Other(Lambda)))",
             ),
         ],
     );
@@ -667,5 +667,21 @@ fn every_query_of_the_corpus_and_of_the_cases_is_read() {
                 "{query} is not read"
             );
         }
+    }
+}
+
+#[test]
+fn a_function_of_an_array_that_no_module_computes_keeps_its_name() {
+    let does = |query: &str| format!("{:?}", stage_of(query, 0).does);
+    for (query, name) in [
+        ("| let a = array_map(tags, func() -> 0)", "array_map"),
+        ("| let a = array_filter(tags)", "array_filter"),
+        ("| let a = tags.reduce(func(x, y) -> x + y, 0)", "reduce"),
+        ("| let a = array_sort_desc(tags)", "array_sort_desc"),
+        ("| filter tags.expand() = 1", "expand"),
+    ] {
+        let said = does(query);
+        let call = format!("Call(Computed, \"{name}\"");
+        assert!(said.contains(&call), "{query}: {said}");
     }
 }
