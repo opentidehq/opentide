@@ -33,6 +33,7 @@ use super::place::{Lower, unknown};
 use super::scan::{self, Letter};
 #[cfg(verus_keep_ghost)]
 use super::scan::{lemma_glob_alone, lemma_glob_between, terms};
+use super::word::WORD;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Predicate, Term, Why};
@@ -118,15 +119,6 @@ pub proof fn lemma_field_worth(w: World, of: Term, s: Scope, name: Text)
 }
 
 } // verus!
-/// The pattern of a word.
-#[verus_spec(r =>
-    ensures
-        r@ == word(),
-)]
-const fn word_pattern() -> &'static str {
-    r"(?:[\p{L}\p{M}\p{N}_]|(?<=[\p{L}\p{M}])[.:'’·](?=[\p{L}\p{M}])|(?<=\p{Nd})[.,;'’](?=\p{Nd}))+"
-}
-
 /// The letter case of a search: ignored, beyond ASCII as far as nobody says.
 #[verus_spec(r =>
     ensures
@@ -316,7 +308,7 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost given = args@; }
         let mut made = Term::call("capture", args);
         proof_decl! { let ghost call = made.formal(); }
-        made = made.with("pattern", word_pattern());
+        made = made.with("pattern", WORD);
         proof_decl! { let ghost first = made.formal(); }
         made = made.with("dialect", "pcre");
         proof_decl! { let ghost second = made.formal(); }

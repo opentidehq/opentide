@@ -1,0 +1,300 @@
+//! The words of a text, as the pattern that a module finds them with.
+//!
+//! Datadog splits a text "according to the Unicode word boundary rules"
+//! (UAX #29). A search without a wildcard has the MIR's `uax29` tokenizer for it.
+//! One with a wildcard looks at each word, and no function of the MIR gives them,
+//! so [`WORD`] is those rules as a regular expression. A pattern can ask for a
+//! character's general category and not for its `Word_Break`, so the characters
+//! where the two differ are written out, from Unicode 17.0.0.
+//!
+//! The test below compares it with the tokenizer, and names the few characters
+//! that it cuts otherwise.
+use vstd::prelude::*;
+
+/// What belongs to the character before it (WB4): marks, and what is not seen,
+/// but for the zero width space, which ends a word.
+macro_rules! marks {
+    () => {
+        r"(?:[\p{M}\x{FF9E}\x{FF9F}]|[^\P{Cf}\x{200B}])*"
+    };
+}
+
+/// A letter that joins letters and digits (`ALetter`, `Hebrew_Letter`): a letter
+/// outside some ranges, which hold no other that does; a numeral that is a
+/// letter; or a sign that counts as one. The ranges have the letters of Thai,
+/// Lao, Burmese, Khmer, Chinese and Japanese, each of which is a word by itself,
+/// and Katakana.
+macro_rules! letter {
+    () => {
+        concat!(
+            r"(?:[^\P{L}\x{E01}-\x{EDF}\x{1000}-\x{108E}\x{1780}-\x{17DC}\x{1950}-\x{19C9}\x{1A20}-\x{1AA7}",
+            r"\x{3006}-\x{303A}\x{3041}-\x{30FF}\x{31F0}-\x{9FFF}\x{A9E0}-\x{A9FE}\x{AA60}-\x{AADD}",
+            r"\x{F900}-\x{FAD9}\x{FF66}-\x{FF9F}\x{11700}-\x{11746}\x{16FF2}-\x{1B2FB}\x{20000}-\x{33479}]",
+            r"|[^\P{Nl}\x{3007}-\x{303A}\x{16FF4}-\x{16FF6}]",
+            r"|[\x{B8}\x{2C2}-\x{2C5}\x{2D2}-\x{2D7}\x{2DE}\x{2DF}\x{2E5}-\x{2EB}\x{2ED}\x{2EF}-\x{2FF}",
+            r"\x{55A}-\x{55C}\x{55E}\x{58A}\x{5F3}\x{70F}\x{24B6}-\x{24E9}\x{A708}-\x{A716}\x{A720}\x{A721}",
+            r"\x{A789}\x{A78A}\x{AB5B}\x{1F130}-\x{1F149}\x{1F150}-\x{1F169}\x{1F170}-\x{1F189}])"
+        )
+    };
+}
+
+/// A digit (`Numeric`).
+macro_rules! digit {
+    () => {
+        r"[\p{Nd}\x{66B}\x{19DA}]"
+    };
+}
+
+/// `_` and its like, which join letters, digits and Katakana (`ExtendNumLet`).
+macro_rules! line {
+    () => {
+        r"[\p{Pc}\x{202F}]"
+    };
+}
+
+/// A character of Katakana, which joins its like alone.
+macro_rules! katakana {
+    () => {
+        concat!(
+            r"[\x{3031}-\x{3035}\x{309B}\x{309C}\x{30A0}-\x{30FA}\x{30FC}-\x{30FF}\x{31F0}-\x{31FF}",
+            r"\x{32D0}-\x{32FE}\x{3300}-\x{3357}\x{FF66}-\x{FF9D}]"
+        )
+    };
+}
+
+/// Katakana between two lines, or before one: the line behind it is still to be
+/// read.
+macro_rules! katakana_to_a_line {
+    () => {
+        concat!("(?:(?:", katakana!(), marks!(), ")+(?=", line!(), "))?")
+    };
+}
+
+/// What stands between two letters of one word (`MidLetter`, `MidNumLet` and
+/// `Single_Quote`): `my.friend`, `metric:cpu`, `don't`.
+macro_rules! between_letters {
+    () => {
+        r"[.:'‘’·\x{387}\x{55F}\x{5F4}\x{2024}\x{2027}\x{FE13}\x{FE52}\x{FE55}\x{FF07}\x{FF0E}\x{FF1A}]"
+    };
+}
+
+/// What stands between two digits (`MidNum`, `MidNumLet` and `Single_Quote`):
+/// `192.168.1.1`, `3,456`.
+macro_rules! between_digits {
+    () => {
+        concat!(
+            r"[.,;'‘’\x{37E}\x{589}\x{60C}\x{60D}\x{66C}\x{7F8}\x{2024}\x{2044}\x{FE50}\x{FE52}\x{FE54}",
+            r"\x{FF07}\x{FF0C}\x{FF0E}\x{FF1B}]"
+        )
+    };
+}
+
+/// Not where lines or signs stand without a letter or a digit behind them, which
+/// is no word.
+macro_rules! no_sign_alone {
+    () => {
+        concat!(
+            r"(?![\p{Pc}\p{Nl}\p{So}\p{M}\p{Cf}\x{202F}]+",
+            r"(?![\p{L}\p{Nd}\p{Pc}\p{Nl}\p{So}\p{M}\p{Cf}\x{202F}]))"
+        )
+    };
+}
+
+verus! {
+
+/// The pattern of a word: letters, digits and lines, with Katakana beside a
+/// line; Katakana; or one letter that joins no other.
+///
+/// The evaluator pays for a look and for a possessive repetition as for a search
+/// of its own, so there is none that each character would need.
+pub const WORD: &'static str = concat!(
+    no_sign_alone!(),
+    "(?:",
+    katakana_to_a_line!(),
+    "(?:", letter!(), marks!(), "(?:", between_letters!(), marks!(), "(?=", letter!(), "))?",
+    "|", digit!(), marks!(), "(?:", between_digits!(), marks!(), "(?=", digit!(), "))?",
+    "|", line!(), marks!(), katakana_to_a_line!(),
+    ")+",
+    "(?:", katakana!(), "(?<=", line!(), ".)", marks!(), "(?:", katakana!(), marks!(), ")*)?",
+    "|(?:", katakana!(), marks!(), ")+",
+    r"|\p{L}", marks!(), ")",
+);
+
+} // verus!
+
+#[cfg(test)]
+mod tests {
+    use opentide_mir::{Sought, Tokenizer, all_words, category, find_matches};
+    use opentide_semantics::text::Asks;
+    use opentide_semantics::words::{Case, Dialect};
+
+    use super::WORD;
+
+    /// Places in a text.
+    type Places = Vec<(usize, usize)>;
+
+    /// The words that the pattern cuts a text into.
+    fn by_pattern(text: &[char]) -> Places {
+        let sought = Sought {
+            dialect: Dialect::Pcre,
+            pattern: WORD,
+            flags: "",
+            case: Case::Exact,
+        };
+        let Ok(found) = find_matches(sought, Asks::Groups, text) else {
+            panic!("no answer for {text:?}");
+        };
+        found.iter().map(|one| one[0].unwrap()).collect()
+    }
+
+    /// Those of Unicode's rules.
+    fn by_rules(text: &[char]) -> Places {
+        all_words(Tokenizer::Uax29, text)
+    }
+
+    /// The words with a letter or a digit.
+    fn spoken(text: &[char], mut of: Places) -> Places {
+        let speaks = |c: &char| category(*c).0 == 'L' || category(*c) == ('N', 'd');
+        of.retain(|&(from, to)| text[from..to].iter().any(speaks));
+        of
+    }
+
+    /// Datadog's own examples, and texts of scripts without spaces.
+    #[test]
+    fn words_are_datadogs() {
+        for (text, words) in [
+            ("my.friend", "my.friend"),
+            ("my. friend", "my|friend"),
+            ("version.2", "version|2"),
+            ("5.star", "5|star"),
+            ("192.168.1.1", "192.168.1.1"),
+            ("3,456", "3,456"),
+            ("metric:cpu", "metric:cpu"),
+            ("RequestId:5", "RequestId|5"),
+            ("don't", "don't"),
+            ("hello_world", "hello_world"),
+            ("hello-world", "hello|world"),
+            ("日本語", "日|本|語"),
+            ("a日b", "a|日|b"),
+            ("日.a.日", "日|a|日"),
+            ("テスト済み", "テスト|済|み"),
+            ("ログ_2024.txt", "ログ_2024|txt"),
+            ("log_テストabc", "log_テスト|abc"),
+            ("aカ_カ_b", "a|カ_カ_b"),
+            ("ｶﾞｽ", "ｶﾞｽ"),
+            ("ที่IP", "ที่|IP"),
+            ("e\u{301}.e\u{301}", "e\u{301}.e\u{301}"),
+            ("foo\u{200B}bar", "foo|bar"),
+            ("foo\u{AD}bar", "foo\u{AD}bar"),
+            ("_ __ _a ½ Ⅷ aⅧ", "_a|aⅧ"),
+        ] {
+            let text: Vec<char> = text.chars().collect();
+            let of = |places: Places| {
+                let each = places
+                    .iter()
+                    .map(|&(from, to)| text[from..to].iter().collect());
+                each.collect::<Vec<String>>().join("|")
+            };
+            assert_eq!(of(by_rules(&text)), words);
+            assert_eq!(of(by_pattern(&text)), words);
+        }
+    }
+
+    /// The first and the last of every run of characters that Unicode treats
+    /// alike, in every place: where a range of the pattern ends too soon or too
+    /// late, one of them is cut otherwise.
+    #[test]
+    fn every_kind_of_character_is_cut_as_by_the_rules() {
+        // What the pattern leaves out: signs before an Arabic number, the Syriac
+        // abbreviation mark, a voice mark behind no Katakana, an emoji's colour of
+        // skin, and Katakana of old texts.
+        let left_out = |c: char| {
+            matches!(
+                u32::from(c),
+                0x600..=0x605
+                    | 0x6DD
+                    | 0x70F
+                    | 0x890
+                    | 0x891
+                    | 0x8E2
+                    | 0xFF9E
+                    | 0xFF9F
+                    | 0x110BD
+                    | 0x110CD
+                    | 0x1AFF0..=0x1B000
+                    | 0x1B120..=0x1B122
+                    | 0x1B155..=0x1B167
+                    | 0x1F3FB..=0x1F3FF
+            )
+        };
+        let mut edges: Vec<char> = Vec::new();
+        let (mut last, mut before) = (None, '\0');
+        // No character is assigned between the two, but for private use.
+        for c in ('\0'..'\u{34000}').chain('\u{E0000}'..'\u{E0200}') {
+            let kind = (
+                category(c),
+                by_rules(&['a', c, 'a', ' ', '1', c, '1', ' ', 'カ', c, 'カ']),
+            );
+            if last.as_ref() != Some(&kind) {
+                edges.extend([before, c]);
+                last = Some(kind);
+            }
+            before = c;
+        }
+        assert!(edges.len() > 2000, "{} edges", edges.len());
+        let mut wrong: Vec<String> = Vec::new();
+        for c in edges.into_iter().filter(|&c| !left_out(c)) {
+            for around in ["-", "a", "1", "_", "カ", "日", "e\u{301}"] {
+                let text: Vec<char> = format!("{around}{c}{around} {c}{around} {around}{c} {c}{c}")
+                    .chars()
+                    .collect();
+                // A sign alone may be a word of the pattern's: `ʼ`, `゛`.
+                if spoken(&text, by_pattern(&text)) != by_rules(&text) {
+                    wrong.push(format!("{:X} beside {around}", u32::from(c)));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} {wrong:?}", wrong.len());
+    }
+
+    /// Texts of characters of every kind, in any order.
+    #[test]
+    fn any_text_is_cut_as_by_the_rules() {
+        let kinds = [
+            "a", "é", "日", "本", "ถ", "カ", "ー", "ｶﾞ", "1", "٣", "_", "\u{202F}", ".", ":", ",",
+            ";", "'", "’", "·", "-", " ", "\n", "½", "\u{301}", "\u{AD}", "\u{200D}", "\u{200B}",
+        ];
+        arbtest::arbtest(|u| {
+            let mut text: Vec<char> = Vec::new();
+            for _ in 0..u.int_in_range(0..=12)? {
+                text.extend(u.choose(&kinds)?.chars());
+            }
+            assert_eq!(
+                spoken(&text, by_pattern(&text)),
+                by_rules(&text),
+                "{text:?}"
+            );
+            Ok(())
+        });
+    }
+
+    /// What is cut otherwise: a quote behind a Hebrew letter, an emoji joined to
+    /// a letter, a line before a letter that joins nothing, and a numeral or a sign
+    /// that a separator joins to a letter.
+    #[test]
+    fn what_the_pattern_leaves_out() {
+        for (text, rules, pattern) in [
+            ("צה\"ל", 1, 2),
+            ("日\u{200D}❤", 1, 1),
+            ("_日", 1, 2),
+            ("Ⅷ.a", 1, 1),
+        ] {
+            let text: Vec<char> = text.chars().collect();
+            assert_ne!(by_rules(&text), by_pattern(&text));
+            assert_eq!(
+                (by_rules(&text).len(), by_pattern(&text).len()),
+                (rules, pattern)
+            );
+        }
+    }
+}

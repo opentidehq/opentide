@@ -3619,6 +3619,214 @@
   ]
  },
  {
+  "name": "a_wildcard_does_not_cross_ideographs",
+  "query": "日*語",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "a_wildcard_stays_beside_an_ideograph",
+  "query": "a*b",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "a日b"
+    }
+   },
+   {
+    "fields": {
+     "message": "axb"
+    }
+   },
+   {
+    "fields": {
+     "message": "aカb"
+    }
+   },
+   {
+    "fields": {
+     "message": "a.b"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "a_wildcard_reads_katakana_as_one_word",
+  "query": "ログ*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "ログ_2024.txt"
+    }
+   },
+   {
+    "fields": {
+     "message": "カタログ"
+    }
+   },
+   {
+    "fields": {
+     "message": "ログイン"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "ideographs_and_a_wildcard_in_one_word",
+  "query": "日本*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日 本x"
+    }
+   },
+   {
+    "fields": {
+     "message": "本日"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x本"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "ideographs_and_a_wildcard_word_by_word",
+  "query": "日本*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日 本x"
+    }
+   },
+   {
+    "fields": {
+     "message": "本日"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x本"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "ideographs_and_a_wildcard_across_the_message",
+  "query": "日本*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日 本x"
+    }
+   },
+   {
+    "fields": {
+     "message": "本日"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x本"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
   "name": "free_text_with_glued_quotes_as_a_group",
   "query": "foo\"bar baz\"",
   "covers": [

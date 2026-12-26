@@ -4,7 +4,7 @@
 //! What is proved: each function gives what `meaning` calls by the same name, for
 //! every text.
 
-use opentide_mir::{Tokenizer, all_words as cut_words, category};
+use opentide_mir::{Tokenizer, all_words as cut_words};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::breaks::uax29;
 #[cfg(verus_keep_ghost)]
@@ -605,93 +605,39 @@ pub fn count_words(text: &str) -> usize {
     cut_words(Tokenizer::Uax29, &chars).len()
 }
 
-/// The first letter of a character's category, where a letter of a term is one.
+/// Whether a letter of a term is a wildcard.
 #[verus_spec(r =>
     ensures
-        r == meaning::in_word(of),
+        r == meaning::is_wildcard(of),
 )]
-fn in_word(of: Letter) -> bool {
-    if is(of, '*') || is(of, '?') {
-        return true;
-    }
-    match shown(of) {
-        None => false,
-        Some(c) => {
-            c == '_' || {
-                let (kind, _) = category(c);
-                kind == 'L' || kind == 'M' || kind == 'N'
-            }
-        }
-    }
+fn is_wildcard(of: Letter) -> bool {
+    is(of, '*') || is(of, '?')
 }
 
-/// Whether it is a letter or a mark, or a wildcard.
+/// A term as a text to cut into words, where a letter stands for a wildcard.
 #[verus_spec(r =>
     ensures
-        r == meaning::is_letter(of),
+        r@ == meaning::stand_in(of@),
 )]
-fn is_letter(of: Letter) -> bool {
-    if is(of, '*') || is(of, '?') {
-        return true;
+fn stand_in(of: &[Letter]) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            out@ =~= meaning::stand_in(of@.take(i as int)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        out.push(if is_wildcard(of[i]) {
+            'a'
+        } else {
+            shown(of[i]).unwrap_or('"')
+        });
+        i += 1;
     }
-    match shown(of) {
-        None => false,
-        Some(c) => {
-            let (kind, _) = category(c);
-            kind == 'L' || kind == 'M'
-        }
-    }
-}
-
-/// Whether it is a decimal digit.
-#[verus_spec(r =>
-    ensures
-        r == meaning::is_digit(of),
-)]
-fn is_digit(of: Letter) -> bool {
-    if is(of, '*') || is(of, '?') {
-        return false;
-    }
-    match shown(of) {
-        None => false,
-        Some(c) => {
-            let (kind, more) = category(c);
-            kind == 'N' && more == 'd'
-        }
-    }
-}
-
-/// Whether a letter of a term is inside a word.
-#[verus_spec(r =>
-    requires
-        i < of.len(),
-    ensures
-        r == meaning::inside(of@, i as int),
-)]
-fn inside(of: &[Letter], i: usize) -> bool {
-    if in_word(of[i]) {
-        return true;
-    }
-    if i == 0 || i + 1 >= of.len() {
-        return false;
-    }
-    let Some(c) = shown(of[i]) else {
-        return false;
-    };
-    let joins = c == '.' || c == ':' || c == '\'' || c == '’' || c == '·';
-    let parts = c == '.' || c == ',' || c == ';' || c == '\'' || c == '’';
-    proof! {
-        assert(meaning::is_one_of(of@[i as int], seq!['.', ':', '\'', '’', '·']) == joins) by {
-            let all = seq!['.', ':', '\'', '’', '·'];
-            assert(all[0] == '.' && all[1] == ':' && all[2] == '\'' && all[3] == '’' && all[4] == '·');
-        }
-        assert(meaning::is_one_of(of@[i as int], seq!['.', ',', ';', '\'', '’']) == parts) by {
-            let all = seq!['.', ',', ';', '\'', '’'];
-            assert(all[0] == '.' && all[1] == ',' && all[2] == ';' && all[3] == '\'' && all[4] == '’');
-        }
-    }
-    (joins && is_letter(of[i - 1]) && is_letter(of[i + 1]))
-        || (parts && is_digit(of[i - 1]) && is_digit(of[i + 1]))
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
 }
 
 /// Puts a letter at the end of the last term, or in one of its own.
@@ -723,31 +669,102 @@ fn put(out: &mut Vec<Vec<Letter>>, one: Letter, more: bool) {
     proof! { assert(terms(out@) =~= terms(before).push(seq![one])); }
 }
 
+verus! {
+
+/// Places in a term, as the definition has them.
+pub open spec fn places(of: Seq<(usize, usize)>) -> Seq<(nat, nat)> {
+    of.map_values(|w: (usize, usize)| (w.0 as nat, w.1 as nat))
+}
+
+} // verus!
+/// Where the words of a term stand. Those that meet at a wildcard are one.
+#[verus_spec(r =>
+    ensures
+        places(r@) == meaning::held_together(of@, uax29(meaning::stand_in(of@))),
+        forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i]).0 <= r@[i].1 <= of@.len(),
+)]
+fn held_together(of: &[Letter]) -> Vec<(usize, usize)> {
+    let cut = cut_words(Tokenizer::Uax29, &stand_in(of));
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    proof! {
+        assert(places(cut@) =~= uax29(meaning::stand_in(of@)));
+        assert(places(out@) =~= Seq::empty());
+        assert(places(cut@).take(0) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= cut.len(),
+            forall|k: int| 0 <= k < cut@.len() ==> (#[trigger] cut@[k]).0 <= cut@[k].1 <= of@.len(),
+            forall|k: int| 0 <= k < out@.len() ==> (#[trigger] out@[k]).0 <= out@[k].1 <= of@.len(),
+            i > 0 ==> out@.len() > 0 && out@.last().1 == cut@[i - 1].1,
+            forall|k: int, l: int| 0 <= k < l < cut@.len() ==> (#[trigger] cut@[k]).1 <= (#[trigger] cut@[l]).0,
+            places(out@) == meaning::held_together(of@, places(cut@).take(i as int)),
+        decreases cut.len() - i
+    ))]
+    while i < cut.len() {
+        let (start, end) = cut[i];
+        proof! {
+            let now = places(cut@).take(i + 1);
+            assert(now.drop_last() =~= places(cut@).take(i as int));
+            assert(now.last() == (start as nat, end as nat));
+        }
+        proof_decl! { let ghost before = out@; }
+        let last = if 0 < start
+            && start < of.len()
+            && (is_wildcard(of[start - 1]) || is_wildcard(of[start]))
+        {
+            out.pop()
+        } else {
+            None
+        };
+        match last {
+            Some((from, to)) if to == start => out.push((from, end)),
+            Some(other) => {
+                out.push(other);
+                out.push((start, end));
+            }
+            None => out.push((start, end)),
+        }
+        proof! {
+            assert(places(before).len() > 0 ==> places(before).last() == (before.last().0 as nat, before.last().1 as nat));
+            assert(places(out@) =~= meaning::held_together(of@, places(cut@).take(i + 1)));
+        }
+        i += 1;
+    }
+    proof! { assert(places(cut@).take(cut@.len() as int) =~= places(cut@)); }
+    out
+}
+
 /// The words of a term, each a pattern.
 #[verus_spec(r =>
     ensures
-        terms(r@) == meaning::words_of(of@, of@.len()),
+        terms(r@) == meaning::words_of(of@),
 )]
 fn words(of: &[Letter]) -> Vec<Vec<Letter>> {
+    let at = held_together(of);
     let mut out: Vec<Vec<Letter>> = Vec::new();
-    let mut before = false;
     let mut i = 0;
-    proof! { assert(terms(out@) =~= Seq::empty()); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= of.len(),
-            before == (i > 0 && meaning::inside(of@, i - 1)),
-            terms(out@) == meaning::words_of(of@, i as nat),
-        decreases of.len() - i
+            i <= at.len(),
+            places(at@) == meaning::held_together(of@, uax29(meaning::stand_in(of@))),
+            forall|k: int| 0 <= k < at@.len() ==> (#[trigger] at@[k]).0 <= at@[k].1 <= of@.len(),
+            terms(out@) =~= meaning::words_of(of@).take(i as int),
+        decreases at.len() - i
     ))]
-    while i < of.len() {
-        let here = inside(of, i);
-        if here {
-            put(&mut out, of[i], before);
+    while i < at.len() {
+        let (start, end) = at[i];
+        proof! { assert(places(at@)[i as int] == (start as nat, end as nat)); }
+        let one = part(of, start, end);
+        proof! {
+            assert(one@ == meaning::words_of(of@)[i as int]);
+            assert(terms(out@.push(one)) =~= terms(out@).push(one@));
         }
-        before = here;
+        out.push(one);
         i += 1;
     }
+    proof! { assert(meaning::words_of(of@).take(at@.len() as int) =~= meaning::words_of(of@)); }
     out
 }
 
@@ -757,20 +774,9 @@ fn words(of: &[Letter]) -> Vec<Vec<Letter>> {
         r == meaning::one_word(of@),
 )]
 fn one_word(of: &[Letter]) -> bool {
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= of.len(),
-            forall|k: int| 0 <= k < i ==> #[trigger] meaning::inside(of@, k),
-        decreases of.len() - i
-    ))]
-    while i < of.len() {
-        if !inside(of, i) {
-            return false;
-        }
-        i += 1;
-    }
-    i > 0
+    let all = words(of);
+    proof! { assert(all@.len() > 0 ==> terms(all@)[0] == all@[0]@); }
+    all.len() == 1 && all[0].len() == of.len()
 }
 
 /// Whether each of some terms is.

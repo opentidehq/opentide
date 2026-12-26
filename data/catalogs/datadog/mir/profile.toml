@@ -98,7 +98,7 @@ reason = '`**` matches across words. Nothing says whether what it matches starts
 
 [[open]]
 name = 'wildcard_separators'
-reason = 'A wildcard term that holds a separator of words may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or match across the message.'
+reason = 'A wildcard term that holds a separator of words, or letters that are a word each, as `日本*` does, may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or match across the message.'
 
 [[open]]
 name = 'tag_case'
@@ -355,7 +355,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['wildcard']
-code = 'A pattern of one word matches a word of the message; escaped spaces join words that follow each other. What a pattern with another separator in it matches is open.'
+code = 'A pattern of one word matches a word of the message, by the same Unicode word boundaries as a search without a wildcard: `日*語` does not match `日本語`, which is three words. Escaped spaces join words that follow each other. What a pattern with another separator in it, or of several words, matches is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

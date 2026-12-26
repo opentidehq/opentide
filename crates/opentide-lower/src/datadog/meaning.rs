@@ -35,8 +35,6 @@ use opentide_semantics::text::{
     Asks as Matches, Piece, fold, glob, has_word, joined, read_number, regex_matches,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::category;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
     Order, Record, Text, Value, column, key, keys, leaves, listed, one, own, rank,
 };
@@ -506,10 +504,11 @@ pub open spec fn has_words(q: Asked, of: Searched, text: Text, part: WordPart) -
     }
 }
 
-/// A word: letters, marks, digits and `_`, and a separator that joins letters or
-/// digits. `my.friend` and `version.2` are one word or two as the page says.
+/// A word, by "the Unicode word boundary rules": `my.friend` is one, `version.2`
+/// two, and each character of `日本語` is one. No proof says that the pattern cuts
+/// a text as [`uax29`] does: a test compares the two.
 pub open spec fn word() -> Text {
-    r"(?:[\p{L}\p{M}\p{N}_]|(?<=[\p{L}\p{M}])[.:'’·](?=[\p{L}\p{M}])|(?<=\p{Nd})[.,;'’](?=\p{Nd}))+"@
+    super::word::WORD@
 }
 
 /// The words of a text that a pattern is held to: each match of [`word`].
@@ -520,78 +519,54 @@ pub open spec fn words_in(s: Text) -> Seq<Text> {
     }
 }
 
-/// Whether a character of a term is a letter, a mark, a digit or `_`, as
-/// [`word`] has it. A wildcard stands for a letter.
-pub open spec fn in_word(of: Letter) -> bool {
-    match of {
-        Letter::Quote => false,
-        Letter::Plain('*') | Letter::Plain('?') => true,
-        Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => c == '_' || {
-            let kind = category(c).0;
-            kind == 'L' || kind == 'M' || kind == 'N'
-        },
-    }
+/// A term as a text to cut into words, where a letter stands for a wildcard.
+pub open spec fn stand_in(of: Seq<Letter>) -> Text {
+    of.map_values(
+        |one: Letter|
+            match one {
+                Letter::Quote => '"',
+                Letter::Plain('*') | Letter::Plain('?') => 'a',
+                Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => c,
+            },
+    )
 }
 
-/// Whether it is a letter or a mark, or a wildcard.
-pub open spec fn is_letter(of: Letter) -> bool {
-    match of {
-        Letter::Quote => false,
-        Letter::Plain('*') | Letter::Plain('?') => true,
-        Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => {
-            let kind = category(c).0;
-            kind == 'L' || kind == 'M'
-        },
-    }
+/// Whether a letter of a term is a wildcard.
+pub open spec fn is_wildcard(of: Letter) -> bool {
+    of == Letter::Plain('*') || of == Letter::Plain('?')
 }
 
-/// Whether it is a decimal digit.
-pub open spec fn is_digit(of: Letter) -> bool {
-    match of {
-        Letter::Quote => false,
-        Letter::Plain('*') | Letter::Plain('?') => false,
-        Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => category(c) == ('N', 'd'),
-    }
-}
-
-/// Whether it is one of these characters, and no wildcard.
-pub open spec fn is_one_of(of: Letter, all: Text) -> bool {
-    match of {
-        Letter::Quote => false,
-        Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => all.contains(c),
-    }
-}
-
-/// Whether a character of a term is inside a word: "`my.friend` is one word".
-pub open spec fn inside(of: Seq<Letter>, i: int) -> bool {
-    in_word(of[i]) || (0 < i < of.len() - 1 && ((is_one_of(of[i], seq!['.', ':', '\'', '’', '·'])
-        && is_letter(of[i - 1]) && is_letter(of[i + 1])) || (is_one_of(
-        of[i],
-        seq!['.', ',', ';', '\'', '’'],
-    ) && is_digit(of[i - 1]) && is_digit(of[i + 1]))))
-}
-
-/// The words of a term among its first characters.
-pub open spec fn words_of(of: Seq<Letter>, n: nat) -> Seq<Seq<Letter>>
-    decreases n,
+/// Places of words, those that meet at a wildcard as one: "`*` matches
+/// characters within a single word", so `日*語` is no two or three words.
+pub open spec fn held_together(of: Seq<Letter>, cut: Seq<(nat, nat)>) -> Seq<(nat, nat)>
+    decreases cut.len(),
 {
-    if n == 0 || n > of.len() {
+    if cut.len() == 0 {
         Seq::empty()
     } else {
-        let before = words_of(of, (n - 1) as nat);
-        if !inside(of, n - 1) {
-            before
-        } else if n > 1 && inside(of, n - 2) && before.len() > 0 {
-            before.drop_last().push(before.last().push(of[n - 1]))
+        let before = held_together(of, cut.drop_last());
+        let (start, end) = cut.last();
+        if before.len() > 0 && before.last().1 == start && 0 < start < of.len() && (is_wildcard(
+            of[start - 1],
+        ) || is_wildcard(of[start as int])) {
+            before.drop_last().push((before.last().0, end))
         } else {
-            before.push(seq![of[n - 1]])
+            before.push((start, end))
         }
     }
 }
 
+/// The words of a term: "Datadog splits both the log message and your query into
+/// words".
+pub open spec fn words_of(of: Seq<Letter>) -> Seq<Seq<Letter>> {
+    held_together(of, uax29(stand_in(of))).map_values(
+        |w: (nat, nat)| of.subrange(w.0 as int, w.1 as int),
+    )
+}
+
 /// Whether a term is one word, whole.
 pub open spec fn one_word(of: Seq<Letter>) -> bool {
-    of.len() > 0 && forall|i: int| 0 <= i < of.len() ==> #[trigger] inside(of, i)
+    words_of(of).len() == 1 && words_of(of)[0].len() == of.len()
 }
 
 /// A term cut at its spaces, which it escapes: the parts that are not empty.
@@ -619,7 +594,7 @@ pub open spec fn all_words(of: Seq<Seq<Letter>>) -> Seq<Seq<Letter>>
     if of.len() == 0 {
         Seq::empty()
     } else {
-        all_words(of.drop_last()) + words_of(of.last(), of.last().len())
+        all_words(of.drop_last()) + words_of(of.last())
     }
 }
 
