@@ -312,8 +312,8 @@ pub(super) fn declared_name(p: &mut P<'_>) {
 }
 
 /// Reports a reserved word where a pattern may stand. A pattern may start
-/// with a word of the language (`where*`), but not with an option's name or a
-/// boolean (`kind*`).
+/// with a word of the language (`where*`), but not with a boolean, nor, for a
+/// column, with an option's name (`kind*`).
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -554,7 +554,7 @@ pub(super) fn option_after_name(p: &mut P<'_>, kind: K) {
 }
 
 /// An option's value, which may be bracketed when it names a column
-/// (`naming`): `kind=['inner']` means no kind to Kusto.
+/// (`naming`), as `kind=['inner']` does not.
 #[verus_spec(
     requires
         ready(*old(p)),

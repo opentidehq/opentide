@@ -94,7 +94,7 @@ fn at_scope(p: &P<'_>, n: usize) -> bool {
 
 /// The name that `text` holds, without its brackets and quotes. Trusted: the
 /// grammar takes the name as it is.
-// unproved(library): `unquote_name` cuts a `&str` with library calls; held by
+// `unquote_name` cuts a `&str` with library calls; held by
 // `the_trusted_reads_of_a_text_are_as_stated`
 #[verus_verify(external_body)]
 #[verus_spec(r => ensures r@ == g::unquoted(text@))]
@@ -545,7 +545,8 @@ pub(super) fn search_source(p: &mut P<'_>) {
 
 /// `find in (T) where x project a`, at the start of a query or after a pipe.
 /// The `where` may be left out only when neither an option nor an `in`
-/// list comes before it (`find "x"`), as Kusto reads it.
+/// list comes before it (`find "x"`), as Kusto reads it, but for a
+/// `datascope` alone (#5514).
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -727,7 +728,7 @@ fn search_options(p: &mut P<'_>) {
 )]
 fn search_body(p: &mut P<'_>, find: Find) {
     proof! { p.0.lemma_length(); }
-    // `in` after `search` starts the table list, as in the old grammar.
+    // `in` after `search` starts the table list.
     let mut tables = false;
     if p.at(K::IN_KW) {
         p.bump();

@@ -387,7 +387,7 @@ fn operator(p: &mut P<'_>) {
         | K::GRAPH_MARK_COMPONENTS_KW
         | K::FIND_KW => fourth_operators(p),
         K::INVOKE_KW | K::GETSCHEMA_KW | K::SAMPLE_KW | K::EXTERNALDATA_KW | K::CONSUME_KW => {
-            keyword_operators(p);
+            fifth_operators(p);
         }
         _ => other_operator(p),
     }
@@ -460,6 +460,9 @@ fn other_operator(p: &mut P<'_>) {
     let kind = unknown_operator(p);
     p.done(m, kind);
 }
+
+// The operators in five groups, `first_operators` to `fifth_operators`: each
+// is proved by itself, which keeps the proofs small.
 
 #[verus_spec(
     requires
@@ -657,7 +660,7 @@ fn fourth_operators(p: &mut P<'_>) {
     decreases old(p)@.left(), 29nat,
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-fn keyword_operators(p: &mut P<'_>) {
+fn fifth_operators(p: &mut P<'_>) {
     proof! { reveal(g::stage); }
     let m = p.start();
     let kind = match p.current() {

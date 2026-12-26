@@ -76,7 +76,7 @@ pub(super) fn expr_value(p: &mut P<'_>) -> Option<CompletedMarker> {
     requires
         ready(*p),
     ensures
-        p@.cut() || r == starts(p@.toks, p@.pos),
+        p@.cut() || r == g::starts_expr(p@.toks, p@.pos),
 )]
 pub(super) fn at_expr_start(p: &P<'_>) -> bool {
     matches!(
@@ -186,7 +186,7 @@ pub(super) fn literal(p: &mut P<'_>, place: &str) {
             if g::literal(p@.toks, p@.pos) is Some {
                 lemma_constant(p@.toks, p@.pos);
             }
-            if !starts(p@.toks, p@.pos) && !g::on(p@.toks, p@.pos, K::STAR) {
+            if !g::starts_expr(p@.toks, p@.pos) && !g::on(p@.toks, p@.pos, K::STAR) {
                 lemma_nothing(p@.toks, p@.pos);
             }
         }
@@ -1499,22 +1499,6 @@ spec fn items(t: Seq<Tok>, i: int, object: bool) -> Option<int> {
     }
 }
 
-/// Whether an expression can start at `i`, but for a `*`.
-pub(crate) open spec fn starts(t: Seq<Tok>, i: int) -> bool {
-    g::on(t, i, K::BOOLEAN) || g::on(t, i, K::NULL_KW) || g::on(t, i, K::DYNAMIC_KW) || g::on(
-        t,
-        i,
-        K::TOSCALAR_KW,
-    ) || g::on(t, i, K::STRING) || g::on(t, i, K::NUMBER) || g::on(t, i, K::TIMESPAN) || g::on(
-        t,
-        i,
-        K::TYPED_LITERAL,
-    ) || g::on(t, i, K::L_PAREN) || g::on(t, i, K::MINUS) || g::on(t, i, K::PLUS) || g::any_name(
-        t,
-        i,
-    )
-}
-
 /// An item of an array is a value.
 proof fn lemma_json_item(t: Seq<Tok>, i: int)
     ensures
@@ -1597,7 +1581,7 @@ proof fn lemma_constant(t: Seq<Tok>, i: int)
 /// Nothing starts at `i`: no expression is there.
 proof fn lemma_nothing(t: Seq<Tok>, i: int)
     requires
-        !starts(t, i),
+        !g::starts_expr(t, i),
         !g::on(t, i, K::STAR),
     ensures
         g::expr(t, i) is None,

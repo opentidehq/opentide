@@ -494,8 +494,7 @@ pub open spec fn calls_alone(t: Seq<Tok>, i: int) -> bool {
 }
 
 /// `"invoke" calls`: calls joined by dots (`f(1)`, `database("d").f()`), and
-/// nothing else a value may be. A word that no value refuses as a function
-/// (`bool`, `guid`) is none here either.
+/// nothing else a value may be. `bool(x)` is one token, a literal, and no call.
 #[verifier::opaque]
 pub open spec fn invoke_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 27nat,

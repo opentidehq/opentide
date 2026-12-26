@@ -139,7 +139,8 @@ pub open spec fn union_leg(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 /// `("join" | "lookup") option* source ("where" expr | "on" expr ("," expr)*)`,
-/// the `where` of a `join` only.
+/// the `where` of a `join` only. Kusto takes a source operator (`print`,
+/// `union`) as the right side in parentheses only (#5513).
 #[verifier::opaque]
 pub open spec fn join_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 28nat,

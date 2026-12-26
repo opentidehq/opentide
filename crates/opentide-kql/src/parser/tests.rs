@@ -1312,8 +1312,13 @@ fn no_grammar_site_words_an_expected_error_itself() {
     for (file, text) in [
         ("mod.rs", include_str!("mod.rs")),
         ("expr.rs", include_str!("expr.rs")),
-        ("tabular.rs", include_str!("tabular.rs")),
         ("statement.rs", include_str!("statement.rs")),
+        ("tabular.rs", include_str!("tabular.rs")),
+        ("graph.rs", include_str!("tabular/graph.rs")),
+        ("rows.rs", include_str!("tabular/rows.rs")),
+        ("shapes.rs", include_str!("tabular/shapes.rs")),
+        ("shared.rs", include_str!("tabular/shared.rs")),
+        ("sources.rs", include_str!("tabular/sources.rs")),
     ] {
         for (n, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or_default();

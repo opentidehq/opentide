@@ -11,9 +11,7 @@
 //! hits a limit ([`parse`]). Each function's contract names the rule it reads.
 //!
 //! The lexer cuts a bracketed name (`['a b']`) as one token or as three, by the
-//! token before it. The grammar and the parser take both, everywhere. Not proved
-//! yet, and trusted to be functions of the tokens: most operators and source
-//! operators, each by its own function under `tabular/`.
+//! token before it. The grammar and the parser take both, everywhere.
 
 pub(crate) mod expr;
 pub(crate) mod reserved;

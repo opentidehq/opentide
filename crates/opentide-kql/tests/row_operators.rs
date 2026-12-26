@@ -240,6 +240,7 @@ fn invoke_takes_calls_joined_by_dots_and_nothing_else() {
             "T | invoke f().g",
             "T | invoke f().g[0]",
             "T | invoke f(), g()",
+            // One token, a literal.
             "T | invoke bool(x)",
             "T | invoke guid(x)",
             "T | invoke long(x)",

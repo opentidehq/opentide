@@ -1,5 +1,5 @@
 //! The graph operators. A rule reads its keyword first and takes rank 28;
-//! `graph_to_table_item` takes 25, `make_graph_node_table` 39, over a source.
+//! `make_graph_node_table` takes 39, over a source.
 //! The rules of a pattern stand past the keyword, so they take small ranks.
 
 use super::*;
@@ -214,6 +214,7 @@ pub open spec fn edge_closing(t: Seq<Tok>, dash: int) -> Option<int>
     if !on(t, dash + 1, K::L_BRACKET) {
         Some(dash + 1)
     } else if dash < 0 {
+        // Never so of a query: it bounds the recursion.
         None
     } else {
         match edge_label(t, dash + 2) {

@@ -142,8 +142,9 @@ pub open spec fn assignment_or_expr(t: Seq<Tok>, i: int) -> Option<int>
 
 // ---- Column patterns
 /// Whether a word that Kusto refuses at `place` stands where a pattern may: a
-/// pattern may start with a word of the language (`where*`), but not with an
-/// option's name or a boolean (`kind*`).
+/// pattern may start with a word of the language (`where*`), but not with a
+/// boolean, nor, for a column, with an option's name (`kind*`). Kusto refuses
+/// that of a table too (#5513).
 pub open spec fn pattern_refused(t: Seq<Tok>, i: int, place: Place) -> bool {
     reserved(t, i, place) && (!(on(t, i + 1, K::STAR) && touching(t, i)) || on(t, i, K::BOOLEAN)
         || !kept(text(t, i)))
@@ -257,7 +258,8 @@ pub open spec fn ident(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 // ---- Options
-/// The options whose value names a column.
+/// The options whose value may be a bracketed name, which names a column.
+/// Kusto takes one for other options too (#5512).
 pub open spec fn naming(word: Seq<char>) -> bool {
     word == "with_itemindex"@ || word == "with_node_id"@ || word == "with_source"@ || word
         == "with_source_id"@ || word == "with_target_id"@ || word == "withsource"@

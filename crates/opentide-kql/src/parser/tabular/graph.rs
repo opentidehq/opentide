@@ -44,14 +44,12 @@ pub(super) fn graph_mark_components(p: &mut P<'_>) -> K {
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::graph_name(old(p)@.toks, old(p)@.pos)),
 )]
-fn graph_name(p: &mut P<'_>) -> bool {
+fn graph_name(p: &mut P<'_>) {
     if p.at(K::QUOTED_IDENT) || p.any_name_at(0) {
         p.refuse_reserved(Place::Listed);
         expr::name_ref(p);
-        true
     } else {
         p.expected("a name");
-        false
     }
 }
 
@@ -321,9 +319,7 @@ pub(super) fn graph_shortest_paths_operator(p: &mut P<'_>) -> K {
 fn graph_pattern(p: &mut P<'_>) {
     proof_decl! { let ghost whole = g::graph_pattern(old(p)@.toks, old(p)@.pos); }
     let m = p.start();
-    proof_decl! { let ghost begun = p@; }
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
         invariant_except_break
             ready(*p),
             within(p@, old(p)@, whole, g::graph_pattern(p@.toks, p@.pos)),
