@@ -188,6 +188,8 @@ pub(super) fn list_until(p: &mut P<'_>, close: K, of: Item) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::paren_subquery(old(p)@.toks, old(p)@.pos)),
+        old(p)@.live() && g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) ==> final(p)@.left()
+            < old(p)@.left(),
     decreases old(p)@.left(), 32nat,
 )]
 pub(super) fn paren_subquery(p: &mut P<'_>) {

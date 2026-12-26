@@ -459,6 +459,8 @@ impl P<'_> {
             r ==> old(self)@.live() && final(self)@.steps(old(self)@) && g::on(old(self)@.toks, old(self)@.pos, kind),
             !r ==> final(self)@.pos == old(self)@.pos && broke(final(self)@, old(self)@) && (
             final(self)@.cut() || !g::on(old(self)@.toks, old(self)@.pos, kind)),
+            // So at a `kind` that is still to be read, it is taken.
+            !r ==> final(self)@.halted || !g::on(old(self)@.toks, old(self)@.pos, kind),
     )]
     pub(crate) fn expect(&mut self, kind: K) -> bool {
         let found = self.eat(kind);
