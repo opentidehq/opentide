@@ -6,6 +6,7 @@ use opentide_lower::lucene::{Context, lower, profile};
 use opentide_lower::session::LeftOut;
 use opentide_lucene::Dialect;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::common::{cases, census, corpus};
 
@@ -167,4 +168,117 @@ fn a_query_within_esql_knows_the_fields_of_ecs() {
     assert!(!typed.contains("lucene:mapping"), "{typed}");
     let open = within("t");
     assert!(open.contains("lucene:mapping:process.pid"), "{open}");
+}
+
+/// A module's boxes, each as its name and arguments, without their places.
+fn boxes(query: &str, platform: &str) -> Vec<String> {
+    fn plain(of: &Value) -> Value {
+        match of {
+            Value::Object(members) => members
+                .iter()
+                .filter(|(name, _)| !["at", "via"].contains(&name.as_str()))
+                .map(|(name, v)| (name.clone(), plain(v)))
+                .collect(),
+            Value::Array(items) => items.iter().map(plain).collect(),
+            other => other.clone(),
+        }
+    }
+    fn found(of: &Value, into: &mut Vec<String>) {
+        match of {
+            Value::Object(members) => {
+                if let (Some(name), Some(args)) = (members.get("box"), members.get("args")) {
+                    into.push(format!("{name} {}", plain(args)));
+                }
+                members.values().for_each(|v| found(v, into));
+            }
+            Value::Array(items) => items.iter().for_each(|v| found(v, into)),
+            _ => {}
+        }
+    }
+    // With ECS documents, so that a field has the type ECS gives it.
+    let context = Context {
+        indices: &["logs-*"],
+        dialect: Dialect::for_platform(platform),
+    };
+    let lowered = lower(query, context).unwrap();
+    assert_eq!(lowered.gave_up, None, "{query}");
+    let mut all = Vec::new();
+    found(&serde_json::from_str(&lowered.module.write()).unwrap(), &mut all);
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Two queries that ask different things never have the same box: a box of one
+/// name and one set of arguments has one answer.
+#[test]
+fn a_box_shows_all_that_is_asked() {
+    // Each platform, and two queries of it.
+    let pairs = [
+        // The distance of a phrase, in a field cut into words.
+        ("", r#"message:"a b"~5"#, r#"message:"a b"~1"#),
+        ("", r#"message:"µ §"~5"#, r#"message:"µ §""#),
+        // A phrase, a text and a distance, in a field that holds others.
+        ("", r#"_id:"a b""#, r"_id:a\ b"),
+        ("", r#"_id:"a b""#, r#"_id:"a b"~3"#),
+        ("", r#"_id:"a b"~3"#, r#"_id:"a b"~4"#),
+        // A text and a pattern.
+        ("graylog", r#"source:"µ*""#, "source:µ*"),
+        ("", r#"data_stream.dataset:"a*""#, r"data_stream.dataset:a\**"),
+        ("", r#"_id:"a*""#, "_id:a*"),
+        // Without a field, by the kind of query.
+        ("", r#""a""#, "a"),
+        ("", r#""a b"~5"#, r#""a b"~1"#),
+        ("", r#""a b"~5"#, r#""a b""#),
+        ("", "a~1", "a~2"),
+        ("", "a~1", r"a\~1"),
+        ("", "a*", r"a\*"),
+        ("", "/a/", r"\/a\/"),
+        ("", "[a TO b]", "{a TO b}"),
+        ("", "[a TO b]", "[a TO b}"),
+        ("", "[a TO b]", "{a TO b]"),
+        ("", "[a TO b]", r"a\ TO\ b"),
+        ("", r#"["a TO b" TO c]"#, r#"[a TO "b TO c"]"#),
+        // A name with a `*`, and `_exists_`.
+        ("", r#"a*:"x""#, "a*:x"),
+        ("", "a*:x*", r"a*:x\*"),
+        ("", "a*:[a TO b]", "a*:{a TO b}"),
+        ("", "a*:x", "b*:x"),
+        ("", "_exists_:a*", r"_exists_:a\*"),
+        ("", "_exists_:[a TO b]", "_exists_:{a TO b}"),
+        // A range in a field: its ends and its brackets.
+        ("", "_id:[a TO b]", "_id:{a TO b}"),
+        ("", "_id:[a TO b]", "_id:[a TO b}"),
+        ("", "_id:[a TO b]", "_id:[b TO a]"),
+        ("", "_id:[a TO *]", "_id:[* TO a]"),
+        // A list that nobody states.
+        (
+            "",
+            r#"message:"-" AND message:"+" OR a:1"#,
+            r#"message:"-" AND message:"+" OR a:2"#,
+        ),
+        (
+            "",
+            r#"message:"-" AND message:"+" OR a:1"#,
+            r#"message:"-" AND message:"+" OR b:1"#,
+        ),
+        ("carbon_black_cloud", "a:1 AND b:2 OR c:3", "d:4 AND e:5 OR f:6"),
+        ("carbon_black_cloud", "a:1 AND b:2 OR c:3", "a:1 OR b:2 AND c:3"),
+        // Carbon Black's own fields.
+        ("carbon_black_cloud", r#"process_name:"a""#, "process_name:a"),
+        ("carbon_black_cloud", r#"process_name:"a b"~5"#, r#"process_name:"a b"~1"#),
+        ("carbon_black_cloud", "process_name:a*", r"process_name:a\*"),
+        ("carbon_black_cloud", "process_start_time:[a TO b]", "process_start_time:{a TO b}"),
+        ("carbon_black_cloud", r#"process_hash:"a""#, "process_hash:a*"),
+    ];
+    let mut wrong = Vec::new();
+    for (platform, one, other) in pairs {
+        let (a, b) = (boxes(one, platform), boxes(other, platform));
+        if a.is_empty() || b.is_empty() {
+            wrong.push(format!("no box: {one} {a:?} / {other} {b:?}"));
+        } else if a == b {
+            wrong.push(format!("{one} / {other}: {a:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

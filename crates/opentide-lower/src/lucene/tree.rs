@@ -9,7 +9,7 @@ use opentide_lucene::reading::{Clause, Name, Part, Query, Role, Says};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, clause, gone, product_says, said, some_are, unstated};
+use super::meaning::{Asked, clause, gone, list_shown, product_says, said, some_are, unstated};
 use super::{has_no_word, prefix};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::every_value;
@@ -37,7 +37,7 @@ pub enum Is<'p> {
     /// What is asked of a field.
     Asks(Option<&'p Name>, &'p Query),
     /// Clauses whose reading nobody states.
-    Unstated,
+    Unstated(&'p Part),
 }
 
 verus! {
@@ -64,7 +64,9 @@ pub open spec fn node_said(q: Asked, node: Node<'_>) -> Option<bool>
         },
         Is::Not(of) => not(node_said(q, *of)),
         Is::Asks(name, query) => clause(q, named(name), *query),
-        Is::Unstated => Some(product_says(q, "AND, OR"@, seq![every_value(q.row)])),
+        Is::Unstated(part) => Some(
+            product_says(q, "AND, OR"@, seq![every_value(q.row), list_shown(*part)]),
+        ),
     }
 }
 
@@ -409,7 +411,7 @@ fn clauses<'p>(part: &'p Part, dialect: Dialect, top: bool, idle: &mut Vec<ByteS
     if nobody_states(of, mixed, dialect, top) {
         return Node {
             at: part.at,
-            is: Is::Unstated,
+            is: Is::Unstated(part),
         };
     }
     let required = has(of, Role::Must);
@@ -850,7 +852,7 @@ pub fn connectives(s: &mut Session<'_>, node: &Node<'_>) {
             connectives(s, of);
             return;
         }
-        Is::Asks(..) | Is::Unstated => return,
+        Is::Asks(..) | Is::Unstated(_) => return,
     };
     let mut places: Vec<ByteSpan> = Vec::with_capacity(of.len());
     #[cfg_attr(verus_keep_ghost, verus_spec())]
@@ -931,7 +933,7 @@ mod tests {
                     }
                 })
             }
-            Is::Asks(..) | Is::Unstated => unreachable!("a list of fields, and read"),
+            Is::Asks(..) | Is::Unstated(_) => unreachable!("a list of fields, and read"),
         }
     }
 
@@ -974,7 +976,7 @@ mod tests {
                 let query = clauses.concat();
                 let part = parse(&query, Dialect::Elastic).unwrap().unwrap();
                 let tree = read(&part, Dialect::Elastic, &mut Vec::new());
-                if matches!(tree.is, Is::Unstated) {
+                if matches!(tree.is, Is::Unstated(_)) {
                     boxed += 1;
                     continue;
                 }
