@@ -143,7 +143,7 @@ RerankCommand =
   'rerank' (target:QualifiedName '=')? query:Constant 'on'
   FieldAssignmentOrExpression (',' FieldAssignmentOrExpression)* NamedParameters?
 
-SampleCommand = 'sample' probability:Constant
+SampleCommand = 'sample' probability:SignedConstant
 
 ForkCommand = 'fork' ForkBranch*
 
@@ -170,14 +170,14 @@ TsCollapseCommand = 'ts_collapse'
 
 DedupCommand = 'dedup'
 
-MmrCommand = 'mmr' PrimaryExpression? (('on' | 'limit') PrimaryExpression)* NamedParameters?
+MmrCommand = 'mmr' PrimaryExpression? (('on' | 'limit') (PrimaryExpression | UnaryExpression))* NamedParameters?
 
 HighlightCommand =
   'highlight' prefix_name:OptionName? '='? BooleanExpression* ('on' NamePattern (',' NamePattern)*)? NamedParameters?
 
 DenseVectorCommand = 'dense_vector' PrimaryExpression? (('=' | ',' | 'on') PrimaryExpression)* NamedParameters?
 
-FillNullCommand = 'fillnull' value:Constant 'on' NamePattern (',' NamePattern)*
+FillNullCommand = 'fillnull' value:SignedConstant? 'default'? 'on' NamePattern (',' NamePattern)*
 
 UnknownCommand = name:CommandName (String | UnknownText)*
 
@@ -232,7 +232,7 @@ InlineCast = value:PrimaryExpression '::' type_name:TypeName
 TypeName = Identifier? QuotedIdentifier?
 
 FunctionCall =
-  (Identifier | BooleanExpression) '('
+  (Identifier | QuotedIdentifier | BooleanExpression) '('
   (Star | BooleanExpression (',' BooleanExpression)* (',' MapExpression)?)?
   ')'
 
@@ -260,6 +260,8 @@ String = 'string_lit'
 
 // Choices that are no node of their own in the tree.
 MapValue = Constant | UnaryExpression | MapExpression
+
+SignedConstant = Constant | UnaryExpression
 
 OptionName = Identifier | QuotedIdentifier
 

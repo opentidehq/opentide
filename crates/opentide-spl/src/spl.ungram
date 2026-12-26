@@ -270,8 +270,9 @@ ParenExpr = '(' Expr ')'
 // A name may end in a stray `'` (`fields - count'`), which Splunk keeps in the name.
 Identifier = ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?
 
-// `.25` is the dot and the number, glued, where an expression wants an operand.
-Number = '.'? 'number'
+// `.25` is the dot and the number, glued, where an expression wants an operand; so is `1.`,
+// where no operand follows the dot.
+Number = '.'? 'number' '.'?
 
 Str = 'string'
 

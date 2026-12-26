@@ -108,7 +108,7 @@ pub(crate) fn visits() -> usize {
 }
 
 // unproved(vendor): which conditions Falco refuses or warns about, and where, is
-// its loader's and compiler's; the oracle's cases hold it
+// its loader's and compiler's; tests replay the answers recorded from Falco
 #[expect(
     clippy::too_many_lines,
     reason = "Falco's checks of one condition in its order: a refusal returns the findings before it"

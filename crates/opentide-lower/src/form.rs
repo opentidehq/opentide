@@ -3072,6 +3072,7 @@ impl Plan {
     pub fn boxed(of: Boxed, inputs: Vec<Self>, rows: BoxRows) -> Self {
         proof_decl! { let ghost says = of.says(); }
         let mut members = of.members();
+        proof! { assert(written(members@).len() == members@.len() && says.len() >= 1); }
         // `explain` prints them in this order: the box, and then what is in it.
         members.insert(0, ("node", text("box")));
         proof! { assert(written(members@).len() == says.len() + 1 && says.len() >= 1); }
