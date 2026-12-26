@@ -11,7 +11,7 @@ use opentide_mir::Kind as Is;
 
 use super::value::{
     DAY, Length, Ty, Val, address, digits_of, has_every_ipv4, instant, java_format, length,
-    length_of, network, number, stored, versioned,
+    length_of, number, stored, versioned,
 };
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
@@ -19,10 +19,7 @@ use crate::form::{
 };
 use crate::profile::{Given, Lowers, Signature, asks};
 use crate::session::Session;
-use crate::words::{
-    Case, Depends, Dialect, Elements, OnFailure, Repeats, Span, Truth, Wildcards, WordPart,
-};
-use crate::{kuery, lucene};
+use crate::words::{Case, Depends, Dialect, Elements, OnFailure, Repeats, Span, Truth, Wildcards};
 
 /// A column of the query: the module's name for it, and what is known of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,14 +142,11 @@ impl Env {
                 one: true,
             };
         }
-        let known = (self.open && self.ecs)
-            .then(|| opentide_ecs::field(name))
-            .flatten();
-        Column::made(
-            name,
-            known.map_or(Ty::Unknown, |field| Ty::mapped(&field.type_name)),
-            false,
-        )
+        let ty = match ecs_type(name) {
+            Some(type_name) if self.open && self.ecs => Ty::mapped(type_name),
+            _ => Ty::Unknown,
+        };
+        Column::made(name, ty, false)
     }
 }
 
@@ -264,6 +258,19 @@ fn any_text(pattern: &str) -> bool {
 /// The text of an expression, whatever its spaces and letter case.
 pub fn plainly(of: &str) -> String {
     of.split_whitespace().collect::<String>().to_lowercase()
+}
+
+/// The type that ECS gives a field.
+// unproved(pending #5242)
+pub fn ecs_type(name: &str) -> Option<&'static str> {
+    opentide_ecs::field(name).map(|field| field.type_name.as_str())
+}
+
+/// Whether an expression stands by itself, with no parentheses and no `+`
+/// around it.
+// unproved(pending #5242)
+pub fn is_bare(expr: &Expr) -> bool {
+    expr.at.start == expr.outer.start && expr.at.end == expr.outer.end
 }
 
 /// The range that two whole numbers of 32 bits are the ends of.
@@ -813,29 +820,6 @@ impl Lower<'_> {
             Term::call("divide", vec![scaled, scale()]).with("result", "real")
         };
         Some(Val::one(term, of.ty))
-    }
-
-    /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
-    /// engine takes them only where nothing has changed those yet.
-    // unproved(pending #5242)
-    fn held(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Option<Val> {
-        let [held] = args else { return None };
-        // A string that stands by itself, with nothing around it.
-        if !self.env.open || held.at != held.outer {
-            return None;
-        }
-        let says = self.string(held)?;
-        let raw = self.of(held.at);
-        let quotes = if raw.starts_with("\"\"\"") { 3 } else { 1 };
-        let from = held.at.start + quotes;
-        let written = self.text.get(from..from + says.len()) == Some(says.as_str());
-        let (from, ecs) = (written.then_some(from), self.env.ecs);
-        let of = if function == "kql" {
-            kuery::held(&mut self.s, &says, at, from, ecs)?
-        } else {
-            lucene::held(&mut self.s, &says, at, from, ecs)?
-        };
-        Some(Val::one(Term::bool(of), Ty::Bool))
     }
 
     /// The functions whose lowering goes by what the query writes. `None` where
@@ -1785,85 +1769,6 @@ impl Lower<'_> {
         };
         Some(if negated { of.negated() } else { of })
     }
-
-    /// The operator `:`, `MATCH` and `MATCH_PHRASE`: whether any value of a field
-    /// matches, by the field's mapping.
-    // unproved(pending #5242)
-    fn matches(&mut self, field: &Expr, query: &Expr, phrase: bool, stands: Stands) -> Predicate {
-        // `field::type` reads the same field.
-        let (field, direct) = match &field.says {
-            Says::Cast(of, _) => (&**of, of.at == of.outer),
-            _ => (field, true),
-        };
-        let mapped = match &field.says {
-            Says::Name(Some(name)) if direct && self.env.open && self.env.ecs => {
-                opentide_ecs::field(name).map(|field| field.type_name.as_str())
-            }
-            _ => None,
-        };
-        let (of, query) = (self.value(field, stands), self.value(query, stands));
-        let called = if phrase { "MATCH_PHRASE" } else { "MATCH" };
-        let boxed = |of: &Val, query: &Val| {
-            let args = vec![of.term.again(), query.term.again()];
-            Predicate::truth(Term::boxed(pure(called, args)))
-        };
-        if !query.literal() {
-            return boxed(&of, &query);
-        }
-        let Some(says) = query.text().map(str::to_owned) else {
-            return Predicate::test(of.term, Op::Eq(None), vec![query.term], Truth::False);
-        };
-        let any = |of: &Val, op: Op, values: Vec<Term>| {
-            Predicate::test(of.term.again(), op, values, Truth::False)
-        };
-        let words = |of: &Val, query: &Val| {
-            let plain = says
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b" _".contains(&b));
-            if !plain || says.trim().is_empty() {
-                return boxed(of, query);
-            }
-            let (part, values) = if phrase {
-                (WordPart::Phrase, vec![Term::text(&says)])
-            } else {
-                let each = says.split_ascii_whitespace().map(Term::text).collect();
-                (WordPart::Whole, each)
-            };
-            any(
-                of,
-                Op::Word(Case::Simple.into(), "uax29".into(), part),
-                values,
-            )
-        };
-        match (mapped, of.ty) {
-            (Some("text" | "match_only_text"), _) => words(&of, &query),
-            (_, Ty::Text) => any(&of, Op::Eq(None), vec![query.term]),
-            (_, Ty::Ip) if network(&says) => any(&of, Op::Cidr, vec![query.term]),
-            (_, Ty::Ip) if address(&says).is_some() => {
-                any(&of, Op::Eq(None), vec![converted(&query, Ty::Ip).term])
-            }
-            // The engine finds the whole second, minute or day it names.
-            (_, Ty::Time) if says.contains(['.', ',']) && instant(&says).is_some() => {
-                any(&of, Op::Eq(None), vec![converted(&query, Ty::Time).term])
-            }
-            (_, Ty::Int | Ty::Long | Ty::Double) => match number(&says) {
-                Some((n, _)) => any(&of, Op::Eq(None), vec![Term::constant(n)]),
-                None => boxed(&of, &query),
-            },
-            (_, Ty::Unknown) if !network(&says) && instant(&says).is_none() => {
-                let mut readings = readings(&query);
-                if let Some((n, _)) = number(&says) {
-                    readings.push(Term::constant(n));
-                }
-                Predicate::open(
-                    &self.unknown("mapping", of.column()),
-                    any(&of, Op::Eq(None), readings),
-                    words(&of, &query),
-                )
-            }
-            _ => boxed(&of, &query),
-        }
-    }
 }
 
 /// A list, or nothing where it is empty.
@@ -1878,7 +1783,7 @@ pub fn some_of_it(of: Term, ty: Ty) -> Val {
 }
 
 /// A text the query writes, as the type of what it stands beside.
-fn converted(of: &Val, to: Ty) -> Val {
+pub fn converted(of: &Val, to: Ty) -> Val {
     if let (Ty::Time, Some(says)) = (to, of.text())
         && instant(says).is_none()
     {
@@ -1901,7 +1806,7 @@ fn converted(of: &Val, to: Ty) -> Val {
 }
 
 /// Every value a text may stand for beside a field whose type nobody gave.
-fn readings(of: &Val) -> Vec<Term> {
+pub fn readings(of: &Val) -> Vec<Term> {
     let mut out = vec![of.term.again()];
     if let Some(says) = of.text() {
         out.extend(instant(says).map(|at| Term::constant(Constant::Time(at))));

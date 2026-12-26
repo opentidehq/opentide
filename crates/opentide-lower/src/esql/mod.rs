@@ -7,6 +7,7 @@
 //! Verus: pending #5242
 
 mod expr;
+mod matched;
 mod outline;
 mod stats;
 pub(crate) mod value;
