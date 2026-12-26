@@ -585,12 +585,7 @@ proof fn lemma_others(
                 tests.1.formal(),
             )),
     ensures
-        may_be(
-            w,
-            r,
-            at,
-            only(compared(q, v, set, Sort::Others(places.0, places.1), exact)),
-        ),
+        may_be(w, r, at, only(compared(q, v, set, Sort::Others(places.0, places.1), exact))),
 {
     hide(may_be);
     hide(compared);
@@ -606,8 +601,38 @@ proof fn lemma_others(
         assert(sort_of(of[i]) == sort);
     }
     let say = |both: bool| says_other(q, v, group, case, before, after, both);
-    lemma_fields(q, w, tests.0, subjects.0, ops.0, terms.0, false, at, v, case, before, after, of, group);
-    lemma_fields(q, w, tests.1, subjects.1, ops.1, terms.1, true, at, v, case, before, after, of, group);
+    lemma_fields(
+        q,
+        w,
+        tests.0,
+        subjects.0,
+        ops.0,
+        terms.0,
+        false,
+        at,
+        v,
+        case,
+        before,
+        after,
+        of,
+        group,
+    );
+    lemma_fields(
+        q,
+        w,
+        tests.1,
+        subjects.1,
+        ops.1,
+        terms.1,
+        true,
+        at,
+        v,
+        case,
+        before,
+        after,
+        of,
+        group,
+    );
     lemma_either(q, w, r, why, "fieldref"@, tests.0, tests.1, at, say(false), say(true));
     lemma_as_other(q, v, set, before, after, exact);
 }
