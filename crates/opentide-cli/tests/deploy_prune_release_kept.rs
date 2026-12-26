@@ -650,6 +650,43 @@ fn a_retired_yara_rule_warns_of_the_sigma_rule_still_running() {
     }
 }
 
+/// #5506: one merge turned a Sigma rule to YARA and disabled it. No file was ever sent, so
+/// there is none to disable, and the Sigma rule still runs: the run says both, and
+/// changes nothing on the tenant.
+#[test]
+fn a_disabled_yara_rule_warns_of_the_sigma_rule_still_running() {
+    use wiremock::matchers::{method, path};
+    let sigma_rule = format!("/api/data/threat_intelligence/SigmaRule/{GONE}/");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[]);
+    rt.block_on(
+        wiremock::Mock::given(method("GET"))
+            .and(path(sigma_rule.as_str()))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"id": GONE, "source_id": "sigma-src"})),
+            )
+            .with_priority(1)
+            .mount(&server),
+    );
+    let disabled = YARA_BLOCK.replacen("STAGING", "DISABLED", 1);
+    let ws = harfanglab_changed(&server, SIGMA_BLOCK, Some(&disabled));
+    let (sent, text) = deploy(
+        ws.path(),
+        &release("harfanglab"),
+        Place::Local,
+        &opentide_connectors::builtin(),
+    );
+    assert_eq!(sent.result.status, Status::Completed, "{text}");
+    assert!(text.contains("there is nothing to disable"), "{text}");
+    assert!(text.contains("harfanglab_rule_leftover"), "{text}");
+    assert!(text.contains("the rule is disabled"), "{text}");
+    assert_eq!(
+        received(&rt, &server),
+        [format!("GET {YARA_FILES}"), format!("GET {sigma_rule}")]
+    );
+}
+
 /// A pull request's `DELETION` status of a HarfangLab rule, on a tenant
 /// that accepts `RELEASE`, sends no delete: not to the Sigma rule its UUID
 /// addresses, and not to a YARA file no shard binds, which it does not look
