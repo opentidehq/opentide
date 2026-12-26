@@ -1,6 +1,6 @@
 //! Times in the texts of a query, and moves of the time of the run.
 
-use opentide_mir::spelled::{characters, day_of, days_of};
+use opentide_mir::spelled::{characters, day_of, days_of, digits};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -678,4 +678,44 @@ pub(crate) fn date(text: &str) -> Option<Date> {
         _ if to <= i128::from(i64::MIN) => Some(Date::Beyond(false)),
         _ => None,
     }
+}
+
+/// Whether a text begins with `now`.
+#[verus_spec(r =>
+    ensures
+        r == (s@.len() >= 3 && s@.take(3) == "now"@),
+)]
+fn begins_now(s: &[char]) -> bool {
+    proof! {
+        reveal_strlit("now");
+        if s@.len() >= 3 {
+            assert(s@.take(3)[0] == s@[0] && s@.take(3)[1] == s@[1] && s@.take(3)[2] == s@[2]);
+            if s@[0] == 'n' && s@[1] == 'o' && s@[2] == 'w' {
+                assert(s@.take(3) =~= "now"@);
+            }
+        }
+    }
+    s.len() >= 3 && s[0] == 'n' && s[1] == 'o' && s[2] == 'w'
+}
+
+/// Whether a text looks like a date, also one that is not read.
+#[verus_spec(r =>
+    ensures
+        r == is_dated(text@),
+)]
+pub(crate) fn dated(text: &str) -> bool {
+    let s = characters(text);
+    let s = s.as_slice();
+    let many = s.len();
+    if begins_now(s) {
+        return many == 3 || matches!(s[3], '-' | '+' | '/' | '|');
+    }
+    proof! { assert(s@.skip(0) =~= s@); }
+    if digits(s, 0) != 4 {
+        return false;
+    }
+    let rounded = many >= 6 && s[4] == '|' && s[5] == '|';
+    let month = many >= 7 && s[4] == '-' && number(s, 5, 2).is_some()
+        && (many == 7 || s[7] == '-' || s[7] == '|');
+    rounded || month
 }
