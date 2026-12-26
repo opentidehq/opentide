@@ -344,9 +344,9 @@ fn a_type_that_only_starts_with_temporal_is_not_temporal() {
 }
 
 /// A condition of `temporal` or `temporal_ordered` counts rules, not the values of a field, so a
-/// `field` there is what the box is named for, in both alike.
+/// `field` there says nothing, as in pySigma.
 #[test]
-fn a_field_in_a_temporal_condition_is_the_fault() {
+fn a_field_in_a_temporal_condition_is_not_read() {
     let rule =
         "title: r\nname: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition: s\n";
     for kind in ["temporal", "temporal_ordered"] {
@@ -357,8 +357,42 @@ fn a_field_in_a_temporal_condition_is_the_fault() {
         assert_eq!(lowered.gave_up, None, "{kind}");
         let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
         assert_eq!(
-            module["plans"]["main"]["box"], "correlation.condition.field",
+            module["plans"]["main"]["node"], "sequence",
             "{kind}: {module}"
+        );
+        assert!(!module.to_string().contains("user"), "{kind}: {module}");
+    }
+}
+
+/// A correlation that groups by a field without a name is a box, over the rows of its rules. The
+/// rule beside it stays a filter.
+#[test]
+fn a_field_without_a_name_makes_a_box_of_its_correlation_alone() {
+    let rule = |name: &str| {
+        format!(
+            "---\ntitle: {name}\nname: {name}\nlogsource:\n  product: t\ndetection:\n  s:\n    f: {name}\n  condition: s\n"
+        )
+    };
+    let correlations = [
+        "type: event_count\n  group-by: ['']\n  condition: {gte: 2}",
+        "type: value_count\n  group-by: [u]\n  condition: {gte: 2, field: ''}",
+        "type: temporal\n  group-by: [w]\n  aliases: {w: {r: ''}}",
+    ];
+    for correlation in correlations {
+        let source = format!(
+            "title: c\ncorrelation:\n  rules: [r]\n  timespan: 1m\n  {correlation}\n{}{}",
+            rule("r"),
+            rule("beside")
+        );
+        let lowered = alone(&source).unwrap();
+        assert_eq!(lowered.gave_up, None, "{correlation}");
+        assert!(lowered.mended.is_empty(), "{:?}", lowered.mended);
+        let module = lowered.module.write();
+        assert_eq!(module.matches(r#""node":"box""#).count(), 1, "{module}");
+        assert_eq!(module.matches(r#""node":"filter""#).count(), 2, "{module}");
+        assert!(
+            module.contains(r#""box":"correlation.group-by""#),
+            "{module}"
         );
     }
 }

@@ -41,7 +41,7 @@ use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
 use crate::made::{says_plan, says_term};
 use crate::session::Session;
 use crate::words::{BoxRows, MissingKey};
-use meets::only_all;
+use meets::{also_all, only_all};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -609,16 +609,37 @@ impl Whole<'_> {
     /// Whether it looks for events near each other rather than counts.
     #[verus_spec(r =>
         ensures
-            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r == (
-                looks_near(*self.of) && fields_of(*self.of).len() == 0),
+            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r
+                == looks_near(*self.of),
     )]
     fn looks_near(&self) -> bool {
-        if self.kind != "temporal" && self.kind != "temporal_ordered" {
+        let ordered = self.kind == "temporal_ordered";
+        if self.kind != "temporal" && !ordered {
             return false;
         }
         match &self.of.condition {
             None => true,
-            Some(of) => of.fields.is_empty() && only_all(of, self.of.rules.len()),
+            Some(of) if ordered => also_all(of, self.of.rules.len()),
+            Some(of) => only_all(of, self.of.rules.len()),
+        }
+    }
+
+    /// The fields that its condition is about, which not every type has.
+    #[verus_spec(r =>
+        ensures
+            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r@
+                == fields_of(*self.of),
+    )]
+    fn fields(&self) -> &[Word] {
+        match &self.of.condition {
+            Some(of)
+                if self.kind != "event_count"
+                    && self.kind != "temporal"
+                    && self.kind != "temporal_ordered" =>
+            {
+                &of.fields
+            }
+            _ => &[],
         }
     }
 

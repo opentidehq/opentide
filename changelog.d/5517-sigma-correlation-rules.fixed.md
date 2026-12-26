@@ -1,0 +1,6 @@
+- **`opentide explain query` reads more Sigma correlations as pySigma does** ([#5517](https://github.com/opentidehq/opentide/issues/5517)). Five kinds of correlation were counted wrong, or were an open question to the product:
+  - A rule named twice in `rules`, by its `id` and its `name` for example, counts once. One event of it no longer meets `gte: 2` in a `temporal`, nor is it added twice in a `value_sum`.
+  - A rule that an alias leaves out is grouped by the field with the alias's own name.
+  - A `field` in the condition of an `event_count`, a `temporal` or a `temporal_ordered` is not read.
+  - A `temporal_ordered` whose condition holds for fewer than all of its rules asks for all of them, in their order.
+  - An empty name in `group-by` leaves only that correlation open, no longer the whole file.

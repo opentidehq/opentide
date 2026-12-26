@@ -77,13 +77,13 @@ impl Whole<'_> {
         while i < aliases.len() {
             if aliases[i].name.text == name.text {
                 return match entry(rules, &aliases[i].fields, &rule.text) {
-                    Some(field) => Ok(field),
-                    None => Err(Not("correlation.aliases", Why::Unresolved)),
+                    Some(field) => named(field),
+                    None => named(&name.text),
                 };
             }
             i += 1;
         }
-        Ok(&name.text)
+        named(&name.text)
     }
 
     /// The field in the rows of a rule. Those of a correlation have its keys, and those of one that
@@ -368,10 +368,7 @@ impl Whole<'_> {
     pub(super) fn inputs(&self, rules: &Names<'_>, inputs: Vec<Plan>) -> Read<Vec<Plan>> {
         let of = self.of;
         let keys = self.keys();
-        let fields = match &of.condition {
-            Some(condition) => once_each(&condition.fields),
-            None => Vec::new(),
-        };
+        let fields = once_each(self.fields());
         proof_decl! {
             let ghost said = rules.said();
             let ghost given = inputs@;
@@ -441,6 +438,19 @@ impl Whole<'_> {
         }
         Ok(made)
     }
+}
+
+/// A field, where it has a name.
+#[verus_spec(r =>
+    ensures
+        r is Ok <==> field@.len() > 0,
+        r matches Ok(found) ==> found@ == field@,
+)]
+fn named(field: &str) -> Read<&str> {
+    if field.is_empty() {
+        return Err(Not("correlation.group-by", Why::Unresolved));
+    }
+    Ok(field)
 }
 
 /// The field of the first of an alias' entries that is for a rule.

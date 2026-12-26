@@ -12,8 +12,9 @@ pub(super) mod read;
 
 #[cfg(verus_keep_ghost)]
 use super::book::{
-    Named, all_documents, are_mains, are_raised, asks_every_event, deep, find_from, is_a_question,
-    is_book, is_lowered, is_own_rule, is_path, stands_for, without_a_rule,
+    Named, all_documents, are_mains, are_raised, asks_every_event, deep, find_from,
+    finds_what_it_says, is_a_question, is_book, is_lowered, is_own_rule, is_path, stands_for,
+    without_a_rule,
 };
 use super::correlation;
 use super::detection::{self, Added};
@@ -23,7 +24,7 @@ use super::detection::{bare, is_file};
 use super::names::files_of;
 use super::names::{Names, filters, nones};
 use super::notes::{Note, left_out, tell_all};
-use super::{boxed, everything};
+use super::{boxed, everything, once};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Plan, Why};
@@ -228,13 +229,42 @@ pub(super) open spec fn goes_on(
                 it.module@.plans["main"@],
                 dialect,
                 own.documents@,
-                super::book::filters_among(all_documents(*own, files_of(others@))),
+                super::book::filters_among(all_documents(own, files_of(others@))),
             )
         } else {
-            is_book(it.module@, dialect, *own, files_of(others@))
+            finds_what_it_says(it.module@, dialect, own, files_of(others@))
         },
 )]
 pub(super) fn file(
+    s: Session<'_>,
+    dialect: Dialect,
+    own: File,
+    others: Vec<(&str, File)>,
+) -> Result<Lowered, Refused> {
+    if detection::alone(&own.documents) {
+        let mut s = s;
+        let filters = filters(&own, &others);
+        let all = each_of(&own.documents);
+        tell_all(&mut s, left_out(&own.documents, &all, &filters));
+        return detection::rules(s, dialect, &own.documents, &filters);
+    }
+    let (own, others) = once::files(own, others);
+    book(s, dialect, &own, &others)
+}
+
+/// The module of a file with a correlation, where each names a rule once.
+#[verus_spec(r =>
+    requires
+        s.named().len() == 0,
+    ensures
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> is_book(
+            it.module@,
+            dialect,
+            *own,
+            files_of(others@),
+        ),
+)]
+fn book(
     s: Session<'_>,
     dialect: Dialect,
     own: &File,
@@ -242,11 +272,6 @@ pub(super) fn file(
 ) -> Result<Lowered, Refused> {
     let mut s = s;
     let filters = filters(own, others);
-    if detection::alone(&own.documents) {
-        let all = each_of(&own.documents);
-        tell_all(&mut s, left_out(&own.documents, &all, &filters));
-        return detection::rules(s, dialect, &own.documents, &filters);
-    }
     let names = Names::new(own, others);
     let mut rules = Rules::new(&names, &filters, dialect);
     let mains = names.mains();

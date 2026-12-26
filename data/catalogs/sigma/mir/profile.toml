@@ -595,21 +595,21 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.rules"]
-code = "A plan with a name for each rule, `rule::<name>`. One that nobody supplied is a box of that name over every event. A name is unique by the specification; of two rules that have it the first is meant, where pySigma takes the last."
+code = "A plan with a name for each rule, `rule::<name>`. One that nobody supplied is a box of that name over every event. A name is unique by the specification; of two rules that have it the first is meant, where pySigma takes the last. A rule that the list names twice, by its id and its name say, counts once: the condition is of \"different event types\", and the schema has the items unique. Only `temporal_ordered`, whose order says something, asks for an event of it again."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#related-rules"
 
 [[row]]
 of = "correlation"
 names = ["correlation.aliases"]
-code = "The key is the field the alias gives for each rule. A rule that an alias of the key leaves out makes the correlation a box."
+code = "The key is the field the alias gives for each rule. A rule that an alias of the key leaves out has the field of the alias's own name, as pySigma renames a field of the rules the alias has and then groups by that name."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#aliases"
 
 [[row]]
 of = "correlation"
 names = ["correlation.group-by"]
-code = "The keys, as texts. Without it all events are together."
+code = "The keys, as texts. Without it all events are together. A key without a name makes the correlation a box."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#grouping"
 
@@ -672,7 +672,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.condition.field"]
-code = "The field whose values are counted or added up."
+code = "The field whose values are counted or added up. The types that count events or rules do not read it, as in pySigma."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count"
 
@@ -735,7 +735,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["temporal_ordered"]
-code = "A `sequence` in the order of `rules`. With a `condition` that less than all rules meet it is a box: nobody says which order is left."
+code = "A `sequence` in the order of `rules`, of all of them also where the `condition` holds for fewer: nobody says which order is left without one, and pySigma's backends for Splunk and EQL ask for each rule before the next. With a `condition` that does not hold for all of them it is a box."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered"
 
