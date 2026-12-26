@@ -43,8 +43,7 @@ use opentide_semantics::unicode::{unicode_lower, unicode_space};
 use opentide_semantics::value::{Record, Text, Value, column, key, keys, listed, one, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    Algorithm, Case, DateCount, DatePart, DateUnit, Dialect, Half, Quotient,
-    Wildcards,
+    Algorithm, Case, DateCount, DatePart, DateUnit, Dialect, Half, Quotient, Wildcards,
 };
 use vstd::prelude::*;
 
