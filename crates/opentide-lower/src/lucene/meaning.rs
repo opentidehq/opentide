@@ -25,8 +25,8 @@ use crate::indexed::{
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, ascii, event, folds_apart, kind, like_word, literal_of, never_in_a_word, odd, past_all,
-    stands_for, unsure, whole_word, worded, words_of,
+    a_word, ascii, bound_of, event, folds_apart, kind, like_word, literal_of, never_in_a_word, odd,
+    odd_address, one_part, past_all, stands_for, unsure, whole_word, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{one_meets, says_so, second, there};
@@ -551,6 +551,9 @@ pub open spec fn equals(
         Kept::Constant if text.contains('*') => boxed(q, ":"@, v, text),
         Kept::Wildcard | Kept::Constant => is_read(q, v, Ty::Text, read(text, quoted, Ty::Text)),
         Kept::Stamp => is_read(q, v, Ty::Time, stamped(text)),
+        // "A network that the index refuses" is a box where the field may be of any
+        // type, as in Kibana's language.
+        Kept::Whole(ty) if ty is Unknown && odd_address(text) => boxed(q, ":"@, v, text),
         Kept::Whole(ty) => is_read(q, v, ty, read(text, quoted, ty)),
         Kept::Rounded | Kept::Other => if quoted {
             phrased(q, v, text, near)
@@ -583,10 +586,6 @@ pub open spec fn plainly_read(text: Text, quoted: bool, ty: Ty) -> Reads {
     Some((of, stands_for(of, ty)))
 }
 
-/// Whether a text is a number that a field of whole numbers may have: one of 32
-/// bits for `integer`.
-pub uninterp spec fn near_enough(text: Text, small: bool) -> bool;
-
 /// Whether a character is a digit from 0 to 9.
 pub open spec fn digit(c: char) -> bool {
     '0' <= c && c <= '9'
@@ -613,9 +612,6 @@ pub uninterp spec fn trimmed(text: Text) -> Text;
 /// The number without the suffix that Java reads after one: `5d`, `5f`.
 pub uninterp spec fn unsuffixed(text: Text) -> Text;
 
-/// Whether a text is an address and a length, whatever that is.
-pub uninterp spec fn network(text: Text) -> bool;
-
 /// Whether a text is "from `now`" or has date math in it.
 pub uninterp spec fn has_maths(text: Text) -> bool;
 
@@ -625,10 +621,9 @@ pub uninterp spec fn loose_in(text: Text) -> Loose;
 /// "The index reads a text as one of the field's type."
 pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {
     match ty {
-        // "A number past those of the field's type finds nothing."
-        Ty::Int | Ty::Long => if past_all(text) || !near_enough(text, ty is Int) || number_in(
-            text,
-        ) is None {
+        // "A number past those of the field's type finds nothing." No field of ECS is
+        // `integer` or `short`, which take more texts than `long` does.
+        Ty::Int | Ty::Long => if past_all(text) || number_in(text) is None {
             None
         } else {
             plainly_read(text, quoted, ty)
@@ -647,7 +642,6 @@ pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {
             None
         },
         Ty::Time => dated(text),
-        Ty::Unknown if odd(text) && network(text) => index_reads(text),
         _ => plainly_read(text, quoted, ty),
     }
 }
@@ -656,17 +650,23 @@ pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {
 /// the index may keep 24 bits of it."
 pub open spec fn fraction(text: Text) -> Reads {
     let plain = unsuffixed(trimmed(text));
-    if digits_in(text) > 6 && number_in(trimmed(text)) is Some {
+    if digits_in(plain) > 6 && number_in(plain) is Some {
         index_reads(text)
     } else if number_in(plain) is Some {
         let of = Written::Text(plain);
         Some((of, beside(of, Ty::Double)))
-    } else if text.contains('x') || text.contains('X') {
-        // Java reads hexadecimal ones too.
+    } else if java_word(text) {
+        // Java reads hexadecimal ones, `Infinity` and `NaN` too.
         index_reads(text)
     } else {
         None
     }
+}
+
+/// Whether a text has a letter of a number that Java reads and `number_in` does
+/// not: the `x` of a hexadecimal one, or the capital of `Infinity` or `NaN`.
+pub open spec fn java_word(text: Text) -> bool {
+    text.contains('x') || text.contains('X') || text.contains('I') || text.contains('N')
 }
 
 /// The same of a time.
@@ -1011,7 +1011,9 @@ pub open spec fn expressed(q: Asked, v: Value, how: Kept, body: Text) -> bool {
             // "A box for a field cut into words, whose words it is asked of."
             Kept::Whole(Ty::Version) | Kept::Words | Kept::Rounded | Kept::Other => asked,
             Kept::Whole(ty) if !(ty is Text || ty is Unknown) => false,
-            Kept::Wildcard if own.len() == 0 => asked,
+            // Such a field finds nothing for most expressions with a `~`, which a
+            // `keyword` one reads as "not".
+            Kept::Wildcard if own.len() == 0 || own.contains('~') => asked,
             Kept::Folded if folds_some(own) => asked,
             _ => match taken(own, q.dialect is Graylog) {
                 // "One that Lucene refuses finds nothing."
@@ -1046,6 +1048,11 @@ pub open spec fn end_of(bound: Bound) -> End {
         },
         within: bound.within,
     }
+}
+
+/// Whether an end is a network that the index refuses.
+pub open spec fn odd_end(end: End) -> bool {
+    end.text matches Some(text) && odd_address(text)
 }
 
 /// Whether an end is none, or of ASCII.
@@ -1110,6 +1117,8 @@ pub open spec fn in_range(q: Asked, name: Text, v: Value, how: Kept, low: End, h
             // "An empty text as an end is a box."
             Some(ty) if (ty is Text || ty is Unknown) && (low.text == Some(Seq::<char>::empty())
                 || high.text == Some(Seq::<char>::empty())) => asked,
+            // So is a range with a network that the index refuses.
+            Some(ty) if ty is Unknown && (odd_end(low) || odd_end(high)) => asked,
             Some(ty) => between(
                 q,
                 name,
@@ -1126,6 +1135,10 @@ pub open spec fn in_range(q: Asked, name: Text, v: Value, how: Kept, low: End, h
 pub open spec fn end_read(how: Kept, ty: Ty, text: Text) -> Reads {
     if how is Stamp {
         stamped(text)
+    } else if ty is Unknown && one_part(text) {
+        // "A version bound of one part" leaves the `version` type open.
+        let of = literal_of(text, false, ty);
+        Some((of, bound_of(of, ty, text)))
     } else {
         read(text, false, ty)
     }

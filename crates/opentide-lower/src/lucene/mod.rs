@@ -52,7 +52,7 @@ use crate::index::{Order, Val, equal, negated, ordered, test};
 use crate::indexed::{Stands, all_stand, is_ranged, itself, stands};
 use crate::kuery::{
     Mapped, ascii, beyond, boxed, boxed_of_event, has_char, indices_are_ecs, is_there, literal,
-    mapped, odd_network, same, sources, words,
+    mapped, odd_address, odd_network, one_part, same, sources, words,
 };
 #[cfg(verus_keep_ghost)]
 use crate::kuery::{lemma_member_of_one, meaning as kibana, reads_all};
@@ -2084,6 +2084,9 @@ impl Lower<'_, '_> {
                 self.is_read(field, Ty::Time, read)
             }
             Kept::Whole(ty) => {
+                if matches!(ty, Ty::Unknown) && odd_address(text) {
+                    return self.asked(":", field, text);
+                }
                 let read = reads(text, quoted, *ty);
                 self.is_read(field, *ty, read)
             }
@@ -2219,7 +2222,7 @@ impl Lower<'_, '_> {
                 }
             }
             Kept::Wildcard => {
-                if empty(&own) {
+                if empty(&own) || has_char(&own, '~') {
                     return self.asked("regexp", field, body);
                 }
             }
@@ -2305,6 +2308,9 @@ impl Lower<'_, '_> {
         };
         // The index moves an end that is an empty text to the next one.
         if matches!(ty, Ty::Text | Ty::Unknown) && (empty_end(low) || empty_end(high)) {
+            return self.asked_range(field, low, high);
+        }
+        if matches!(ty, Ty::Unknown) && (odd_end(low) || odd_end(high)) {
             return self.asked_range(field, low, high);
         }
         let from = ending(how, ty, from_low(low), low);
@@ -3507,6 +3513,18 @@ fn plain_end(bound: &Bound) -> bool {
     }
 }
 
+/// Whether an end is a network that the index refuses.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_end(end_of(*bound)),
+)]
+fn odd_end(bound: &Bound) -> bool {
+    match &bound.text {
+        Some(text) => odd_address(text),
+        None => false,
+    }
+}
+
 /// Whether an end is an empty text.
 #[verus_spec(r =>
     ensures
@@ -3551,10 +3569,36 @@ fn ending(how: &Kept, ty: Ty, order: Order, bound: &Bound) -> Ending {
     };
     let read = if matches!(how, Kept::Stamp) {
         stamp(text)
+    } else if matches!(ty, Ty::Unknown) && one_part(text) {
+        versioned(text)
     } else {
         reads(text, false, ty)
     };
     Some((order, read))
+}
+
+/// A bound of one part beside a field of unknown mapping, which may be a version.
+#[verus_spec(r =>
+    requires
+        kibana::one_part(text@),
+    ensures
+        read_as(r, Some((kibana::literal_of(text@, false, Ty::Unknown), kibana::bound_of(kibana::literal_of(text@, false, Ty::Unknown), Ty::Unknown, text@)))),
+)]
+fn versioned(text: &str) -> Read {
+    let (is, mut readings) = literal(text, false, Ty::Unknown);
+    proof_decl! { let ghost made = readings@; }
+    readings.push(Reading::Version);
+    proof! {
+        let of = kibana::stands_for(kibana::literal_of(text@, false, Ty::Unknown), Ty::Unknown);
+        reveal(stands);
+        assert(all_stand(made, of));
+        assert forall|i: int| 0 <= i < readings@.len() implies stands(#[trigger] readings@[i], of.push(Stands::Version)[i]) by {
+            if i < made.len() {
+                assert(readings@[i] == made[i]);
+            }
+        }
+    }
+    Some((is, readings))
 }
 
 /// Whether a value stands so to an end of a range.
@@ -3658,8 +3702,7 @@ fn number(text: &str) -> Option<(Literal, Vec<Reading>)> {
 fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
     match ty {
         Ty::Int | Ty::Long => {
-            let small = matches!(ty, Ty::Int);
-            if beyond(text) || !near_enough(text, small) || number(text).is_none() {
+            if beyond(text) || number(text).is_none() {
                 return None;
             }
             plainly_read(text, quoted, ty)
@@ -3687,12 +3730,6 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
             Some((is, readings))
         }
         Ty::Time => dated(text),
-        Ty::Unknown => {
-            if odd_network(text) && network(text) {
-                return index_reads(text);
-            }
-            plainly_read(text, quoted, ty)
-        }
         _ => plainly_read(text, quoted, ty),
     }
 }
@@ -3703,15 +3740,22 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
         read_as(r, meaning::fraction(text@)),
 )]
 fn fraction(text: &str) -> Read {
-    let own = trimmed(text);
-    // The index may keep the 24 bits of a `float`.
-    if many_digits(text) && number(&own).is_some() {
-        return index_reads(text);
-    }
-    match number(&unsuffixed(&own)) {
-        Some(it) => Some(it),
+    let plain = unsuffixed(&trimmed(text));
+    match number(&plain) {
+        // The index may keep the 24 bits of a `float`.
+        Some(it) => {
+            if many_digits(&plain) {
+                index_reads(text)
+            } else {
+                Some(it)
+            }
+        }
         None => {
-            if has_char(text, 'x') || has_char(text, 'X') {
+            if has_char(text, 'x')
+                || has_char(text, 'X')
+                || has_char(text, 'I')
+                || has_char(text, 'N')
+            {
                 index_reads(text)
             } else {
                 None
@@ -3771,19 +3815,6 @@ pub(crate) fn many_digits(text: &str) -> bool {
     n > 6
 }
 
-/// Whether a text is a number near those of a field of whole numbers: of 32 bits,
-/// or of 64, past which [`beyond`] looks.
-// unproved(library): a number as std reads it
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::near_enough(text@, small),
-)]
-fn near_enough(text: &str, small: bool) -> bool {
-    text.parse::<f64>()
-        .is_ok_and(|of| !small || of.abs() < 2_147_483_649.0)
-}
-
 /// A text without the blanks around it.
 // unproved(library): what Unicode calls white space
 #[verus_verify(external_body)]
@@ -3806,18 +3837,6 @@ fn unsuffixed(text: &str) -> String {
     let plain = text.strip_suffix(['d', 'D', 'f', 'F']);
     let plain = plain.filter(|t| !t.starts_with("0x"));
     plain.unwrap_or(text).to_owned()
-}
-
-/// Whether a text is an address and a length, whatever that is.
-// unproved(library): an address as std reads it
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::network(text@),
-)]
-fn network(text: &str) -> bool {
-    let at = text.split_once('/').map(|(at, _)| at);
-    at.is_some_and(|at| at.parse::<std::net::IpAddr>().is_ok())
 }
 
 /// Whether a text is from `now`, or has date math in it.
@@ -3899,6 +3918,8 @@ fn grouped(body: &str) -> Option<String> {
 }
 
 /// What Lucene does with an expression, in the release under Graylog or the one now.
+/// Both read `~` as "not", the one now as Elasticsearch asks it
+/// (`DEPRECATED_COMPLEMENT`), as the module does.
 // unproved(vendor): `opentide_lucene::regexp` is held to Lucene's own answers
 #[verus_verify(external_body)]
 #[verus_spec(r =>
@@ -3969,8 +3990,8 @@ mod tests {
     use opentide_lucene::Dialect;
 
     use super::{
-        Loose, Schemed, Taken, begins, has_maths, held, is_wildcard, iso, loose, lowered,
-        near_enough, network, parsed, profile, schemed, taken, tell, trimmed, unsuffixed,
+        Loose, Schemed, Taken, begins, has_maths, held, is_wildcard, iso, loose, lowered, parsed,
+        profile, schemed, taken, tell, trimmed, unsuffixed,
     };
     use crate::seal::{Connective, Place};
     use crate::session::{Refused, Session};
@@ -4036,6 +4057,15 @@ mod tests {
         assert!(matches!(taken("(abc){1,5000}", false), Taken::Yes));
     }
 
+    /// `~` is the complement of what follows it, as the module reads it.
+    #[test]
+    fn a_complement_is_taken_in_both_releases() {
+        for old in [true, false] {
+            assert!(matches!(taken("~(foo)", old), Taken::Yes));
+            assert!(matches!(taken("a~", old), Taken::No));
+        }
+    }
+
     #[test]
     fn the_schema_says_how_graylog_keeps_a_field() {
         assert!(matches!(schemed("source_ip"), Schemed::Plain));
@@ -4052,18 +4082,6 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_number_field_takes_what_is_near_its_numbers() {
-        for near in ["2147483647", "-2147483648.9", "1.5", "1e3"] {
-            assert!(near_enough(near, true), "{near}");
-        }
-        for far in ["2147483649", "-2147483649", "abc", ""] {
-            assert!(!near_enough(far, true), "{far}");
-        }
-        assert!(near_enough("2147483649", false));
-        assert!(!near_enough("abc", false));
-    }
-
-    #[test]
     fn java_reads_a_suffix_after_a_number() {
         assert_eq!(trimmed(" 1.5\t"), "1.5");
         for (text, number) in [
@@ -4074,16 +4092,6 @@ mod tests {
             ("1dd", "1d"),
         ] {
             assert_eq!(unsuffixed(text), number, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_network_is_an_address_and_anything() {
-        for of in ["10.0.0.0/8", "10.0.0.0/99", "::1/", "::1/a/b"] {
-            assert!(network(of), "{of}");
-        }
-        for not in ["10.0.0.0", "10.0.0/8", "a/8", ""] {
-            assert!(!network(not), "{not}");
         }
     }
 

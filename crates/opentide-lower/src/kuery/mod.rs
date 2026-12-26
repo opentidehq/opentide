@@ -2685,7 +2685,7 @@ pub(crate) fn beyond(text: &str) -> bool {
     ensures
         r == meaning::one_part(text@),
 )]
-fn one_part(text: &str) -> bool {
+pub(crate) fn one_part(text: &str) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
             iter.seq() == text@,
@@ -2708,7 +2708,7 @@ fn one_part(text: &str) -> bool {
     ensures
         r == meaning::odd_address(text@),
 )]
-fn odd_address(text: &str) -> bool {
+pub(crate) fn odd_address(text: &str) -> bool {
     odd_network(text)
         && text
             .split_once('/')
