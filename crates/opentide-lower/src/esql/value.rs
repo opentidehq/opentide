@@ -134,6 +134,8 @@ impl Ty {
 }
 
 /// A term, its type, and whether it is never a list.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Val {
     /// The term.
     pub term: Term,

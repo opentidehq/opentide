@@ -14,6 +14,8 @@ mod compared;
 mod condition;
 mod dates;
 mod expr;
+#[cfg(verus_keep_ghost)]
+mod fits;
 mod lists;
 mod matched;
 #[cfg(verus_keep_ghost)]
@@ -1084,4 +1086,24 @@ fn plan_is_at(plan: &Plan) -> bool {
 
 fn stats_list(of: Term, ty: Ty) -> Term {
     expr::some_of_it(of, ty).term
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lowers, profile};
+    use crate::told::filled::{is_tidy, is_tidy_test};
+
+    /// What the proof takes of the profile's data (`fits::rows_hold`).
+    #[test]
+    fn each_row_that_is_a_term_or_a_test_is_tidy_and_takes_nothing() {
+        for (of, name, row) in profile().rows() {
+            let tidy = match &row.lowers {
+                Lowers::Term(template) => is_tidy(template),
+                Lowers::Test(template) => is_tidy_test(template),
+                _ => continue,
+            };
+            assert!(tidy, "{of} {name}");
+            assert!(row.takes.is_empty() && row.absent.is_none(), "{of} {name}");
+        }
+    }
 }

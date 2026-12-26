@@ -6,6 +6,7 @@ use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
 use opentide_esql::reading::{Expr, Says};
 use opentide_mir::Kind as Is;
+use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
 use super::same::same;
@@ -18,6 +19,8 @@ use crate::session::Session;
 use crate::words::{Depends, OnFailure, Repeats, Truth};
 
 /// A column of the query: the module's name for it, and what is known of it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     /// Its name in the module's rows.
@@ -40,6 +43,8 @@ impl Column {
 }
 
 /// The columns at one point of a pipeline.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -59,8 +64,10 @@ pub struct Env {
 }
 
 /// The columns the query has named, each name once.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
-pub struct Columns(Vec<(String, Column)>);
+pub struct Columns(pub(super) Vec<(String, Column)>);
 
 impl Columns {
     /// Where a name is.
@@ -146,6 +153,8 @@ impl Env {
 }
 
 /// How the values of a column are ranked.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Rank {
     /// By their own order.
     Own,
@@ -167,6 +176,8 @@ impl Rank {
 }
 
 /// The aggregates of one `STATS`, while its expressions are read.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Aggs {
     /// Those found so far.
     pub made: Vec<Aggregate>,
@@ -179,6 +190,8 @@ pub struct Aggs {
 }
 
 /// One lowering of an ES|QL query.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Lower<'q> {
     /// The draft.
     pub s: Session<'q>,
@@ -201,6 +214,8 @@ pub struct Lower<'q> {
 }
 
 /// Where a part stands, as far as the engine reads it by that.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stands {
     /// Whether it is in a condition that chooses rows.

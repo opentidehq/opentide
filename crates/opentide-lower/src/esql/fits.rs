@@ -1,0 +1,449 @@
+//! The contracts of ES|QL's lowering: when a question of [`meaning`] belongs to
+//! a place of the lowering, and what a term or a predicate made there has to be.
+//!
+//! A function that gives a [`Val`] for an expression keeps [`gives_expr`]. One
+//! that gives a [`Predicate`] for a condition keeps [`truth_of`]. Both say
+//! [`keeps`] of the lowering's state. Each holds for every question, world and
+//! scope that [`fits`] the state, and for an expression that is [`covered`].
+//!
+//! [`covered`] leaves out each part where the meaning and the lowering are known
+//! to differ. Each `agrees_…` here is one of those, and a proof that finds
+//! another adds it there.
+//!
+//! Only ghost code: a normal build has none of it.
+//!
+//! [`meaning`]: super::meaning
+
+use opentide_esql::reading::{Call, Expr, Says};
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::Scope;
+use opentide_semantics::formed::admits;
+use opentide_semantics::json as formal;
+use opentide_semantics::meaning::World;
+use opentide_semantics::text::{digits_value, leading};
+use opentide_semantics::truth::{Truth, not};
+use opentide_semantics::value::{Text, Value};
+use vstd::prelude::*;
+
+use super::expr;
+use super::expr::{Lower, Stands};
+use super::meaning::{self, Asked};
+use super::value::{Ty, Val};
+use crate::form::{Predicate, Term, Value as _};
+use crate::made::plainly;
+use crate::told::filled::{stays_truth, stays_worth, tidy, tidy_test};
+use crate::told::second;
+
+verus! {
+
+// The state -----------------------------------------------------------------------
+/// What is known of one column.
+pub(super) open spec fn column_of(c: expr::Column) -> meaning::Column {
+    meaning::Column { stored: c.stored@, ty: c.ty, single: c.one }
+}
+
+/// The columns of a list, the first of a name being the one that counts.
+pub(super) open spec fn known_of(list: Seq<(String, expr::Column)>) -> Map<Text, meaning::Column>
+    decreases list.len(),
+{
+    if list.len() == 0 {
+        Map::empty()
+    } else {
+        known_of(list.drop_first()).insert(list[0].0@, column_of(list[0].1))
+    }
+}
+
+/// The columns of the lowering as the meaning knows them.
+pub(super) open spec fn cols_of(env: expr::Env) -> meaning::Columns {
+    meaning::Columns {
+        known: known_of(env.columns.0@),
+        open: env.open,
+        ecs: env.open && env.ecs,
+        clock: env.clock,
+    }
+}
+
+/// What a lowering of a part leaves as it was: all that [`fits`] reads.
+pub(super) open spec fn keeps(before: Lower<'_>, after: Lower<'_>) -> bool {
+    &&& after.env == before.env
+    &&& after.aggs == before.aggs
+    &&& after.text@ == before.text@
+}
+
+/// Whether a column is said to hold no list.
+pub(super) open spec fn said_single(cols: meaning::Columns, name: Text) -> bool {
+    if cols.known.contains_key(name) {
+        cols.known[name].single
+    } else {
+        name == "@timestamp"@ && cols.clock
+    }
+}
+
+/// A column that is said to hold no list holds none in the row.
+pub(super) open spec fn singles_hold(q: Asked) -> bool {
+    forall|name: Text|
+        said_single(q.cols, name) ==> !(#[trigger] meaning::read(q, name) is List)
+}
+
+/// What the profile's data is taken to be: each row that is a term or a test is
+/// one that [`crate::told::filled`] covers. A test of the profile reads them
+/// all.
+pub(super) open spec fn rows_hold() -> bool {
+    forall|of: Text, name: Text|
+        if meaning::row_is_test(of, name) {
+            tidy_test(#[trigger] meaning::row_of(of, name))
+        } else {
+            tidy(meaning::row_of(of, name))
+        }
+}
+
+/// Whether a question, a world and a scope are those of the lowering's state. It
+/// reads nothing of the scope but its row, so it stays in the body of a
+/// `list_map`, where the elements differ.
+pub(super) open spec fn fits(l: Lower<'_>, q: Asked, w: World, at: Scope) -> bool {
+    &&& admits(w.module, w.env)
+    // Beside aggregates only the keys are columns, which `meaning` does not say.
+    &&& l.aggs is None
+    &&& q.env == w.env
+    &&& q.own == w.module.tokenizers
+    &&& q.now == w.run.now
+    &&& q.text == l.text@
+    &&& q.row == at.row
+    &&& q.cols == cols_of(l.env)
+    &&& singles_hold(q)
+    &&& rows_hold()
+}
+
+// Walking an expression -------------------------------------------------------------
+/// Whether something holds of an expression and of every part of it.
+pub(super) open spec fn everywhere(of: Expr, f: spec_fn(Expr) -> bool) -> bool
+    decreases of,
+{
+    &&& f(of)
+    &&& match of.says {
+        Says::List(items) => forall|i: int|
+            0 <= i < items@.len() ==> everywhere((#[trigger] items@[i]).1, f),
+        Says::Minus(x) => everywhere(*x, f),
+        Says::Cast(x, _) => everywhere(*x, f),
+        Says::Not(x) => everywhere(*x, f),
+        Says::IsNull(x, _) => everywhere(*x, f),
+        Says::Chain(first, rest) => everywhere(*first, f) && forall|i: int|
+            0 <= i < rest@.len() ==> everywhere((#[trigger] rest@[i]).1, f),
+        Says::Call(c) => forall|i: int|
+            0 <= i < c.args@.len() ==> everywhere(#[trigger] c.args@[i], f),
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> everywhere(#[trigger] parts@[i], f),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> everywhere(#[trigger] parts@[i], f),
+        Says::Compare(_, left, right) => everywhere(*left, f) && everywhere(*right, f),
+        Says::In(x, _, values) => everywhere(*x, f) && forall|i: int|
+            0 <= i < values@.len() ==> everywhere(#[trigger] values@[i], f),
+        Says::InQuery(x, _, _) => everywhere(*x, f),
+        Says::InTuples(operands, _) => forall|i: int|
+            0 <= i < operands@.len() ==> everywhere(#[trigger] operands@[i], f),
+        Says::Like(like) => everywhere(*like.of, f) && forall|i: int|
+            0 <= i < like.patterns@.len() ==> everywhere(#[trigger] like.patterns@[i], f),
+        Says::Match(field, asked) => everywhere(*field, f) && everywhere(*asked, f),
+        _ => true,
+    }
+}
+
+// Where the two differ: types -----------------------------------------------------
+/// A chain: no operand is `null`, whose type the lowering leaves to the other,
+/// and no step adds a span to what has no known type, which the lowering then
+/// takes for a date.
+pub(super) open spec fn agrees_chain_types(cols: meaning::Columns, of: Expr) -> bool {
+    of.says matches Says::Chain(first, rest) ==> forall|i: int|
+        0 <= i < rest@.len() ==> {
+            let before = #[trigger] meaning::chain_type(cols, of, i as nat);
+            let next = meaning::type_of(cols, rest@[i].1);
+            &&& !(before is Null) && !(next is Null)
+            &&& !(before is Unknown && next is Span)
+        }
+}
+
+/// `-2147483648` is an `integer` to the lowering and a `long` here.
+pub(super) open spec fn agrees_minus_types(of: Expr) -> bool {
+    of.says matches Says::Minus(x) ==> (x.says matches Says::Number(s) ==> digits_value(s@)
+        != 0x8000_0000)
+}
+
+/// Whether the lowering gives an expression the type that `meaning` does.
+pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
+    everywhere(of, |e: Expr| agrees_chain_types(cols, e) && agrees_minus_types(e))
+}
+
+// Where the two differ: values ----------------------------------------------------
+/// A type that arithmetic is the engine's to do with.
+pub(super) open spec fn uncomputed(t: Ty) -> bool {
+    t is Other || t is Ip || t is Version || t is Vector || t is Summary
+}
+
+/// A chain: no step adds months, which the lowering asks of the engine by their
+/// text, and no operand is of a type whose arithmetic it asks of the engine.
+pub(super) open spec fn agrees_chain(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Chain(first, rest) ==> forall|i: int|
+        0 <= i < rest@.len() ==> {
+            let next = (#[trigger] rest@[i]).1;
+            &&& !(meaning::span_of(next) matches Some(meaning::Span::Months(_)))
+            &&& !(meaning::span_of(next) matches Some(meaning::Span::Years(_)))
+            &&& !uncomputed(meaning::chain_type(q.cols, of, i as nat))
+            &&& !uncomputed(meaning::type_of(q.cols, next))
+        }
+}
+
+/// `-x`: a duration is negated as a number only where the query writes the span,
+/// and a text that writes a span is none here.
+pub(super) open spec fn agrees_minus(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Minus(x) ==> !(x.says is Text) && (meaning::value(q, *x) is Duration
+        ==> x.says is Interval)
+}
+
+/// A span of months or years is a text here and a box to the lowering.
+pub(super) open spec fn agrees_interval(of: Expr) -> bool {
+    of.says is Interval ==> !(meaning::span_literal(of) matches Some(meaning::Span::Months(_)))
+        && !(meaning::span_literal(of) matches Some(meaning::Span::Years(_)))
+}
+
+/// A number that no `long` and no finite `double` holds is asked of the engine.
+pub(super) open spec fn agrees_number(of: Expr) -> bool {
+    of.says matches Says::Number(s) ==> {
+        &&& !(meaning::written_number(s@, false) is Missing)
+        &&& !(s@.len() > 0 && leading(s@) == s@.len() && digits_value(s@)
+            > 0x7fff_ffff_ffff_ffff)
+    }
+}
+
+/// Whether a function is one of some that give a whole argument as it is.
+pub(super) open spec fn rounds(name: Text) -> bool {
+    name == "ceil"@ || name == "floor"@ || name == "round"@
+}
+
+/// `MV_MIN` and `MV_MAX` of what has no order of its own are the engine's, and
+/// the lowering gives a rounding of a whole literal as that literal, which the
+/// function around it then takes as written.
+pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> {
+        &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
+            let t = meaning::type_of(q.cols, c.args@[0]);
+            &&& !(t is Ip) && !(t is Version)
+            &&& t is Unknown ==> !second(q.env, meaning::mapping_id(q, c.args@[0]))
+        }
+        &&& forall|i: int|
+            0 <= i < c.args@.len() ==> ((#[trigger] c.args@[i]).says matches Says::Call(inner)
+                ==> !(rounds(inner.name@) && inner.args@.len() > 0 && meaning::row_free(
+                inner.args@[0],
+            )))
+    }
+}
+
+/// An `OR`: the lowering reads two comparisons of one operand as one `IN` where
+/// they are written `==`, whatever their texts, and no `IN` and no pattern.
+pub(super) open spec fn agrees_any(of: Expr) -> bool {
+    of.says matches Says::Any(parts) ==> forall|i: int, j: int|
+        0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && (#[trigger] meaning::cased_test(
+            parts@[i],
+        )) is Some && (#[trigger] meaning::cased_test(parts@[j])) is Some
+            && (meaning::cased_test(parts@[i])->0).0 == (meaning::cased_test(parts@[j])->0).0 ==> {
+            &&& parts@[i].says is Compare && parts@[j].says is Compare
+            &&& (meaning::cased_test(parts@[i])->0).1 != (meaning::cased_test(parts@[j])->0).1
+        }
+}
+
+/// Where rows are chosen: the lowering takes an `AND` for null where a part is
+/// written `null`, and drops no part of an `OR`, where `meaning` asks whether a
+/// part is null for every row.
+pub(super) open spec fn agrees_choosing(q: Asked, of: Expr) -> bool {
+    &&& of.says matches Says::All(parts) ==> (exists|i: int|
+        0 <= i < parts@.len() && meaning::null_for_all(q, #[trigger] parts@[i])) == (exists|i: int|
+        0 <= i < parts@.len() && (#[trigger] parts@[i]).says is Null)
+    &&& of.says matches Says::Any(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> !meaning::null_for_all(q, #[trigger] parts@[i])
+}
+
+/// Whether the lowering gives this expression what `meaning` does, where it
+/// stands among the conditions that choose rows or not.
+pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
+    &&& typed(q.cols, of)
+    &&& everywhere(
+        of,
+        |e: Expr|
+            {
+                &&& agrees_chain(q, e)
+                &&& agrees_minus(q, e)
+                &&& agrees_interval(e)
+                &&& agrees_number(e)
+                &&& agrees_call(q, e)
+                &&& agrees_any(e)
+                &&& choosing ==> agrees_choosing(q, e)
+            },
+    )
+}
+
+// Where a part stands ---------------------------------------------------------------
+/// Whether a value reads the same where it stands. A condition inside a value
+/// is read as one that stands there, and `meaning` gives a value what its parts
+/// hold.
+pub(super) open spec fn steady(q: Asked, stands: Stands, of: Expr) -> bool {
+    everywhere(
+        of,
+        |e: Expr|
+            {
+                &&& stands.choosing ==> meaning::filtered(q, e) == meaning::holds(q, e)
+                &&& stands.several && e.says is Compare ==> meaning::computed_equals(q, e)
+                    == meaning::holds(q, e)
+            },
+    )
+}
+
+/// The same for the values under a condition.
+pub(super) open spec fn steady_under(q: Asked, stands: Stands, of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> steady_under(q, stands, #[trigger] parts@[i]),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> steady_under(q, stands, #[trigger] parts@[i]),
+        Says::Not(x) => steady_under(q, stands, *x),
+        Says::Compare(_, left, right) => steady(q, stands, *left) && steady(q, stands, *right),
+        Says::In(x, _, values) => steady(q, stands, *x) && forall|i: int|
+            0 <= i < values@.len() ==> steady(q, stands, #[trigger] values@[i]),
+        Says::InQuery(x, _, _) => steady(q, stands, *x),
+        Says::InTuples(operands, _) => forall|i: int|
+            0 <= i < operands@.len() ==> steady(q, stands, #[trigger] operands@[i]),
+        Says::IsNull(x, _) => steady(q, stands, *x),
+        Says::Like(like) => steady(q, stands, *like.of) && forall|i: int|
+            0 <= i < like.patterns@.len() ==> steady(q, stands, #[trigger] like.patterns@[i]),
+        Says::Match(field, asked) => steady(q, stands, *field) && steady(q, stands, *asked),
+        _ => steady(q, stands, of),
+    }
+}
+
+/// What the predicate of a condition says, by where it stands: the truth of a
+/// `WHERE`, of one comparison of several, or of the condition itself. One right
+/// under a `NOT` gives what the `not` of it gives back, which `AND`, `OR` and
+/// `NOT` do not heed.
+pub(super) open spec fn said_of(q: Asked, of: Expr, stands: Stands) -> Truth {
+    if stands.under_not && !(of.says is All || of.says is Any || of.says is Not) {
+        not(meaning::negation_truth(q, of))
+    } else if stands.several && (of.says is Compare || of.says is In || of.says is Like)
+        && meaning::cased_test(of) is Some {
+        meaning::computed_equals(q, of)
+    } else if stands.choosing {
+        meaning::filtered(q, of)
+    } else {
+        meaning::holds(q, of)
+    }
+}
+
+// What a lowering gives -------------------------------------------------------------
+/// The constant a term is.
+pub(super) open spec fn const_of(of: Term) -> Option<formal::Json> {
+    get(of.formal(), "const"@)
+}
+
+/// The text the query writes that a value is.
+pub(super) open spec fn text_of(of: Val) -> Option<Text> {
+    match const_of(of.term) {
+        Some(formal::Json::Str(s)) => if of.ty is Text {
+            Some(s)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The whole number the query writes that a value is.
+pub(super) open spec fn int_of(of: Val) -> Option<int> {
+    match const_of(of.term) {
+        Some(formal::Json::Int(n)) => Some(n),
+        _ => None,
+    }
+}
+
+/// The name of the column that a term reads and is nothing but.
+pub(super) open spec fn column_in(of: Term) -> Option<Text> {
+    match get(of.formal(), "field"@) {
+        Some(formal::Json::Str(name)) => Some(name),
+        _ => None,
+    }
+}
+
+/// The whole number that an expression writes, `-` before it or not.
+pub(super) open spec fn whole_literal(of: Expr) -> Option<int> {
+    match of.says {
+        Says::Number(s) => match meaning::written_number(s@, false) {
+            Value::Int(n) => Some(n),
+            _ => None,
+        },
+        Says::Minus(x) => match x.says {
+            Says::Number(s) => match meaning::written_number(s@, true) {
+                Value::Int(n) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What the lowering knows of a value beside its term, as far as `meaning` asks
+/// what the query writes: a text, a whole number, and the column of an operand
+/// whose type only the mapping says.
+pub(super) open spec fn shaped(cols: meaning::Columns, r: Val, of: Expr) -> bool {
+    &&& r.ty == meaning::type_of(cols, of)
+    &&& r.one ==> meaning::single(cols, of)
+    &&& text_of(r) == meaning::text_literal(of)
+    &&& int_of(r) == whole_literal(of)
+    &&& r.ty is Unknown ==> column_in(r.term) == match of.says {
+        Says::Name(Some(n)) => Some(meaning::stored(cols, n@)),
+        _ => None,
+    }
+}
+
+/// The value of an expression, at every place of the state that reads it the
+/// same.
+pub(super) open spec fn worth_of(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) ==> {
+            &&& stays_worth(w, r.term, at, meaning::value(q, of))
+            &&& r.one ==> !(meaning::value(q, of) is List)
+        }
+}
+
+/// The contract of a function that gives the value of an expression.
+pub(super) open spec fn gives_expr(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
+    &&& typed(cols_of(l.env), of) ==> shaped(cols_of(l.env), r, of)
+    &&& plainly(r.term.formal())
+    &&& worth_of(l, r, of, stands)
+}
+
+/// The contract of a function that gives the predicate of a condition.
+pub(super) open spec fn truth_of(l: Lower<'_>, r: Predicate, of: Expr, stands: Stands) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, said_of(q, of, stands))]
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
+            ==> stays_truth(w, r, at, said_of(q, of, stands))
+}
+
+/// Whether an expression is the call of a function with these arguments.
+pub(super) open spec fn calls(of: Expr, name: Text, args: Seq<Expr>) -> bool {
+    of.says matches Says::Call(c) && c.name@ == name && c.args@ == args
+}
+
+/// The contract of a function that gives the value of a call, told by its name
+/// and arguments.
+pub(super) open spec fn gives_call(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+) -> bool {
+    forall|of: Expr| #[trigger] calls(of, name, args) ==> gives_expr(l, r, of, stands)
+}
+
+} // verus!

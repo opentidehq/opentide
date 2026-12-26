@@ -45,6 +45,8 @@ use opentide_semantics::digest::hash;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
     date_diff, date_part, different, extreme, rewritten, sorted, trimmed_start,
 };
@@ -77,6 +79,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{row_truth, row_value};
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, plain, second, there};
 
@@ -136,10 +140,31 @@ pub ghost enum Span {
 }
 
 // What only data says ------------------------------------------------------------
+/// The expression that the profile's row of a function or an operator writes,
+/// where it is a `term` or a `test`: what `data/catalogs/esql/mir/` has. `of` is
+/// `function` or `operator`.
+pub uninterp spec fn row_of(of: Text, name: Text) -> formal::Json;
+
+/// Whether that row is a `test`.
+pub uninterp spec fn row_is_test(of: Text, name: Text) -> bool;
+
 /// What a function or an operator gives whose row of the profile is a `term` or a
-/// `test`, for these values of its arguments: the row is the definition, and that
-/// it is filled as written is proved elsewhere. `of` is `function` or `operator`.
-pub uninterp spec fn by_row(e: Env, now: int, of: Text, name: Text, args: Seq<Value>) -> Value;
+/// `test`, for these values of its arguments: the row is the definition, read as
+/// [`crate::told::filled`] reads it.
+pub open spec fn by_row(
+    e: Env,
+    own: Map<Text, Text>,
+    now: int,
+    of: Text,
+    name: Text,
+    args: Seq<Value>,
+) -> Value {
+    if row_is_test(of, name) {
+        as_value(row_truth(e, own, now, row_of(of, name), args))
+    } else {
+        row_value(e, own, now, row_of(of, name), args)
+    }
+}
 
 /// The type ECS gives a field; `Unknown` where ECS has no field of this name,
 /// and where it gives `date_nanos`.
@@ -181,7 +206,7 @@ pub open spec fn boxed(q: Asked, name: Text, args: Seq<Value>) -> Value {
 /// What a row of the profile that is a term or a test gives, `of` a function or
 /// an operator. Every such row is read here.
 pub open spec fn of_row(q: Asked, of: Text, name: Text, args: Seq<Value>) -> Value {
-    by_row(q.env, q.now, of, name, args)
+    by_row(q.env, q.own, q.now, of, name, args)
 }
 
 /// What the engine is asked of a part that has no meaning here: a part too deep
