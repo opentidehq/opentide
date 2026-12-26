@@ -302,9 +302,24 @@ pub open spec fn leading(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `"by" leading? ","* by_field by_rest`, at the `by`; `tstats` has the options that lead.
-pub open spec fn by_clause(t: Seq<Tok>, i: int, chart: bool, options_lead: bool) -> Option<int>
+/// `","* by_field by_rest`, what `by` groups by.
+pub open spec fn by_fields(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
     decreases left(t, i), 23nat,
+{
+    let c = comma_run(t, i);
+    if c < i {
+        None
+    } else {
+        match onward(i, by_field(t, c)) {
+            Some(e) => by_rest(t, e, chart),
+            None => None,
+        }
+    }
+}
+
+/// `"by" leading? by_fields`, at the `by`; `tstats` has the options that lead.
+pub open spec fn by_clause(t: Seq<Tok>, i: int, chart: bool, options_lead: bool) -> Option<int>
+    decreases left(t, i), 24nat,
 {
     let start = if options_lead {
         leading(t, i + 1)
@@ -312,20 +327,14 @@ pub open spec fn by_clause(t: Seq<Tok>, i: int, chart: bool, options_lead: bool)
         Some(i + 1)
     };
     match onward(i, start) {
-        Some(j) => match onward(i, Some(comma_run(t, j))) {
-            Some(c) => match onward(i, by_field(t, c)) {
-                Some(e) => by_rest(t, e, chart),
-                None => None,
-            },
-            None => None,
-        },
+        Some(j) => by_fields(t, j, chart),
         None => None,
     }
 }
 
 /// `("by" ...)?`.
 pub open spec fn grouped(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
-    decreases left(t, i), 24nat,
+    decreases left(t, i), 25nat,
 {
     if keyword(t, i, "by"@) {
         by_clause(t, i, chart, false)
@@ -334,29 +343,35 @@ pub open spec fn grouped(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
     }
 }
 
-/// `("over" ","* by_field options)? ("by" ...)?`: the field of `over` is no `by`.
-pub open spec fn clauses(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
+/// `"over" ","* by_field options`, at the `over`, whose field is no `by`.
+pub open spec fn over_clause(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 25nat,
 {
-    if !keyword(t, i, "over"@) {
-        grouped(t, i, chart)
-    } else {
         let j = comma_run(t, i + 1);
         if keyword(t, j, "by"@) || j < i {
             None
         } else {
             match onward(i, by_field(t, j)) {
                 Some(e) => match options(t, e, false) {
-                    Some((o, _)) => if i <= o {
-                        grouped(t, o, chart)
-                    } else {
-                        None
-                    },
+                    Some((o, _)) => Some(o),
                     None => None,
                 },
                 None => None,
             }
         }
+}
+
+/// `over_clause? ("by" ...)?`.
+pub open spec fn clauses(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
+    decreases left(t, i), 26nat,
+{
+    if keyword(t, i, "over"@) {
+        match onward(i, over_clause(t, i)) {
+            Some(e) => grouped(t, e, chart),
+            None => None,
+        }
+    } else {
+        grouped(t, i, chart)
     }
 }
 
@@ -395,9 +410,25 @@ pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `"where" options (aggregate limit options)?`, at the `where`: options alone will do.
-pub open spec fn chart_where(t: Seq<Tok>, i: int) -> Option<int>
+/// `aggregate limit options`.
+pub open spec fn picked(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 23nat,
+{
+    match onward(i, subject(t, i)) {
+        Some(s) => match onward(i, limit(t, s)) {
+            Some(l) => match options(t, l, false) {
+                Some((e, _)) => Some(e),
+                None => None,
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// `"where" options picked?`, at the `where`: options alone will do.
+pub open spec fn chart_where(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 24nat,
 {
     match options(t, i + 1, false) {
         Some((j, any)) => if j < i {
@@ -405,16 +436,7 @@ pub open spec fn chart_where(t: Seq<Tok>, i: int) -> Option<int>
         } else if any && stage_end(t, j) {
             Some(j)
         } else {
-            match subject(t, j) {
-                Some(s) => match onward(i, limit(t, s)) {
-                    Some(l) => match options(t, l, false) {
-                        Some((e, _)) => Some(e),
-                        None => None,
-                    },
-                    None => None,
-                },
-                None => None,
-            }
+            picked(t, j)
         },
         None => None,
     }
@@ -469,30 +491,37 @@ pub open spec fn aggregates(
     }
 }
 
-/// `"stats" (aggregates clauses where?)?`, at the command: of the chart family (`chart`,
-/// `timechart`), `geostats`, or neither (`stats`, which alone takes no arguments at all).
-pub open spec fn stats_command(t: Seq<Tok>, i: int, chart: bool, geo: bool) -> Option<int>
-    decreases left(t, i), 27nat,
+/// `aggregates clauses where?`.
+pub open spec fn stats_arguments(t: Seq<Tok>, i: int, chart: bool, geo: bool) -> Option<int>
+    decreases left(t, i), 28nat,
 {
     let groups = !chart && !geo;
-    if groups && stage_end(t, i + 1) {
+    match aggregates(t, i, chart, groups, false, false) {
+        Some((a, any, some)) => if a < i || !(any || groups && keyword(t, a, "by"@) || geo && some) {
+            None
+        } else {
+            match onward(i, clauses(t, a, chart)) {
+                Some(e) => if chart && keyword(t, e, "where"@) {
+                    chart_where(t, e)
+                } else {
+                    Some(e)
+                },
+                None => None,
+            }
+        },
+        None => None,
+    }
+}
+
+/// `"stats" arguments?`, at the command: of the chart family (`chart`, `timechart`), `geostats`, or
+/// neither (`stats`, which alone takes no arguments at all).
+pub open spec fn stats_command(t: Seq<Tok>, i: int, chart: bool, geo: bool) -> Option<int>
+    decreases left(t, i), 29nat,
+{
+    if !chart && !geo && stage_end(t, i + 1) {
         Some(i + 1)
     } else {
-        match aggregates(t, i + 1, chart, groups, false, false) {
-            Some((a, any, some)) => if a < i || !(any || groups && keyword(t, a, "by"@) || geo && some) {
-                None
-            } else {
-                match onward(i, clauses(t, a, chart)) {
-                    Some(e) => if chart && keyword(t, e, "where"@) {
-                        chart_where(t, e)
-                    } else {
-                        Some(e)
-                    },
-                    None => None,
-                }
-            },
-            None => None,
-        }
+        stats_arguments(t, i + 1, chart, geo)
     }
 }
 
@@ -620,7 +649,7 @@ pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `("by" ...)?`, with the options that may lead in `tstats`.
 pub open spec fn tstats_by(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 24nat,
+    decreases left(t, i), 25nat,
 {
     if keyword(t, i, "by"@) {
         by_clause(t, i, false, true)
@@ -629,24 +658,38 @@ pub open spec fn tstats_by(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `"tstats" preamble measures preamble model filtered by?`, at the command.
+/// `preamble measures preamble`, what a `tstats` counts.
+pub open spec fn counted(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 27nat,
+{
+    match onward(i, preamble(t, i)) {
+        Some(a) => match onward(i, measures(t, a, false)) {
+            Some(b) => preamble(t, b),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// `model filtered by?`, where a `tstats` counts.
+pub open spec fn narrowed(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 27nat,
+{
+    match onward(i, model(t, i)) {
+        Some(d) => match onward(i, filtered(t, d)) {
+            Some(e) => tstats_by(t, e),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// `"tstats" counted narrowed`, at the command.
 pub open spec fn tstats_command(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 28nat,
 {
-    match onward(i, preamble(t, i + 1)) {
-        Some(a) => match onward(i, measures(t, a, false)) {
-            Some(b) => match onward(i, preamble(t, b)) {
-                Some(c) => match onward(i, model(t, c)) {
-                    Some(d) => match onward(i, filtered(t, d)) {
-                        Some(e) => tstats_by(t, e),
-                        None => None,
-                    },
-                    None => None,
-                },
-                None => None,
-            },
-            None => None,
-        },
+    match onward(i, counted(t, i + 1)) {
+        Some(c) => narrowed(t, c),
         None => None,
     }
 }

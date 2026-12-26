@@ -176,6 +176,7 @@ pub(super) fn leaf(p: &mut Parser<'_>, node: K, kind: K) -> CompletedMarker {
         r != K::EOF && r != K::ERROR ==> p@.live() && g::on(p@.toks, p@.pos + n, r),
 )]
 pub(super) fn kind(p: &Parser<'_>, n: usize) -> K {
+    proof! { reveal(lexed); }
     let kind = K::from_raw(p.nth(n));
     proof! {
         lemma_kinds();
@@ -194,6 +195,7 @@ pub(super) fn kind(p: &Parser<'_>, n: usize) -> K {
         !r ==> p@.cut() || !g::on(p@.toks, p@.pos + n, kind),
 )]
 pub(super) fn on(p: &Parser<'_>, n: usize, kind: K) -> bool {
+    proof! { reveal(lexed); }
     p.nth(n).0 == kind.raw().0
 }
 
@@ -216,6 +218,7 @@ pub(super) fn on(p: &Parser<'_>, n: usize, kind: K) -> bool {
         )),
 )]
 pub(super) fn eat(p: &mut Parser<'_>, kind: K) -> bool {
+    proof! { reveal(lexed); }
     p.eat(kind.raw())
 }
 
@@ -377,6 +380,7 @@ verus! {
 broadcast use group_follows;
 
 /// No token has the kind that stands for the end.
+#[verifier::opaque]
 pub(crate) open spec fn lexed(t: Seq<Tok>) -> bool {
     forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind.0 != K::EOF.code()
 }

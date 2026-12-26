@@ -620,6 +620,7 @@ fn alias(p: &mut Parser<'_>) {
         final(p)@.reads(old(p)@, gs::glued_rest(old(p)@.toks, old(p)@.pos + 1)),
 )]
 fn glued_alias(p: &mut Parser<'_>, name: opentide_parse::CompletedMarker) {
+    proof! { reveal_with_fuel(gs::glued_rest, 2); }
     let call = name.precede(p);
     p.bump();
     glued_rest(p);
@@ -787,27 +788,32 @@ fn leading_options(p: &mut Parser<'_>) {
         final(p)@.left() < old(p)@.left(),
 )]
 fn by_clause(p: &mut Parser<'_>, chart: bool, options_lead: bool) {
-    proof_decl! {
-        let ghost t = p@.toks;
-        let ghost at = p@.pos;
-    }
     let m = p.start();
     p.bump_as(K::BY_KW.raw());
     if options_lead {
         leading_options(p);
     }
-    proof_decl! {
-        let ghost led = p@.pos;
+    by_fields(p, chart);
+    m.complete(p, K::BY_CLAUSE.raw());
+}
+
+/// The fields of `by`, and the options among them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gs::by_fields(old(p)@.toks, old(p)@.pos, chart)),
+)]
+fn by_fields(p: &mut Parser<'_>, chart: bool) {
+    proof! {
+        w::lemma_comma_run(p@.toks, p@.pos);
     }
     list_commas(p, false);
-    proof! {
-        w::lemma_comma_run(t, led);
-    }
     if !by_field(p) {
         p.error("expected a field after `by`");
     }
     by_rest(p, chart);
-    m.complete(p, K::BY_CLAUSE.raw());
 }
 
 /// What follows the first field of `by`.
@@ -953,7 +959,7 @@ fn tail(p: &mut Parser<'_>, chart: bool) {
         old(p)@.live(),
     ensures
         ready(*final(p)),
-        eats(final(p)@, old(p)@, over_end(old(p)@.toks, old(p)@.pos)),
+        eats(final(p)@, old(p)@, gs::over_clause(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
 )]
 fn over_clause(p: &mut Parser<'_>) {
@@ -993,10 +999,22 @@ fn chart_where(p: &mut Parser<'_>) {
         m.complete(p, K::CHART_WHERE.raw());
         return;
     }
+    picked(p);
+    m.complete(p, K::CHART_WHERE.raw());
+}
+
+/// The aggregate, the comparison and the options after them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gs::picked(old(p)@.toks, old(p)@.pos)),
+)]
+fn picked(p: &mut Parser<'_>) {
     subject(p);
     limit(p);
     options_and_commas(p);
-    m.complete(p, K::CHART_WHERE.raw());
 }
 
 /// The aggregate a chart's `where` picks by.
@@ -1107,6 +1125,11 @@ fn at_reset_option(p: &Parser<'_>) -> bool {
         final(p)@.left() < old(p)@.left(),
 )]
 fn stats_option(p: &mut Parser<'_>) {
+    proof! {
+        if p@.live() {
+            w::lemma_name_end(p@.toks, p@.pos);
+        }
+    }
     if at_reset_option(p) {
         reset_option(p);
     } else {
@@ -1252,22 +1275,6 @@ pub(crate) open spec fn geo_name(name: Seq<char>) -> bool {
     !chart_name(name) && name == "geostats"@
 }
 
-/// Where `over`, its field and the options after it end, at the `over`.
-pub(crate) open spec fn over_end(t: Seq<Tok>, i: int) -> Option<int> {
-    let j = w::comma_run(t, i + 1);
-    if w::keyword(t, j, "by"@) {
-        None
-    } else {
-        match gs::by_field(t, j) {
-            Some(e) => match gs::options(t, e, false) {
-                Some((o, _)) => Some(o),
-                None => None,
-            },
-            None => None,
-        }
-    }
-}
-
 } // verus!
 
 /// `stats`, `chart`, `geostats` and their variants; `name` is the command in
@@ -1311,36 +1318,12 @@ pub(super) fn stats_command(p: &mut Parser<'_>, name: &str) {
         ready(*final(p)),
         final(p)@.reads(
             old(p)@,
-            match gs::aggregates(
+            gs::stats_arguments(
                 old(p)@.toks,
                 old(p)@.pos,
                 family == Family::Chart,
-                family == Family::Stats,
-                false,
-                false,
-            ) {
-                Some((a, any, some)) => if !(any || family == Family::Stats && w::keyword(
-                    old(p)@.toks,
-                    a,
-                    "by"@,
-                ) || family == Family::Geostats && some) {
-                    None
-                } else {
-                    match gs::clauses(old(p)@.toks, a, family == Family::Chart) {
-                        Some(e) => if family == Family::Chart && w::keyword(
-                            old(p)@.toks,
-                            e,
-                            "where"@,
-                        ) {
-                            gs::chart_where(old(p)@.toks, e)
-                        } else {
-                            Some(e)
-                        },
-                        None => None,
-                    }
-                },
-                None => None,
-            },
+                family == Family::Geostats,
+            ),
         ),
 )]
 fn stats_arguments(p: &mut Parser<'_>, family: Family) {
@@ -1605,15 +1588,39 @@ fn where_search(p: &mut Parser<'_>) {
 pub(super) fn tstats_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::TSTATS_KW.raw());
+    counted(p);
+    narrowed(p);
+    m.complete(p, K::TSTATS_COMMAND.raw());
+}
+
+/// The aggregates of `tstats`, with the options before and after them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gs::counted(old(p)@.toks, old(p)@.pos)),
+)]
+fn counted(p: &mut Parser<'_>) {
     tstats_preamble(p);
     measures(p);
     tstats_preamble(p);
+}
+
+/// The data model of `tstats`, its `where` and its `by`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gs::narrowed(old(p)@.toks, old(p)@.pos)),
+)]
+fn narrowed(p: &mut Parser<'_>) {
     from_model(p);
     where_search(p);
     if kw(p, "by") {
         by_clause(p, false, true);
     }
-    m.complete(p, K::TSTATS_COMMAND.raw());
 }
 
 #[cfg(test)]
