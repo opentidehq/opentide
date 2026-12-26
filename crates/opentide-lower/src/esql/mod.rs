@@ -1,23 +1,26 @@
 //! ES|QL (#4520): a pipeline of commands. Its profile is
 //! `data/catalogs/esql/mir/`.
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees; `crate::seal` checks what
-//! comes out
+//! It reads [`opentide_esql::reading`], plain data, and of the query's text only the
+//! names of boxes and of unnamed columns.
+//!
+//! Verus: not proved yet (#5242); `crate::seal` checks what comes out
 
 mod expr;
+mod outline;
 mod stats;
 pub(crate) mod value;
 
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{dissect_keys, grok_names, name, string_value};
-use opentide_esql::{SyntaxKind as K, SyntaxNode, source_indices, syntax_tree};
-
-use self::expr::{
-    Column, Env, Lower, Rank, at, connectives, has, in_32_bits, inside, pure, read_by,
+use opentide_esql::reading::{
+    self, Command, Does, Expr, Field, Grok, Join, Key, Other, Pattern, Pipeline, Query, Rename,
+    Says, Source, Step,
 };
-use self::stats::{end, expressions};
+
+use self::expr::{Column, Env, Lower, Rank, in_32_bits, pure, read_by};
+use self::stats::end;
 use self::value::{Ty, Val, grok, stored};
 use crate::form::{
     Argument, Boxed, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Why, under,
@@ -107,34 +110,26 @@ pub struct Context {
 ///
 /// When it does not parse, or is no query.
 pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
-    let parsed = opentide_esql::parser::parse(source);
-    if let Some(error) = parsed.errors.first() {
-        return Err(Refused::Syntax(
-            Some(ByteSpan::new(
-                usize::from(error.gap.start()),
-                usize::from(error.gap.end()),
-            )),
-            error.message.clone(),
-        ));
-    }
-    let root = syntax_tree(source);
-    let Some(query) = root.children().find(|n| n.kind() == K::QUERY) else {
-        return Err(Refused::Empty);
+    let query = match reading::read(source) {
+        Err(unread) => return Err(Refused::Syntax(Some(unread.at), unread.says)),
+        Ok(None) => return Err(Refused::Empty),
+        Ok(Some(query)) => query,
     };
     if source.len() > i32::MAX as usize {
         return Err(Refused::Long);
     }
     let mut s = Session::new(profile(), source);
-    connectives(&mut s, &query);
-    for node in query.descendants() {
-        if is_command(&node) && !wraps(&node, source) {
-            s.stage(at(&node));
+    outline::told(&mut s, source);
+    let ecs = match query.main.steps.first().map(|step| &step.does) {
+        Some(Does::From(of)) if of.subqueries.is_empty() => {
+            opentide_ecs::indices_are_ecs(&of.indices)
         }
-    }
-    let ecs = source_indices(source).is_some_and(|names| opentide_ecs::indices_are_ecs(&names));
+        _ => false,
+    };
     let mut lower = Lower {
         s,
         text: source,
+        names: &query.names,
         env: Env {
             ecs,
             ..Env::default()
@@ -149,8 +144,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         under_not: false,
     };
     let mut pipe = Pipe::default();
-    let commands = inside(&query);
-    let main = lower.pipeline(&commands, None, &mut pipe);
+    let main = lower.pipeline(&query.main, None, &mut pipe);
     let main = lower.cut(main, &query, &mut pipe, context);
     // The result has these under the query's own names.
     let mut shown: Vec<(String, Term)> = Vec::new();
@@ -166,18 +160,14 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         main.map(shown)
     };
     // A setting changes what the whole query means.
-    let settings: Vec<_> = root
-        .children()
-        .filter(|n| n.kind() == K::SET_COMMAND)
-        .collect();
-    let main = settings.iter().fold(main, |main, set| {
-        let args = vec![Argument::Of(Term::text(&lower.of(set)))];
+    let main = query.settings.iter().fold(main, |main, set| {
+        let args = vec![Argument::Of(Term::text(&lower.of(*set)))];
         Plan::boxed(
             Boxed::new("SET", Why::Unsupported, args),
             vec![main],
             BoxRows::Any,
         )
-        .at(at(set), &[])
+        .at(*set, &[])
     });
     if lower.narrow {
         lower.s.bound(
@@ -187,48 +177,6 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         );
     }
     lower.s.finish_boxing(main)
-}
-
-/// Whether a node is a command of a pipeline.
-fn is_command(node: &SyntaxNode) -> bool {
-    node.kind() != K::QUERY
-        && node.parent().is_some_and(|parent| {
-            matches!(
-                parent.kind(),
-                K::QUERY | K::SOURCE_SUBQUERY | K::FORK_BRANCH
-            )
-        })
-}
-
-/// Whether a command is a `FROM` of one subquery and of no index: it is that
-/// subquery, which has its own stages.
-fn wraps(node: &SyntaxNode, source: &str) -> bool {
-    matches!(node.kind(), K::FROM_COMMAND | K::TS_COMMAND)
-        && named(node, source).is_empty()
-        && node
-            .children()
-            .filter(|n| n.kind() == K::SOURCE_SUBQUERY)
-            .count()
-            == 1
-}
-
-/// The indices a source command names.
-fn named(from: &SyntaxNode, source: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for node in inside(from) {
-        if node.kind() != K::INDEX_PATTERN {
-            continue;
-        }
-        let raw = source
-            .get(at(&node).start..at(&node).end)
-            .unwrap_or_default();
-        match string_value(raw) {
-            // A blank one stays: Elasticsearch refuses the query for it.
-            Some(of) => out.extend(of.split(',').map(|n| n.trim().to_owned())),
-            None => out.push(raw.to_owned()),
-        }
-    }
-    out
 }
 
 /// What a pipeline has at one point beside its columns.
@@ -241,6 +189,7 @@ struct Pipe {
 }
 
 impl Pipe {
+    // unproved(pending #5242)
     fn order(&self) -> Order {
         Order(
             self.order
@@ -250,6 +199,7 @@ impl Pipe {
         )
     }
 
+    // unproved(pending #5242)
     fn at_most(&mut self, n: u32) {
         self.most = Some(self.most.map_or(n, |most| most.min(n)));
     }
@@ -258,99 +208,100 @@ impl Pipe {
 impl Lower<'_> {
     /// Commands one after another. The first is the source, where no plan is
     /// given.
-    fn pipeline(&mut self, commands: &[SyntaxNode], input: Option<Plan>, pipe: &mut Pipe) -> Plan {
+    // unproved(pending #5242)
+    fn pipeline(&mut self, of: &Pipeline, input: Option<Plan>, pipe: &mut Pipe) -> Plan {
         let mut plan = input;
-        for (n, command) in commands.iter().enumerate() {
-            let rest = commands.get(n + 1..).unwrap_or_default();
+        for (n, step) in of.steps.iter().enumerate() {
+            let rest = of.steps.get(n + 1..).unwrap_or_default();
             let made = match plan.take() {
-                None => self.source(command, pipe),
-                Some(plan) => self.command(plan, command, rest, pipe),
+                None => self.source(step, pipe),
+                Some(plan) => self.command(plan, step, rest, pipe),
             };
-            let made = made.at(self.s.place(at(command)), self.s.via());
+            let made = made.at(self.s.place(step.at), self.s.via());
             plan = Some(self.s.eased(made));
         }
         plan.unwrap_or_else(|| Plan::values(Vec::new(), Vec::new()))
     }
 
     /// A query in parentheses, with columns of its own.
-    fn subquery(&mut self, sub: &SyntaxNode) -> Plan {
-        let commands = inside(sub);
-        let indices: Vec<String> = commands
-            .first()
-            .map(|from| named(from, self.text))
-            .unwrap_or_default();
+    // unproved(pending #5242)
+    fn subquery(&mut self, sub: &Pipeline) -> Plan {
+        let indices: &[String] = match sub.steps.first().map(|step| &step.does) {
+            Some(Does::From(from)) => &from.indices,
+            _ => &[],
+        };
         self.env = Env {
-            ecs: !indices.is_empty() && opentide_ecs::indices_are_ecs(&indices),
+            ecs: !indices.is_empty() && opentide_ecs::indices_are_ecs(indices),
             ..Env::default()
         };
-        self.pipeline(&commands, None, &mut Pipe::default())
+        self.pipeline(sub, None, &mut Pipe::default())
     }
 
-    fn source(&mut self, command: &SyntaxNode, pipe: &mut Pipe) -> Plan {
-        match command.kind() {
-            K::FROM_COMMAND | K::TS_COMMAND => self.from(command),
-            K::ROW_COMMAND => {
+    // unproved(pending #5242)
+    fn source(&mut self, step: &Step, pipe: &mut Pipe) -> Plan {
+        match &step.does {
+            Does::From(of) => self.from(of, step.at),
+            Does::Row(fields) => {
                 pipe.most = Some(1);
                 let row = Plan::values(Vec::new(), vec![Vec::new()]);
-                self.eval(row, command)
+                self.eval(row, step.at, fields, "row")
             }
+            Does::Other(of) => {
+                self.env.open = true;
+                let args = self.given(&of.parts);
+                self.boxed_stage(step.at, &of.name, args, BoxRows::Any, Vec::new(), None)
+            }
+            // What is too deep to read; no other command starts a query.
             _ => {
                 self.env.open = true;
-                self.boxed_stage(command, Vec::new(), None)
+                self.unread(step.at, Vec::new())
             }
         }
     }
 
-    fn from(&mut self, command: &SyntaxNode) -> Plan {
+    // unproved(pending #5242)
+    fn from(&mut self, of: &Source, at: ByteSpan) -> Plan {
         let mut inputs = Vec::new();
-        let names = named(command, self.text);
         let mut env = std::mem::take(&mut self.env);
         env.open = true;
         env.clock = true;
-        env.series = command.kind() == K::TS_COMMAND;
+        env.series = of.is_series;
         let mut set = Vec::new();
-        for metadata in inside(command) {
-            if metadata.kind() != K::METADATA {
-                continue;
-            }
-            for field in inside(&metadata) {
-                let field = self.of(&field);
-                let column = match field.as_str() {
-                    "_id" => Column {
-                        stored: "$id".to_owned(),
-                        ty: Ty::Text,
-                        one: true,
-                    },
-                    "_index" => Column {
-                        stored: "$source".to_owned(),
-                        ty: Ty::Text,
-                        one: true,
-                    },
-                    // The engine makes these; no event has them.
-                    _ => {
-                        let of = Boxed::new(&field, Why::Closed, vec![Argument::Row]);
-                        set.push((stored(&field), Term::boxed(of)));
-                        Column::made(&field, Ty::Unknown, true)
-                    }
-                };
-                env.columns.insert(field, column);
-            }
+        for field in &of.metadata {
+            let column = match field.as_str() {
+                "_id" => Column {
+                    stored: "$id".to_owned(),
+                    ty: Ty::Text,
+                    one: true,
+                },
+                "_index" => Column {
+                    stored: "$source".to_owned(),
+                    ty: Ty::Text,
+                    one: true,
+                },
+                // The engine makes these; no event has them.
+                _ => {
+                    let of = Boxed::new(field, Why::Closed, vec![Argument::Row]);
+                    set.push((stored(field), Term::boxed(of)));
+                    Column::made(field, Ty::Unknown, true)
+                }
+            };
+            env.columns.insert(field.clone(), column);
         }
-        if !names.is_empty() {
-            let plan = Plan::source(&names).at(self.s.place(at(command)), self.s.via());
+        if !of.indices.is_empty() {
+            let plan = Plan::source(&of.indices).at(self.s.place(at), self.s.via());
             let plan = if set.is_empty() { plan } else { plan.map(set) };
             inputs.push((plan, env));
         }
-        for sub in inside(command) {
-            if sub.kind() == K::SOURCE_SUBQUERY {
-                let plan = self.subquery(&sub);
-                inputs.push((plan, std::mem::take(&mut self.env)));
-            }
+        for sub in &of.subqueries {
+            let plan = self.subquery(sub);
+            inputs.push((plan, std::mem::take(&mut self.env)));
         }
         self.united(inputs)
     }
 
     /// The rows of several inputs, each column under one name.
+    // unproved(pending #5242)
     fn united(&mut self, inputs: Vec<(Plan, Env)>) -> Plan {
         let mut names: Vec<String> = Vec::new();
         for (_, env) in &inputs {
@@ -419,41 +370,33 @@ impl Lower<'_> {
         }
     }
 
-    fn command(
-        &mut self,
-        plan: Plan,
-        command: &SyntaxNode,
-        rest: &[SyntaxNode],
-        pipe: &mut Pipe,
-    ) -> Plan {
-        match command.kind() {
-            K::WHERE_COMMAND => match command.children().next() {
-                Some(condition) => {
-                    self.choosing = true;
-                    let condition = self.condition(&condition);
-                    self.choosing = false;
-                    plan.filter(condition)
-                }
-                None => self.boxed_stage(command, vec![plan], None),
-            },
-            K::EVAL_COMMAND => self.eval(plan, command),
-            K::KEEP_COMMAND => self.keep_columns(plan, command),
-            K::DROP_COMMAND => self.drop_columns(plan, command),
-            K::RENAME_COMMAND => self.rename(plan, command),
-            K::SORT_COMMAND => self.sort(plan, command, rest, pipe),
-            K::LIMIT_COMMAND => self.limit(plan, command, pipe),
-            K::STATS_COMMAND | K::INLINE_STATS_COMMAND => {
+    // unproved(pending #5242)
+    #[expect(clippy::too_many_lines, reason = "one arm for each command")]
+    fn command(&mut self, plan: Plan, step: &Step, rest: &[Step], pipe: &mut Pipe) -> Plan {
+        match &step.does {
+            Does::Where(condition) => {
+                self.choosing = true;
+                let condition = self.condition(condition);
+                self.choosing = false;
+                plan.filter(condition)
+            }
+            Does::Eval(fields) => self.eval(plan, step.at, fields, "eval"),
+            Does::Keep(patterns) => self.keep_columns(plan, step.at, patterns),
+            Does::Drop(patterns) => self.drop_columns(plan, step.at, patterns),
+            Does::Rename(clauses) => self.rename(plan, step.at, clauses),
+            Does::Sort(keys) => self.sort(plan, step.at, keys, rest, pipe),
+            Does::Limit(count, keys) => self.limit(plan, count, keys, pipe),
+            Does::Stats(of) => {
                 self.carried.clear();
                 pipe.order.clear();
-                let inline = command.kind() == K::INLINE_STATS_COMMAND;
                 let again = plan.again();
-                let made = if inline {
-                    self.inline_stats(plan, command)
+                let made = if of.is_inline {
+                    self.inline_stats(plan, of, step.at)
                 } else {
-                    self.stats(plan, command)
+                    self.stats(plan, of, step.at)
                 };
-                if !inline {
-                    let alone = !has(command, K::BY_KW);
+                if !of.is_inline {
+                    let alone = of.by.is_empty();
                     pipe.most = alone.then_some(1).or(pipe.most.filter(|_| false));
                 }
                 made.unwrap_or_else(|| {
@@ -461,17 +404,32 @@ impl Lower<'_> {
                         open: true,
                         ..Env::default()
                     };
-                    self.boxed_stage(command, vec![again], None)
+                    let name = if of.is_inline {
+                        "inline stats"
+                    } else {
+                        "stats"
+                    };
+                    let fields = of.gives.iter().chain(&of.by);
+                    let args = self.texts(fields.map(|field| field.at));
+                    self.boxed_stage(step.at, name, args, BoxRows::Any, vec![again], None)
                 })
             }
-            K::MV_EXPAND_COMMAND => {
+            Does::Expand(of) => {
                 pipe.most = None;
-                let column = command.children().next().and_then(|n| name(&n, self.text));
-                let Some(column) = column else {
-                    return self.boxed_stage(command, vec![plan], None);
+                let Says::Name(Some(column)) = &of.says else {
+                    let args = vec![Argument::Of(self.value(of).term)];
+                    let inputs = vec![plan];
+                    return self.boxed_stage(
+                        step.at,
+                        "mv_expand",
+                        args,
+                        BoxRows::Any,
+                        inputs,
+                        None,
+                    );
                 };
-                let mut of = self.env.column(&column);
-                let own = stored(&column);
+                let mut of = self.env.column(column);
+                let own = stored(column);
                 let plan = plan.expand(
                     vec![(of.stored.clone(), own.clone())],
                     DropKeep::Keep,
@@ -480,16 +438,16 @@ impl Lower<'_> {
                 );
                 of.stored = own;
                 of.one = true;
-                self.env.columns.insert(column, of);
+                self.env.columns.insert(column.clone(), of);
                 plan
             }
-            K::GROK_COMMAND | K::DISSECT_COMMAND => self.extract(plan, command),
-            K::FORK_COMMAND => self.fork(plan, command, pipe),
-            K::JOIN_COMMAND => {
+            Does::Grok(of) => self.grok(plan, step.at, of),
+            Does::Fork(branches) => self.fork(plan, branches, pipe),
+            Does::Join(of) => {
                 pipe.most = None;
-                self.lookup(plan, command, rest)
+                self.lookup(plan, step.at, of, rest)
             }
-            K::DEDUP_COMMAND if !self.env.open => {
+            Does::Dedup if !self.env.open => {
                 let mut columns: Vec<_> = self.env.columns.values().collect();
                 columns.sort_unstable_by(|a, b| a.stored.cmp(&b.stored));
                 let keys = columns
@@ -502,14 +460,37 @@ impl Lower<'_> {
                     Order::default(),
                 )
             }
-            _ => self.other(plan, command, pipe),
+            Does::Dedup => {
+                let set = Some(Vec::new());
+                self.boxed_stage(step.at, "dedup", Vec::new(), BoxRows::Some, vec![plan], set)
+            }
+            Does::Other(of) => self.other(plan, step.at, of, pipe),
+            // What is too deep to read; a source stands only first.
+            Does::Deep | Does::From(_) | Does::Row(_) => {
+                pipe.most = None;
+                pipe.order.clear();
+                self.carried.clear();
+                self.env = Env {
+                    open: true,
+                    ..Env::default()
+                };
+                self.unread(step.at, vec![plan])
+            }
         }
     }
 
+    /// Commands that are not read, as a box of their text.
+    // unproved(pending #5242)
+    fn unread(&mut self, at: ByteSpan, inputs: Vec<Plan>) -> Plan {
+        let text = self.of(at);
+        self.boxed_stage(at, &text, Vec::new(), BoxRows::Any, inputs, None)
+    }
+
     /// The commands that are boxes, with the columns each sets.
-    fn other(&mut self, plan: Plan, command: &SyntaxNode, pipe: &mut Pipe) -> Plan {
-        let under_target = |l: &Self, columns: &[&str]| {
-            let target = command.children().next().and_then(|n| name(&n, l.text))?;
+    // unproved(pending #5242)
+    fn other(&mut self, plan: Plan, at: ByteSpan, of: &Other, pipe: &mut Pipe) -> Plan {
+        let under_target = |columns: &[&str]| {
+            let target = of.target.as_ref()?;
             Some(
                 columns
                     .iter()
@@ -517,49 +498,29 @@ impl Lower<'_> {
                     .collect::<Vec<_>>(),
             )
         };
-        let sets = match command.kind() {
-            K::IP_LOCATION_COMMAND if !has_options(command) => under_target(self, PLACE),
-            K::URI_PARTS_COMMAND => under_target(self, URI),
-            K::REGISTERED_DOMAIN_COMMAND => under_target(self, DOMAIN),
-            K::USER_AGENT_COMMAND if !has_options(command) => under_target(self, AGENT),
-            K::COMPLETION_COMMAND => {
-                let own = has(command, K::EQ);
-                let target = command.children().next().and_then(|n| name(&n, self.text));
-                match (own, target) {
-                    (true, target) => target.map(|t| vec![t]),
-                    (false, _) => Some(vec!["completion".to_owned()]),
-                }
-            }
-            K::ENRICH_COMMAND => {
-                let with: Vec<_> = inside(command)
-                    .into_iter()
-                    .filter(|n| n.kind() == K::ENRICH_WITH_CLAUSE)
-                    .collect();
-                if with.is_empty() {
-                    None
-                } else {
-                    with.iter()
-                        .map(|clause| name(&clause.children().next()?, self.text))
-                        .collect()
-                }
-            }
-            K::CHANGE_POINT_COMMAND if !has(command, K::AS_KW) => {
+        let sets = match of.kind {
+            Command::IpLocation if !of.has_options => under_target(PLACE),
+            Command::UriParts => under_target(URI),
+            Command::RegisteredDomain => under_target(DOMAIN),
+            Command::UserAgent if !of.has_options => under_target(AGENT),
+            Command::Completion => match (of.is_assigned, &of.target) {
+                (true, target) => target.clone().map(|t| vec![t]),
+                (false, _) => Some(vec!["completion".to_owned()]),
+            },
+            Command::Enrich | Command::Dissect => of.sets.clone(),
+            Command::ChangePoint if !of.has_as => {
                 Some(vec!["type".to_owned(), "pvalue".to_owned()])
             }
-            K::SAMPLE_COMMAND | K::DEDUP_COMMAND => Some(Vec::new()),
+            Command::Sample => Some(Vec::new()),
             _ => None,
         };
-        let each = matches!(
-            command.kind(),
-            K::IP_LOCATION_COMMAND
-                | K::URI_PARTS_COMMAND
-                | K::REGISTERED_DOMAIN_COMMAND
-                | K::USER_AGENT_COMMAND
-                | K::COMPLETION_COMMAND
-                | K::ENRICH_COMMAND
-                | K::CHANGE_POINT_COMMAND
-        );
-        if !each && !matches!(command.kind(), K::SAMPLE_COMMAND | K::DEDUP_COMMAND) {
+        let rows = match of.kind {
+            Command::Sample => BoxRows::Some,
+            Command::Else => BoxRows::Any,
+            _ => BoxRows::Each,
+        };
+        // These leave the other columns and the order as they are.
+        if matches!(of.kind, Command::Else) {
             pipe.most = None;
             pipe.order.clear();
             self.carried.clear();
@@ -568,50 +529,50 @@ impl Lower<'_> {
                 ..Env::default()
             };
         }
-        self.boxed_stage(command, vec![plan], sets)
+        let args = self.given(&of.parts);
+        self.boxed_stage(at, &of.name, args, rows, vec![plan], sets)
+    }
+
+    /// Parts of a command as the arguments of a box.
+    // unproved(pending #5242)
+    fn given(&mut self, parts: &[reading::Given]) -> Vec<Argument> {
+        parts
+            .iter()
+            .map(|part| {
+                Argument::Of(match part {
+                    reading::Given::Value(of) => self.value(of).term,
+                    reading::Given::Text(at) => Term::text(&self.of(*at)),
+                })
+            })
+            .collect()
+    }
+
+    /// The texts of parts of a command as the arguments of a box.
+    // unproved(pending #5242)
+    fn texts(&self, parts: impl Iterator<Item = ByteSpan>) -> Vec<Argument> {
+        parts
+            .map(|at| Argument::Of(Term::text(&self.of(at))))
+            .collect()
     }
 
     /// A stage as a box, with what its row says of it and the columns it sets.
+    // unproved(pending #5242)
     fn boxed_stage(
         &mut self,
-        command: &SyntaxNode,
+        at: ByteSpan,
+        called: &str,
+        args: Vec<Argument>,
+        rows: BoxRows,
         inputs: Vec<Plan>,
         sets: Option<Vec<String>>,
     ) -> Plan {
-        let called = called(command);
-        let mut args = Vec::new();
-        for part in expressions(command) {
-            args.push(Argument::Of(match part.kind() {
-                K::QUALIFIED_NAME | K::FUNCTION_CALL | K::PARENTHESIZED_EXPRESSION | K::STRING
-                    if !is_target(command, &part) =>
-                {
-                    self.value(&part).term
-                }
-                _ => Term::text(&self.of(&part)),
-            }));
-        }
-        let row = self.s.profile.row("command", &called);
+        let row = self.s.profile.row("command", called);
         let name = called.to_ascii_uppercase();
         let of = match row.map(|row| &row.lowers) {
             Some(Lowers::Box(says)) => says.of(&name, args),
             _ => Boxed::new(&name, Why::Unsupported, args),
         };
-        let rows = match command.kind() {
-            K::SAMPLE_COMMAND | K::DEDUP_COMMAND => BoxRows::Some,
-            K::IP_LOCATION_COMMAND
-            | K::URI_PARTS_COMMAND
-            | K::REGISTERED_DOMAIN_COMMAND
-            | K::USER_AGENT_COMMAND
-            | K::COMPLETION_COMMAND
-            | K::ENRICH_COMMAND
-            | K::CHANGE_POINT_COMMAND
-            | K::DISSECT_COMMAND
-            | K::GROK_COMMAND
-            | K::KEEP_COMMAND
-            | K::DROP_COMMAND => BoxRows::Each,
-            _ => BoxRows::Any,
-        };
-        let place = self.s.place(at(command));
+        let place = self.s.place(at);
         let made = Plan::boxed(of, inputs, rows).at(place, self.s.via());
         let Some(sets) = sets else { return made };
         for name in &sets {
@@ -621,15 +582,17 @@ impl Lower<'_> {
         made.sets(sets.iter().map(|name| stored(name)).collect())
     }
 
-    fn eval(&mut self, plan: Plan, command: &SyntaxNode) -> Plan {
-        let Some(fields) = self.assigned(command) else {
-            return self.boxed_stage(command, vec![plan], None);
+    // unproved(pending #5242)
+    fn eval(&mut self, plan: Plan, at: ByteSpan, fields: &[Field], called: &str) -> Plan {
+        let Some(assigned) = self.assigned(fields) else {
+            let args = self.texts(fields.iter().map(|field| field.at));
+            return self.boxed_stage(at, called, args, BoxRows::Any, vec![plan], None);
         };
-        let place = self.s.place(at(command));
+        let place = self.s.place(at);
         let mut plan = plan;
         let mut batch: Vec<(String, Term)> = Vec::new();
-        for (name, value) in fields {
-            let value = self.value(&value);
+        for (name, value) in assigned {
+            let value = self.value(value);
             let mut read = Vec::new();
             read_by(value.term.draft(), &mut read);
             let own = stored(&name);
@@ -650,6 +613,7 @@ impl Lower<'_> {
     }
 
     /// Whether a name fits a pattern: the texts between its stars.
+    // unproved(pending #5242)
     fn fits(name: &str, pattern: &[String]) -> bool {
         let Some((first, pieces)) = pattern.split_first() else {
             return false;
@@ -671,51 +635,25 @@ impl Lower<'_> {
 
     /// The names and the patterns a command lists, a pattern as the texts between its stars;
     /// `None` where one has a parameter.
-    fn patterns(&self, command: &SyntaxNode) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    // unproved(pending #5242)
+    fn patterns(of: &[Pattern]) -> Option<(Vec<String>, Vec<Vec<String>>)> {
         let (mut names, mut patterns) = (Vec::new(), Vec::new());
-        for node in inside(command) {
-            let of = name(&node, self.text)?;
-            let pieces = self.between_stars(&node);
-            if pieces.len() > 1 {
-                patterns.push(pieces);
+        for one in of {
+            let name = one.name.clone()?;
+            if one.pieces.len() > 1 {
+                patterns.push(one.pieces.clone());
             } else {
-                names.push(of);
+                names.push(name);
             }
         }
         Some((names, patterns))
     }
 
-    /// The texts between the stars of a name pattern: a `*` in backquotes is a character.
-    fn between_stars(&self, pattern: &SyntaxNode) -> Vec<String> {
-        let mut pieces = Vec::new();
-        let mut piece = String::new();
-        let tokens = pattern
-            .descendants_with_tokens()
-            .filter_map(|of| of.into_token());
-        for token in tokens {
-            let text = token.text();
-            match token.kind() {
-                K::WHITESPACE | K::COMMENT => {}
-                K::QUOTED_IDENT => {
-                    let inner = text.get(1..text.len().saturating_sub(1));
-                    piece.push_str(&inner.unwrap_or_default().replace("``", "`"));
-                }
-                _ => {
-                    let mut parts = text.split('*');
-                    piece.push_str(parts.next().unwrap_or_default());
-                    for part in parts {
-                        pieces.push(std::mem::replace(&mut piece, part.to_owned()));
-                    }
-                }
-            }
-        }
-        pieces.push(piece);
-        pieces
-    }
-
-    fn keep_columns(&mut self, plan: Plan, command: &SyntaxNode) -> Plan {
-        let Some((mut names, patterns)) = self.patterns(command) else {
-            return self.boxed_stage(command, vec![plan], None);
+    // unproved(pending #5242)
+    fn keep_columns(&mut self, plan: Plan, at: ByteSpan, of: &[Pattern]) -> Plan {
+        let Some((mut names, patterns)) = Self::patterns(of) else {
+            let args = self.texts(of.iter().map(|one| one.at));
+            return self.boxed_stage(at, "keep", args, BoxRows::Each, vec![plan], None);
         };
         let seen: Vec<String> = self.env.columns.keys().cloned().collect();
         let clock = (self.env.clock && !self.env.columns.contains_key("@timestamp"))
@@ -771,9 +709,11 @@ impl Lower<'_> {
         }
     }
 
-    fn drop_columns(&mut self, plan: Plan, command: &SyntaxNode) -> Plan {
-        let Some((names, patterns)) = self.patterns(command) else {
-            return self.boxed_stage(command, vec![plan], None);
+    // unproved(pending #5242)
+    fn drop_columns(&mut self, plan: Plan, at: ByteSpan, of: &[Pattern]) -> Plan {
+        let Some((names, patterns)) = Self::patterns(of) else {
+            let args = self.texts(of.iter().map(|one| one.at));
+            return self.boxed_stage(at, "drop", args, BoxRows::Each, vec![plan], None);
         };
         let gone = |name: &str| {
             names.iter().any(|n| n == name) || patterns.iter().any(|p| Self::fits(name, p))
@@ -797,18 +737,16 @@ impl Lower<'_> {
         plan
     }
 
-    fn rename(&mut self, plan: Plan, command: &SyntaxNode) -> Plan {
+    // unproved(pending #5242)
+    fn rename(&mut self, plan: Plan, at: ByteSpan, clauses: &[Rename]) -> Plan {
         let mut set: Vec<(String, Term)> = Vec::new();
         let mut drop: Vec<String> = Vec::new();
         let mut now: Vec<(String, Column)> = Vec::new();
-        for clause in inside(command) {
-            let parts = inside(&clause);
-            let as_first = has(&clause, K::AS_KW);
-            let names: Option<Vec<String>> = parts.iter().map(|n| name(n, self.text)).collect();
-            let Some([one, other]) = names.as_deref() else {
-                return self.boxed_stage(command, vec![plan], None);
+        for clause in clauses {
+            let Some((old, new)) = &clause.names else {
+                let args = self.texts(clauses.iter().map(|one| one.at));
+                return self.boxed_stage(at, "rename", args, BoxRows::Any, vec![plan], None);
             };
-            let (old, new) = if as_first { (one, other) } else { (other, one) };
             let from = now
                 .iter()
                 .position(|(name, _)| name == old)
@@ -834,31 +772,30 @@ impl Lower<'_> {
         plan.map(set).with("drop", names_of(&drop))
     }
 
+    // unproved(pending #5242)
     fn sort(
         &mut self,
         plan: Plan,
-        command: &SyntaxNode,
-        rest: &[SyntaxNode],
+        at: ByteSpan,
+        keys: &[Key],
+        rest: &[Step],
         pipe: &mut Pipe,
     ) -> Plan {
         let next = rest.iter().find(|c| {
             matches!(
-                c.kind(),
-                K::LIMIT_COMMAND
-                    | K::STATS_COMMAND
-                    | K::INLINE_STATS_COMMAND
-                    | K::SORT_COMMAND
-                    | K::FORK_COMMAND
-                    | K::JOIN_COMMAND
-                    | K::MV_EXPAND_COMMAND
+                c.does,
+                Does::Limit(..)
+                    | Does::Stats(_)
+                    | Does::Sort(_)
+                    | Does::Fork(_)
+                    | Does::Join(_)
+                    | Does::Expand(_)
             )
         });
-        let because = match next.map(SyntaxNode::kind) {
-            Some(K::SORT_COMMAND) => Some("Another SORT follows before anything reads the order."),
-            Some(K::STATS_COMMAND | K::INLINE_STATS_COMMAND) => {
-                Some("An aggregation reads no order.")
-            }
-            Some(K::FORK_COMMAND | K::JOIN_COMMAND) => {
+        let because = match next.map(|c| &c.does) {
+            Some(Does::Sort(_)) => Some("Another SORT follows before anything reads the order."),
+            Some(Does::Stats(_)) => Some("An aggregation reads no order."),
+            Some(Does::Fork(_) | Does::Join(_)) => {
                 Some("Nobody says that the next command keeps the order.")
             }
             None if pipe.most.is_some_and(|most| most <= self.last_cut) => {
@@ -869,28 +806,20 @@ impl Lower<'_> {
         self.carried.clear();
         pipe.order.clear();
         if let Some(because) = because {
-            self.s.leave_out(at(command), because);
+            self.s.leave_out(at, because);
             return plan;
         }
         let mut set = Vec::new();
-        for key in inside(command) {
-            let (mut dir, mut place) = (Dir::Asc, None);
-            let mut by = key.clone();
-            if key.kind() == K::ORDER_EXPRESSION {
-                for part in key.children_with_tokens() {
-                    match part.kind() {
-                        K::DESC_KW => dir = Dir::Desc,
-                        K::FIRST_KW => place = Some(Place::First),
-                        K::LAST_KW => place = Some(Place::Last),
-                        _ => {}
-                    }
-                }
-                let Some(inner) = key.children().next() else {
-                    continue;
-                };
-                by = inner;
-            }
-            let by = self.value(&by);
+        for key in keys {
+            let dir = if key.is_descending {
+                Dir::Desc
+            } else {
+                Dir::Asc
+            };
+            let place = key
+                .nulls_first
+                .map(|first| if first { Place::First } else { Place::Last });
+            let by = self.value(&key.by);
             let place = place.unwrap_or(if matches!(dir, Dir::Asc) {
                 Place::Last
             } else {
@@ -927,18 +856,15 @@ impl Lower<'_> {
         plan.map(set)
     }
 
-    fn limit(&mut self, plan: Plan, command: &SyntaxNode, pipe: &mut Pipe) -> Plan {
-        let mut parts = inside(command);
-        if parts.is_empty() {
-            return self.boxed_stage(command, vec![plan], None);
-        }
-        let count = self.value(&parts.remove(0));
+    // unproved(pending #5242)
+    fn limit(&mut self, plan: Plan, count: &Expr, keys: &[Expr], pipe: &mut Pipe) -> Plan {
+        let count = self.value(count);
         let Some(count) = count.int().and_then(|n| u32::try_from(n).ok()) else {
             let args = vec![Argument::Of(count.term)];
             let of = Boxed::new("LIMIT", Why::Unresolved, args);
             return Plan::boxed(of, vec![plan], BoxRows::Some).sets(Vec::new());
         };
-        let keys: Vec<Val> = parts.iter().map(|n| self.value(n)).collect();
+        let keys: Vec<Val> = keys.iter().map(|n| self.value(n)).collect();
         if keys.is_empty() {
             pipe.at_most(count);
         }
@@ -947,11 +873,9 @@ impl Lower<'_> {
     }
 
     /// The limit that ends every query: the rule's, or the engine's.
-    fn cut(&mut self, plan: Plan, query: &SyntaxNode, pipe: &mut Pipe, context: Context) -> Plan {
-        let limited = query
-            .descendants()
-            .any(|n| n.kind() == K::LIMIT_COMMAND && !has(&n, K::BY_KW));
-        let (most, from) = match (context.limit, limited) {
+    // unproved(pending #5242)
+    fn cut(&mut self, plan: Plan, query: &Query, pipe: &mut Pipe, context: Context) -> Plan {
+        let (most, from) = match (context.limit, query.is_limited) {
             (Some(most), _) if most <= MOST_ROWS => (most, From::Rule),
             (Some(_), _) | (None, true) => (MOST_ROWS, From::Engine),
             (None, false) => (DEFAULT_ROWS, From::Default),
@@ -962,25 +886,22 @@ impl Lower<'_> {
         plan.keep(Limit::by(from, most), Keys::None, pipe.order())
     }
 
-    /// `GROK` and `DISSECT`.
-    fn extract(&mut self, plan: Plan, command: &SyntaxNode) -> Plan {
-        let parts = inside(command);
-        let patterns: Option<Vec<String>> = parts
-            .iter()
-            .skip(1)
-            .take_while(|n| n.kind() == K::STRING)
-            .map(|n| self.string(n))
-            .collect();
-        let (Some(of), Some([pattern])) = (parts.first(), patterns.as_deref()) else {
-            return self.boxed_stage(command, vec![plan], None);
+    /// `GROK` with one pattern.
+    // unproved(pending #5242)
+    fn grok(&mut self, plan: Plan, at: ByteSpan, command: &Grok) -> Plan {
+        let pattern = self.string(&command.pattern).unwrap_or_default();
+        let Some(read) = grok(&pattern) else {
+            let first = if command.is_value {
+                self.value(&command.of).term
+            } else {
+                Term::text(&self.of(command.of.outer))
+            };
+            let pattern = self.value(&command.pattern).term;
+            let args = vec![Argument::Of(first), Argument::Of(pattern)];
+            let sets = command.sets.clone();
+            return self.boxed_stage(at, "grok", args, BoxRows::Each, vec![plan], sets);
         };
-        if command.kind() == K::DISSECT_COMMAND {
-            return self.boxed_stage(command, vec![plan], dissect_keys(pattern));
-        }
-        let Some(read) = grok(pattern) else {
-            return self.boxed_stage(command, vec![plan], grok_names(pattern));
-        };
-        let of = self.value(of);
+        let of = self.value(&command.of);
         let mut set = Vec::new();
         for group in read.groups {
             let found = Term::call("capture", vec![of.term.again()])
@@ -1023,7 +944,8 @@ impl Lower<'_> {
         plan.map(set)
     }
 
-    fn fork(&mut self, plan: Plan, command: &SyntaxNode, pipe: &mut Pipe) -> Plan {
+    // unproved(pending #5242)
+    fn fork(&mut self, plan: Plan, of: &[Pipeline], pipe: &mut Pipe) -> Plan {
         self.carried.clear();
         pipe.order.clear();
         pipe.most = None;
@@ -1031,11 +953,10 @@ impl Lower<'_> {
         let shared = self.s.plan(&format!("fork::{}", self.named), plan, true);
         let env = self.env.clone();
         let mut branches = Vec::new();
-        for (n, branch) in inside(command).iter().enumerate() {
+        for (n, branch) in of.iter().enumerate() {
             self.env = env.clone();
             self.carried.clear();
-            let commands = inside(branch);
-            let made = self.pipeline(&commands, Some(shared.again()), &mut Pipe::default());
+            let made = self.pipeline(branch, Some(shared.again()), &mut Pipe::default());
             let tag = Term::text(&format!("fork{}", n + 1));
             let made = made.map(vec![("_fork".to_owned(), tag)]);
             let mut after = std::mem::take(&mut self.env);
@@ -1049,44 +970,42 @@ impl Lower<'_> {
     }
 
     /// `LOOKUP JOIN`.
-    fn lookup(&mut self, plan: Plan, command: &SyntaxNode, rest: &[SyntaxNode]) -> Plan {
-        let parts = inside(command);
-        let on: Option<Vec<String>> = parts
-            .iter()
-            .skip(1)
-            .filter(|n| n.kind() != K::JOIN_QUALIFIER)
-            .map(|n| name(n, self.text).filter(|_| n.kind() == K::QUALIFIED_NAME))
-            .collect();
-        let lookup = has(command, K::LOOKUP_KW);
+    // unproved(pending #5242)
+    fn lookup(&mut self, plan: Plan, at: ByteSpan, join: &Join, rest: &[Step]) -> Plan {
         // The columns a result shows must be known: those the later commands
         // name, up to one that lists all it gives.
-        let shown = rest.iter().any(|c| {
-            c.kind() == K::STATS_COMMAND
-                || c.kind() == K::KEEP_COMMAND
-                    && self
-                        .patterns(c)
-                        .is_some_and(|(_, patterns)| patterns.is_empty())
+        let shown = rest.iter().any(|c| match &c.does {
+            Does::Stats(of) => !of.is_inline,
+            Does::Keep(of) => Self::patterns(of).is_some_and(|(_, patterns)| patterns.is_empty()),
+            _ => false,
         });
-        let (Some(on), Some(target), true, true) = (on, parts.first(), lookup, shown) else {
+        let (Some(lookup), true) = (&join.lookup, shown) else {
             self.env.open = true;
             self.env.ecs = false;
             for column in self.env.columns.values_mut() {
                 column.ty = Ty::Unknown;
                 column.one = false;
             }
-            return self.boxed_stage(command, vec![plan], None);
+            let args = self.given(&join.parts);
+            return self.boxed_stage(at, &join.name, args, BoxRows::Any, vec![plan], None);
         };
-        let mut read: Vec<String> = rest
+        let on = &lookup.on;
+        let later = match (rest.first(), rest.last()) {
+            (Some(first), Some(last)) => first.names.0..last.names.1,
+            _ => 0..0,
+        };
+        let mut read: Vec<String> = self
+            .names
+            .get(later)
+            .unwrap_or_default()
             .iter()
-            .flat_map(SyntaxNode::descendants)
-            .filter(|n| matches!(n.kind(), K::QUALIFIED_NAME | K::NAME_PATTERN))
-            .filter_map(|n| name(&n, self.text))
             .filter(|n| !n.contains('*') && !on.contains(n))
+            .cloned()
             .collect();
         read.sort_unstable();
         read.dedup();
         let table = Plan::reference(
-            &self.of(target),
+            &self.of(lookup.index),
             on.iter().chain(&read).map(|n| stored(n)).collect(),
         );
         self.named += 1;
@@ -1111,7 +1030,7 @@ impl Lower<'_> {
         );
         let joined = Plan::join(JoinKind::Left, plan, table, keys)
             .clash(Clash::Left)
-            .at(self.s.place(at(command)), self.s.via());
+            .at(self.s.place(at), self.s.via());
         let mut set = Vec::new();
         for name in &read {
             let left = self.env.column(name);
@@ -1130,35 +1049,8 @@ impl Lower<'_> {
     }
 }
 
-/// The name of a command in the catalogue.
-fn called(command: &SyntaxNode) -> String {
-    if command.kind() == K::INLINE_STATS_COMMAND {
-        return "inline stats".to_owned();
-    }
-    if command.kind() == K::JOIN_COMMAND {
-        let kind = command
-            .children_with_tokens()
-            .next()
-            .map(|t| t.to_string().to_ascii_lowercase());
-        return format!("{} join", kind.unwrap_or_default());
-    }
-    command
-        .children_with_tokens()
-        .next()
-        .map(|t| t.to_string().to_ascii_lowercase())
-        .unwrap_or_default()
-}
-
-/// Whether a node is the name a command gives its answer, and no value it reads.
-fn is_target(command: &SyntaxNode, part: &SyntaxNode) -> bool {
-    has(command, K::EQ) && command.children().next().as_ref() == Some(part)
-}
-
-fn has_options(command: &SyntaxNode) -> bool {
-    command.children().any(|n| n.kind() == K::NAMED_PARAMETERS)
-}
-
 /// The patterns of names as a module writes them.
+// unproved(pending #5242)
 fn like(patterns: &[Vec<String>]) -> Vec<String> {
     let mut like: Vec<String> = patterns.iter().map(|p| stored(&p.join("*"))).collect();
     like.sort_unstable();
@@ -1166,14 +1058,17 @@ fn like(patterns: &[Vec<String>]) -> Vec<String> {
     like
 }
 
+// unproved(pending #5242)
 fn names_of(of: &[String]) -> crate::form::Json {
     crate::form::list(of.iter().map(|n| crate::form::text(n)).collect())
 }
 
+// unproved(pending #5242)
 fn plan_is_at(plan: &Plan) -> bool {
     under(plan.draft(), "at").is_some()
 }
 
+// unproved(pending #5242)
 fn stats_list(of: Term, ty: Ty) -> Term {
     expr::some_of_it(of, ty).term
 }

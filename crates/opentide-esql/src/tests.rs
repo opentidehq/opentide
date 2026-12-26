@@ -1417,33 +1417,48 @@ fn a_name_pattern_starts_with_an_at_sign() {
 /// What `opentide-lower` reads of a query: each value exactly, and `None` where
 /// the text does not say one.
 #[test]
-fn the_lowerings_readers_say_what_the_text_says() {
-    use crate::reading::{dissect_keys, grok_names, name, string_value};
+fn the_reader_says_what_the_text_says() {
+    use crate::reading::{Does, Says, Title, read};
 
-    assert_eq!(string_value(r#""a\tb""#), Some("a\tb".to_string()));
-    assert_eq!(string_value(r#""x\q""#), None);
+    let steps = |source: &str| {
+        let query = read(source).expect("it parses").expect("a query");
+        query.main.steps.into_iter().map(|s| s.does)
+    };
+    let owned = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
 
-    let source = "FROM i | EVAL a = host.`odd``name`, b = c.?p";
-    let names: Vec<Option<String>> = syntax_tree(source)
-        .descendants()
-        .filter(|n| n.kind() == SyntaxKind::QUALIFIED_NAME)
-        .map(|n| name(&n, source))
-        .collect();
-    assert_eq!(
-        names,
-        [Some("a"), Some("host.odd`name"), Some("b"), None].map(|n| n.map(str::to_string))
-    );
+    let source = r#"FROM i | EVAL a = "a\tb", b = "x\q", host.`odd``name`, d = c.?p, ?e = 1"#;
+    let Some(Does::Eval(fields)) = steps(source).nth(1) else {
+        panic!("an EVAL");
+    };
+    let says: Vec<&Says> = fields.iter().map(|f| &f.value.says).collect();
+    assert_eq!(says[0], &Says::Text(Some("a\tb".to_owned())));
+    assert_eq!(says[1], &Says::Text(None));
+    assert_eq!(says[2], &Says::Name(Some("host.odd`name".to_owned())));
+    assert_eq!(says[3], &Says::Name(None));
+    assert!(fields[3].value.has_parameter);
+    assert_eq!(fields[2].name, Title::Name("host.odd`name".to_owned()));
+    assert_eq!(fields[4].name, Title::Parameter);
 
-    assert_eq!(
-        dissect_keys("%{ip} - %{user}"),
-        Some(vec!["ip".to_string(), "user".to_string()])
-    );
-    assert_eq!(dissect_keys("%{*key}"), None);
-    assert_eq!(
-        grok_names("%{IP:src} %{NUMBER:bytes}"),
-        Some(vec!["src".to_string(), "bytes".to_string()])
-    );
-    assert_eq!(grok_names("%{UNNAMED}"), None);
+    for (pattern, sets) in [
+        ("%{ip} - %{user}", owned(&["ip", "user"])),
+        ("%{*key}", None),
+    ] {
+        let source = format!("FROM i | DISSECT a \"{pattern}\"");
+        let Some(Does::Other(other)) = steps(&source).nth(1) else {
+            panic!("a DISSECT");
+        };
+        assert_eq!(other.sets, sets, "{pattern}");
+    }
+    for (pattern, sets) in [
+        ("%{IP:src} %{NUMBER:bytes}", owned(&["src", "bytes"])),
+        ("%{UNNAMED}", None),
+    ] {
+        let source = format!("FROM i | GROK a \"{pattern}\"");
+        let Some(Does::Grok(grok)) = steps(&source).nth(1) else {
+            panic!("a GROK");
+        };
+        assert_eq!(grok.sets, sets, "{pattern}");
+    }
 }
 
 /// #5221: Elasticsearch lexes the name after `MV_EXPAND` and the names of `CHANGE_POINT` in modes

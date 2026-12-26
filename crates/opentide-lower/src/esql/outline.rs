@@ -1,0 +1,125 @@
+//! What an ES|QL query has, as the session is told it: every connective and every stage.
+//! It is read from the parser's tree and not from [`opentide_esql::reading`], so that a
+//! mistake of the reader does not hide here.
+//!
+//! Verus: out of scope (rule 4): it reads `rowan` trees; `crate::seal` checks what
+//! comes out
+
+use opentide_core::ByteSpan;
+use opentide_esql::{SyntaxKind as K, SyntaxNode, syntax_tree};
+
+use crate::seal::Connective;
+use crate::session::Session;
+
+/// Tells the session of every connective and every stage of a query.
+// unproved(library): it walks the parser's `rowan` tree, which Verus cannot read
+pub fn told(s: &mut Session<'_>, source: &str) {
+    let root = syntax_tree(source);
+    let Some(query) = root.children().find(|n| n.kind() == K::QUERY) else {
+        return;
+    };
+    connectives(s, &query);
+    for node in query.descendants() {
+        if is_command(&node) && !wraps(&node) {
+            s.stage(at(&node));
+        }
+    }
+}
+
+/// Where a node is, without the space around it.
+// unproved(library): it reads a `rowan` node
+fn at(node: &SyntaxNode) -> ByteSpan {
+    let of = node.text_range();
+    ByteSpan::new(usize::from(of.start()), usize::from(of.end()))
+}
+
+/// What parentheses hold. A `+` before a value is that value.
+// unproved(library): it walks `rowan` nodes
+fn bare(node: &SyntaxNode) -> SyntaxNode {
+    let mut node = node.clone();
+    while node.kind() == K::PARENTHESIZED_EXPRESSION
+        || node.kind() == K::UNARY_EXPRESSION
+            && !node.children_with_tokens().any(|c| c.kind() == K::MINUS)
+    {
+        match node.children().next() {
+            Some(inner) => node = inner,
+            None => break,
+        }
+    }
+    node
+}
+
+/// The parts of a chain of one connective, whatever its parentheses.
+// unproved(library): it walks `rowan` nodes
+fn chain(node: &SyntaxNode, kind: K) -> Vec<SyntaxNode> {
+    let mut out = Vec::new();
+    let mut stack: Vec<SyntaxNode> = node.children().collect();
+    stack.reverse();
+    while let Some(part) = stack.pop() {
+        let part = bare(&part);
+        if part.kind() == kind {
+            let first = stack.len();
+            stack.extend(part.children());
+            if let Some(more) = stack.get_mut(first..) {
+                more.reverse();
+            }
+        } else {
+            out.push(part);
+        }
+    }
+    out
+}
+
+/// Tells the session of every connective in a tree.
+// unproved(library): it walks a `rowan` tree
+fn connectives(s: &mut Session<'_>, root: &SyntaxNode) {
+    for node in root.descendants() {
+        let what = match node.kind() {
+            K::AND_EXPRESSION => Connective::All,
+            K::OR_EXPRESSION => Connective::Any,
+            K::NOT_EXPRESSION => {
+                let of: Vec<_> = node.children().map(|n| at(&bare(&n))).collect();
+                s.connective(at(&node), Connective::Not, &of);
+                continue;
+            }
+            _ => continue,
+        };
+        let mut above = node.parent();
+        while let Some(parent) = &above {
+            if parent.kind() != K::PARENTHESIZED_EXPRESSION {
+                break;
+            }
+            above = parent.parent();
+        }
+        if above.is_some_and(|parent| parent.kind() == node.kind()) {
+            continue;
+        }
+        let of: Vec<_> = chain(&node, node.kind()).iter().map(at).collect();
+        s.connective(at(&node), what, &of);
+    }
+}
+
+/// Whether a node is a command of a pipeline.
+// unproved(library): it reads a `rowan` node
+fn is_command(node: &SyntaxNode) -> bool {
+    node.kind() != K::QUERY
+        && node.parent().is_some_and(|parent| {
+            matches!(
+                parent.kind(),
+                K::QUERY | K::SOURCE_SUBQUERY | K::FORK_BRANCH
+            )
+        })
+}
+
+/// Whether a command is a `FROM` of one subquery and of no index: it is that
+/// subquery, which has its own stages.
+// unproved(library): it walks a `rowan` node
+fn wraps(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), K::FROM_COMMAND | K::TS_COMMAND)
+        && node.children().all(|n| n.kind() != K::INDEX_PATTERN)
+        && node
+            .children()
+            .filter(|n| n.kind() == K::SOURCE_SUBQUERY)
+            .count()
+            == 1
+}
