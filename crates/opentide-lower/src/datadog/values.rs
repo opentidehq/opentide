@@ -20,9 +20,9 @@ use super::fields::{a_tag, other_key, same};
 use super::letters::{is_lower, is_upper};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, is_tag, key_of, other, some_text, value_case, value_of};
-use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use super::place::each_when;
+use super::place::{Lower, unknown};
 use super::scan::{self, Letter};
 #[cfg(verus_keep_ghost)]
 use super::scan::{glob_of, lemma_glob_alone, terms};
@@ -506,7 +506,39 @@ impl Lower<'_, '_> {
                     let split = self.both(has, not, at);
                     // Or it finds nothing.
                     let nothing = self.literal(false, at);
-                    let r = self.either("bang_in_value", split, nothing, at);
+                    let words = match name {
+                        Some(name) => same(name, "message"),
+                        None => true,
+                    };
+                    if !words {
+                        let r = self.either("bang_in_value", split, nothing, at);
+                        proof! {
+                            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at)) by {
+                                let term = meaning::read(source@);
+                                let value = term.take(meaning::bang(term));
+                                let is = if meaning::starred(value) {
+                                    meaning::is_there(q, named(name))
+                                } else {
+                                    meaning::matched(q, named(name), seq![value], at)
+                                };
+                                let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at);
+                                assert(true_when(w, free, s, behind));
+                                assert(true_when(w, not, s, !behind));
+                                assert(true_when(w, has, s, is));
+                                assert(true_when(w, split, s, is && !behind));
+                                assert(true_when(w, nothing, s, false));
+                            }
+                        }
+                        return r;
+                    }
+                    // Or the `!` only separates words, where they are searched.
+                    let values = vec![term];
+                    proof! { assert(terms(values@) =~= seq![meaning::read(source@)]); }
+                    let whole = self.matched(name, &values, at);
+                    let why = unknown("bang_in_text");
+                    let all = vec![split, nothing, whole];
+                    proof_decl! { let ghost given = all@; }
+                    let r = self.one_of(&why, all, at);
                     proof! {
                         assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at)) by {
                             let term = meaning::read(source@);
@@ -517,11 +549,16 @@ impl Lower<'_, '_> {
                                 meaning::matched(q, named(name), seq![value], at)
                             };
                             let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at);
+                            let as_one = meaning::matched(q, named(name), seq![term], at);
                             assert(true_when(w, free, s, behind));
                             assert(true_when(w, not, s, !behind));
                             assert(true_when(w, has, s, is));
                             assert(true_when(w, split, s, is && !behind));
                             assert(true_when(w, nothing, s, false));
+                            assert(true_when(w, whole, s, as_one));
+                            let hold = seq![is && !behind, false, as_one];
+                            assert(given =~= seq![split, nothing, whole]);
+                            assert(each_when(w, given, s, hold));
                         }
                     }
                     r

@@ -114,11 +114,11 @@ reason = 'Quotes that touch the text before them are in the pages of Observabili
 
 [[open]]
 name = 'bang_in_value'
-reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside a value it may negate the rest as free text, or the term may find nothing.'
+reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside the value of a field other than `message` it may negate the rest as free text, or the term may find nothing. A test of Datadog showed that `@a:foo!bar` finds neither the value `foo!bar` nor `foo` with the free word `bar`.'
 
 [[open]]
 name = 'bang_in_text'
-reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside free text it may negate the rest, the term may find nothing, or it may separate words as other punctuation does.'
+reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside free text, or a value of `*:` or `message:`, it may negate the rest, the term may find nothing, or it may separate words as other punctuation does. A test of Datadog showed that the value of an attribute is not read so: `@a:foo!bar` finds neither the value `foo!bar` nor `foo` with the free word `bar`.'
 
 [[open]]
 name = 'full_text_tags'

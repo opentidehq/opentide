@@ -4216,5 +4216,164 @@
     }
    }
   }
+ },
+ {
+  "name": "a_bang_under_star_field_is_not",
+  "query": "*:alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "message": "alpha!beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 0,
+    "datadog:full_text_tags": 0
+   }
+  }
+ },
+ {
+  "name": "a_bang_under_star_field_may_separate_words",
+  "query": "*:alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "message": "alpha!beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 2,
+    "datadog:full_text_tags": 0
+   }
+  }
+ },
+ {
+  "name": "a_bang_under_message_is_not",
+  "query": "message:alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "alpha!beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 0,
+    "datadog:message_search": 0
+   }
+  }
+ },
+ {
+  "name": "a_bang_under_message_may_separate_words",
+  "query": "message:alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "alpha!beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 2,
+    "datadog:message_search": 0
+   }
+  }
+ },
+ {
+  "name": "minus_star_field_with_a_bang_may_leave_the_whole_term_out",
+  "query": "-*:alpha!beta",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "message": "alpha!beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:bang_in_text": 2,
+    "datadog:full_text_tags": 0
+   }
+  }
  }
 ]

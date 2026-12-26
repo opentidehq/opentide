@@ -879,6 +879,15 @@ pub open spec fn leaf(field: Option<Text>, term: Seq<Letter>) -> Leaf {
     }
 }
 
+/// Whether a field's values may be searched by words: those of `*:` and of
+/// `message:`.
+pub open spec fn may_read_words(field: Option<Text>) -> bool {
+    match field {
+        Some(name) => name == "message"@,
+        None => true,
+    }
+}
+
 /// A term or a phrase as a value of a field.
 pub open spec fn has_value(q: Asked, field: Option<Text>, source: Text, at: ByteSpan) -> bool {
     let term = read(source);
@@ -887,14 +896,28 @@ pub open spec fn has_value(q: Asked, field: Option<Text>, source: Text, at: Byte
         Leaf::Plain => matched(q, field, seq![term], at),
         Leaf::Odd => unsaid_in(q, field, "value"@, at),
         // `value!rest`: the value, and not the free text behind the `!`; or it
-        // finds nothing, which the pages allow as well.
+        // finds nothing, which the pages allow as well. Where words are searched
+        // the `!` may also separate them, as other punctuation does: the whole
+        // term is then the value.
         Leaf::Bang => if one_bang(term) {
             let value = term.take(bang(term));
-            !other(q, "bang_in_value"@) && (if starred(value) {
+            let apart = (if starred(value) {
                 is_there(q, field)
             } else {
                 matched(q, field, seq![value], at)
-            }) && !free_letters(q, term.skip(bang(term) + 1), at)
+            }) && !free_letters(q, term.skip(bang(term) + 1), at);
+            if may_read_words(field) {
+                let nth = picks(q, open_name("bang_in_text"@), 3);
+                if nth == 0 {
+                    apart
+                } else if nth == 1 {
+                    false
+                } else {
+                    matched(q, field, seq![term], at)
+                }
+            } else {
+                !other(q, "bang_in_value"@) && apart
+            }
         } else {
             unsaid_in(q, field, "!"@, at)
         },
