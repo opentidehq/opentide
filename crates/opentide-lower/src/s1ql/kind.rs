@@ -1,7 +1,8 @@
 //! What is known of an expression before any event is read: what it gives, and what
 //! its literals stand for.
 //!
-//! What is proved: each function gives what `meaning` calls by the same name.
+//! What is proved: each function gives what `meaning` calls by the same name, but for
+//! what reads the catalogue, a unit's name or a text's bytes, which are trusted.
 use opentide_mir::{Value as Read, read_number};
 use opentide_s1ql::catalog::Catalog;
 use opentide_s1ql::reading::{Function, Literal, Math, Part, Says};
@@ -187,7 +188,6 @@ fn kind_of_call(
 }
 
 /// What an expression is known to give, where it gives something.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == meaning::kind_of(*of),
@@ -198,8 +198,18 @@ pub fn kind_of(of: &Part) -> Option<Kind> {
         Says::All(_) | Says::Not(_) | Says::Compare(..) | Says::Pattern(_) => Some(Kind::Bool),
         Says::Any(parts) => {
             let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    of.says == Says::Any(*parts),
+                    i <= parts@.len(),
+                    forall|k: int| 0 <= k < i ==> meaning::kind_of(#[trigger] parts[k]) == Some(Kind::Bool),
+                decreases parts@.len() - i,
+            ))]
             while i < parts.len() {
                 if !matches!(kind_of(&parts[i]), Some(Kind::Bool)) {
+                    proof! {
+                        assert(meaning::kind_of(parts[i as int]) != Some(Kind::Bool));
+                    }
                     return None;
                 }
                 i += 1;
@@ -232,12 +242,12 @@ pub fn kind_of(of: &Part) -> Option<Kind> {
 }
 
 /// Whether an expression may give the text `NaN` for what is no number.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == meaning::maybe_nan(*of),
     decreases *of,
 )]
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
 pub fn maybe_nan(of: &Part) -> bool {
     match &of.says {
         Says::Minus(_) | Says::Call(Function::Number, _, _) => true,
@@ -245,6 +255,14 @@ pub fn maybe_nan(of: &Part) -> bool {
         Says::Choose(_, a, b) => maybe_nan(a) || maybe_nan(b),
         Says::Any(parts) | Says::Call(Function::Min | Function::Max, _, parts) => {
             let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    of.says == Says::Any(*parts) || (of.says matches Says::Call(f, _, all)
+                        && all == *parts && (f is Min || f is Max)),
+                    i <= parts@.len(),
+                    forall|k: int| 0 <= k < i ==> !meaning::maybe_nan(#[trigger] parts[k]),
+                decreases parts@.len() - i,
+            ))]
             while i < parts.len() {
                 if maybe_nan(&parts[i]) {
                     return true;
@@ -289,7 +307,6 @@ fn double(bits: u64) -> Option<f64> {
 }
 
 /// The number that digits write; `None` for one that no double holds.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         match (r, meaning::written_number(digits@)) {
@@ -301,13 +318,12 @@ fn double(bits: u64) -> Option<f64> {
 pub fn number(digits: &str) -> Option<Constant> {
     match read_number(digits)? {
         Read::Int(n) => Some(Constant::Int(n)),
-        Read::Real(bits) => double(bits).map(Constant::Real),
+        Read::Real(bits) => Some(Constant::Real(double(bits)?)),
         _ => None,
     }
 }
 
 /// What a literal stands for.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         match (r, meaning::written(*of)) {

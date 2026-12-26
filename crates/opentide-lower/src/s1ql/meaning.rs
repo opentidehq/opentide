@@ -284,7 +284,7 @@ pub open spec fn kind_of(of: Part) -> Option<Kind>
     match of.says {
         Says::All(_) | Says::Not(_) | Says::Compare(..) | Says::Pattern(_) => Some(Kind::Bool),
         Says::Any(parts) => if forall|i: int|
-            0 <= i < parts.len() ==> #[trigger] kind_of(parts[i]) == Some(Kind::Bool) {
+            0 <= i < parts.len() ==> kind_of(#[trigger] parts[i]) == Some(Kind::Bool) {
             Some(Kind::Bool)
         } else {
             None
@@ -323,11 +323,11 @@ pub open spec fn maybe_nan(of: Part) -> bool
         Says::Minus(_) => true,
         Says::Math(..) => kind_of(of) != Some(Kind::Text),
         Says::Any(parts) => exists|i: int|
-            0 <= i < parts.len() && #[trigger] maybe_nan(parts[i]),
+            0 <= i < parts.len() && maybe_nan(#[trigger] parts[i]),
         Says::Choose(_, a, b) => maybe_nan(*a) || maybe_nan(*b),
         Says::Call(Function::Number, _, _) => true,
         Says::Call(Function::Min | Function::Max, _, args) => exists|i: int|
-            0 <= i < args.len() && #[trigger] maybe_nan(args[i]),
+            0 <= i < args.len() && maybe_nan(#[trigger] args[i]),
         _ => false,
     }
 }
