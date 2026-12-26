@@ -142,12 +142,71 @@ fn captured(pattern: &str, text: &str, steps: u64) -> Result<String, String> {
 #[test]
 fn a_search_ends_or_says_that_its_steps_are_spent() {
     let long = "a".repeat(200);
-    // There are more ways to cut the text than anybody can wait for.
-    for pattern in ["(a+)+$", "(a|a)*b", "(a*)*\\1b"] {
+    // With a back reference there are more ways to cut the text than anybody
+    // can wait for.
+    for pattern in ["(a*)*\\1b", "(a|a)*\\1b"] {
         let r = captured(pattern, &format!("{long}!"), 100_000);
         assert_eq!(r, Err("steps".to_owned()), "{pattern}");
     }
     // And where there are few, the answer comes.
     let r = captured("a.*a!", &format!("{long}!"), 100_000);
     assert_eq!(r, Ok(format!("\"{long}!\"")));
+}
+
+#[test]
+fn what_leads_nowhere_is_tried_once() {
+    // The steps grow as the text does, about fifteen for each character at most,
+    // and not as its square or worse: a search goes over the text about once
+    // before it remembers.
+    for length in [2_000, 20_000] {
+        let long = "a".repeat(length);
+        let steps = length as u64 * 16;
+        for pattern in [
+            "(a+)+$",
+            "(a|a)*b",
+            "(a*)*b",
+            "(?:a|aa)+b",
+            ".*x",
+            ".*x.*y",
+            ".*.*.*x",
+            "(?:.*,){3}x",
+            "(a|b|ab)*c",
+        ] {
+            let r = captured(pattern, &format!("{long}!"), steps);
+            assert_eq!(r, Ok("null".to_owned()), "{pattern}");
+        }
+        // What the groups hold is that of the match that is found.
+        let r = captured("(a|a)*(a)!", &format!("{long}!"), steps);
+        assert_eq!(r, Ok(format!("\"{long}!\"")));
+    }
+}
+
+#[test]
+fn a_search_that_a_memory_cannot_help_takes_the_steps_it_took_without_one() {
+    // A look, an atomic group and a possessive repeat search from each place
+    // anew, so a memory of one search is of no use to the next, and each search
+    // reads the text once. The steps are what each case took before a search
+    // remembered anything, and one in fifty more (#5420). The default budget
+    // holds four times as long a text.
+    let long = "a".repeat(1_500);
+    let looked = format!("{};", "a".repeat(3_000));
+    for (pattern, text, steps, want) in [
+        (
+            "^(?:(?=[^;]*;)[a-z])*;",
+            &looked,
+            3_655_000,
+            format!("\"{looked}\""),
+        ),
+        ("a*+b", &long, 1_164_000, "null".to_owned()),
+        ("(?>.*x)y", &long, 1_453_000, "null".to_owned()),
+        ("(?=.*zz)GET", &long, 1_453_000, "null".to_owned()),
+    ] {
+        let r = captured(pattern, text, steps);
+        assert_eq!(r, Ok(want), "{pattern}");
+    }
+    // The cells of a long search are held 1,024 at a time at the most, not
+    // twice as many each time, which would pass the bytes that may be held.
+    let text = "a".repeat(400_000);
+    let r = captured("^(?:(a)|b)*$", &text, 1_178_000);
+    assert_eq!(r, Ok(format!("\"{text}\"")));
 }

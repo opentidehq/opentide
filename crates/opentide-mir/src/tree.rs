@@ -305,6 +305,14 @@ pub(crate) fn same_as(case: Case, c: char) -> Vec<char> {
     ensures
         r == takes(parts@, negated, c),
 )]
+#[inline(always)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::inline_always,
+        reason = "a search asks it at each character, and is 2% slower with a call (#5371)"
+    )
+)]
 pub(crate) fn is_taken(parts: &Vec<Part>, negated: bool, c: char) -> bool {
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
