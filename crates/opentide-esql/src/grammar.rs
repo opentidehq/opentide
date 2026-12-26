@@ -12,8 +12,13 @@
 //!
 //! What it accepts that Elasticsearch refuses, and the analysis reports: a
 //! command the grammar does not know (`unknown`), and a reserved word as a
-//! name (`x == not`). What it refuses that Elasticsearch accepts, such as a
-//! signed number as a command's constant: opentidehq/opentide#5359.
+//! name (`x == not`), a parameter in `METADATA`, a sign in a setting, and a
+//! setting with no query after it; a `LIMIT` or a `SAMPLE` out of its range.
+//!
+//! What it refuses that `EsqlBaseParser.g4` reads and Elasticsearch refuses
+//! next: a sign before a number where a command takes a text (`GROK -1`, `LIKE -1`),
+//! and names after the text of a `DENSE_VECTOR`. The rules for development
+//! builds alone (a lambda, `LEFT JOIN` of a subquery, `[q].[f]`) are not here.
 
 use crate::parser::{
     ADDITIVE, AND, CAST, COMPARISON, CONDITION, Item, MULTIPLICATIVE, OR, Reserved, UNARY,
@@ -323,7 +328,8 @@ pub open spec fn constant(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// A constant whose number may have a sign, after `:` in a match and in a map.
+/// A constant whose number may have a sign: after `:` in a match, in a map, and after `LIMIT` and
+/// `SAMPLE`.
 #[verifier::opaque]
 pub open spec fn signed(t: Seq<Tok>, i: int) -> Option<int> {
     if !sign(t, i) {
@@ -701,7 +707,7 @@ pub open spec fn body(t: Seq<Tok>, i: int, k: K) -> Option<int>
         K::RIGHT_KW => join(t, i),
         K::FULL_KW => join(t, i),
         K::FORK_KW => fork(t, i),
-        K::SAMPLE_KW => constant(t, i),
+        K::SAMPLE_KW => signed(t, i),
         K::METRICS_INFO_KW => Some(i),
         K::TS_INFO_KW => Some(i),
         K::TS_COLLAPSE_KW => Some(i),
@@ -744,12 +750,12 @@ pub open spec fn clause(t: Seq<Tok>, i: int, k: K, which: Item) -> Option<int>
     }
 }
 
-/// `limit: constant ("BY" expr ("," expr)*)?`.
+/// `limit: signed ("BY" expr ("," expr)*)?`.
 #[verifier::opaque]
 pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 40nat,
 {
-    match constant(t, i) {
+    match signed(t, i) {
         Some(e) => if ahead(t, i, e) {
             clause(t, e, K::BY_KW, Item::Expr)
         } else {
@@ -809,12 +815,24 @@ pub open spec fn grok(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `fill_null: constant "ON" pattern ("," pattern)*`.
+/// `filling: ("+" | "-")? NUMBER | "null" | "true" | "false" | "default" | STRING | PARAM`.
+pub open spec fn filling(t: Seq<Tok>, i: int) -> Option<int> {
+    if sign(t, i) && on(t, i + 1, K::NUMBER_LIT) {
+        Some(i + 2)
+    } else if on(t, i, K::NUMBER_LIT) || on(t, i, K::STRING_LIT) || literal(t, i) || value(t, i)
+        || kw(t, i, K::DEFAULT_KW) {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+/// `fill_null: filling "ON" pattern ("," pattern)*`.
 #[verifier::opaque]
 pub open spec fn fill_null(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 40nat,
 {
-    match constant(t, i) {
+    match filling(t, i) {
         Some(e) => if ahead(t, i, e) && kw(t, e, K::ON_KW) {
             list(t, e + 1, Item::Pattern)
         } else {
@@ -1088,7 +1106,21 @@ pub open spec fn extract(t: Seq<Tok>, i: int, parametric: bool) -> Option<int>
     }
 }
 
-/// `mmr: primary? "ON" name "LIMIT" DIGITS ("WITH" map)?`.
+/// `("+" | "-")? DIGITS`: a whole number.
+pub open spec fn whole(t: Seq<Tok>, i: int) -> Option<int> {
+    let n = if sign(t, i) {
+        i + 1
+    } else {
+        i
+    };
+    if on(t, n, K::NUMBER_LIT) && digits(t[n].text) {
+        Some(n + 1)
+    } else {
+        None
+    }
+}
+
+/// `mmr: primary? "ON" name "LIMIT" whole ("WITH" map)?`.
 #[verifier::opaque]
 pub open spec fn mmr(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 40nat,
@@ -1102,10 +1134,11 @@ pub open spec fn mmr(t: Seq<Tok>, i: int) -> Option<int>
     } {
         Some(e) => if kw(t, e, K::ON_KW) {
             match name(t, e + 1, Reserved::Mmr) {
-                Some(f) => if kw(t, f, K::LIMIT_KW) && on(t, f + 1, K::NUMBER_LIT) && digits(
-                    t[f + 1].text,
-                ) {
-                    parameters(t, f + 2)
+                Some(f) => if kw(t, f, K::LIMIT_KW) {
+                    match whole(t, f + 1) {
+                        Some(n) => parameters(t, n),
+                        None => None,
+                    }
                 } else {
                     None
                 },
@@ -1642,12 +1675,22 @@ pub open spec fn values(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// Whether a list of patterns starts at `i`, and no primary expression in
+/// parentheses: a string or a parameter, and a `,` or an end that no cast follows.
+pub open spec fn listing(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::L_PAREN) && (on(t, i + 1, K::STRING_LIT) || value(t, i + 1)) && (on(
+        t,
+        i + 2,
+        K::COMMA,
+    ) || on(t, i + 2, K::R_PAREN) && !on(t, i + 3, K::COLON_COLON))
+}
+
 /// `patterns: "(" (STRING | PARAM) ("," (STRING | PARAM))* ")" | primary`.
 #[verifier::opaque]
 pub open spec fn patterns(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 20nat,
 {
-    if on(t, i, K::L_PAREN) {
+    if listing(t, i) {
         then(t, list(t, i + 1, Item::Like), K::R_PAREN)
     } else {
         expr(t, i, CAST as int)
@@ -1680,7 +1723,11 @@ pub open spec fn atom(t: Seq<Tok>, i: int) -> Option<int>
         i,
     ) {
         constant(t, i)
-    } else if (on(t, i, K::WORD) || on(t, i, K::PARAM)) && on(t, i + 1, K::L_PAREN) {
+    } else if (on(t, i, K::WORD) || on(t, i, K::QUOTED_IDENT) || on(t, i, K::PARAM)) && on(
+        t,
+        i + 1,
+        K::L_PAREN,
+    ) {
         then(t, arguments(t, i + 2), K::R_PAREN)
     } else if kw(t, i, K::FIRST_KW) || kw(t, i, K::LAST_KW) {
         None
