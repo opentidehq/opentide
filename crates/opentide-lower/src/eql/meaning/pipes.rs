@@ -1,5 +1,11 @@
-//! What EQL's pipes mean. A first version: the conditions that Elasticsearch settles
-//! before it reads an event are still being measured.
+//! What EQL's pipes mean, from Elastic's page on pipes
+//! (<https://www.elastic.co/docs/reference/query-languages/eql/eql-pipe-ref>) and from
+//! what Elasticsearch 9.5.6 answers.
+//!
+//! Two things a request may say are not taken into account. Its `size` also lowers the
+//! count of the first pipe: with `size` 2, `tail 8 | head 3` is answered as
+//! `tail 2 | head 3`. With `result_position` `head`, `any where true` is read like
+//! any other query.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -42,24 +48,116 @@ pub ghost enum Found {
 
 /// Whether Elasticsearch settles a condition before it reads an event.
 pub ghost enum Fixed {
-    /// It does, and this is what the condition is of every event.
+    /// It does: the condition is true of every event, or of none.
     Always(bool),
     /// It reads the events.
     Never,
-    /// The pages and measurements don't say.
+    /// Not said here: it takes the index mapping (an optional field), or computing
+    /// what Elasticsearch computes (a part that reads no field, such as `1 == 1`).
     Unsaid,
 }
 
-/// What is known of a condition before an event is read.
-pub open spec fn fixed(e: Expr) -> Fixed {
+/// The same, apart for a condition that "has no answer": `not` of it has none
+/// either.
+pub ghost enum Settled {
+    /// True of every event.
+    True,
+    /// False of every event.
+    False,
+    /// No answer, so true of no event.
+    Null,
+    /// The events are read.
+    Reads,
+    /// Not said here.
+    Unsaid,
+}
+
+/// Whether a value is computed from a field, so that Elasticsearch cannot have it
+/// before it reads an event. An optional field doesn't count: it is `null` where no
+/// index has it. A part with `and`, `or` or `not` doesn't count either: `x or true`
+/// is true whatever `x` is.
+pub open spec fn reads(e: Expr) -> bool
+    decreases e,
+{
     match e.says {
-        Says::Bool(b) => Fixed::Always(b),
-        Says::Field { .. } => Fixed::Never,
-        _ => Fixed::Unsaid,
+        Says::Field { name, optional } => !optional,
+        Says::Signed { minus, of } => reads(*of),
+        Says::Math(one, rest) => reads(*one) || exists|i: int|
+            0 <= i < rest@.len() && reads(#[trigger] rest@[i].1),
+        Says::Compare(left, sign, right) => reads(*left) || reads(*right),
+        Says::Among { of, negated, how, values } => reads(*of),
+        Says::Call { name, folded, args } => exists|i: int|
+            0 <= i < args@.len() && reads(#[trigger] args@[i]),
+        _ => false,
     }
 }
 
-/// What the query finds, as far as the pipes can tell the difference.
+/// What is known of a condition before an event is read. Measured: a false part
+/// settles an `and` and a true part an `or`, whatever stands beside it; `true and x`
+/// and `false or x` are `x`; `null or x` is `x`, and `null and x` has no answer
+/// unless `x` is false. A comparison, a list or a function that reads a field is
+/// never settled, also where it holds of every event (`x == 1 or x != 1`,
+/// `s : "*"`, `b or x == 1`).
+pub open spec fn settled(e: Expr) -> Settled
+    decreases e,
+{
+    match e.says {
+        Says::Bool(b) => if b {
+            Settled::True
+        } else {
+            Settled::False
+        },
+        Says::Null => Settled::Null,
+        Says::Not(of) => match settled(*of) {
+            Settled::True => Settled::False,
+            Settled::False => Settled::True,
+            other => other,
+        },
+        Says::And(of) => if exists|i: int|
+            0 <= i < of@.len() && settled(#[trigger] of@[i]) is False {
+            Settled::False
+        } else if exists|i: int| 0 <= i < of@.len() && settled(#[trigger] of@[i]) is Unsaid {
+            Settled::Unsaid
+        } else if exists|i: int| 0 <= i < of@.len() && settled(#[trigger] of@[i]) is Null {
+            Settled::Null
+        } else if exists|i: int| 0 <= i < of@.len() && settled(#[trigger] of@[i]) is Reads {
+            Settled::Reads
+        } else {
+            Settled::True
+        },
+        Says::Or(of) => if exists|i: int|
+            0 <= i < of@.len() && settled(#[trigger] of@[i]) is True {
+            Settled::True
+        } else if exists|i: int| 0 <= i < of@.len() && settled(#[trigger] of@[i]) is Unsaid {
+            Settled::Unsaid
+        } else if exists|i: int| 0 <= i < of@.len() && settled(#[trigger] of@[i]) is Reads {
+            Settled::Reads
+        } else if exists|i: int| 0 <= i < of@.len() && settled(#[trigger] of@[i]) is Null {
+            Settled::Null
+        } else {
+            Settled::False
+        },
+        _ => if reads(e) {
+            Settled::Reads
+        } else {
+            Settled::Unsaid
+        },
+    }
+}
+
+/// [`settled`] as far as a whole condition goes, where no answer is as good as false.
+pub open spec fn fixed(e: Expr) -> Fixed {
+    match settled(e) {
+        Settled::True => Fixed::Always(true),
+        Settled::False | Settled::Null => Fixed::Always(false),
+        Settled::Reads => Fixed::Never,
+        Settled::Unsaid => Fixed::Unsaid,
+    }
+}
+
+/// What the query finds, as far as the pipes can tell the difference. A category
+/// asks for something, also the string `"any"`. `join` is refused, and so is a pipe
+/// after `sample`.
 pub open spec fn found(asks: Asks) -> Found {
     match asks {
         Asks::Sequence(_) => Found::Sequences,
@@ -79,12 +177,16 @@ pub open spec fn found(asks: Asks) -> Found {
     }
 }
 
-/// Whether this is a pipe that is computed here: `head` or `tail` with a count.
+/// Whether this is a pipe that is computed here: `head <max>` or `tail <max>`, with
+/// "Required, integer" its one argument. Elasticsearch takes none above 2147483647.
 pub open spec fn counted(pipe: Pipe) -> bool {
-    pipe.count is Some && (pipe.name@ == "head"@ || pipe.name@ == "tail"@)
+    &&& pipe.name@ == "head"@ || pipe.name@ == "tail"@
+    &&& pipe.args@.len() == 1
+    &&& pipe.count matches Some(n) && n <= 0x7fff_ffff
 }
 
-/// The order of what is found: the earliest first, and no value before any value.
+/// The order of what is found: the earliest first, and a row without a value before
+/// the others (measured, for the time and for the tiebreaker).
 pub open spec fn ways(clock: Clock, of: Found) -> Seq<(Dir, Place)> {
     if !(of is Sequences) && clock.tie is Some {
         seq![(Dir::Asc, Place::First), (Dir::Asc, Place::First)]
@@ -93,7 +195,9 @@ pub open spec fn ways(clock: Clock, of: Found) -> Seq<(Dir, Place)> {
     }
 }
 
-/// What a row is ordered by. A sequence has the time of its last event, in `last`.
+/// What a row is ordered by. Sequences are in the order in which they ended, not
+/// began: by `last`. Elasticsearch puts two that ended at one time by the tiebreaker
+/// of their last events, which a row does not have: here they tie.
 pub open spec fn ordered_by(clock: Clock, of: Found, row: Record) -> Seq<Value> {
     let held = |name: Text| one(column(Value::Map(row), name));
     if of is Sequences {
@@ -142,30 +246,18 @@ pub open spec fn window(w: Window, front: Text, pipes: Seq<Pipe>) -> Window
     }
 }
 
-/// What head and tail keep of the rows that are in order.
-///
-/// Of sequences, each pipe keeps the first or the last of what the one before gave.
-///
-/// Of events, the first pipe sets the end that places are counted from: `head` the
-/// earliest, `tail` the latest. Its count is where it stops, also where there are
-/// fewer events. A later pipe of the same name stops no later, and one of the other
-/// name counts back from there. Of `any where true`, `head` too counts from the latest.
-pub open spec fn kept(of: Found, pipes: Seq<Pipe>, rows: Table, order: Seq<int>) -> Table {
-    let first = pipes[0];
-    let line = order.map_values(|i: int| rows[i]);
-    if of is Sequences {
-        taken(window(Window { lo: 0, hi: line.len() as int }, "head"@, pipes), line)
+/// A window moved back, no wider and no narrower, until it ends at the last of `len`
+/// rows or starts at the first.
+pub open spec fn pushed_in(w: Window, len: int) -> Window {
+    let wide = w.hi - w.lo;
+    let lo = if w.lo + wide <= len {
+        w.lo
+    } else if len > wide {
+        len - wide
     } else {
-        let from_latest = first.name@ == "tail"@ || of is Everything;
-        taken(
-            window(Window { lo: 0, hi: first.count->0 as int }, first.name@, pipes),
-            if from_latest {
-                line.reverse()
-            } else {
-                line
-            },
-        )
-    }
+        0
+    };
+    Window { lo, hi: lo + wide }
 }
 
 /// The rows at the places of a window; a place with no row gives none.
@@ -179,8 +271,50 @@ pub open spec fn taken(w: Window, line: Table) -> Table {
     }
 }
 
+/// What a run of `head` and `tail` keeps of the rows that are in order.
+///
+/// The page: `head` "starting with the earliest matches", `tail` "starting with the
+/// most recent matches". So the first pipe says from which end places are counted.
+/// It keeps the places up to its count; a later pipe of the same name stops no later,
+/// and one of the other name counts back from there.
+///
+/// Of events, the places are counted on where there are fewer rows than a count:
+/// of four events, `tail 5 | head 3` gives two, the fifth and fourth latest being
+/// none.
+///
+/// Of sequences, a window that runs past the last row is moved back: of four
+/// sequences `tail 5 | head 3` gives the first three. Yet `head 13 | tail 4 | head 1`
+/// of eleven gives the tenth, so it is not each pipe taken of what the last one gave.
+///
+/// Of `any where true`, `head` too counts from the latest, though the page says
+/// "earliest".
+///
+/// Measured where one page of the request (`fetch_size`, 1000 events) holds every
+/// event. With more, Elasticsearch looks for the sequences of a first `tail` from
+/// the latest event back, and gives those that began latest; that is not said here.
+pub open spec fn kept(of: Found, pipes: Seq<Pipe>, rows: Table, order: Seq<int>) -> Table {
+    let first = pipes[0];
+    let earliest_first = order.map_values(|i: int| rows[i]);
+    let from_latest = first.name@ == "tail"@ || of is Everything;
+    let line = if from_latest {
+        earliest_first.reverse()
+    } else {
+        earliest_first
+    };
+    let places = window(Window { lo: 0, hi: first.count->0 as int }, first.name@, pipes);
+    taken(
+        if of is Sequences {
+            pushed_in(places, line.len() as int)
+        } else {
+            places
+        },
+        line,
+    )
+}
+
 /// "A box": what Elasticsearch answers when it is asked by the pipe's name, with the
-/// texts of its arguments, about the rows before it.
+/// texts of its arguments, about the rows before it. 9.5.6 refuses every pipe but
+/// `head` and `tail`.
 pub open spec fn asked_rows(env: Env, pipe: Pipe, before: Table, after: Fate<Table>) -> bool {
     exists|ask: Ask|
         #![trigger reply(env, ask)]
@@ -250,6 +384,27 @@ proof fn piped_ends(
     after: Fate<Table>,
 ) {
     lemma_run(pipes);
+}
+
+/// Of four events, `tail 5 | head 3` keeps the third and fourth latest.
+proof fn example_past_the_rows(line: Table)
+    requires
+        line.len() == 4,
+    ensures
+        taken(narrowed(Window { lo: 0, hi: 5 }, false, 3), line) == line.subrange(2, 4),
+{
+}
+
+/// Of nine sequences, `head 20 | tail 3 | head 1` gives the last.
+proof fn example_moved_back(line: Table)
+    requires
+        line.len() == 9,
+    ensures
+        taken(
+            pushed_in(narrowed(narrowed(Window { lo: 0, hi: 20 }, false, 3), true, 1), 9),
+            line,
+        ) == line.subrange(8, 9),
+{
 }
 
 /// A run is no longer than the pipes, and has the first one where it is computed.
