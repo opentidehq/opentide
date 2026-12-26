@@ -55,6 +55,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import feed  # noqa: E402  (the weekly feed: OPENTIDE_ORACLE_FEED)
 from compared import compared  # noqa: E402
+from download import download  # noqa: E402
 
 EXCEPTIONS = ROOT / "crates/testdata/oracles/exceptions.toml"
 KUSTO = ROOT / "scripts/engine/oracles/kusto"
@@ -918,21 +919,6 @@ def spl_names(splunk: Splunk, flagged: dict[str, str]) -> dict[str, str]:
 
 
 # --- Elastic -----------------------------------------------------------------
-
-
-def download(url: str) -> bytes:
-    """What *url* holds. A server that is busy (503) or a cut connection is asked again."""
-    for wait in (5, 30, None):
-        try:
-            with urllib.request.urlopen(url, timeout=120) as resp:
-                return resp.read()
-        except OSError as err:  # a refusal (URLError), a time-out or a cut connection
-            refused = isinstance(err, urllib.error.HTTPError) and err.code < 500
-            if refused or wait is None:
-                raise
-            print(f"{url}: {err}; asked again in {wait} s", file=sys.stderr)
-            time.sleep(wait)
-    raise AssertionError("the last attempt returns or raises")
 
 
 def fetch(name: str) -> pathlib.Path:

@@ -41,7 +41,6 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -49,6 +48,7 @@ PUBLISHED = ROOT / "crates/testdata/conformance/external/datadog/published.jsonl
 CORPUS = ROOT / "crates/testdata/corpus/datadog"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from compared import compared  # noqa: E402
+from download import download  # noqa: E402
 
 EXCEPTIONS = ROOT / "crates/testdata/oracles/exceptions.toml"
 
@@ -66,8 +66,7 @@ def fetch_grammar() -> None:
     if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() == GRAMMAR_SHA256:
         return
     CACHE.mkdir(exist_ok=True)
-    with urllib.request.urlopen(GRAMMAR_URL, timeout=60) as response:
-        data = response.read()
+    data = download(GRAMMAR_URL)
     digest = hashlib.sha256(data).hexdigest()
     if digest != GRAMMAR_SHA256:
         raise SystemExit(f"{GRAMMAR_URL}: SHA-256 {digest}, expected {GRAMMAR_SHA256}")

@@ -917,3 +917,11 @@ join = ""
 frames = ["index=i {}"]
 tokens = ["a", "=", "\"", "\\", "```", " ", "|", "(", ")", ","]
 length = 4
+
+# Numbers and what touches them: a point, an exponent, a join (#5291).
+[[spl]]
+name = "numbers"
+join = ""
+frames = ["index=i | where a={}"]
+tokens = ["1", ".", "e", "e5", "+", "b", "\"x\"", " ", ":", "="]
+length = 4
