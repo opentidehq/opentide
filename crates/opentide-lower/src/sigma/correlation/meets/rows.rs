@@ -58,13 +58,18 @@ pub(super) open spec fn compared(of: Predicate, name: Text, c: (Word, Written)) 
 
 /// Whether the columns of one reading have numbers.
 pub(super) open spec fn all_numbers(row: Record, columns: Seq<Text>, end: Text) -> bool {
-    forall|a: int|
-        0 <= a < columns.len() ==> is_a_number(seen(row, (#[trigger] columns[a]) + end))
+    forall|a: int| 0 <= a < columns.len() ==> is_a_number(seen(row, (#[trigger] columns[a]) + end))
 }
 
 /// Whether each of them meets the condition.
-pub(super) open spec fn all_meet(row: Record, columns: Seq<Text>, end: Text, of: Threshold) -> bool {
-    forall|a: int| 0 <= a < columns.len() ==> meets_all(seen(row, (#[trigger] columns[a]) + end), of)
+pub(super) open spec fn all_meet(
+    row: Record,
+    columns: Seq<Text>,
+    end: Text,
+    of: Threshold,
+) -> bool {
+    forall|a: int|
+        0 <= a < columns.len() ==> meets_all(seen(row, (#[trigger] columns[a]) + end), of)
 }
 
 /// Whether a predicate is true exactly where each column of a reading meets the condition, at this
@@ -96,9 +101,13 @@ pub(super) open spec fn taken_columns(e: Env, counts: Seq<Vec<String>>) -> Seq<T
 }
 
 /// Whether a predicate reads the columns that the product takes so, everywhere.
-pub(super) open spec fn reads_taken(r: Predicate, counts: Seq<Vec<String>>, end: Text, of: Threshold) -> bool {
-    forall|w: World, at: Scope| #[trigger]
-        reads_at(w, r, at, taken_columns(w.env, counts), end, of)
+pub(super) open spec fn reads_taken(
+    r: Predicate,
+    counts: Seq<Vec<String>>,
+    end: Text,
+    of: Threshold,
+) -> bool {
+    forall|w: World, at: Scope| #[trigger] reads_at(w, r, at, taken_columns(w.env, counts), end, of)
 }
 
 /// Whether each of some predicates is one comparison of one column, the one that `which` says,
@@ -174,11 +183,7 @@ proof fn lemma_each_asked(
         assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
             let (a, b) = which[i];
             assert(meets_all(seen(row, columns[a] + end), of));
-            assert(meets(
-                seen(row, columns[a] + end),
-                of.compare@[b].0.text@,
-                of.compare@[b].1.of,
-            ));
+            assert(meets(seen(row, columns[a] + end), of.compare@[b].0.text@, of.compare@[b].1.of));
         }
     }
 }
@@ -201,55 +206,55 @@ pub(super) proof fn lemma_one_reading(
 {
     assert forall|w: World, at: Scope| #[trigger] reads_at(w, r, at, columns, end, of) by {
         if all_numbers(at.row, columns, end) {
-        let hold = each_holds(at.row, which, columns, end, of);
-        lemma_each_asked(at.row, all, which, columns, end, of);
-        assert forall|i: int| 0 <= i < all.len() implies may_be(
-            w,
-            #[trigger] all[i],
-            at,
-            settled(hold[i]),
-        ) by {
-            let (a, b) = which[i];
-            assert(compared(all[i], columns[a] + end, of.compare@[b]));
-            assert(is_a_number(seen(at.row, columns[a] + end)));
-            assert(may_be(
+            let hold = each_holds(at.row, which, columns, end, of);
+            lemma_each_asked(at.row, all, which, columns, end, of);
+            assert forall|i: int| 0 <= i < all.len() implies may_be(
                 w,
-                all[i],
+                #[trigger] all[i],
                 at,
-                settled(
-                    meets(
-                        seen(at.row, columns[a] + end),
-                        of.compare@[b].0.text@,
-                        of.compare@[b].1.of,
-                    ),
-                ),
-            ));
-        }
-        if all.len() == 1 && r == all[0] {
-            assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) <==> hold[0]);
-            assert(may_be(w, all[0], at, settled(hold[0])));
-        } else {
-            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
-                w,
-                p,
-                at,
-                settled(all_meet(at.row, columns, end, of)),
+                settled(hold[i]),
             ) by {
-                let ps = p->All_0;
-                assert forall|i: int| 0 <= i < ps.len() implies crate::told::tells(
+                let (a, b) = which[i];
+                assert(compared(all[i], columns[a] + end, of.compare@[b]));
+                assert(is_a_number(seen(at.row, columns[a] + end)));
+                assert(may_be(
                     w,
-                    #[trigger] ps[i],
+                    all[i],
                     at,
-                    hold[i],
-                ) by {
-                    assert(says(all[i].formal(), ps[i]));
-                    assert(may_be(w, all[i], at, settled(hold[i])));
-                    lemma_settled(w, ps[i], at, hold[i]);
-                }
-                lemma_all_tells(w, ps, at, hold);
-                lemma_settled(w, p, at, all_meet(at.row, columns, end, of));
+                    settled(
+                        meets(
+                            seen(at.row, columns[a] + end),
+                            of.compare@[b].0.text@,
+                            of.compare@[b].1.of,
+                        ),
+                    ),
+                ));
             }
-        }
+            if all.len() == 1 && r == all[0] {
+                assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) <==> hold[0]);
+                assert(may_be(w, all[0], at, settled(hold[0])));
+            } else {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+                    w,
+                    p,
+                    at,
+                    settled(all_meet(at.row, columns, end, of)),
+                ) by {
+                    let ps = p->All_0;
+                    assert forall|i: int| 0 <= i < ps.len() implies crate::told::tells(
+                        w,
+                        #[trigger] ps[i],
+                        at,
+                        hold[i],
+                    ) by {
+                        assert(says(all[i].formal(), ps[i]));
+                        assert(may_be(w, all[i], at, settled(hold[i])));
+                        lemma_settled(w, ps[i], at, hold[i]);
+                    }
+                    lemma_all_tells(w, ps, at, hold);
+                    lemma_settled(w, p, at, all_meet(at.row, columns, end, of));
+                }
+            }
         }
     }
 }
@@ -277,12 +282,7 @@ pub(super) proof fn lemma_readings(
         made.len() > 0,
         name == "sigma:"@ + "value_fields"@,
         forall|c: int|
-            0 <= c < counts.len() ==> reads(
-                #[trigger] made[c],
-                texts_of(counts[c]@),
-                end,
-                of,
-            ),
+            0 <= c < counts.len() ==> reads(#[trigger] made[c], texts_of(counts[c]@), end, of),
         (made.len() == 1 && r == made[0]) || forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::Open(open) && open.id == name && (
             open.candidates matches Some(ps) && each_says(made, ps))),
@@ -493,7 +493,13 @@ pub(super) proof fn lemma_compared_so(
                 reveal_strlit("as");
                 reveal_strlit("elements");
                 reveal_strlit("both_missing");
-                lemma_plain_options(first, field.formal(), op, each(values), Truth::Unknown.formal());
+                lemma_plain_options(
+                    first,
+                    field.formal(),
+                    op,
+                    each(values),
+                    Truth::Unknown.formal(),
+                );
                 lemma_test(
                     first,
                     made.formal(),
@@ -557,11 +563,7 @@ pub(super) open spec fn kept_places(n: nat, keep: spec_fn(int) -> bool) -> Seq<i
 }
 
 /// A filter whose predicate is true exactly for the rows to keep gives those, each once.
-proof fn lemma_sifted_keeps(
-    rows: Table,
-    said: Seq<Fate<Truth>>,
-    keep: spec_fn(int) -> bool,
-)
+proof fn lemma_sifted_keeps(rows: Table, said: Seq<Fate<Truth>>, keep: spec_fn(int) -> bool)
     requires
         said.len() == rows.len(),
         forall|k: int|
@@ -597,9 +599,8 @@ proof fn lemma_sifted_keeps(
             assert(kept.map_values(|i: int| rows[i]) =~= done.map_values(|i: int| rows[i]).push(
                 rows.last(),
             ));
-            assert forall|i: int| #[trigger] kept.contains(i) <==> 0 <= i < rows.len() && keep(
-                i,
-            ) by {
+            assert forall|i: int| #[trigger]
+                kept.contains(i) <==> 0 <= i < rows.len() && keep(i) by {
                 if done.contains(i) {
                     let j = choose|j: int| 0 <= j < done.len() && done[j] == i;
                     assert(kept[j] == i);
@@ -674,9 +675,8 @@ pub(super) proof fn lemma_what_passes(
                     ) {
                     let said = crate::told::exact::heard(w, condition, at.part(9), rows);
                     let keep = |i: int| passes(w.env, correlation, rows[i].row, names);
-                    assert forall|k: int| 0 <= k < rows.len() implies (#[trigger] said[k] matches Ok(
-                        t,
-                    ) && (t is True <==> keep(k))) by {
+                    assert forall|k: int| 0 <= k < rows.len() implies (
+                    #[trigger] said[k] matches Ok(t) && (t is True <==> keep(k))) by {
                         assert(can_compare(w.env, correlation, rows[k].row, names));
                         assert(may(rows[k].row)(said[k]));
                     }
@@ -808,7 +808,6 @@ pub(super) proof fn lemma_condition(
         lemma_time_frame(w, here, open, holds, name);
     }
 }
-
 
 /// Whether a number of rules meets one comparison.
 pub(super) open spec fn count_meets(count: int, c: (Word, Written)) -> bool {

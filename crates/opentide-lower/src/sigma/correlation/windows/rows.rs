@@ -36,7 +36,6 @@ macro_rules! letters {
 verus! {
 
 // ---- what is counted ----
-
 /// What an aggregate reads of each row.
 pub ghost enum Says {
     /// A column.
@@ -195,7 +194,6 @@ pub(in super::super) proof fn lemma_kinds()
 }
 
 // ---- the drafts ----
-
 /// Whether a draft of a term, if it is read at all, reads this of each row.
 pub open spec fn says_reading(j: formal::Json, of: Says) -> bool {
     forall|x: means::Term| #[trigger]
@@ -293,25 +291,20 @@ pub proof fn lemma_three_drafts(counts: Seq<Vec<Agg>>, fields: Seq<Word>)
         ),
         counts[2]@.len() == fields.len(),
         forall|k: int|
-            0 <= k < fields.len() ==> drafts(
-                #[trigger] counts[2]@[k],
-                distinct_plan(fields)[2][k],
-            ),
+            0 <= k < fields.len() ==> drafts(#[trigger] counts[2]@[k], distinct_plan(fields)[2][k]),
     ensures
         drafts_are(counts, distinct_plan(fields)),
 {
     let plan = distinct_plan(fields);
     assert forall|i: int| 0 <= i < counts.len() implies (#[trigger] counts[i])@.len()
         == plan[i].len() by {}
-    assert forall|i: int, k: int|
-        0 <= i < counts.len() && 0 <= k < counts[i]@.len() implies drafts(
+    assert forall|i: int, k: int| 0 <= i < counts.len() && 0 <= k < counts[i]@.len() implies drafts(
         #[trigger] counts[i]@[k],
         plan[i][k],
     ) by {}
 }
 
 // ---- what a term reads ----
-
 /// A column.
 pub proof fn lemma_reads_column(w: World, name: Text)
     ensures
@@ -481,8 +474,8 @@ proof fn lemma_reads_whole(
                 means::Term::Field(names[i], None),
                 means::Choice::Set(false),
             ),
-        forall|i: int| 0 <= i < names.len() ==> #[trigger] xs[i]
-            == means::Term::Field(names[i], None),
+        forall|i: int|
+            0 <= i < names.len() ==> #[trigger] xs[i] == means::Term::Field(names[i], None),
         x matches means::Term::Choose(cases, other) && other is None && cases == seq![
             (means::Predicate::All(tests), means::Term::Call(means::Function::List, xs, false)),
         ],
@@ -522,14 +515,17 @@ proof fn lemma_whole_at(
                 means::Term::Field(names[i], None),
                 means::Choice::Set(false),
             ),
-        forall|i: int| 0 <= i < names.len() ==> #[trigger] xs[i]
-            == means::Term::Field(names[i], None),
+        forall|i: int|
+            0 <= i < names.len() ==> #[trigger] xs[i] == means::Term::Field(names[i], None),
     ensures
         ({
             let values = under_names(names, at.row);
             let all = forall|i: int| 0 <= i < values.len() ==> there(#[trigger] values[i]);
-            &&& opentide_semantics::meaning::pred(w, means::Predicate::All(tests), at.part(0))
-                matches Ok(t) && (t is True <==> all)
+            &&& opentide_semantics::meaning::pred(
+                w,
+                means::Predicate::All(tests),
+                at.part(0),
+            ) matches Ok(t) && (t is True <==> all)
             &&& all ==> term(w, means::Term::Call(means::Function::List, xs, false), at.part(0))
                 == Ok::<Value, Stop>(Value::List(values))
         }),
@@ -577,8 +573,8 @@ proof fn lemma_whole_at(
             lemma_column_here(w, names[i], here);
             assert(xs[i] == means::Term::Field(names[i], None));
         }
-        assert forall|i: int| 0 <= i < values.len() implies !((#[trigger] values[i])
-            is Missing) by {
+        assert forall|i: int| 0 <= i < values.len() implies !((
+        #[trigger] values[i]) is Missing) by {
             assert(there(values[i]));
         }
         lemma_list_of(w, xs, values, here);
@@ -960,7 +956,8 @@ pub proof fn lemma_marked_term(
         }
     }
     assert(is_marked_term(j, name)) by {
-        assert forall|x: means::Term| #[trigger] says_term(j, x) implies forall|w: World| #[trigger]
+        assert forall|x: means::Term| #[trigger] says_term(j, x) implies forall|w: World|
+         #[trigger]
             reads_row(w, x, mark_read(name)) by {}
     }
 }
@@ -988,12 +985,11 @@ proof fn lemma_reads_marked(w: World, names: Seq<Text>, xs: Seq<means::Term>)
         ) matches Ok(u) && u == read(at.row)) by {
             let values = under_names(names, here.row).map_values(|v: Value| marked(v));
             assert forall|i: int, s: Scope|
-                0 <= i < xs.len() && s.row == here.row && s.of == here.of && s.params
-                    == here.params && s.elements == here.elements implies #[trigger] term(
-                w,
-                xs[i],
-                s,
-            ) == Ok::<Value, Stop>(values[i]) by {
+                0 <= i < xs.len() && s.row == here.row && s.of == here.of && s.params == here.params
+                    && s.elements == here.elements implies #[trigger] term(w, xs[i], s) == Ok::<
+                Value,
+                Stop,
+            >(values[i]) by {
                 assert(reads_row(w, xs[i], mark_read(names[i])));
                 assert(gives(w, xs[i], here, mark_read(names[i])(here.row)));
                 assert(crate::told::alike(s, here));
@@ -1042,7 +1038,6 @@ pub proof fn lemma_marked_reads(j: formal::Json, all: Seq<Term>, fields: Seq<Wor
 }
 
 // ---- the names of the counts ----
-
 /// A decimal digit.
 pub open spec fn digit(d: nat) -> char {
     ((48 + d) as u8) as char
@@ -1218,8 +1213,13 @@ pub proof fn lemma_named_one(
     let more = aggs.push(aggregate_json(count_name(aggs.len() + 1int), counts[i]@[k]));
     let made = of.push(count_name(aggs.len() + 1int));
     assert(is_made(counts, more, i, k, aggs.len() as int));
-    assert forall|a: int, b: int, n: int| #[trigger]
-        is_made(counts, aggs, a, b, n) implies is_made(counts, more, a, b, n) by {
+    assert forall|a: int, b: int, n: int| #[trigger] is_made(counts, aggs, a, b, n) implies is_made(
+        counts,
+        more,
+        a,
+        b,
+        n,
+    ) by {
         assert(more[n] == aggs[n]);
     }
     assert forall|a: int, b: int|
@@ -1335,11 +1335,7 @@ pub proof fn lemma_made_later(counts: Seq<Vec<Agg>>, aggs: Seq<formal::Json>, to
 }
 
 /// All of them.
-pub proof fn lemma_named_all(
-    counts: Seq<Vec<Agg>>,
-    names: Seq<Seq<Text>>,
-    aggs: Seq<formal::Json>,
-)
+pub proof fn lemma_named_all(counts: Seq<Vec<Agg>>, names: Seq<Seq<Text>>, aggs: Seq<formal::Json>)
     requires
         names.len() == counts.len(),
         all_named(counts, names, aggs),

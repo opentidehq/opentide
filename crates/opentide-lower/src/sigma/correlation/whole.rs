@@ -205,14 +205,8 @@ proof fn lemma_tables_below(
             match #[trigger] table(w, qs[n], below) {
                 Err(stop) => table(w, ps[n], at) == Err::<Table, Stop>(stop),
                 Ok(from) => table(w, ps[n], at) matches Ok(to) && ((forall|i: int|
-                    0 <= i < from.len() ==> happened(rules, of, n, #[trigger] from[i])) ==> prepares(
-                    w.env,
-                    rules,
-                    of,
-                    n,
-                    from,
-                    to,
-                )),
+                    0 <= i < from.len() ==> happened(rules, of, n, #[trigger] from[i]))
+                    ==> prepares(w.env, rules, of, n, from, to)),
             };
         assert(is_table_below(rules, of, qs, w, to, n, table(w, qs[n], below)->Ok_0));
     }
@@ -358,15 +352,7 @@ proof fn lemma_together(e: Env, rules: Rules, of: Correlation, from: Seq<Table>,
     lemma_as_many(from, to);
     lemma_as_many(by, to);
     let (a, b, h) = (from.flatten(), to.flatten(), by.flatten());
-    assert forall|p: int| 0 <= p < b.len() implies #[trigger] matched(
-        e,
-        rules,
-        of,
-        a,
-        b,
-        h,
-        p,
-    ) by {
+    assert forall|p: int| 0 <= p < b.len() implies #[trigger] matched(e, rules, of, a, b, h, p) by {
         let (n, i) = lemma_find(to, p);
         assert(prepares(e, rules, of, n, from[n], to[n]));
         assert(off(from, n) == off(to, n));
@@ -439,14 +425,8 @@ pub(super) proof fn lemma_near(
     ensures
         correlates(rules, of, inner, qs, p),
 {
-    assert forall|w: World, at: Scope| has_found(
-        rules,
-        of,
-        inner,
-        w,
-        qs,
-        #[trigger] table(w, p, at),
-    ) by {
+    assert forall|w: World, at: Scope|
+        has_found(rules, of, inner, w, qs, #[trigger] table(w, p, at)) by {
         match table(w, p, at) {
             Err(stop) => lemma_stops(rules, of, qs, ps, w, stop),
             Ok(out) => {
@@ -472,16 +452,7 @@ spec fn finds_in(
 ) -> bool {
     forall|hits: Seq<Seq<Hit>>| #[trigger]
         all_lined_up(e, rules, of, hits, tabs) ==> exists|found: Seq<Seq<int>>| #[trigger]
-            is_near_each_other(
-                e,
-                rules,
-                of,
-                inner,
-                tabs.flatten(),
-                hits.flatten(),
-                out,
-                found,
-            )
+            is_near_each_other(e, rules, of, inner, tabs.flatten(), hits.flatten(), out, found)
 }
 
 /// What is found among the rows with the columns is what the correlation finds.
@@ -684,8 +655,7 @@ proof fn lemma_counts(
         has_all_numbers(e, rules, of, inner, hits, b, with, which, names),
         keeps(e, of, with, out, kept, names),
     ensures
-        exists|found: Seq<int>| #[trigger]
-            is_counted(e, rules, of, inner, a, hits, out, found),
+        exists|found: Seq<int>| #[trigger] is_counted(e, rules, of, inner, a, hits, out, found),
 {
     let found = kept.map_values(|j: int| which[j]);
     assert forall|k: int| 0 <= k < kept.len() implies 0 <= #[trigger] kept[k] < with.len() by {
@@ -697,7 +667,8 @@ proof fn lemma_counts(
     }
     assert forall|i: int| #[trigger] found.contains(i) implies 0 <= i < hits.len() && exists|
         order: Seq<int>,
-    | #[trigger] read_for(e, rules, of, hits, i, order) && holds_at(e, rules, of, hits, i, order) by {
+    | #[trigger]
+        read_for(e, rules, of, hits, i, order) && holds_at(e, rules, of, hits, i, order) by {
         let k = choose|k: int| 0 <= k < found.len() && found[k] == i;
         let j = kept[k];
         assert(kept.contains(j));
@@ -709,14 +680,8 @@ proof fn lemma_counts(
     }
     assert forall|i: int| 0 <= i < hits.len() && !(#[trigger] found.contains(i)) implies exists|
         order: Seq<int>,
-    | #[trigger] read_for(e, rules, of, hits, i, order) && !holds_at(
-        e,
-        rules,
-        of,
-        hits,
-        i,
-        order,
-    ) by {
+    | #[trigger]
+        read_for(e, rules, of, hits, i, order) && !holds_at(e, rules, of, hits, i, order) by {
         if is_grouped(e, rules, of, hits[i]) {
             assert(which.contains(i));
             let j = choose|j: int| 0 <= j < which.len() && which[j] == i;
@@ -747,10 +712,8 @@ proof fn lemma_counts(
         assert(out[k] == with[j]);
         assert(which.contains(i));
         assert(a[i].behind == b[i].behind);
-        assert forall|name: Text| !super::says::is_own(name) implies #[trigger] seen(
-            a[i].row,
-            name,
-        ) == seen(out[k].row, name) by {
+        assert forall|name: Text| !super::says::is_own(name) implies #[trigger] seen(a[i].row, name)
+            == seen(out[k].row, name) by {
             assert(seen(a[i].row, name) == seen(b[i].row, name));
         }
     }
@@ -818,8 +781,7 @@ proof fn lemma_can_compare(
     requires
         has_all_numbers(e, rules, of, inner, hits, b, with, which, names),
     ensures
-        forall|j: int|
-            0 <= j < with.len() ==> can_compare(e, of, (#[trigger] with[j]).row, names),
+        forall|j: int| 0 <= j < with.len() ==> can_compare(e, of, (#[trigger] with[j]).row, names),
 {
     assert forall|j: int| 0 <= j < with.len() implies can_compare(
         e,
@@ -857,14 +819,8 @@ pub(super) proof fn lemma_counting(
 {
     let ps = lemma_joined(steps, joined);
     let qs = lemma_below(rules, of, inputs, steps, ps);
-    assert forall|w: World, at: Scope| has_found(
-        rules,
-        of,
-        inner,
-        w,
-        qs,
-        #[trigger] table(w, p, at),
-    ) by {
+    assert forall|w: World, at: Scope|
+        has_found(rules, of, inner, w, qs, #[trigger] table(w, p, at)) by {
         lemma_counted_at(rules, of, inner, qs, ps, joined, with, p, names, w, at);
     }
     qs
@@ -931,8 +887,7 @@ proof fn lemma_counted_at(
                     has_all_numbers(e, rules, of, inner, h, b, rows, which, names);
                 lemma_can_compare(e, rules, of, inner, h, b, rows, which, names);
                 let out = table(w, p, at)->Ok_0;
-                let kept = choose|kept: Seq<int>| #[trigger]
-                    keeps(e, of, rows, out, kept, names);
+                let kept = choose|kept: Seq<int>| #[trigger] keeps(e, of, rows, out, kept, names);
                 let a = from.flatten();
                 lemma_counts(e, rules, of, inner, a, b, h, rows, which, out, kept, names);
                 let found = choose|found: Seq<int>| #[trigger]

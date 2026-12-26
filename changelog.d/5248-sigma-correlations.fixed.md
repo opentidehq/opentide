@@ -1,0 +1,3 @@
+- **A Sigma correlation reads the rules it names as the specification does** ([#5248](https://github.com/opentidehq/opentide/issues/5248)). The meaning that `opentide explain query` shows was wrong in two cases:
+  - A count that another correlation names started at its first event of a sliding time frame, also where the product counts on a fixed grid.
+  - A correlation whose type only begins with `temporal`, such as `temporal_other`, was read as `temporal` by a correlation that names it.

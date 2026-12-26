@@ -779,7 +779,10 @@ proof fn lemma_marks_rows(
         assert(opentide_semantics::value::in_order(row));
         lemma_over_in_order(
             row,
-            Seq::new(names.len(), |i: int| (names[i], crate::told::windowed::values_of(says, row)[i])),
+            Seq::new(
+                names.len(),
+                |i: int| (names[i], crate::told::windowed::values_of(says, row)[i]),
+            ),
         );
         assert forall|g: int| 0 <= g < group.len() implies seen(
             marked[k].row,

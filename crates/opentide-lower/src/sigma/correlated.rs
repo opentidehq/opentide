@@ -178,8 +178,12 @@ pub open spec fn has_field(rules: Rules, of: Correlation, field: Text, rule: int
 /// Whether a name of the correlation is a field in what each of its rules finds.
 pub open spec fn is_field(rules: Rules, of: Correlation, name: Word) -> bool {
     forall|rule: int|
-        0 <= rule < of.rules@.len() ==> (#[trigger] resolved(rules, of, name.text@, rule)
-            matches Some(field) && has_field(rules, of, field, rule))
+        0 <= rule < of.rules@.len() ==> (#[trigger] resolved(
+            rules,
+            of,
+            name.text@,
+            rule,
+        ) matches Some(field) && has_field(rules, of, field, rule))
 }
 
 /// Whether each of some names is.
@@ -354,11 +358,7 @@ pub open spec fn between(e: Env) -> Method {
 
 /// The value below which `p` in a hundred of some lie.
 pub open spec fn value_below(e: Env, items: Seq<Value>, p: int) -> Value {
-    percentile(
-        sorted(items, |x: Value, y: Value| keys(key(x), key(y))),
-        Value::Int(p),
-        between(e),
-    )
+    percentile(sorted(items, |x: Value, y: Value| keys(key(x), key(y))), Value::Int(p), between(e))
 }
 
 /// The percentile that a condition gives, which pySigma reads.
@@ -394,11 +394,7 @@ pub open spec fn numbers(
 ) -> Seq<Value> {
     let kind = of.kind->0.text@;
     let fields = fields_of(of);
-    let values = values_in(
-        hits,
-        order,
-        |hit: Hit| as_a_number(under(rules, of, fields[0], hit)),
-    );
+    let values = values_in(hits, order, |hit: Hit| as_a_number(under(rules, of, fields[0], hit)));
     let of_values = |v: Value|
         if values.len() == 0 {
             Value::Missing
@@ -506,7 +502,7 @@ pub open spec fn counts(
             read_for(e, rules, of, hits, i, order) && holds_at(e, rules, of, hits, i, order)
     &&& forall|i: int|
         0 <= i < hits.len() && !(#[trigger] found.contains(i)) ==> exists|order: Seq<int>|
-            #[trigger]
+         #[trigger]
             read_for(e, rules, of, hits, i, order) && !holds_at(e, rules, of, hits, i, order)
 }
 
@@ -580,8 +576,7 @@ pub open spec fn finds_near(
     &&& found.no_duplicates()
     &&& forall|i: int| 0 <= i < found.len() ==> occurs(e, rules, of, hits, #[trigger] found[i])
     &&& if choice(e, "occurrences"@, 2) == 0 {
-        forall|one: Seq<int>| #[trigger]
-            occurs(e, rules, of, hits, one) ==> found.contains(one)
+        forall|one: Seq<int>| #[trigger] occurs(e, rules, of, hits, one) ==> found.contains(one)
     } else {
         &&& forall|one: Seq<int>| #[trigger]
             occurs(e, rules, of, hits, one) ==> exists|i: int|
@@ -613,16 +608,18 @@ pub open spec fn wants_all(condition: Threshold, n: int) -> bool {
 
 /// Whether a correlation looks for events near each other, rather than counts.
 pub open spec fn looks_near(of: Correlation) -> bool {
-    near(of.kind->0.text@) && (of.condition matches Some(c) ==> wants_all(c, of.rules@.len() as int))
+    near(of.kind->0.text@) && (of.condition matches Some(c) ==> wants_all(
+        c,
+        of.rules@.len() as int,
+    ))
 }
 
 /// Whether the comparisons of a condition are ones with a number.
 pub open spec fn is_compared(condition: Threshold) -> bool {
     &&& condition.compare@.len() > 0
     &&& forall|i: int|
-        0 <= i < condition.compare@.len() ==> compares(
-            (#[trigger] condition.compare@[i]).0.text@,
-        ) && !(number_of(condition.compare@[i].1.of) is Missing)
+        0 <= i < condition.compare@.len() ==> compares((#[trigger] condition.compare@[i]).0.text@)
+            && !(number_of(condition.compare@[i].1.of) is Missing)
 }
 
 /// Whether a correlation has a meaning. What nobody says anything of is a question to the product:

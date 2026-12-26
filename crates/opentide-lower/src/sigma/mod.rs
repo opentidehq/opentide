@@ -10,13 +10,15 @@
 //! | `field` | an entry of a search |
 //! | `search` | a condition over the search identifiers |
 //! | `detection` | a rule with its filters, and a file of such rules |
+//! | `names` | which rule a correlation names, and which rules nobody names |
+//! | `rules` | a file with correlations: a plan for each rule |
 //! | `correlation` | counts and sequences of the events of other rules |
 //!
 //! A file is lowered whole: its rules that no other one names are what it finds.
 //!
-//! `detection` is proved. Verus: out of scope (rule 4) for what else is here, reading the files,
-//! the names of rules and correlations: it reads what `opentide-sigma` made of a `rowan` tree; that
-//! a module keeps its rule is `seal`'s, proved
+//! All of these are proved: a rule against `meaning`, a correlation against `correlated`, a file
+//! against `book`. Verus: out of scope (rule 4) for what else is here, reading the files: it hands
+//! on what `opentide-sigma` made of a `rowan` tree; that a module keeps its rule is `seal`'s, proved
 mod absent;
 #[cfg(verus_keep_ghost)]
 mod book;

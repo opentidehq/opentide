@@ -314,7 +314,11 @@ proof fn lemma_key_values(
             )[j] is Missing) && one(key_of(keys, row)[j]) == key_of(keys, row)[j],
         forall|j: int|
             0 <= j < keys.len() ==> #[trigger] key_of(keys, row)[j]
-                == super::super::super::correlated::group_of(e, rules, of, hit)[at_group(of, keys, j)],
+                == super::super::super::correlated::group_of(e, rules, of, hit)[at_group(
+                of,
+                keys,
+                j,
+            )],
         forall|g: int|
             0 <= g < of.group_by@.len() ==> #[trigger] super::super::super::correlated::group_of(
                 e,

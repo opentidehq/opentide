@@ -4172,7 +4172,8 @@
     "last": "2026-01-01T00:05:00Z",
     "1.sigma::count::1": 2,
     "1.sigma::count::1::fixed": 2,
-    "1.sigma::first": "2026-01-01T00:00:00Z", "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
+    "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
     "1.sigma::last": "2026-01-01T00:00:30Z",
     "2.sigma::time": "2026-01-01T00:05:00Z",
     "1.sigma::time": "2026-01-01T00:00:30Z"
@@ -4241,7 +4242,8 @@
     "last": "2026-01-01T00:05:00Z",
     "1.sigma::count::1": 2,
     "1.sigma::count::1::fixed": 2,
-    "1.sigma::first": "2026-01-01T00:00:00Z", "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
+    "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
     "1.sigma::last": "2026-01-01T00:00:30Z",
     "2.sigma::time": "2026-01-01T00:05:00Z",
     "1.sigma::time": "2026-01-01T00:00:00Z"

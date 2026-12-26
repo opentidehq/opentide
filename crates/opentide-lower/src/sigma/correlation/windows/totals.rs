@@ -30,7 +30,6 @@ macro_rules! letters {
 verus! {
 
 // ---- the columns of a row ----
-
 /// A column set in a row keeps its names in order.
 pub proof fn lemma_in_order_with(r: Record, name: Text, v: Value)
     requires
@@ -230,7 +229,6 @@ pub proof fn lemma_seen_kept(r: Record, cols: Record, name: Text)
 }
 
 // ---- the names of the columns ----
-
 /// Whether a name is one that a node here gives a column of its own.
 pub open spec fn fresh(name: Text) -> bool {
     &&& name.len() > 7
@@ -393,7 +391,6 @@ pub proof fn lemma_names_once(a: nat, b: nat)
 }
 
 // ---- what an aggregate gives ----
-
 /// What a count gives of the values that the rows of a frame have.
 pub open spec fn counted_value(e: Env, how: How, every: Seq<Value>) -> Value {
     let v = opentide_semantics::function::present(every);
@@ -450,8 +447,7 @@ proof fn lemma_present_of(of: Seq<Value>, p: spec_fn(Value) -> bool)
     ensures
         ({
             let there = opentide_semantics::function::present(of);
-            forall|i: int|
-                0 <= i < there.len() ==> p(#[trigger] there[i]) && !(there[i] is Missing)
+            forall|i: int| 0 <= i < there.len() ==> p(#[trigger] there[i]) && !(there[i] is Missing)
         }),
     decreases of.len(),
 {
@@ -539,9 +535,9 @@ proof fn lemma_placed(of: Seq<Value>, x: Value, by: spec_fn(Value, Value) -> Ord
     if of.len() > 0 && by(of.last(), x) is After {
         let rest = of.drop_last();
         lemma_placed(rest, x, by);
-        if (forall|i: int| 0 <= i < of.len() ==> plain_number(#[trigger] of[i]))
-            && plain_number(x)
-        {
+        if (forall|i: int| 0 <= i < of.len() ==> plain_number(#[trigger] of[i])) && plain_number(
+            x,
+        ) {
             assert forall|i: int| 0 <= i < rest.len() implies plain_number(#[trigger] rest[i]) by {
                 assert(rest[i] == of[i]);
             }
@@ -647,7 +643,6 @@ pub proof fn lemma_first_of(of: Seq<Value>)
 }
 
 // ---- the numbers of a hit ----
-
 /// A value as a number is a number, or none.
 pub proof fn lemma_as_a_number(v: Value)
     ensures

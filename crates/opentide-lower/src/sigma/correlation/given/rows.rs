@@ -64,14 +64,19 @@ pub(super) open spec fn reads_term(w: World, of: Term, says: spec_fn(Record) -> 
 }
 
 /// What a name of the correlation is in a row of the rule at place `n`.
-pub(super) open spec fn under_row(rules: correlated::Rules, of: Correlation, name: Word, n: int) -> spec_fn(
-    Record,
-) -> Means {
+pub(super) open spec fn under_row(
+    rules: correlated::Rules,
+    of: Correlation,
+    name: Word,
+    n: int,
+) -> spec_fn(Record) -> Means {
     |row: Record| under(rules, of, name, hit_of(rules, of, n, Tuple { row, behind: Set::empty() }))
 }
 
 /// The same as it is compared.
-pub(super) open spec fn alike_read(e: Env, says: spec_fn(Record) -> Means) -> spec_fn(Record) -> Means {
+pub(super) open spec fn alike_read(e: Env, says: spec_fn(Record) -> Means) -> spec_fn(
+    Record,
+) -> Means {
     |row: Record| alike(e, says(row))
 }
 
@@ -81,9 +86,11 @@ pub(super) open spec fn number_read(says: spec_fn(Record) -> Means) -> spec_fn(R
 }
 
 /// The same as the condition counts it.
-pub(super) open spec fn field_read(e: Env, of: Correlation, says: spec_fn(Record) -> Means) -> spec_fn(
-    Record,
-) -> Means {
+pub(super) open spec fn field_read(
+    e: Env,
+    of: Correlation,
+    says: spec_fn(Record) -> Means,
+) -> spec_fn(Record) -> Means {
     if of.kind->0.text@ == "value_count"@ {
         alike_read(e, says)
     } else {
@@ -97,9 +104,12 @@ pub(super) open spec fn rule_read(n: int) -> spec_fn(Record) -> Means {
 }
 
 /// When a row of the rule at place `n` was.
-pub(super) open spec fn time_read(e: Env, rules: correlated::Rules, of: Correlation, n: int) -> spec_fn(
-    Record,
-) -> Means {
+pub(super) open spec fn time_read(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    n: int,
+) -> spec_fn(Record) -> Means {
     |row: Record| when(e, hit_of(rules, of, n, Tuple { row, behind: Set::empty() }))
 }
 
@@ -177,12 +187,22 @@ pub(super) open spec fn sets_right(
 }
 
 /// Whether a name of the correlation is a field in what the rule at place `n` finds.
-pub(super) open spec fn is_there(rules: correlated::Rules, of: Correlation, name: Word, n: int) -> bool {
+pub(super) open spec fn is_there(
+    rules: correlated::Rules,
+    of: Correlation,
+    name: Word,
+    n: int,
+) -> bool {
     resolved(rules, of, name.text@, n) matches Some(field) && has_field(rules, of, field, n)
 }
 
 /// Whether each of some is.
-pub(super) open spec fn all_there(rules: correlated::Rules, of: Correlation, names: Seq<&Word>, n: int) -> bool {
+pub(super) open spec fn all_there(
+    rules: correlated::Rules,
+    of: Correlation,
+    names: Seq<&Word>,
+    n: int,
+) -> bool {
     forall|i: int| 0 <= i < names.len() ==> is_there(rules, of, *#[trigger] names[i], n)
 }
 
@@ -289,8 +309,11 @@ pub(super) proof fn lemma_rows_read(w: World, x: means::Term, says: spec_fn(Reco
 {
     reveal(gives);
     assert forall|at: Scope| #[trigger] gives(w, x, at, says(at.row)) by {
-        assert forall|here: Scope| #[trigger] crate::told::alike(here, at) implies (term(w, x, here)
-            matches Ok(u) && u == says(at.row)) by {
+        assert forall|here: Scope| #[trigger] crate::told::alike(here, at) implies (term(
+            w,
+            x,
+            here,
+        ) matches Ok(u) && u == says(at.row)) by {
             assert(term(w, x, here) == Ok::<Means, Stop>(says(here.row)));
         }
     }
@@ -317,7 +340,13 @@ pub(super) proof fn lemma_same_reading(
 }
 
 /// A call of one argument.
-pub(super) proof fn lemma_call_one(w: World, f: means::Function, a: means::Term, at: Scope, v: Means)
+pub(super) proof fn lemma_call_one(
+    w: World,
+    f: means::Function,
+    a: means::Term,
+    at: Scope,
+    v: Means,
+)
     requires
         term(w, a, at.part(0)) == Ok::<Means, Stop>(v),
     ensures
@@ -384,9 +413,11 @@ pub(super) open spec fn converted(v: Means, to: Kind, how: Fraction) -> Means {
 }
 
 /// The same of what a reading gives.
-pub(super) open spec fn converted_read(says: spec_fn(Record) -> Means, to: Kind, how: Fraction) -> spec_fn(
-    Record,
-) -> Means {
+pub(super) open spec fn converted_read(
+    says: spec_fn(Record) -> Means,
+    to: Kind,
+    how: Fraction,
+) -> spec_fn(Record) -> Means {
     |row: Record| converted(says(row), to, how)
 }
 
@@ -449,7 +480,11 @@ pub(super) proof fn lemma_cast_value(
 }
 
 /// How a call with its options is read.
-pub(super) open spec fn called(name: Text, args: formal::Json, more: Seq<(Text, formal::Json)>) -> formal::Json {
+pub(super) open spec fn called(
+    name: Text,
+    args: formal::Json,
+    more: Seq<(Text, formal::Json)>,
+) -> formal::Json {
     formal::Json::Object(seq![("call"@, formal::Json::Str(name)), ("args"@, args)] + more)
 }
 
@@ -554,8 +589,10 @@ pub(super) proof fn lemma_cast(
     to.lemma_reads();
     if how is Missing {
         let word = formal::Json::Str("missing"@);
-        assert forall|u: Fraction| #[trigger] opentide_semantics::words::Word::word(u)
-            == opentide_semantics::words::Word::word(how) implies u == how by {
+        assert forall|u: Fraction| #[trigger]
+            opentide_semantics::words::Word::word(u) == opentide_semantics::words::Word::word(
+                how,
+            ) implies u == how by {
             assert("missing"@.len() == 7);
         }
         lemma_word(how, word);
@@ -709,9 +746,12 @@ pub(super) proof fn lemma_number(
 }
 
 /// The reading that is taken of two, where the product picks one.
-pub(super) open spec fn picked(e: Env, name: Text, a: spec_fn(Record) -> Means, b: spec_fn(Record) -> Means) -> spec_fn(
-    Record,
-) -> Means {
+pub(super) open spec fn picked(
+    e: Env,
+    name: Text,
+    a: spec_fn(Record) -> Means,
+    b: spec_fn(Record) -> Means,
+) -> spec_fn(Record) -> Means {
     if choice(e, name, 2) == 0 {
         a
     } else {
@@ -778,7 +818,11 @@ pub(super) proof fn lemma_alike(
         forall|y: means::Term| #[trigger]
             says_term(first, y) ==> reads_row(w, y, converted_read(says, Kind::Str, Fraction::Cut)),
         forall|y: means::Term| #[trigger]
-            says_term(second, y) ==> reads_row(w, y, converted_read(says, Kind::Str, Fraction::Cut)),
+            says_term(second, y) ==> reads_row(
+                w,
+                y,
+                converted_read(says, Kind::Str, Fraction::Cut),
+            ),
     ensures
         reads_row(w, x, alike_read(w.env, says)),
 {
@@ -812,11 +856,7 @@ pub(super) proof fn lemma_lower(
 )
     requires
         says_term(
-            called(
-                "lower"@,
-                formal::Json::List(seq![of]),
-                seq![("case"@, Case::Ascii.formal())],
-            ),
+            called("lower"@, formal::Json::List(seq![of]), seq![("case"@, Case::Ascii.formal())]),
             x,
         ),
         forall|y: means::Term| #[trigger]
@@ -893,7 +933,10 @@ pub(super) proof fn lemma_reads_field(
     requires
         0 <= n < of.rules@.len(),
         resolved(rules, of, name.text@, n) == Some(field),
-        at_column == if (inner(rules, of, n) matches Some(of_it) && is_named(of_it.group_by@, field)) {
+        at_column == if (inner(rules, of, n) matches Some(of_it) && is_named(
+            of_it.group_by@,
+            field,
+        )) {
             by_column(field)
         } else {
             field
@@ -910,7 +953,8 @@ pub(super) proof fn lemma_reads_field(
             under_row(rules, of, name, n),
         ) by {
             let out = under_row(rules, of, name, n);
-            assert forall|at: Scope| #[trigger] term(w, y, at) == Ok::<Means, Stop>(out(at.row)) by {
+            assert forall|at: Scope| #[trigger]
+                term(w, y, at) == Ok::<Means, Stop>(out(at.row)) by {
                 lemma_field(w, at_column, None, at);
             }
             lemma_rows_read(w, y, out);
@@ -935,9 +979,7 @@ pub(super) proof fn lemma_plain_time(
     let out = time_read(w.env, rules, of, n);
     assert forall|at: Scope| #[trigger] term(w, x, at) == Ok::<Means, Stop>(out(at.row)) by {
         lemma_field(w, "$time"@, None, at);
-        opentide_semantics::value::lemma_one_is_settled(
-            column(Means::Map(at.row), "$time"@),
-        );
+        opentide_semantics::value::lemma_one_is_settled(column(Means::Map(at.row), "$time"@));
     }
     lemma_rows_read(w, x, out);
 }
@@ -981,12 +1023,8 @@ pub(super) proof fn lemma_nested_time(
     lemma_open_reads(w, why, "nested_time"@, last, first, a, b, x);
     let out = picked(w.env, "nested_time"@, a, b);
     assert forall|row: Record| #[trigger] out(row) == time_read(w.env, rules, of, n)(row) by {
-        opentide_semantics::value::lemma_one_is_settled(
-            column(Means::Map(row), "sigma::last"@),
-        );
-        opentide_semantics::value::lemma_one_is_settled(
-            column(Means::Map(row), "sigma::first"@),
-        );
+        opentide_semantics::value::lemma_one_is_settled(column(Means::Map(row), "sigma::last"@));
+        opentide_semantics::value::lemma_one_is_settled(column(Means::Map(row), "sigma::first"@));
     }
     lemma_same_reading(w, x, out, time_read(w.env, rules, of, n));
 }
@@ -1139,7 +1177,11 @@ pub(super) proof fn lemma_last_place(of: Record, k: int)
 }
 
 /// A row with columns of their own set, each once: they read as set, a field as before.
-pub(super) proof fn lemma_set_row(row: Record, names: Seq<Text>, says: Seq<spec_fn(Record) -> Means>)
+pub(super) proof fn lemma_set_row(
+    row: Record,
+    names: Seq<Text>,
+    says: Seq<spec_fn(Record) -> Means>,
+)
     requires
         in_order(row),
         names.len() == says.len(),
@@ -1151,9 +1193,8 @@ pub(super) proof fn lemma_set_row(row: Record, names: Seq<Text>, says: Seq<spec_
         in_order(row_with(names, says, row)),
         same_fields(row, row_with(names, says, row)),
         forall|k: int|
-            0 <= k < names.len() ==> seen(row_with(names, says, row), #[trigger] names[k]) == says[k](
-                row,
-            ),
+            0 <= k < names.len() ==> seen(row_with(names, says, row), #[trigger] names[k])
+                == says[k](row),
 {
     let cols = Seq::new(names.len(), |k: int| (names[k], values_of(says, row)[k]));
     let made = row_with(names, says, row);
@@ -1178,7 +1219,11 @@ pub(super) proof fn lemma_set_row(row: Record, names: Seq<Text>, says: Seq<spec_
         name,
     ) by {
         let columns = stems(name);
-        assert forall|c: Text| #[trigger] columns.names.contains(c) implies same_in(row, made, c) by {
+        assert forall|c: Text| #[trigger] columns.names.contains(c) implies same_in(
+            row,
+            made,
+            c,
+        ) by {
             lemma_listed(cols, c);
             if holds(cols, c) {
                 let i = choose|i: int| 0 <= i < cols.len() && (#[trigger] cols[i]).0 == c;
@@ -1251,7 +1296,12 @@ pub(super) open spec fn kind_of(name: Text) -> char {
 }
 
 /// Which the column at place `i` has.
-pub(super) open spec fn kind_at(of: Correlation, keys: Seq<&Word>, fields: Seq<&Word>, i: int) -> char {
+pub(super) open spec fn kind_at(
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    i: int,
+) -> char {
     if i < keys.len() {
         'b'
     } else if i < keys.len() + fields.len() {
@@ -1731,10 +1781,8 @@ pub(super) proof fn lemma_mapped(
         are_once(fields, fields_of(of)),
         0 <= n < of.rules@.len(),
         sets_right(rules, of, keys, fields, n, set),
-        p matches means::Plan::Map { set: read, keep, drop, .. } && keep is None
-            && drop.names.len() == 0 && drop.like.len() == 0 && read.len() == set.len() && forall|
-            i: int,
-        |
+        p matches means::Plan::Map { set: read, keep, drop, .. } && keep is None && drop.names.len()
+            == 0 && drop.like.len() == 0 && read.len() == set.len() && forall|i: int|
             0 <= i < set.len() ==> (#[trigger] read[i]).0 == set[i].0@ && says_term(
                 set[i].1.formal(),
                 read[i].1,
@@ -1755,7 +1803,11 @@ pub(super) proof fn lemma_mapped(
     let says = readings(w.env, rules, of, keys, fields, n);
     assert(names.len() == says.len());
     let terms = read.map_values(|s: (Text, means::Term)| s.1);
-    assert forall|i: int| 0 <= i < terms.len() implies reads_row(w, #[trigger] terms[i], says[i]) by {
+    assert forall|i: int| 0 <= i < terms.len() implies reads_row(
+        w,
+        #[trigger] terms[i],
+        says[i],
+    ) by {
         assert(right_at(rules, of, keys, fields, n, i, set[i]));
         assert(reads_term(w, set[i].1, says[i]));
         assert(says_term(set[i].1.formal(), read[i].1));
@@ -1808,30 +1860,19 @@ pub(super) proof fn lemma_given(
         given_right(rules, of, from, made, n),
 {
     assert forall|p: means::Plan| #[trigger] says_plan(made, p) implies exists|q: means::Plan|
-        #[trigger] says_plan(from, q) && gives_columns(rules, of, n, q, p) by {
+     #[trigger]
+        says_plan(from, q) && gives_columns(rules, of, n, q, p) by {
         if set.len() == 0 {
-            assert forall|w: World, at: Scope| has_columns(
-                rules,
-                of,
-                n,
-                w,
-                p,
-                #[trigger] table(w, p, at),
-            ) by {
+            assert forall|w: World, at: Scope|
+                has_columns(rules, of, n, w, p, #[trigger] table(w, p, at)) by {
                 lemma_as_they_are(rules, of, keys, fields, n, w, p, at);
             }
             assert(says_plan(from, p) && gives_columns(rules, of, n, p, p));
         } else {
             lemma_map_read(made, from, set, p);
             let q = *p->Map_input;
-            assert forall|w: World, at: Scope| has_columns(
-                rules,
-                of,
-                n,
-                w,
-                q,
-                #[trigger] table(w, p, at),
-            ) by {
+            assert forall|w: World, at: Scope|
+                has_columns(rules, of, n, w, q, #[trigger] table(w, p, at)) by {
                 lemma_mapped(rules, of, keys, fields, n, set, w, p, at);
             }
             assert(says_plan(from, q) && gives_columns(rules, of, n, q, p));

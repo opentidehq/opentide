@@ -107,7 +107,8 @@ pub(super) open spec fn is_own_rule(all: Seq<Document>, own: nat, n: int) -> boo
 /// no rule of the file names, and so many that each rule of the file is one or is named by way of
 /// one.
 pub(super) open spec fn are_mains(all: Seq<Document>, own: nat, mains: Seq<int>) -> bool {
-    &&& forall|i: int, j: int| 0 <= i < j < mains.len() ==> #[trigger] mains[i] < #[trigger] mains[j]
+    &&& forall|i: int, j: int|
+        0 <= i < j < mains.len() ==> #[trigger] mains[i] < #[trigger] mains[j]
     &&& forall|i: int| 0 <= i < mains.len() ==> is_own_rule(all, own, #[trigger] mains[i])
     &&& forall|n: int| #[trigger]
         is_own_rule(all, own, n) && !(exists|m: int| #[trigger]
@@ -126,8 +127,8 @@ pub(super) open spec fn reads_all(p: means::Plan) -> bool {
 /// Whether a plan is a question to the product: which events something finds of which nobody says
 /// what it means, or which rule it is.
 pub(super) open spec fn is_a_question(p: means::Plan) -> bool {
-    p matches means::Plan::Filter { input, condition } && reads_all(*input) && (condition
-        matches means::Predicate::Truth(of) && of is Opaque)
+    p matches means::Plan::Filter { input, condition } && reads_all(*input) && (
+    condition matches means::Predicate::Truth(of) && of is Opaque)
 }
 
 /// How many correlations may name one another in a chain.
@@ -269,15 +270,7 @@ pub(super) open spec fn are_lowered(
             &&& plans.contains_key((#[trigger] named[k]).0)
             &&& named[k].0 != "main"@
             &&& exists|path: Seq<int>| #[trigger]
-                is_lowered(
-                    all,
-                    dialect,
-                    named.take(k),
-                    path,
-                    named[k].1,
-                    true,
-                    plans[named[k].0],
-                )
+                is_lowered(all, dialect, named.take(k), path, named[k].1, true, plans[named[k].0])
         }
 }
 

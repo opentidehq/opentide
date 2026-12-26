@@ -53,7 +53,6 @@ macro_rules! letters {
 verus! {
 
 // ---- the members of an object ----
-
 /// The members of an object, no two with one name.
 pub open spec fn distinct_names(of: Seq<(Seq<char>, formal::Json)>) -> bool {
     forall|i: int, n: int| 0 <= i < n < of.len() ==> (#[trigger] of[i]).0 != (#[trigger] of[n]).0
@@ -89,7 +88,6 @@ proof fn lemma_member_rest(
 }
 
 // ---- the aggregates ----
-
 /// Whether a draft of an aggregate is one of this, under this name.
 pub open spec fn named(j: formal::Json, name: Text, agg: Agg) -> bool {
     &&& get(j, "name"@) == Some(formal::Json::Str(name))
@@ -235,7 +233,6 @@ proof fn lemma_reads_once(
 }
 
 // ---- the drafts of the windows ----
-
 /// What a draft of a window has under each of its names.
 pub open spec fn window_has(
     j: formal::Json,
@@ -401,7 +398,6 @@ proof fn lemma_missing(e: Env, m: formal::Json, c: means::Choice<MissingKey>)
 }
 
 // ---- the frame that ends at a row ----
-
 /// The draft of that frame.
 pub open spec fn edges_json(dt: Seq<char>, of: formal::Json, edges: formal::Json) -> formal::Json {
     formal::Json::Object(
@@ -480,9 +476,11 @@ proof fn lemma_edges(e: Env, s: int, of: formal::Json, edges: formal::Json, f: m
     }
     lemma_ends(s, formal::Json::Str("-"@ + dt));
     let read = readers(deep);
-    assert(f matches means::Frame::Span { from, to, of: x, edges: kept, rows }
-        && from == Some(Value::Duration(-s)) && to == Some(Value::Duration(0)) && (read.term)(of)
-        == Some(x) && form::option::<Edges>(edges) == Some(kept) && rows is None);
+    assert(f matches means::Frame::Span { from, to, of: x, edges: kept, rows } && from == Some(
+        Value::Duration(-s),
+    ) && to == Some(Value::Duration(0)) && (read.term)(of) == Some(x) && form::option::<Edges>(
+        edges,
+    ) == Some(kept) && rows is None);
     let x = f->Span_of;
     assert(says_term(of, x)) by {
         reveal(crate::made::says_term);
@@ -501,7 +499,6 @@ proof fn lemma_edges(e: Env, s: int, of: formal::Json, edges: formal::Json, f: m
 }
 
 // ---- the bin of a grid ----
-
 /// The draft of the key of a grid.
 pub open spec fn bin_json(of: formal::Json, width: Seq<char>) -> formal::Json {
     formal::Json::Object(
@@ -521,10 +518,7 @@ proof fn lemma_bin_form(s: int, of: formal::Json, x: means::Term) -> (y: means::
     ensures
         says_term(of, y),
         x == means::Term::Call(
-            means::Function::Bin {
-                width: means::Choice::Set(Value::Duration(s)),
-                origin: None,
-            },
+            means::Function::Bin { width: means::Choice::Set(Value::Duration(s)), origin: None },
             seq![y],
             false,
         ),
@@ -677,7 +671,6 @@ proof fn lemma_bin_call(
 }
 
 // ---- the map ----
-
 /// What the two windows and the map over them are made of.
 pub ghost struct Drafts {
     /// The rows they are over.
@@ -742,12 +735,7 @@ pub open spec fn is_missing(missing: formal::Json) -> bool {
 }
 
 /// Whether the windows are drafted so.
-pub open spec fn windows_drafted(
-    d: Drafts,
-    once: Seq<&Word>,
-    nested: bool,
-    s: int,
-) -> bool {
+pub open spec fn windows_drafted(d: Drafts, once: Seq<&Word>, nested: bool, s: int) -> bool {
     let tc = time_of(nested);
     &&& are_keys(d.keys, once)
     &&& are_keys(d.again, once)
@@ -820,9 +808,7 @@ pub open spec fn map_drafted(d: Drafts, inner: bool, nested: bool) -> bool {
                     "set"@,
                     formal::Json::List(
                         seq![
-                            formal::Json::List(
-                                seq![formal::Json::Str("sigma::first"@), d.chosen],
-                            ),
+                            formal::Json::List(seq![formal::Json::Str("sigma::first"@), d.chosen]),
                             formal::Json::List(seq![formal::Json::Str("sigma::last"@), d.last]),
                         ],
                     ),
@@ -1041,8 +1027,8 @@ proof fn lemma_layout(
             lemma_least(w, d.aggs2[n], "sigma::first::fixed"@, d.least2, a2[n], tc);
         }
     }
-    assert forall|i: int, k: int| 0 <= i < plan.len() && 0 <= k
-        < plan[i].len() implies #[trigger] has_cell(
+    assert forall|i: int, k: int|
+        0 <= i < plan.len() && 0 <= k < plan[i].len() implies #[trigger] has_cell(
         e,
         both,
         names[i][k],
@@ -1104,8 +1090,7 @@ proof fn lemma_layout(
     }
     assert forall|n: int| 0 <= n < a1.len() implies {
         &&& (#[trigger] a1[n]).agg is Distinct || a1[n].agg is Sum || a1[n].agg is Avg
-            || a1[n].agg is Min
-            || a1[n].agg is Max || a1[n].agg is Percentile
+            || a1[n].agg is Min || a1[n].agg is Max || a1[n].agg is Percentile
         &&& a1[n].condition is None && !a1[n].each && a1[n].order is None && a1[n].estimate is None
         &&& a1[n].of matches Some(x) && reads_row(w, x, r[n])
     } by {
@@ -1113,8 +1098,7 @@ proof fn lemma_layout(
     }
     assert forall|n: int| 0 <= n < a2.len() implies {
         &&& (#[trigger] a2[n]).agg is Distinct || a2[n].agg is Sum || a2[n].agg is Avg
-            || a2[n].agg is Min
-            || a2[n].agg is Max || a2[n].agg is Percentile
+            || a2[n].agg is Min || a2[n].agg is Max || a2[n].agg is Percentile
         &&& a2[n].condition is None && !a2[n].each && a2[n].order is None && a2[n].estimate is None
         &&& a2[n].of matches Some(x) && reads_row(w, x, r[n])
     } by {
@@ -1140,12 +1124,7 @@ proof fn lemma_same_count(
         drafts_are(counts, plan),
         is_made(counts, d.made, i, k, n),
         says_aggregate(d.made[n], a1),
-        crate::made::put_in(
-            d.made[n],
-            "name"@,
-            formal::Json::Str(fixed_name(n + 1)),
-            d.aggs2[n],
-        ),
+        crate::made::put_in(d.made[n], "name"@, formal::Json::Str(fixed_name(n + 1)), d.aggs2[n]),
         says_aggregate(d.aggs2[n], a2),
         a1.of matches Some(x) && reads_row(w, x, read),
         a2.of matches Some(x) && reads_row(w, x, read),
@@ -1162,14 +1141,7 @@ proof fn lemma_same_count(
 }
 
 /// The aggregate of the time of the first row.
-proof fn lemma_least(
-    w: World,
-    j: formal::Json,
-    name: Text,
-    agg: Agg,
-    a: means::Aggregate,
-    tc: Text,
-)
+proof fn lemma_least(w: World, j: formal::Json, name: Text, agg: Agg, a: means::Aggregate, tc: Text)
     requires
         j == aggregate_json(name, agg),
         says_aggregate(j, a),
@@ -1188,7 +1160,6 @@ proof fn lemma_least(
 }
 
 // ---- the whole plan ----
-
 /// A time frame is some time that can be written.
 pub(super) proof fn lemma_span(of: Correlation)
     ensures
@@ -1373,13 +1344,7 @@ proof fn lemma_grid_window(
 }
 
 /// What the map reads of a row.
-proof fn lemma_map_reads(
-    w: World,
-    d: Drafts,
-    nested: bool,
-    first: means::Term,
-    last: means::Term,
-)
+proof fn lemma_map_reads(w: World, d: Drafts, nested: bool, first: means::Term, last: means::Term)
     requires
         map_drafted(d, true, nested),
         says_term(d.chosen, first),
@@ -1700,23 +1665,7 @@ pub(super) proof fn lemma_plan(
             #[trigger] opentide_semantics::meaning::table(w, p, at),
             names,
         ) by {
-        lemma_run(
-            w,
-            at,
-            rules,
-            of,
-            inner,
-            nested,
-            once,
-            s,
-            counts,
-            names,
-            d,
-            p,
-            grid,
-            sliding,
-            q,
-        );
+        lemma_run(w, at, rules, of, inner, nested, once, s, counts, names, d, p, grid, sliding, q);
     }
     assert(gives_numbers(rules, of, inner, q, p, names));
 }

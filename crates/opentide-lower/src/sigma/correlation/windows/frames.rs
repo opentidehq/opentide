@@ -39,7 +39,6 @@ macro_rules! letters {
 verus! {
 
 // ---- the two windows ----
-
 /// What a missing part of a key does, where there are keys that may miss one.
 pub open spec fn missing_keys(e: Env) -> MissingKey {
     if choice(e, "missing_key"@, 2) == 1 {
@@ -106,7 +105,6 @@ pub open spec fn grid_of(e: Env, once: Seq<&Word>, tc: Text, s: int) -> Windowed
 }
 
 // ---- what their aggregates are ----
-
 /// Whether the aggregate at `n` is that of a count, under a name.
 pub open spec fn laid(
     e: Env,
@@ -194,7 +192,6 @@ pub open spec fn layout(
 }
 
 // ---- the keys ----
-
 /// What a key reads of a row is what the hit of the row has under a field of the group.
 proof fn lemma_key_at(
     e: Env,
@@ -563,8 +560,8 @@ proof fn lemma_gridded(
     if once.len() == 0 {
         if of.group_by@.len() > 0 {
             let k = choose|k: int|
-                0 <= k < once.len() && (#[trigger] once[k]).text@
-                    == (#[trigger] of.group_by@[0]).text@;
+                0 <= k < once.len() && (#[trigger] once[k]).text@ == (
+                #[trigger] of.group_by@[0]).text@;
         }
         assert(vj =~= Seq::<Value>::empty());
         assert(ones(vj) =~= vj);
@@ -573,7 +570,6 @@ proof fn lemma_gridded(
 }
 
 // ---- the numbers ----
-
 /// Whether a count gives a value of the rows of a frame, and reads numbers where it needs them.
 spec fn given_by(e: Env, c: Count, rows: Seq<Tuple>, order: Seq<int>, v: Value) -> bool {
     let every = every_of(c.of, rows, order);
@@ -1005,7 +1001,6 @@ proof fn lemma_combined(
 }
 
 // ---- the columns that the counts read ----
-
 /// Whether what is read is of columns that no window sets.
 pub open spec fn says_kept(of: Says) -> bool {
     match of {
@@ -1076,14 +1071,7 @@ pub open spec fn set_of(
     rows: Seq<Tuple>,
     order: Seq<int>,
 ) -> Record {
-    Seq::new(
-        aggs.len(),
-        |a: int|
-            (
-                aggs[a].name,
-                frame_value(w, aggs[a], reads[a], rows, order),
-            ),
-    )
+    Seq::new(aggs.len(), |a: int| (aggs[a].name, frame_value(w, aggs[a], reads[a], rows, order)))
 }
 
 /// What an aggregate gives of the rows of a frame.
@@ -1167,7 +1155,6 @@ proof fn lemma_untouched(
 }
 
 // ---- a row of the second window ----
-
 /// No column of a grid starts that of a count over the other frame.
 proof fn lemma_apart(both: Both, n: int)
     requires
@@ -1258,8 +1245,7 @@ proof fn lemma_least_time(
     assert forall|t: int| 0 <= t < order.len() implies #[trigger] every[t] == when(
         e,
         hits[order[t]],
-    )
-        && every[t] is Time by {
+    ) && every[t] is Time by {
         lemma_when(e, rules, of, hits, rows, order[t], s);
     }
     // A row is counted for itself.
@@ -1349,9 +1335,8 @@ proof fn lemma_grid_column(
             counted_value(w.env, c.how, every_of(c.of, rows, order)),
         ),
 {
-    assert forall|t: int| 0 <= t < order2.len() implies (both.r2[n])(
-        out1[#[trigger] order2[t]].row,
-    ) == (read_of(c.of))(rows[order[t]].row) by {
+    assert forall|t: int| 0 <= t < order2.len() implies (both.r2[n])(out1[#[trigger] order2[t]].row)
+        == (read_of(c.of))(rows[order[t]].row) by {
         assert((both.r2[n])(out1[order2[t]].row) == (read_of(c.of))(out1[order2[t]].row));
         lemma_read_kept(c.of, out1[order2[t]].row, rows[order[t]].row);
     }
@@ -1388,9 +1373,8 @@ proof fn lemma_slid_column(
             both.a1[n].name,
         ) == one(counted_value(w.env, c.how, every_of(c.of, rows, order1))),
 {
-    assert forall|t: int| 0 <= t < order1.len() implies (both.r1[n])(
-        rows[#[trigger] order1[t]].row,
-    ) == (read_of(c.of))(rows[order1[t]].row) by {
+    assert forall|t: int| 0 <= t < order1.len() implies (both.r1[n])(rows[#[trigger] order1[t]].row)
+        == (read_of(c.of))(rows[order1[t]].row) by {
         assert((both.r1[n])(rows[order1[t]].row) == (read_of(c.of))(rows[order1[t]].row));
     }
     lemma_column(w, both.a1, both.r1, rows, order1, before, n, c, rows, order1);
@@ -1531,8 +1515,9 @@ proof fn lemma_made(
         rows[i].row,
         name,
     ) by {
-        assert forall|n: int| 0 <= n < aggs.len() implies !(
-        #[trigger] aggs[n]).name.is_prefix_of(name) by {
+        assert forall|n: int| 0 <= n < aggs.len() implies !(#[trigger] aggs[n]).name.is_prefix_of(
+            name,
+        ) by {
             assert(fresh(aggs[n].name));
         }
         lemma_untouched(w, aggs, reads, rows, order, rows[i].row, name);
@@ -1598,14 +1583,8 @@ proof fn lemma_grid_order(
         assert(x != y);
         assert(0 <= x < which1.len() && 0 <= y < which1.len());
     }
-    assert forall|j: int| #[trigger] order.contains(j) <==> counted_for(
-        e,
-        rules,
-        of,
-        hits,
-        i,
-        j,
-    ) by {
+    assert forall|j: int| #[trigger]
+        order.contains(j) <==> counted_for(e, rules, of, hits, i, j) by {
         if order.contains(j) {
             let t = choose|t: int| 0 <= t < order.len() && order[t] == j;
             let x = order2[t];
@@ -1659,14 +1638,8 @@ proof fn lemma_slid_order(
     ensures
         read_for(e, rules, of, hits, i, order),
 {
-    assert forall|j: int| #[trigger] order.contains(j) <==> counted_for(
-        e,
-        rules,
-        of,
-        hits,
-        i,
-        j,
-    ) by {
+    assert forall|j: int| #[trigger]
+        order.contains(j) <==> counted_for(e, rules, of, hits, i, j) by {
         lemma_sliding(e, rules, of, once, hits, rows, s, i, j);
     }
 }
@@ -2172,7 +2145,6 @@ proof fn lemma_has_grid_key(
 }
 
 // ---- the map over them ----
-
 /// What the map reads for the column of the first time.
 pub open spec fn first_read(e: Env) -> spec_fn(Record) -> Value {
     |row: Record| seen(row, read_column(e, "sigma::first"@))
@@ -2197,9 +2169,7 @@ pub open spec fn marks(e: Env, tc: Text, row: Record) -> Record {
 proof fn lemma_marks(e: Env, tc: Text, row: Record)
     ensures
         seen(over(row, marks(e, tc, row)), "sigma::first"@) == one((first_read(e))(row)),
-        seen(over(row, marks(e, tc, row)), "sigma::last"@) == one(
-            (read_of(Says::Column(tc)))(row),
-        ),
+        seen(over(row, marks(e, tc, row)), "sigma::last"@) == one((read_of(Says::Column(tc)))(row)),
         forall|name: Text|
             name.len() <= 7 || name[0] != 's' || name[7] != 'f' && name[7] != 'l'
                 ==> #[trigger] seen(over(row, marks(e, tc, row)), name) == seen(row, name),
@@ -2210,10 +2180,12 @@ proof fn lemma_marks(e: Env, tc: Text, row: Record)
     assert(cols[0].0 != cols[1].0);
     lemma_seen_new(row, cols, 0);
     lemma_seen_new(row, cols, 1);
-    assert forall|name: Text| name.len() <= 7 || name[0] != 's' || name[7] != 'f' && name[7]
-        != 'l' implies #[trigger] seen(over(row, cols), name) == seen(row, name) by {
-        assert forall|n: int| 0 <= n < cols.len() implies !(
-        #[trigger] cols[n]).0.is_prefix_of(name) by {
+    assert forall|name: Text|
+        name.len() <= 7 || name[0] != 's' || name[7] != 'f' && name[7]
+            != 'l' implies #[trigger] seen(over(row, cols), name) == seen(row, name) by {
+        assert forall|n: int| 0 <= n < cols.len() implies !(#[trigger] cols[n]).0.is_prefix_of(
+            name,
+        ) by {
             let f = cols[n].0;
             if f.is_prefix_of(name) {
                 assert(f =~= name.subrange(0, f.len() as int));

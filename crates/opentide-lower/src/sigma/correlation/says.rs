@@ -134,7 +134,6 @@ pub open spec fn all_happened(rules: Rules, of: Correlation, tabs: Seq<Table>) -
 }
 
 // ---- the columns that the rows of each rule are given: `given.rs` ----
-
 /// Whether a rule of the correlation is one itself.
 pub open spec fn nests(rules: Rules, of: Correlation) -> bool {
     exists|n: int| 0 <= n < of.rules@.len() && #[trigger] inner(rules, of, n) is Some
@@ -155,10 +154,8 @@ pub open spec fn prepared(e: Env, rules: Rules, of: Correlation, hit: Hit, row: 
     let kind = of.kind->0.text@;
     &&& in_order(row)
     &&& forall|i: int|
-        0 <= i < of.group_by@.len() ==> seen(
-            row,
-            by_column((#[trigger] of.group_by@[i]).text@),
-        ) == alike(e, under(rules, of, of.group_by@[i], hit))
+        0 <= i < of.group_by@.len() ==> seen(row, by_column((#[trigger] of.group_by@[i]).text@))
+            == alike(e, under(rules, of, of.group_by@[i], hit))
     &&& forall|i: int|
         0 <= i < fields_of(of).len() ==> seen(
             row,
@@ -237,11 +234,11 @@ pub open spec fn all_give_columns(
     &&& made.len() == of.rules@.len()
     &&& forall|n: int, p: means::Plan|
         0 <= n < made.len() && #[trigger] says_plan(made[n].formal(), p) ==> exists|q: means::Plan|
-            #[trigger] says_plan(inputs[n].formal(), q) && gives_columns(rules, of, n, q, p)
+         #[trigger]
+            says_plan(inputs[n].formal(), q) && gives_columns(rules, of, n, q, p)
 }
 
 // ---- the aggregates beside each row: `windows.rs` ----
-
 /// The column of an aggregate that the product in this environment reads.
 pub open spec fn read_column(e: Env, name: Text) -> Text {
     if on_a_grid(e) {
@@ -260,11 +257,10 @@ pub open spec fn is_first(
     i: int,
     v: Value,
 ) -> bool {
-    &&& exists|j: int| #[trigger]
-        counted_for(e, rules, of, hits, i, j) && when(e, hits[j]) == v
+    &&& exists|j: int| #[trigger] counted_for(e, rules, of, hits, i, j) && when(e, hits[j]) == v
     &&& forall|j: int| #[trigger]
-        counted_for(e, rules, of, hits, i, j) ==> (when(e, hits[j]) matches Value::Time(t) && v
-            matches Value::Time(first) && first <= t)
+        counted_for(e, rules, of, hits, i, j) ==> (when(e, hits[j]) matches Value::Time(t)
+            && v matches Value::Time(first) && first <= t)
 }
 
 /// Whether a row that a correlation gives to another one that names it has what that one reads:
@@ -278,10 +274,8 @@ pub open spec fn is_marked(
     row: Record,
 ) -> bool {
     &&& forall|k: int|
-        0 <= k < of.group_by@.len() ==> seen(
-            row,
-            by_column((#[trigger] of.group_by@[k]).text@),
-        ) == alike(e, under(rules, of, of.group_by@[k], hits[i]))
+        0 <= k < of.group_by@.len() ==> seen(row, by_column((#[trigger] of.group_by@[k]).text@))
+            == alike(e, under(rules, of, of.group_by@[k], hits[i]))
     &&& seen(row, "sigma::last"@) == when(e, hits[i])
     &&& is_first(e, rules, of, hits, i, seen(row, "sigma::first"@))
 }
@@ -404,7 +398,6 @@ pub open spec fn gives_numbers(
 }
 
 // ---- the rows at which the condition holds: `meets.rs` ----
-
 /// Whether a value is a number, or none.
 pub open spec fn is_a_number(v: Value) -> bool {
     v is Int || v is Real || v is Missing
@@ -472,7 +465,6 @@ pub open spec fn gives_what_passes(
 }
 
 // ---- a whole correlation: `correlation.rs` ----
-
 /// Whether a table is what a correlation that counts finds in the rows of its rules.
 pub open spec fn is_counted(
     e: Env,
@@ -570,7 +562,7 @@ pub open spec fn gives_occurrences(
             Ok(out) => exists|tabs: Seq<Table>| #[trigger]
                 are_tables(w, qs, tabs) && forall|hits: Seq<Seq<Hit>>| #[trigger]
                     all_lined_up(w.env, rules, of, hits, tabs) ==> exists|found: Seq<Seq<int>>|
-                        #[trigger]
+                     #[trigger]
                         is_near_each_other(
                             w.env,
                             rules,
