@@ -22,10 +22,8 @@ SOURCE_FILE@0..110
     WHITESPACE@86..87 " "
     COMMENT@87..96 "/* one */"
     WHITESPACE@96..97 " "
-    ERROR@97..99
-      SOURCE_TEXT@97..98 "*"
-      SLASH@98..99 "/"
-    WHITESPACE@99..100 "\n"
+    ERROR@97..100
+      SOURCE_TEXT@97..100 "*/\n"
     PIPE@100..101 "|"
     WHITESPACE@101..102 " "
     LIMIT_COMMAND@102..109
