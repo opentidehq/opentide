@@ -171,6 +171,19 @@ fn past(away: Ratio, limit: &Value, edge: Option<Edge>) -> bool {
     }
 }
 
+/// Whether a limit is of the kind that the distance from this value has.
+#[verus_spec(r =>
+    ensures
+        r == formal::measures(value_of(*limit), value_of(*a)),
+)]
+pub(crate) fn measures(limit: &Value, a: &Value) -> bool {
+    match one(a) {
+        Value::Time(_) | Value::Duration(_) => matches!(one(limit), Value::Duration(_)),
+        Value::Int(_) | Value::Real(_) => matches!(one(limit), Value::Int(_) | Value::Real(_)),
+        _ => false,
+    }
+}
+
 /// How far the second value is from the first, where the limit measures it: a
 /// duration between times or durations, a number between numbers.
 #[verus_spec(r =>
@@ -179,8 +192,7 @@ fn past(away: Ratio, limit: &Value, edge: Option<Edge>) -> bool {
         r matches Some(r) ==> r.under.is() > 0,
 )]
 pub(crate) fn measured(a: &Value, b: &Value, limit: &Value) -> Option<Ratio> {
-    let is_time = matches!(one(a), Value::Time(_) | Value::Duration(_));
-    if matches!(one(limit), Value::Duration(_)) == is_time {
+    if measures(limit, a) {
         distance(a, b)
     } else {
         None

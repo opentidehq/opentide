@@ -351,11 +351,20 @@ pub open spec fn distance(a: Value, b: Value) -> Option<(int, int)> {
     }
 }
 
-/// The same where a limit measures it: "a limit on a distance is of the same
-/// kind", a duration between two times or two durations, a number between two
-/// numbers, and "one of the other kind measures nothing".
+/// Whether a limit is of the kind that the distance from this value has: "a
+/// duration in the first two cases, a number in the last".
+pub open spec fn measures(limit: Value, a: Value) -> bool {
+    match one(a) {
+        Value::Time(_) | Value::Duration(_) => one(limit) is Duration,
+        Value::Int(_) | Value::Real(_) => one(limit) is Int || one(limit) is Real,
+        _ => false,
+    }
+}
+
+/// How far `b` is from `a`, for a limit to be held against: "one of the other
+/// kind measures nothing".
 pub open spec fn measured(a: Value, b: Value, limit: Value) -> Option<(int, int)> {
-    if (one(limit) is Duration) == (one(a) is Time || one(a) is Duration) {
+    if measures(limit, a) {
         distance(a, b)
     } else {
         None
