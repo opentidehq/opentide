@@ -179,28 +179,58 @@ pub proof fn lemma_joined(all: bool, of: Seq<Option<bool>>)
         lemma_joined(all, rest);
         assert(of[of.len() - 1] == last);
         assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i] == of[i] by {}
-        assert forall|i: int| 0 <= i < rest.len() implies #[trigger] of[i] == rest[i] by {}
-        if joined(all, rest) is Some && !(forall|i: int|
-            0 <= i < rest.len() ==> (#[trigger] rest[i]) is None) {
-            let i = choose|i: int| 0 <= i < rest.len() && !((#[trigger] rest[i]) is None);
-            assert(of[i] == rest[i]);
-        }
-        if all && joined(all, of) == Some(true) {
-            assert forall|i: int| 0 <= i < of.len() implies #[trigger] of[i] != Some(false) by {
-                if i < rest.len() {
-                    assert(rest[i] != Some(false));
-                } else {
-                    assert(of[i] == last);
-                }
+        assert(joined(all, of) == with(all, joined(all, rest), last));
+        // Each side of the three statements, by whether the parts before say anything.
+        if joined(all, rest) is Some {
+            let k = choose|k: int| 0 <= k < rest.len() && !((#[trigger] rest[k]) is None);
+            assert(of[k] == rest[k]);
+        } else {
+            assert forall|i: int| 0 <= i < of.len() - 1 implies (#[trigger] of[i]) is None by {
+                assert(rest[i] == of[i]);
             }
         }
-        if all && joined(all, rest) == Some(false) {
-            let i = choose|i: int| 0 <= i < rest.len() && #[trigger] rest[i] == Some(false);
-            assert(of[i] == rest[i]);
+        if all && joined(all, of) is Some {
+            if joined(all, of) == Some(true) {
+                assert forall|i: int| 0 <= i < of.len() implies #[trigger] of[i] != Some(false) by {
+                    if i < rest.len() {
+                        assert(rest[i] == of[i]);
+                        if joined(all, rest) is None {
+                            assert(rest[i] is None);
+                        } else {
+                            assert(rest[i] != Some(false));
+                        }
+                    }
+                }
+            } else {
+                if joined(all, rest) == Some(false) {
+                    let k = choose|k: int| 0 <= k < rest.len() && #[trigger] rest[k] == Some(false);
+                    assert(of[k] == Some(false));
+                } else {
+                    assert(of[of.len() - 1] == Some(false));
+                }
+                assert(!(forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] != Some(false)));
+            }
         }
-        if !all && joined(all, rest) == Some(true) {
-            let i = choose|i: int| 0 <= i < rest.len() && #[trigger] rest[i] == Some(true);
-            assert(of[i] == rest[i]);
+        if !all && joined(all, of) is Some {
+            if joined(all, of) == Some(true) {
+                if joined(all, rest) == Some(true) {
+                    let k = choose|k: int| 0 <= k < rest.len() && #[trigger] rest[k] == Some(true);
+                    assert(of[k] == Some(true));
+                } else {
+                    assert(of[of.len() - 1] == Some(true));
+                }
+            } else {
+                assert forall|i: int| 0 <= i < of.len() implies #[trigger] of[i] != Some(true) by {
+                    if i < rest.len() {
+                        assert(rest[i] == of[i]);
+                        if joined(all, rest) is None {
+                            assert(rest[i] is None);
+                        } else {
+                            assert(rest[i] != Some(true));
+                        }
+                    }
+                }
+            }
         }
     }
 }
