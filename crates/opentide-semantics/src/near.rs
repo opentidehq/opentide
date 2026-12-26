@@ -199,7 +199,14 @@ broadcast proof fn elements_same(x: Fate<Value>, name: Text, p: Says, q: Says, a
 }
 
 /// Whether a predicate is the same for every element.
-pub open(crate) spec fn alike_for_each(w: World, v: World, name: Text, p: Predicate, a: Scope, b: Scope) -> bool {
+pub open(crate) spec fn alike_for_each(
+    w: World,
+    v: World,
+    name: Text,
+    p: Predicate,
+    a: Scope,
+    b: Scope,
+) -> bool {
     forall|n: nat, y: Value|
         pred(w, p, #[trigger] a.part(1).element(n, name, y)) == pred(
             v,

@@ -628,12 +628,7 @@ pub proof fn theorem_quiet(w: World, p: Predicate, a: Scope, b: Scope)
                     *q,
                     b.part(1).element(n, name, y),
                 ) && pred(w, *q, a.part(1).element(n, name, y)) is Ok by {
-                theorem_quiet(
-                    w,
-                    *q,
-                    a.part(1).element(n, name, y),
-                    b.part(1).element(n, name, y),
-                );
+                theorem_quiet(w, *q, a.part(1).element(n, name, y), b.part(1).element(n, name, y));
             }
             lemma_pred_elements(w, w, p, a, b);
             assert(there_for_each(w, name, *q, a));
@@ -652,7 +647,12 @@ pub proof fn theorem_quiet(w: World, p: Predicate, a: Scope, b: Scope)
                 a.part(1).part(i as nat),
             ) is Ok by {
                 assert(parts(of)[i + 1].0 == Part::Term(t.values[i]));
-                theorem_quiet_term(w, t.values[i], a.part(1).part(i as nat), b.part(1).part(i as nat));
+                theorem_quiet_term(
+                    w,
+                    t.values[i],
+                    a.part(1).part(i as nat),
+                    b.part(1).part(i as nat),
+                );
             }
             lemma_terms_by(w, w, t.values, a.part(1), b.part(1));
             assert(terms(w, t.values, a.part(1)) is Ok) by {

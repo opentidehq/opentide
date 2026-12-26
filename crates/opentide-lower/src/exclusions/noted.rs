@@ -139,11 +139,7 @@ proof fn lemma_text_form(a: Json, b: Json)
 }
 
 /// What is under a name says the same in both.
-proof fn lemma_member_says(
-    a: Seq<(Seq<char>, Json)>,
-    b: Seq<(Seq<char>, Json)>,
-    name: Seq<char>,
-)
+proof fn lemma_member_says(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, name: Seq<char>)
     requires
         a.len() == b.len(),
         forall|i: int|
@@ -175,11 +171,7 @@ proof fn lemma_member_says(
 }
 
 /// What is under a name of one object says what is under it in the other.
-pub proof fn lemma_get_says(
-    a: Seq<(Seq<char>, Json)>,
-    b: Seq<(Seq<char>, Json)>,
-    name: Seq<char>,
-)
+pub proof fn lemma_get_says(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, name: Seq<char>)
     requires
         members_say(a, b),
         !says_nothing(name),
@@ -235,12 +227,7 @@ proof fn lemma_defaults(x: Json, y: Json, name: Seq<char>)
 }
 
 /// Members that say the same have the same forms.
-proof fn lemma_forms_say(
-    x: Json,
-    y: Json,
-    a: Seq<(Seq<char>, Json)>,
-    b: Seq<(Seq<char>, Json)>,
-)
+proof fn lemma_forms_say(x: Json, y: Json, a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>)
     requires
         of_one_kind(x, y),
         a.len() == b.len(),

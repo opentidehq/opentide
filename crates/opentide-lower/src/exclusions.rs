@@ -27,6 +27,8 @@ mod filters;
 #[cfg(verus_keep_ghost)]
 mod noted;
 #[cfg(verus_keep_ghost)]
+mod related;
+#[cfg(verus_keep_ghost)]
 mod rows;
 
 pub use filters::{excepted, filtered};

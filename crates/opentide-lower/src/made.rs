@@ -1210,7 +1210,7 @@ pub proof fn lemma_plainly(j: formal::Json)
 }
 
 /// What is under a name is a member with that name.
-proof fn lemma_known_as(of: Seq<(Seq<char>, formal::Json)>, k: Seq<char>)
+pub proof fn lemma_known_as(of: Seq<(Seq<char>, formal::Json)>, k: Seq<char>)
     requires
         member(of, k) is Some,
     ensures
