@@ -43,14 +43,14 @@ use opentide_semantics::value::{Text, Value};
 use opentide_semantics::words as said;
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Call;
-#[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::Kind;
-use opentide_yaral::reading::Part;
+use opentide_yaral::reading::{Kind, Part};
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 use super::funcs::{plain_format, string_of, weeks, zone_of};
+#[cfg(verus_keep_ghost)]
+use super::kinds::reads_case;
 use super::kinds::unknown;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -83,8 +83,8 @@ use crate::told::{alike, gives, lemma_compared, lemma_each, tells, true_when};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, second, worth};
 #[cfg(verus_keep_ghost)]
-use crate::words::{Case, Dialect};
-use crate::words::{DatePart, Kind as To, Truth};
+use crate::words::Dialect;
+use crate::words::{Case, DatePart, Kind as To, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
 use opentide_semantics::words::{Half, TextSide};
@@ -3214,6 +3214,602 @@ pub open spec fn asks_zeros(c: Call, ignore: bool) -> bool {
         Kind::Broken(parts) => parts@.len() == 0,
         _ => false,
     })
+}
+
+} // verus!
+
+// ---- `re.capture`, `re.capture_all`, `re.replace` -----------------------------
+verus! {
+
+/// The texts that a pattern argument may be: what stands between the slashes, or
+/// each reading of a string.
+pub open spec fn texts_in(is: Kind) -> Seq<Text> {
+    match is {
+        Kind::Regex(p) => seq![p@],
+        Kind::Text(of) => of@.map_values(|t: String| t@),
+        _ => Seq::empty(),
+    }
+}
+
+/// `re.capture` of one pattern: its group where it has one, else the match.
+pub open spec fn capture_of(
+    pattern: Text,
+    case: said::Case,
+    group: nat,
+    all: bool,
+) -> means::Function {
+    means::Function::Capture {
+        pattern,
+        dialect: means::Choice::Set(said::Dialect::Re2),
+        case: means::Choice::Set(case),
+        flags: Seq::empty(),
+        group: Some(means::CaptureGroup::Number(group)),
+        no_match: means::Choice::Set(said::NoMatch::Empty),
+        all: means::Choice::Set(all),
+        max: None,
+    }
+}
+
+/// Whether these are the patterns of a call, each with the case it is asked in
+/// and the number of its groups.
+pub open spec fn asked_patterns(
+    q: meaning::Asked,
+    c: Call,
+    of: Seq<(&str, Choice<Case>, u32)>,
+) -> bool {
+    let texts = texts_in(c.args@[1].value->Some_0.is);
+    &&& of.len() == texts.len()
+    &&& 1 <= of.len() <= 2
+    &&& forall|k: int|
+        0 <= k < of.len() ==> {
+            let said = meaning::cased_pattern(q, #[trigger] texts[k], c.nocase);
+            &&& of[k].0@ == said.0 && of[k].0@.len() > 0
+            &&& reads_case(Some(of[k].1.formal()), q.world.env, said.1)
+            &&& of[k].2 as nat == meaning::groups(said.0) && of[k].2 <= 1
+        }
+}
+
+} // verus!
+/// The texts a pattern may be, written as a string or between slashes.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(of) => of@.map_values(|t: String| t@) == texts_in(part.is) && of@.len() > 0,
+            None => forall|env: Env| #[trigger] meaning::pattern_text(env, *part) is None,
+        },
+)]
+pub(super) fn patterns_of(part: &Part) -> Option<Vec<String>> {
+    let mut of: Vec<String> = Vec::new();
+    match &part.is {
+        Kind::Regex(pattern) => {
+            of.push(pattern.clone());
+            proof! { assert(of@.map_values(|t: String| t@) =~= seq![pattern@]); }
+            Some(of)
+        }
+        Kind::Text(readings) => {
+            if readings.is_empty() {
+                return None;
+            }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= readings@.len(),
+                    of@.len() == i,
+                    forall|k: int| 0 <= k < i ==> (#[trigger] of@[k])@ == readings@[k]@,
+                decreases readings@.len() - i,
+            ))]
+            while i < readings.len() {
+                of.push(readings[i].clone());
+                i += 1;
+            }
+            proof! { assert(of@.map_values(|t: String| t@) =~= readings@.map_values(|t: String| t@)); }
+            Some(of)
+        }
+        _ => None,
+    }
+}
+
+/// A YARA-L replacement as the core's: `\1` is `${1}`, and `$` is itself.
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::replacement(text@),
+)]
+pub(super) fn replacement(text: &str) -> String {
+    let of = characters(text);
+    let mut out = String::new();
+    let mut i = 0;
+    proof! { assert(of@.skip(0) =~= of@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            of@ == text@,
+            out@ + meaning::replacement(of@.skip(i as int)) == meaning::replacement(text@),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof_decl! {
+            let ghost rest = of@.skip(i as int);
+            let ghost before = out@;
+        }
+        proof! {
+            assert(rest[0] == of@[i as int]);
+            assert(rest.drop_first() =~= of@.skip(i + 1));
+            if i + 1 < of@.len() {
+                assert(rest[1] == of@[i + 1]);
+                assert(rest.skip(2) =~= of@.skip(i + 2));
+            }
+        }
+        let c = of[i];
+        if c == '$' {
+            out.push('$');
+            out.push('$');
+            i += 1;
+            proof! { assert(out@ + meaning::replacement(of@.skip(i as int)) =~= before + meaning::replacement(rest)); }
+        } else if c == '\\' && i + 1 < of.len() {
+            let d = of[i + 1];
+            if '0' <= d && d <= '9' {
+                out.push('$');
+                out.push('{');
+                out.push(d);
+                out.push('}');
+            } else {
+                out.push(d);
+            }
+            i += 2;
+            proof! { assert(out@ + meaning::replacement(of@.skip(i as int)) =~= before + meaning::replacement(rest)); }
+        } else {
+            out.push(c);
+            i += 1;
+            proof! { assert(out@ + meaning::replacement(of@.skip(i as int)) =~= before + meaning::replacement(rest)); }
+        }
+    }
+    proof! {
+        assert(of@.skip(i as int) =~= Seq::<char>::empty());
+        assert(out@ + Seq::<char>::empty() =~= out@);
+    }
+    out
+}
+
+/// The arguments of `re.capture`, where its pattern is written.
+#[verus_spec(r =>
+    ensures
+        forall|c: Call| #[trigger] stand(c, args@) ==> match r {
+            Some((of, patterns)) => c.args@.len() == 2 && c.args@[0].value == Some(*of)
+                && c.args@[1].value is Some && patterns@.map_values(|t: String| t@) == texts_in(
+                c.args@[1].value->Some_0.is,
+            ) && patterns@.len() > 0,
+            None => forall|q: meaning::Asked, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                (c.name@ == "re.capture"@ || c.name@ == "re.capture_all"@)
+                    ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
+        },
+)]
+pub(super) fn capture_form<'a>(args: &Arguments<'a>) -> Option<(&'a Part, Vec<String>)> {
+    let r = if args.len() == 2 {
+        match patterns_of(args[1].1) {
+            Some(patterns) => Some((args[0].1, patterns)),
+            None => None,
+        }
+    } else {
+        None
+    };
+    proof! {
+        assert forall|c: Call| #[trigger] stand(c, args@) implies match r {
+            Some((of, patterns)) => c.args@.len() == 2 && c.args@[0].value == Some(*of)
+                && c.args@[1].value is Some && patterns@.map_values(|t: String| t@) == texts_in(
+                c.args@[1].value->Some_0.is,
+            ) && patterns@.len() > 0,
+            None => forall|q: meaning::Asked, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                (c.name@ == "re.capture"@ || c.name@ == "re.capture_all"@)
+                    ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
+        } by {
+            names!();
+            if args@.len() == 2 {
+                assert(c.args@[0].value == Some(*args@[0].1));
+                assert(c.args@[1].value == Some(*args@[1].1));
+            }
+        }
+    }
+    r
+}
+
+/// One pattern's capture.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, c: said::Case|
+            #![trigger worth(w, *of, at, v), reads_case(Some(case.formal()), w.env, c)]
+            pattern@.len() > 0 && reads_case(Some(case.formal()), w.env, c) && worth(w, *of, at, v)
+                ==> worth(w, r, at, meaning::applied(w.env, capture_of(pattern@, c, group as nat, all), seq![v])),
+)]
+fn capture_one(
+    of: &Term,
+    pattern: &str,
+    case: Choice<Case>,
+    group: u32,
+    all: bool,
+    place: ByteSpan,
+) -> Term {
+    let same = of.again();
+    proof_decl! { let ghost first = same; }
+    let args = vec![same];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("capture", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let called = called.with("pattern", pattern);
+    proof_decl! { let ghost t1 = called.formal(); }
+    let called = called.with("dialect", "re2");
+    proof_decl! { let ghost t2 = called.formal(); }
+    proof_decl! { let ghost written = case.formal(); }
+    let called = called.with("case", case);
+    proof_decl! { let ghost t3 = called.formal(); }
+    let called = called.with("group", group);
+    proof_decl! { let ghost t4 = called.formal(); }
+    let called = called.with("no_match", "empty");
+    proof_decl! { let ghost t5 = called.formal(); }
+    let r = if all {
+        called.with("all", true)
+    } else {
+        called
+    };
+    proof! {
+        let json = each(given);
+        let chosen = form::option::<said::Case>(written)->Some_0;
+        let f = means::Function::Capture {
+            pattern: pattern@,
+            dialect: means::Choice::Set(said::Dialect::Re2),
+            case: chosen,
+            flags: Seq::empty(),
+            group: Some(means::CaptureGroup::Number(group as nat)),
+            no_match: means::Choice::Set(said::NoMatch::Empty),
+            all: means::Choice::Set(all),
+            max: None,
+        };
+        names!();
+        reveal_strlit("capture");
+        reveal_strlit("pattern");
+        reveal_strlit("dialect");
+        reveal_strlit("case");
+        reveal_strlit("group");
+        reveal_strlit("no_match");
+        reveal_strlit("all");
+        reveal_strlit("re2");
+        if pattern@.len() > 0 {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs) && form::option::<said::Case>(written) == Some(chosen)) by {
+                lemma_option(t0, "capture"@, json, "pattern"@, formal::Json::Str(pattern@), t1);
+                lemma_option(t1, "capture"@, json, "dialect"@, formal::Json::Str("re2"@), t2);
+                lemma_option(t2, "capture"@, json, "case"@, written, t3);
+                lemma_option(t3, "capture"@, json, "group"@, formal::Json::Int(group as int), t4);
+                lemma_option(t4, "capture"@, json, "no_match"@, formal::Json::Str("empty"@), t5);
+                if all {
+                    lemma_option(t5, "capture"@, json, "all"@, formal::Json::Bool(true), r.formal());
+                    lemma_true();
+                }
+                let deep = lemma_called(r.formal(), "capture"@, json, x);
+                reveal(form::function_form);
+                reveal(form::capture_form);
+                Dialect::Re2.lemma_reads();
+                lemma_no_match_empty();
+                assert(opentide_semantics::canonical::get(r.formal(), "flags"@) is None);
+                assert(opentide_semantics::canonical::get(r.formal(), "max"@) is None);
+                assert(!all ==> opentide_semantics::canonical::get(r.formal(), "all"@) is None);
+            }
+            assert forall|w: World, at: Scope, v: Value, c: said::Case|
+                #![trigger worth(w, *of, at, v), reads_case(Some(written), w.env, c)]
+                reads_case(Some(written), w.env, c) && worth(w, *of, at, v)
+                    implies worth(w, r, at, meaning::applied(w.env, capture_of(pattern@, c, group as nat, all), seq![v])) by {
+                let value = meaning::applied(w.env, capture_of(pattern@, c, group as nat, all), seq![v]);
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies opentide_lower_gives(w, x, at, value) by {
+                    assert(given =~= seq![first]);
+                    assert(worth(w, first, at, v));
+                    assert(taken(w.env, chosen) == c);
+                    assert(made_call(r, f, given));
+                    lemma_made(w, r, f, capture_of(pattern@, c, group as nat, all), given, at, seq![v]);
+                }
+            }
+        }
+    }
+    r
+}
+
+/// `re.capture` and `re.capture_all` of the patterns the query may mean: "If the
+/// regular expression contains 0 capture groups, the function returns the first
+/// entire matching substring. If … 1 capture group, it returns the first
+/// matching substring for the capture group."
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, *of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            (c.name@ == "re.capture"@ || c.name@ == "re.capture_all"@)
+                && all == (c.name@ == "re.capture_all"@) && c.args@.len() == 2 && given.len() == 2
+                && c.args@[1].value is Some && asked_patterns(q, c, patterns@)
+                && worth(q.world, *of, here, given[0])
+                ==> (r matches Some(made) && worth(q.world, made, here, meaning::coded(q, c, span, given, otherwise))),
+)]
+pub(super) fn captured<'a>(
+    of: &Term,
+    patterns: Vec<(&'a str, Choice<Case>, u32)>,
+    all: bool,
+    place: ByteSpan,
+) -> Option<Term> {
+    proof_decl! { let ghost every = patterns@; }
+    let mut patterns = patterns;
+    let last = patterns.pop()?;
+    let before = patterns.pop();
+    let last = capture_one(of, last.0, last.1, last.2, all, place);
+    proof_decl! { let ghost last_term = last; }
+    match before {
+        None => {
+            proof! {
+                assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                    #![trigger worth(q.world, *of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+                    (c.name@ == "re.capture"@ || c.name@ == "re.capture_all"@)
+                        && all == (c.name@ == "re.capture_all"@) && c.args@.len() == 2 && given.len() == 2
+                        && c.args@[1].value is Some && asked_patterns(q, c, every) && every.len() == 1
+                        && worth(q.world, *of, here, given[0])
+                        implies worth(q.world, last, here, meaning::coded(q, c, span, given, otherwise)) by {
+                    lemma_capture_coded(q, c, span, given, otherwise, every, 0);
+                }
+            }
+            Some(last)
+        }
+        Some(first) => {
+            let first = capture_one(of, first.0, first.1, first.2, all, place);
+            proof_decl! { let ghost first_term = first; }
+            let why = unknown("string_escape");
+            let r = Term::open(&why, first, last);
+            proof! {
+                assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                    #![trigger worth(q.world, *of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+                    (c.name@ == "re.capture"@ || c.name@ == "re.capture_all"@)
+                        && all == (c.name@ == "re.capture_all"@) && c.args@.len() == 2 && given.len() == 2
+                        && c.args@[1].value is Some && asked_patterns(q, c, every) && every.len() == 2
+                        && worth(q.world, *of, here, given[0])
+                        implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+                    reveal_strlit("yaral:");
+                    reveal_strlit("yaral:string_escape");
+                    reveal_strlit("string_escape");
+                    assert(why.name() =~= "yaral:string_escape"@);
+                    let value = meaning::coded(q, c, span, given, otherwise);
+                    if second(q.world.env, why.name()) {
+                        lemma_capture_coded(q, c, span, given, otherwise, every, 1);
+                    } else {
+                        lemma_capture_coded(q, c, span, given, otherwise, every, 0);
+                    }
+                    lemma_either(q.world, r, why, first_term, last_term, here, value);
+                }
+            }
+            Some(r)
+        }
+    }
+}
+
+verus! {
+
+/// The call's value is that of the capture of the reading that is taken.
+proof fn lemma_capture_coded(
+    q: meaning::Asked,
+    c: Call,
+    span: ByteSpan,
+    given: Seq<Value>,
+    otherwise: Value,
+    of: Seq<(&str, Choice<Case>, u32)>,
+    taken_one: int,
+)
+    requires
+        c.name@ == "re.capture"@ || c.name@ == "re.capture_all"@,
+        c.args@.len() == 2,
+        given.len() == 2,
+        c.args@[1].value is Some,
+        asked_patterns(q, c, of),
+        0 <= taken_one < of.len(),
+        taken_one == if of.len() == 2 && second(q.world.env, "yaral:string_escape"@) {
+            1int
+        } else {
+            0int
+        },
+    ensures
+        ({
+            let said = meaning::cased_pattern(
+                q,
+                texts_in(c.args@[1].value->Some_0.is)[taken_one],
+                c.nocase,
+            );
+            meaning::coded(q, c, span, given, otherwise) == meaning::applied(
+                q.world.env,
+                capture_of(
+                    of[taken_one].0@,
+                    said.1,
+                    of[taken_one].2 as nat,
+                    c.name@ == "re.capture_all"@,
+                ),
+                seq![given[0]],
+            )
+        }),
+{
+    names!();
+    let part = c.args@[1].value->Some_0;
+    let texts = texts_in(part.is);
+    assert(meaning::pattern_text(q.world.env, part) == Some(texts[taken_one])) by {
+        match part.is {
+            Kind::Regex(p) => {},
+            Kind::Text(readings) => {
+                assert(texts.len() == readings@.len());
+                assert(texts[taken_one] == readings@[taken_one]@);
+            },
+            _ => {},
+        }
+    }
+    assert(meaning::one_group_at_most(q, part, c.nocase)) by {
+        match part.is {
+            Kind::Text(readings) => {
+                assert forall|k: int| 0 <= k < readings@.len() implies meaning::groups(
+                    meaning::cased_pattern(q, (#[trigger] readings@[k])@, c.nocase).0,
+                ) <= 1 by {
+                    assert(texts[k] == readings@[k]@);
+                }
+            },
+            Kind::Regex(p) => {
+                assert(texts[0] == p@);
+            },
+            _ => {},
+        }
+    }
+}
+
+} // verus!
+/// The arguments of `re.replace`, where its pattern and its replacement are
+/// written.
+#[verus_spec(r =>
+    ensures
+        forall|c: Call| #[trigger] stand(c, args@) ==> match r {
+            Some((of, patterns, with)) => c.args@.len() == 3 && c.args@[0].value == Some(*of)
+                && c.args@[1].value is Some && patterns@.map_values(|t: String| t@) == texts_in(
+                c.args@[1].value->Some_0.is,
+            ) && patterns@.len() > 0 && c.args@[2].value is Some
+                && (meaning::literal_text(c.args@[2].value->Some_0) matches Some(written)
+                && with@ == meaning::replacement(written)),
+            None => forall|q: meaning::Asked, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                c.name@ == "re.replace"@ ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
+        },
+)]
+pub(super) fn replace_form<'a>(args: &Arguments<'a>) -> Option<(&'a Part, Vec<String>, String)> {
+    let r = if args.len() == 3 {
+        match (patterns_of(args[1].1), string_of(args[2].1)) {
+            (Some(patterns), Some(with)) => Some((args[0].1, patterns, replacement(&with))),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    proof! {
+        assert forall|c: Call| #[trigger] stand(c, args@) implies match r {
+            Some((of, patterns, with)) => c.args@.len() == 3 && c.args@[0].value == Some(*of)
+                && c.args@[1].value is Some && patterns@.map_values(|t: String| t@) == texts_in(
+                c.args@[1].value->Some_0.is,
+            ) && patterns@.len() > 0 && c.args@[2].value is Some
+                && (meaning::literal_text(c.args@[2].value->Some_0) matches Some(written)
+                && with@ == meaning::replacement(written)),
+            None => forall|q: meaning::Asked, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                c.name@ == "re.replace"@ ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
+        } by {
+            names!();
+            if args@.len() == 3 {
+                assert(c.args@[0].value == Some(*args@[0].1));
+                assert(c.args@[1].value == Some(*args@[1].1));
+                assert(c.args@[2].value == Some(*args@[2].1));
+            }
+        }
+    }
+    r
+}
+
+/// `re.replace`: "Performs a regular expression replacement."
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "re.replace"@ && c.args@.len() == 3 && given.len() == 3 && c.args@[1].value is Some
+                && c.args@[2].value is Some && replaces(q, c, pattern, case, with@)
+                && worth(q.world, of, here, given[0])
+                && worth(q.world, pattern, here, Value::Str(read_by(q, c).0))
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn replaced(
+    of: Term,
+    pattern: Term,
+    case: Choice<Case>,
+    with: &str,
+    place: ByteSpan,
+) -> Term {
+    proof_decl! { let ghost (first, second_term, written) = (of, pattern, case.formal()); }
+    proof_decl! { let ghost mode = case; }
+    let by = text_at(with, place);
+    proof_decl! { let ghost third = by; }
+    let args = vec![of, pattern, by];
+    proof_decl! { let ghost given_terms = args@; }
+    let called = call_of("replace", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let called = called.with("dialect", "re2");
+    proof_decl! { let ghost t1 = called.formal(); }
+    let r = called.with("case", case);
+    proof! {
+        names!();
+        reveal_strlit("replace");
+        reveal_strlit("dialect");
+        reveal_strlit("case");
+        reveal_strlit("re2");
+        let json = each(given_terms);
+        let chosen = form::option::<said::Case>(written)->Some_0;
+        let f = means::Function::Replace {
+            dialect: Some((means::Choice::Set(said::Dialect::Re2), Seq::empty())),
+            case: chosen,
+            first: means::Choice::Set(false),
+        };
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs) && form::option::<said::Case>(written) == Some(chosen)) by {
+            lemma_option(t0, "replace"@, json, "dialect"@, formal::Json::Str("re2"@), t1);
+            lemma_option(t1, "replace"@, json, "case"@, written, r.formal());
+            let deep = lemma_called(r.formal(), "replace"@, json, x);
+            reveal(form::function_form);
+            reveal(form::replace_form);
+            Dialect::Re2.lemma_reads();
+            assert(opentide_semantics::canonical::get(r.formal(), "flags"@) is None);
+            assert(opentide_semantics::canonical::get(r.formal(), "first"@) is None);
+        }
+        assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, first, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "re.replace"@ && c.args@.len() == 3 && given.len() == 3 && c.args@[1].value is Some
+                && c.args@[2].value is Some && replaces(q, c, second_term, mode, with@)
+                && worth(q.world, first, here, given[0])
+                && worth(q.world, second_term, here, Value::Str(read_by(q, c).0))
+                implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+            let said = read_by(q, c);
+            let g = means::Function::Replace {
+                dialect: Some((means::Choice::Set(said::Dialect::Re2), Seq::empty())),
+                case: means::Choice::Set(said.1),
+                first: means::Choice::Set(false),
+            };
+            let values = seq![given[0], Value::Str(said.0), Value::Str(with@)];
+            let value = meaning::coded(q, c, span, given, otherwise);
+            assert(value == meaning::applied(q.world.env, g, values));
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies opentide_lower_gives(q.world, x, here, value) by {
+                assert(given_terms =~= seq![first, second_term, third]);
+                assert(worth(q.world, third, here, Value::Str(with@)));
+                assert(worth(q.world, given_terms[0], here, values[0]));
+                assert(worth(q.world, given_terms[1], here, values[1]));
+                assert(worth(q.world, given_terms[2], here, values[2]));
+                assert(taken(q.world.env, chosen) == said.1);
+                assert(made_call(r, f, given_terms));
+                lemma_made(q.world, r, f, g, given_terms, here, values);
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// The pattern of a `re.replace` that is taken, without its `(?i)`, and the
+/// case it is asked in.
+pub open spec fn read_by(q: meaning::Asked, c: Call) -> (Text, said::Case) {
+    meaning::cased_pattern(
+        q,
+        meaning::pattern_text(q.world.env, c.args@[1].value->Some_0)->Some_0,
+        c.nocase,
+    )
+}
+
+/// Whether what a `re.replace` is written with is what the call means: the case
+/// is that of the pattern taken, and the replacement the call's.
+pub open spec fn replaces(
+    q: meaning::Asked,
+    c: Call,
+    pattern: Term,
+    case: Choice<Case>,
+    with: Text,
+) -> bool {
+    &&& meaning::pattern_text(q.world.env, c.args@[1].value->Some_0) is Some
+    &&& reads_case(Some(case.formal()), q.world.env, read_by(q, c).1)
+    &&& meaning::literal_text(c.args@[2].value->Some_0) matches Some(written) && with
+        == meaning::replacement(written)
 }
 
 } // verus!

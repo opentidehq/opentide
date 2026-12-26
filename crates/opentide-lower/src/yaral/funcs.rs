@@ -8,7 +8,7 @@ use vstd::prelude::*;
 
 use super::aggs::AGGREGATES;
 use super::coded;
-use super::expr::{is_literal, regex_literal};
+use super::expr::is_literal;
 use super::fields::Source;
 use super::kinds::put_case;
 #[cfg(verus_keep_ghost)]
@@ -79,18 +79,6 @@ pub(super) fn string_of(part: &Part) -> Option<String> {
     } else {
         None
     }
-}
-
-/// The texts a pattern may be, written as a string or between slashes.
-// unproved(pending #5246)
-fn patterns_of(part: &Part) -> Option<Vec<String>> {
-    if let Some(pattern) = regex_literal(part) {
-        return Some(vec![pattern.clone()]);
-    }
-    let Kind::Text(readings) = &part.is else {
-        return None;
-    };
-    Some(readings.clone()).filter(|texts| !texts.is_empty())
 }
 
 /// How many capture groups a RE2 pattern has.
@@ -165,28 +153,6 @@ pub(super) fn plain_format(format: &str) -> bool {
 )]
 pub(super) fn weeks(zone: &str) -> bool {
     crate::zone::ahead(zone).is_some()
-}
-
-/// A YARA-L replacement as the core's: `\1` is `${1}`, and `$` is itself.
-fn replacement(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '$' => out.push_str("$$"),
-            '\\' => match chars.next() {
-                Some(d) if d.is_ascii_digit() => {
-                    out.push_str("${");
-                    out.push(d);
-                    out.push('}');
-                }
-                Some(other) => out.push(other),
-                None => out.push('\\'),
-            },
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 impl Lowering<'_, '_> {
@@ -273,7 +239,7 @@ impl Lowering<'_, '_> {
         let args = arguments(call);
         if name == "re.regex"
             && let [(_, of), (_, pattern)] = args.as_slice()
-            && let Some(patterns) = patterns_of(pattern)
+            && let Some(patterns) = coded::patterns_of(pattern)
         {
             let of = self.value(of, ctx, depth + 1);
             let made = self.pattern(of, &patterns, nocase, at, Truth::False);
@@ -400,48 +366,26 @@ impl Lowering<'_, '_> {
                 .map(|(_, a)| this.value(a, ctx, depth + 1))
                 .collect()
         };
-        let text = |t: &str| Term::text(t).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
         Some(match name {
             "re.capture" | "re.capture_all" => {
-                let [(_, of), (_, pattern)] = args.as_slice() else {
-                    return None;
-                };
-                let patterns = patterns_of(pattern)?;
+                let (of, patterns) = coded::capture_form(&args)?;
                 if patterns.iter().any(|p| groups(p) > 1) {
                     return None;
                 }
                 let of = self.value(of, ctx, depth + 1);
-                let mut made: Vec<Term> = patterns
+                let asked = patterns
                     .iter()
                     .map(|pattern| {
-                        let count = groups(pattern);
+                        let count = u32::try_from(groups(pattern)).unwrap_or(0);
                         let (pattern, case) = self.case_of_pattern(pattern, call.nocase);
-                        let found = call_of("capture", vec![of.again()])
-                            .with("pattern", pattern)
-                            .with("dialect", "re2")
-                            .with("case", case)
-                            .with("group", u32::try_from(count).unwrap_or(0))
-                            .with("no_match", "empty");
-                        if name == "re.capture_all" {
-                            found.with("all", true)
-                        } else {
-                            found
-                        }
+                        (pattern, case, count)
                     })
                     .collect();
-                let last = made.pop()?;
-                match made.pop() {
-                    Some(first) => Term::open(&self.profile.unknown("string_escape"), first, last),
-                    None => last,
-                }
+                coded::captured(&of, asked, name == "re.capture_all", place)?
             }
             "re.replace" => {
-                let [(_, of), (_, pattern), (_, with)] = args.as_slice() else {
-                    return None;
-                };
-                let patterns = patterns_of(pattern)?;
-                let with = replacement(&string_of(with)?);
+                let (of, patterns, with) = coded::replace_form(&args)?;
                 let of = self.value(of, ctx, depth + 1);
                 let nocase = call.nocase;
                 let (_, case) = self.case_of_pattern(patterns.first()?, nocase);
@@ -451,9 +395,7 @@ impl Lowering<'_, '_> {
                     .collect();
                 // Where the argument is written, its parentheses too.
                 let pattern = self.text_of(&texts, call.args.get(1)?.value_at?);
-                call_of("replace", vec![of, pattern, text(&with)])
-                    .with("dialect", "re2")
-                    .with("case", case)
+                coded::replaced(of, pattern, case, &with, place)
             }
             "group" => {
                 let mut of = None;
