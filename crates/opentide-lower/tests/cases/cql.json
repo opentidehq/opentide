@@ -16822,5 +16822,31 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a function without a value leaves the field its name has",
+  "query": "math:abs(x) | _abs=keep",
+  "covers": [
+   "function::math:abs"
+  ],
+  "says": "hand",
+  "source": "an assignment with no value leaves the field unchanged; https://library.humio.com/crowdstrike-query-language/functions-eval.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc",
+     "_abs": "keep"
+    }
+   },
+   {
+    "fields": {
+     "x": "-3",
+     "_abs": "keep"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

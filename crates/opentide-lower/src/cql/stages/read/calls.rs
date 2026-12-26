@@ -20,8 +20,7 @@ use super::super::super::flow::{Says, Stage, all_alike, assigns, each_by};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::values::call_value;
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{self, Asked, Layout, args_of, argument, column_of, items_of,
-    unticked};
+use super::super::super::meaning::{self, Asked, Layout, args_of, argument, column_of, unticked};
 #[cfg(verus_keep_ghost)]
 use super::super::{self as stages, Event, Events, rows};
 #[cfg(verus_keep_ghost)]
@@ -195,10 +194,6 @@ pub uninterp spec fn call_captures(query: Text, call: Call, depth: nat) -> Captu
 /// `string`, where it has one.
 pub uninterp spec fn field_parameter(call: Call) -> Option<Text>;
 
-/// Whether the function has an `as`, and none is written and none is its default: it
-/// writes over what it reads.
-pub uninterp spec fn writes_input(call: Call) -> bool;
-
 /// Whether the function has an `as` parameter.
 pub uninterp spec fn takes_as(call: Call) -> bool;
 
@@ -210,49 +205,6 @@ pub uninterp spec fn input_parameter(call: Call) -> Option<Text>;
 
 /// Whether two places of a query's text read the same.
 pub uninterp spec fn written_alike(query: Text, a: ByteSpan, b: ByteSpan) -> bool;
-
-// ---- The fields a call writes
-/// The parameters of a call that name fields it writes or takes away.
-pub open spec fn written_parameters(call: Call) -> Seq<Text> {
-    let name = call.name@;
-    if name == "drop"@ {
-        seq!["fields"@]
-    } else if name == "rename"@ {
-        seq!["field"@, "as"@]
-    } else if name == "parseCsv"@ {
-        seq!["columns"@]
-    } else if name == "default"@ || name == "lowercase"@ {
-        seq!["field"@]
-    } else if argument(args_of(call), "as"@) is Some {
-        seq!["as"@]
-    } else if writes_input(call) {
-        seq!["field"@]
-    } else {
-        Seq::empty()
-    }
-}
-
-/// Whether an argument names what cannot be written. An array has no field of its own
-/// name, so there is none to drop.
-pub open spec fn unwritable(cols: Layout, call: Call, arg: Arg) -> bool {
-    spelled(arg) matches Some(n) && n.len() > 0 && !(call.name@ == "drop"@ && cols.lists.contains(
-        column_of(n),
-    )) && !writable(cols, n)
-}
-
-/// Whether a call writes or takes away an array that is one column, or an element of it,
-/// which leaves a gap in it or puts something past its end.
-pub open spec fn writes_array(cols: Layout, call: Call) -> bool {
-    exists|p: int, i: int, j: int|
-        #![trigger items_of(items_given(args_of(call), written_parameters(call)[p])[i])[j]]
-        {
-            let items = items_given(args_of(call), written_parameters(call)[p]);
-            &&& 0 <= p < written_parameters(call).len()
-            &&& 0 <= i < items.len()
-            &&& 0 <= j < items_of(items[i]).len()
-            &&& unwritable(cols, call, items_of(items[i])[j])
-        }
-}
 
 // ---- `field =~ f()` and `field := f()`
 /// The call that `field =~ f()` is: "the field as the argument of the function"
@@ -302,8 +254,7 @@ pub open spec fn with_output(call: Call, field: Arg, bound: Call) -> bool {
 // ---- Filter functions and values as stages
 /// Whether a call of a filter, negated or not, holds of a row.
 pub open spec fn says_call(call: Call, negated: bool, depth: nat) -> Test {
-    |q: Asked|
-        meaning::filtered(q, call.name@, args_of(call), call.stray, negated, call.at, depth)
+    |q: Asked| meaning::filtered(q, call.name@, args_of(call), call.stray, negated, call.at, depth)
 }
 
 /// What a call gives as a value.
@@ -440,9 +391,9 @@ pub open spec fn family(name: Text, indexed: bool) -> Kinds {
     if name == "count"@ || name == "sum"@ || name == "avg"@ || name == "min"@ || name == "max"@
         || name == "range"@ || name == "stdDev"@ || name == "percentile"@ || name == "collect"@
         || name == "selectLast"@ || name == "selectFromMax"@ || name == "selectFromMin"@ || name
-        == "stats"@ || name == "percentage"@ || name == "array:union"@ || name == "groupBy"@
-        || name == "top"@ || name == "sankey"@ || name == "bucket"@ || name == "timeChart"@
-        || name == "array:intersection"@ || name == "appendAggregation"@ {
+        == "stats"@ || name == "percentage"@ || name == "array:union"@ || name == "groupBy"@ || name
+        == "top"@ || name == "sankey"@ || name == "bucket"@ || name == "timeChart"@ || name
+        == "array:intersection"@ || name == "appendAggregation"@ {
         Kinds::Aggregate
     } else if name == "parseCsv"@ || name == "kvParse"@ || name == "parseJson"@ {
         Kinds::Parse
@@ -546,6 +497,36 @@ pub open spec fn evaluated(
     }
 }
 
+/// A name for a chain of assignments and the columns around one argument, by which
+/// the proofs find them.
+pub open spec fn chained(less: nat, between: Layout, next: Layout) -> bool {
+    true
+}
+
+/// What argument `k` of `eval()` may do, in a chain of fewer than `fuel` assignments.
+pub open spec fn argument_says(
+    fuel: nat,
+    query: Text,
+    call: Call,
+    depth: nat,
+    k: int,
+    stage: Stage,
+) -> bool
+    decreases fuel, 1nat,
+{
+    exists|less: nat, between: Layout, next: Layout| #[trigger]
+        chained(less, between, next) && less < fuel && evaluated(
+            less,
+            query,
+            between,
+            args_of(call)[k].0,
+            args_of(call)[k].1,
+            depth,
+            stage,
+            next,
+        )
+}
+
 /// `eval()`: "the order of evaluation of arguments is left to right" (`rows::eval`).
 pub open spec fn eval_says(
     fuel: nat,
@@ -564,17 +545,14 @@ pub open spec fn eval_says(
             &&& said.len() > 0
             &&& stage == composed(said)
             &&& forall|i: int|
-                0 <= i < said.len() ==> exists|less: nat, between: Layout, next: Layout|
-                    less < fuel && #[trigger] evaluated(
-                        less,
-                        query,
-                        between,
-                        args_of(call)[i].0,
-                        args_of(call)[i].1,
-                        depth,
-                        #[trigger] said[i],
-                        next,
-                    )
+                0 <= i < said.len() ==> argument_says(
+                    fuel,
+                    query,
+                    call,
+                    depth,
+                    i,
+                    #[trigger] said[i],
+                )
         }
 }
 

@@ -172,7 +172,14 @@ pub open spec fn step_says(
             stage,
             after,
         ) || is_box(stage),
-        opentide_cql::reading::Stage::Assign(a) => assign_means(query, before, a, depth, stage, after),
+        opentide_cql::reading::Stage::Assign(a) => assign_means(
+            query,
+            before,
+            a,
+            depth,
+            stage,
+            after,
+        ),
         opentide_cql::reading::Stage::Saved => saved_means(
             query,
             before,

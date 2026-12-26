@@ -21,9 +21,7 @@ use opentide_semantics::words::Fraction;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as Part;
-use crate::form::{
-    Choice, Constant, From, Keys, Limit, Order, Plan, Predicate, Term, Unknown, Why,
-};
+use crate::form::{Choice, Constant, From, Keys, Limit, Order, Plan, Predicate, Term, Unknown};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads, each, says_plan, says_term};
 use crate::placed;
@@ -56,7 +54,7 @@ use super::names::bare;
 use super::stages::digits;
 use super::values::plain_pattern;
 use super::{Columns, Flow, Lowerer};
-use opentide_cql::reading::{Assignment, Call, Kind};
+use opentide_cql::reading::Call;
 
 /// The columns a module keeps through a `project`: the event's own.
 pub(super) const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
@@ -220,49 +218,6 @@ impl Clone for SortKey {
 }
 
 impl Lowerer<'_> {
-    /// `field := expression`.
-    // unproved(pending #5245): a stage function that writes the column itself, and
-    // the box of a name that cannot be written, are not proved yet
-    pub(super) fn assignment_step(
-        &mut self,
-        assignment: &Assignment,
-        flow: &mut Flow,
-        at: ByteSpan,
-    ) {
-        let name = assignment.field.literal();
-        if name.is_none_or(|name| !flow.cols.free(&name)) {
-            return self.opaque(flow, at, ":=", Why::Unsupported);
-        }
-        // A function that is a stage writes the column itself.
-        if let Kind::Call(call) = &assignment.value.is {
-            let mut call = call.clone();
-            let value = self.function_value(&call, &flow.cols).is_some()
-                || self.call_test(&call, &flow.cols).is_some();
-            if !value && call.get("as").is_none() {
-                let to = (*assignment.field).clone();
-                call.stray |= call
-                    .function()
-                    .is_none_or(|f| !f.parameters.iter().any(|p| p.name == "as"));
-                // Its page assigns it to a name, and shows the result under
-                // the function's own.
-                call.stray |= call.name == "array:reduceColumn";
-                call.args.push(("as".to_owned(), to));
-                return self.run(&call, flow, at);
-            }
-        }
-        if !self.assigning(assignment, flow, at) {
-            self.opaque(flow, at, ":=", Why::Unsupported);
-        }
-    }
-
-    /// `rename()`, of one field or of pairs.
-    // unproved(pending #5245): the box of a call is not proved yet
-    pub(super) fn rename(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.renaming(call, flow, at) {
-            self.box_call(call, flow, at);
-        }
-    }
-
     /// The names written for a parameter that takes several, none a pattern.
     fn names(&self, call: &Call, parameter: &str) -> Option<Vec<String>> {
         call.all(parameter)
@@ -271,31 +226,10 @@ impl Lowerer<'_> {
             .collect()
     }
 
-    // unproved(pending #5245): the box of a call is not proved yet
-    pub(super) fn drop_columns(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.dropping(call, flow, at) {
-            self.box_call(call, flow, at);
-        }
-    }
-
     /// Only these columns, and the event's own.
     // unproved(pending #5245): the order before it is not proved yet
     fn only(&mut self, flow: &mut Flow, at: ByteSpan, names: Vec<String>) {
         self.keep_only(flow, at, &names);
-    }
-
-    // unproved(pending #5245): the box of a call is not proved yet
-    pub(super) fn select(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.selecting(call, flow, at) {
-            self.box_call(call, flow, at);
-        }
-    }
-
-    // unproved(pending #5245): the box of a call is not proved yet
-    pub(super) fn default_value(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.defaulting(call, flow, at) {
-            self.box_call(call, flow, at);
-        }
     }
 
     /// `splitString()` without `index`: a list, which `split()` may take apart.

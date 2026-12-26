@@ -36,6 +36,8 @@ use super::super::stages::read::calls::writable;
 use super::super::{Columns, Event, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::{all_there, shape_of};
+#[cfg(verus_keep_ghost)]
+use super::chain::between;
 
 verus! {
 
@@ -272,6 +274,7 @@ impl<'q> Lowerer<'q> {
             exists|rows: BoxRows, fields: Option<Set<Text>>|
                 final(flow).may() == flow::behind(old(flow).may(), #[trigger] left_open(rows, fields)),
             final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
+            between(*old(flow), *final(flow)),
     )]
     pub(in crate::cql) fn box_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let of = self.signed(call, &flow.cols);
@@ -308,6 +311,7 @@ impl<'q> Lowerer<'q> {
             final(flow).may() == flow::behind(old(flow).may(), left_open(rows, fields_in(sets))),
             final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
             final(flow).aggregated == old(flow).aggregated,
+            between(*old(flow), *final(flow)),
     )]
     fn row_box(
         &self,

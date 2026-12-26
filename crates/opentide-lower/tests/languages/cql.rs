@@ -353,6 +353,41 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
     }
 }
 
+/// Where a stage would not be what the query says, it is a box: a turned `regex()`
+/// that keeps every event, a column or a named group written over an array that is one
+/// column, and an array given to `eval()`.
+#[test]
+fn a_stage_that_would_be_wrong_is_a_box() {
+    boxes(
+        "!regex",
+        &[
+            (r#"!regex("a", strict=false)"#, true),
+            (r#"!regex("a")"#, false),
+        ],
+    );
+    boxes(
+        "regex",
+        &[
+            (
+                r#"splitString(x, by=",", as=l) | regex("(?<l>.)", field=y)"#,
+                true,
+            ),
+            (r#"regex("(?<l>.)", field=y)"#, false),
+        ],
+    );
+    boxes(
+        "concat",
+        &[
+            (
+                r#"splitString(x, by=",", as=_concat) | concat([a, b])"#,
+                true,
+            ),
+            ("concat([a, b])", false),
+        ],
+    );
+    boxes("eval", &[("eval(x=[1,2])", true), ("eval(x=1)", false)]);
+}
+
 /// A box writes the column of its field: `$time` as the query writes it is not the
 /// engine's own `$time`. One that would write a part of an array, which is one
 /// column, may give any rows.

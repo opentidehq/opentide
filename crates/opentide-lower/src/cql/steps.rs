@@ -38,6 +38,8 @@ mod assigns;
 mod boxes;
 #[cfg(verus_keep_ghost)]
 pub(super) use boxes::lemma_writable_set;
+mod calls;
+pub(in crate::cql) use calls::bind_field;
 #[cfg(verus_keep_ghost)]
 pub(super) use filters::named_groups;
 mod chain;

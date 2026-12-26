@@ -25,6 +25,8 @@ use super::super::flow::drops::*;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::fields::{fields_of, lemma_assigned, may_put, put_says};
 #[cfg(verus_keep_ghost)]
+use super::super::flow::filters::lemma_sets_elements;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::layouts::{array_of, sets_in};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sets::{lemma_as_worth, lemma_either, lemma_or_else, or_else};
@@ -45,11 +47,9 @@ use super::super::stages::rows::assigned;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, Events, rows};
 use super::super::{Flow, Lowerer};
+use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::chain::{between, lemma_drops_keep};
-#[cfg(verus_keep_ghost)]
-use super::super::flow::filters::lemma_sets_elements;
-use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::drops::{in_array, lemma_columns_of_list, lemma_no_field, no_field};
 #[cfg(verus_keep_ghost)]

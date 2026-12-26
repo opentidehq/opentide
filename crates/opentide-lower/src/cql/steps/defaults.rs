@@ -57,9 +57,9 @@ use super::super::stages::read::columns::*;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, Events, rows};
 use super::super::{DEPTH, Flow, Lowerer};
+use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::chain::between;
-use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::drops::lemma_columns_of_list;
 use super::written::{each_once, given, names_written, switched};

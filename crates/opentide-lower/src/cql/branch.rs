@@ -148,7 +148,7 @@ impl Lowerer<'_> {
             Stage::Call(call) => Some(call.clone()),
             Stage::Into(field, Called::Plain(call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
                 Some(call)
             }
             _ => None,
@@ -246,12 +246,12 @@ impl Lowerer<'_> {
             }
             Guard::Call(Called::Plain(call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
                 self.call_test(&call, cols)?
             }
             Guard::Call(Called::Not(_, call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
                 let cond = self.call_test(&call, cols)?;
                 let inner = self.at(cond.test, call.at);
                 let settled = self.at(Predicate::settle(inner), call.at);

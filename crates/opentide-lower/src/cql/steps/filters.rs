@@ -34,12 +34,14 @@ use super::super::meaning::{Asked, Layout, field, holds};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::boxes::any_events;
 #[cfg(verus_keep_ghost)]
+use super::super::stages::read::calls::writable;
+#[cfg(verus_keep_ghost)]
 use super::super::stages::read::filters::{Captures, Test, and_captured, filtered, passing, takes};
 use super::super::{Columns, Flow, Lowerer};
 use super::Field;
 use super::boxes::settable;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::calls::writable;
+use super::chain::between;
 
 #[verus_verify]
 impl Lowerer<'_> {
@@ -121,6 +123,7 @@ impl Lowerer<'_> {
                 }
             }),
             final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
+            between(*old(flow), *final(flow)),
     )]
     pub(in crate::cql) fn filter_step(&mut self, filter: &reading::Filter, flow: &mut Flow) {
         let at = filter.at;
@@ -387,7 +390,7 @@ impl Lowerer<'_> {
         !r ==> exists|i: int|
             0 <= i < extracts@.len() && !writable(cols.layout(), (#[trigger] extracts@[i]).0@),
 )]
-fn groups_writable(cols: &Columns, extracts: &[(String, Term)]) -> bool {
+pub(super) fn groups_writable(cols: &Columns, extracts: &[(String, Term)]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
