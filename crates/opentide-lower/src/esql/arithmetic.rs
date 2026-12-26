@@ -92,8 +92,8 @@ impl Lower<'_> {
                     let whole = self.unknown("whole_numbers", Some(&of));
                     let (sides, held) = held(vec![left, right]);
                     let truncated = divided(&sides[0], &sides[1], "truncate");
-                    let real = divided(&sides[0], &sides[1], "real");
-                    bound(Term::open(&whole, truncated, real), held)
+                    let quotient = divided(&sides[0], &sides[1], "real");
+                    bound(Term::open(&whole, truncated, quotient), held)
                 }
             },
             Sign::Plus => Term::call("add", vec![left.term, right.term]),
@@ -153,8 +153,8 @@ impl Lower<'_> {
             to_nearest(of.term)
         } else {
             let scale = power_of_ten(digits);
-            let real = Term::call("cast", vec![of.term]).with("to", "real");
-            let scaled = to_nearest(Term::call("multiply", vec![real, whole(scale)]));
+            let widened = Term::call("cast", vec![of.term]).with("to", "real");
+            let scaled = to_nearest(Term::call("multiply", vec![widened, whole(scale)]));
             Term::call("divide", vec![scaled, whole(scale)]).with("result", "real")
         };
         Some(Val::one(term, of.ty))
