@@ -83,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 71] = [
+pub const FIXED: [Fixed; 74] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -914,5 +914,44 @@ pub const FIXED: [Fixed; 71] = [
                   push 1: delete file a
                   next job: request 2 unanswered
                   merge 1",
+    },
+    Fixed {
+        bug: "Not a bug of a deploy: no state says whether a copy is production's, which is turned \
+              off, so a pull request's run keeps its stop bound and says so. The law on previews \
+              allowed that only for a rule that is on (#5494).",
+        platforms: &[&CROWDSTRIKE],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  push 1: disable a
+                  merge 1
+                  lose the state
+                  push 1: toggle field a",
+    },
+    Fixed {
+        bug: "Not a bug of a deploy: a production job could not delete a rule whose file is gone, \
+              and an open pull request, which has the file, makes a tuning of it beside the rule. \
+              The law on copies did not count the one production has yet to delete (#5494).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 1: delete file a
+                  push 2: edit a
+                  next job: request 3 unanswered
+                  merge 1
+                  push 2: toggle field a",
+    },
+    Fixed {
+        bug: "The same, merged: the production job deletes the rule and keeps the tuning (#5494).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 1: delete file a
+                  push 2: edit a
+                  next job: request 3 unanswered
+                  merge 1
+                  push 2: toggle field a
+                  merge 2",
     },
 ];
