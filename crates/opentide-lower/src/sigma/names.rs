@@ -14,12 +14,12 @@ use super::book::{
 #[cfg(verus_keep_ghost)]
 use super::correlated;
 #[cfg(verus_keep_ghost)]
-use opentide_sigma::rule::Filter;
+use super::detection::bare;
 use super::detection::{Added, uuid};
 #[cfg(verus_keep_ghost)]
-use super::detection::bare;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_sigma::rule::Filter;
 
 verus! {
 
@@ -52,10 +52,7 @@ fn key(text: &str) -> String {
         forall|i: int|
             0 <= i < r@.len() ==> ((#[trigger] r@[i]).1 is None <==> i < own.documents@.len()),
 )]
-fn every<'r>(
-    own: &'r File,
-    others: &'r [(&'r str, File)],
-) -> Vec<(&'r Document, Option<&'r str>)> {
+fn every<'r>(own: &'r File, others: &'r [(&'r str, File)]) -> Vec<(&'r Document, Option<&'r str>)> {
     let mut all: Vec<(&'r Document, Option<&'r str>)> = Vec::new();
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -194,20 +191,43 @@ fn titled(document: &Document) -> &str {
     }
 }
 
+/// The numbers whose flag is set, in their order.
+#[verus_spec(r =>
+    ensures
+        are_listed(r@, flags@, flags@.len() as int),
+)]
+fn set_flags(flags: &[bool]) -> Vec<usize> {
+    let mut list: Vec<usize> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= flags@.len(),
+            are_listed(list@, flags@, n as int),
+        decreases flags@.len() - n,
+    ))]
+    while n < flags.len() {
+        proof_decl! { let ghost before = list@; }
+        if flags[n] {
+            list.push(n);
+        }
+        proof! { lemma_listed_step(before, list@, flags@, n); }
+        n += 1;
+    }
+    list
+}
+
 /// Keeps which document a word is of, where no document before it has the word's key.
 #[verus_spec(
     requires
         old(by_name).well_formed(),
     ensures
         final(by_name).well_formed(),
-        final(by_name)@ == noted(old(by_name)@, *word, n),
+        final(by_name)@ == noted(old(by_name)@, Some(*word), n),
 )]
-fn note(by_name: &mut StringHashMap<usize>, word: &Option<Word>, n: usize) {
-    if let Some(word) = word {
-        let key = key(&word.text);
-        if !by_name.contains_key(&key) {
-            by_name.insert(key, n);
-        }
+fn note(by_name: &mut StringHashMap<usize>, word: &Word, n: usize) {
+    let key = key(&word.text);
+    if !by_name.contains_key(&key) {
+        by_name.insert(key, n);
     }
 }
 
@@ -224,6 +244,10 @@ pub(super) struct Names<'r> {
 
 verus! {
 
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::elidable_lifetime_names, reason = "Verus asks the type invariant for the name")
+)]
 impl<'r> Names<'r> {
     /// The documents, the file's own first.
     pub(super) closed spec fn documents(self) -> Seq<Document> {
@@ -276,8 +300,12 @@ impl<'r> Names<'r> {
             let (document, _) = all[n];
             proof_decl! { let ghost before = by_name@; }
             if !matches!(document.what, What::Filter(_)) {
-                note(&mut by_name, &document.id, n);
-                note(&mut by_name, &document.name, n);
+                if let Some(id) = &document.id {
+                    note(&mut by_name, id, n);
+                }
+                if let Some(name) = &document.name {
+                    note(&mut by_name, name, n);
+                }
             }
             proof! { lemma_firsts_step(before, by_name@, bodies(all@), n); }
             n += 1;
@@ -331,10 +359,7 @@ impl<'r> Names<'r> {
             use_type_invariant(self);
             lemma_find_from(self.documents(), name@, 0);
         }
-        match self.by_name.get(&key(name)) {
-            Some(n) => Some(*n),
-            None => None,
-        }
+        self.by_name.get(&key(name)).copied()
     }
 
     /// The rules that one names, where it is a correlation.
@@ -460,7 +485,7 @@ impl<'r> Names<'r> {
                 0 <= i < final(reached)@.len() && #[trigger] final(reached)@[i] ==> old(reached)@[i]
                     || reaches(self.documents(), from as int, i),
     )]
-    fn reach(&self, from: usize, reached: &mut Vec<bool>) {
+    fn reach(&self, from: usize, reached: &mut [bool]) {
         proof_decl! {
             let ghost all = self.documents();
             let ghost start = reached@;
@@ -477,7 +502,7 @@ impl<'r> Names<'r> {
                 next@.len() == 0,
             decreases unmarked(reached@), next@.len(),
         ))]
-        while next.len() > 0 {
+        while !next.is_empty() {
             proof_decl! {
                 let ghost waited = next@;
                 let ghost marked = reached@;
@@ -485,7 +510,12 @@ impl<'r> Names<'r> {
             let Some(n) = next.pop() else {
                 break;
             };
-            proof! { assert(next@ =~= waited.drop_last()); }
+            proof! {
+                assert(next@ =~= waited.drop_last());
+                if marked[n as int] {
+                    lemma_walk_skip(all, start, from as int, marked, waited);
+                }
+            }
             if !reached[n] {
                 reached[n] = true;
                 let mut more = self.named_by(n);
@@ -497,8 +527,6 @@ impl<'r> Names<'r> {
                     lemma_walk_visit(all, start, from as int, marked, waited, named);
                     assert(reached@ =~= marked.update(n as int, true));
                 }
-            } else {
-                proof! { lemma_walk_skip(all, start, from as int, marked, waited); }
             }
         }
         proof! { lemma_walk_end(all, start, from as int, reached@, next@); }
@@ -577,24 +605,39 @@ impl<'r> Names<'r> {
         named
     }
 
-    /// The file's rules that no correlation of it names. Of those that only name each other, the
-    /// first is one too, so that every rule of the file is reached.
+    /// Marks the rules of the file that none of it names, and all that they name. The first
+    /// flags are those of these rules, the second those of all that is marked.
     #[verus_spec(r =>
+        requires
+            named@.len() == self.documents().len(),
+            forall|other: int|
+                0 <= other < named@.len() ==> #[trigger] named@[other] == is_named(
+                    self.documents(),
+                    self.count(),
+                    other,
+                ),
         ensures
-            are_mains(self.documents(), self.count(), r@.map_values(|n: usize| n as int)),
-            are_needed(self.documents(), self.count(), r@.map_values(|n: usize| n as int)),
+            r.0@.len() == self.documents().len(),
+            r.1@.len() == self.documents().len(),
+            is_closed(self.documents(), r.1@),
+            are_marks(self.documents(), self.count(), r.0@, r.1@),
+            are_late(self.documents(), self.count(), r.0@, r.1@, 0),
+            forall|i: int|
+                0 <= i < self.count() && is_own_rule(self.documents(), self.count(), i) && !is_named(
+                    self.documents(),
+                    self.count(),
+                    i,
+                ) ==> #[trigger] r.0@[i],
     )]
-    pub(super) fn mains(&self) -> Vec<usize> {
+    fn walk_unnamed(&self, named: &[bool]) -> (Vec<bool>, Vec<bool>) {
         proof! { use_type_invariant(self); }
         proof_decl! {
             let ghost all = self.documents();
             let ghost own = self.count();
         }
-        let named = self.named();
         let mut main = vec![false; self.all.len()];
         let mut reached = vec![false; self.all.len()];
         let mut n = 0;
-        // Those that no rule names, and all that they name.
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 all == self.documents(),
@@ -631,11 +674,46 @@ impl<'r> Names<'r> {
             }
             n += 1;
         }
-        // Those that only name each other: of each such knot the first.
-        let mut n = 0;
-        proof! {
-            assert(are_late(all, own, main@, reached@, 0));
+        (main, reached)
+    }
+
+    /// Of the rules of the file that are not marked yet, which only name each other, marks of each
+    /// such knot the first, and all that it names.
+    #[verus_spec(r =>
+        requires
+            main@.len() == self.documents().len(),
+            reached@.len() == self.documents().len(),
+            is_closed(self.documents(), reached@),
+            are_marks(self.documents(), self.count(), main@, reached@),
+            are_late(self.documents(), self.count(), main@, reached@, 0),
+            forall|i: int|
+                0 <= i < self.count() && is_own_rule(self.documents(), self.count(), i) && !is_named(
+                    self.documents(),
+                    self.count(),
+                    i,
+                ) ==> #[trigger] main@[i],
+        ensures
+            r.0@.len() == self.documents().len(),
+            r.1@.len() == self.documents().len(),
+            are_marks(self.documents(), self.count(), r.0@, r.1@),
+            are_late(self.documents(), self.count(), r.0@, r.1@, self.count() as int),
+            forall|i: int|
+                0 <= i < self.count() && is_own_rule(self.documents(), self.count(), i) && !is_named(
+                    self.documents(),
+                    self.count(),
+                    i,
+                ) ==> #[trigger] r.0@[i],
+            forall|i: int|
+                0 <= i < self.count() && is_own_rule(self.documents(), self.count(), i)
+                    ==> #[trigger] r.1@[i],
+    )]
+    fn walk_knots(&self, mut main: Vec<bool>, mut reached: Vec<bool>) -> (Vec<bool>, Vec<bool>) {
+        proof! { use_type_invariant(self); }
+        proof_decl! {
+            let ghost all = self.documents();
+            let ghost own = self.count();
         }
+        let mut n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 all == self.documents(),
@@ -659,6 +737,11 @@ impl<'r> Names<'r> {
                 let ghost mains = main@;
                 let ghost marked = reached@;
             }
+            proof! {
+                if !(is_own_rule(all, own, n as int) && !reached@[n as int]) {
+                    lemma_late_skip(all, own, main@, reached@, n as int);
+                }
+            }
             if self.is_own_rule(n) && !reached[n] {
                 main[n] = true;
                 self.reach(n, &mut reached);
@@ -666,33 +749,29 @@ impl<'r> Names<'r> {
                     lemma_marks_step(all, own, mains, marked, reached@, n as int);
                     lemma_late_step(all, own, mains, marked, reached@, n as int);
                 }
-            } else {
-                proof! { lemma_late_skip(all, own, main@, reached@, n as int); }
             }
             n += 1;
         }
-        // In their order.
-        let mut mains: Vec<usize> = Vec::new();
-        let mut n = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                main@.len() == all.len(),
-                self.all@.len() == all.len(),
-                n <= main@.len(),
-                are_listed(mains@, main@, n as int),
-            decreases main@.len() - n,
-        ))]
-        while n < self.all.len() {
-            proof_decl! { let ghost before = mains@; }
-            if main[n] {
-                mains.push(n);
-            }
-            proof! { lemma_listed_step(before, mains@, main@, n); }
-            n += 1;
-        }
+        (main, reached)
+    }
+
+    /// The file's rules that no correlation of it names. Of those that only name each other, the
+    /// first is one too, so that every rule of the file is reached.
+    #[verus_spec(r =>
+        ensures
+            are_mains(self.documents(), self.count(), r@.map_values(|n: usize| n as int)),
+            are_needed(self.documents(), self.count(), r@.map_values(|n: usize| n as int)),
+    )]
+    pub(super) fn mains(&self) -> Vec<usize> {
+        proof! { use_type_invariant(self); }
+        let named = self.named();
+        let (main, reached) = self.walk_unnamed(&named);
+        // The flags of the rules that are found, and of all that is reached.
+        let walked = self.walk_knots(main, reached);
+        let mains = set_flags(&walked.0);
         proof! {
-            lemma_are_mains(all, own, main@, reached@, mains@);
-            lemma_are_needed(all, own, main@, reached@, mains@);
+            lemma_are_mains(self.documents(), self.count(), walked.0@, walked.1@, mains@);
+            lemma_are_needed(self.documents(), self.count(), walked.0@, walked.1@, mains@);
         }
         mains
     }
@@ -765,8 +844,11 @@ pub(super) open spec fn are_needed(all: Seq<Document>, own: nat, mains: Seq<int>
 /// One rule more of the file adds what it names.
 proof fn lemma_named_step(all: Seq<Document>, n: nat, other: int)
     ensures
-        is_named(all, n + 1, other) <==> is_named(all, n, other) || is_own_rule(all, n + 1, n as int)
-            && names(all, n as int, other),
+        is_named(all, n + 1, other) <==> is_named(all, n, other) || is_own_rule(
+            all,
+            n + 1,
+            n as int,
+        ) && names(all, n as int, other),
 {
     if is_named(all, n + 1, other) {
         let m = choose|m: int| #[trigger] is_own_rule(all, n + 1, m) && names(all, m, other);
@@ -796,7 +878,9 @@ proof fn lemma_filters_push(all: Seq<Document>, d: Document)
     ensures
         d.what matches What::Filter(of) ==> (d.action is None ==> filters_among(all.push(d))
             == filters_among(all).push(of)),
-        !(d.what is Filter && d.action is None) ==> filters_among(all.push(d)) == filters_among(all),
+        !(d.what is Filter && d.action is None) ==> filters_among(all.push(d)) == filters_among(
+            all,
+        ),
 {
     let is = |d: Document| d.what is Filter && d.action is None;
     all.lemma_filter_push(d, is);
@@ -844,7 +928,8 @@ spec fn are_firsts(by: Map<Seq<char>, usize>, all: Seq<Document>, n: int) -> boo
             &&& has_key(all[by[key] as int], key)
             &&& forall|j: int| 0 <= j < by[key] ==> !has_key(#[trigger] all[j], key)
         }
-    &&& forall|j: int, key: Text| 0 <= j < n && #[trigger] has_key(all[j], key) ==> by.contains_key(key)
+    &&& forall|j: int, key: Text|
+        0 <= j < n && #[trigger] has_key(all[j], key) ==> by.contains_key(key)
 }
 
 /// One document more keeps [`are_firsts`].
@@ -882,8 +967,8 @@ proof fn lemma_firsts_step(
             assert forall|j: int| 0 <= j < n implies !has_key(#[trigger] all[j], key) by {}
         }
     }
-    assert forall|j: int, key: Text| 0 <= j < n + 1 && #[trigger] has_key(all[j], key)
-        implies after.contains_key(key) by {
+    assert forall|j: int, key: Text|
+        0 <= j < n + 1 && #[trigger] has_key(all[j], key) implies after.contains_key(key) by {
         if j < n {
             assert(by.contains_key(key));
         }
@@ -1133,8 +1218,7 @@ spec fn are_late(
     reached: Seq<bool>,
     n: int,
 ) -> bool {
-    &&& forall|i: int|
-        0 <= i < main.len() && #[trigger] main[i] && is_named(all, own, i) ==> i < n
+    &&& forall|i: int| 0 <= i < main.len() && #[trigger] main[i] && is_named(all, own, i) ==> i < n
     &&& forall|i: int, j: int|
         is_marked(main, i) && is_marked(main, j) && is_named(all, own, i) && #[trigger] reaches(
             all,
@@ -1144,13 +1228,7 @@ spec fn are_late(
 }
 
 /// A document that is no new main keeps [`are_late`].
-proof fn lemma_late_skip(
-    all: Seq<Document>,
-    own: nat,
-    main: Seq<bool>,
-    reached: Seq<bool>,
-    n: int,
-)
+proof fn lemma_late_skip(all: Seq<Document>, own: nat, main: Seq<bool>, reached: Seq<bool>, n: int)
     requires
         are_late(all, own, main, reached, n),
     ensures
@@ -1292,7 +1370,11 @@ proof fn lemma_are_mains(
         < #[trigger] mains[j] by {
         assert(list[i] < list[j]);
     }
-    assert forall|i: int| 0 <= i < mains.len() implies is_own_rule(all, own, #[trigger] mains[i]) by {
+    assert forall|i: int| 0 <= i < mains.len() implies is_own_rule(
+        all,
+        own,
+        #[trigger] mains[i],
+    ) by {
         assert(is_marked(main, list[i] as int));
     }
     assert forall|n: int| #[trigger]
@@ -1302,9 +1384,8 @@ proof fn lemma_are_mains(
         assert(main[n]);
         assert(is_marked(main, n));
     }
-    assert forall|n: int| #[trigger] is_own_rule(all, own, n) implies exists|
-        path: Seq<int>,
-    | #[trigger]
+    assert forall|n: int| #[trigger] is_own_rule(all, own, n) implies exists|path: Seq<int>|
+     #[trigger]
         is_path(all, path) && path.len() > 0 && mains.contains(path[0]) && path.last() == n by {
         assert(reached[n]);
         let m = choose|m: int| is_marked(main, m) && #[trigger] reaches(all, m, n);
@@ -1356,7 +1437,8 @@ proof fn lemma_are_needed(
     assert forall|i: int, j: int, path: Seq<int>|
         0 <= i < mains.len() && 0 <= j < mains.len() && is_named(all, own, mains[i])
             && #[trigger] is_path(all, path) && path.len() > 0 && path[0] == #[trigger] mains[j]
-            && path.last() == #[trigger] mains[i] implies is_named(all, own, mains[j]) && i <= j by {
+            && path.last() == #[trigger] mains[i] implies is_named(all, own, mains[j]) && i
+        <= j by {
         assert(is_marked(main, list[i] as int));
         assert(is_marked(main, list[j] as int));
         assert(reaches(all, mains[j], mains[i]));
