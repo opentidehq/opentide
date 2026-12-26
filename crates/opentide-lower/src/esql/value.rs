@@ -15,6 +15,10 @@ use super::fits::{number_says, refused, with_type};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term, under};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::read_number;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 
 /// A type of the language, as far as a meaning depends on it.
 #[verus_verify]
@@ -269,7 +273,7 @@ pub fn stored(name: &str) -> String {
     ensures
         match r {
             Some((of, ty)) => number_says(raw@, of, ty),
-            None => refused(raw@),
+            None => refused(raw@) && !(read_number(raw@) matches Some(Value::Int(_))),
         },
 )]
 pub fn number(raw: &str) -> Option<(Constant, Ty)> {

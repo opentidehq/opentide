@@ -3,47 +3,80 @@
 //! Verus: pending #5242
 
 use opentide_esql::reading::{Expr, Says, Sign};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{digits_value, leading, read_number, unsigned};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, one};
 
 use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{chain_step, gives_call, gives_chain, gives_expr, keeps, negates};
+use super::fits::{
+    agrees_interval, agrees_minus, agrees_minus_types, agrees_range, agrees_written_types,
+    calendar, chain_step, cols_of, column_in, const_of, covered, everywhere, filled_row, fits,
+    gives_call, gives_chain, gives_constant, gives_expr, holds_values, int_of, keeps,
+    lemma_leading, negates, negation_row, number_says, refused, representable, rows_hold, shaped,
+    steady, text_of, typed, whole_literal,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Asked};
 use super::once::{bound, held};
 use super::value::{Length, Ty, Val, number};
 use crate::form::{Constant, Duration, Term, copy};
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::stays_worth;
+#[cfg(verus_keep_ghost)]
+use crate::told::value_in;
 use vstd::prelude::*;
 
 #[verus_verify]
 impl Lower<'_> {
     /// `-a`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
             forall|of: Expr| #[trigger] negates(of, *operand) ==> gives_expr(*old(self), r, of, stands),
     )]
     pub(super) fn negative(&mut self, operand: &Expr, stands: Stands) -> Val {
-        if let Says::Number(written) = &operand.says
-            && let Some((of, ty)) = number(&negated_number(written))
-        {
-            return constant(of, ty);
+        let literal = match &operand.says {
+            Says::Number(written) => number(&negated_number(written)),
+            _ => None,
+        };
+        if let Some((of, ty)) = literal {
+            let r = constant(of, ty);
+            proof! { lemma_negative_number(*old(self), r, of, ty, *operand, stands); }
+            return r;
         }
-        if let Some(of) = self.fixed_span(operand)
-            && let Some(of) = of.checked_neg()
-        {
-            return constant(Constant::Duration(Duration(of)), Ty::Span);
+        let span = match self.fixed_span(operand) {
+            Some(of) => 0_i64.checked_sub(of),
+            None => None,
+        };
+        if let Some(of) = span {
+            let r = constant(Constant::Duration(Duration(of)), Ty::Span);
+            proof! { lemma_negative_span(*old(self), r, of, *operand, stands); }
+            return r;
         }
         let of = self.value(operand, stands);
         if matches!(of.ty, Ty::Int | Ty::Unknown) {
             self.narrow = true;
         }
         let (ty, one) = (of.ty, of.one);
+        proof_decl! { let ghost asked = of; }
         let negated = self.filled("operator", "neg", "-", vec![of]);
-        Val {
+        let r = Val {
             term: negated.term,
             ty,
             one,
+        };
+        proof! {
+            reveal_strlit("neg");
+            reveal_strlit("mod");
+            lemma_negative_row(*old(self), *self, asked, negated, r, *operand, stands);
         }
+        r
     }
 
     /// `a + b`, `a - b`, `a * b`, `a / b` and `a % b`.
@@ -191,11 +224,293 @@ impl Lower<'_> {
     }
 }
 
+verus! {
+
+/// `-` before a number that the lowering reads is that number.
+proof fn lemma_negative_number(
+    l: Lower<'_>,
+    r: Val,
+    of: Constant,
+    ty: Ty,
+    operand: Expr,
+    stands: Stands,
+)
+    requires
+        operand.says matches Says::Number(s) && number_says(seq!['-'] + s@, of, ty),
+        gives_constant(r, of, ty),
+    ensures
+        forall|e: Expr| #[trigger] negates(e, operand) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    let written = match operand.says {
+        Says::Number(s) => s@,
+        _ => Seq::empty(),
+    };
+    let negative = seq!['-'] + written;
+    let v = value_in(of)->0;
+    assert(negative.skip(1) =~= written);
+    assert(unsigned(negative) == written);
+    assert(meaning::written_number(written, true) == v);
+    assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands) by {
+        if typed(cols, e) {
+            assert(agrees_minus_types(e));
+            assert(typed(cols, operand));
+            assert(agrees_written_types(operand));
+            match of {
+                Constant::Int(n) => {
+                    assert(read_number(negative) == Some(Value::Int(n as int)));
+                    assert(negative[0] == '-');
+                    assert(leading(written) == written.len());
+                    assert(written.len() > 0);
+                    assert(n == -(digits_value(written) as int));
+                    assert(meaning::number_literal_type(written) == ty);
+                },
+                _ => {
+                    if leading(written) == written.len() {
+                        lemma_leading(written);
+                        assert forall|i: int| 0 <= i < negative.len() implies negative[i] == '-'
+                            || '0' <= #[trigger] negative[i] <= '9' by {
+                            if i > 0 {
+                                assert(negative[i] == written[i - 1]);
+                            }
+                        }
+                    }
+                },
+            }
+            assert(r.ty == meaning::type_of(cols, operand));
+            assert(meaning::type_of(cols, e) == meaning::type_of(cols, operand));
+            assert(meaning::single(cols, e));
+            assert(meaning::text_literal(e) is None);
+            assert(text_of(r) is None);
+            assert(whole_literal(e) == int_of(r));
+            assert(shaped(cols, r, e));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            fits(l, q, w, at) implies #[trigger] stays_worth(w, r.term, at, meaning::value(q, e))
+            && !(meaning::value(q, e) is List) by {
+            assert(meaning::value(q, e) == v);
+        }
+    }
+}
+
+/// `-` before a span that the query writes is the span the other way round.
+proof fn lemma_negative_span(l: Lower<'_>, r: Val, of: i64, operand: Expr, stands: Stands)
+    requires
+        operand.says is Interval || operand.says is Text,
+        operand.says is Interval ==> exists|n: i64|
+            of == -n && #[trigger] meaning::interval_value(operand) == Value::Duration(n as int),
+        gives_constant(r, Constant::Duration(Duration(of)), Ty::Span),
+    ensures
+        forall|e: Expr| #[trigger] negates(e, operand) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands) by {
+        reveal(meaning::negated);
+        if typed(cols, e) {
+            assert(operand.says is Interval);
+            assert(meaning::type_of(cols, operand) is Span);
+            assert(shaped(cols, r, e));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            fits(l, q, w, at) && covered(q, stands.choosing, e) implies #[trigger] stays_worth(
+            w,
+            r.term,
+            at,
+            meaning::value(q, e),
+        ) && !(meaning::value(q, e) is List) by {
+            assert(typed(q.cols, e));
+            assert(operand.says is Interval);
+            assert(meaning::value(q, operand) == meaning::interval_value(operand));
+            assert(meaning::value(q, e) == Value::Duration(of as int));
+        }
+    }
+}
+
+/// What is known of `-x` beside its term is what is known of `x`.
+proof fn lemma_negative_shape(
+    cols: meaning::Columns,
+    of: Val,
+    negated: Val,
+    r: Val,
+    operand: Expr,
+    e: Expr,
+)
+    requires
+        negates(e, operand),
+        typed(cols, operand) ==> shaped(cols, of, operand),
+        const_of(negated.term) is None,
+        column_in(negated.term) is None,
+        r.term == negated.term,
+        r.ty == of.ty,
+        r.one == of.one,
+        operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
+            seq!['-'] + s@,
+        ) matches Some(Value::Int(_))),
+    ensures
+        typed(cols, e) ==> shaped(cols, r, e),
+{
+    if typed(cols, e) {
+        assert(typed(cols, operand));
+        assert(meaning::type_of(cols, e) == meaning::type_of(cols, operand));
+        assert(meaning::single(cols, e));
+        assert(meaning::text_literal(e) is None);
+        assert(whole_literal(e) is None);
+    }
+}
+
+/// The row of `-x` over a value gives what `meaning` says of `-` before it.
+proof fn lemma_negated_value(q: Asked, x: Expr, v: Value)
+    requires
+        negation_row(q.env, q.own, q.now, v) == negation_row(q.env, q.own, q.now, one(v)),
+        one(v) is Missing || one(v) is List ==> negation_row(q.env, q.own, q.now, v) is Missing,
+        !(one(v) is Duration),
+        !(one(v) is Missing || one(v) is List) ==> meaning::narrow(
+            meaning::type_of(q.cols, x),
+            negation_row(q.env, q.own, q.now, one(v)),
+        ) == negation_row(q.env, q.own, q.now, one(v)),
+    ensures
+        meaning::negated(q, meaning::type_of(q.cols, x), v) == negation_row(q.env, q.own, q.now, v),
+{
+    reveal(meaning::negated);
+    assert(meaning::of_row(q, "operator"@, "neg"@, seq![one(v)]) == negation_row(
+        q.env,
+        q.own,
+        q.now,
+        one(v),
+    ));
+}
+
+/// `-` before a span that a module has no number for is no span either.
+proof fn lemma_negated_span(q: Asked, x: Expr)
+    requires
+        x.says is Interval,
+        meaning::span_of(x) is None,
+    ensures
+        meaning::value(q, x) is Missing,
+{
+    assert(meaning::interval_value(x) is Missing);
+}
+
+/// What the premises of `-x` say of `x` and of its value.
+proof fn lemma_negated_premises(q: Asked, choosing: bool, stands: Stands, e: Expr, x: Expr)
+    requires
+        negates(e, x),
+        covered(q, choosing, e),
+        steady(q, stands, e),
+    ensures
+        covered(q, choosing, x),
+        steady(q, stands, x),
+        agrees_minus(q, e),
+        agrees_range(q, e),
+        agrees_interval(x),
+{
+    reveal_with_fuel(everywhere, 2);
+    assert(covered(q, choosing, x));
+}
+
+/// `-` before anything else is the row of `-x` over its value.
+proof fn lemma_negative_row(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    of: Val,
+    negated: Val,
+    r: Val,
+    operand: Expr,
+    stands: Stands,
+)
+    requires
+        keeps(l, after),
+        gives_expr(l, of, operand, stands),
+        filled_row(after, negated, "operator"@, "neg"@, seq![of]),
+        const_of(negated.term) is None,
+        column_in(negated.term) is None,
+        r.term == negated.term,
+        r.ty == of.ty,
+        r.one == of.one,
+        operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
+            seq!['-'] + s@,
+        ) matches Some(Value::Int(_))),
+        operand.says is Interval && representable(meaning::span_of(operand)) && !calendar(
+            meaning::span_of(operand),
+        ) ==> meaning::span_of(operand) is None,
+    ensures
+        forall|e: Expr| #[trigger] negates(e, operand) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands) by {
+        lemma_negative_shape(cols, of, negated, r, operand, e);
+        assert forall|q: Asked, w: World, at: Scope|
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
+            &&& #[trigger] stays_worth(w, r.term, at, meaning::value(q, e))
+            &&& r.one ==> !(meaning::value(q, e) is List)
+        } by {
+            lemma_negative_worth(l, after, of, negated, operand, e, stands, q, w, at);
+        }
+    }
+}
+
+/// The same of one question.
+proof fn lemma_negative_worth(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    of: Val,
+    negated: Val,
+    operand: Expr,
+    e: Expr,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        negates(e, operand),
+        keeps(l, after),
+        gives_expr(l, of, operand, stands),
+        filled_row(after, negated, "operator"@, "neg"@, seq![of]),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+        operand.says matches Says::Number(s) ==> refused(seq!['-'] + s@) && !(read_number(
+            seq!['-'] + s@,
+        ) matches Some(Value::Int(_))),
+        operand.says is Interval && representable(meaning::span_of(operand)) && !calendar(
+            meaning::span_of(operand),
+        ) ==> meaning::span_of(operand) is None,
+    ensures
+        stays_worth(w, negated.term, at, meaning::value(q, e)),
+        of.one ==> !(meaning::value(q, e) is List),
+{
+    lemma_negated_premises(q, stands.choosing, stands, e, operand);
+    let v = meaning::value(q, operand);
+    assert(stays_worth(w, of.term, at, v));
+    assert(fits(after, q, w, at));
+    assert(holds_values(w, at, seq![of], seq![v]));
+    let row = meaning::of_row(q, "operator"@, "neg"@, seq![v]);
+    assert(rows_hold());
+    assert(row == negation_row(q.env, q.own, q.now, v));
+    assert(stays_worth(w, negated.term, at, row));
+    if operand.says is Interval {
+        lemma_negated_span(q, operand);
+    }
+    assert(!(one(v) is Duration));
+    lemma_negated_value(q, operand, v);
+    if operand.says is Number {
+        assert(meaning::value(q, e) is Missing);
+    }
+    assert(meaning::value(q, e) == meaning::negated(q, meaning::type_of(q.cols, operand), v));
+}
+
+} // verus!
 /// A number with a `-` before it, as the query would write it.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@ == seq!['-'] + written@,
+)]
 pub fn negated_number(written: &str) -> String {
-    let mut of = String::from("-");
+    let mut of = String::new();
+    of.push('-');
     of.push_str(written);
+    proof! { assert(of@ =~= seq!['-'] + written@); }
     of
 }
 

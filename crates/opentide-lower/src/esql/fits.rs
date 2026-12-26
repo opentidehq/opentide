@@ -277,8 +277,8 @@ pub(super) open spec fn agrees_chain(q: Asked, of: Expr) -> bool {
 /// `-x`: a duration is negated as a number only where the query writes the span.
 /// A number that is too large for a `long` once negated is asked of the engine.
 pub(super) open spec fn agrees_minus(q: Asked, of: Expr) -> bool {
-    of.says matches Says::Minus(x) ==> (meaning::value(q, *x) is Duration ==> x.says is Interval)
-        && (x.says matches Says::Number(s) ==> !refused(seq!['-'] + s@))
+    of.says matches Says::Minus(x) ==> (one(meaning::value(q, *x)) is Duration
+        ==> x.says is Interval) && (x.says matches Says::Number(s) ==> !refused(seq!['-'] + s@))
 }
 
 /// Whether the lowering has a length for a span: its nanoseconds, or its months,
@@ -594,7 +594,8 @@ pub(super) proof fn lemma_first(list: Seq<(String, expr::Column)>, name: Text, i
     }
 }
 
-/// Whether the lowering has no number for the digits a query writes.
+/// Whether the lowering has no number for the digits a query writes. No text
+/// that is read as a whole number of 64 bits is refused.
 pub uninterp spec fn refused(digits: Text) -> bool;
 
 /// What a number the query writes is read as, and of which type.
@@ -607,9 +608,33 @@ pub open spec fn number_says(written: Text, of: Constant, ty: Ty) -> bool {
         } else {
             Ty::Long
         },
-        Constant::Real(_) => ty == Ty::Double && !(written.len() > 0 && leading(written)
-            == written.len()),
+        // Digits alone are a whole number or none.
+        Constant::Real(_) => ty == Ty::Double && !signed_digits(written),
         _ => false,
+    }
+}
+
+/// Whether a text is digits, a `-` among them or not.
+pub open spec fn signed_digits(written: Text) -> bool {
+    forall|i: int|
+        0 <= i < written.len() ==> written[i] == '-' || '0' <= #[trigger] written[i] <= '9'
+}
+
+/// Where the digits at the start of a text are all of it, it is digits.
+pub(super) proof fn lemma_leading(s: Text)
+    requires
+        leading(s) == s.len(),
+    ensures
+        forall|i: int| 0 <= i < s.len() ==> '0' <= #[trigger] s[i] <= '9',
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_leading(s.skip(1));
+        assert forall|i: int| 0 <= i < s.len() implies '0' <= #[trigger] s[i] <= '9' by {
+            if i > 0 {
+                assert(s.skip(1)[i - 1] == s[i]);
+            }
+        }
     }
 }
 
@@ -897,7 +922,12 @@ pub(super) open spec fn filled_row(
     name: Text,
     args: Seq<Val>,
 ) -> bool {
-    &&& plainly(r.term.formal())
+    &&& plainly(
+        r.term.formal(),
+    )
+    // The rows of `-x` and `%` are calls, so neither is a constant or a column.
+    &&& of == "operator"@ && (name == "neg"@ || name == "mod"@) ==> const_of(r.term) is None
+        && column_in(r.term) is None
     &&& forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
         #![trigger stays_worth(w, r.term, at, meaning::of_row(q, of, name, values))]
         fits(l, q, w, at) && meaning::row_written(of, name) && holds_values(w, at, args, values)
