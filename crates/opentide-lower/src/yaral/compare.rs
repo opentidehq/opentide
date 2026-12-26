@@ -43,10 +43,12 @@ use opentide_semantics::truth::any as some_true;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
     Key, Order, Record, Text, Value, column as column_of_value, key_lists, key_maps, keys, one,
-    texts, turned, two_to,
+    listed, texts, turned, two_to,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Word as _;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::ascii_lower;
 use opentide_yaral::reading::{Call, Kind, Part, Sign, Within};
 use vstd::prelude::*;
 
@@ -59,6 +61,8 @@ use super::fields::{self, Raw};
 use super::funcs::string_of;
 use super::kinds::{pattern_case, unknown};
 use super::kinds::Typed;
+#[cfg(verus_keep_ghost)]
+use super::fields::{ends_repeated, raw_of, steps_of, zero_of};
 use super::{Ctx, Lowering};
 use crate::form::{
     Agg, Aggregate, Choice, Constant, Keys, Op, Plan, Predicate, Term, Unknown, Value as _, list,
@@ -70,7 +74,7 @@ use crate::made::{
     Reads as _, case_says, compares, dressed, each, each_pair, lemma_absent, lemma_dressed,
     lemma_dressed_plan, lemma_dressed_term, lemma_plain_options, lemma_test, lemma_there,
     lemma_usual, nodes::{aggregate_json, is_node, lemma_reference_says, says_aggregate}, op_says,
-    put_in, says, says_plan, says_term, written,
+    put_in, says, says_plan, says_term, written, each_says,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
@@ -81,7 +85,10 @@ use crate::told::lookup::{
     rows_of,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::{alike, gives, lemma_each, lemma_plain_gives, second, tells, true_when, worth};
+use crate::told::{
+    alike, gives, lemma_any_tells, lemma_each, lemma_not_tells, lemma_plain_gives,
+    lemma_some_tells, second, tells, true_when, worth,
+};
 #[cfg(verus_keep_ghost)]
 use crate::words;
 use crate::words::{As, Case, Dialect, OnEmpty, Span, Truth};
@@ -1658,6 +1665,187 @@ proof fn lemma_passes_one(q: meaning::Asked, op: means::Op, case: words::Case, v
 
 } // verus!
 
+verus! {
+
+/// Whether one of some values is a text: `=` of each.
+pub open spec fn some_equal(q: meaning::Asked, c: words::Case, values: Seq<Value>, text: Text) -> bool {
+    exists|k: int|
+        0 <= k < values.len() && meaning::equals(q, c, #[trigger] values[k], Value::Str(text))
+}
+
+/// What a repeated field leads to: what each element of its list leads to, and
+/// nothing where the list is missing.
+pub open spec fn spread(list: Value, below: spec_fn(Value) -> Seq<Value>) -> Seq<Value> {
+    if list is Missing {
+        Seq::empty()
+    } else {
+        listed(list).map_values(below).flatten()
+    }
+}
+
+/// `values` are what a path leads to: without repeated levels, the leaf; under
+/// each level, the values of every element of its list.
+pub open spec fn ranges(
+    w: World,
+    levels: Seq<(Term, String)>,
+    leaf: Term,
+    at: Scope,
+    values: Seq<Value>,
+) -> bool
+    decreases levels.len(),
+{
+    if levels.len() == 0 {
+        values.len() == 1 && worth(w, leaf, at, values[0])
+    } else {
+        exists|list: Value, below: spec_fn(Value) -> Seq<Value>|
+            #![trigger spread(list, below), worth(w, levels[0].0, at, list)]
+            {
+                &&& worth(w, levels[0].0, at, list)
+                &&& values == spread(list, below)
+                &&& forall|i: int, here: Scope|
+                    0 <= i < listed(list).len() && alike(here, at) ==> ranges(
+                        w,
+                        levels.drop_first(),
+                        leaf,
+                        #[trigger] here.element(i as nat, levels[0].1@, listed(list)[i]),
+                        below(listed(list)[i]),
+                    )
+            }
+    }
+}
+
+/// What `!=` makes of whether one was found.
+pub open spec fn unless(negated: bool, found: bool) -> bool {
+    found != negated
+}
+
+/// One of some joined values is the text when one of one of them is.
+proof fn lemma_flattened(q: meaning::Asked, c: words::Case, of: Seq<Seq<Value>>, text: Text)
+    ensures
+        some_equal(q, c, of.flatten(), text) == exists|i: int|
+            0 <= i < of.len() && some_equal(q, c, #[trigger] of[i], text),
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        assert(of.flatten() =~= Seq::<Value>::empty());
+    } else {
+        let (first, rest) = (of.first(), of.drop_first());
+        lemma_flattened(q, c, rest, text);
+        assert(of.flatten() == first + rest.flatten());
+        lemma_joined(q, c, first, rest.flatten(), text);
+        if some_equal(q, c, of.flatten(), text) && !some_equal(q, c, first, text) {
+            let i = choose|i: int| 0 <= i < rest.len() && some_equal(q, c, #[trigger] rest[i], text);
+            assert(some_equal(q, c, of[i + 1], text));
+        }
+        if exists|i: int| 0 <= i < of.len() && some_equal(q, c, #[trigger] of[i], text) {
+            let i = choose|i: int| 0 <= i < of.len() && some_equal(q, c, #[trigger] of[i], text);
+            if i > 0 {
+                assert(some_equal(q, c, rest[i - 1], text));
+            }
+        }
+    }
+}
+
+/// One of two joined lists of values is the text when one of either is.
+proof fn lemma_joined(q: meaning::Asked, c: words::Case, a: Seq<Value>, b: Seq<Value>, text: Text)
+    ensures
+        some_equal(q, c, a + b, text) == (some_equal(q, c, a, text) || some_equal(q, c, b, text)),
+{
+    let whole = a + b;
+    let item = Value::Str(text);
+    if some_equal(q, c, whole, text) {
+        let k = choose|k: int| 0 <= k < whole.len() && meaning::equals(q, c, #[trigger] whole[k], item);
+        if k < a.len() {
+            assert(meaning::equals(q, c, a[k], item));
+        } else {
+            assert(meaning::equals(q, c, b[k - a.len()], item));
+        }
+    }
+    if some_equal(q, c, a, text) {
+        let k = choose|k: int| 0 <= k < a.len() && meaning::equals(q, c, #[trigger] a[k], item);
+        assert(meaning::equals(q, c, whole[k], item));
+    }
+    if some_equal(q, c, b, text) {
+        let k = choose|k: int| 0 <= k < b.len() && meaning::equals(q, c, #[trigger] b[k], item);
+        assert(meaning::equals(q, c, whole[a.len() + k], item));
+    }
+}
+
+/// A repeated field leads to the text when an element of its list does.
+proof fn lemma_spread(
+    q: meaning::Asked,
+    c: words::Case,
+    list: Value,
+    below: spec_fn(Value) -> Seq<Value>,
+    text: Text,
+)
+    ensures
+        some_equal(q, c, spread(list, below), text) == (!(list is Missing) && exists|i: int|
+            0 <= i < listed(list).len() && some_equal(q, c, below(#[trigger] listed(list)[i]), text)),
+{
+    if !(list is Missing) {
+        let of = listed(list).map_values(below);
+        lemma_flattened(q, c, of, text);
+        if exists|i: int| 0 <= i < of.len() && some_equal(q, c, #[trigger] of[i], text) {
+            let i = choose|i: int| 0 <= i < of.len() && some_equal(q, c, #[trigger] of[i], text);
+            assert(some_equal(q, c, below(listed(list)[i]), text));
+        }
+        if exists|i: int|
+            0 <= i < listed(list).len() && some_equal(q, c, below(#[trigger] listed(list)[i]), text) {
+            let i = choose|i: int|
+                0 <= i < listed(list).len() && some_equal(q, c, below(#[trigger] listed(list)[i]), text);
+            assert(some_equal(q, c, of[i], text));
+        }
+    } else {
+        assert(spread(list, below) =~= Seq::<Value>::empty());
+    }
+}
+
+/// `any` of each field's test finds the text in all their values.
+proof fn lemma_any_of(
+    q: meaning::Asked,
+    ps: Seq<means::Predicate>,
+    tests: Seq<Predicate>,
+    at: Scope,
+    c: words::Case,
+    text: Text,
+    found: Seq<Seq<Value>>,
+)
+    requires
+        each_says(tests, ps),
+        found.len() == tests.len(),
+        forall|i: int|
+            0 <= i < tests.len() ==> true_when(
+                q.world,
+                #[trigger] tests[i],
+                at,
+                some_equal(q, c, found[i], text),
+            ),
+    ensures
+        tells(q.world, means::Predicate::Any(ps), at, some_equal(q, c, found.flatten(), text)),
+{
+    let hold = Seq::new(tests.len(), |i: int| some_equal(q, c, found[i], text));
+    assert forall|i: int| 0 <= i < ps.len() implies tells(q.world, #[trigger] ps[i], at, hold[i]) by {
+        assert(says(tests[i].formal(), ps[i]));
+        assert(true_when(q.world, tests[i], at, some_equal(q, c, found[i], text)));
+    }
+    lemma_any_tells(q.world, ps, at, hold);
+    lemma_flattened(q, c, found, text);
+    let one = exists|i: int| 0 <= i < hold.len() && hold[i];
+    let other = exists|i: int| 0 <= i < found.len() && some_equal(q, c, #[trigger] found[i], text);
+    if one {
+        let i = choose|i: int| 0 <= i < hold.len() && hold[i];
+        assert(some_equal(q, c, found[i], text));
+    }
+    if other {
+        let i = choose|i: int| 0 <= i < found.len() && some_equal(q, c, #[trigger] found[i], text);
+        assert(hold[i]);
+    }
+    assert(one == other);
+}
+
+} // verus!
+
 /// A test of one value with another, with nothing put on it.
 #[verus_spec(r =>
     ensures
@@ -2402,45 +2590,21 @@ impl Lowering<'_, '_> {
         let place = self.session.place(at);
         let mut tests = Vec::new();
         for field in fields {
-            let raw: Vec<Raw> = field.split('.').map(|n| Raw::Name(n.to_owned())).collect();
-            let path = fields::walk(fields::Root::Event, &raw);
-            let column = if path
+            let path = group_path(field);
+            let (levels, leaf) = if path
                 .steps
                 .iter()
                 .any(|s| matches!(s, fields::Step::Field { repeated: true, .. }))
             {
                 let made = self.inputs[input].quantified(self.profile, &path, place);
-                let mut body = Predicate::test(
-                    made.leaf,
-                    Op::Eq(self.case_of(nocase, Some(&value))),
-                    vec![Term::text(&value).at(place, &[])],
-                    Truth::False,
-                )
-                .at(place, &[]);
-                for (list_term, element) in made.levels.into_iter().rev() {
-                    body = Predicate::some(list_term, &element, body).at(place, &[]);
-                }
-                tests.push(body);
-                continue;
+                (made.levels, made.leaf)
             } else {
-                self.column(input, &path, false, at, ctx)
+                (Vec::new(), self.column(input, &path, false, at, ctx))
             };
-            tests.push(
-                Predicate::test(
-                    column,
-                    Op::Eq(self.case_of(nocase, Some(&value))),
-                    vec![Term::text(&value).at(place, &[])],
-                    Truth::False,
-                )
-                .at(place, &[]),
-            );
+            let case = self.case_of(nocase, Some(&value));
+            tests.push(field_has(levels, leaf, case, &value, place));
         }
-        let any = Predicate::some_of(tests);
-        Some(if negated {
-            Predicate::not(Predicate::settle(any.at(place, &[])).at(place, &[]))
-        } else {
-            any
-        })
+        Some(any_field(tests, negated, place))
     }
 
     // unproved(pending #5246)
@@ -2488,9 +2652,40 @@ pub(super) fn one_of_reference(path: &fields::Path) -> String {
 
 /// The fields a grouped field of Search stands for, as the search syntax
 /// reference lists them.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(fields) => meaning::grouped(name@) == Some(
+                fields@.map_values(|f: &str| f@),
+            ),
+            None => meaning::grouped(name@) is None,
+        },
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a small letter is one byte, which is proved"
+)]
+#[expect(
+    clippy::manual_is_ascii_check,
+    reason = "`is_ascii_uppercase` has no specification"
+)]
 pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "domain" => &[
+    let mut lower = String::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == name@,
+            lower@ =~= name@.take(iter.index() as int).map_values(|c: char| ascii_lower(c)),
+    ))]
+    for c in name.chars() {
+        lower.push(if matches!(c, 'A'..='Z') {
+            (c as u32 + 32) as u8 as char
+        } else {
+            c
+        });
+    }
+    proof! { assert(lower@ =~= name@.map_values(|c: char| ascii_lower(c))); }
+    let fields: &'static [&'static str] = if lower.as_str() == "domain" {
+        &[
             "about.administrative_domain",
             "about.asset.network_domain",
             "network.dns.questions.name",
@@ -2501,24 +2696,27 @@ pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
             "target.asset.hostname",
             "target.asset.network_domain",
             "target.hostname",
-        ],
-        "email" => &[
+        ]
+    } else if lower.as_str() == "email" {
+        &[
             "intermediary.user.email_addresses",
             "network.email.from",
             "network.email.to",
             "principal.user.email_addresses",
             "security_result.about.user.email_addresses",
             "target.user.email_addresses",
-        ],
-        "file_path" => &[
+        ]
+    } else if lower.as_str() == "file_path" {
+        &[
             "principal.file.full_path",
             "principal.process.file.full_path",
             "principal.process.parent_process.file.full_path",
             "target.file.full_path",
             "target.process.file.full_path",
             "target.process.parent_process.file.full_path",
-        ],
-        "hash" => &[
+        ]
+    } else if lower.as_str() == "hash" {
+        &[
             "about.file.md5",
             "about.file.sha1",
             "about.file.sha256",
@@ -2532,8 +2730,9 @@ pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
             "target.process.file.md5",
             "target.process.file.sha1",
             "target.process.file.sha256",
-        ],
-        "hostname" => &[
+        ]
+    } else if lower.as_str() == "hostname" {
+        &[
             "intermediary.hostname",
             "observer.hostname",
             "principal.asset.hostname",
@@ -2542,8 +2741,9 @@ pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
             "src.hostname",
             "target.asset.hostname",
             "target.hostname",
-        ],
-        "ip" => &[
+        ]
+    } else if lower.as_str() == "ip" {
+        &[
             "intermediary.ip",
             "observer.ip",
             "principal.artifact.ip",
@@ -2555,9 +2755,15 @@ pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
             "target.artifact.ip",
             "target.asset.ip",
             "target.ip",
-        ],
-        "namespace" => &["principal.namespace", "src.namespace", "target.namespace"],
-        "process_id" => &[
+        ]
+    } else if lower.as_str() == "namespace" {
+        &[
+            "principal.namespace",
+            "src.namespace",
+            "target.namespace",
+        ]
+    } else if lower.as_str() == "process_id" {
+        &[
             "principal.process.parent_process.pid",
             "principal.process.parent_process.product_specific_process_id",
             "principal.process.pid",
@@ -2566,8 +2772,9 @@ pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
             "target.process.parent_process.product_specific_process_id",
             "target.process.pid",
             "target.process.product_specific_process_id",
-        ],
-        "user" => &[
+        ]
+    } else if lower.as_str() == "user" {
+        &[
             "about.user.userid",
             "observer.user.userid",
             "principal.user.user_display_name",
@@ -2577,7 +2784,295 @@ pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
             "target.user.user_display_name",
             "target.user.userid",
             "target.user.windows_sid",
-        ],
-        _ => return None,
-    })
+        ]
+    } else {
+        return None;
+    };
+    Some(fields)
+}
+
+/// The names a dotted name writes.
+#[verus_spec(r =>
+    ensures
+        raw_of(r@) == meaning::names(field@, Seq::empty()),
+)]
+fn dotted_names(field: &str) -> Vec<Raw> {
+    let mut names: Vec<Raw> = Vec::new();
+    let mut word = String::new();
+    proof! {
+        assert(field@.skip(0) =~= field@);
+        assert(raw_of(names@) =~= Seq::<meaning::Written>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == field@,
+            raw_of(names@) + meaning::names(field@.skip(iter.index() as int), word@)
+                == meaning::names(field@, Seq::empty()),
+    ))]
+    for c in field.chars() {
+        proof_decl! {
+            let ghost (before, gathered, rest) = (names@, word@, field@.skip(iter.index() as int));
+        }
+        proof! {
+            assert(rest.len() > 0 && rest[0] == c);
+            assert(rest.drop_first() =~= field@.skip(iter.index() as int + 1));
+        }
+        if c == '.' {
+            names.push(Raw::Name(word));
+            word = String::new();
+            proof! {
+                assert(raw_of(names@) =~= raw_of(before) + seq![meaning::Written::Name(gathered)]);
+                assert(raw_of(names@) + meaning::names(rest.drop_first(), Seq::empty())
+                    =~= raw_of(before) + meaning::names(rest, gathered));
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    proof_decl! { let ghost (before, gathered) = (names@, word@); }
+    proof! { assert(field@.skip(field@.len() as int) =~= Seq::<char>::empty()); }
+    names.push(Raw::Name(word));
+    proof! { assert(raw_of(names@) =~= raw_of(before) + seq![meaning::Written::Name(gathered)]); }
+    names
+}
+
+/// The catalogue's path of a field a group stands for. None of them names a
+/// root, so each is read off the event.
+#[verus_spec(r =>
+    ensures
+        meaning::rooted(meaning::names(field@, Seq::empty()))
+            == (meaning::Root::Event, meaning::names(field@, Seq::empty())) ==> ({
+            let path = meaning::typed_path(Seq::empty(), meaning::names(field@, Seq::empty()));
+            &&& steps_of(r.steps@) == path.steps
+            &&& zero_of(r.zero, path.ty)
+            &&& r.list == ends_repeated(path.steps)
+        }),
+)]
+fn group_path(field: &str) -> fields::Path {
+    let raw = dotted_names(field);
+    fields::walk(fields::Root::Event, &raw)
+}
+
+/// Whether a field, or an element it leads to under its repeated levels, is the
+/// text. `values` are the ones the levels lead to.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, at: Scope, values: Seq<Value>, c: words::Case|
+            #![trigger ranges(q.world, levels@, leaf, at, values), reads_case(case_json(case), q.world.env, c)]
+            ranges(q.world, levels@, leaf, at, values)
+                && reads_case(case_json(case), q.world.env, c)
+                ==> true_when(q.world, r, at, some_equal(q, c, values, value@)),
+)]
+fn field_has(
+    levels: Vec<(Term, String)>,
+    leaf: Term,
+    case: Option<Choice<Case>>,
+    value: &str,
+    place: ByteSpan,
+) -> Predicate {
+    proof_decl! { let ghost (all, last, folding) = (levels@, leaf, case); }
+    let mut levels = levels;
+    let text = written_text(value, place, &[]);
+    proof_decl! { let ghost against = text; }
+    let equality = Op::Eq(case);
+    proof_decl! { let ghost equal_op = equality; }
+    let tested = item_test(leaf, equality, text);
+    proof_decl! { let ghost bare = tested; }
+    let mut body = tested.at(place, &[]);
+    proof! {
+        assert(all.subrange(all.len() as int, all.len() as int) =~= Seq::<(Term, String)>::empty());
+        assert forall|q: meaning::Asked, at: Scope, values: Seq<Value>, c: words::Case|
+            #![trigger ranges(q.world, all.subrange(all.len() as int, all.len() as int), last, at, values), reads_case(case_json(folding), q.world.env, c)]
+            ranges(q.world, all.subrange(all.len() as int, all.len() as int), last, at, values)
+                && reads_case(case_json(folding), q.world.env, c)
+                implies true_when(q.world, body, at, some_equal(q, c, values, value@)) by {
+            let v = values[0];
+            let item = Value::Str(value@);
+            assert(operator_case(equal_op, q.world.env, c));
+            assert(worth(q.world, against, at, item));
+            assert(worth(q.world, last, at, v));
+            assert(true_when(q.world, bare, at, meaning::equals(q, c, v, item)));
+            assert(some_equal(q, c, values, value@) == meaning::equals(q, c, v, item)) by {
+                if meaning::equals(q, c, v, item) {
+                    assert(meaning::equals(q, c, values[0], item));
+                }
+            }
+            assert forall|p: means::Predicate| #[trigger] says(body.formal(), p)
+                implies tells(q.world, p, at, some_equal(q, c, values, value@)) by {
+                lemma_dressed(body.formal(), bare.formal(), p);
+            }
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            levels@.len() <= all.len(),
+            levels@ == all.subrange(0, levels@.len() as int),
+            forall|q: meaning::Asked, at: Scope, values: Seq<Value>, c: words::Case|
+                #![trigger ranges(q.world, all.subrange(levels@.len() as int, all.len() as int), last, at, values), reads_case(case_json(folding), q.world.env, c)]
+                ranges(q.world, all.subrange(levels@.len() as int, all.len() as int), last, at, values)
+                    && reads_case(case_json(folding), q.world.env, c)
+                    ==> true_when(q.world, body, at, some_equal(q, c, values, value@)),
+        ensures
+            levels@.len() == 0,
+        decreases levels@.len()
+    ))]
+    while let Some((list_term, element)) = levels.pop() {
+        proof_decl! {
+            let ghost n = levels@.len() as int;
+            let ghost inner = body;
+            let ghost (list_of, name) = (list_term, element@);
+        }
+        proof! {
+            assert((list_of, element) == all[n]);
+            assert(levels@ =~= all.subrange(0, n));
+        }
+        let some = Predicate::some(list_term, &element, body);
+        proof_decl! { let ghost wrapped = some; }
+        body = some.at(place, &[]);
+        proof! {
+            let suffix = all.subrange(n, all.len() as int);
+            let below_it = all.subrange(n + 1, all.len() as int);
+            assert(suffix.drop_first() =~= below_it);
+            assert(suffix[0] == all[n]);
+            assert forall|q: meaning::Asked, at: Scope, values: Seq<Value>, c: words::Case|
+                #![trigger ranges(q.world, suffix, last, at, values), reads_case(case_json(folding), q.world.env, c)]
+                ranges(q.world, suffix, last, at, values)
+                    && reads_case(case_json(folding), q.world.env, c)
+                    implies true_when(q.world, body, at, some_equal(q, c, values, value@)) by {
+                let w = q.world;
+                let (list, below) = choose|list: Value, below: spec_fn(Value) -> Seq<Value>|
+                    #![trigger spread(list, below), worth(w, suffix[0].0, at, list)]
+                    {
+                        &&& worth(w, suffix[0].0, at, list)
+                        &&& values == spread(list, below)
+                        &&& forall|i: int, here: Scope|
+                            0 <= i < listed(list).len() && alike(here, at) ==> ranges(
+                                w,
+                                suffix.drop_first(),
+                                last,
+                                #[trigger] here.element(i as nat, suffix[0].1@, listed(list)[i]),
+                                below(listed(list)[i]),
+                            )
+                    };
+                let hold = |e: Value| some_equal(q, c, below(e), value@);
+                lemma_spread(q, c, list, below, value@);
+                let found = some_equal(q, c, values, value@);
+                assert forall|p: means::Predicate| #[trigger] says(body.formal(), p)
+                    implies tells(w, p, at, found) by {
+                    lemma_dressed(body.formal(), wrapped.formal(), p);
+                    let x = p->Some_0;
+                    let held = p->Some_2;
+                    assert(says_term(list_of.formal(), x));
+                    assert(gives(w, x, at, list));
+                    assert(says(inner.formal(), *held));
+                    assert forall|i: int, here: Scope| 0 <= i < listed(list).len() && alike(here, at)
+                        implies tells(
+                        w,
+                        *held,
+                        #[trigger] here.element(i as nat, name, listed(list)[i]),
+                        hold(listed(list)[i]),
+                    ) by {
+                        let e = listed(list)[i];
+                        let there = here.element(i as nat, name, e);
+                        assert(ranges(w, below_it, last, there, below(e)));
+                        assert(true_when(w, inner, there, some_equal(q, c, below(e), value@)));
+                    }
+                    lemma_some_tells(w, x, name, *held, at, list, hold);
+                    let any = !(list is Missing) && exists|i: int|
+                        0 <= i < listed(list).len() && hold(#[trigger] listed(list)[i]);
+                    assert(any == found);
+                }
+            }
+        }
+    }
+    proof! { assert(all.subrange(0, all.len() as int) =~= all); }
+    body
+}
+
+/// Any field of a group, or, `negated` for `!=`, none: `found` are the values
+/// each field's test looks at.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, at: Scope, c: words::Case, text: Text, found: Seq<Seq<Value>>|
+            #![trigger true_when(q.world, r, at, unless(negated, some_equal(q, c, found.flatten(), text)))]
+            found.len() == tests@.len() && (forall|i: int|
+                0 <= i < tests@.len() ==> true_when(
+                    q.world,
+                    #[trigger] tests@[i],
+                    at,
+                    some_equal(q, c, found[i], text),
+                )) ==> true_when(
+                q.world,
+                r,
+                at,
+                unless(negated, some_equal(q, c, found.flatten(), text)),
+            ),
+)]
+fn any_field(tests: Vec<Predicate>, negated: bool, place: ByteSpan) -> Predicate {
+    proof_decl! { let ghost each_of = tests@; }
+    let any = Predicate::some_of(tests);
+    proof_decl! { let ghost either = any; }
+    if negated {
+        let placed = any.at(place, &[]);
+        proof_decl! { let ghost placed_any = placed; }
+        let settled = Predicate::settle(placed);
+        proof_decl! { let ghost bare = settled; }
+        let held = settled.at(place, &[]);
+        proof_decl! { let ghost outer = held; }
+        let r = Predicate::not(held);
+        proof! {
+            assert forall|q: meaning::Asked, at: Scope, c: words::Case, text: Text, found: Seq<Seq<Value>>|
+                #![trigger true_when(q.world, r, at, unless(negated, some_equal(q, c, found.flatten(), text)))]
+                found.len() == each_of.len() && (forall|i: int|
+                    0 <= i < each_of.len() ==> true_when(
+                        q.world,
+                        #[trigger] each_of[i],
+                        at,
+                        some_equal(q, c, found[i], text),
+                    )) implies true_when(
+                    q.world,
+                    r,
+                    at,
+                    unless(negated, some_equal(q, c, found.flatten(), text)),
+                ) by {
+                let w = q.world;
+                let some = some_equal(q, c, found.flatten(), text);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, !some) by {
+                    let inside = *p->Not_0;
+                    assert(says(outer.formal(), inside));
+                    lemma_dressed(outer.formal(), bare.formal(), inside);
+                    let parts = *inside->Settle_0;
+                    assert(says(placed_any.formal(), parts));
+                    lemma_dressed(placed_any.formal(), either.formal(), parts);
+                    lemma_any_of(q, parts->Any_0, each_of, at, c, text, found);
+                    lemma_not_tells(w, parts, at, some);
+                }
+            }
+        }
+        r
+    } else {
+        proof! {
+            assert forall|q: meaning::Asked, at: Scope, c: words::Case, text: Text, found: Seq<Seq<Value>>|
+                #![trigger true_when(q.world, any, at, unless(negated, some_equal(q, c, found.flatten(), text)))]
+                found.len() == each_of.len() && (forall|i: int|
+                    0 <= i < each_of.len() ==> true_when(
+                        q.world,
+                        #[trigger] each_of[i],
+                        at,
+                        some_equal(q, c, found[i], text),
+                    )) implies true_when(
+                    q.world,
+                    any,
+                    at,
+                    unless(negated, some_equal(q, c, found.flatten(), text)),
+                ) by {
+                let some = some_equal(q, c, found.flatten(), text);
+                assert forall|p: means::Predicate| #[trigger] says(any.formal(), p) implies tells(q.world, p, at, some) by {
+                    assert(p == means::Predicate::Any(p->Any_0));
+                    lemma_any_of(q, p->Any_0, each_of, at, c, text, found);
+                }
+            }
+        }
+        any
+    }
 }
