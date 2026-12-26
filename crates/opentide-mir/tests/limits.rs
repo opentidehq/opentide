@@ -666,8 +666,8 @@ fn alerts_of_several_events_lack_budget() {
     let plans = json!({"main": group});
     let got = |each: usize, budget: u64| raised(&plans, &alert, &of(each), Some(budget));
     assert!(got(1, 150_000).is_ok_and(|all| all.len() == 2_000));
-    assert!(matches!(got(3, 200_000), Err(Lacks::Budget)));
-    assert!(got(3, 400_000).is_ok_and(|all| all.len() == 2_000));
+    assert!(matches!(got(3, 280_000), Err(Lacks::Budget)));
+    assert!(got(3, 450_000).is_ok_and(|all| all.len() == 2_000));
 }
 
 /// Two rows without an event are the same when all their columns are, so wide
@@ -682,12 +682,14 @@ fn wide_rows_without_events_lack_budget() {
         &Json::Null,
     );
     let module = read(&text).unwrap_or_else(|why| panic!("{why:?}"));
-    let given = |wide: usize| {
+    let given = |wide: usize, last: &str| {
         let row = |i: i64| {
             let mut row: Row = (0..wide)
                 .map(|k| (format!("c{k:03}"), Value::Str("x".repeat(40))))
                 .collect();
+            row.push((last.to_owned(), Value::Int(i)));
             row.push(("z".to_owned(), Value::Int(i)));
+            row.sort_by(|a, b| a.0.cmp(&b.0));
             row
         };
         let env = Environment {
@@ -700,8 +702,10 @@ fn wide_rows_without_events_lack_budget() {
         };
         evaluate(&module, &events(0, user), &env)
     };
-    assert!(given(1).is_ok());
-    assert!(matches!(given(60), Err(Lacks::Budget)));
+    assert!(given(1, "y").is_ok());
+    assert!(matches!(given(60, "y"), Err(Lacks::Budget)));
+    // Where the first column differs, the others are not read.
+    assert!(given(60, "a").is_ok());
 }
 
 /// A long constant is copied for each row that reads it.
@@ -720,13 +724,24 @@ fn long_constants_lack_budget() {
         given(&test(200_000), &trace, Some(100_000)),
         Err(Lacks::Budget)
     ));
+    // The time a list takes goes into its parts, not into its bytes.
+    let list = json!({"main": {"node": "map", "input": source(), "set": [["l",
+        {"call": "coalesce", "args": vec![json!({"const": vec!["a"; 1_000]}); 5]}]]}});
+    assert!(matches!(
+        given(&list, &trace, Some(100_000)),
+        Err(Lacks::Budget)
+    ));
 }
 
 /// Alerts of a rule by key are compared with each other, at the price of a
 /// short key, and one that joins those that are open at a higher one.
 #[test]
 fn alerts_by_key_take_the_steps_of_comparing_them() {
-    let trace = events(3_000, scattered);
+    let trace = events(3_000, |i| {
+        let mut row = scattered(i);
+        row.extend(user(i));
+        row
+    });
     let got = |dedup: Json, budget: u64| {
         let alert = json!({"schedule": {"every": "5m", "lookback": "10000h"}, "unit": "row",
             "dedup": dedup});
@@ -734,7 +749,12 @@ fn alerts_by_key_take_the_steps_of_comparing_them() {
     };
     let same = || json!({"by": [field("n")], "for": "24h"});
     assert!(got(same(), 400_000).is_ok_and(|all| all.len() == 3_000));
-    assert!(matches!(got(same(), 140_000), Err(Lacks::Budget)));
+    assert!(matches!(got(same(), 120_000), Err(Lacks::Budget)));
+    // Columns that all alerts have alike are compared before the last tells.
+    let more: Vec<Json> = (0..8).map(|_| field("u")).chain([field("n")]).collect();
+    let wide = || json!({"by": more, "for": "24h"});
+    assert!(got(wide(), 800_000).is_ok_and(|all| all.len() == 3_000));
+    assert!(matches!(got(wide(), 350_000), Err(Lacks::Budget)));
     let joins = || json!({"by": [field("n")], "open_for": "24h", "at_most": "24h"});
     assert!(got(joins(), 2_000_000).is_ok_and(|all| all.len() == 3_000));
     assert!(matches!(got(joins(), 600_000), Err(Lacks::Budget)));
