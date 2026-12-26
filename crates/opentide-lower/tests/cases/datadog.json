@@ -3942,5 +3942,121 @@
     "datadog:term_words": 1
    }
   }
+ },
+ {
+  "name": "an_escaped_space_between_words_keeps_them_in_order",
+  "query": "waiting\\ until",
+  "covers": [
+   "syntax::term",
+   "text::words"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "until waiting"
+    }
+   },
+   {
+    "fields": {
+     "message": "waiting until next"
+    }
+   },
+   {
+    "fields": {
+     "message": "waiting all day until"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an_escaped_space_keeps_order_under_star_field",
+  "query": "*:waiting\\ until",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "@x": "until waiting"
+    }
+   },
+   {
+    "fields": {
+     "@x": "waiting until next"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an_escaped_space_beside_a_dash_in_order",
+  "query": "a\\ b-c",
+  "covers": [
+   "syntax::term",
+   "text::words"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a b c"
+    }
+   },
+   {
+    "fields": {
+     "message": "c b a"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 0
+   }
+  }
+ },
+ {
+  "name": "an_escaped_space_beside_a_dash_anywhere",
+  "query": "a\\ b-c",
+  "covers": [
+   "syntax::term",
+   "text::words"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a b c"
+    }
+   },
+   {
+    "fields": {
+     "message": "c b a"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 1
+   }
+  }
  }
 ]

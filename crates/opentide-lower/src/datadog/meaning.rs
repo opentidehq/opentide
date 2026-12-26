@@ -749,6 +749,15 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
     }
 }
 
+/// Whether a term is words that follow each other for certain: it has two parts
+/// or more between the spaces that it escapes, each of one word. "Escaped space:
+/// Matches consecutive words."
+pub open spec fn in_row(of: Seq<Letter>) -> bool {
+    let parts = segments(of, of.len());
+    parts.len() >= 2 && forall|i: int|
+        0 <= i < parts.len() ==> uax29(text_of(#[trigger] parts[i])).len() == 1
+}
+
 /// A search of a term without wildcards. `phrase` says whether it is written
 /// as one. "The same rules apply to full-text searches that use `*:`."
 pub open spec fn has_several(q: Asked, of: Searched, term: Seq<Letter>, phrase: bool) -> bool {
@@ -756,7 +765,10 @@ pub open spec fn has_several(q: Asked, of: Searched, term: Seq<Letter>, phrase: 
     // `a&&b` asks for both words, wherever they are. "A term without quotes that
     // holds a separator is several words. Nothing says whether they must stand
     // next to each other."
-    let apart = twice(term, '&') || (!phrase && uax29(text).len() >= 2 && other(q, "term_words"@));
+    let apart = twice(term, '&') || (!phrase && !in_row(term) && uax29(text).len() >= 2 && other(
+        q,
+        "term_words"@,
+    ));
     has_words(
         q,
         of,

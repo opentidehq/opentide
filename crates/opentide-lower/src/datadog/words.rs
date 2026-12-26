@@ -711,7 +711,8 @@ impl Lower<'_, '_> {
             return self.words(of, &text, WordPart::AllWords, at);
         }
         let row = self.words(of, &text, WordPart::Phrase, at);
-        if phrase || scan::count_words(&text) < 2 {
+        // Words that escaped spaces join follow each other.
+        if phrase || scan::count_words(&text) < 2 || scan::in_row(term) {
             return row;
         }
         // Several words without quotes: side by side, or anywhere.
