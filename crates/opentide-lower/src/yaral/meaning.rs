@@ -1582,6 +1582,19 @@ pub open spec fn groups(pattern: Text) -> nat {
     }
 }
 
+/// Whether every reading of a pattern has at most one group. `re.capture` gives
+/// one group, so a pattern with more is a box. Which reading is taken is open
+/// where the literal has an unknown escape, and a box says nothing false of the
+/// other: the limit is on both.
+pub open spec fn one_group_at_most(q: Asked, part: Part, nocase: bool) -> bool {
+    match part.is {
+        Kind::Text(of) => forall|k: int|
+            0 <= k < of@.len() ==> groups(cased_pattern(q, (#[trigger] of@[k])@, nocase).0) <= 1,
+        Kind::Regex(p) => groups(cased_pattern(q, p@, nocase).0) <= 1,
+        _ => true,
+    }
+}
+
 /// Whether GoogleSQL and `strftime` read each element of a format alike.
 pub open spec fn plain_format(format: Text) -> bool
     decreases format.len(),
@@ -1734,7 +1747,7 @@ pub open spec fn coded(
         // returns the first entire matching substring. If … 1 capture group, it
         // returns the first matching substring for the capture group."
         let p = pattern_text(env, arg(1));
-        if n == 2 && p is Some && groups(cased_pattern(q, p->Some_0, c.nocase).0) <= 1 {
+        if n == 2 && p is Some && one_group_at_most(q, arg(1), c.nocase) {
             let (pattern, case) = cased_pattern(q, p->Some_0, c.nocase);
             applied(
                 env,
@@ -1894,9 +1907,13 @@ pub open spec fn coded(
         // "Returns the smallest element in an array or zero if the array is
         // empty. If the second, optional argument is set to true, elements equal
         // to zero are ignored."
-        let written = n == 2 && (arg(1).is is Text || arg(1).is is Regex || arg(1).is is Int || arg(
-            1,
-        ).is is Real || arg(1).is is Duration || arg(1).is is Bool);
+        // A number past what the pages have is a literal without parts.
+        let written = n == 2 && match arg(1).is {
+            Kind::Text(_) | Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) => true,
+            Kind::Duration(_) | Kind::Bool(_) => true,
+            Kind::Broken(parts) => parts@.len() == 0,
+            _ => false,
+        };
         if !(n == 1 || written) {
             otherwise
         } else {

@@ -8,7 +8,7 @@
 pub use opentide_semantics::truth::Truth;
 pub use opentide_semantics::words::{
     As, BoxRows, Case, Clash, Clock, DatePart, Depends, Dialect, Dir, DropKeep, Edge, Edges,
-    Elements, JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty,
+    Elements, Half, JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty,
     OnFailure, Over, PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor, Repeats,
     Span, StepTies, TextUnit, TriggerOp, Unit, Wildcards, WordPart,
 };
@@ -103,6 +103,7 @@ words! {
     Unit: Run "run", Row "row", Event "event", Group "group";
     Wildcards: StarMark "*?", Star "*", Sql "%_";
     WordPart: Whole "whole", Prefix "prefix", Suffix "suffix", Phrase "phrase", AllWords "all_words";
+    Half: Away "away", Even "even", Up "up";
 }
 
 #[verus_verify]
