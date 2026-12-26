@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import copy
 import importlib.util
+import inspect
 import json
 import random
 import signal
@@ -95,12 +96,18 @@ def load(path: str) -> Any:
         mir.MISSING if isinstance(of, str) and of[11:13] == "24" else instant(of)
     )
     mir.Run.node_rows = lambda run, node, outer: node["rows"]
+    # "An evaluator MUST refuse any other" answer than one of the values an `any` takes: the reference
+    # asks the schema, with `jsonschema`. Every answer made here is one of them.
+    mir.refuse_answers = lambda *_: None
     # The same `evaluate`, but its results keep their types.
-    mir.typed_evaluate = types.FunctionType(
-        mir.evaluate.__code__,
-        {**mir.__dict__, "visible": visible(mir)},
-        "evaluate",
-        mir.evaluate.__defaults__,
+    plain = inspect.unwrap(mir.evaluate)
+    mir.typed_evaluate = mir.bounded(
+        types.FunctionType(
+            plain.__code__,
+            {**mir.__dict__, "visible": visible(mir)},
+            "evaluate",
+            plain.__defaults__,
+        )
     )
     return mir
 

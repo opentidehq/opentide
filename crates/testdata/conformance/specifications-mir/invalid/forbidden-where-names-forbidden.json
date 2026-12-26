@@ -1,0 +1,32 @@
+{
+  "about": "a forbidden step's `where` names no forbidden step either",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [
+          {"name": "x", "input": {"node": "source", "name": "events"}, "by": []},
+          {"name": "a", "input": {"node": "source", "name": "events"}, "by": [], "forbid": true},
+          {
+            "name": "b",
+            "input": {"node": "source", "name": "events"},
+            "by": [],
+            "forbid": true,
+            "where": {"test": {"field": "u"}, "op": "eq", "values": [{"field": "u", "of": "a"}], "missing": false}
+          },
+          {"name": "y", "input": {"node": "source", "name": "events"}, "by": []}
+        ],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": "1h",
+        "edge": "stays",
+        "pick": "every"
+      }
+    },
+    "alert": null
+  },
+  "says": "nothing gives of 'a'"
+}

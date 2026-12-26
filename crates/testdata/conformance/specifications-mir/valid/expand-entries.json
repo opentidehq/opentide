@@ -1,0 +1,45 @@
+{
+  "about": "a map gives one row per key, also one that stands in a list of one; a list of several maps gives one row per map",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "expand",
+          "input": {"node": "source", "name": "events"},
+          "columns": [["bag", "b"]],
+          "index": "n",
+          "maps": "entries",
+          "missing": "drop",
+          "empty": "drop"
+        },
+        "set": [],
+        "keep": ["b", "n"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"bag": {"x": 1, "y": 2}}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"bag": [{"x": 1, "y": 2}]}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"bag": [{"x": 1, "y": 2}, {"z": 3}]}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"b": {"x": 1}, "n": 0}},
+        {"events": ["a"], "columns": {"b": {"y": 2}, "n": 1}},
+        {"events": ["b"], "columns": {"b": {"x": 1}, "n": 0}},
+        {"events": ["b"], "columns": {"b": {"y": 2}, "n": 1}},
+        {"events": ["c"], "columns": {"b": {"x": 1, "y": 2}, "n": 0}},
+        {"events": ["c"], "columns": {"b": {"z": 3}, "n": 1}}
+      ]
+    }
+  ]
+}
