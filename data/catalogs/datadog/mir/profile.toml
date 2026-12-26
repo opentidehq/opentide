@@ -98,7 +98,7 @@ reason = '`**` matches across words. Nothing says whether what it matches starts
 
 [[open]]
 name = 'wildcard_separators'
-reason = 'A wildcard term that holds a separator of words may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or match across the message.'
+reason = 'A wildcard term that holds a separator of words may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or ask for those words wherever they are, or match across the message.'
 
 [[open]]
 name = 'tag_case'

@@ -680,6 +680,24 @@ pub open spec fn in_a_row(q: Asked, of: Searched, parts: Seq<Seq<Letter>>, case:
     )
 }
 
+/// Whether a text has a word that matches a pattern.
+pub open spec fn a_word(s: Text, part: Seq<Letter>, case: Case) -> bool {
+    exists|i: int|
+        0 <= i < words_in(s).len() && glob(
+            fold(case, #[trigger] words_in(s)[i]),
+            pattern(part, case),
+        )
+}
+
+/// Whether one of the texts that are searched has, for each of these patterns, a
+/// word that matches it, wherever the words stand in it.
+pub open spec fn in_any_order(q: Asked, of: Searched, parts: Seq<Seq<Letter>>, case: Case) -> bool {
+    some_text(
+        searched(q, of),
+        |s: Text| forall|k: int| 0 <= k < parts.len() ==> a_word(s, #[trigger] parts[k], case),
+    )
+}
+
 /// Whether one of them has the pattern anywhere.
 pub open spec fn anywhere(q: Asked, of: Searched, term: Seq<Letter>, case: Case) -> bool {
     some_text(
@@ -735,15 +753,17 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
         } else {
             // "It may be a pattern of one word, which then finds nothing, or be cut
             // into words that follow each other, as the page says of a query, or
-            // match across the message."
+            // ask for those words wherever they are, or match across the message."
             let cut = begun(ended(all_words(parts)));
-            let nth = picks(q, open_name("wildcard_separators"@), 3);
-            if nth == 0 || (nth == 1 && cut.len() == 0) {
+            let nth = picks(q, open_name("wildcard_separators"@), 4);
+            if nth == 0 || ((nth == 1 || nth == 3) && cut.len() == 0) {
                 in_a_row(q, of, parts, case)
             } else if nth == 1 {
                 in_a_row(q, of, cut, case)
-            } else {
+            } else if nth == 2 {
                 anywhere(q, of, term, case)
+            } else {
+                in_any_order(q, of, cut, case)
             }
         }
     }

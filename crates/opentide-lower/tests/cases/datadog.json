@@ -4058,5 +4058,149 @@
     "datadog:term_words": 1
    }
   }
+ },
+ {
+  "name": "wildcard_words_after_glued_and_anywhere",
+  "query": "alpha&&bet*",
+  "covers": [
+   "text::wildcard",
+   "operator::*",
+   "operator::&&"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "beta alpha"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   },
+   {
+    "fields": {
+     "message": "xbet alpha"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "wildcard_words_anywhere_in_a_message",
+  "query": "foo\\-bar*",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "bar1 foo"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "bar1 only"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "wildcard_words_anywhere_in_one_value",
+  "query": "*:foo\\-bar*",
+  "covers": [
+   "text::wildcard",
+   "operator::*",
+   "syntax::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "bar1 foo"
+    }
+   },
+   {
+    "fields": {
+     "message": "bar1",
+     "@x": "foo"
+    }
+   },
+   {
+    "fields": {
+     "@x": "bar2, foo"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "wildcard_without_a_word_beside_its_separator",
+  "query": "*\\-*",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a-b"
+    }
+   },
+   {
+    "fields": {
+     "message": "a b"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
  }
 ]
