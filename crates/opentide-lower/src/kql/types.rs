@@ -113,7 +113,7 @@ impl Table {
     }
 
     /// The same, as a source gives it: each list is there as it came.
-    pub(super) fn from_source(mut self) -> Self {
+    pub(super) fn sourced(mut self) -> Self {
         self.copies = Copies::of_source();
         self
     }

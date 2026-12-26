@@ -148,7 +148,7 @@ impl Kql<'_> {
             Primary::Of(inner) => self.tabular(inner),
             Primary::Print(items) => self.printed(items),
             Primary::PrintsSeveral => {
-                let one = Table::new(super::scalar::one_row(), Vec::new(), false).from_source();
+                let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
                 self.unlowered("print", at, one, BoxRows::Any)
             }
             Primary::Union(union) => self.union(union, None, at),
@@ -173,7 +173,7 @@ impl Kql<'_> {
 
     /// `print`: one row, of its items.
     fn printed(&mut self, of: &[tree::Item]) -> Table {
-        let one = Table::new(super::scalar::one_row(), Vec::new(), false).from_source();
+        let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
         let mut items = Vec::new();
         for (n, item) in of.iter().enumerate() {
             let mut row = Row::nothing();
@@ -211,7 +211,7 @@ impl Kql<'_> {
         };
         let names = columns.iter().map(|(n, _)| n.clone()).collect();
         let table = Table::new(Plan::reference(&name, names), columns.to_vec(), false);
-        self.never_missing(table.from_source())
+        self.never_missing(table.sourced())
     }
 
     /// A value, or the name of a table in parentheses, where a table stands.
@@ -220,7 +220,7 @@ impl Kql<'_> {
             return table;
         }
         let (term, ty) = self.term(value, &mut Row::nothing());
-        let one = Table::new(super::scalar::one_row(), Vec::new(), false).from_source();
+        let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
         let name = "print_0".to_owned();
         Self::projected(
             one,
@@ -461,7 +461,7 @@ impl Kql<'_> {
         }
         let plan = Plan::source(&[name.to_owned()]);
         let plan = if set.is_empty() { plan } else { plan.map(set) };
-        Table::new(plan, columns, open).from_source()
+        Table::new(plan, columns, open).sourced()
     }
 
     /// The same table, each text the query names being `""` where there is none.
@@ -498,7 +498,7 @@ impl Kql<'_> {
             BoxRows::Any,
         );
         self.s.used(format!("function::{name}"));
-        self.never_missing(Table::new(plan, columns, true).from_source())
+        self.never_missing(Table::new(plan, columns, true).sourced())
     }
 
     /// A call that gives a table.
@@ -552,7 +552,7 @@ impl Kql<'_> {
                     Vec::new(),
                     true,
                 )
-                .from_source()
+                .sourced()
             }
             _ if self.catalog.asim_parser(name).is_some() => self.parser(name, given),
             _ => {
@@ -625,7 +625,7 @@ impl Kql<'_> {
             })
             .collect();
         let names = columns.iter().map(|(n, _)| n.clone()).collect();
-        Table::new(Plan::values(names, rows), columns.to_vec(), false).from_source()
+        Table::new(Plan::values(names, rows), columns.to_vec(), false).sourced()
     }
 
     /// `range x from a to b step c`, its points written out where they are few.
