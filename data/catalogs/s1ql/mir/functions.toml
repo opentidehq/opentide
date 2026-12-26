@@ -131,7 +131,7 @@ source = "https://app.scalyr.com/help/power-queries#functions"
 [[row]]
 of = "scalar"
 names = ["string"]
-term = '{"call":"cast","args":[{"arg":0}],"to":"string"}'
+term = '{"open":[{"call":"cast","args":[{"arg":0}],"to":"string"},{"call":"coalesce","args":[{"call":"cast","args":[{"arg":0}],"to":"string"},{"const":"null"}]}],"id":"$:text-of-null","reason":"The inline help of SentinelOne says string renders a missing value as null, and not whether that is the value or the word."}'
 status = "documented"
 source = "https://app.scalyr.com/help/power-queries#functions"
 

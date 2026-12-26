@@ -59,7 +59,7 @@ source = "Graylog 7.0 with OpenSearch 2.19.1"
 
 [[answer]]
 to = "fields"
-says = "`timestamp` is $time. `streams`, `gl2_*` and names that begin with `_` are of the server and not of the message, and are boxes, as is a name with a `*`. A name of the Graylog Schema that Illuminate keeps in lower case, or cuts into words, may be kept so or as any other: which is open. A server refuses a pattern that begins with a wildcard unless `allow_leading_wildcard_searches` is set, and runs nothing: a module says what the query asks."
+says = "`timestamp` is $time. `streams`, `gl2_*` and names that begin with `_` are of the server and not of the message, and are boxes, as is a name with a `*`. The message has no column for these, so such a box is given the message, each column by its name, the field's name and the query of the clause, as are the other boxes that are not of one field's value. A name of the Graylog Schema that Illuminate keeps in lower case, or cuts into words, may be kept so or as any other: which is open. A server refuses a pattern that begins with a wildcard unless `allow_leading_wildcard_searches` is set, and runs nothing: a module says what the query asks."
 status = "measured"
 source = "https://schema.graylog.org and Graylog 7.0 with OpenSearch 2.19.1"
 

@@ -1,25 +1,21 @@
 //! Expressions: terms and predicates.
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
+//! Verus: pending #5243
 
 use opentide_core::ByteSpan;
-use opentide_kql::SyntaxNode;
-use opentide_kql::ast::{
-    Argument, ComparisonExpr, Expr, ExpressionList, FunctionCall, InExpr, LetValue,
-    TabularExpression, TabularPrimary,
-};
 use opentide_mir::Kind as Is;
-use opentide_parse::ast::AstNode as _;
 
-use super::outline::connective;
+use super::tree::{
+    Argument, Body, Call, Expr, Function, Name, Of, Parameter, Primary, Says, Set, Sign, Stands,
+    Tabular,
+};
 use super::types::{Table, Type};
-use super::{Bound, Env, Kql, Scope, bare, literal, name_of, span};
+use super::{Held, Ignored, Kql, literal};
 use crate::form::{
     Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, Json, Keys, Op, Plan,
-    Predicate, Term, Via, Why, under,
+    Predicate, Term, Via, Why, list, under,
 };
 use crate::profile::{Given, Lowers, asks};
-use crate::seal::Connective;
 use crate::words::{
     As, Case, Dialect as Regexes, Elements, OnEmpty, Quantor, Span as Whole, Truth, WordPart,
 };
@@ -211,22 +207,22 @@ fn is_plain(text: &str) -> bool {
 
 impl Kql<'_> {
     /// An expression as a term.
-    pub(super) fn term(&mut self, of: &Expr, env: &Scope, row: &mut Row<'_>) -> (Term, Type) {
-        match self.expr(of, env, row) {
+    pub(super) fn term(&mut self, of: &Expr, row: &mut Row<'_>) -> (Term, Type) {
+        match self.expr(of, row) {
             Expressed::Value(term, ty) => (term, ty),
             Expressed::Test(test) => (Term::bool(test), Type::Bool),
         }
     }
 
     /// An expression as a predicate.
-    pub(super) fn test(&mut self, of: &Expr, env: &Scope, row: &mut Row<'_>) -> Predicate {
-        let at = self.s.place(span(bare(of).syntax()));
-        if let (Some(exact), Expr::Literal(text)) = (row.search, bare(of))
-            && let Some((Constant::Text(text), _)) = literal::constant(&text)
+    pub(super) fn test(&mut self, of: &Expr, row: &mut Row<'_>) -> Predicate {
+        let at = self.s.place(of.at);
+        if let (Some(exact), Says::Literal(literal)) = (row.search, &of.says)
+            && let Some((Constant::Text(text), _)) = &literal.value
         {
-            return self.anywhere(&text, exact).at(at, self.s.via());
+            return self.anywhere(text, exact).at(at, self.s.via());
         }
-        let test = match self.expr(of, env, row) {
+        let test = match self.expr(of, row) {
             Expressed::Test(test) => test,
             Expressed::Value(term, ty) => {
                 let term = self.converted(term, ty, Type::Bool);
@@ -265,21 +261,20 @@ impl Kql<'_> {
     }
 
     /// An expression as a term of a type.
-    pub(super) fn typed(&mut self, of: &Expr, to: Type, env: &Scope, row: &mut Row<'_>) -> Term {
-        let (term, ty) = self.term(of, env, row);
+    pub(super) fn typed(&mut self, of: &Expr, to: Type, row: &mut Row<'_>) -> Term {
+        let (term, ty) = self.term(of, row);
         self.converted(term, ty, to)
     }
 
-    fn expr(&mut self, of: &Expr, env: &Scope, row: &mut Row<'_>) -> Expressed {
-        let of = bare(of);
-        let at = self.s.place(span(of.syntax()));
+    fn expr(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        let at = self.s.place(of.at);
         if self.level >= super::MOST_LEVELS {
             return self
-                .lost(of.syntax(), "an expression this deep")
+                .lost(of.at, "an expression this deep")
                 .at(at, self.s.via());
         }
         self.level += 1;
-        let read = self.read(&of, env, row);
+        let read = self.read(of, row);
         self.level -= 1;
         let whole = match &read {
             Expressed::Value(term, _) => super::fits(term.draft()),
@@ -288,158 +283,122 @@ impl Kql<'_> {
         let read = if whole {
             read
         } else {
-            self.lost(of.syntax(), "an expression this large")
+            self.lost(of.at, "an expression this large")
         };
         read.at(at, self.s.via())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each thing the language writes here"
-    )]
-    fn read(&mut self, of: &Expr, env: &Scope, row: &mut Row<'_>) -> Expressed {
-        if let Some((what, parts)) = connective(of) {
-            let mut tests: Vec<Predicate> =
-                parts.iter().map(|part| self.test(part, env, row)).collect();
-            return Expressed::Test(match what {
-                Connective::All => Predicate::all(tests),
-                Connective::Any => Predicate::some_of(tests),
-                Connective::Not => match tests.pop() {
-                    Some(one) => Predicate::not(one),
-                    None => Predicate::literal(Truth::Unknown),
-                },
-            });
-        }
-        match of {
-            Expr::ComparisonExpr(of) => self.comparison(of, env, row),
-            Expr::InExpr(of) => self.membership(of, env, row),
-            Expr::BetweenExpr(of) => {
-                let written = of.op().map(|t| t.text().to_owned()).unwrap_or_default();
-                let (Some(lhs), Some(range)) = (of.lhs(), of.range()) else {
-                    return self.lost(of.syntax(), "between");
-                };
-                let (Some(from), Some(to)) = (range.from(), range.to()) else {
-                    return self.lost(of.syntax(), "between");
-                };
-                let (value, ty) = self.term(&lhs, env, row);
-                let (from, from_ty) = self.term(&from, env, row);
-                let (to, to_ty) = self.term(&to, env, row);
-                // `t between (start .. 1d)` ends a day after its start.
-                let (to, to_ty) = if from_ty == Type::Time && to_ty == Type::Span {
-                    (Term::call("add", vec![from.again(), to]), Type::Time)
-                } else {
-                    (to, to_ty)
-                };
-                let low = self.compared(value.again(), ty, Op::Ge, from, from_ty, ">=");
-                let high = self.compared(value, ty, Op::Le, to, to_ty, "<=");
-                let within = Predicate::all(vec![low, high]);
-                Expressed::Test(if written.starts_with('!') {
-                    Predicate::not(within).written(&written)
-                } else {
-                    within.written(&written)
-                })
-            }
-            Expr::AdditiveExpr(of) => {
-                let signs = of.op();
-                self.chain(of.exprs(), &signs, env, row)
-            }
-            Expr::MultiplicativeExpr(of) => {
-                let signs = of.op();
-                self.chain(of.exprs(), &signs, env, row)
-            }
-            Expr::UnaryExpr(of) => {
-                let Some(operand) = of.operand() else {
-                    return self.lost(of.syntax(), "-");
-                };
-                let (term, ty) = self.term(&operand, env, row);
-                if of.op().is_some_and(|t| t.text() == "+") {
-                    return Expressed::Value(term, ty);
-                }
+    fn read(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        match &of.says {
+            Says::All(parts) => Expressed::Test(Predicate::all(self.tests(parts, row))),
+            Says::Any(parts) => Expressed::Test(Predicate::some_of(self.tests(parts, row))),
+            Says::Not(call) => self.negation(call, row),
+            Says::Compare(written, lhs, rhs) => self.comparison(of.at, written, [lhs, rhs], row),
+            Says::Among(written, lhs, set) => self.membership(of.at, written, lhs, set, row),
+            Says::Between(written, lhs, from, to) => self.between(written, [lhs, from, to], row),
+            Says::Chain(first, rest) => self.chain(first, rest, row),
+            Says::Minus(operand) => {
+                let (term, ty) = self.term(operand, row);
                 self.negative(term, ty)
             }
-            Expr::MemberExpr(of) => {
-                let (Some(object), Some(member)) = (of.object(), of.member()) else {
-                    return self.lost(of.syntax(), ".");
-                };
-                let name = name_of(&member);
-                // `$left.a` is of a join's `on`, which reads its pairs itself.
-                // Anywhere else nothing has a left or a right.
-                if let Expr::NameRef(side) = &object
-                    && let Some(side) = side.name()
-                    && matches!(side.text(), "$left" | "$right")
-                {
-                    return self.lost(of.syntax(), ".");
-                }
-                let (object, ty) = self.term(&object, env, row);
-                let object = self.converted(object, ty, Type::Dyn);
-                Expressed::Value(
-                    Term::call("get", vec![object, Term::text(&name)]),
-                    Type::Dyn,
-                )
+            Says::Plus(operand) => {
+                let (term, ty) = self.term(operand, row);
+                Expressed::Value(term, ty)
             }
-            Expr::IndexExpr(of) => {
-                let (Some(object), Some(index)) = (of.object(), of.index()) else {
-                    return self.lost(of.syntax(), "[]");
-                };
-                let (object, ty) = self.term(&object, env, row);
-                let object = self.converted(object, ty, Type::Dyn);
-                let (index, ty) = self.term(&index, env, row);
-                let index = if ty.is_loose() {
-                    index
-                } else if ty.is_whole() {
-                    self.converted(index, ty, Type::Long)
-                } else {
-                    self.converted(index, ty, Type::Str)
-                };
-                Expressed::Value(Term::call("get", vec![object, index]), Type::Dyn)
+            Says::Member(object, name) => {
+                let object = self.typed_loosely(object, row);
+                Expressed::Value(member(object, Term::text(name)), Type::Dyn)
             }
-            Expr::FunctionCall(of) => self.call(of, env, row),
-            Expr::MemberCallExpr(of) => self.lost(of.syntax(), "a call of a member"),
-            Expr::ToscalarExpr(of) => {
-                let Some(body) = of.body() else {
-                    return self.lost(of.syntax(), "toscalar");
-                };
-                if let Some((term, ty)) = self.value_of(&body, env, row) {
-                    return Expressed::Value(term, ty);
-                }
-                let table = self.tabular(&body, env);
-                self.scalar(table)
-                    .unwrap_or_else(|| self.lost(of.syntax(), "toscalar"))
-            }
-            Expr::NameRef(of) => {
-                let Some(name) = of.name() else {
-                    return self.lost(of.syntax(), "a name");
-                };
-                self.name(&name_of(&name), span(of.syntax()), env, row)
-            }
-            Expr::Literal(of) => match literal::constant(of) {
-                Some((value, ty)) => Expressed::Value(Term::constant(value), ty),
-                None => self.lost(of.syntax(), "a literal"),
+            // `$left.a` is of a join's `on`, which reads its pairs itself.
+            // Anywhere else nothing has a left or a right.
+            Says::Side(..) => self.lost(of.at, "."),
+            Says::Index(object, index) => self.element(object, index, row),
+            Says::Call(call) => self.call(call, row),
+            Says::Scalar(body) => self.toscalar(of.at, body, row),
+            Says::Name(name) => self.name(name, row),
+            Says::Literal(literal) => match &literal.value {
+                Some((value, ty)) => Expressed::Value(Term::constant(value.again()), *ty),
+                None => self.lost(of.at, "a literal"),
             },
-            Expr::DynamicLiteral(of) => match literal::dynamic(of) {
-                Some(value) => {
-                    let value = match value.kind {
-                        Is::Null => Constant::Missing,
-                        Is::Real(bits) => Constant::Real(f64::from_bits(bits)),
-                        _ => Constant::Json(value),
-                    };
-                    Expressed::Value(Term::constant(value), Type::Dyn)
-                }
-                None => self.lost(of.syntax(), "dynamic"),
-            },
-            Expr::StarExpr(_) => Expressed::Value(Term::row(), Type::Dyn),
-            Expr::ParenExpr(of) => match of.expr() {
-                Some(inner) => self.read(&inner, env, row),
-                None => self.lost(of.syntax(), "()"),
-            },
-            Expr::OrExpr(_) | Expr::AndExpr(_) => self.lost(of.syntax(), "a connective"),
+            Says::Dynamic(value) => Expressed::Value(Term::constant(value.again()), Type::Dyn),
+            Says::Star => Expressed::Value(Term::row(), Type::Dyn),
+            Says::Unread(name) => self.lost(of.at, name),
         }
+    }
+
+    fn tests(&mut self, of: &[Expr], row: &mut Row<'_>) -> Vec<Predicate> {
+        of.iter().map(|part| self.test(part, row)).collect()
+    }
+
+    /// `not(…)`.
+    fn negation(&mut self, call: &Call, row: &mut Row<'_>) -> Expressed {
+        Expressed::Test(match call.args.first() {
+            Some(Argument::Of(one)) => Predicate::not(self.test(one, row)),
+            _ => Predicate::literal(Truth::Unknown),
+        })
+    }
+
+    /// An expression as the `dynamic` value that `a.b` and `a[b]` look into.
+    fn typed_loosely(&mut self, of: &Expr, row: &mut Row<'_>) -> Term {
+        let (object, ty) = self.term(of, row);
+        self.converted(object, ty, Type::Dyn)
+    }
+
+    /// `a[b]`.
+    fn element(&mut self, object: &Expr, index: &Expr, row: &mut Row<'_>) -> Expressed {
+        let object = self.typed_loosely(object, row);
+        let (index, ty) = self.term(index, row);
+        let found = if ty.is_loose() {
+            let is_text = Term::call("type_of", vec![index.again()]);
+            let is_text = Predicate::test(
+                is_text,
+                Op::Eq(None),
+                vec![Term::text("string")],
+                Truth::False,
+            );
+            let named = member(object.again(), index.again());
+            Term::choose(vec![(is_text, named)], Some(nth(object, index)))
+        } else if ty.is_whole() {
+            nth(object, self.converted(index, ty, Type::Long))
+        } else {
+            member(object, self.converted(index, ty, Type::Str))
+        };
+        Expressed::Value(found, Type::Dyn)
+    }
+
+    /// `a between (b .. c)`.
+    fn between(&mut self, written: &str, of: [&Expr; 3], row: &mut Row<'_>) -> Expressed {
+        let [(value, ty), (from, from_ty), (to, to_ty)] = of.map(|part| self.term(part, row));
+        // `t between (start .. 1d)` ends a day after its start.
+        let (to, to_ty) = if from_ty == Type::Time && to_ty == Type::Span {
+            (Term::call("add", vec![from.again(), to]), Type::Time)
+        } else {
+            (to, to_ty)
+        };
+        let low = self.compared(value.again(), ty, Op::Ge, from, from_ty, ">=");
+        let high = self.compared(value, ty, Op::Le, to, to_ty, "<=");
+        let within = Predicate::all(vec![low, high]);
+        Expressed::Test(if written.starts_with('!') {
+            Predicate::not(within).written(written)
+        } else {
+            within.written(written)
+        })
+    }
+
+    /// `toscalar(…)`.
+    fn toscalar(&mut self, at: ByteSpan, body: &Tabular, row: &mut Row<'_>) -> Expressed {
+        if let Some((term, ty)) = self.value_of(body, row) {
+            return Expressed::Value(term, ty);
+        }
+        let table = self.tabular(body);
+        self.scalar(table)
+            .unwrap_or_else(|| self.lost(at, "toscalar"))
     }
 
     /// An expression nobody lowers: a box over the whole row. Its type is not
     /// known, so `parse_json` of it has to read a text.
-    fn lost(&mut self, node: &SyntaxNode, name: &str) -> Expressed {
-        let mut of = self.whole_text(node);
+    fn lost(&mut self, at: ByteSpan, name: &str) -> Expressed {
+        let mut of = self.whole_text(at);
         of.push(BoxArgument::Row);
         Expressed::Value(
             Term::boxed(Boxed::new(name, Why::Unsupported, of)),
@@ -448,27 +407,29 @@ impl Kql<'_> {
     }
 
     /// What a name stands for: a column first, as Kusto reads it, then a `let`.
-    fn name(&mut self, name: &str, at: ByteSpan, env: &Scope, row: &Row<'_>) -> Expressed {
+    fn name(&mut self, of: &Name, row: &Row<'_>) -> Expressed {
+        let name = of.text.as_str();
         if let Some(ty) = row.find(name) {
             return Expressed::Value(Term::field(name, row.side), ty);
         }
-        match env.find(name) {
-            Some(Bound::Value(term, ty)) => Expressed::Value(term.again(), *ty),
-            Some(Bound::Scalar(value, scope, place)) => {
-                self.uses(*place);
-                let (value, scope) = (value.clone(), scope.clone());
-                // `let T = SigninLogs;` is a table: the parser cannot know.
-                self.expanded(&format!("let::{name}"), at, |kql| {
-                    kql.expr(&value, &scope, &mut Row::nothing())
-                })
-            }
-            Some(Bound::Tabular(..) | Bound::Plan(..)) => {
-                let table = self.table_named(name, at, env);
-                self.scalar(table)
-                    .unwrap_or_else(|| self.undefined(name, at))
-            }
-            Some(Bound::Function(..)) => self.function(name, at, &[], env, row),
-            Some(Bound::Root) | None => Expressed::Value(
+        match &of.stands {
+            Stands::Given(number) => match self.held(*number) {
+                Some(Held::Value(term, ty)) => Expressed::Value(term.again(), *ty),
+                _ => self.table_value(of),
+            },
+            Stands::Let(one) => match &one.of {
+                Of::Value(value) => {
+                    self.uses(one.at);
+                    // `let T = SigninLogs;` is a table: the parser cannot know.
+                    self.expanded(&format!("let::{name}"), of.at, |kql| {
+                        kql.expr(value, &mut Row::nothing())
+                    })
+                }
+                Of::Table(_) => self.table_value(of),
+                Of::Function(_) => self.function(name, of.at, &[], &of.stands, row),
+                Of::Unset(ty) => Expressed::Value(unset(&one.name), *ty),
+            },
+            Stands::Nothing => Expressed::Value(
                 Term::field(name, row.side),
                 if row.open {
                     custom(name)
@@ -477,6 +438,13 @@ impl Kql<'_> {
                 },
             ),
         }
+    }
+
+    /// The name of a table where a value stands: its first column.
+    fn table_value(&mut self, of: &Name) -> Expressed {
+        let table = self.table_named(&of.text, of.at, &of.stands);
+        self.scalar(table)
+            .unwrap_or_else(|| self.undefined(&of.text, of.at))
     }
 
     /// Something made inside an expansion, or a box where there are too many.
@@ -628,17 +596,13 @@ impl Kql<'_> {
     }
 
     /// `a + b - c`, `a * b / c`, from the left.
-    fn chain(
-        &mut self,
-        parts: impl Iterator<Item = Expr>,
-        signs: &[opentide_kql::SyntaxToken],
-        env: &Scope,
-        row: &mut Row<'_>,
-    ) -> Expressed {
-        let mut all: Vec<(Term, Type)> = parts.map(|part| self.term(&part, env, row)).collect();
+    fn chain(&mut self, first: &Expr, rest: &[(Sign, Expr)], row: &mut Row<'_>) -> Expressed {
+        let parts = std::iter::once(first).chain(rest.iter().map(|(_, part)| part));
+        let mut all: Vec<(Term, Type)> = parts.map(|part| self.term(part, row)).collect();
+        let signs: Vec<Sign> = rest.iter().map(|(sign, _)| *sign).collect();
         // Whole numbers add up in any order, so many of them need not nest deep.
         let whole = |(_, ty): &(Term, Type)| ty.is_whole();
-        if signs.iter().all(|sign| sign.text() == "+") && all.iter().all(whole) {
+        if signs.iter().all(|sign| *sign == Sign::Plus) && all.iter().all(whole) {
             while all.len() > 2 {
                 let mut pairs = Vec::with_capacity(all.len().div_ceil(2));
                 let mut rest = all.into_iter();
@@ -656,7 +620,7 @@ impl Kql<'_> {
             return Expressed::Value(Term::constant(Constant::Missing), Type::Unknown);
         };
         // Past so many the expression nests too deep, and `expr` makes it a box.
-        for (sign, right) in signs.iter().zip(all).take(super::DEEPEST) {
+        for (sign, right) in signs.into_iter().zip(all).take(super::DEEPEST) {
             sofar = self.operated(sofar, sign.text(), right);
         }
         Expressed::Value(sofar.0, sofar.1)
@@ -783,22 +747,19 @@ impl Kql<'_> {
         )
     }
 
-    fn comparison(&mut self, of: &ComparisonExpr, env: &Scope, row: &mut Row<'_>) -> Expressed {
-        let (Some(lhs), Some(rhs)) = (of.lhs(), of.rhs()) else {
-            return self.lost(of.syntax(), "a comparison");
-        };
-        let written = if of.matches_token().is_some() {
-            "matches regex".to_owned()
-        } else {
-            of.op().map(|t| t.text().to_owned()).unwrap_or_default()
-        };
-        let (left, lt) = self.term(&lhs, env, row);
-        let (right, rt) = self.term(&rhs, env, row);
+    fn comparison(
+        &mut self,
+        at: ByteSpan,
+        written: &str,
+        sides: [&Expr; 2],
+        row: &mut Row<'_>,
+    ) -> Expressed {
+        let [(left, lt), (right, rt)] = sides.map(|side| self.term(side, row));
         let plain = written.trim_start_matches('!').trim_start_matches("not");
-        let op = match written.as_str() {
+        let op = match written {
             "==" if on_row(&left) => None,
             "==" | "!=" | "<>" => {
-                let test = self.compared(left, lt, Op::Eq(None), right, rt, &written);
+                let test = self.compared(left, lt, Op::Eq(None), right, rt, written);
                 return Expressed::Test(if written == "==" {
                     test
                 } else {
@@ -812,10 +773,10 @@ impl Kql<'_> {
             _ => None,
         };
         if let Some(op) = op {
-            return Expressed::Test(self.compared(left, lt, op, right, rt, &written));
+            return Expressed::Test(self.compared(left, lt, op, right, rt, written));
         }
-        let test = self.on_text(plain, &written, (left, lt), vec![(right, rt)], Quantor::Any);
-        test.map_or_else(|| self.lost(of.syntax(), &written), Expressed::Test)
+        let test = self.on_text(plain, written, (left, lt), vec![(right, rt)], Quantor::Any);
+        test.map_or_else(|| self.lost(at, written), Expressed::Test)
     }
 
     /// Two values compared. A dynamic one is first converted to the other's type.
@@ -1071,13 +1032,16 @@ impl Kql<'_> {
         Predicate::test(term, op, values, Truth::False).written(written)
     }
 
-    fn membership(&mut self, of: &InExpr, env: &Scope, row: &mut Row<'_>) -> Expressed {
-        let (Some(lhs), Some(set)) = (of.lhs(), of.set()) else {
-            return self.lost(of.syntax(), "in");
-        };
-        let written = of.op().map(|t| t.text().to_owned()).unwrap_or_default();
-        let (left, lt) = self.term(&lhs, env, row);
-        let values = self.set(&set, env, row);
+    fn membership(
+        &mut self,
+        at: ByteSpan,
+        written: &str,
+        lhs: &Expr,
+        set: &Set,
+        row: &mut Row<'_>,
+    ) -> Expressed {
+        let (left, lt) = self.term(lhs, row);
+        let values = self.set(set, row);
         let negated = written.starts_with('!');
         let plain = written.trim_start_matches('!');
         let test = match plain {
@@ -1087,9 +1051,9 @@ impl Kql<'_> {
                 } else {
                     Quantor::Any
                 };
-                self.on_text(plain, &written, (left, lt), values, how)
+                self.on_text(plain, written, (left, lt), values, how)
             }
-            "in~" => self.on_text("=~", &written, (left, lt), values, Quantor::Any),
+            "in~" => self.on_text("=~", written, (left, lt), values, Quantor::Any),
             // Kusto has these as functions only and refuses them as operators,
             // so what one would mean here is not known.
             "has_any_ipv4" | "has_any_ipv4_prefix" => None,
@@ -1115,7 +1079,7 @@ impl Kql<'_> {
                     })
                     .collect();
                 let missing = if negated { Truth::True } else { Truth::False };
-                let test = Predicate::test(left, Op::Eq(None), values, missing).written(&written);
+                let test = Predicate::test(left, Op::Eq(None), values, missing).written(written);
                 let test = if lt.is_loose() {
                     test.elements(Elements::Any)
                 } else {
@@ -1124,86 +1088,75 @@ impl Kql<'_> {
                 Some(if negated { test.negated() } else { test })
             }
         };
-        test.map_or_else(|| self.lost(of.syntax(), &written), Expressed::Test)
+        test.map_or_else(|| self.lost(at, written), Expressed::Test)
     }
 
     /// The values of a list: those written, or a table's first column.
-    fn set(&mut self, of: &ExpressionList, env: &Scope, row: &mut Row<'_>) -> Vec<(Term, Type)> {
-        if let Some(table) = of.tabular_expression() {
-            if let Some(value) = self.value_of(&table, env, row) {
-                return vec![value];
+    fn set(&mut self, of: &Set, row: &mut Row<'_>) -> Vec<(Term, Type)> {
+        match of {
+            Set::Table(table) => {
+                if let Some(value) = self.value_of(table, row) {
+                    return vec![value];
+                }
+                let at = table.at;
+                let table = self.tabular(table);
+                vec![self.column_as_list(table, at)]
             }
-            let node = table.syntax();
-            let table = self.tabular(&table, env);
-            return vec![self.column_as_list(table, node)];
+            Set::Listed(values) => values.iter().map(|one| self.listed(one, row)).collect(),
         }
-        let mut all = Vec::new();
-        for one in of.exprs() {
-            if let Expr::NameRef(name) = bare(&one)
-                && let Some(token) = name.name()
-                && row.find(&name_of(&token)).is_none()
-                && self.is_table(&name_of(&token), env)
-            {
-                let at = span(name.syntax());
-                let table = self.table_named(&name_of(&token), at, env);
-                all.push(self.column_as_list(table, name.syntax()));
-            } else {
-                all.push(self.term(&one, env, row));
-            }
+    }
+
+    /// A value of a list, or a table that a name in it stands for.
+    fn listed(&mut self, one: &Expr, row: &mut Row<'_>) -> (Term, Type) {
+        if let Says::Name(name) = &one.says
+            && row.find(&name.text).is_none()
+            && self.is_table(&name.text, &name.stands)
+        {
+            let table = self.table_named(&name.text, name.at, &name.stands);
+            self.column_as_list(table, name.at)
+        } else {
+            self.term(one, row)
         }
-        all
     }
 
     /// What the grammar reads as a table, as the value it is: a name of a `let`
     /// that is no table, or a call that gives none.
-    pub(super) fn value_of(
-        &mut self,
-        of: &TabularExpression,
-        env: &Scope,
-        row: &mut Row<'_>,
-    ) -> Option<(Term, Type)> {
-        if of.tabular_operators().next().is_some() {
+    pub(super) fn value_of(&mut self, of: &Tabular, row: &mut Row<'_>) -> Option<(Term, Type)> {
+        if !of.stages.is_empty() {
             return None;
         }
-        match of.tabular_source()?.tabular_primary()? {
-            TabularPrimary::TableRef(name) => {
-                let at = span(name.syntax());
-                let name = name_of(&name.table()?);
-                if row.find(&name).is_none()
-                    && (env.find(&name).is_none() || self.is_table(&name, env))
+        match &of.source.is {
+            Primary::Named(name) => {
+                if row.find(&name.text).is_none()
+                    && (matches!(name.stands, Stands::Nothing)
+                        || self.is_table(&name.text, &name.stands))
                 {
                     return None;
                 }
-                Some(match self.name(&name, at, env, row) {
+                Some(match self.name(name, row) {
                     Expressed::Value(term, ty) => (term, ty),
                     Expressed::Test(test) => (Term::bool(test), Type::Bool),
                 })
             }
-            TabularPrimary::FunctionCall(call) if !self.may_be_table(&call, env) => {
-                Some(self.term(&Expr::from(call), env, row))
-            }
-            TabularPrimary::ScalarSource(of) => {
-                let of = of.expr()?;
-                if self.table_of(&of, env).is_some() {
+            Primary::Call(of) if !self.may_be_table(of) => Some(self.term(of, row)),
+            Primary::Value(of) => {
+                if self.table_of(of).is_some() {
                     return None;
                 }
-                Some(self.term(&of, env, row))
+                Some(self.term(of, row))
             }
-            TabularPrimary::ParenTabular(of) => {
-                let of = of.tabular_expression()?;
-                self.value_of(&of, env, row)
-            }
+            Primary::Of(of) => self.value_of(of, row),
             _ => None,
         }
     }
 
     /// Every value of a table's first column, as one list.
-    fn column_as_list(&mut self, table: Table, node: &SyntaxNode) -> (Term, Type) {
+    fn column_as_list(&mut self, table: Table, at: ByteSpan) -> (Term, Type) {
         let Some((name, ty)) = table.columns.first().cloned() else {
             // No plan reads the table, so the box says what is in it.
-            let text = self.whole_text(node);
+            let text = self.whole_text(at);
             let of = Term::boxed(Boxed::new("in", Why::Unsupported, text));
-            return (of.at(self.s.place(span(node)), self.s.via()), Type::Dyn);
+            return (of.at(self.s.place(at), self.s.via()), Type::Dyn);
         };
         let of = Aggregate::new(&name, Agg::Set(Term::field(&name, None)));
         let of = if ty.is_loose() {
@@ -1218,39 +1171,35 @@ impl Kql<'_> {
     }
 
     /// A call: of a `let`, of something in the profile's rows, or a box.
-    fn call(&mut self, of: &FunctionCall, env: &Scope, row: &mut Row<'_>) -> Expressed {
-        let Some(token) = of.name() else {
-            return self.lost(of.syntax(), "a call");
-        };
-        let name = name_of(&token);
-        let at = span(of.syntax());
-        if let Some(Bound::Function(..)) = env.find(&name) {
-            let args: Vec<Argument> = of.arguments().collect();
-            return self.function(&name, at, &args, env, row);
+    fn call(&mut self, of: &Call, row: &mut Row<'_>) -> Expressed {
+        let name = of.name.as_str();
+        if of.stands.function().is_some() {
+            return self.function(name, of.at, &of.args, &of.stands, row);
         }
-        let args: Vec<Expr> = of
-            .arguments()
+        let args: Vec<&Expr> = of
+            .args
+            .iter()
             .filter_map(|a| match a {
-                Argument::Expr(e) => Some(e),
-                Argument::NamedArgument(n) => n.value(),
-                _ => None,
+                Argument::Of(value) => Some(value),
+                Argument::Named(_, value, _) => value.as_ref(),
+                Argument::Star(_) | Argument::Other(_) => None,
             })
             .collect();
         if row.aggregates.is_some()
-            && let Some(made) = self.aggregated(&name, of, &args, env, row)
+            && let Some(made) = self.aggregated(of, &args, row)
         {
             return made;
         }
-        if let Some(made) = self.special(&name, &args, env, row) {
+        if let Some(made) = self.special(name, &args, row) {
             return made;
         }
-        if let Some(made) = self.shaped(&name, &args, env, row) {
+        if let Some(made) = self.shaped(name, &args, row) {
             return made;
         }
         let profile = self.s.profile;
         let row_of = profile
             .row("function", &format!("{name}::{}", args.len()))
-            .or_else(|| profile.row("function", &name));
+            .or_else(|| profile.row("function", name));
         let (takes, gives) =
             row_of.map_or((Vec::new(), None), |r| (r.takes.clone(), r.gives.clone()));
         let wanted = match row_of.map(|r| &r.lowers) {
@@ -1261,15 +1210,15 @@ impl Kql<'_> {
         let mut types = Vec::with_capacity(args.len());
         for (n, arg) in args.iter().enumerate() {
             if wanted.contains(&n) {
-                let test = self.test(arg, env, row);
+                let test = self.test(arg, row);
                 passed.push((Term::constant(Constant::Missing), Some(test)));
                 types.push(Type::Bool);
                 continue;
             }
-            let (term, ty) = self.term(arg, env, row);
+            let (term, ty) = self.term(arg, row);
             // Only a text is read as JSON: a `dynamic` value stays what it is,
             // a text in it too.
-            if matches!(name.as_str(), "parse_json" | "todynamic" | "parsejson")
+            if matches!(name, "parse_json" | "todynamic" | "parsejson")
                 && ty == Type::Dyn
                 && args.len() == 1
             {
@@ -1299,7 +1248,7 @@ impl Kql<'_> {
             None => Type::Unknown,
         };
         let is_test = matches!(row_of.map(|r| &r.lowers), Some(Lowers::Test(_)));
-        let term = self.made("function", &name, passed);
+        let term = self.made("function", name, passed);
         // A row that is a test gives a test back.
         if is_test && let Some(test) = under(term.draft(), "bool") {
             return Expressed::Test(Predicate::from_json(crate::form::copy(test)));
@@ -1318,13 +1267,7 @@ impl Kql<'_> {
         clippy::too_many_lines,
         reason = "one arm for each thing the language writes here"
     )]
-    fn special(
-        &mut self,
-        name: &str,
-        args: &[Expr],
-        env: &Scope,
-        row: &mut Row<'_>,
-    ) -> Option<Expressed> {
+    fn special(&mut self, name: &str, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
         let convert = |to: Type| Some(to);
         let to = match name {
             "tostring" => convert(Type::Str),
@@ -1338,7 +1281,7 @@ impl Kql<'_> {
             _ => None,
         };
         if let (Some(to), [arg]) = (to, args) {
-            let (term, ty) = self.term(arg, env, row);
+            let (term, ty) = self.term(arg, row);
             // A whole number does not say whether it fits an `int`.
             let from = if ty == Type::Long && to == Type::Int {
                 return Some(Expressed::Value(
@@ -1362,15 +1305,14 @@ impl Kql<'_> {
             return Some(Expressed::Value(self.converted(term, from, to), to));
         }
         if let ("parse_json" | "todynamic" | "parsejson", [arg]) = (name, args)
-            && let Expr::FunctionCall(text) = bare(arg)
-            && text.name().is_some_and(|t| name_of(&t) == "tostring")
-            && let Some(Argument::Expr(inner)) = text.arguments().next()
-            && text.arguments().count() == 1
-            && env.find("tostring").is_none()
+            && let Says::Call(text) = &arg.says
+            && text.name == "tostring"
+            && let [Argument::Of(inner)] = text.args.as_slice()
+            && matches!(text.stands, Stands::Nothing)
         {
             // Written for a value that may be a text: the way through one changes
             // nothing else.
-            let (term, ty) = self.term(&inner, env, row);
+            let (term, ty) = self.term(inner, row);
             if ty.is_loose() {
                 let made = self.made("conversion", "dynamic::reparsed", vec![(term, None)]);
                 return Some(Expressed::Value(made, Type::Dyn));
@@ -1378,7 +1320,7 @@ impl Kql<'_> {
         }
         match (name, args) {
             ("isempty" | "isnotempty" | "notempty", [arg]) => {
-                let (term, ty) = self.term(arg, env, row);
+                let (term, ty) = self.term(arg, row);
                 let row = match ty {
                     Type::Str | Type::Guid => "isempty::string",
                     Type::Dyn | Type::Unknown => "isempty::dynamic",
@@ -1388,7 +1330,7 @@ impl Kql<'_> {
                 Some(self.negated_test(test, name != "isempty"))
             }
             ("isnull" | "isnotnull" | "notnull", [arg]) => {
-                let (term, ty) = self.term(arg, env, row);
+                let (term, ty) = self.term(arg, row);
                 let row = match ty {
                     // A string never is null, whatever it is.
                     Type::Str if is_plain_value(&term) => {
@@ -1407,14 +1349,14 @@ impl Kql<'_> {
             }
             ("now", []) => Some(Expressed::Value(Term::now(), Type::Time)),
             ("now", [offset]) => {
-                let offset = self.typed(offset, Type::Span, env, row);
+                let offset = self.typed(offset, Type::Span, row);
                 Some(Expressed::Value(
                     Term::call("add", vec![Term::now(), offset]),
                     Type::Time,
                 ))
             }
             ("ago", [offset]) => {
-                let offset = self.typed(offset, Type::Span, env, row);
+                let offset = self.typed(offset, Type::Span, row);
                 Some(Expressed::Value(
                     Term::call("subtract", vec![Term::now(), offset]),
                     Type::Time,
@@ -1428,24 +1370,24 @@ impl Kql<'_> {
                 let mut cases = Vec::new();
                 let mut kinds = Vec::new();
                 for pair in all.as_chunks::<2>().0 {
-                    let when = self.test(&pair[0], env, row);
-                    let (then, ty) = self.term(&pair[1], env, row);
+                    let when = self.test(pair[0], row);
+                    let (then, ty) = self.term(pair[1], row);
                     cases.push((when, then));
                     kinds.push(ty);
                 }
-                let (last, ty) = self.term(all.last()?, env, row);
+                let (last, ty) = self.term(all.last()?, row);
                 kinds.push(ty);
                 Some(self.chosen(cases, last, &kinds))
             }
             ("iff" | "iif", [test, then, other]) => {
-                let when = self.test(test, env, row);
-                let (then, a) = self.term(then, env, row);
-                let (other, b) = self.term(other, env, row);
+                let when = self.test(test, row);
+                let (then, a) = self.term(then, row);
+                let (other, b) = self.term(other, row);
                 Some(self.chosen(vec![(when, then)], other, &[a, b]))
             }
             ("coalesce", all) if !all.is_empty() => {
                 let (terms, types): (Vec<Term>, Vec<Type>) =
-                    all.iter().map(|a| self.term(a, env, row)).unzip();
+                    all.iter().map(|a| self.term(a, row)).unzip();
                 let ty = types.iter().copied().reduce(Type::or)?;
                 let of = Term::call("coalesce", terms);
                 // An empty text is skipped too, and is what is left if all are.
@@ -1459,28 +1401,25 @@ impl Kql<'_> {
                 ))
             }
             ("strcat", all) => {
-                let parts = all
-                    .iter()
-                    .map(|a| self.typed(a, Type::Str, env, row))
-                    .collect();
+                let parts = all.iter().map(|a| self.typed(a, Type::Str, row)).collect();
                 Some(Expressed::Value(Term::call("concat", parts), Type::Str))
             }
             // With less than two texts to join, the delimiter would be left out.
             ("strcat_delim", [between, rest @ ..]) if rest.len() > 1 => {
-                let between = self.typed(between, Type::Str, env, row);
+                let between = self.typed(between, Type::Str, row);
                 let mut parts = Vec::new();
                 for (n, part) in rest.iter().enumerate() {
                     if n > 0 {
                         parts.push(between.again());
                     }
-                    parts.push(self.typed(part, Type::Str, env, row));
+                    parts.push(self.typed(part, Type::Str, row));
                 }
                 Some(Expressed::Value(Term::call("concat", parts), Type::Str))
             }
             ("round", [value, digits]) => {
                 // Read once: a call in a call would double with each level.
-                let (value, ty) = self.term(value, env, row);
-                let digits = self.term(digits, env, row).0;
+                let (value, ty) = self.term(value, row);
+                let digits = self.term(digits, row).0;
                 // The digits are a whole number that the query writes.
                 if whole_of(&digits).is_none() {
                     return Some(self.not_lowered(name, vec![value, digits], Type::Real));
@@ -1494,8 +1433,8 @@ impl Kql<'_> {
                 Some(Expressed::Value(made, Type::Real))
             }
             ("bin" | "floor", [value, width]) => {
-                let (value, ty) = self.term(value, env, row);
-                let (width, width_ty) = self.term(width, env, row);
+                let (value, ty) = self.term(value, row);
+                let (width, width_ty) = self.term(width, row);
                 let (value, ty) = if ty == Type::Dyn {
                     (self.converted(value, ty, width_ty), width_ty)
                 } else {
@@ -1535,16 +1474,16 @@ impl Kql<'_> {
                 ))
             }
             ("column_ifexists" | "columnifexists", [name, other]) => {
-                let (name, _) = self.term(name, env, row);
+                let (name, _) = self.term(name, row);
                 let name = text_of(&name)?.to_owned();
                 match row.find(&name) {
                     Some(ty) => Some(Expressed::Value(Term::field(&name, row.side), ty)),
                     None if !row.open => {
-                        let (other, ty) = self.term(other, env, row);
+                        let (other, ty) = self.term(other, row);
                         Some(Expressed::Value(other, ty))
                     }
                     None => {
-                        let (other, ty) = self.term(other, env, row);
+                        let (other, ty) = self.term(other, row);
                         let why = self.s.profile.unknown("column-exists");
                         Some(Expressed::Value(
                             Term::open(&why, Term::field(&name, row.side), other),
@@ -1554,12 +1493,10 @@ impl Kql<'_> {
                 }
             }
             ("not", [of]) => {
-                let test = self.test(of, env, row);
+                let test = self.test(of, row);
                 Some(Expressed::Test(Predicate::not(test)))
             }
-            ("row_number" | "prev" | "next" | "row_cumsum", _) => {
-                self.windowed(name, args, env, row)
-            }
+            ("row_number" | "prev" | "next" | "row_cumsum", _) => self.windowed(name, args, row),
             _ => None,
         }
     }
@@ -1600,26 +1537,20 @@ impl Kql<'_> {
     }
 
     /// The functions that read the rows before and after.
-    fn windowed(
-        &mut self,
-        name: &str,
-        args: &[Expr],
-        env: &Scope,
-        row: &mut Row<'_>,
-    ) -> Option<Expressed> {
+    fn windowed(&mut self, name: &str, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
         row.windows.as_ref()?;
         let count = |n: Option<i64>| n.and_then(|n| u32::try_from(n).ok());
         let (agg, ty, otherwise) = match (name, args) {
             ("row_number", []) => (Agg::RowNumber, Type::Long, None),
             ("prev" | "next", [value, rest @ ..]) if rest.len() < 3 => {
-                let (term, ty) = self.term(value, env, row);
+                let (term, ty) = self.term(value, row);
                 let offset = match rest.first() {
                     // A module's offset is 1 at least.
-                    Some(n) => count(whole_of(&self.term(n, env, row).0)).filter(|n| *n > 0)?,
+                    Some(n) => count(whole_of(&self.term(n, row).0)).filter(|n| *n > 0)?,
                     None => 1,
                 };
                 let otherwise = match rest.get(1) {
-                    Some(other) => return self.beyond(name, (term, ty), offset, other, env, row),
+                    Some(other) => return self.beyond(name, (term, ty), offset, other, row),
                     None if ty == Type::Str => Some(Term::text("")),
                     None => None,
                 };
@@ -1634,7 +1565,7 @@ impl Kql<'_> {
                 )
             }
             ("row_cumsum", [value]) => {
-                let (term, ty) = self.term(value, env, row);
+                let (term, ty) = self.term(value, row);
                 (Agg::Sum(term), ty, None)
             }
             _ => return None,
@@ -1642,11 +1573,6 @@ impl Kql<'_> {
         let windows = row.windows.as_mut()?;
         let column = format!("window::{}", windows.len() + 1);
         let of = Aggregate::new(&column, agg);
-        let of = if matches!(name, "prev" | "next") {
-            of.with("skip_missing", false)
-        } else {
-            of
-        };
         windows.push((column.clone(), of, name == "row_cumsum"));
         let value = Term::field(&column, None);
         Some(Expressed::Value(
@@ -1666,10 +1592,9 @@ impl Kql<'_> {
         value: (Term, Type),
         offset: u32,
         other: &Expr,
-        env: &Scope,
         row: &mut Row<'_>,
     ) -> Option<Expressed> {
-        let (other, _) = self.term(other, env, row);
+        let (other, _) = self.term(other, row);
         let windows = row.windows.as_mut()?;
         let first = windows.len() + 1;
         let (column, there) = (format!("window::{first}"), format!("window::{}", first + 1));
@@ -1680,10 +1605,9 @@ impl Kql<'_> {
                 Agg::Lead(of, offset)
             }
         };
-        let of = Aggregate::new(&column, same(value.0)).with("skip_missing", false);
+        let of = Aggregate::new(&column, same(value.0));
         windows.push((column.clone(), of, false));
-        let of = Aggregate::new(&there, same(Term::constant(Constant::Bool(true))))
-            .with("skip_missing", false);
+        let of = Aggregate::new(&there, same(Term::constant(Constant::Bool(true))));
         windows.push((there.clone(), of, false));
         let found = Predicate::present(Term::field(&there, None));
         Some(Expressed::Value(
@@ -1698,117 +1622,75 @@ impl Kql<'_> {
         name: &str,
         at: ByteSpan,
         args: &[Argument],
-        env: &Scope,
+        stands: &Stands,
         row: &Row<'_>,
     ) -> Expressed {
-        let Some((definition, scope)) = self.entered(name, args, None, env, row) else {
+        let Some(function) = self.entered(args, None, stands, row) else {
             return self.undefined(name, at);
         };
-        self.expanded(name, at, |kql| match definition.body() {
-            Some(LetValue::Expr(body)) => kql.expr(&body, &scope, &mut Row::nothing()),
-            Some(LetValue::TabularExpression(body)) => {
-                if let Some((term, ty)) = kql.value_of(&body, &scope, &mut Row::nothing()) {
+        self.expanded(name, at, |kql| match &function.body {
+            Body::Value(body) => kql.expr(body, &mut Row::nothing()),
+            Body::Table(body) => {
+                if let Some((term, ty)) = kql.value_of(body, &mut Row::nothing()) {
                     return Expressed::Value(term, ty);
                 }
-                let table = kql.tabular(&body, &scope);
+                let table = kql.tabular(body);
                 let made = kql.scalar(table);
                 made.unwrap_or_else(|| {
-                    let of = kql.lost(body.syntax(), "toscalar");
-                    of.at(kql.s.place(span(body.syntax())), kql.s.via())
+                    let of = kql.lost(body.at, "toscalar");
+                    of.at(kql.s.place(body.at), kql.s.via())
                 })
             }
-            _ => Expressed::Value(
+            Body::Nothing => Expressed::Value(
                 Term::boxed(Boxed::new(name, Why::Unsupported, vec![])),
                 Type::Unknown,
             ),
         })
     }
 
-    /// A function's definition with its parameters bound to arguments, and its
-    /// own `let`s after them.
-    pub(super) fn entered(
+    /// The function that a name stands for, with its parameters bound to the
+    /// arguments of a call and its own `let`s declared; none for a call that does
+    /// not fit. With `piped`, the table before `invoke` is its first argument.
+    pub(super) fn entered<'f>(
         &mut self,
-        name: &str,
         args: &[Argument],
         piped: Option<Table>,
-        env: &Scope,
+        stands: &'f Stands,
         row: &Row<'_>,
-    ) -> Option<(opentide_kql::ast::FunctionDefinition, Scope)> {
-        let Some(Bound::Function(definition, scope, place)) = env.find(name) else {
-            return None;
-        };
-        let place = *place;
-        let definition = definition.clone();
-        let mut inner = scope.clone();
-        let mut plain = args
-            .iter()
-            .filter(|a| !matches!(a, Argument::NamedArgument(_)));
+    ) -> Option<&'f Function> {
+        let (one, function) = stands.function()?;
+        let mut plain = args.iter().filter(|a| !matches!(a, Argument::Named(..)));
         let mut piped = piped;
-        let mut unread = Vec::new();
-        for parameter in definition.parameters() {
-            let parameter_name = name_of(&parameter.name()?);
+        let mut defaults = Vec::new();
+        // Given only when all are read: an argument may call the function too.
+        let mut given = Vec::new();
+        for parameter in &function.takes {
             if let Some(table) = piped.take() {
-                let argument = format!("argument::{}", self.number());
-                let argument = self.s.plan(&argument, table.plan, false);
-                let bound = Bound::Plan(argument, table.columns, table.open);
-                inner = Env::with(&parameter_name, bound, &inner);
+                given.push((parameter.number, self.rows_argument(table), None));
                 continue;
             }
-            let named = args.iter().find_map(|a| match a {
-                Argument::NamedArgument(n)
-                    if n.name().is_some_and(|t| name_of(&t) == parameter_name) =>
-                {
-                    n.value()
-                }
-                _ => None,
-            });
-            let given = match named {
-                Some(value) => Some(value),
-                None => match plain.next() {
-                    Some(Argument::Expr(value)) => Some(value.clone()),
-                    Some(_) => return None,
-                    None => parameter.default(),
-                },
-            };
-            let given = given?;
-            if !reads(&definition, &parameter_name) {
-                let because = "the function does not read this argument";
-                unread.push((span(given.syntax()), because));
+            let value = argument_for(parameter, args, &mut plain)?;
+            if let Some(default) = &parameter.default
+                && default.outer != value.outer
+            {
+                defaults.push(Ignored {
+                    at: default.at,
+                    outer: default.outer,
+                    because: "a call that gives this argument reads no default",
+                });
             }
-            if let Some(default) = parameter.default() {
-                let at = span(default.syntax());
-                if at != span(given.syntax()) {
-                    unread.push((at, "a call that gives this argument reads no default"));
-                }
-            }
-            let ty = parameter.r#type();
-            let bound = if ty.as_ref().is_some_and(|t| t.table_type().is_some()) {
-                let table = self.table_of(&given, env)?;
-                let argument = format!("argument::{}", self.number());
-                let argument = self.s.plan(&argument, table.plan, false);
-                Bound::Plan(argument, table.columns, table.open)
+            let held = if parameter.is_table {
+                let table = self.table_of(value)?;
+                self.rows_argument(table)
             } else {
-                let mut from = Row {
-                    columns: row.columns,
-                    open: row.open,
-                    side: row.side,
-                    windows: None,
-                    aggregates: None,
-                    search: None,
-                };
-                let (term, got) = self.term(&given, env, &mut from);
-                let to = ty
-                    .and_then(|t| t.name())
-                    .map_or(got, |t| Type::named(t.text()));
-                Bound::Value(self.converted(term, got, to), to)
+                self.value_argument(value, parameter.ty, row)
             };
-            inner = Env::with(&parameter_name, bound, &inner);
+            let ignored = (!parameter.is_read).then_some(value);
+            given.push((parameter.number, held, ignored));
         }
-        let known = |name: &str| {
-            (definition.parameters()).any(|p| p.name().is_some_and(|t| name_of(&t) == name))
-        };
+        let known = |name: &str| function.takes.iter().any(|p| p.name == name);
         let stray = args.iter().any(|a| match a {
-            Argument::NamedArgument(n) => n.name().is_none_or(|t| !known(&name_of(&t))),
+            Argument::Named(name, ..) => !known(name),
             _ => false,
         });
         if stray || plain.next().is_some() {
@@ -1816,34 +1698,161 @@ impl Kql<'_> {
             return None;
         }
         let depth = self.s.expansions() + 1;
-        for of in definition.let_statements() {
-            inner = self.bind(&of, &inner, depth);
+        for (number, held, ignored) in given {
+            let because = "the function does not read this argument";
+            match (ignored, &held) {
+                (Some(of), Held::Value(term, _)) => self.ignore(of, term, because),
+                (Some(of), Held::Rows(..)) => self.s.leave_out(of.outer, because),
+                (None, _) => {}
+            }
+            self.give(number, held);
         }
+        self.declare(&function.lets, depth);
         // Used only now: a call whose arguments do not fit reads no body.
-        self.uses(place);
-        for (at, because) in unread {
-            self.s.leave_out(at, because);
-        }
-        Some((definition, inner))
+        self.uses(one.at);
+        self.ignored.extend(defaults);
+        Some(function)
+    }
+
+    /// A table that a parameter is given, as a plan of its own.
+    fn rows_argument(&mut self, table: Table) -> Held {
+        let argument = format!("argument::{}", self.number());
+        let argument = self.s.plan(&argument, table.plan, false);
+        Held::Rows(argument, table.columns, table.open)
+    }
+
+    /// A value that a parameter is given, read in the rows of the call.
+    fn value_argument(&mut self, of: &Expr, to: Option<Type>, row: &Row<'_>) -> Held {
+        let mut from = Row {
+            columns: row.columns,
+            open: row.open,
+            side: row.side,
+            windows: None,
+            aggregates: None,
+            search: None,
+        };
+        let (term, got) = self.term(of, &mut from);
+        let to = to.unwrap_or(got);
+        Held::Value(self.converted(term, got, to), to)
     }
 }
 
-/// Whether a function names a parameter after its list of them. A call by its
-/// name is of a function, and a parameter is none.
-fn reads(of: &opentide_kql::ast::FunctionDefinition, parameter: &str) -> bool {
-    let mut all = of
-        .syntax()
-        .descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .filter(|token| !token.text().trim().is_empty())
-        .peekable();
-    let mut times = 0;
-    while let Some(token) = all.next() {
-        let called = (all.peek()).is_some_and(|t| t.kind() == opentide_kql::SyntaxKind::L_PAREN);
-        times += usize::from(!called && name_of(&token) == parameter);
+/// What a value has under a name, and nothing for a list: `get` alone would look
+/// in each of its elements, and `least` of one value is that value, but for a list
+/// of several, which it has none for.
+pub(super) fn member(of: Term, name: Term) -> Term {
+    Term::call("get", vec![Term::call("least", vec![of]), name])
+}
+
+/// The element of a list with a number.
+pub(super) fn nth(of: Term, number: Term) -> Term {
+    Term::call("get", vec![listed(of), number])
+}
+
+/// A value as the list it may be. A column that has a list of one reads as its
+/// element, so a call that is of a list makes it one again; no module can tell the
+/// two, and an array is what a query means that asks for its first element.
+fn listed(of: Term) -> Term {
+    if is_exact(of.draft()) {
+        of
+    } else {
+        whole_list(of)
     }
-    // The list itself has the name once.
-    times > 1
+}
+
+/// A list as it is, and any other value as a list of it.
+pub(super) fn whole_list(of: Term) -> Term {
+    Term::call("slice", vec![of, Term::constant(Constant::Int(0))])
+}
+
+/// The elements that `mv-apply` makes rows of: a list's, and of a bag one for each
+/// of its keys, none for an empty one. A column's bag may be a list of one that
+/// holds it, which is what a query of an event's arrays means: it is one element.
+pub(super) fn elements_of(of: Term) -> Term {
+    let empty = Predicate::test(
+        Term::call("to_json", vec![of.again()]),
+        Op::Eq(None),
+        vec![Term::text("{}")],
+        Truth::False,
+    );
+    let none = Term::constant(Constant::Json(list(Vec::new())));
+    if !is_exact(of.draft()) {
+        return Term::choose(vec![(empty, none)], Some(of));
+    }
+    // A bag has no element with a number, and nothing else has entries.
+    let first = Term::call("get", vec![of.again(), Term::constant(Constant::Int(0))]);
+    let entries = Term::call("entries", vec![of.again()]);
+    let entries = Term::call("coalesce", vec![entries, of.again()]);
+    Term::choose(
+        vec![(Predicate::present(first), of), (empty, none)],
+        Some(entries),
+    )
+}
+
+/// Whether a list of one is told from its element: what makes a list or takes a
+/// part of a value gives it as it is, and a column does not.
+fn is_exact(of: &Json) -> bool {
+    if let Some(cases) = under(of, "choose") {
+        let Is::List(cases) = &cases.kind else {
+            return false;
+        };
+        let given =
+            |case: &Json| matches!(&case.kind, Is::List(of) if of.last().is_some_and(is_exact));
+        return cases.iter().all(given) && under(of, "else").is_none_or(is_exact);
+    }
+    let Some(name) = under(of, "call") else {
+        return under(of, "const").is_some() || under(of, "box").is_some();
+    };
+    let Is::Str(name) = &name.kind else {
+        return false;
+    };
+    let args = match under(of, "args").map(|args| &args.kind) {
+        Some(Is::List(args)) => args.as_slice(),
+        _ => &[],
+    };
+    match name.as_str() {
+        "get" | "split" | "parse_json" | "list" | "slice" | "capture" => true,
+        // A text read as JSON, and itself where it is none: that is no list.
+        "coalesce" if args.first().is_some_and(|of| calls(of, "parse_json")) => true,
+        "coalesce" => args.iter().all(is_exact),
+        _ => false,
+    }
+}
+
+/// Whether a draft is a call of this function.
+fn calls(of: &Json, name: &str) -> bool {
+    matches!(under(of, "call").map(|of| &of.kind), Some(Is::Str(of)) if of == name)
+}
+
+/// What a call gives a parameter: the argument under its name, else the next
+/// without one, else its default.
+fn argument_for<'a>(
+    parameter: &'a Parameter,
+    args: &'a [Argument],
+    plain: &mut impl Iterator<Item = &'a Argument>,
+) -> Option<&'a Expr> {
+    let named = args.iter().find_map(|a| match a {
+        Argument::Named(name, value, _) if *name == parameter.name => value.as_ref(),
+        _ => None,
+    });
+    if named.is_some() {
+        return named;
+    }
+    match plain.next() {
+        Some(Argument::Of(value)) => Some(value),
+        Some(_) => None,
+        None => parameter.default.as_ref(),
+    }
+}
+
+/// What reads a parameter of the query that has no value.
+pub(super) fn unset(name: &str) -> Term {
+    let name = vec![BoxArgument::Of(Term::text(name))];
+    Term::boxed(Boxed::new(
+        "a parameter of the query",
+        Why::Unresolved,
+        name,
+    ))
 }
 
 /// The start of one bin of a width that Kusto counts from the year 1, the one

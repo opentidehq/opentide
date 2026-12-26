@@ -3,11 +3,6 @@
 //!
 //! Verus: out of scope (rule 1): tests
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "a module that is not read fails the test"
-)]
-
 use std::time::{Duration, Instant};
 
 use opentide_mir::read;
@@ -33,22 +28,32 @@ fn any_of(tests: &[String]) -> String {
     text
 }
 
-/// How long the shortest of three readings takes.
+/// How long one reading takes.
 fn cost(text: &str) -> Duration {
-    (0..3)
-        .map(|_| {
-            let begun = Instant::now();
-            assert!(read(text).is_ok());
-            begun.elapsed()
-        })
-        .min()
-        .unwrap()
+    let begun = Instant::now();
+    assert!(read(text).is_ok());
+    begun.elapsed()
+}
+
+/// The shortest readings of two texts, taken in turn until the second costs
+/// less than `times` the first. Another program can take the processor from
+/// any reading, so one slow reading says nothing; a cost that is really that
+/// high is that high in all of them.
+fn costs(few: &str, many: &str, times: u32) -> (Duration, Duration) {
+    let (mut first, mut second) = (cost(few), cost(many));
+    for _ in 0..20 {
+        if second < first * times {
+            break;
+        }
+        (first, second) = (first.min(cost(few)), second.min(cost(many)));
+    }
+    (first, second)
 }
 
 #[test]
 fn ten_times_the_open_values_cost_about_ten_times_as_much() {
     let of = |many: usize| any_of(&(0..many).map(|id| open(id, false)).collect::<Vec<_>>());
-    let (few, many) = (cost(&of(2_000)), cost(&of(20_000)));
+    let (few, many) = costs(&of(2_000), &of(20_000), 40);
     // Comparing each with all before it takes near 100 times as long; close
     // to linear is 10 to 14.
     assert!(many < few * 40, "{few:?} for 2,000, {many:?} for 20,000");
@@ -59,11 +64,11 @@ fn a_long_id_costs_its_length_and_not_once_for_each_other() {
     let mut tests: Vec<String> = (0..2_000)
         .map(|id| named(&format!("tag_{id:04}"), false))
         .collect();
-    let short = cost(&any_of(&tests));
+    let without = any_of(&tests);
     // It stands first and comes last, so half of the others are compared with
     // it one by one.
     tests[0] = named(&"z".repeat(100_000), false);
-    let long = cost(&any_of(&tests));
+    let (short, long) = costs(&without, &any_of(&tests), 20);
     // Reading it whole for each comparison takes near 100 times as long;
     // reading what both share takes less than twice.
     assert!(long < short * 20, "{short:?} without, {long:?} with it");

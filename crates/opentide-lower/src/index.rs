@@ -41,11 +41,11 @@ use crate::made::{
 use crate::pattern::views;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    alike, answer, asks, gives, lemma_all_tells, lemma_asks_worth, lemma_constant_worth,
-    lemma_known, lemma_literal_tells, lemma_one_of_tells, lemma_open_tells, lemma_plain_gives,
-    lemma_settle_tells, lemma_some_tells, lemma_tests_tell, lemma_text_worth, lemma_truth_tells,
-    lemma_type_gives, one_meets, one_of, plain, says_so, second, tells, tests, true_when,
-    type_said, value_in, worth,
+    alike, answer, asks, asks_of_event, gives, lemma_all_tells, lemma_asks_worth,
+    lemma_constant_worth, lemma_known, lemma_literal_tells, lemma_one_of_tells, lemma_open_tells,
+    lemma_plain_gives, lemma_settle_tells, lemma_some_tells, lemma_tests_tell, lemma_text_worth,
+    lemma_truth_tells, lemma_type_gives, one_meets, one_of, plain, says_so, second, tells, tests,
+    true_when, type_said, value_in, worth,
 };
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
@@ -155,6 +155,51 @@ pub fn pure(name: &str, args: Vec<Term>) -> Term {
                 call.args[i] matches means::Argument::Term(None, t) && says_term(given[i].formal(), t)) by {
                 assert(asked.args@[i] == Argument::Of(given[i]));
                 assert(argument_says(asked.args@[i], call.args[i]));
+            }
+        }
+    }
+    r
+}
+
+/// The same of a call of the event too, which is given each column by its name,
+/// and then the terms.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> asks_of_event(x, name@, args@),
+)]
+pub fn pure_of_event(name: &str, args: Vec<Term>) -> Term {
+    let mut all: Vec<Argument> = vec![Argument::Row];
+    proof_decl! { let ghost given = args@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == given,
+            all@ == seq![Argument::Row] + given.take(iter.index() as int).map_values(|one: Term| Argument::Of(one)),
+    ))]
+    for one in args {
+        proof_decl! { let ghost n = iter.index() as int; }
+        all.push(Argument::Of(one));
+        proof! {
+            assert(all@ =~= seq![Argument::Row] + given.take(n + 1).map_values(|one: Term| Argument::Of(one)));
+        }
+    }
+    proof! { assert(given.take(given.len() as int) =~= given); }
+    let mut of = Boxed::new(name, Why::Unsupported, all);
+    of.reads = Some(Depends::Args);
+    of.same_answer = Some(Repeats::Always);
+    of.on_failure = Some(OnFailure::Missing);
+    proof_decl! { let ghost asked = of; }
+    let r = Term::boxed(of);
+    proof! {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies asks_of_event(x, name@, given) by {
+            let call = x->Opaque_0;
+            assert(box_says(asked, call));
+            assert(asked.args@[0] == Argument::Row);
+            assert(argument_says(asked.args@[0], call.args[0]));
+            assert forall|i: int| 0 <= i < given.len() && plainly((#[trigger] given[i]).formal()) implies (
+                call.args[i + 1] matches means::Argument::Term(None, t) && says_term(given[i].formal(), t)) by {
+                assert(asked.args@[i + 1] == Argument::Of(given[i]));
+                assert(argument_says(asked.args@[i + 1], call.args[i + 1]));
             }
         }
     }

@@ -292,9 +292,9 @@ enforce = false
 opentide-cli = 1
 opentide-connectors = 1
 opentide-esql = 55
-opentide-falco = 17
+opentide-falco = 20
 opentide-kql = 9
-opentide-lower = 34
+opentide-lower = 44
 opentide-spl = 1
 
 # Source files of the verified crates that hold no proof and carry no
@@ -820,7 +820,6 @@ baseline = [
   "crates/opentide-lucene/src/carbon_black.rs",
   "crates/opentide-lucene/src/highlight.rs",
   "crates/opentide-lucene/src/lexer_as_before.rs",
-  "crates/opentide-lucene/src/lib.rs",
   "crates/opentide-lucene/src/syntax.rs",
   "crates/opentide-lucene/src/tree.rs",
   "crates/opentide-parse/src/ast.rs",
