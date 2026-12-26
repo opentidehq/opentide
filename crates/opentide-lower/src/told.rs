@@ -1853,6 +1853,38 @@ proof fn lemma_sorted_tied<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
     }
 }
 
+/// An order of `n` things holds each of their numbers once.
+proof fn lemma_is_order(s: Seq<int>, n: nat)
+    requires
+        is_order(s, n),
+    ensures
+        s.no_duplicates(),
+        forall|j: int| #[trigger] s.contains(j) <==> 0 <= j < n,
+{
+    assert forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s.len() && i != j implies s[i]
+        != s[j] by {
+        if i < j {
+            assert(s[i] != s[j]);
+        } else {
+            assert(s[j] != s[i]);
+        }
+    }
+    s.unique_seq_to_set();
+    let all = vstd::set_lib::set_int_range(0, n as int);
+    vstd::set_lib::lemma_int_range(0, n as int);
+    assert(s.to_set().subset_of(all)) by {
+        assert forall|x: int| #[trigger] s.to_set().contains(x) implies all.contains(x) by {
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
+            assert(0 <= s[i] < n);
+        }
+    }
+    vstd::set_lib::lemma_subset_equality(s.to_set(), all);
+    assert forall|j: int| #[trigger] s.contains(j) <==> 0 <= j < n by {
+        assert(s.contains(j) <==> s.to_set().contains(j));
+        assert(all.contains(j) <==> 0 <= j < n);
+    }
+}
+
 /// Where each of the numbers stands once among all rows, the rows in the picked
 /// order are that order.
 proof fn lemma_as_ordered(order: Seq<int>, len: nat)
