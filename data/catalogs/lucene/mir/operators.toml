@@ -18,7 +18,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-
 [[row]]
 of = "operator"
 names = ['field:text']
-code = "`eq` with each value the text stands for, `cidr` for a network, all the time a date names, and `word` for a field cut into words. A box for a field that holds others and for a name with a `*`."
+code = "`eq` with each value the text stands for, `cidr` for a network, all the time a date names, and `word` for a field cut into words. A box for a field that holds others and for a name with a `*`; for a text with a `*` in a `constant_keyword` field, where it is a wildcard; for a network that the index refuses (`/33`) in a field of addresses or of unknown type; for an address with `%`; for `now` and date maths beside a date where they are no end of a range; and for a hexadecimal number, `Infinity` and `NaN` beside a field with fractions."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
 
@@ -32,14 +32,14 @@ source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-
 [[row]]
 of = "operator"
 names = ['*', '?']
-code = "`present` for `*` alone and else `glob`. No other type than a text has patterns, and one finds nothing there. In a field cut into words, `word` or a `regex` of a word. A field of versions, which has patterns of its own, is not followed where nobody says it is one. A box there for one with `?`, and for Elasticsearch, which Kibana has cut patterns into words, for one that is more than a word. There a prefix (one `*`, at the end of a text) whose text has no word is no clause: `t:\\-* AND n:7` is `n:7`."
+code = "`present` for `*` alone and else `glob`. No other type than a text has patterns, and one finds nothing there. A pattern with no text, such as `?*`, is a box for a `wildcard` field, where the index finds an empty text by it. In a field cut into words, `word` or a `regex` of a word. A field of versions, which has patterns of its own, is not followed where nobody says it is one. A box there for one with `?`, and for Elasticsearch, which Kibana has cut patterns into words, for one that is more than a word. There a prefix (one `*`, at the end of a text) whose text has no word is no clause: `t:\\-* AND n:7` is `n:7`."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
 
 [[row]]
 of = "operator"
 names = ['/regexp/']
-code = "`regex` in the dialect of Lucene, of the whole value. One that Lucene refuses finds nothing, as does one of another type than a text. A box for a field cut into words, whose words it is asked of, for one that is too complex, and for Carbon Black."
+code = "`regex` in the dialect of Lucene, of the whole value, where `~` before an item is \"not\" that item. One that Lucene refuses finds nothing, as does one of a number, a date, an address or `true` and `false`. A box for a field cut into words, whose words it is asked of, for a field of versions, for one that is too complex, for one with both `(?` and `\"`, for an empty one or one with a `~` in a `wildcard` field, where the index finds nothing for most expressions with a `~`, and for Carbon Black."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
 
@@ -60,14 +60,14 @@ source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-
 [[row]]
 of = "operator"
 names = ['[ TO ]', '{ TO }']
-code = "The order of the values, both ends asked of one value; `*` is no end. Of addresses, versions and words a box. One with an end the type cannot have finds nothing; an empty text as an end is a box."
+code = "The order of the values, both ends asked of one value; `*` is no end. Of addresses, versions and words a box. One with an end the type cannot have finds nothing; an empty text as an end is a box. So is a range of a `wildcard` field with no upper end or an end that is not ASCII, and one with a network that the index refuses in a field of unknown type. A bound of one part in a field of unknown type (`v:<9`) leaves the `version` type open."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
 
 [[row]]
 of = "operator"
 names = ['>', '>=', '<', '<=']
-code = "A range with one end, for Elasticsearch and Graylog: also where the sign is escaped, and not within quotes. A `>` or `<` alone is a text. A date is its first moment beside `<` and `>=` and its last beside `>` and `<=`. For Carbon Black the sign is a character of the text."
+code = "A range with one end, for Elasticsearch and Graylog: also where the sign is escaped, and not within quotes. A `>` or `<` alone is a text. A date is its first moment beside `<` and `>=` and its last beside `>` and `<=`. It is a box where the range is. For Carbon Black the sign is a character of the text."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
 

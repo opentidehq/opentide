@@ -506,6 +506,11 @@ pub open spec fn sided(q: Asked, name: Text, v: Value, how: Kept, order: Order, 
 }
 
 /// Whether a text has no word: the analyzer leaves nothing of it.
+///
+/// `words_of` gives the words of a text whose every character is followed: those
+/// of ASCII, the Latin and Cyrillic letters before U+0530, a no-break space,
+/// dashes and curly double quotes. It gives none for any other, such as a Greek
+/// letter, `İ`, `ı`, `ſ`, `µ` or a letter of another script.
 pub open spec fn wordless(text: Text) -> bool {
     words_of(text) == Some(Seq::<Text>::empty())
 }
@@ -615,7 +620,9 @@ pub uninterp spec fn unsuffixed(text: Text) -> Text;
 /// Whether a text is "from `now`" or has date math in it.
 pub uninterp spec fn has_maths(text: Text) -> bool;
 
-/// How the index reads a text beside a date that is none as `date_in` has them.
+/// How the index reads a text beside a date that is none as `date_in` has them: a
+/// whole number is milliseconds. So is a number with a fraction, which is left
+/// to the index to read: `7.0` and `7.9` find the seventh millisecond.
 pub uninterp spec fn loose_in(text: Text) -> Loose;
 
 /// "The index reads a text as one of the field's type."
@@ -983,6 +990,7 @@ pub open spec fn grouped(body: Text) -> Option<Text> {
 }
 
 /// What Lucene does with an expression, in the release under Graylog or the one now.
+/// Both read `~` before an item as "not" that item, as the module does.
 pub uninterp spec fn taken(body: Text, old: bool) -> Taken;
 
 /// A text in lower case, as the index lowers an expression.
