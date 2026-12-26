@@ -7,6 +7,8 @@
 //! Verus: pending #5242
 
 mod expr;
+#[cfg(verus_keep_ghost)]
+mod meaning;
 mod outline;
 mod stats;
 pub(crate) mod value;
