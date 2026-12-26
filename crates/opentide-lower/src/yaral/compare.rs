@@ -1,11 +1,14 @@
 //! Comparisons, patterns, lists and Search's grouped fields.
 //!
+//! Proved: [`Compare::read`] keeps a comparison's sense, and
+//! [`Compare::swapped`] is it with its sides the other way round.
+//!
 //! Verus: pending #5246
-
 use std::slice;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Call, Kind, Part, Sign, Within};
+use vstd::prelude::*;
 
 use super::expr::{is_literal, regex_literal};
 use super::fields::{self, Raw};
@@ -16,6 +19,8 @@ use crate::form::{Choice, Constant, Op, Predicate, Term, Unknown, Value, list, o
 use crate::words::{As, Case, Dialect, Span, Truth};
 
 /// What a comparison's operator is, with its sense.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Compare {
     Eq,
@@ -26,8 +31,42 @@ pub(super) enum Compare {
     Ge,
 }
 
+verus! {
+
 impl Compare {
-    // unproved(pending #5246)
+    /// The sign that is written for it.
+    pub(super) open spec fn sign(self) -> Sign {
+        match self {
+            Compare::Eq => Sign::Eq,
+            Compare::Ne => Sign::Ne,
+            Compare::Lt => Sign::Lt,
+            Compare::Le => Sign::Le,
+            Compare::Gt => Sign::Gt,
+            Compare::Ge => Sign::Ge,
+        }
+    }
+
+    /// Whether two numbers pass it.
+    pub(super) open spec fn orders(self, a: int, b: int) -> bool {
+        match self {
+            Compare::Eq => a == b,
+            Compare::Ne => a != b,
+            Compare::Lt => a < b,
+            Compare::Le => a <= b,
+            Compare::Gt => a > b,
+            Compare::Ge => a >= b,
+        }
+    }
+}
+
+} // verus!
+#[verus_verify]
+impl Compare {
+    /// The comparison a written sign makes.
+    #[verus_spec(r =>
+        ensures
+            r.sign() == sign,
+    )]
     pub(super) const fn read(sign: Sign) -> Self {
         match sign {
             Sign::Eq => Self::Eq,
@@ -40,6 +79,10 @@ impl Compare {
     }
 
     /// The same comparison with its sides the other way round.
+    #[verus_spec(r =>
+        ensures
+            forall|a: int, b: int| #[trigger] r.orders(a, b) == self.orders(b, a),
+    )]
     pub(super) const fn swapped(self) -> Self {
         match self {
             Self::Lt => Self::Gt,

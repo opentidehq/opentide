@@ -728,7 +728,7 @@ pub open spec fn aggregate(name: Text) -> bool {
 /// The sort of what a function returns, by the pages' return types.
 pub open spec fn call_sort(name: Text) -> Sort {
     if {
-        ||| name.len() > 5 && name.take(5) == "math."@
+        ||| name.len() >= 5 && name.take(5) == "math."@
         ||| aggregate(name)
         ||| name == "arrays.length"@
         ||| name == "arrays.size"@
@@ -741,7 +741,10 @@ pub open spec fn call_sort(name: Text) -> Sort {
         ||| name == "cast.as_uint"@
         ||| name == "cast.as_bool"@
         ||| name == "strings.length"@
-        ||| name == "strings.count_substrings"@
+        ||| name
+            == "strings.count_substrings"@
+        // A date's text has no letters.
+        ||| name == "timestamp.get_date"@
         ||| name == "timestamp.get_day_of_week"@
         ||| name == "timestamp.get_hour"@
         ||| name == "timestamp.get_minute"@
@@ -877,17 +880,28 @@ pub open spec fn cased(t: Text) -> bool {
 /// The same of a pattern, in which a class of digits or of white space, and an
 /// escaped sign, are no letters.
 pub open spec fn pattern_cased(p: Text) -> bool
-    decreases p.len(),
+    decreases p.len(), 1nat,
 {
     if p.len() == 0 {
         false
-    } else if p[0] != '\\' {
-        is_alphabetic(p[0]) || pattern_cased(p.drop_first())
-    } else if p.len() == 1 {
-        false
+    } else if p[0] == '\\' {
+        escaped_cased(p.drop_first())
     } else {
-        (!"dDsSbBAznrtfv"@.contains(p[1]) && is_alphabetic(p[1])) || pattern_cased(p.skip(2))
+        is_alphabetic(p[0]) || pattern_cased(p.drop_first())
     }
+}
+
+/// The same behind a backslash.
+pub open spec fn escaped_cased(p: Text) -> bool
+    decreases p.len(), 0nat,
+{
+    p.len() > 0 && ((!class_escape(p[0]) && is_alphabetic(p[0])) || pattern_cased(p.drop_first()))
+}
+
+/// `\d`, `\s`, `\b` and their like.
+pub open spec fn class_escape(c: char) -> bool {
+    c == 'd' || c == 'D' || c == 's' || c == 'S' || c == 'b' || c == 'B' || c == 'A' || c == 'z'
+        || c == 'n' || c == 'r' || c == 't' || c == 'f' || c == 'v'
 }
 
 /// The case a comparison or a pattern of text is made in: "A rule compares text

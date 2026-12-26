@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Call, Kind, Part};
+use vstd::prelude::*;
 
 use super::fields::Source;
 use super::funcs::arguments;
@@ -17,7 +18,8 @@ use crate::form::{
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
 
 /// The functions that make one value of many rows.
-pub(super) const AGGREGATES: &[&str] = &[
+#[verus_verify]
+pub(super) const AGGREGATES: [&str; 18] = [
     "array",
     "array_distinct",
     "avg",
