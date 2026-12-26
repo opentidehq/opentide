@@ -110,6 +110,34 @@ pub(crate) fn distance(a: &Value, b: &Value) -> Option<Ratio> {
     }
 }
 
+/// Whether a limit is of the kind that the distance from this value has.
+#[verus_spec(r =>
+    ensures
+        r == formal::measures(value_of(*limit), value_of(*a)),
+)]
+pub(crate) fn measures(limit: &Value, a: &Value) -> bool {
+    match one(a) {
+        Value::Time(_) | Value::Duration(_) => matches!(one(limit), Value::Duration(_)),
+        Value::Int(_) | Value::Real(_) => matches!(one(limit), Value::Int(_) | Value::Real(_)),
+        _ => false,
+    }
+}
+
+/// How far the second value is from the first, for a limit to be held against:
+/// one of the other kind measures nothing.
+#[verus_spec(r =>
+    ensures
+        away_of(r) == formal::measured(value_of(*a), value_of(*b), value_of(*limit)),
+        r matches Some(r) ==> r.under.is() > 0,
+)]
+pub(crate) fn measured(a: &Value, b: &Value, limit: &Value) -> Option<Ratio> {
+    if measures(limit, a) {
+        distance(a, b)
+    } else {
+        None
+    }
+}
+
 /// How a distance stands to a limit.
 #[verus_spec(r =>
     ensures
@@ -200,20 +228,25 @@ fn past_whole(from: &Value, to: &Value, limit: &Value, edge: Option<Edge>) -> Op
     Some(apart > end || (apart == end && matches!(edge, Some(Edge::Splits))))
 }
 
-/// Whether a value is further from another than a limit that is there.
+/// Whether a value is further from another than a limit that is there and of
+/// its kind.
 #[verus_spec(r =>
     ensures
         r == formal_far(value_of(*from), value_of(*to), end_of(*limit), edge),
 )]
 pub(crate) fn far(from: &Value, to: &Value, limit: &Option<Value>, edge: Option<Edge>) -> bool {
-    if let Some(limit) = limit {
-        if let Some(past) = past_whole(from, to, limit, edge) {
-            return past;
-        }
+    let Some(limit) = limit else {
+        return false;
+    };
+    if !measures(limit, from) {
+        return false;
     }
-    match (distance(from, to), limit) {
-        (Some(away), Some(limit)) => past(away, limit, edge),
-        _ => false,
+    if let Some(past) = past_whole(from, to, limit, edge) {
+        return past;
+    }
+    match distance(from, to) {
+        Some(away) => past(away, limit, edge),
+        None => false,
     }
 }
 
