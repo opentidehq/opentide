@@ -16,7 +16,7 @@ use opentide_semantics::value::{Record, Text, Value, column, holds, one, place};
 use opentide_sigma::rule::{Correlation, Word as Named};
 use vstd::prelude::*;
 
-use super::super::super::correlated::{Hit, Rules, alike, finds_near, near, under};
+use super::super::super::correlated::{Hit, Rules, as_key, finds_near, near};
 use super::super::says::{
     all_lined_up, are_plans, are_tables, by_column, gives_occurrences, has_table,
     is_near_each_other, one_stops, rows_of, seen, time_column, times_of,
@@ -846,7 +846,7 @@ proof fn lemma_marks_rows(
         &&& opentide_semantics::value::in_order(marked[k].row)
         &&& forall|g: int|
             0 <= g < group.len() ==> seen(marked[k].row, by_column((#[trigger] group[g]).text@))
-                == alike(e, under(rules, *of.of, group[g], hits[one[0]]))
+                == as_key(e, rules, *of.of, group[g], hits[one[0]])
         &&& seen(marked[k].row, "sigma::first"@) == extreme(times_of(e, hits, one), false)
         &&& seen(marked[k].row, "sigma::last"@) == extreme(times_of(e, hits, one), true)
     } by {
@@ -864,7 +864,7 @@ proof fn lemma_marks_rows(
         assert forall|g: int| 0 <= g < group.len() implies seen(
             marked[k].row,
             by_column((#[trigger] group[g]).text@),
-        ) == alike(e, under(rules, *of.of, group[g], hits[one[0]])) by {
+        ) == as_key(e, rules, *of.of, group[g], hits[one[0]]) by {
             let j = choose|j: int|
                 0 <= j < keys.len() && (#[trigger] keys[j]).text@ == (#[trigger] group[g]).text@;
             lemma_marked_row(row, keys, group, says, j);

@@ -14,7 +14,7 @@ use opentide_sigma::rule::Word as Named;
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, alike, choice, holds_both_ends, in_order, is_grouped, occurs, on_a_grid, span,
+    Hit, Rules, as_key, choice, holds_both_ends, in_order, is_grouped, occurs, on_a_grid, span,
     together, under, when, within,
 };
 use super::super::are_once;
@@ -23,6 +23,7 @@ use super::super::says::{
 };
 use super::super::windows::drafted::lemma_span;
 use super::super::windows::frames::lemma_steps;
+use super::super::windows::totals::lemma_key_text;
 use super::frame::{frame_read, lemma_part, part_of};
 use super::node::texts_of;
 use crate::form::{Duration, Value as _};
@@ -173,7 +174,7 @@ pub(in super::super) proof fn lemma_find<T>(of: Seq<Seq<T>>, p: int) -> (found: 
 }
 
 /// The rules before stand before.
-proof fn lemma_off_below<T>(of: Seq<Seq<T>>, m: int, n: int)
+pub(in super::super) proof fn lemma_off_below<T>(of: Seq<Seq<T>>, m: int, n: int)
     requires
         0 <= m < n <= of.len(),
     ensures
@@ -257,14 +258,6 @@ spec fn frame_of(e: Env, hit: Hit, s: int) -> Value {
     }
 }
 
-/// A value that is compared is a text, or none.
-proof fn lemma_alike_is(e: Env, v: Value)
-    ensures
-        alike(e, v) is Str || alike(e, v) is Missing,
-        one(alike(e, v)) == alike(e, v),
-{
-}
-
 /// Where among the names of the correlation the key at `j` stands.
 pub(super) open spec fn at_group(
     of: opentide_sigma::rule::Correlation,
@@ -319,7 +312,7 @@ pub(super) open spec fn has_group(
 ) -> bool {
     forall|g: int|
         0 <= g < of.group_by@.len() ==> seen(row, by_column((#[trigger] of.group_by@[g]).text@))
-            == alike(e, under(rules, of, of.group_by@[g], hit))
+            == as_key(e, rules, of, of.group_by@[g], hit)
 }
 
 /// What is grouped by and what is keyed by are the same values.
@@ -357,7 +350,7 @@ pub(super) proof fn lemma_key_values(
                 hit,
             )[g] == key_of(keys, row)[at_key(of, keys, g)],
 {
-    hide(alike);
+    hide(as_key);
     hide(under);
     lemma_indexes(of, keys);
     let group = super::super::super::correlated::group_of(e, rules, of, hit);
@@ -371,7 +364,7 @@ pub(super) proof fn lemma_key_values(
         let g = at_group(of, keys, j);
         assert(of.group_by@[g] == *keys[j]);
         assert(seen(row, by_column(of.group_by@[g].text@)) == group[g]);
-        lemma_alike_is(e, under(rules, of, of.group_by@[g], hit));
+        lemma_key_text(e, rules, of, of.group_by@[g], hit);
     }
     assert forall|g: int| 0 <= g < of.group_by@.len() implies #[trigger] group[g] == values[at_key(
         of,
@@ -534,7 +527,7 @@ proof fn lemma_row(
         is_row(e, rules, of, keys, s, r, n, i, hits[n][i], tabs[n][i].row),
         has_group(e, rules, of, hits[n][i], tabs[n][i].row),
 {
-    hide(alike);
+    hide(as_key);
     hide(under);
     hide(has_group);
     hide(is_grouped);
@@ -1177,7 +1170,7 @@ pub(in super::super) open spec fn shows(
                 0 <= g < of.group_by@.len() ==> seen(
                     out[k].row,
                     "1."@ + by_column((#[trigger] of.group_by@[g]).text@),
-                ) == alike(e, under(rules, of, of.group_by@[g], hits[one[0]]))
+                ) == as_key(e, rules, of, of.group_by@[g], hits[one[0]])
             &&& seen(out[k].row, "first"@) == extreme(times_of(e, hits, one), false)
             &&& seen(out[k].row, "last"@) == extreme(times_of(e, hits, one), true)
         }
@@ -1301,12 +1294,15 @@ proof fn lemma_out_keys(
         at.len() == of.rules@.len(),
         0 <= g < of.group_by@.len(),
     ensures
-        seen(occurrence(s, r, at).row, "1."@ + by_column(of.group_by@[g].text@)) == alike(
+        seen(occurrence(s, r, at).row, "1."@ + by_column(of.group_by@[g].text@)) == as_key(
             e,
-            under(rules, of, of.group_by@[g], hits.flatten()[placed(tabs, at)[0]]),
+            rules,
+            of,
+            of.group_by@[g],
+            hits.flatten()[placed(tabs, at)[0]],
         ),
 {
-    hide(alike);
+    hide(as_key);
     hide(under);
     lemma_lined(e, rules, of, keys, s, r, tabs, hits);
     let c = by_column(of.group_by@[g].text@);
@@ -1383,7 +1379,7 @@ pub(in super::super) proof fn lemma_found(
             0 <= g < of.group_by@.len() ==> seen(
                 out[k].row,
                 "1."@ + by_column((#[trigger] of.group_by@[g]).text@),
-            ) == alike(e, under(rules, of, of.group_by@[g], all[one[0]]))
+            ) == as_key(e, rules, of, of.group_by@[g], all[one[0]])
         &&& seen(out[k].row, "first"@) == extreme(times_of(e, all, one), false)
         &&& seen(out[k].row, "last"@) == extreme(times_of(e, all, one), true)
         &&& extreme(times_of(e, all, one), false) is Time
@@ -1395,7 +1391,7 @@ pub(in super::super) proof fn lemma_found(
         assert forall|g: int| 0 <= g < of.group_by@.len() implies seen(
             out[k].row,
             "1."@ + by_column((#[trigger] of.group_by@[g]).text@),
-        ) == alike(e, under(rules, of, of.group_by@[g], all[found[k][0]])) by {
+        ) == as_key(e, rules, of, of.group_by@[g], all[found[k][0]]) by {
             lemma_out_keys(e, rules, of, keys, s, r, tabs, hits, at[k], g);
         }
     }

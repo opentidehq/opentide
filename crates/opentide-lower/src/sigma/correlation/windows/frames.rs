@@ -12,18 +12,18 @@ use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, alike, as_a_number, choice, counted_for, fields_of, group_of, holds_both_ends,
+    Hit, Rules, as_a_number, as_counted, as_key, choice, counted_for, fields_of, group_of, holds_both_ends,
     is_grouped, near, numbers, on_a_grid, percent, read_for, span, under, value_below, when,
 };
 use super::super::are_once;
 use super::super::says::{
     all_prepared, by_column, has_all_numbers, has_numbers, is_first, read_column, reading,
-    same_fields, seen, time_column, value_column,
+    same_but_made, seen, time_column, value_column,
 };
 use super::can_count;
 use super::rows::{Count, How, Says, count_name, distinct_plan, fixed_name, plan_of, read_of};
 use super::totals::{
-    counted_value, fresh, kept, lemma_a_number, lemma_aggregated, lemma_alike_text,
+    counted_value, fresh, kept, lemma_a_number, lemma_aggregated, lemma_counted_text, lemma_key_text,
     lemma_as_a_number, lemma_first_of, lemma_fresh_names, lemma_in_order_over, lemma_kept_field,
     lemma_kept_own, lemma_names_once, lemma_seen_kept, lemma_seen_new, plain_number, reads_as,
 };
@@ -219,11 +219,14 @@ proof fn lemma_key_at(
         }),
 {
     let h = hits[i];
-    assert(seen(rows[i].row, by_column(of.group_by@[g].text@)) == alike(
+    assert(seen(rows[i].row, by_column(of.group_by@[g].text@)) == as_key(
         e,
-        under(rules, of, of.group_by@[g], h),
+        rules,
+        of,
+        of.group_by@[g],
+        h,
     ));
-    lemma_alike_text(e, under(rules, of, of.group_by@[g], h));
+    lemma_key_text(e, rules, of, of.group_by@[g], h);
 }
 
 /// The place in the group of the field that a key is of.
@@ -674,13 +677,13 @@ proof fn lemma_of_field(
             super::super::super::correlated::how_many(
                 hits,
                 order,
-                |hit: Hit| alike(e, under(rules, of, fields_of(of)[k], hit)),
+                |hit: Hit| as_counted(e, rules, of, fields_of(of)[k], hit),
             ),
         ),
 {
     let name = fields_of(of)[k];
     let says = Says::Column(value_column(name.text@));
-    let value = |hit: Hit| alike(e, under(rules, of, name, hit));
+    let value = |hit: Hit| as_counted(e, rules, of, name, hit);
     assert forall|t: int| 0 <= t < order.len() implies #[trigger] every_of(says, rows, order)[t]
         == value(hits[order[t]]) by {
         lemma_field_value(e, rules, of, hits, rows, order[t], k);
@@ -914,7 +917,7 @@ proof fn lemma_field_value(
             let v = (read_of(Says::Column(value_column(name.text@))))(rows[i].row);
             &&& one(v) == v
             &&& v == if of.kind->0.text@ == "value_count"@ {
-                alike(e, under(rules, of, name, hits[i]))
+                as_counted(e, rules, of, name, hits[i])
             } else {
                 as_a_number(e, under(rules, of, name, hits[i]))
             }
@@ -963,14 +966,14 @@ proof fn lemma_combined(
     let fields = fields_of(of);
     let names = super::rows::column_names(fields);
     let under_them = super::rows::under_names(names, rows[i].row);
-    let all = fields.map_values(|name: Word| alike(e, under(rules, of, name, hits[i])));
+    let all = fields.map_values(|name: Word| as_counted(e, rules, of, name, hits[i]));
     assert forall|k: int| 0 <= k < fields.len() implies #[trigger] under_them[k] == all[k] by {
         lemma_field_value(e, rules, of, hits, rows, i, k);
     }
     assert(under_them =~= all);
     assert forall|k: int| 0 <= k < fields.len() implies (#[trigger] all[k]) is Str
         || all[k] is Missing by {
-        lemma_alike_text(e, under(rules, of, fields[k], hits[i]));
+        lemma_counted_text(e, rules, of, fields[k], hits[i]);
     }
     if absent {
         letters!["="];
@@ -2082,12 +2085,12 @@ pub(super) proof fn lemma_two_windows(
         let i = #[trigger] which[k];
         &&& out2[k].behind == rows[i].behind
         &&& opentide_semantics::value::in_order(out2[k].row)
-        &&& same_fields(rows[i].row, out2[k].row)
+        &&& same_but_made(rows[i].row, out2[k].row)
         &&& has_numbers(e, rules, of, hits, i, out2[k].row, names)
     } by {
         let i = which[k];
         assert(has_row(e, rules, of, inner, hits, rows, which[k], out2[k], names));
-        assert forall|name: Text| !super::super::says::is_own(name) implies #[trigger] seen(
+        assert forall|name: Text| !super::super::says::is_made(name) implies #[trigger] seen(
             rows[i].row,
             name,
         ) == seen(out2[k].row, name) by {
@@ -2261,13 +2264,13 @@ proof fn lemma_marked_fields(e: Env, tc: Text, before: Record, row: Record)
         forall|name: Text| kept(name) ==> #[trigger] seen(row, name) == seen(before, name),
     ensures
         opentide_semantics::value::in_order(over(row, marks(e, tc, row))),
-        same_fields(before, over(row, marks(e, tc, row))),
+        same_but_made(before, over(row, marks(e, tc, row))),
 {
     let cols = marks(e, tc, row);
     let row3 = over(row, cols);
     lemma_marks(e, tc, row);
     lemma_in_order_over(row, cols);
-    assert forall|name: Text| !super::super::says::is_own(name) implies #[trigger] seen(
+    assert forall|name: Text| !super::super::says::is_made(name) implies #[trigger] seen(
         before,
         name,
     ) == seen(row3, name) by {
@@ -2333,7 +2336,7 @@ proof fn lemma_marked_times(
         ({
             let row3 = over(t.row, marks(e, time_column(rules, of), t.row));
             &&& opentide_semantics::value::in_order(row3)
-            &&& same_fields(rows[i].row, row3)
+            &&& same_but_made(rows[i].row, row3)
             &&& super::super::says::is_marked(e, rules, of, hits, i, row3)
         }),
 {
@@ -2349,12 +2352,15 @@ proof fn lemma_marked_times(
     assert forall|g: int| 0 <= g < of.group_by@.len() implies seen(
         row3,
         by_column((#[trigger] of.group_by@[g]).text@),
-    ) == alike(e, under(rules, of, of.group_by@[g], hits[i])) by {
+    ) == as_key(e, rules, of, of.group_by@[g], hits[i]) by {
         let field = of.group_by@[g].text@;
         lemma_marked_key(e, tc, before, row, field);
-        assert(seen(before, by_column(field)) == alike(
+        assert(seen(before, by_column(field)) == as_key(
             e,
-            under(rules, of, of.group_by@[g], hits[i]),
+            rules,
+            of,
+            of.group_by@[g],
+            hits[i],
         )) by {
             reveal(all_prepared);
             let h = hits[i];
@@ -2421,7 +2427,7 @@ pub proof fn lemma_marked_rows(
         let i = #[trigger] which[k];
         &&& made[k].behind == rows[i].behind
         &&& opentide_semantics::value::in_order(made[k].row)
-        &&& same_fields(rows[i].row, made[k].row)
+        &&& same_but_made(rows[i].row, made[k].row)
         &&& has_numbers(e, rules, of, hits, i, made[k].row, names)
         &&& super::super::says::is_marked(e, rules, of, hits, i, made[k].row)
     } by {

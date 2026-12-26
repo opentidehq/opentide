@@ -8,18 +8,19 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::test::test;
-use opentide_semantics::value::{Order, Record, Text, Value, numbers, scaled, two_to};
+use opentide_semantics::value::{Order, Record, Text, Value, key, keys, numbers, scaled, two_to};
 use opentide_semantics::words::{Case, Elements, Quantor};
 use opentide_sigma::rule::{Correlation, Scalar, Threshold, Value as Written, Word};
 use vstd::prelude::*;
 
-use super::super::super::correlated::{choice, compares, is_compared, meets, meets_all};
+use super::super::super::correlated::{choice, compares, fields_of, is_compared, meets, meets_all};
 use super::super::super::meaning::number_of;
-use super::super::names_of;
 use super::super::says::{
-    can_compare, gives_what_passes, has_what_passes, is_a_number, keeps, passes, read_column,
-    reading, readings, seen,
+    can_compare, gives_firsts, gives_what_passes, has_firsts, has_what_passes, is_a_number,
+    is_first_row, is_numbered, keeps, keeps_first, nth_column, passes, read_column, reading,
+    readings, seen,
 };
+use super::super::{are_once, names_of};
 use crate::form::{Op, Predicate, Term, Value as _};
 use crate::made::{
     Reads as _, compares as is_test, each, each_says, lemma_plain_options, lemma_test, lemma_usual,
@@ -47,12 +48,17 @@ pub(super) open spec fn anything() -> May {
 /// Whether a predicate is true exactly when the value of a column meets a comparison, where that
 /// value is a number or missing.
 pub(super) open spec fn compared(of: Predicate, name: Text, c: (Word, Written)) -> bool {
+    compared_to(of, name, c.0.text@, c.1.of)
+}
+
+/// The same of a comparison that the condition need not have.
+pub(super) open spec fn compared_to(of: Predicate, name: Text, op: Text, than: Scalar) -> bool {
     forall|w: World, at: Scope|
         is_a_number(seen(at.row, name)) ==> #[trigger] may_be(
             w,
             of,
             at,
-            settled(meets(seen(at.row, name), c.0.text@, c.1.of)),
+            settled(meets(seen(at.row, name), op, than)),
         )
 }
 
@@ -456,27 +462,27 @@ pub(super) proof fn lemma_compared_so(
     values: Seq<Term>,
     negated: bool,
     column: Text,
-    c: (Word, Written),
+    word: Text,
+    than: Scalar,
 )
     requires
-        read_as(c.0.text@, op, negated),
+        read_as(word, op, negated),
         is_test(first, field.formal(), op, each(values), Truth::Unknown.formal()),
         negated ==> put_in(first, "negated"@, formal::Json::Bool(true), made.formal()),
         !negated ==> made.formal() == first,
         forall|x: means::Term| #[trigger]
             says_term(field.formal(), x) ==> x == means::Term::Field(column, None),
         values.len() == 1,
-        c.1.of is Int || c.1.of is Real,
-        forall|w: World, at: Scope| #[trigger] worth(w, values[0], at, number_of(c.1.of)),
+        than is Int || than is Real,
+        forall|w: World, at: Scope| #[trigger] worth(w, values[0], at, number_of(than)),
     ensures
-        compared(made, column, c),
+        compared_to(made, column, word, than),
 {
-    let than = c.1.of;
     assert forall|w: World, at: Scope| is_a_number(seen(at.row, column)) implies #[trigger] may_be(
         w,
         made,
         at,
-        settled(meets(seen(at.row, column), c.0.text@, than)),
+        settled(meets(seen(at.row, column), word, than)),
     ) by {
         let v = seen(at.row, column);
         let n = number_of(than);
@@ -484,7 +490,7 @@ pub(super) proof fn lemma_compared_so(
             w,
             p,
             at,
-            settled(meets(v, c.0.text@, than)),
+            settled(meets(v, word, than)),
         ) by {
             Truth::Unknown.lemma_reads();
             if negated {
@@ -532,13 +538,13 @@ pub(super) proof fn lemma_compared_so(
                 worths[i],
             ) by {}
             lemma_test_comes(w, t, at, v, worths);
-            lemma_verdict(w, t, v, c.0.text@, op, negated, than);
+            lemma_verdict(w, t, v, word, op, negated, than);
             lemma_wider(
                 w,
                 p,
                 at,
                 only(test(w.env, w.module.tokenizers, t, v, worths)),
-                settled(meets(v, c.0.text@, than)),
+                settled(meets(v, word, than)),
             );
         }
     }
@@ -704,6 +710,157 @@ pub(super) proof fn lemma_what_passes(
                 }
             },
         }
+    }
+}
+
+/// The number of an element is the first one's where it equals 0.
+proof fn lemma_is_zero(n: int)
+    ensures
+        meets(Value::Int(n), "eq"@, Scalar::Int(0)) <==> n == 0,
+{
+    reveal_strlit("gt");
+    reveal_strlit("gte");
+    reveal_strlit("lt");
+    reveal_strlit("lte");
+    reveal_strlit("eq");
+    reveal_with_fuel(key, 2);
+    reveal(keys);
+}
+
+/// `all` of the tests is true exactly for a row of the first element of each field.
+proof fn lemma_first_tests(
+    of: Correlation,
+    fields: Seq<&Word>,
+    tests: Seq<Predicate>,
+    condition: means::Predicate,
+    w: World,
+    here: Scope,
+)
+    requires
+        are_once(fields, fields_of(of)),
+        tests.len() == fields.len(),
+        forall|i: int|
+            0 <= i < tests.len() ==> compared_to(
+                #[trigger] tests[i],
+                nth_column(fields[i].text@),
+                "eq"@,
+                Scalar::Int(0),
+            ),
+        condition matches means::Predicate::All(ps) && each_says(tests, ps),
+        is_numbered(of, here.row),
+    ensures
+        comes_to(w, condition, here, settled(is_first_row(of, here.row))),
+{
+    let ps = condition->All_0;
+    let hold = Seq::new(
+        fields.len(),
+        |i: int| seen(here.row, nth_column(fields[i].text@)) == Value::Int(0),
+    );
+    assert forall|i: int| 0 <= i < ps.len() implies crate::told::tells(
+        w,
+        #[trigger] ps[i],
+        here,
+        hold[i],
+    ) by {
+        let name = nth_column(fields[i].text@);
+        assert(fields_of(of).contains(*fields[i]));
+        let k = choose|k: int| 0 <= k < fields_of(of).len() && fields_of(of)[k] == *fields[i];
+        let v = seen(here.row, name);
+        assert(seen(here.row, nth_column(fields_of(of)[k].text@)) is Int);
+        lemma_is_zero(v->Int_0);
+        assert(compared_to(tests[i], name, "eq"@, Scalar::Int(0)));
+        assert(is_a_number(v));
+        assert(may_be(w, tests[i], here, settled(meets(v, "eq"@, Scalar::Int(0)))));
+        assert(says(tests[i].formal(), ps[i]));
+        lemma_settled(w, ps[i], here, hold[i]);
+    }
+    lemma_all_tells(w, ps, here, hold);
+    assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) <==> is_first_row(of, here.row)) by {
+        if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+            assert forall|k: int| 0 <= k < fields_of(of).len() implies seen(
+                here.row,
+                nth_column((#[trigger] fields_of(of)[k]).text@),
+            ) == Value::Int(0) by {
+                let i = choose|i: int|
+                    0 <= i < fields.len() && (#[trigger] fields[i]).text@ == (#[trigger] fields_of(
+                        of,
+                    )[k]).text@;
+                assert(hold[i]);
+            }
+        }
+        if is_first_row(of, here.row) {
+            assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
+                assert(fields_of(of).contains(*fields[i]));
+                let k = choose|k: int|
+                    0 <= k < fields_of(of).len() && fields_of(of)[k] == *fields[i];
+                assert(seen(here.row, nth_column(fields_of(of)[k].text@)) == Value::Int(0));
+            }
+        }
+    }
+    lemma_settled(w, condition, here, is_first_row(of, here.row));
+}
+
+/// A filter with these tests keeps the rows of the first element.
+pub(super) proof fn lemma_firsts(
+    of: Correlation,
+    fields: Seq<&Word>,
+    tests: Seq<Predicate>,
+    q: means::Plan,
+    p: means::Plan,
+)
+    requires
+        are_once(fields, fields_of(of)),
+        tests.len() == fields.len(),
+        forall|i: int|
+            0 <= i < tests.len() ==> compared_to(
+                #[trigger] tests[i],
+                nth_column(fields[i].text@),
+                "eq"@,
+                Scalar::Int(0),
+            ),
+        p matches means::Plan::Filter { input, condition } && *input == q && (
+        condition matches means::Predicate::All(ps) && each_says(tests, ps)),
+    ensures
+        gives_firsts(of, q, p),
+{
+    let condition = p->Filter_condition;
+    assert forall|w: World, at: Scope| has_firsts(of, w, q, #[trigger] table(w, p, at)) by {
+        let may = |row: Record|
+            if is_numbered(of, row) {
+                settled(is_first_row(of, row))
+            } else {
+                anything()
+            };
+        assert forall|here: Scope| #[trigger] comes_to(w, condition, here, may(here.row)) by {
+            if is_numbered(of, here.row) {
+                lemma_first_tests(of, fields, tests, condition, w, here);
+            } else {
+                lemma_anything(w, condition, here);
+            }
+        }
+        lemma_filter_comes(w, p, at, may);
+        let below = at.part(0);
+        if let Ok(rows) = table(w, q, below) {
+            if forall|i: int| 0 <= i < rows.len() ==> is_numbered(of, (#[trigger] rows[i]).row) {
+                let said = crate::told::exact::heard(w, condition, at.part(9), rows);
+                let keep = |i: int| is_first_row(of, rows[i].row);
+                assert forall|k: int| 0 <= k < rows.len() implies (#[trigger] said[k] matches Ok(t)
+                    && (t is True <==> keep(k))) by {
+                    assert(is_numbered(of, rows[k].row));
+                    assert(may(rows[k].row)(said[k]));
+                }
+                lemma_sifted_keeps(rows, said, keep);
+                let kept = kept_places(rows.len(), keep);
+                let out = kept.map_values(|i: int| rows[i]);
+                assert(table(w, p, at) == Ok::<Table, Stop>(out));
+                assert forall|i: int| #[trigger] kept.contains(i) <==> 0 <= i < rows.len()
+                    && is_first_row(of, rows[i].row) by {
+                    assert(kept.contains(i) <==> 0 <= i < rows.len() && keep(i));
+                }
+                assert(keeps_first(of, rows, out, kept));
+            }
+        }
+        assert(table(w, q, below) == table(w, q, below));
     }
 }
 

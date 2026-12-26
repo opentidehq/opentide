@@ -65,12 +65,12 @@ verus! {
 
 // ---- what the columns are to read ----
 /// Whether a term, however the definition reads it, reads this of a row.
-pub(super) open spec fn reads_term(w: World, of: Term, says: spec_fn(Record) -> Means) -> bool {
+pub(in super::super) open spec fn reads_term(w: World, of: Term, says: spec_fn(Record) -> Means) -> bool {
     forall|x: means::Term| #[trigger] says_term(of.formal(), x) ==> reads_row(w, x, says)
 }
 
 /// What a name of the correlation is in a row of the rule at place `n`.
-pub(super) open spec fn under_row(
+pub(in super::super) open spec fn under_row(
     rules: correlated::Rules,
     of: Correlation,
     name: Word,
@@ -80,28 +80,28 @@ pub(super) open spec fn under_row(
 }
 
 /// The same as it is compared.
-pub(super) open spec fn alike_read(e: Env, says: spec_fn(Record) -> Means) -> spec_fn(
+pub(in super::super) open spec fn alike_read(e: Env, says: spec_fn(Record) -> Means) -> spec_fn(
     Record,
 ) -> Means {
     |row: Record| alike(e, says(row))
 }
 
 /// The same as a number, where the product reads it as one.
-pub(super) open spec fn number_read(e: Env, says: spec_fn(Record) -> Means) -> spec_fn(
+pub(in super::super) open spec fn number_read(e: Env, says: spec_fn(Record) -> Means) -> spec_fn(
     Record,
 ) -> Means {
     |row: Record| as_a_number(e, says(row))
 }
 
 /// The same as a number, also where it is a text.
-pub(super) open spec fn any_number_read(says: spec_fn(Record) -> Means) -> spec_fn(
+pub(in super::super) open spec fn any_number_read(says: spec_fn(Record) -> Means) -> spec_fn(
     Record,
 ) -> Means {
     |row: Record| read_as_number(says(row))
 }
 
 /// The same as the condition counts it.
-pub(super) open spec fn field_read(
+pub(in super::super) open spec fn field_read(
     e: Env,
     of: Correlation,
     says: spec_fn(Record) -> Means,
@@ -114,12 +114,12 @@ pub(super) open spec fn field_read(
 }
 
 /// The number of a rule.
-pub(super) open spec fn rule_read(n: int) -> spec_fn(Record) -> Means {
+pub(in super::super) open spec fn rule_read(n: int) -> spec_fn(Record) -> Means {
     |row: Record| Means::Int(n)
 }
 
 /// When a row of the rule at place `n` was.
-pub(super) open spec fn time_read(
+pub(in super::super) open spec fn time_read(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -129,7 +129,7 @@ pub(super) open spec fn time_read(
 }
 
 /// The names of the columns that are set, in their order.
-pub(super) open spec fn names_set(
+pub(in super::super) open spec fn names_set(
     rules: correlated::Rules,
     of: Correlation,
     keys: Seq<&Word>,
@@ -150,7 +150,7 @@ pub(super) open spec fn names_set(
 }
 
 /// What each of them reads of a row.
-pub(super) open spec fn readings(
+pub(in super::super) open spec fn readings(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -173,7 +173,7 @@ pub(super) open spec fn readings(
 }
 
 /// Whether the column at place `k` is the one that is to be there.
-pub(super) open spec fn right_at(
+pub(in super::super) open spec fn right_at(
     rules: correlated::Rules,
     of: Correlation,
     keys: Seq<&Word>,
@@ -188,7 +188,7 @@ pub(super) open spec fn right_at(
 }
 
 /// Whether the columns that are set are those that are to be.
-pub(super) open spec fn sets_right(
+pub(in super::super) open spec fn sets_right(
     rules: correlated::Rules,
     of: Correlation,
     keys: Seq<&Word>,
@@ -202,7 +202,7 @@ pub(super) open spec fn sets_right(
 }
 
 /// Whether a name of the correlation is a field in what the rule at place `n` finds.
-pub(super) open spec fn is_there(
+pub(in super::super) open spec fn is_there(
     rules: correlated::Rules,
     of: Correlation,
     name: Word,
@@ -212,7 +212,7 @@ pub(super) open spec fn is_there(
 }
 
 /// Whether each of some is.
-pub(super) open spec fn all_there(
+pub(in super::super) open spec fn all_there(
     rules: correlated::Rules,
     of: Correlation,
     names: Seq<&Word>,
@@ -223,7 +223,7 @@ pub(super) open spec fn all_there(
 
 /// Whether a draft is of a plan that has the rows of another one with the columns of the rule at
 /// place `n`.
-pub(super) open spec fn given_right(
+pub(in super::super) open spec fn given_right(
     rules: correlated::Rules,
     of: Correlation,
     from: formal::Json,
@@ -237,7 +237,7 @@ pub(super) open spec fn given_right(
 
 // ---- the names, each once by its text ----
 /// What is a field at one rule for the words that are read once is for all the words.
-pub(super) proof fn lemma_all_there(
+pub(in super::super) proof fn lemma_all_there(
     rules: correlated::Rules,
     of: Correlation,
     once: Seq<&Word>,
@@ -271,7 +271,7 @@ pub(super) proof fn lemma_all_there(
 }
 
 /// And where that holds at each rule, all the words are fields.
-pub(super) proof fn lemma_fields(
+pub(in super::super) proof fn lemma_fields(
     rules: correlated::Rules,
     of: Correlation,
     once: Seq<&Word>,
@@ -316,7 +316,7 @@ pub(super) proof fn lemma_fields(
 
 // ---- what a term reads ----
 /// A term that has a value at each place reads it.
-pub(super) proof fn lemma_rows_read(w: World, x: means::Term, says: spec_fn(Record) -> Means)
+pub(in super::super) proof fn lemma_rows_read(w: World, x: means::Term, says: spec_fn(Record) -> Means)
     requires
         forall|at: Scope| #[trigger] term(w, x, at) == Ok::<Means, Stop>(says(at.row)),
     ensures
@@ -335,7 +335,7 @@ pub(super) proof fn lemma_rows_read(w: World, x: means::Term, says: spec_fn(Reco
 }
 
 /// Readings that agree on every row are one for a term.
-pub(super) proof fn lemma_same_reading(
+pub(in super::super) proof fn lemma_same_reading(
     w: World,
     x: means::Term,
     a: spec_fn(Record) -> Means,
@@ -355,7 +355,7 @@ pub(super) proof fn lemma_same_reading(
 }
 
 /// A call of one argument.
-pub(super) proof fn lemma_call_one(
+pub(in super::super) proof fn lemma_call_one(
     w: World,
     f: means::Function,
     a: means::Term,
@@ -385,7 +385,7 @@ pub(super) proof fn lemma_call_one(
 }
 
 /// And of two.
-pub(super) proof fn lemma_call_two(
+pub(in super::super) proof fn lemma_call_two(
     w: World,
     f: means::Function,
     a: means::Term,
@@ -420,7 +420,7 @@ pub(super) proof fn lemma_call_two(
 }
 
 /// What a value is when it is converted: a list of several is nothing.
-pub(super) open spec fn converted(v: Means, to: Kind, how: Fraction) -> Means {
+pub(in super::super) open spec fn converted(v: Means, to: Kind, how: Fraction) -> Means {
     match one(v) {
         Means::List(_) => Means::Missing,
         v => cast(v, to, None, how),
@@ -428,7 +428,7 @@ pub(super) open spec fn converted(v: Means, to: Kind, how: Fraction) -> Means {
 }
 
 /// The same of what a reading gives.
-pub(super) open spec fn converted_read(
+pub(in super::super) open spec fn converted_read(
     says: spec_fn(Record) -> Means,
     to: Kind,
     how: Fraction,
@@ -437,12 +437,12 @@ pub(super) open spec fn converted_read(
 }
 
 /// The kind of a text.
-pub(super) open spec fn means_str() -> Kind {
+pub(in super::super) open spec fn means_str() -> Kind {
     Kind::Str
 }
 
 /// A conversion to a text or a number gives no list.
-pub(super) proof fn lemma_no_list(v: Means, to: Kind, how: Fraction)
+pub(in super::super) proof fn lemma_no_list(v: Means, to: Kind, how: Fraction)
     requires
         to is Str || to is Int || to is Real,
     ensures
@@ -453,7 +453,7 @@ pub(super) proof fn lemma_no_list(v: Means, to: Kind, how: Fraction)
 }
 
 /// How `cast` of one value is called.
-pub(super) proof fn lemma_cast_value(
+pub(in super::super) proof fn lemma_cast_value(
     e: Env,
     v: Means,
     to: Kind,
@@ -495,7 +495,7 @@ pub(super) proof fn lemma_cast_value(
 }
 
 /// How a call with its options is read.
-pub(super) open spec fn called(
+pub(in super::super) open spec fn called(
     name: Text,
     args: formal::Json,
     more: Seq<(Text, formal::Json)>,
@@ -504,7 +504,7 @@ pub(super) open spec fn called(
 }
 
 /// What a call with options is read as, but for which function it is.
-pub(super) proof fn lemma_read_call(
+pub(in super::super) proof fn lemma_read_call(
     name: Text,
     args: formal::Json,
     more: Seq<(Text, formal::Json)>,
@@ -554,7 +554,7 @@ pub(super) proof fn lemma_read_call(
 }
 
 /// The options of a conversion.
-pub(super) open spec fn cast_options(to: Kind, how: Fraction) -> Seq<(Text, formal::Json)> {
+pub(in super::super) open spec fn cast_options(to: Kind, how: Fraction) -> Seq<(Text, formal::Json)> {
     if how is Missing {
         seq![("to"@, to.formal()), ("fraction"@, formal::Json::Str("missing"@))]
     } else {
@@ -563,7 +563,7 @@ pub(super) open spec fn cast_options(to: Kind, how: Fraction) -> Seq<(Text, form
 }
 
 /// A `cast` of a term reads the conversion of what that reads.
-pub(super) proof fn lemma_cast(
+pub(in super::super) proof fn lemma_cast(
     w: World,
     of: formal::Json,
     more: Seq<(Text, formal::Json)>,
@@ -637,7 +637,7 @@ pub(super) proof fn lemma_cast(
 }
 
 /// `coalesce` takes its argument as it is.
-pub(super) proof fn lemma_coalesce_named(args: formal::Json, f: means::Function)
+pub(in super::super) proof fn lemma_coalesce_named(args: formal::Json, f: means::Function)
     requires
         says_function(call_json("coalesce"@, args), f),
     ensures
@@ -658,7 +658,7 @@ pub(super) proof fn lemma_coalesce_named(args: formal::Json, f: means::Function)
 }
 
 /// The first of two numbers that is one.
-pub(super) open spec fn first_there(a: Means, b: Means) -> Means {
+pub(in super::super) open spec fn first_there(a: Means, b: Means) -> Means {
     if a is Missing {
         b
     } else {
@@ -667,7 +667,7 @@ pub(super) open spec fn first_there(a: Means, b: Means) -> Means {
 }
 
 /// What `coalesce` of two values gives.
-pub(super) proof fn lemma_coalesce_value(
+pub(in super::super) proof fn lemma_coalesce_value(
     e: Env,
     a: Means,
     b: Means,
@@ -702,7 +702,7 @@ pub(super) proof fn lemma_coalesce_value(
 }
 
 /// The term of a number reads the number, also of a text.
-pub(super) proof fn lemma_number(
+pub(in super::super) proof fn lemma_number(
     w: World,
     of: formal::Json,
     whole: formal::Json,
@@ -761,7 +761,7 @@ pub(super) proof fn lemma_number(
 }
 
 /// Whether a value is a number, and no text of one.
-pub(super) open spec fn is_number(v: Means) -> bool {
+pub(in super::super) open spec fn is_number(v: Means) -> bool {
     one(v) is Int || one(v) is Real
 }
 
@@ -849,7 +849,7 @@ proof fn lemma_type_of_number(e: Env, own: Map<Text, Text>, v: Means, texts: boo
 
 /// What tells whether a value is to be read as a number: the product reads all as one, the value is
 /// a number or a text, or it is a number.
-pub(super) open spec fn asks_number(
+pub(in super::super) open spec fn asks_number(
     is_one: Predicate,
     why: Unknown,
     kinds: (Term, Term),
@@ -869,7 +869,7 @@ pub(super) open spec fn asks_number(
 }
 
 /// Whether a term is the type of another one.
-pub(super) open spec fn is_type_of(kind: Term, of: Term) -> bool {
+pub(in super::super) open spec fn is_type_of(kind: Term, of: Term) -> bool {
     forall|x: means::Term| #[trigger]
         says_term(kind.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
             each_json(seq![of]),
@@ -878,7 +878,7 @@ pub(super) open spec fn is_type_of(kind: Term, of: Term) -> bool {
 }
 
 /// Whether some terms are the names of the types.
-pub(super) open spec fn are_names(words: Seq<Term>, texts: bool) -> bool {
+pub(in super::super) open spec fn are_names(words: Seq<Term>, texts: bool) -> bool {
     &&& words.len() == if texts {
         3int
     } else {
@@ -1005,7 +1005,7 @@ proof fn lemma_worth_here(w: World, of: Term, says: spec_fn(Record) -> Means, at
 }
 
 /// The term of a number reads the number, a text only where the product does.
-pub(super) proof fn lemma_as_number(
+pub(in super::super) proof fn lemma_as_number(
     w: World,
     is_one: Predicate,
     why: Unknown,
@@ -1049,7 +1049,7 @@ pub(super) proof fn lemma_as_number(
 }
 
 /// The reading that is taken of two, where the product picks one.
-pub(super) open spec fn picked(
+pub(in super::super) open spec fn picked(
     e: Env,
     name: Text,
     a: spec_fn(Record) -> Means,
@@ -1063,7 +1063,7 @@ pub(super) open spec fn picked(
 }
 
 /// One of two terms reads what the one that is taken reads.
-pub(super) proof fn lemma_open_reads(
+pub(in super::super) proof fn lemma_open_reads(
     w: World,
     why: Unknown,
     name: Text,
@@ -1093,7 +1093,7 @@ pub(super) proof fn lemma_open_reads(
 }
 
 /// A text in small letters.
-pub(super) open spec fn lowered(v: Means) -> Means {
+pub(in super::super) open spec fn lowered(v: Means) -> Means {
     match v {
         Means::Str(text) => Means::Str(text.map_values(|c: char| ascii_lower(c))),
         _ => Means::Missing,
@@ -1101,7 +1101,7 @@ pub(super) open spec fn lowered(v: Means) -> Means {
 }
 
 /// The term of a key reads the value as it is compared.
-pub(super) proof fn lemma_alike(
+pub(in super::super) proof fn lemma_alike(
     w: World,
     why: Unknown,
     first: formal::Json,
@@ -1146,12 +1146,12 @@ pub(super) proof fn lemma_alike(
 }
 
 /// A value as a text in small letters.
-pub(super) open spec fn lowered_read(says: spec_fn(Record) -> Means) -> spec_fn(Record) -> Means {
+pub(in super::super) open spec fn lowered_read(says: spec_fn(Record) -> Means) -> spec_fn(Record) -> Means {
     |row: Record| lowered(converted(says(row), Kind::Str, Fraction::Cut))
 }
 
 /// `lower` of the text of a value.
-pub(super) proof fn lemma_lower(
+pub(in super::super) proof fn lemma_lower(
     w: World,
     of: formal::Json,
     says: spec_fn(Record) -> Means,
@@ -1201,7 +1201,7 @@ pub(super) proof fn lemma_lower(
 }
 
 /// What `lower` gives of a text or of nothing.
-pub(super) proof fn lemma_lower_value(e: Env, v: Means, inner: spec_fn(int, Means) -> Fate<Means>)
+pub(in super::super) proof fn lemma_lower_value(e: Env, v: Means, inner: spec_fn(int, Means) -> Fate<Means>)
     requires
         v is Str || v is Missing,
     ensures
@@ -1224,7 +1224,7 @@ pub(super) proof fn lemma_lower_value(e: Env, v: Means, inner: spec_fn(int, Mean
 
 // ---- the readings of the rows ----
 /// A column of the row reads what a name of the correlation is under.
-pub(super) proof fn lemma_reads_field(
+pub(in super::super) proof fn lemma_reads_field(
     rules: correlated::Rules,
     of: Correlation,
     name: Word,
@@ -1266,7 +1266,7 @@ pub(super) proof fn lemma_reads_field(
 }
 
 /// When a row of an event was.
-pub(super) proof fn lemma_plain_time(
+pub(in super::super) proof fn lemma_plain_time(
     w: World,
     rules: correlated::Rules,
     of: Correlation,
@@ -1288,7 +1288,7 @@ pub(super) proof fn lemma_plain_time(
 }
 
 /// When a row of another correlation was: at its last event or at its first.
-pub(super) proof fn lemma_nested_time(
+pub(in super::super) proof fn lemma_nested_time(
     w: World,
     rules: correlated::Rules,
     of: Correlation,
@@ -1333,7 +1333,7 @@ pub(super) proof fn lemma_nested_time(
 }
 
 /// The number of a rule, as a constant.
-pub(super) proof fn lemma_rule_number(w: World, n: int, number: i64, x: means::Term)
+pub(in super::super) proof fn lemma_rule_number(w: World, n: int, number: i64, x: means::Term)
     requires
         number == n,
         x matches means::Term::Const(v) && crate::made::constant_says(
@@ -1354,7 +1354,7 @@ pub(super) proof fn lemma_rule_number(w: World, n: int, number: i64, x: means::T
 
 // ---- the rows with the columns set ----
 /// A record in order stays so with one value more, or another.
-pub(super) proof fn lemma_with_ordered(r: Record, name: Text, v: Means)
+pub(in super::super) proof fn lemma_with_ordered(r: Record, name: Text, v: Means)
     requires
         in_order(r),
     ensures
@@ -1447,7 +1447,7 @@ pub(super) proof fn lemma_with_ordered(r: Record, name: Text, v: Means)
 }
 
 /// And with several.
-pub(super) proof fn lemma_over_ordered(r: Record, other: Record)
+pub(in super::super) proof fn lemma_over_ordered(r: Record, other: Record)
     requires
         in_order(r),
     ensures
@@ -1461,7 +1461,7 @@ pub(super) proof fn lemma_over_ordered(r: Record, other: Record)
 }
 
 /// The last place of a name is where a record has it.
-pub(super) proof fn lemma_last_place(of: Record, k: int)
+pub(in super::super) proof fn lemma_last_place(of: Record, k: int)
     requires
         0 <= k < of.len(),
         forall|i: int| k < i < of.len() ==> (#[trigger] of[i]).0 != of[k].0,
@@ -1480,7 +1480,7 @@ pub(super) proof fn lemma_last_place(of: Record, k: int)
 }
 
 /// A row with columns of their own set, each once: they read as set, a field as before.
-pub(super) proof fn lemma_set_row(
+pub(in super::super) proof fn lemma_set_row(
     row: Record,
     names: Seq<Text>,
     says: Seq<spec_fn(Record) -> Means>,
@@ -1545,7 +1545,7 @@ pub(super) proof fn lemma_set_row(
 }
 
 /// The names of the columns are each once, and all a correlation's own.
-pub(super) proof fn lemma_names(
+pub(in super::super) proof fn lemma_names(
     rules: correlated::Rules,
     of: Correlation,
     keys: Seq<&Word>,
@@ -1594,12 +1594,12 @@ pub(super) proof fn lemma_names(
 }
 
 /// The letter that tells the columns of a correlation apart.
-pub(super) open spec fn kind_of(name: Text) -> char {
+pub(in super::super) open spec fn kind_of(name: Text) -> char {
     name[7]
 }
 
 /// Which the column at place `i` has.
-pub(super) open spec fn kind_at(
+pub(in super::super) open spec fn kind_at(
     of: Correlation,
     keys: Seq<&Word>,
     fields: Seq<&Word>,
@@ -1617,7 +1617,7 @@ pub(super) open spec fn kind_at(
 }
 
 /// What the name at a place is.
-pub(super) proof fn lemma_name(
+pub(in super::super) proof fn lemma_name(
     rules: correlated::Rules,
     of: Correlation,
     keys: Seq<&Word>,
@@ -1639,7 +1639,7 @@ pub(super) proof fn lemma_name(
 }
 
 /// What is put after the same is told apart.
-pub(super) proof fn lemma_after(first: Text, a: Text, b: Text)
+pub(in super::super) proof fn lemma_after(first: Text, a: Text, b: Text)
     ensures
         first + a == first + b ==> a == b,
 {
@@ -1650,7 +1650,7 @@ pub(super) proof fn lemma_after(first: Text, a: Text, b: Text)
 }
 
 /// A value as it is compared is one value.
-pub(super) proof fn lemma_alike_one(e: Env, v: Means)
+pub(in super::super) proof fn lemma_alike_one(e: Env, v: Means)
     ensures
         one(alike(e, v)) == alike(e, v),
 {
@@ -1658,7 +1658,7 @@ pub(super) proof fn lemma_alike_one(e: Env, v: Means)
 }
 
 /// So is a value as a number.
-pub(super) proof fn lemma_number_one(e: Env, v: Means)
+pub(in super::super) proof fn lemma_number_one(e: Env, v: Means)
     ensures
         one(as_a_number(e, v)) == as_a_number(e, v),
 {
@@ -1666,7 +1666,7 @@ pub(super) proof fn lemma_number_one(e: Env, v: Means)
 }
 
 /// A name with the same text reads the same, of the hit of the row.
-pub(super) proof fn lemma_under_row(
+pub(in super::super) proof fn lemma_under_row(
     rules: correlated::Rules,
     of: Correlation,
     one_name: Word,
@@ -1687,7 +1687,7 @@ pub(super) proof fn lemma_under_row(
 }
 
 /// Whether a row is one of `row` with the columns set: they read what they are to.
-pub(super) open spec fn reads_as_set(
+pub(in super::super) open spec fn reads_as_set(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -1707,7 +1707,7 @@ pub(super) open spec fn reads_as_set(
 }
 
 /// What each column reads is one value, never a list of one.
-pub(super) proof fn lemma_readings_one(
+pub(in super::super) proof fn lemma_readings_one(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -1751,7 +1751,7 @@ pub(super) proof fn lemma_readings_one(
 }
 
 /// The columns that are set read what they are to, and a field as before.
-pub(super) proof fn lemma_reads_as_set(
+pub(in super::super) proof fn lemma_reads_as_set(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -1793,7 +1793,7 @@ pub(super) proof fn lemma_reads_as_set(
 }
 
 /// The columns of the keys have what the hit is grouped by.
-pub(super) proof fn lemma_keys_prepared(
+pub(in super::super) proof fn lemma_keys_prepared(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -1837,7 +1837,7 @@ pub(super) proof fn lemma_keys_prepared(
 }
 
 /// The columns of the counted values have them.
-pub(super) proof fn lemma_values_prepared(
+pub(in super::super) proof fn lemma_values_prepared(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -1893,7 +1893,7 @@ pub(super) proof fn lemma_values_prepared(
 }
 
 /// The rule's number, the event and the time are where the nodes read them.
-pub(super) proof fn lemma_marks_prepared(
+pub(in super::super) proof fn lemma_marks_prepared(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -1941,7 +1941,7 @@ pub(super) proof fn lemma_marks_prepared(
 }
 
 /// A row of a rule with the columns set has what the nodes of the correlation read of its hit.
-pub(super) proof fn lemma_row_prepared(
+pub(in super::super) proof fn lemma_row_prepared(
     e: Env,
     rules: correlated::Rules,
     of: Correlation,
@@ -1978,7 +1978,7 @@ pub(super) proof fn lemma_row_prepared(
 }
 
 /// Where nothing is set, the rows of a rule are prepared as they are.
-pub(super) proof fn lemma_as_they_are(
+pub(in super::super) proof fn lemma_as_they_are(
     rules: correlated::Rules,
     of: Correlation,
     keys: Seq<&Word>,
@@ -2020,7 +2020,7 @@ pub(super) proof fn lemma_as_they_are(
 }
 
 /// What a `map` that was made to set these is read as.
-pub(super) proof fn lemma_map_read(
+pub(in super::super) proof fn lemma_map_read(
     made: formal::Json,
     from: formal::Json,
     set: Seq<(String, Term)>,
@@ -2068,7 +2068,7 @@ pub(super) proof fn lemma_map_read(
 }
 
 /// The rows of a `map` that sets the columns of a rule are prepared.
-pub(super) proof fn lemma_mapped(
+pub(in super::super) proof fn lemma_mapped(
     rules: correlated::Rules,
     of: Correlation,
     keys: Seq<&Word>,
@@ -2142,7 +2142,7 @@ pub(super) proof fn lemma_mapped(
 }
 
 /// The draft that is made of a rule's: its plan with the columns, or itself where there are none.
-pub(super) proof fn lemma_given(
+pub(in super::super) proof fn lemma_given(
     rules: correlated::Rules,
     of: Correlation,
     keys: Seq<&Word>,

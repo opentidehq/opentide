@@ -57,11 +57,11 @@ verus! {
 
 /// A function of one value that is asked of each value of a list.
 pub(super) open spec fn reads_one(f: means::Function) -> bool {
-    f is Replace || f is DatePart || (f matches means::Function::Cast { to, .. } && !(to is List))
+    f is Replace || f is DatePart || f is Lower || (f matches means::Function::Cast { to, .. } && !(to is List))
 }
 
 /// What a function gives for one value beside its other arguments.
-spec fn of_one(
+pub(super) open spec fn of_one(
     e: Env,
     f: means::Function,
     args: Seq<Value>,
@@ -100,7 +100,7 @@ pub(super) proof fn lemma_flat(of: Seq<Value>)
 }
 
 /// A call that reads each value of a list by itself.
-proof fn lemma_call_each(
+pub(super) proof fn lemma_call_each(
     e: Env,
     f: means::Function,
     args: Seq<Value>,
@@ -211,7 +211,7 @@ proof fn lemma_reads_each(
 }
 
 /// The JSON of a call that reads each value of a list.
-spec fn each_json(name: Text, args: formal::Json, more: Seq<(Text, formal::Json)>) -> formal::Json {
+pub(super) open spec fn each_json(name: Text, args: formal::Json, more: Seq<(Text, formal::Json)>) -> formal::Json {
     formal::Json::Object(
         seq![
             ("call"@, formal::Json::Str(name)),
@@ -382,7 +382,7 @@ proof fn lemma_swaps(e: Env, dash: char, v: Value, inner: spec_fn(int, Value) ->
 }
 
 /// Two readings of each value, one after the other.
-proof fn lemma_read_twice(
+pub(super) proof fn lemma_read_twice(
     v: Value,
     one_way: spec_fn(Value) -> Value,
     other: spec_fn(Value) -> Value,

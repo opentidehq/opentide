@@ -49,7 +49,7 @@ use rows::{
 
 // The proof: what the columns read, and what the plan with them has.
 #[cfg(verus_keep_ghost)]
-mod rows;
+pub(super) mod rows;
 
 impl Whole<'_> {
     /// The field of a rule that a name of the correlation is: an alias, or itself. `of` is the

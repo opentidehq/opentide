@@ -2,8 +2,9 @@
 //! of `correlated`: which hit a row is, what the columns named `sigma::…` have, and what the plan
 //! of a whole correlation finds.
 //!
-//! The rows of the rules come as tables, one for each entry of `rules`; all of them after one
-//! another are what `correlated` calls the hits, in the same order.
+//! The rows of the rules come as tables, one for each entry of `rules`. Each table is read as its
+//! [`Cut`], a hit for each element of the keys and of the counted values of a row; those of all
+//! rules after one another are what `correlated` calls the hits.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -24,8 +25,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{
-    Hit, Rules, alike, are_read, as_a_number, counted_for, counts, fields_of, finds_near, inner,
-    is_grouped, looks_near, meets_all, near, numbers, on_a_grid, once, one_event, one_value,
+    Hit, Rules, are_parts, are_read, as_a_number, as_counted, as_key, counted_for, counts,
+    counts_values, fields_of, finds_near, inner, is_grouped, looks_near, meets_all, near, numbers, on_a_grid, once, one_event, one_value,
     read_for, same_hits, some_of, span, under, when,
 };
 #[cfg(verus_keep_ghost)]
@@ -57,12 +58,22 @@ pub open spec fn nth_column(field: Text) -> Text {
 
 /// Whether a column is one that a correlation sets, rather than a field.
 pub open spec fn is_own(name: Text) -> bool {
+    "sigma:"@.is_prefix_of(name)
+}
+
+/// Whether it is one that a window may set.
+pub open spec fn is_made(name: Text) -> bool {
     "sigma::"@.is_prefix_of(name)
 }
 
 /// Whether two rows have the same but for such columns.
 pub open spec fn same_fields(a: Record, b: Record) -> bool {
     forall|name: Text| !is_own(name) ==> #[trigger] seen(a, name) == seen(b, name)
+}
+
+/// Whether they have the same but for those of a window.
+pub open spec fn same_but_made(a: Record, b: Record) -> bool {
+    forall|name: Text| !is_made(name) ==> #[trigger] seen(a, name) == seen(b, name)
 }
 
 /// The hit that a row is, of the rule at place `n`: an event has its time and its fields; what
@@ -79,6 +90,8 @@ pub open spec fn hit_of(rules: Rules, of: Correlation, n: int, t: Tuple) -> Hit 
             first: seen(t.row, "$time"@),
             last: seen(t.row, "$time"@),
             fields: |field: Text| seen(t.row, field),
+            key: |name: Text| 0,
+            counted: |name: Text| 0,
         },
         Some(inner) => Hit {
             rule: n,
@@ -92,6 +105,8 @@ pub open spec fn hit_of(rules: Rules, of: Correlation, n: int, t: Tuple) -> Hit 
                 } else {
                     seen(t.row, field)
                 },
+            key: |name: Text| 0,
+            counted: |name: Text| 0,
         },
     }
 }
@@ -104,11 +119,6 @@ pub open spec fn is_named(words: Seq<Word>, name: Text) -> bool {
 /// The hits that some rows of one rule are.
 pub open spec fn hits_of(rules: Rules, of: Correlation, n: int, rows: Table) -> Seq<Hit> {
     rows.map_values(|t: Tuple| hit_of(rules, of, n, t))
-}
-
-/// The hits that the rows of all rules are, in the order of the rows of `tabs.flatten()`.
-pub open spec fn hits(rules: Rules, of: Correlation, tabs: Seq<Table>) -> Seq<Hit> {
-    Seq::new(tabs.len(), |n: int| hits_of(rules, of, n, tabs[n])).flatten()
 }
 
 /// Whether a value is a time, and not one so early that its time frame starts before all times
@@ -161,22 +171,65 @@ pub open spec fn prepared(e: Env, rules: Rules, of: Correlation, hit: Hit, row: 
     &&& in_order(row)
     &&& forall|i: int|
         0 <= i < of.group_by@.len() ==> seen(row, by_column((#[trigger] of.group_by@[i]).text@))
-            == alike(e, under(rules, of, of.group_by@[i], hit))
+            == as_key(e, rules, of, of.group_by@[i], hit)
     &&& forall|i: int|
         0 <= i < fields_of(of).len() ==> seen(
             row,
             value_column((#[trigger] fields_of(of)[i]).text@),
         ) == if kind == "value_count"@ {
-            alike(e, under(rules, of, fields_of(of)[i], hit))
+            as_counted(e, rules, of, fields_of(of)[i], hit)
         } else {
             as_a_number(e, under(rules, of, fields_of(of)[i], hit))
         }
+    &&& counts_values(of) ==> forall|i: int|
+        0 <= i < fields_of(of).len() ==> seen(
+            row,
+            nth_column((#[trigger] fields_of(of)[i]).text@),
+        ) == Value::Int((hit.counted)(fields_of(of)[i].text@))
     &&& near(kind) ==> seen(row, "sigma::rule"@) == Value::Int(hit.rule)
     &&& seen(row, "$id"@) == hit.id
     &&& seen(row, time_column(rules, of)) == when(e, hit)
 }
 
-/// Whether the rows of `to` are those of `from`, a rule's, with these columns.
+/// What the rows of one rule are read as: one with each element of its keys and counted values.
+pub ghost struct Cut {
+    /// The hits.
+    pub parts: Seq<Hit>,
+    /// Which of the rows each is of.
+    pub from: Seq<int>,
+}
+
+/// Whether a rule's rows are read as this.
+pub open spec fn is_cut(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    n: int,
+    rows: Table,
+    cut: Cut,
+) -> bool {
+    are_parts(e, rules, of, hits_of(rules, of, n, rows), cut.parts, cut.from)
+}
+
+/// Whether the rows of `to` are those of `from`, a rule's, cut so and with these columns.
+pub open spec fn prepares_as(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    from: Table,
+    to: Table,
+    cut: Cut,
+) -> bool {
+    &&& to.len() == cut.parts.len()
+    &&& forall|j: int|
+        0 <= j < to.len() ==> {
+            &&& (#[trigger] to[j]).behind == from[cut.from[j]].behind
+            &&& same_fields(from[cut.from[j]].row, to[j].row)
+            &&& prepared(e, rules, of, cut.parts[j], to[j].row)
+        }
+}
+
+/// Whether there is such a cut.
 pub open spec fn prepares(
     e: Env,
     rules: Rules,
@@ -185,13 +238,8 @@ pub open spec fn prepares(
     from: Table,
     to: Table,
 ) -> bool {
-    &&& to.len() == from.len()
-    &&& forall|i: int|
-        0 <= i < from.len() ==> {
-            &&& (#[trigger] to[i]).behind == from[i].behind
-            &&& same_fields(from[i].row, to[i].row)
-            &&& prepared(e, rules, of, hit_of(rules, of, n, from[i]), to[i].row)
-        }
+    exists|cut: Cut| #[trigger]
+        is_cut(e, rules, of, n, from, cut) && prepares_as(e, rules, of, from, to, cut)
 }
 
 /// Whether a table is that of the plan `q` of the rule at place `n`, so prepared.
@@ -336,7 +384,7 @@ pub open spec fn is_marked(
 ) -> bool {
     &&& forall|k: int|
         0 <= k < of.group_by@.len() ==> seen(row, by_column((#[trigger] of.group_by@[k]).text@))
-            == alike(e, under(rules, of, of.group_by@[k], hits[i]))
+            == as_key(e, rules, of, of.group_by@[k], hits[i])
     &&& seen(row, "sigma::last"@) == when(e, hits[i])
     &&& is_first(e, rules, of, hits, i, seen(row, "sigma::first"@))
 }
@@ -403,7 +451,7 @@ pub open spec fn has_all_numbers(
             let i = #[trigger] which[k];
             &&& out[k].behind == rows[i].behind
             &&& in_order(out[k].row)
-            &&& same_fields(rows[i].row, out[k].row)
+            &&& same_but_made(rows[i].row, out[k].row)
             &&& has_numbers(e, rules, of, hits, i, out[k].row, names)
             &&& inner ==> is_marked(e, rules, of, hits, i, out[k].row)
         }
@@ -525,6 +573,56 @@ pub open spec fn gives_what_passes(
     forall|w: World, at: Scope| has_what_passes(of, w, q, #[trigger] table(w, p, at), names)
 }
 
+// ---- the rows of the first element: `split.rs` ----
+/// Whether a row is one of the first element of each counted value.
+pub open spec fn is_first_row(of: Correlation, row: Record) -> bool {
+    forall|i: int|
+        0 <= i < fields_of(of).len() ==> seen(
+            row,
+            nth_column((#[trigger] fields_of(of)[i]).text@),
+        ) == Value::Int(0)
+}
+
+/// Whether the columns that number the elements have numbers.
+pub open spec fn is_numbered(of: Correlation, row: Record) -> bool {
+    forall|i: int|
+        0 <= i < fields_of(of).len() ==> seen(
+            row,
+            nth_column((#[trigger] fields_of(of)[i]).text@),
+        ) is Int
+}
+
+/// Whether `out` has the rows at the places `kept`, those of `rows` of a first element.
+pub open spec fn keeps_first(of: Correlation, rows: Table, out: Table, kept: Seq<int>) -> bool {
+    &&& kept.no_duplicates()
+    &&& kept.len() == out.len()
+    &&& forall|i: int| #[trigger]
+        kept.contains(i) <==> 0 <= i < rows.len() && is_first_row(of, rows[i].row)
+    &&& forall|k: int| 0 <= k < out.len() ==> #[trigger] out[k] == rows[kept[k]]
+}
+
+/// Whether a table has the rows of `q` that are.
+pub open spec fn has_firsts(
+    of: Correlation,
+    w: World,
+    q: means::Plan,
+    made: Fate<Table>,
+) -> bool {
+    exists|below: Scope|
+        match #[trigger] table(w, q, below) {
+            Err(stop) => made == Err::<Table, Stop>(stop),
+            Ok(rows) => (forall|i: int|
+                0 <= i < rows.len() ==> is_numbered(of, (#[trigger] rows[i]).row)) ==> (
+            made matches Ok(out) && exists|kept: Seq<int>| #[trigger]
+                keeps_first(of, rows, out, kept)),
+        }
+}
+
+/// Whether a plan has such a table, wherever it stands.
+pub open spec fn gives_firsts(of: Correlation, q: means::Plan, p: means::Plan) -> bool {
+    forall|w: World, at: Scope| has_firsts(of, w, q, #[trigger] table(w, p, at))
+}
+
 // ---- a whole correlation: `correlation.rs` ----
 /// Whether a table is what a correlation that counts finds in the rows of its rules.
 pub open spec fn is_counted(
@@ -595,7 +693,7 @@ pub open spec fn is_near_each_other(
                     0 <= g < of.group_by@.len() ==> seen(
                         out[k].row,
                         by_column((#[trigger] of.group_by@[g]).text@),
-                    ) == alike(e, under(rules, of, of.group_by@[g], hits[one[0]]))
+                    ) == as_key(e, rules, of, of.group_by@[g], hits[one[0]])
                 &&& seen(out[k].row, "sigma::first"@) == extreme(times_of(e, hits, one), false)
                 &&& seen(out[k].row, "sigma::last"@) == extreme(times_of(e, hits, one), true)
             }
@@ -650,6 +748,48 @@ pub open spec fn gives_occurrences(
         }
 }
 
+/// Whether a table is what a correlation finds in some rows, each read as its hit.
+pub open spec fn is_found_in(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    rows: Table,
+    all: Seq<Hit>,
+    out: Table,
+) -> bool {
+    if looks_near(of) {
+        exists|found: Seq<Seq<int>>| #[trigger]
+            is_near_each_other(e, rules, of, inner, rows, all, out, found)
+    } else {
+        exists|left: Seq<int>| #[trigger]
+            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
+                && is_counted_in(e, rules, of, inner, rows_of(rows, left), some_of(all, left), out)
+    }
+}
+
+/// Whether the rows of each rule are read as this.
+pub open spec fn are_cut(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    tabs: Seq<Table>,
+    cuts: Seq<Cut>,
+) -> bool {
+    &&& cuts.len() == tabs.len()
+    &&& forall|n: int| 0 <= n < tabs.len() ==> is_cut(e, rules, of, n, tabs[n], #[trigger] cuts[n])
+}
+
+/// The rows of each rule, one for each hit that they are read as.
+pub open spec fn cut_rows(tabs: Seq<Table>, cuts: Seq<Cut>) -> Seq<Table> {
+    Seq::new(tabs.len(), |n: int| rows_of(tabs[n], cuts[n].from))
+}
+
+/// And the hits.
+pub open spec fn cut_hits(cuts: Seq<Cut>) -> Seq<Seq<Hit>> {
+    Seq::new(cuts.len(), |n: int| cuts[n].parts)
+}
+
 /// Whether a table is what a correlation finds in the rows of its rules.
 pub open spec fn is_found(
     e: Env,
@@ -659,16 +799,16 @@ pub open spec fn is_found(
     tabs: Seq<Table>,
     out: Table,
 ) -> bool {
-    let rows = tabs.flatten();
-    let all = hits(rules, of, tabs);
-    if looks_near(of) {
-        exists|found: Seq<Seq<int>>| #[trigger]
-            is_near_each_other(e, rules, of, inner, rows, all, out, found)
-    } else {
-        exists|left: Seq<int>| #[trigger]
-            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
-                && is_counted_in(e, rules, of, inner, rows_of(rows, left), some_of(all, left), out)
-    }
+    exists|cuts: Seq<Cut>| #[trigger]
+        are_cut(e, rules, of, tabs, cuts) && is_found_in(
+            e,
+            rules,
+            of,
+            inner,
+            cut_rows(tabs, cuts).flatten(),
+            cut_hits(cuts).flatten(),
+            out,
+        )
 }
 
 /// Whether some tables are what some plans have, wherever they stand.
