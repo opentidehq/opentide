@@ -325,7 +325,8 @@ pub(super) open spec fn variable_stands(
 
 /// What has no column here is not read.
 pub(super) open spec fn stands_unread(l: Lowering<'_, '_>, ctx: Ctx, q: Asked) -> bool {
-    // A field of no input, or of another schema than its input's; above the
+    // A field of no input, or of another schema than its input's (left out:
+    // #TODO-1); above the
     // group, any field.
     &&& forall|p: meaning::Path|
         (ctx is Grouped || forall|i: int|

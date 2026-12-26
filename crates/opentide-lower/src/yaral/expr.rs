@@ -19,14 +19,15 @@ use super::fields::{self, Raw, Source, Zero};
 use super::fields::{column_name, has, input_extends, lemma_placed};
 use super::kinds::{behind, is_aggregate};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, Asked};
+use super::meaning::{self, Asked, Read};
 use super::shape::{HIGH, height};
 #[cfg(verus_keep_ghost)]
 use super::stands::{
-    among_inputs, cell, column_told, entity_again, extends, field_told, graph_input,
-    lemma_extends_itself, lemma_extends_twice, lemma_field_told, lemma_field_worth, lemma_kept,
-    lemma_nowhere_told, lemma_own_told, lemma_read_told, lemma_stage_told, located, nowhere,
-    one_step, shown_name, side_of, stands, windowed,
+    among, among_inputs, binding, cell, column_told, entity_again, extends, field_told,
+    graph_input, lemma_extends_itself, lemma_extends_twice, lemma_field_told, lemma_field_worth,
+    lemma_kept, lemma_nowhere_told, lemma_own_told, lemma_read_told, lemma_stage_told, located,
+    nowhere, one_step, other_than, row_cell, shown_name, side_of, stands, typed_here,
+    variable_stands, windowed,
 };
 use super::{Ctx, Lowering, NEST, walk};
 #[cfg(verus_keep_ghost)]
@@ -789,38 +790,159 @@ impl Lowering<'_, '_> {
         r
     }
 
-    // unproved(pending #5246)
+    /// Whether a name is one of the outcome section.
+    // unproved(library): vstd says nothing of the order of `String` in a set
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == among(self.outcomes, name@),
+    )]
+    fn is_outcome(&self, name: &str) -> bool {
+        self.outcomes.contains(name)
+    }
+
+    /// Whether an outcome is lowered so far.
+    // unproved(library): as `is_outcome`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == typed_here(self.defined, name@),
+    )]
+    fn is_defined(&self, name: &str) -> bool {
+        self.defined.contains_key(name)
+    }
+
+    /// Whether a variable is one that the query groups by.
+    // unproved(library): as `is_outcome`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == among(self.keys, name@),
+    )]
+    fn is_key(&self, name: &str) -> bool {
+        self.keys.contains(name)
+    }
+
+    /// The inputs that bind a placeholder, where it is one.
+    // unproved(library): as `is_outcome`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(inputs) => binding(self.placeholders, name@) == Some(inputs@),
+                None => binding(self.placeholders, name@) is None,
+            },
+    )]
+    fn bound_to(&self, name: &str) -> Option<&Vec<usize>> {
+        self.placeholders.get(name).map(|found| &found.inputs)
+    }
+
+    /// A `$variable`: an outcome's column, a placeholder's, or a box.
+    #[verus_spec(r =>
+        ensures
+            extends(*old(self), *final(self)),
+            forall|at_: Scope, q: Asked| #[trigger]
+                stands(*final(self), ctx, at_, q) ==> (q.unread)(Read::Variable(name@)) || worth(
+                    q.world,
+                    r,
+                    at_,
+                    (q.read)(Read::Variable(name@)),
+                ),
+    )]
     pub(super) fn variable(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Term {
         let at = expr.at;
         let place = self.session.place(at);
-        if self.outcomes.contains(name)
-            && (matches!(ctx, Ctx::Grouped) || (self.rows && self.defined.contains_key(name)))
-        {
-            return Term::field(name, None).at(place, self.session.via());
+        proof! { lemma_extends_itself(*self); }
+        let grouped = matches!(ctx, Ctx::Grouped);
+        if self.is_outcome(name) && (grouped || (self.rows && self.is_defined(name))) {
+            let column = Term::field(name, None);
+            proof_decl! { let ghost unplaced = column; }
+            let r = column.at(place, self.session.via());
+            proof! {
+                lemma_placed(r, unplaced);
+                assert forall|at_: Scope, q: Asked| #[trigger]
+                    stands(*self, ctx, at_, q) implies worth(
+                    q.world,
+                    r,
+                    at_,
+                    (q.read)(Read::Variable(name@)),
+                ) by {
+                    assert(variable_stands(*self, ctx, at_, q, name@));
+                    lemma_field_worth(q.world, unplaced, name@, None, at_);
+                    assert(worth(q.world, unplaced, at_, row_cell(at_, name@)));
+                }
+            }
+            return r;
         }
-        if let Some(found) = self.placeholders.get(name) {
-            if matches!(ctx, Ctx::Grouped) {
-                if self.keys.contains(name) {
-                    return Term::field(name, None).at(place, self.session.via());
+        if let Some(inputs) = self.bound_to(name) {
+            if grouped {
+                if self.is_key(name) {
+                    let column = Term::field(name, None);
+                    proof_decl! { let ghost unplaced = column; }
+                    let r = column.at(place, self.session.via());
+                    proof! {
+                        lemma_placed(r, unplaced);
+                        assert forall|at_: Scope, q: Asked| #[trigger]
+                            stands(*self, ctx, at_, q) implies worth(
+                            q.world,
+                            r,
+                            at_,
+                            (q.read)(Read::Variable(name@)),
+                        ) || (q.unread)(Read::Variable(name@)) by {
+                            assert(variable_stands(*self, ctx, at_, q, name@));
+                            lemma_field_worth(q.world, unplaced, name@, None, at_);
+                            assert(worth(q.world, unplaced, at_, row_cell(at_, name@)));
+                        }
+                    }
+                    return r;
                 }
             } else {
                 let input = match ctx {
                     Ctx::Below(one) => one,
-                    Ctx::Where { right } => found
-                        .inputs
-                        .iter()
-                        .copied()
-                        .find(|i| *i != right)
-                        .unwrap_or(right),
-                    Ctx::Above | Ctx::Grouped => found.inputs.first().copied().unwrap_or(0),
+                    Ctx::Where { right } => first_other(inputs, right),
+                    Ctx::Above | Ctx::Grouped => {
+                        if inputs.is_empty() {
+                            0
+                        } else {
+                            inputs[0]
+                        }
+                    }
                 };
-                let column = format!("$ph.{name}");
-                return self
-                    .named(input, &column, ctx)
-                    .at(place, self.session.via());
+                proof! { reveal_strlit("$ph."); }
+                let column = fields::joined("$ph.", name);
+                let read = self.named(input, &column, ctx);
+                proof_decl! { let ghost unplaced = read; }
+                let r = read.at(place, self.session.via());
+                proof! {
+                    lemma_placed(r, unplaced);
+                    assert forall|at_: Scope, q: Asked| #[trigger]
+                        stands(*self, ctx, at_, q) implies worth(
+                        q.world,
+                        r,
+                        at_,
+                        (q.read)(Read::Variable(name@)),
+                    ) || (q.unread)(Read::Variable(name@)) by {
+                        assert(variable_stands(*self, ctx, at_, q, name@));
+                        assert(worth(
+                            q.world,
+                            unplaced,
+                            at_,
+                            cell(*self, ctx, at_, input, column@),
+                        ));
+                    }
+                }
+                return r;
             }
         }
-        self.boxed_term(expr, "yaral", Why::Unresolved, ctx)
+        // As `boxed_term` makes of a variable: it has nothing but its text.
+        let r = self.lone_box(expr, "yaral", Why::Unresolved, true);
+        proof! {
+            assert forall|at_: Scope, q: Asked| #[trigger]
+                stands(*self, ctx, at_, q) implies (q.unread)(Read::Variable(name@)) by {
+                assert(variable_stands(*self, ctx, at_, q, name@));
+            }
+        }
+        r
     }
 
     // unproved(pending #5246)
@@ -1157,6 +1279,31 @@ proof fn lemma_hides_none(part: Part)
 }
 
 } // verus!
+
+/// The first of some inputs that is not `right`, or `right` where none is.
+#[verus_spec(r =>
+    ensures
+        r == other_than(inputs@, right),
+)]
+fn first_other(inputs: &[usize], right: usize) -> usize {
+    let mut i = 0;
+    proof! { assert(inputs@.skip(0) =~= inputs@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= inputs@.len(),
+            other_than(inputs@, right) == other_than(inputs@.skip(i as int), right),
+        decreases
+            inputs@.len() - i,
+    ))]
+    while i < inputs.len() {
+        proof! { assert(inputs@.skip(i as int).drop_first() =~= inputs@.skip(i + 1)); }
+        if inputs[i] != right {
+            return inputs[i];
+        }
+        i += 1;
+    }
+    right
+}
 
 /// [`super::compare::one_of_reference`], which claims nothing here.
 // unproved(pending #5246)
