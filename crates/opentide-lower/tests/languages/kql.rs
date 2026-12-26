@@ -222,8 +222,13 @@ fn a_value_is_never_the_rows_that_an_as_names() {
         ("T_CL | as X | where X == 1", r#""field":"X""#),
         // The rows of `mv-apply` get the column from the row around them.
         (
-            "T_CL | as X | mv-apply l on (where X == 1)",
+            "T_CL | as X | mv-apply l on (summarize n = countif(X == 1))",
             r#"["param::row::X",{"field":"X"}]"#,
+        ),
+        // Those of one that reads an element at a time still have it.
+        (
+            "T_CL | as X | mv-apply l on (where X == 1)",
+            r#""field":"X""#,
         ),
     ] {
         let lowered = lower(query).unwrap();
@@ -335,6 +340,16 @@ fn a_rename_is_a_box_only_where_a_name_is_taken() {
             boxed,
             "{query}: {module}"
         );
+    }
+}
+
+/// Of two lists of one name Kusto calls the second `x1`, which no lowering does yet.
+#[test]
+fn an_mv_apply_of_two_lists_of_one_name_is_a_box() {
+    for stages in ["extend n = 1", "summarize n = count()"] {
+        let query = format!("T | mv-apply x = a, x = b on ({stages})");
+        let module = lower(&query).unwrap().module.write();
+        assert!(module.contains(r#""box":"mv-apply""#), "{query}: {module}");
     }
 }
 
