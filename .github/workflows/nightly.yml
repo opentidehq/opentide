@@ -465,6 +465,48 @@ jobs:
       - name: incremental differential
         run: cargo test --locked -p opentide-lsp --test incremental_differential -- --nocapture
 
+  # opentide-mir's `evaluate` against the specification's reference evaluator on
+  # generated modules and traces (#4516): a pull request runs a fixed set, this a
+  # seed of the day. A failure names the seed, and prints the smallest case that
+  # differs, made smaller, with the command that does it again.
+  mir-differential:
+    name: MIR differential (20,000 modules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TERM_COLOR: always
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      OPENTIDE_MIR_CASES: "20000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The reference reads Unicode's tables of this Python.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.COVERAGE_PYTHON }}
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          tools: sccache@0.19.0
+          cache: full-set-${{ runner.os }}
+      # `shell: bash` for pipefail. A run of no test passes, so the test's own
+      # line of what it compared must be there.
+      - name: Compare on the day's seed
+        shell: bash
+        run: |
+          OPENTIDE_MIR_SEED="$(date -u +%Y%m%d)" cargo test --locked -p opentide-mir \
+            --test differential -- --ignored --nocapture 2>&1 | tee differential.log
+          grep '^mir-differential: compared ' differential.log
+
   # Real clients against the server (language-server#185 P2.8): pytest-lsp
   # replays the capabilities VS Code and Neovim send and checks each
   # response against them, and Neovim's own client must show each diagnostic
@@ -833,6 +875,7 @@ jobs:
       - elastic-sweep
       - lsp-parity
       - lsp-differential
+      - mir-differential
       - deploy-histories
       - clients
       - coverage
