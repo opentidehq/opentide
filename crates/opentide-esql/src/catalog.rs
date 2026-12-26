@@ -7,6 +7,7 @@
 
 use crate::version::Availability;
 use opentide_core::suggest;
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 pub use crate::catalog_model::{CommandRow, FunctionRow, OperatorRow, ParamRow, TypeRow};
@@ -127,6 +128,16 @@ fn model() -> Model {
     opentide_dataset::compiled_value("esql-catalog", opentide_dataset::blob!("esql-catalog"))
 }
 
+/// The name `text` stands for: a name in backquotes without them, two in it being one.
+// unproved(library): vstd has no contract for `str::strip_prefix`, `strip_suffix` or `replace`
+pub(crate) fn unquoted(text: &str) -> Cow<'_, str> {
+    match text.strip_prefix('`').and_then(|t| t.strip_suffix('`')) {
+        Some(name) if name.contains('`') => Cow::Owned(name.replace("``", "`")),
+        Some(name) => Cow::Borrowed(name),
+        None => Cow::Borrowed(text),
+    }
+}
+
 impl Catalog {
     pub fn cached() -> &'static Catalog {
         static CATALOG: OnceLock<Catalog> = OnceLock::new();
@@ -162,8 +173,11 @@ impl Catalog {
             .find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
-    /// Function names are case-insensitive; aliases resolve to their function.
+    /// Function names are case-insensitive; aliases resolve to their function, and a name in
+    /// backquotes is the name.
+    // unproved(library): vstd has no contract for `str::eq_ignore_ascii_case`, which both lookups match by
     pub fn function(&self, name: &str) -> Option<&FunctionRow> {
+        let name = &*unquoted(name);
         if self.is_bundled() {
             static INDEX: OnceLock<NameIndex> = OnceLock::new();
             let index = INDEX.get_or_init(|| {
