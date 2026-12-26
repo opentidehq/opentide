@@ -20,6 +20,8 @@
 mod absent;
 mod column;
 mod comes;
+#[cfg(verus_keep_ghost)]
+pub mod correlated;
 mod correlation;
 mod detection;
 mod entry;
@@ -30,8 +32,6 @@ mod kinds;
 mod like;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
-#[cfg(verus_keep_ghost)]
-pub mod correlated;
 pub mod modifier;
 mod notes;
 mod other;

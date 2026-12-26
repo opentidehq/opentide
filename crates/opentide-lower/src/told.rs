@@ -61,6 +61,8 @@ use crate::made::{
 #[cfg(verus_keep_ghost)]
 pub mod exact;
 #[cfg(verus_keep_ghost)]
+pub mod many;
+#[cfg(verus_keep_ghost)]
 pub mod rows;
 
 /// The names of functions, letter by letter.

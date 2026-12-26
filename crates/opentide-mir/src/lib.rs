@@ -259,6 +259,7 @@ pub use members::{coalesce, entries, get, list_concat, list_zip, most, to_json, 
 pub use missing::{InPlace, missing_in_place};
 pub use module::*;
 pub use moment::{duration, time};
+pub use numeral::read_number;
 pub use part::{Own, Part, parts, parts_of_alert};
 pub use pattern::is_pattern_read;
 pub use position::{MOST_POSITIONS, TooMany, position};
