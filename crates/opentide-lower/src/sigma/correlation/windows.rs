@@ -30,6 +30,9 @@ use rows::{Says, distinct_plan, drafts_are, plan_of, says_reading};
 #[cfg(verus_keep_ghost)]
 #[path = "windows_rows.rs"]
 mod rows;
+#[cfg(verus_keep_ghost)]
+#[path = "windows_numbers.rs"]
+mod totals;
 
 /// The time of the first event in the time frame of a grid.
 #[verus_verify]
