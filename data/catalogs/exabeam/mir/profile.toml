@@ -18,13 +18,13 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 
 [[answer]]
 to = "missing"
-says = "The filter has two values. Every test but `null` is false on a field with no value: a match, a comparison, a range, a CIDR block, a regular expression and a context table lookup. So NOT of one of them keeps the event: the guide asks for `NOT field:null` beside a NOT to leave such events out. The sentence before says that a NOT itself ensures that null values are not returned, which its own advice speaks against (#5456). Every NOT is written `not(settle(p))`. `field:null` is the absence itself. COUNT of a field skips nulls. What a null key does in GROUP-BY is not stated: open."
+says = "The filter has two values. Every test but `null` is false on a field with no value: a match, a comparison, a range, a CIDR block, a regular expression and a context table lookup. So NOT of one of them keeps the event: the guide asks for `NOT field:null` beside a NOT to leave such events out. The sentence before says that a NOT itself ensures that null values are not returned, which its own advice speaks against (#5456). Every NOT is written `not(settle(p))`. `field:null` is the absence itself. COUNT of a field skips nulls. GROUP-BY gives the events without the key a row of their own, as the guide's result of one shows; whether DISTINCT does is not stated: open."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
 
 [[answer]]
 to = "lists"
-says = "Exabeam does not say what a test does with a field of several values. For a field the catalogue types as an array, a test is open between some element and the list as one value; any other field is read element by element, as a search index does. Each test reads the list on its own. A list the query writes, `f:(\"a\",\"b\")`, is an OR of its values."
+says = "Exabeam does not say what a test does with a field of several values. For a field the catalogue types as an array, a test is open between some element and the list as one value; any other field is read element by element, as a search index does. GROUP-BY, DISTINCT and the functions of a group read a list in a field that the catalogue does not type as an array as one value, and COUNT counts a list as one: no page says so (#5456). FOREACH takes each element. Each test reads the list on its own. A list the query writes, `f:(\"a\",\"b\")`, is an OR of its values."
 status = "open"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-syntax"
 
@@ -36,7 +36,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 
 [[answer]]
 to = "order"
-says = "The console sorts a search by time in the direction its user picks, which is no part of the query, so without ORDER-BY a LIMIT leaves the engine to pick. ORDER-BY does not state a default direction, nor where nulls go: both open. Ties are the engine's pick."
+says = "The console sorts a search by time in the direction its user picks, which is no part of the query, so without ORDER-BY a LIMIT leaves the engine to pick. ORDER-BY does not state a default direction, nor where nulls go: both open. Ties are the engine's pick. Texts sort, and MIN and MAX compare them, by their characters' numbers, so upper case comes first, and FOREACH takes values that differ in case apart: no page says so (#5456)."
 status = "open"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
 
@@ -94,7 +94,7 @@ reason = "No page says whether a pattern between slashes compares case."
 
 [[open]]
 name = "not_selected"
-reason = "A pipe hands on the result of the SELECT before it, and the guide reads a field that SELECT leaves out behind one: no page says what it gives."
+reason = "A pipe hands on the result of the SELECT before it, and the guide writes `SELECT vendor WHERE product:\"Exabeam\"` as `SELECT vendor | product:\"Exabeam\"` too: a field that SELECT leaves out may be read behind it as it was, or not be there."
 
 [[open]]
 name = "alias_beside_star"
@@ -102,7 +102,7 @@ reason = "`SELECT *, a AS b` has two columns b where the event has one: no page 
 
 [[open]]
 name = "alias_in_where"
-reason = "No page says whether a WHERE may read a name that AS gives in the same statement, other than of RGX_EXTRACT."
+reason = "No page says whether a WHERE may read a name that AS gives in the same statement, other than of RGX_EXTRACT: it may be the field that has it, or a name that the event does not have."
 
 [[open]]
 name = "text_underscore"
@@ -150,11 +150,15 @@ reason = "No page says whether a test of an array field looks at its elements or
 
 [[open]]
 name = "group_case"
-reason = "No page says whether GROUP-BY and DISTINCT put values that differ in case together."
+reason = "No page says whether GROUP-BY and DISTINCT put values that differ in case together. A group then shows one of its values as an event has it."
 
 [[open]]
-name = "group_missing"
-reason = "No page says whether events without the key form a group."
+name = "group_lists"
+reason = "No page says whether GROUP-BY and DISTINCT take an array field by its elements or by the list."
+
+[[open]]
+name = "distinct_missing"
+reason = "No page says whether SELECT DISTINCT shows events without the value. GROUP-BY does: the guide's result of one has a row for them."
 
 [[open]]
 name = "order_direction"
@@ -162,7 +166,7 @@ reason = "No page says which way ORDER-BY sorts without ASC or DESC."
 
 [[open]]
 name = "order_nulls"
-reason = "No page says where ORDER-BY puts rows without the value."
+reason = "No page says where ORDER-BY puts rows without the value: first, last, or as the lowest or the highest value, which ASC and DESC then turn round."
 
 [[open]]
 name = "empty_aggregate"
@@ -267,7 +271,7 @@ source = "https://docs.exabeam.com/search/performing-searches/context-tables-in-
 [[row]]
 of = "keyword"
 names = ["SELECT"]
-code = "A `map` that keeps the named columns, after the group where it aggregates. An aggregation without AS is named `f0_`. Where several columns have no AS, or RGX_EXTRACT has none, no page gives their names: they get names of the module's own, and a box that names them stands above. A later statement that reads a field SELECT left out is open."
+code = "A `map` that keeps the named columns, after the group where it aggregates. An aggregation without AS is named `f0_`. Where several columns have no AS, or RGX_EXTRACT has none, no page gives their names: they get names of the module's own, and a box that names them stands above. A later stage reads a field that SELECT left out as it was, from a column of the module's own that hands it on, or finds none: open. Of a result that groups rows, or of a second SELECT, what such a read gives has no stated value at all."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
 
@@ -302,7 +306,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 [[row]]
 of = "keyword"
 names = ["GROUP-BY"]
-code = "A `group` by the fields, with the aggregations of SELECT. Without a SELECT it shows its fields. Case and null keys are open."
+code = "A `group` by the fields, with the aggregations of SELECT. Without a SELECT it shows its fields. Whether case tells keys apart is open; events without the key have a row."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
 
@@ -377,7 +381,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 [[row]]
 of = "function"
 names = ["SUM", "AVG"]
-code = "`sum`, `avg`."
+code = "`sum`, `avg` of the values that are numbers. A text that is none is passed over: no page says so (#5456)."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-aggregation-functions"
 

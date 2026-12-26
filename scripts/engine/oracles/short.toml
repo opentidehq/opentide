@@ -485,6 +485,18 @@ tokens = [
 ]
 length = 3
 
+# An option that names a column takes the name in brackets (#5512).
+[[kql]]
+name = "columns as options"
+frames = [
+  "T | summarize hint.shufflekey = {} count() by a", "T | join hint.shufflekey = {} U on a",
+  "T | join hint.pass_filters_column = {} U on a", "T | mv-expand with_itemindex = {} a",
+  "T | scan with_match_id = {} with (step s: true;)", "union withsource = {} T, U",
+  "G | graph-mark-components with_component_id = {}", "G | graph-to-table nodes with_node_id = {}",
+]
+tokens = ["['a b']", "[", "]", "'s'", "a", "1", "-", "true", ",", "(", ")"]
+length = 3
+
 [[kql]]
 name = "column lists"
 frames = [
