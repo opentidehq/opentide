@@ -1,0 +1,1382 @@
+//! The plain tree of a search, made from the parser's: every part with where
+//! the search writes it, its parentheses gone and its macros expanded. Beside
+//! it, the connectives and stages that the module is then held to, told from
+//! the parser's tree alone.
+
+use std::collections::BTreeSet;
+
+use opentide_core::ByteSpan;
+use opentide_core::splunk_macros::Expanded;
+use opentide_spl::SyntaxKind as K;
+use opentide_spl::SyntaxNode as Node;
+
+use super::place::Places;
+use super::plain::{
+    Aggregation, Among, Asked, Asks, Assigned, At, Called, Columns, Compare, Counts, Cut, Dedup,
+    Directive, Does, Expr, Given, Inputlookup, Item, Join, Lookup, Makemv, Opt, Pipeline, Read,
+    Reads, Says, Search, Sign, Sort, SortKey, Source, Stage, Tested, Tstats, When, Word, WordKind,
+    Writes,
+};
+use crate::seal::Connective;
+use crate::session::Session;
+
+/// Bytes of the text that was read.
+type Range = (usize, usize);
+
+/// The plain tree of a parsed search; none where it has no stage. `expanded`
+/// is what its macros gave, where the tree is of that text.
+// unproved(library): it walks the parser's tree
+pub(super) fn query(tree: &Node, expanded: Option<&Expanded>) -> Option<Pipeline> {
+    let first = tree.children().find(|n| n.children().next().is_some())?;
+    Some(pipeline(&first, &Places(expanded)))
+}
+
+// unproved(library): it walks the parser's tree
+fn at_of(places: &Places<'_>, range: Range) -> At {
+    At {
+        span: places.span(range),
+        via: places.via(range),
+    }
+}
+
+fn place(places: &Places<'_>, of: &Node) -> At {
+    at_of(places, range(of))
+}
+
+// unproved(library): it walks the parser's tree
+fn pipeline(of: &Node, places: &Places<'_>) -> Pipeline {
+    let stages = of.children().enumerate();
+    Pipeline {
+        stages: stages.map(|(i, one)| stage(&one, i == 0, places)).collect(),
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn stage(of: &Node, first: bool, places: &Places<'_>) -> Stage {
+    let at = place(places, of);
+    let name = command(of);
+    let bare = |does| (Vec::new(), Vec::new(), does);
+    let (given, options, does) = match of.kind() {
+        K::BARE_SEARCH => bare(Does::Search(Some(terms(of, first, places)))),
+        K::SEARCH_COMMAND => bare(Does::Search(
+            child(of, K::SEARCH_EXPRESSION).map(|e| terms(&e, first, places)),
+        )),
+        K::MACRO_CALL => bare(Does::Macro(called(of))),
+        _ => {
+            let options = options(of).into_iter().map(|(name, option)| Opt {
+                name,
+                value: value(&option),
+                joins: joins(&option),
+            });
+            (given(of), options.collect(), does(&name, of, first, places))
+        }
+    };
+    Stage {
+        at,
+        name,
+        given,
+        options,
+        does,
+    }
+}
+
+/// What a box of a stage is given: its words, or past a hundred of them its
+/// whole text.
+// unproved(library): it walks the parser's tree
+fn given(of: &Node) -> Vec<(Option<String>, String)> {
+    let list = child(of, K::ARGUMENT_LIST);
+    let parts = nodes(list.as_ref().unwrap_or(of));
+    if parts.len() > 100 {
+        return vec![(None, text(of))];
+    }
+    parts
+        .iter()
+        .map(|part| {
+            if matches!(
+                part.kind(),
+                K::COMMAND_OPTION | K::DEDUP_OPTION | K::TSTATS_OPTION
+            ) {
+                let written = text(part);
+                let name = written.split('=').next().unwrap_or_default().trim();
+                (Some(name.to_owned()), value(part))
+            } else {
+                (None, text(part))
+            }
+        })
+        .collect()
+}
+
+/// What a command says, for each that the lowering reads.
+// unproved(library): it walks the parser's tree
+fn does(name: &str, of: &Node, first: bool, places: &Places<'_>) -> Does {
+    match name {
+        "where" => Does::Where(of.children().next().map(|e| expr(&e, places).0)),
+        "eval" => Does::Eval(assigned(of, places)),
+        "stats" | "chart" | "eventstats" | "streamstats" => Does::Counts(counts(of, places)),
+        "top" | "rare" => Does::Top(words(of)),
+        "tstats" => Does::Tstats(tstats(of, places)),
+        "bin" | "bucket" | "discretize" => Does::Bin(words(of)),
+        "table" | "fields" => Does::Columns(Columns {
+            minus: has(of, K::MINUS),
+            names: listed(of),
+        }),
+        "rename" => Does::Rename(nodes(of).iter().map(pair).collect()),
+        "regex" => Does::Regex(tested(of)),
+        "rex" | "erex" => Does::Rex(pattern(of)),
+        "fillnull" => Does::Fill(listed(of)),
+        "head" | "tail" => Does::Head(cut(of)),
+        "sort" => Does::Sort(sort(of)),
+        "dedup" => Does::Dedup(dedup(of)),
+        "makemv" => Does::Makemv(Makemv {
+            by: value_after(of, K::DELIM_KW),
+            field: listed_field(of),
+        }),
+        "nomv" => Does::Nomv(arguments(of).first().map(self::name)),
+        "mvexpand" => Does::Mvexpand(first_name(of).map(|n| self::name(&n))),
+        "append" => Does::Append(appended(of, places)),
+        "join" => {
+            let names = of
+                .children()
+                .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+                .map(|n| self::name(&n))
+                .collect();
+            Does::Join(appended(of, places), names)
+        }
+        "multisearch" => Does::Multisearch(searches(of, places)),
+        "lookup" => Does::Lookup(lookup(of)),
+        "inputlookup" if first => Does::Inputlookup(inputlookup(of, places)),
+        "makeresults" => Does::Makeresults(!arguments(of).is_empty()),
+        "strcat" => Does::Strcat(words(of)),
+        "convert" => Does::Convert(words(of)),
+        "outputlookup" | "outputcsv" | "collect" | "summaryindex" | "sumindex" | "stash"
+        | "sendemail" => Does::Writes(Writes {
+            joins: joins(of),
+            table: first_name(of).map(|n| self::name(&n)),
+            argument: arguments(of).first().map(self::name),
+        }),
+        "spath" => Does::Spath(first_name(of).map(|n| self::name(&n))),
+        _ => Does::Unread,
+    }
+}
+
+// ---- The terms of a search ----
+
+/// The terms of a search, and apart from them those that set its window where
+/// it `generates` its rows.
+// unproved(library): it walks the parser's tree
+fn terms(of: &Node, generates: bool, places: &Places<'_>) -> Search {
+    let (cond, times) = search(of, generates);
+    let times = times.iter().filter_map(|time| {
+        let (word, value) = when(time)?;
+        Some(When {
+            at: place(places, time),
+            word,
+            value,
+        })
+    });
+    Search {
+        terms: cond.map(|c| asked(&c, places)),
+        times: times.collect(),
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn asked(of: &Cond, places: &Places<'_>) -> Asked {
+    let at = at_of(places, of.range());
+    let all = |of: &[Cond]| of.iter().map(|c| asked(c, places)).collect();
+    let asks = match of {
+        Cond::All(of) => Asks::All(all(of)),
+        Cond::Any(of) => Asks::Any(all(of)),
+        Cond::Not(one, _) => Asks::Not(Box::new(asked(one, places))),
+        // A search has no `XOR`.
+        Cond::Xor(..) => Asks::Unread(String::new()),
+        Cond::One(node) => asks(node, places),
+    };
+    Asked { at, asks }
+}
+
+/// One term.
+// unproved(library): it walks the parser's tree
+fn asks(of: &Node, places: &Places<'_>) -> Asks {
+    match of.kind() {
+        K::FIELD_VALUE => Asks::Compare(compare(of)),
+        K::IN_CLAUSE => Asks::Among(among(of, places)),
+        K::MACRO_CALL => Asks::Macro(called(of)),
+        K::SUBSEARCH => Asks::Rows(
+            child(of, K::PIPELINE).map(|p| pipeline(&p, places)),
+            text(of),
+        ),
+        K::TERM_CLAUSE | K::CASE_CLAUSE => Asks::Directive(directive(of)),
+        _ if glued(of) => Asks::Unread(text(of)),
+        _ => Asks::Word(text(of)),
+    }
+}
+
+/// Whether a word is a string and what is glued to it, `"f"()`: Splunk takes it,
+/// and what it finds is not known here.
+// unproved(library): it walks the parser's tree
+fn glued(word: &Node) -> bool {
+    word.kind() == K::SEARCH_WORD
+        && word
+            .children_with_tokens()
+            .any(|e| e.kind() == K::STRING_TOKEN)
+}
+
+// unproved(library): it walks the parser's tree
+fn compare(of: &Node) -> Compare {
+    let sign = match tokens(of).first() {
+        Some(K::EQ) => Some(Sign::Eq),
+        Some(K::NE) => Some(Sign::Ne),
+        Some(K::LT) => Some(Sign::Lt),
+        Some(K::LE) => Some(Sign::Le),
+        Some(K::GT) => Some(Sign::Gt),
+        Some(K::GE) => Some(Sign::Ge),
+        _ => None,
+    };
+    let value = child(of, K::FIELD_VALUE_RHS).and_then(|written| {
+        let inner = written.children().next()?;
+        Some(match inner.kind() {
+            K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH => Given::Unread(text(&written)),
+            K::MACRO_CALL => Given::Macro(called(&inner)),
+            K::VALUE_LIST => Given::List,
+            _ if glued(&inner) => Given::Unread(text(&written)),
+            _ => Given::Written(text(&written)),
+        })
+    });
+    Compare {
+        text: text(of),
+        field: child(of, K::FIELD_REF).map(|f| name(&f)),
+        sign,
+        value,
+        is_time: when(of).is_some(),
+    }
+}
+
+/// `field IN (a, b*)`.
+// unproved(library): it walks the parser's tree
+fn among(of: &Node, places: &Places<'_>) -> Among {
+    let values = child(of, K::VALUE_LIST).map(|list| {
+        let values = list.children().map(|one| {
+            let given = match one.kind() {
+                K::MACRO_CALL => Given::Macro(called(&one)),
+                K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH => Given::Unread(text(&one)),
+                _ if glued(&one) => Given::Unread(text(&one)),
+                _ => Given::Written(text(&one)),
+            };
+            (given, place(places, &one))
+        });
+        values.collect()
+    });
+    Among {
+        field: child(of, K::FIELD_REF).map(|f| name(&f)),
+        values,
+    }
+}
+
+/// `TERM(x)` and `CASE(x)`.
+// unproved(library): it walks the parser's tree
+fn directive(of: &Node) -> Directive {
+    let mut parts = of.children();
+    let inside = match parts.next() {
+        None => Some(String::new()),
+        Some(first) => {
+            let comment = first.children_with_tokens().any(|e| e.kind() == K::COMMENT);
+            let plain = parts.next().is_none() && first.kind() == K::TERM_TEXT && !comment;
+            plain.then(|| text(&first))
+        }
+    };
+    Directive {
+        is_term: of.kind() == K::TERM_CLAUSE,
+        text: text(of),
+        inside,
+    }
+}
+
+/// A macro's call: its name between the backticks, and what it is given.
+// unproved(library): it walks the parser's tree
+fn called(of: &Node) -> Called {
+    let written = text(of);
+    let inside = written.trim_matches('`');
+    let name = inside.split('(').next().unwrap_or(inside).trim();
+    let given = inside.split_once('(').map(|(_, given)| {
+        let given = given.trim_end();
+        given.strip_suffix(')').unwrap_or(given).to_owned()
+    });
+    Called {
+        name: name.to_owned(),
+        given,
+    }
+}
+
+// ---- The expressions of `eval` and `where` ----
+
+/// An expression, and the bytes of the condition it is: what `at` says, before
+/// the places are resolved.
+// unproved(library): it walks the parser's tree
+fn expr(of: &Node, places: &Places<'_>) -> (Expr, Range) {
+    let whole = range(of);
+    let mut node = of.clone();
+    while node.kind() == K::PAREN_EXPR {
+        let Some(inner) = node.children().next() else {
+            break;
+        };
+        node = inner;
+    }
+    let (says, at) = says(&node, places);
+    let expr = Expr {
+        at: at_of(places, at),
+        outer: at_of(places, whole),
+        read: whole,
+        says,
+    };
+    (expr, at)
+}
+
+/// What a node without parentheses around it says, and the bytes of the
+/// condition it is.
+// unproved(library): it walks the parser's tree
+fn says(of: &Node, places: &Places<'_>) -> (Says, Range) {
+    let here = range(of);
+    let says = match of.kind() {
+        K::IDENTIFIER | K::BOOLEAN => Says::Name(text(of)),
+        K::NUMBER => Says::Number(text(of)),
+        K::STR => {
+            let written = text(of);
+            match quoted(&written) {
+                Some((inside, '\'')) => Says::Field(inside.to_owned()),
+                Some((inside, _)) => Says::Text(unescaped(inside)),
+                None => Says::Text(written),
+            }
+        }
+        K::UNARY_EXPR => unary(of, places),
+        K::BIN_EXPR => return binary(of, places),
+        K::FUNCTION_CALL => match of.children().next() {
+            Some(name) => {
+                let given = of.children().skip(1);
+                Says::Call(word(&name), given.map(|a| expr(&a, places).0).collect())
+            }
+            None => unread(of),
+        },
+        K::MACRO_CALL => Says::Macro(called(of)),
+        _ => unread(of),
+    };
+    (says, here)
+}
+
+/// A node that no module says: what its box is called, and what it reads.
+// unproved(library): it walks the parser's tree
+fn unread(of: &Node) -> Says {
+    Says::Unread(command(of), reads(of))
+}
+
+/// The names and literals of a node, in order. A function's own name is none.
+// unproved(library): it walks the parser's tree
+fn reads(of: &Node) -> Vec<Read> {
+    let mut found = Vec::new();
+    for node in of.descendants() {
+        let called = node.parent().is_some_and(|p| {
+            p.kind() == K::FUNCTION_CALL && p.children().next().as_ref() == Some(&node)
+        });
+        match node.kind() {
+            K::IDENTIFIER if !called => found.push(Read::Name(text(&node))),
+            K::STR => found.push(match quoted(&text(&node)) {
+                Some((inside, '\'')) => Read::Field(inside.to_owned()),
+                _ => Read::Text(name(&node)),
+            }),
+            K::NUMBER => found.push(Read::Text(name(&node))),
+            _ => {}
+        }
+    }
+    found
+}
+
+// unproved(library): it walks the parser's tree
+fn unary(of: &Node, places: &Places<'_>) -> Says {
+    let Some(inner) = of.children().next() else {
+        return unread(of);
+    };
+    let inner = || Box::new(expr(&inner, places).0);
+    match tokens(of).first() {
+        Some(K::MINUS) => Says::Minus(inner()),
+        Some(K::PLUS) => Says::Plus(inner()),
+        Some(&sign) if is_not(sign) => Says::Not(inner()),
+        _ => unread(of),
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn binary(of: &Node, places: &Places<'_>) -> (Says, Range) {
+    let here = range(of);
+    let joins = tokens(of);
+    let sides = nodes(of);
+    let Some(first) = joins.first().copied() else {
+        return (unread(of), here);
+    };
+    if sides.len() != joins.len() + 1 {
+        return (unread(of), here);
+    }
+    let says = match first {
+        K::AND_KW | K::AND_LOWER_KW | K::OR_KW | K::OR_LOWER_KW | K::XOR_KW => {
+            if joins.iter().all(|k| is_and(*k)) {
+                let parts = sides.iter().map(|s| expr(s, places));
+                return chain(parts.collect(), true);
+            }
+            if joins.iter().all(|k| is_or(*k)) {
+                return either(&joins, &sides, places);
+            }
+            unread(of)
+        }
+        K::PLUS | K::MINUS | K::DOT | K::STAR | K::SLASH | K::PERCENT => {
+            let mut sides = sides.iter().map(|s| expr(s, places).0);
+            match sides.next() {
+                Some(one) => {
+                    let rest = joins.iter().map(|k| join(*k)).zip(sides);
+                    Says::Chain(Box::new(one), rest.collect())
+                }
+                None => unread(of),
+            }
+        }
+        _ => compared(of, first, &sides, places),
+    };
+    (says, here)
+}
+
+/// A comparison, `IN` or `LIKE`: `a < b < c` is an error in Splunk.
+// unproved(library): it walks the parser's tree
+fn compared(of: &Node, sign: K, sides: &[Node], places: &Places<'_>) -> Says {
+    let [left, right] = sides else {
+        return unread(of);
+    };
+    let one = |of: &Node| Box::new(expr(of, places).0);
+    let (sign, written) = match sign {
+        K::IN_KW | K::IN_LOWER_KW => {
+            let tested = one(left);
+            let values = right.children().map(|v| expr(&v, places).0);
+            return Says::Among(tested, values.collect());
+        }
+        K::LIKE_KW | K::LIKE_LOWER_KW => return Says::Like(one(left), one(right)),
+        K::EQ => (Sign::Eq, "="),
+        K::EQ2 => (Sign::Eq, "=="),
+        K::NE => (Sign::Ne, "!="),
+        K::LT_GT => (Sign::Ne, "<>"),
+        K::LT => (Sign::Lt, "<"),
+        K::LE => (Sign::Le, "<="),
+        K::GT => (Sign::Gt, ">"),
+        K::GE => (Sign::Ge, ">="),
+        _ => return unread(of),
+    };
+    Says::Compare(sign, written.to_owned(), one(left), one(right))
+}
+
+/// The parts of an `AND`, or of an `OR`, with those of the same connective in
+/// parentheses among them. One part alone is itself.
+// unproved(library): it walks the parser's tree
+fn chain(parts: Vec<(Expr, Range)>, and: bool) -> (Says, Range) {
+    let from = parts.first().map_or(0, |(_, r)| r.0);
+    let to = parts.last().map_or(0, |(_, r)| r.1);
+    let mut flat = Vec::with_capacity(parts.len());
+    for (one, _) in parts {
+        match one.says {
+            Says::All(more) if and => flat.extend(more),
+            Says::Any(more) if !and => flat.extend(more),
+            says => flat.push(Expr { says, ..one }),
+        }
+    }
+    if flat.len() == 1
+        && let Some(one) = flat.pop()
+    {
+        return (one.says, (from, to));
+    }
+    let says = if and {
+        Says::All(flat)
+    } else {
+        Says::Any(flat)
+    };
+    (says, (from, to))
+}
+
+/// `a or b xor c`: each `XOR` takes all that stands before it.
+// unproved(library): it walks the parser's tree
+fn either(joins: &[K], sides: &[Node], places: &Places<'_>) -> (Says, Range) {
+    let mut parts = sides.iter().map(|s| expr(s, places));
+    let mut held: Vec<(Expr, Range)> = parts.next().into_iter().collect();
+    for (join, part) in joins.iter().zip(parts) {
+        if *join == K::XOR_KW {
+            let before = any_of(std::mem::take(&mut held), places);
+            let range = (before.1.0, part.1.1);
+            let says = Says::Xor(Box::new(before.0), Box::new(part.0));
+            held.push((made(says, range, places), range));
+        } else {
+            held.push(part);
+        }
+    }
+    let (one, range) = any_of(held, places);
+    (one.says, range)
+}
+
+/// Parts with `OR` between them as one expression.
+// unproved(library): it walks the parser's tree
+fn any_of(mut parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Expr, Range) {
+    if parts.len() == 1
+        && let Some(one) = parts.pop()
+    {
+        return one;
+    }
+    let (says, range) = chain(parts, false);
+    (made(says, range, places), range)
+}
+
+/// An expression that is no node of its own.
+fn made(says: Says, range: Range, places: &Places<'_>) -> Expr {
+    Expr {
+        at: at_of(places, range),
+        outer: at_of(places, range),
+        read: range,
+        says,
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn join(of: K) -> Join {
+    match of {
+        K::PLUS => Join::Plus,
+        K::MINUS => Join::Minus,
+        K::DOT => Join::Point,
+        K::STAR => Join::Times,
+        K::SLASH => Join::Over,
+        _ => Join::Modulo,
+    }
+}
+
+// ---- The stages ----
+
+/// The first name or text a stage has of its own.
+// unproved(library): it walks the parser's tree
+fn first_name(of: &Node) -> Option<Node> {
+    of.children()
+        .find(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+}
+
+/// The words of an argument list between its options.
+// unproved(library): it walks the parser's tree
+fn arguments(of: &Node) -> Vec<Node> {
+    child(of, K::ARGUMENT_LIST)
+        .map(|list| nodes(&list))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| n.kind() != K::COMMAND_OPTION)
+        .collect()
+}
+
+// unproved(library): it walks the parser's tree
+fn words(of: &Node) -> Vec<Word> {
+    let words = arguments(of).into_iter().map(|one| {
+        let kind = match one.kind() {
+            K::NUMBER => WordKind::Number,
+            K::IDENTIFIER => WordKind::Name,
+            K::STR => WordKind::Quoted,
+            K::FUNCTION_CALL => WordKind::Call(match nodes(&one).as_slice() {
+                [how, field] => Some((word(how), name(field))),
+                _ => None,
+            }),
+            _ => WordKind::Other,
+        };
+        Word {
+            kind,
+            text: text(&one),
+            name: name(&one),
+        }
+    });
+    words.collect()
+}
+
+/// The parts of an `eval`; `None` where one is no assignment.
+// unproved(library): it walks the parser's tree
+fn assigned(of: &Node, places: &Places<'_>) -> Option<Vec<Assigned>> {
+    let all = of.children().map(|one| {
+        if one.kind() != K::ASSIGNMENT {
+            return None;
+        }
+        let parts = nodes(&one);
+        Some(Assigned {
+            at: place(places, &one),
+            minus: has(&one, K::MINUS),
+            name: parts.first().map(name).unwrap_or_default(),
+            value: match parts.as_slice() {
+                [_, value] => Some(expr(value, places).0),
+                _ => None,
+            },
+        })
+    });
+    all.collect()
+}
+
+// unproved(library): it walks the parser's tree
+fn counts(of: &Node, places: &Places<'_>) -> Counts {
+    let over = child(of, K::OVER_CLAUSE)
+        .map(|o| nodes(&o))
+        .unwrap_or_default();
+    let over = over
+        .iter()
+        .map(|one| (one.kind() == K::IDENTIFIER).then(|| name(one)));
+    Counts {
+        items: items(of, places),
+        by: by(of),
+        over: over.collect(),
+        has_where: child(of, K::CHART_WHERE).is_some(),
+    }
+}
+
+/// The names after `by`, `None` where one is no name.
+// unproved(library): it walks the parser's tree
+fn by(of: &Node) -> Option<Vec<String>> {
+    let Some(clause) = child(of, K::BY_CLAUSE) else {
+        return Some(Vec::new());
+    };
+    clause
+        .children()
+        .filter(|part| part.kind() != K::COMMAND_OPTION)
+        .map(|part| matches!(part.kind(), K::IDENTIFIER | K::STR).then(|| name(&part)))
+        .collect()
+}
+
+/// The items of a stats command, in order.
+// unproved(library): it walks the parser's tree
+fn items(of: &Node, places: &Places<'_>) -> Vec<Item> {
+    of.children()
+        .filter(|n| matches!(n.kind(), K::AGGREGATE_ITEM | K::MACRO_CALL))
+        .map(|one| Item {
+            at: place(places, &one),
+            same: same(&one),
+            asks: aggregation(&one, places),
+        })
+        .collect()
+}
+
+/// The function of an item and what it reads, as they are written.
+// unproved(library): it walks the parser's tree
+fn same(item: &Node) -> Option<(String, String)> {
+    let parts = nodes(item);
+    let call = parts.first()?;
+    Some(match (call.kind(), nodes(call).as_slice()) {
+        (K::FUNCTION_CALL, [word, of]) if of.kind() == K::FUNCTION_CALL => (text(word), text(of)),
+        (K::FUNCTION_CALL, [word, of]) => (text(word), name(of)),
+        (K::FUNCTION_CALL, [word]) => (text(word), String::new()),
+        _ => (text(call), String::new()),
+    })
+}
+
+/// `count`, `sum(x) as s`; `None` for what has not that shape.
+// unproved(library): it walks the parser's tree
+fn aggregation(item: &Node, places: &Places<'_>) -> Option<Aggregation> {
+    if item.kind() != K::AGGREGATE_ITEM {
+        return None;
+    }
+    // `count, sum(x) as s` may be one item or several.
+    let parts = nodes(item);
+    let named = has(item, K::AS_KW);
+    let (call, alias) = match parts.as_slice() {
+        [call] if !named => (call, None),
+        [call, alias] if named => (call, Some(alias)),
+        _ => return None,
+    };
+    if call.kind() == K::GLOB || alias.is_some_and(|a| a.kind() == K::GLOB || joins(a)) {
+        return None;
+    }
+    let (function, arg) = match call.kind() {
+        K::FUNCTION_CALL => match nodes(call).as_slice() {
+            [name] => (text(name), None),
+            [name, arg] => (text(name), Some(arg.clone())),
+            _ => return None,
+        },
+        K::IDENTIFIER => (text(call), None),
+        _ => return None,
+    };
+    let of = arg.map(|arg| match arg.kind() {
+        K::FUNCTION_CALL => {
+            let parts = nodes(&arg);
+            Reads::Call {
+                text: name(&arg),
+                word: parts.first().map(word).unwrap_or_default(),
+                inner: match parts.as_slice() {
+                    [_, inner] => Some(expr(inner, places).0),
+                    _ => None,
+                },
+            }
+        }
+        K::IDENTIFIER | K::STR => Reads::Name(place(places, &arg), name(&arg)),
+        _ => Reads::Other,
+    });
+    Some(Aggregation {
+        function,
+        alias: alias.map(name),
+        of,
+    })
+}
+
+// unproved(library): it walks the parser's tree
+fn tstats(of: &Node, places: &Places<'_>) -> Tstats {
+    let model = of
+        .children_with_tokens()
+        .skip_while(|e| e.kind() != K::FROM_KW)
+        .find_map(|e| e.into_node())
+        .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+        .map(|n| name(&n));
+    // `from sid=` and namespaces are no model and no events.
+    let other =
+        model.is_some() != has(of, K::DATAMODEL_KW) || model.is_none() && has(of, K::FROM_KW);
+    let source = match model {
+        _ if other => Source::Other,
+        Some(model) => Source::Model(model),
+        None => Source::Events,
+    };
+    Tstats {
+        items: items(of, places),
+        by: by(of),
+        has_macro: of.children().any(|n| n.kind() == K::MACRO_CALL),
+        source,
+        terms: child(of, K::SEARCH_EXPRESSION).map(|e| terms(&e, true, places)),
+    }
+}
+
+/// The names a stage lists, `None` where one is no name.
+// unproved(library): it walks the parser's tree
+fn listed(of: &Node) -> Option<Vec<String>> {
+    of.children()
+        .filter(|n| !matches!(n.kind(), K::COMMAND_OPTION | K::DEDUP_OPTION))
+        .map(|n| match n.kind() {
+            K::IDENTIFIER | K::STR | K::GLOB => Some(name(&n)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `a as b`: the two names of an item.
+// unproved(library): it walks the parser's tree
+fn pair(of: &Node) -> Option<(String, String)> {
+    match nodes(of).as_slice() {
+        // `count(x)` is a column's name. A condition is none, and would be lost.
+        [old, new] if has(of, K::AS_KW) && ![old, new].into_iter().any(joins) => {
+            Some((name(old), name(new)))
+        }
+        _ => None,
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn tested(of: &Node) -> Option<Tested> {
+    let parts = nodes(&child(of, K::ARGUMENT_LIST)?);
+    let [part] = parts.as_slice() else {
+        return None;
+    };
+    match part.kind() {
+        K::STR => Some(Tested::Text(text(part))),
+        K::COMMAND_OPTION | K::COMPARISON => Some(Tested::Compared(text(part))),
+        _ => None,
+    }
+}
+
+/// What the one pattern of a `rex` holds between its quotes.
+// unproved(library): it walks the parser's tree
+fn pattern(of: &Node) -> Option<String> {
+    let strings: Vec<Node> = of.children().filter(|n| n.kind() == K::STR).collect();
+    let [pattern] = strings.as_slice() else {
+        return None;
+    };
+    quoted(&text(pattern)).map(|(inside, _)| inside.to_owned())
+}
+
+// unproved(library): it walks the parser's tree
+fn cut(of: &Node) -> Cut {
+    Cut {
+        other: of
+            .children()
+            .any(|n| !matches!(n.kind(), K::NUMBER | K::COMMAND_OPTION)),
+        parts: of.children().next().is_some(),
+        number: child(of, K::NUMBER).map(|n| text(&n)),
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn sort(of: &Node) -> Sort {
+    Sort {
+        number: child(of, K::NUMBER).map(|n| text(&n)),
+        turned: tokens(of).iter().any(|k| matches!(k, K::DESC_KW | K::D_KW)),
+        keys: of
+            .children()
+            .filter(|n| n.kind() == K::SORT_ITEM)
+            .map(|n| sort_key(&n))
+            .collect(),
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn sort_key(item: &Node) -> Option<SortKey> {
+    let inner = item.children().next()?;
+    let start = usize::from(item.text_range().start());
+    let sign = match tokens(item).first() {
+        Some(K::MINUS) => Some(true),
+        Some(K::PLUS) => Some(false),
+        _ => None,
+    };
+    let (how, name) = if inner.kind() == K::FUNCTION_CALL {
+        let parts = nodes(&inner);
+        let [how, name] = parts.as_slice() else {
+            return None;
+        };
+        (Some(word(how)), self::name(name))
+    } else {
+        (None, self::name(&inner))
+    };
+    Some(SortKey {
+        sign,
+        apart: usize::from(inner.text_range().start()) > start + 1,
+        how,
+        name,
+    })
+}
+
+// unproved(library): it walks the parser's tree
+fn dedup(of: &Node) -> Dedup {
+    let mut found = Dedup {
+        other: false,
+        names: Vec::new(),
+        keys: Vec::new(),
+        number: child(of, K::NUMBER).map(|n| text(&n)),
+    };
+    for part in of.children() {
+        match part.kind() {
+            K::IDENTIFIER | K::STR => found.names.push(name(&part)),
+            K::SORT_ITEM => found.keys.push(sort_key(&part)),
+            K::NUMBER | K::DEDUP_OPTION => {}
+            _ => found.other = true,
+        }
+    }
+    found
+}
+
+/// The field of a `makemv`: its last name, after the text of its `delim`.
+// unproved(library): it walks the parser's tree
+fn listed_field(of: &Node) -> Option<String> {
+    of.children()
+        .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+        .last()
+        .map(|n| name(&n))
+}
+
+/// The text after a word of a stage and its `=`.
+// unproved(library): it walks the parser's tree
+fn value_after(of: &Node, word: K) -> Option<String> {
+    let mut parts = of
+        .children_with_tokens()
+        .skip_while(|e| e.kind() != word)
+        .skip(1);
+    parts
+        .find_map(|e| e.into_node())
+        .filter(|n| matches!(n.kind(), K::STR | K::IDENTIFIER))
+        .map(|n| name(&n))
+}
+
+/// The pipeline of the subsearch that `append` and `join` take.
+// unproved(library): it walks the parser's tree
+fn appended(of: &Node, places: &Places<'_>) -> Option<Pipeline> {
+    let search = child(of, K::SUBSEARCH)
+        .or_else(|| arguments(of).into_iter().find(|n| n.kind() == K::SUBSEARCH));
+    let inner = child(&search?, K::PIPELINE)?;
+    Some(pipeline(&inner, places))
+}
+
+/// The pipelines of a `multisearch`; `None` where a part is no subsearch.
+// unproved(library): it walks the parser's tree
+fn searches(of: &Node, places: &Places<'_>) -> Option<Vec<Option<Pipeline>>> {
+    let parts = arguments(of);
+    if parts.iter().any(|p| p.kind() != K::SUBSEARCH) {
+        return None;
+    }
+    let pipelines = parts
+        .iter()
+        .map(|p| child(p, K::PIPELINE).map(|p| pipeline(&p, places)));
+    Some(pipelines.collect())
+}
+
+// unproved(library): it walks the parser's tree
+fn lookup(of: &Node) -> Option<Lookup> {
+    let mut found = Lookup {
+        name: None,
+        keys: Vec::new(),
+        outputs: Vec::new(),
+        only_new: false,
+    };
+    let mut after = false;
+    for part in of.children_with_tokens() {
+        match part.kind() {
+            K::OUTPUT_KW => after = true,
+            K::OUTPUTNEW_KW => (after, found.only_new) = (true, true),
+            K::LOOKUP_FIELD => {
+                let Some(part) = part.as_node() else { continue };
+                let field = name(&part.children().next()?);
+                let alias = child(part, K::LOOKUP_ALIAS)
+                    .and_then(|a| a.children().next())
+                    .map_or_else(|| field.clone(), |n| name(&n));
+                if after {
+                    found.outputs.push((field, alias));
+                } else {
+                    found.keys.push((field, alias));
+                }
+            }
+            K::IDENTIFIER | K::STR if found.name.is_none() => {
+                found.name = part.as_node().map(name);
+            }
+            K::MACRO_CALL => return None,
+            _ => {}
+        }
+    }
+    Some(found)
+}
+
+// unproved(library): it walks the parser's tree
+fn inputlookup(of: &Node, places: &Places<'_>) -> Option<Inputlookup> {
+    let table = first_name(of).filter(|n| !name(n).is_empty())?;
+    let mut columns = BTreeSet::new();
+    let after = std::iter::once(of.clone())
+        .chain(std::iter::successors(of.next_sibling(), Node::next_sibling).take(200));
+    for stage in after {
+        for node in stage.descendants() {
+            if matches!(node.kind(), K::IDENTIFIER | K::STR) && node != table {
+                columns.insert(name(&node));
+            }
+        }
+    }
+    Some(Inputlookup {
+        name: name(&table),
+        columns: columns.into_iter().collect(),
+        terms: child(of, K::SEARCH_EXPRESSION).map(|e| terms(&e, false, places)),
+    })
+}
+
+// ---- The parser's tree ----
+
+/// The child nodes.
+// unproved(library): it walks the parser's tree
+fn nodes(of: &Node) -> Vec<Node> {
+    of.children().collect()
+}
+
+/// The first child of a kind.
+// unproved(library): it walks the parser's tree
+fn child(of: &Node, kind: K) -> Option<Node> {
+    of.children().find(|n| n.kind() == kind)
+}
+
+/// Whether a node has such a token of its own.
+// unproved(library): it walks the parser's tree
+fn has(of: &Node, kind: K) -> bool {
+    tokens(of).contains(&kind)
+}
+
+/// The kinds of a node's own tokens, without white space and comments.
+// unproved(library): it walks the parser's tree
+fn tokens(of: &Node) -> Vec<K> {
+    of.children_with_tokens()
+        .filter_map(|e| e.as_token().map(|t| t.kind()))
+        .filter(|k| !matches!(k, K::WHITESPACE | K::COMMENT))
+        .collect()
+}
+
+/// A node's text without the white space around it.
+fn text(of: &Node) -> String {
+    of.text().to_string().trim().to_owned()
+}
+
+/// A node's own text in small letters: an option's name, a command's.
+fn word(of: &Node) -> String {
+    text(of).to_lowercase()
+}
+
+/// The first word of a stage: its command.
+// unproved(library): it walks the parser's tree
+fn command(of: &Node) -> String {
+    of.children_with_tokens()
+        .find(|e| !matches!(e.kind(), K::WHITESPACE | K::COMMENT))
+        .map(|e| {
+            e.as_token()
+                .map(|t| t.text().to_owned())
+                .or_else(|| e.as_node().map(text))
+                .unwrap_or_default()
+                .to_lowercase()
+        })
+        .unwrap_or_default()
+}
+
+/// What a quoted word holds between its quotes, as it is written, and the
+/// quote; `None` for a word without.
+// unproved(pending #5244)
+pub(super) fn quoted(of: &str) -> Option<(&str, char)> {
+    let quote = of.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inside = of.strip_prefix(quote)?;
+    Some((inside.strip_suffix(quote).unwrap_or(inside), quote))
+}
+
+/// A string of `eval`, `where`, `rex` and `regex`: `\"` is a quote and `\\` a
+/// backslash; any other backslash stands for itself.
+// unproved(pending #5244)
+pub(super) fn unescaped(of: &str) -> String {
+    let mut out = String::with_capacity(of.len());
+    let mut rest = of.chars().peekable();
+    while let Some(c) = rest.next() {
+        match (c, rest.peek().copied()) {
+            ('\\', Some(next @ ('\\' | '"'))) => {
+                out.push(next);
+                rest.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The name a field, an alias or a table is written with. Single quotes are a
+/// part of it: they take a name out of them in an expression alone.
+fn name(of: &Node) -> String {
+    written_name(&text(of))
+}
+
+/// The name a text writes: without its double quotes.
+// unproved(pending #5244)
+pub(super) fn written_name(written: &str) -> String {
+    match quoted(written) {
+        Some((inside, '"')) => unescaped(inside),
+        _ => written.to_owned(),
+    }
+}
+
+/// The options of a stage, `name=value`, wherever they stand in it.
+// unproved(library): it walks the parser's tree
+fn options(of: &Node) -> Vec<(String, Node)> {
+    let here = |n: &Node| {
+        matches!(
+            n.kind(),
+            K::COMMAND_OPTION | K::DEDUP_OPTION | K::TSTATS_OPTION
+        )
+    };
+    of.children()
+        .flat_map(|n| {
+            if matches!(n.kind(), K::ARGUMENT_LIST | K::BY_CLAUSE | K::OVER_CLAUSE) {
+                n.children().filter(here).collect::<Vec<_>>()
+            } else {
+                Some(n).filter(here).into_iter().collect()
+            }
+        })
+        .map(|n| {
+            let written = text(&n);
+            let name = written.split('=').next().unwrap_or_default().trim();
+            (name.to_lowercase(), n)
+        })
+        .collect()
+}
+
+/// The value of an option, without its quotes.
+// unproved(library): it walks the parser's tree
+fn value(option: &Node) -> String {
+    let written = text(option);
+    let value = written.split_once('=').map_or("", |(_, v)| v).trim();
+    match quoted(value) {
+        Some((inside, '"')) => unescaped(inside),
+        _ => value.to_owned(),
+    }
+}
+
+/// `t`, `true` and `1`, or `f`, `false` and `0`.
+// unproved(pending #5244)
+pub(super) fn flag(value: &str) -> Option<bool> {
+    match value.to_lowercase().as_str() {
+        "t" | "true" | "1" => Some(true),
+        "f" | "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// A condition as its connectives, whatever its parentheses: a chain of one
+/// connective is one part.
+enum Cond {
+    /// `and`, written or not.
+    All(Vec<Cond>),
+    /// `or`.
+    Any(Vec<Cond>),
+    /// `not`, with where it is.
+    Not(Box<Cond>, (usize, usize)),
+    /// One of two, and not both.
+    Xor(Box<Cond>, Box<Cond>),
+    /// Anything else.
+    One(Node),
+}
+
+// unproved(library): it walks the parser's tree
+fn range(of: &Node) -> (usize, usize) {
+    // A node may end in white space, which is no part of what it says.
+    let start = usize::from(of.text_range().start());
+    let whole = of.text().to_string();
+    (start, start + whole.trim_end().len())
+}
+
+impl Cond {
+    /// Where it is.
+    // unproved(library): it walks the parser's tree
+    fn range(&self) -> (usize, usize) {
+        match self {
+            Self::All(of) | Self::Any(of) => (
+                of.first().map_or(0, |c| c.range().0),
+                of.last().map_or(0, |c| c.range().1),
+            ),
+            Self::Not(_, at) => *at,
+            Self::Xor(a, b) => (a.range().0, b.range().1),
+            Self::One(node) => range(node),
+        }
+    }
+
+    fn all(of: Vec<Self>) -> Self {
+        Self::chain(of, true)
+    }
+
+    fn any(of: Vec<Self>) -> Self {
+        Self::chain(of, false)
+    }
+
+    // unproved(library): it walks the parser's tree
+    fn chain(of: Vec<Self>, and: bool) -> Self {
+        let mut flat = Vec::with_capacity(of.len());
+        for one in of {
+            match one {
+                Self::All(more) if and => flat.extend(more),
+                Self::Any(more) if !and => flat.extend(more),
+                one => flat.push(one),
+            }
+        }
+        if flat.len() == 1
+            && let Some(one) = flat.pop()
+        {
+            return one;
+        }
+        if and {
+            Self::All(flat)
+        } else {
+            Self::Any(flat)
+        }
+    }
+}
+
+/// An expression of `eval` or `where` as a condition: `None` where it has no
+/// connective at its top, and is a comparison, a call or a value.
+// unproved(library): it walks the parser's tree
+fn condition(of: &Node) -> Cond {
+    match of.kind() {
+        K::PAREN_EXPR => match of.children().next() {
+            Some(inner) => condition(&inner),
+            None => Cond::One(of.clone()),
+        },
+        K::UNARY_EXPR if tokens(of).iter().any(|k| is_not(*k)) => match of.children().next() {
+            Some(inner) => Cond::Not(Box::new(condition(&inner)), range(of)),
+            None => Cond::One(of.clone()),
+        },
+        K::BIN_EXPR => {
+            let joins = tokens(of);
+            let parts: Vec<Node> = nodes(of);
+            if joins.is_empty() || parts.len() != joins.len() + 1 {
+                Cond::One(of.clone())
+            } else if joins.iter().all(|k| is_and(*k)) {
+                Cond::all(parts.iter().map(condition).collect())
+            } else if joins.iter().all(|k| is_or(*k)) {
+                let mut parts = parts.iter().map(condition);
+                let mut held: Vec<Cond> = parts.next().into_iter().collect();
+                for (join, part) in joins.iter().zip(parts) {
+                    if *join == K::XOR_KW {
+                        let before = Cond::any(std::mem::take(&mut held));
+                        held.push(Cond::Xor(Box::new(before), Box::new(part)));
+                    } else {
+                        held.push(part);
+                    }
+                }
+                Cond::any(held)
+            } else {
+                Cond::One(of.clone())
+            }
+        }
+        _ => Cond::One(of.clone()),
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn is_not(k: K) -> bool {
+    matches!(k, K::NOT_KW | K::NOT_LOWER_KW | K::BANG)
+}
+
+// unproved(library): it walks the parser's tree
+fn is_and(k: K) -> bool {
+    matches!(k, K::AND_KW | K::AND_LOWER_KW)
+}
+
+// unproved(library): it walks the parser's tree
+fn is_or(k: K) -> bool {
+    matches!(k, K::OR_KW | K::OR_LOWER_KW | K::XOR_KW)
+}
+
+/// The words of a search that say when, and are no condition.
+const WHEN: [&str; 6] = [
+    "earliest",
+    "latest",
+    "_index_earliest",
+    "_index_latest",
+    "starttimeu",
+    "endtimeu",
+];
+
+/// `earliest=-1h`: the word and its value.
+// unproved(library): it walks the parser's tree
+fn when(of: &Node) -> Option<(String, String)> {
+    let written = text(of);
+    let (name, value) = written.split_once('=')?;
+    let name = name.trim().to_lowercase();
+    let value = value.trim();
+    let value = quoted(value).map_or(value, |(inside, _)| inside);
+    (of.kind() == K::FIELD_VALUE && WHEN.contains(&name.as_str())).then(|| (name, value.to_owned()))
+}
+
+/// The terms of a search as a condition, `NOT` before `OR` before `AND`, and
+/// the terms that set the window. `None` where nothing is asked.
+// unproved(library): it walks the parser's tree
+fn search(of: &Node, generates: bool) -> (Option<Cond>, Vec<Node>) {
+    let mut times = Vec::new();
+    let mut and: Vec<Cond> = Vec::new();
+    let mut or: Vec<Cond> = Vec::new();
+    let mut nots: Vec<usize> = Vec::new();
+    let mut joined = false;
+    for item in of.children() {
+        let start = usize::from(item.text_range().start());
+        if item.kind() == K::SEARCH_BOOLEAN {
+            match text(&item).as_str() {
+                "NOT" => nots.push(start),
+                "OR" => joined = true,
+                _ => {}
+            }
+            continue;
+        }
+        if generates && nots.is_empty() && !joined && when(&item).is_some() {
+            times.push(item);
+            continue;
+        }
+        let mut one = match item.kind() {
+            K::SEARCH_GROUP => {
+                match child(&item, K::SEARCH_EXPRESSION).and_then(|inner| search(&inner, false).0) {
+                    Some(inner) => inner,
+                    None => continue,
+                }
+            }
+            _ => Cond::One(item.clone()),
+        };
+        let end = range(&item).1;
+        for from in nots.drain(..).rev() {
+            one = Cond::Not(Box::new(one), (from, end));
+        }
+        if joined {
+            or.push(one);
+        } else {
+            if !or.is_empty() {
+                and.push(Cond::any(std::mem::take(&mut or)));
+            }
+            or.push(one);
+        }
+        joined = false;
+    }
+    if !or.is_empty() {
+        and.push(Cond::any(or));
+    }
+    ((!and.is_empty()).then(|| Cond::all(and)), times)
+}
+
+/// Whether a stage begins its pipeline, so that a search there reads the index.
+// unproved(library): it walks the parser's tree
+fn first(stage: &Node) -> bool {
+    stage.parent().is_none_or(|p| {
+        p.children()
+            .next()
+            .is_some_and(|n| n.text_range() == stage.text_range())
+    })
+}
+
+/// The condition a node is, where it is one.
+// unproved(library): it walks the parser's tree
+fn connected(node: &Node) -> Option<Cond> {
+    match node.kind() {
+        K::BARE_SEARCH => search(node, first(node)).0,
+        K::SEARCH_EXPRESSION => {
+            let reads = node.parent().is_some_and(|p| {
+                p.kind() == K::TSTATS_COMMAND || (p.kind() == K::SEARCH_COMMAND && first(&p))
+            });
+            search(node, reads).0
+        }
+        K::BIN_EXPR | K::UNARY_EXPR | K::PAREN_EXPR => Some(condition(node)),
+        _ => None,
+    }
+}
+
+/// Whether a connective stands anywhere in a node.
+// unproved(library): it walks the parser's tree
+fn joins(of: &Node) -> bool {
+    let mut todo = vec![of.clone()];
+    while let Some(node) = todo.pop() {
+        if !matches!(connected(&node), Some(Cond::One(_)) | None) {
+            return true;
+        }
+        todo.extend(node.children());
+    }
+    false
+}
+
+/// Tells a session every stage and every connective a tree has. It reads the
+/// parser's tree and not the plain one: it is what the result is held to.
+// unproved(library): it walks the parser's tree
+pub(super) fn outline(of: &Node, expanded: Option<&Expanded>, session: &mut Session<'_>) {
+    let places = &Places(expanded);
+    let mut todo = vec![of.clone()];
+    while let Some(node) = todo.pop() {
+        if node.kind() == K::PIPELINE {
+            for stage in node.children() {
+                session.stage(places.span(range(&stage)));
+            }
+        }
+        let cond = connected(&node);
+        match cond {
+            Some(Cond::One(_)) | None => todo.extend(node.children()),
+            Some(cond) => said(&cond, places, session, &mut todo),
+        }
+    }
+}
+
+// unproved(library): it walks the parser's tree
+fn said(cond: &Cond, places: &Places<'_>, session: &mut Session<'_>, todo: &mut Vec<Node>) {
+    let at = places.span(cond.range());
+    let spans =
+        |of: &[Cond]| -> Vec<ByteSpan> { of.iter().map(|c| places.span(c.range())).collect() };
+    match cond {
+        Cond::All(of) | Cond::Any(of) => {
+            let what = if matches!(cond, Cond::All(_)) {
+                Connective::All
+            } else {
+                Connective::Any
+            };
+            session.connective(at, what, &spans(of));
+            for one in of {
+                said(one, places, session, todo);
+            }
+        }
+        Cond::Not(of, _) => {
+            session.connective(at, Connective::Not, &[places.span(of.range())]);
+            said(of, places, session, todo);
+        }
+        Cond::Xor(a, b) => {
+            said(a, places, session, todo);
+            said(b, places, session, todo);
+        }
+        Cond::One(node) => todo.push(node.clone()),
+    }
+}

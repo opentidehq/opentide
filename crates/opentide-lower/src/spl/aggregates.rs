@@ -1,14 +1,9 @@
 //! The functions of `stats` and its kin.
-//!
-//! Verus: out of scope (rule 5): what Splunk counts, which moves with Splunk
-
-use opentide_spl::SyntaxKind as K;
-use opentide_spl::SyntaxNode as Node;
 
 use super::Lowering;
 use super::expression::{Made, Val, is, matches};
+use super::plain::{Aggregation, Item, Reads};
 use super::table::{Column, Kind, Table, element, number, whole};
-use super::tree::{self, nodes, text};
 use crate::form::{
     Agg, Aggregate, Choice, Constant, From as Who, Limit, Op, Order, Predicate, Term, int,
 };
@@ -26,6 +21,7 @@ pub(super) struct Aggregates {
 }
 
 impl Aggregates {
+    // unproved(pending #5244)
     fn hide(&mut self, agg: Agg, of: &Read) -> Term {
         let name = format!("$a{}", self.hidden.len());
         self.all.push(of.over(Aggregate::new(&name, agg)));
@@ -34,6 +30,7 @@ impl Aggregates {
     }
 
     /// How many rows meet a test.
+    // unproved(pending #5244)
     fn hide_rows(&mut self, meets: Predicate) -> Term {
         let name = format!("$a{}", self.hidden.len());
         self.all.push(Aggregate::new(&name, Agg::Rows).only(meets));
@@ -53,6 +50,7 @@ struct Read {
 }
 
 impl Read {
+    // unproved(pending #5244)
     fn over(&self, agg: Aggregate) -> Aggregate {
         match &self.test {
             Some(test) => agg.only(test.again()),
@@ -62,6 +60,7 @@ impl Read {
 }
 
 /// `p95`, `perc99.9`, `exactperc50`: the function and the number in its name.
+// unproved(pending #5244)
 pub(super) fn percent(name: &str) -> Option<(&str, crate::form::Json)> {
     let at = name.find(|c: char| c.is_ascii_digit())?;
     let (word, number) = name.split_at(at);
@@ -77,16 +76,10 @@ pub(super) fn percent(name: &str) -> Option<(&str, crate::form::Json)> {
 
 /// What makes two aggregates the same to Splunk, whatever their columns are
 /// called: the function, under one of its names, and the text it reads.
-fn same(item: &Node) -> String {
-    let parts = nodes(item);
-    let Some(call) = parts.first() else {
+// unproved(pending #5244)
+fn same(item: &Item) -> String {
+    let Some((word, of)) = &item.same else {
         return String::new();
-    };
-    let (word, of) = match (call.kind(), nodes(call).as_slice()) {
-        (K::FUNCTION_CALL, [word, of]) if of.kind() == K::FUNCTION_CALL => (text(word), text(of)),
-        (K::FUNCTION_CALL, [word, of]) => (text(word), tree::name(of)),
-        (K::FUNCTION_CALL, [word]) => (text(word), String::new()),
-        _ => (text(call), String::new()),
     };
     let word = word.to_lowercase();
     let word = match (word.as_str(), percent(&word)) {
@@ -113,82 +106,54 @@ const FRACTION: &str = r"^[+-]?(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+)$";
 impl Lowering<'_> {
     /// The aggregates of a stage; `None` where one of them has no lowering, so
     /// that the stage is a box.
-    pub(super) fn aggregates(&mut self, items: &[Node], table: &Table) -> Option<Aggregates> {
+    // unproved(pending #5244)
+    pub(super) fn aggregates(&mut self, items: &[Item], table: &Table) -> Option<Aggregates> {
         let mut made = Aggregates::default();
         let mut later: Vec<String> = items.iter().rev().map(same).collect();
         for item in items {
             // One function of one field, written twice, has only its last
             // column.
             if later.pop().is_some_and(|of| later.contains(&of)) {
-                let at = self.place(item).0;
                 self.session.leave_out(
-                    at,
+                    item.at.span,
                     "the same function is asked for again, which replaces it",
                 );
                 continue;
             }
-            if item.kind() != K::AGGREGATE_ITEM {
-                return None;
-            }
-            // `count, sum(x) as s` may be one item or several.
-            let parts = nodes(item);
-            let named = tree::has(item, K::AS_KW);
-            let (call, alias) = match parts.as_slice() {
-                [call] if !named => (call, None),
-                [call, alias] if named => (call, Some(alias)),
-                _ => return None,
-            };
-            if call.kind() == K::GLOB
-                || alias.is_some_and(|a| a.kind() == K::GLOB || tree::joins(a))
-            {
-                return None;
-            }
-            self.aggregate(call, alias, table, &mut made)?;
+            self.aggregate(item.asks.as_ref()?, table, &mut made)?;
         }
         (!made.columns.is_empty()).then_some(made)
     }
 
+    // unproved(pending #5244)
     fn aggregate(
         &mut self,
-        call: &Node,
-        alias: Option<&Node>,
+        asks: &Aggregation,
         table: &Table,
         made: &mut Aggregates,
     ) -> Option<()> {
-        let (written, arg) = match call.kind() {
-            K::FUNCTION_CALL => {
-                let parts = nodes(call);
-                match parts.as_slice() {
-                    [name] => (text(name), None),
-                    [name, arg] => (text(name), Some(arg.clone())),
-                    _ => return None,
-                }
+        let written = &asks.function;
+        let name = match (&asks.alias, &asks.of) {
+            (Some(alias), _) => alias.clone(),
+            (None, None) => written.clone(),
+            (None, Some(Reads::Name(_, of) | Reads::Call { text: of, .. })) => {
+                format!("{written}({of})")
             }
-            K::IDENTIFIER => (text(call), None),
-            _ => return None,
-        };
-        let name = match alias {
-            Some(alias) => tree::name(alias),
-            None => match &arg {
-                Some(arg) => format!("{written}({})", tree::name(arg)),
-                None => written.clone(),
-            },
+            // Nothing else is read, whatever the column is called.
+            (None, Some(Reads::Other)) => return None,
         };
         if made.columns.iter().any(|(n, _)| *n == name) {
             return None;
         }
         let function = written.to_lowercase();
-        let read = match &arg {
+        let read = match &asks.of {
             None => Read {
                 of: None,
                 test: None,
             },
-            Some(arg) if arg.kind() == K::FUNCTION_CALL => {
-                let parts = nodes(arg);
-                let [eval, inner] = parts.as_slice() else {
-                    return None;
-                };
-                if tree::word(eval) != "eval" {
+            Some(Reads::Call { word, inner, .. }) => {
+                let inner = inner.as_ref()?;
+                if word != "eval" {
                     return None;
                 }
                 match self.made(inner, table) {
@@ -203,16 +168,15 @@ impl Lowering<'_> {
                     },
                 }
             }
-            Some(arg) if matches!(arg.kind(), K::IDENTIFIER | K::STR) => {
-                let mut of = self.field(&tree::name(arg), table);
-                let (span, via) = self.place(arg);
-                of.term = of.term.at(span, &via);
+            Some(Reads::Name(at, name)) => {
+                let mut of = self.field(name, table);
+                of.term = of.term.at(at.span, &at.via);
                 Read {
                     of: Some(of),
                     test: None,
                 }
             }
-            Some(_) => return None,
+            Some(Reads::Other) => return None,
         };
         let (kind, list) = self.function(&function, &read, &name, table, made)?;
         made.columns.push((
@@ -226,6 +190,7 @@ impl Lowering<'_> {
         Some(())
     }
 
+    // unproved(pending #5244)
     #[expect(clippy::too_many_lines, reason = "one arm for each function")]
     fn function(
         &mut self,
@@ -405,6 +370,7 @@ impl Lowering<'_> {
     }
 
     /// `min` and `max`: of the numbers where there is one, else of the texts.
+    // unproved(pending #5244)
     fn extreme(
         &mut self,
         min: bool,
@@ -437,16 +403,19 @@ impl Lowering<'_> {
     }
 }
 
+// unproved(pending #5244)
 fn constant(of: crate::form::Json) -> crate::form::Json {
     crate::form::object(vec![("const", of)])
 }
 
 /// The numbers among a field's values.
+// unproved(pending #5244)
 fn numbers(of: Term) -> Term {
     number(of).with("lists", "each")
 }
 
 /// The last so many aggregates read each value of a list.
+// unproved(pending #5244)
 fn each_of(made: &mut Aggregates, last: usize) {
     let from = made.all.len().saturating_sub(last);
     let changed: Vec<Aggregate> = made

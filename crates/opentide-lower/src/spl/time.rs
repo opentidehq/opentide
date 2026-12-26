@@ -1,6 +1,4 @@
 //! Splunk's words for times: `-1d@d`, `now`, `1h`.
-//!
-//! Verus: out of scope (rule 5): Splunk's words for times, which move with Splunk
 
 use super::Lowering;
 use crate::form::{Constant, Duration, Term};
@@ -17,6 +15,7 @@ enum Unit {
     Year,
 }
 
+// unproved(pending #5244)
 fn unit(of: &str) -> Option<Unit> {
     Some(match of {
         "s" | "sec" | "secs" | "second" | "seconds" => Unit::Seconds(1),
@@ -31,6 +30,7 @@ fn unit(of: &str) -> Option<Unit> {
 }
 
 /// `15m`: how many, and of what.
+// unproved(pending #5244)
 fn amount(of: &str) -> Option<(i64, Unit)> {
     let digits = of.len() - of.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let (many, rest) = of.split_at(digits);
@@ -44,6 +44,7 @@ fn amount(of: &str) -> Option<(i64, Unit)> {
 
 /// A length of time: `15m`, `1d`, or a number of seconds. A day is of the
 /// calendar, which the second value says.
+// unproved(pending #5244)
 pub(super) fn span(of: &str) -> Option<(Duration, bool)> {
     if let Ok(seconds) = of.parse::<i64>() {
         return (seconds > 0).then(|| (Duration::seconds(seconds), false));
@@ -71,6 +72,7 @@ impl Lowering<'_> {
 
     /// A time so many away, and cut down: `-1d@d`. `None` for what this does
     /// not read.
+    // unproved(pending #5244)
     pub(super) fn relative(&mut self, from: Term, modifier: &str) -> Option<Term> {
         let mut at = from;
         let mut rest = modifier.trim();
@@ -124,6 +126,7 @@ impl Lowering<'_> {
     }
 
     /// The time `earliest=` or `latest=` gives.
+    // unproved(pending #5244)
     pub(super) fn moment(&mut self, of: &str) -> Option<Term> {
         if let Ok(seconds) = of.parse::<i64>() {
             // `earliest=1` is the usual way to write "from the start".
@@ -152,6 +155,7 @@ pub(super) fn lasting(of: Term) -> Term {
 
 /// `strftime`'s format in the module's letters: `None` where it has a letter
 /// the module does not, or one Splunk was not asked about.
+// unproved(pending #5244)
 pub(super) fn format(of: &str) -> Option<String> {
     let mut out = String::new();
     let mut rest = of;
