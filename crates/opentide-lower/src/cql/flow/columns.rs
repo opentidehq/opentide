@@ -191,104 +191,6 @@ pub open spec fn settled(v: Value) -> bool {
     flat(v) && one(v) == v
 }
 
-/// A row with a column set holds the value in its field, and in every other field what
-/// it held.
-pub proof fn lemma_set(
-    g: Ground,
-    query: Text,
-    cols: Layout,
-    row: Record,
-    name: Text,
-    number: bool,
-    v: Value,
-)
-    requires
-        sound(g, query, cols, row),
-        can_set(cols, name),
-        settled(v),
-        number ==> numeral(v) || v is Missing,
-    ensures
-        sound(g, query, set_in(cols, name, number), with_column(row, name, v)),
-        alike(
-            event_of(g, query, set_in(cols, name, number), with_column(row, name, v)),
-            super::super::stages::set(event_of(g, query, cols, row), name, v),
-        ),
-{
-    let c = column_of(name);
-    let (after, new) = (set_in(cols, name, number), with_column(row, name, v));
-    let (q, p) = (asked(g, query, cols, row), asked(g, query, after, new));
-    assert forall|d: Text| #[trigger]
-        value_at(new, d) == if d == c {
-            v
-        } else {
-            value_at(row, d)
-        } by {
-        let set = seq![(c, v)];
-        lemma_over(row, set, d);
-        assert(set.drop_last() =~= Seq::empty());
-        reveal_with_fuel(place, 2);
-    }
-    lemma_columns_apart(name, name);
-    assert forall|d: Text| !own(d) implies flat(#[trigger] value_at(new, d)) by {}
-    assert forall|d: Text| !own(d) || no_dot(d) implies #[trigger] read(p, d) == if d == c {
-        v
-    } else {
-        read(q, d)
-    } by {
-        lemma_reads(g, query, cols, row, d);
-        lemma_reads(g, query, after, new, d);
-    }
-    assert(laid_out(p)) by {
-        assert forall|d: Text| #[trigger] p.cols.numbers.contains(d) implies (numeral(read(p, d))
-            || read(p, d) is Missing) && p.cols.made.contains(d) && !p.cols.lists.contains(d) by {
-            if d != c {
-                assert(q.cols.numbers.contains(d));
-            }
-        }
-    }
-    let (was, is) = (event_of(g, query, cols, row), event_of(g, query, after, new));
-    let meant = super::super::stages::set(was, name, v);
-    assert forall|n: Text| n.len() > 0 implies #[trigger] is(n) == #[trigger] meant(n) by {
-        lemma_columns_apart(n, name);
-        if n == name {
-            assert(list_of(p, n) is None);
-        } else {
-            lemma_own_columns();
-            lemma_columns_apart(n, n);
-            lemma_columns_apart(n.take(last_open(n)), name);
-            if list_of(q, n) is Some {
-                lemma_lists(g, query, cols, row, list_of(q, n)->0);
-                lemma_lists(g, query, after, new, list_of(q, n)->0);
-            }
-            lemma_same_field(q, p, n);
-        }
-    }
-}
-
-/// A field holds the same in two rows whose layouts say the same of it, and that hold
-/// the same where it is read.
-proof fn lemma_same_field(q: Asked, p: Asked, n: Text)
-    requires
-        q.cols.elements == Map::<Text, Text>::empty(),
-        p.cols.elements == q.cols.elements,
-        list_of(q, n) == list_of(p, n),
-        list_of(q, n) matches Some(list) ==> column(Value::Map(q.row), column_of(list)) == column(
-            Value::Map(p.row),
-            column_of(list),
-        ),
-        q.cols.lists.contains(column_of(n)) == p.cols.lists.contains(column_of(n)),
-        q.cols.made.contains(column_of(n)) == p.cols.made.contains(column_of(n)),
-        q.cols.no_time == p.cols.no_time,
-        q.cols.changed == p.cols.changed,
-        read(q, column_of(n)) == read(p, column_of(n)),
-        read(q, "$time"@) == read(p, "$time"@),
-        read(q, "$arrived"@) == read(p, "$arrived"@),
-        read(q, "$id"@) == read(p, "$id"@),
-    ensures
-        field(q, n) == field(p, n),
-{
-}
-
 /// Whether a name has no dot in it.
 pub open spec fn no_dot(name: Text) -> bool {
     forall|i: int| 0 <= i < name.len() ==> name[i] != '.'
@@ -399,11 +301,6 @@ pub proof fn lemma_lists(g: Ground, query: Text, cols: Layout, row: Record, list
         assert(!own(first));
     }
     lemma_nothing_below(row, c, c.len());
-}
-
-/// A row with a value in the column of a field.
-pub open spec fn with_column(row: Record, name: Text, v: Value) -> Record {
-    over(row, seq![(column_of(name), v)])
 }
 
 } // verus!

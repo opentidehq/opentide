@@ -812,9 +812,10 @@ pub proof fn lemma_answered_any(g: Ground, query: Text, cols: Layout, row: Recor
     lemma_seen(g, query, after, new);
     assert(seems(cols, row));
     assert(seems(after, new)) by {
-        reveal_strlit("$id");
-        assert(own("$id"@));
+        lemma_own_columns();
         assert(value_at(new, "$id"@) == value_at(row, "$id"@));
+        assert(value_at(new, "$time"@) == value_at(row, "$time"@));
+        assert(value_at(new, "$arrived"@) == value_at(row, "$arrived"@));
     }
 }
 
@@ -1378,8 +1379,8 @@ pub proof fn lemma_fields_alone(g: Ground, query: Text, cols: Layout, row: Recor
         }
     }
     lemma_seen(g, query, cols, row);
-    reveal_strlit("$id");
-    assert(own("$id"@));
+    lemma_own_columns();
+    assert(value_at(row, "$time"@) is Missing && value_at(row, "$arrived"@) is Missing);
 }
 
 } // verus!

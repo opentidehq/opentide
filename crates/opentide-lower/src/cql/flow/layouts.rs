@@ -26,7 +26,7 @@ use super::columns::*;
 #[cfg(verus_keep_ghost)]
 use super::maps::last_of;
 #[cfg(verus_keep_ghost)]
-use super::{alike, asked, event_of, flat, sound};
+use super::{a_time, alike, asked, event_of, flat, sound};
 
 verus! {
 
@@ -78,6 +78,8 @@ pub open spec fn seems(cols: Layout, row: Record) -> bool {
             && (numeral(one(value_at(row, c))) || one(value_at(row, c)) is Missing)
     &&& forall|c: Text| !own(c) ==> flat(#[trigger] value_at(row, c))
     &&& !cols.changed ==> flat(value_at(row, "$id"@))
+    &&& a_time(value_at(row, "$time"@))
+    &&& a_time(value_at(row, "$arrived"@))
 }
 
 /// A row is sound where its columns say so, and a field holds what they say.

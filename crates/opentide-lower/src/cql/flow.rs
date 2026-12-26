@@ -154,6 +154,13 @@ pub open spec fn sound(g: Ground, query: Text, cols: Layout, row: Record) -> boo
     &&& forall|name: Text| #[trigger] cols.numbers.contains(name) ==> !own(name)
     &&& forall|name: Text| !own(name) ==> flat(#[trigger] value_at(row, name))
     &&& !cols.changed ==> flat(value_at(row, "$id"@))
+    &&& a_time(value_at(row, "$time"@))
+    &&& a_time(value_at(row, "$arrived"@))
+}
+
+/// Whether a value is a time, or nothing.
+pub open spec fn a_time(v: Value) -> bool {
+    v is Time || v is Missing
 }
 
 // ---- Flows

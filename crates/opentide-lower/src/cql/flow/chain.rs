@@ -132,6 +132,20 @@ proof fn lemma_event_row(g: Ground, query: Text, v: opentide_semantics::env::Eve
     lemma_with(b, "$id"@, Value::Str(v.id), "$id"@);
     lemma_with(d, "$source"@, Value::Str(v.source), "$id"@);
     assert(value_at(row, "$id"@) == Value::Str(v.id));
+    assert forall|c: Text| c == "$time"@ || c == "$arrived"@ implies value_at(row, c)
+        == Value::Time(
+        if c == "$time"@ {
+            v.time
+        } else {
+            v.arrived
+        },
+    ) by {
+        lemma_with(fields, "$time"@, Value::Time(v.time), c);
+        lemma_with(a, "$arrived"@, Value::Time(v.arrived), c);
+        lemma_with(b, "$id"@, Value::Str(v.id), c);
+        lemma_with(d, "$source"@, Value::Str(v.source), c);
+    }
+    assert(value_at(row, "$time"@) is Time && value_at(row, "$arrived"@) is Time);
     lemma_seen(g, query, first_layout(), row);
 }
 
@@ -143,6 +157,11 @@ proof fn lemma_own_names()
         own("$id"@),
         own("$source"@),
         "$id"@ != "$source"@,
+        "$time"@ != "$source"@,
+        "$time"@ != "$id"@,
+        "$time"@ != "$arrived"@,
+        "$arrived"@ != "$source"@,
+        "$arrived"@ != "$id"@,
 {
     reveal_strlit("$time");
     reveal_strlit("$arrived");
