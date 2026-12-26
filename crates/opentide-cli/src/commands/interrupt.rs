@@ -10,12 +10,17 @@ const POLL: Duration = Duration::from_millis(50);
 
 /// Runs *work* with Ctrl-C watched: a press cancels *cancel*, which the work
 /// answers to (a runner stops its call on the tenant where the API allows
-/// it) and ends with [`ConnectorError::Cancelled`].
+/// it) and ends with [`ConnectorError::Cancelled`]. After a press no work
+/// starts, so an answer that comes at once cannot be taken in its place.
 pub async fn watched<T>(
     work: impl std::future::Future<Output = Result<T, ConnectorError>>,
     cancel: &CancellationToken,
     interrupted: &(dyn Fn() -> bool + Sync),
 ) -> Result<T, ConnectorError> {
+    if interrupted() {
+        cancel.cancel();
+        return Err(ConnectorError::Cancelled);
+    }
     let watch = async {
         while !interrupted() {
             tokio::time::sleep(POLL).await;
@@ -86,9 +91,30 @@ mod tests {
             cancel.cancelled().await;
             Err::<(), _>(ConnectorError::Cancelled)
         };
-        let answer = run(watched(work, &cancel, &|| true));
+        // The press comes while the work runs: not at the first look.
+        let looked = std::sync::atomic::AtomicBool::new(false);
+        let pressed = || looked.swap(true, std::sync::atomic::Ordering::SeqCst);
+        let answer = run(watched(work, &cancel, &pressed));
         assert!(matches!(answer, Err(ConnectorError::Cancelled)));
         assert!(cancel.is_cancelled());
+    }
+
+    /// Work that would answer at once is not begun after a press.
+    #[test]
+    fn no_work_starts_after_a_press() {
+        // A fair choice between the two would let the work win half the time.
+        for _ in 0..32 {
+            let cancel = CancellationToken::new();
+            let begun = std::cell::Cell::new(false);
+            let work = async {
+                begun.set(true);
+                Ok(7)
+            };
+            let answer = run(watched(work, &cancel, &|| true));
+            assert!(matches!(answer, Err(ConnectorError::Cancelled)));
+            assert!(cancel.is_cancelled());
+            assert!(!begun.get());
+        }
     }
 
     /// A press does not drop the work: it runs on, past the press, to the end
