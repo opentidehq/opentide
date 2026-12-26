@@ -3,8 +3,6 @@
 //!
 //! Names, texts and patterns are read once, without their quotes. A number stays as the query
 //! writes it, as do the pattern and the flags of a regular expression.
-//!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
@@ -368,6 +366,7 @@ pub struct Call {
 
 impl Sign {
     /// As the query writes it, `like` in lower case.
+    // unproved(pending #5245)
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -381,6 +380,7 @@ impl Sign {
         }
     }
 
+    // unproved(pending #5245)
     fn of(written: &str) -> Option<Self> {
         [
             Self::Eq,
@@ -398,6 +398,7 @@ impl Sign {
 
 impl Operator {
     /// As the query writes it.
+    // unproved(pending #5245)
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -416,6 +417,7 @@ impl Operator {
         }
     }
 
+    // unproved(pending #5245)
     fn of(written: &str) -> Option<Self> {
         [
             Self::Eq,
@@ -438,6 +440,7 @@ impl Operator {
 
 impl Expr {
     /// The text of a literal or a bare name.
+    // unproved(pending #5245)
     #[must_use]
     pub fn literal(&self) -> Option<String> {
         match &self.is {
@@ -462,6 +465,7 @@ impl Arg {
     }
 
     /// The expression it is, where it is one.
+    // unproved(pending #5245)
     #[must_use]
     pub fn expr(&self) -> Option<&Expr> {
         match &self.is {
@@ -471,6 +475,7 @@ impl Arg {
     }
 
     /// The text of a literal or a bare name.
+    // unproved(pending #5245)
     #[must_use]
     pub fn literal(&self) -> Option<String> {
         match &self.is {
@@ -481,6 +486,7 @@ impl Arg {
     }
 
     /// The elements of an array, or the value itself.
+    // unproved(pending #5245)
     #[must_use]
     pub fn elements(&self) -> Vec<Arg> {
         match self.expr().map(|expr| &expr.is) {
@@ -492,6 +498,7 @@ impl Arg {
 
 impl Call {
     /// A function named without its parentheses, as `function=count` is.
+    // unproved(pending #5245)
     #[must_use]
     pub fn bare(name: &str, at: ByteSpan) -> Self {
         let function = Catalog::cached().function(name);
@@ -506,6 +513,7 @@ impl Call {
     }
 
     /// What the catalogue says of the function, where it has it.
+    // unproved(pending #5245)
     #[must_use]
     pub fn function(&self) -> Option<&'static Function> {
         if self.known {
@@ -516,6 +524,7 @@ impl Call {
     }
 
     /// An argument without a name.
+    // unproved(pending #5245)
     pub fn unnamed(&mut self, value: Arg) {
         let parameter = self.function().and_then(Function::unnamed_parameter);
         self.stray |= parameter.is_none();
@@ -555,6 +564,7 @@ impl Call {
     }
 
     /// A `true` or `false` parameter; `None` where something else is written.
+    // unproved(pending #5245)
     #[must_use]
     pub fn flag(&self, name: &str, default: bool) -> Option<bool> {
         match self.get(name) {
@@ -568,6 +578,7 @@ impl Call {
     }
 
     /// The column the result goes to: `as`, or the catalogue's default.
+    // unproved(pending #5245)
     #[must_use]
     pub fn output(&self) -> Option<String> {
         if self.get("as").is_some() {
@@ -728,6 +739,7 @@ pub fn flatten(chain: &ast::Filter) -> Vec<ast::Filter> {
 }
 
 /// The stages of a query; `None` where it does not parse or has no pipeline.
+// unproved(library): it reads a rowan tree
 #[must_use]
 pub fn read(text: &str) -> Option<Pipeline> {
     let (tree, parse) = crate::parser::parse(text);
@@ -739,6 +751,7 @@ pub fn read(text: &str) -> Option<Pipeline> {
 
 /// The stages of a text that is parsed already: `tree` is the root of the
 /// parse of `text`, which has no error.
+// unproved(library): it reads a rowan tree
 #[must_use]
 pub fn pipeline(text: &str, tree: &SyntaxNode) -> Option<Pipeline> {
     let of = ast::SourceFile::cast(tree.clone())?.pipeline()?;
@@ -747,6 +760,7 @@ pub fn pipeline(text: &str, tree: &SyntaxNode) -> Option<Pipeline> {
 
 /// The name of the parameter that an argument of a call gives its value, and
 /// the node of that value. With it, whether the argument fits no parameter.
+// unproved(library): it reads a rowan tree
 fn argued(
     text_of: &str,
     function: Option<&Function>,
@@ -784,6 +798,7 @@ fn argued(
 }
 
 /// Whether a call is `wildcard()` without a `field`.
+// unproved(library): it reads a rowan tree
 fn wildcard_of_the_event(text_of: &str, call: &ast::FunctionCall) -> bool {
     let written = call.name().map_or("", |n| text(text_of, n.syntax()));
     let Some(function) = Catalog::cached()
@@ -803,6 +818,7 @@ fn wildcard_of_the_event(text_of: &str, call: &ast::FunctionCall) -> bool {
 
 /// What is found by walking all of a stage: whether a search that names no
 /// field is in it, and where the saved searches it calls start.
+// unproved(library): it reads a rowan tree
 fn walked(text_of: &str, step: &SyntaxNode) -> (bool, Vec<usize>) {
     let mut searches = false;
     let mut calls = Vec::new();
@@ -839,6 +855,7 @@ impl Reader<'_> {
         field_name(self.text, node)
     }
 
+    // unproved(library): it reads a rowan tree
     fn pipeline(&mut self, of: &ast::Pipeline) -> Pipeline {
         let mut steps = Vec::new();
         for step in of.steps() {
@@ -850,6 +867,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn step(&mut self, of: &ast::Step) -> Step {
         let node = of.syntax();
         let (searches, calls) = walked(self.text, node);
@@ -873,6 +891,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn stage(&mut self, of: &ast::Step) -> Stage {
         match of {
             ast::Step::Filter(filter) => Stage::Filter(self.filter(filter)),
@@ -916,6 +935,7 @@ impl Reader<'_> {
 
     /// The pipeline of a branch, which a query that parses has; else one of a
     /// single broken stage.
+    // unproved(library): it reads a rowan tree
     fn body(&mut self, of: Option<&ast::Pipeline>, around: &SyntaxNode) -> Pipeline {
         if let Some(of) = of {
             return self.pipeline(of);
@@ -934,6 +954,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn matching(&mut self, of: &ast::MatchStatement) -> Stage {
         let Some(field) = of.field() else {
             return Stage::Broken;
@@ -954,6 +975,7 @@ impl Reader<'_> {
         Stage::Match(field, branches)
     }
 
+    // unproved(library): it reads a rowan tree
     fn guard(&mut self, of: &ast::MatchGuard) -> Guard {
         match of {
             ast::MatchGuard::UnquotedPattern(_) | ast::MatchGuard::String(_) => {
@@ -971,6 +993,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn called(&mut self, of: &ast::CallStep) -> Called {
         match of {
             ast::CallStep::FunctionCall(call) => Called::Plain(self.call(call)),
@@ -979,6 +1002,7 @@ impl Reader<'_> {
     }
 
     /// `!f()`.
+    // unproved(library): it reads a rowan tree
     fn negated(&mut self, of: &ast::NegatedFunctionCall) -> Called {
         let Some(function) = of.function() else {
             return Called::Broken;
@@ -988,6 +1012,7 @@ impl Reader<'_> {
         Called::Not(span(of.syntax()), call)
     }
 
+    // unproved(library): it reads a rowan tree
     fn call(&mut self, of: &ast::FunctionCall) -> Call {
         let written = of.name().map_or("", |n| self.written(n.syntax()));
         let function = Catalog::cached().function(written);
@@ -1013,6 +1038,7 @@ impl Reader<'_> {
         call
     }
 
+    // unproved(library): it reads a rowan tree
     fn element(&mut self, of: &ast::ArrayElement) -> Arg {
         match of {
             ast::ArrayElement::AttributedExpr(of) => self.arg(of.syntax()),
@@ -1021,6 +1047,7 @@ impl Reader<'_> {
     }
 
     /// The node of a value given to a parameter, or of an element.
+    // unproved(library): it reads a rowan tree
     fn arg(&mut self, node: &SyntaxNode) -> Arg {
         let at = span(node);
         let broken = || {
@@ -1045,6 +1072,7 @@ impl Reader<'_> {
     }
 
     /// `{ … } include: [a, b]`.
+    // unproved(library): it reads a rowan tree
     fn with(&mut self, of: &ast::AttributedExpression) -> Given {
         let mut attributes = Vec::new();
         for attribute in of.expression_attributes() {
@@ -1060,6 +1088,7 @@ impl Reader<'_> {
     }
 
     /// An expression that another part has, which may lack it.
+    // unproved(library): it reads a rowan tree
     fn part(&mut self, of: Option<ast::Expr>, around: &SyntaxNode) -> Expr {
         match of {
             Some(of) => self.expr(&of),
@@ -1070,6 +1099,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn assignment(&mut self, of: &ast::Assignment) -> Option<Assignment> {
         let (field, value) = (of.field()?, of.value()?);
         Some(Assignment {
@@ -1078,6 +1108,7 @@ impl Reader<'_> {
         })
     }
 
+    // unproved(library): it reads a rowan tree
     fn filter(&mut self, of: &ast::Filter) -> Filter {
         let of = unparen(of.clone());
         let at = span(of.syntax());
@@ -1091,6 +1122,7 @@ impl Reader<'_> {
     }
 
     /// What a filter without parentheses asks.
+    // unproved(library): it reads a rowan tree
     fn asks(&mut self, of: &ast::Filter) -> Asks {
         match of {
             ast::Filter::AndFilter(_) | ast::Filter::OrFilter(_) => {
@@ -1118,6 +1150,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn compared(&self, of: &ast::FieldFilter) -> Asks {
         let (Some(field), Some(operator), Some(value)) = (of.field(), of.operator(), of.value())
         else {
@@ -1143,6 +1176,7 @@ impl Reader<'_> {
         })
     }
 
+    // unproved(library): it reads a rowan tree
     fn free(&self, of: &ast::FreeTextValue) -> Operand {
         match of {
             ast::FreeTextValue::Regex(of) => Operand::Regex(self.regex(of)),
@@ -1151,6 +1185,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn regex(&self, of: &ast::Regex) -> Regex {
         let pattern = of.pattern().map_or("", |p| {
             let range = std::ops::Range::<usize>::from(p.syntax().text_range());
@@ -1163,6 +1198,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn parameter(&self, of: &ast::QueryParameter) -> Parameter {
         let value = of.default().and_then(|d| d.value());
         Parameter {
@@ -1170,6 +1206,7 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn expr(&mut self, of: &ast::Expr) -> Expr {
         let at = span(of.syntax());
         if self.depth >= DEEPEST {
@@ -1181,6 +1218,7 @@ impl Reader<'_> {
         Expr { at, is }
     }
 
+    // unproved(library): it reads a rowan tree
     fn kind(&mut self, of: &ast::Expr) -> Kind {
         match of {
             ast::Expr::String(_) => Kind::Text(self.unquoted(of.syntax())),
@@ -1218,11 +1256,13 @@ impl Reader<'_> {
         }
     }
 
+    // unproved(library): it reads a rowan tree
     fn subquery(&mut self, of: Option<&ast::Subquery>) -> Option<Pipeline> {
         let pipeline = of?.pipeline()?;
         Some(self.pipeline(&pipeline))
     }
 
+    // unproved(library): it reads a rowan tree
     fn unary(&mut self, of: &ast::UnaryExpression) -> Kind {
         let all = self.written(of.syntax());
         if is_number(all) {
@@ -1237,6 +1277,7 @@ impl Reader<'_> {
     }
 
     /// The parts, and the operators between them.
+    // unproved(library): it reads a rowan tree
     fn binary(&mut self, of: &ast::BinaryExpression) -> Kind {
         let mut operators = Vec::new();
         for element in of.syntax().children_with_tokens() {

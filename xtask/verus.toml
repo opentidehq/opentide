@@ -290,6 +290,7 @@ enforce = false
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
 opentide-connectors = 1
+opentide-cql = 30
 opentide-esql = 20
 opentide-kql = 4
 

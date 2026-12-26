@@ -5,7 +5,7 @@
 //! repositories it runs on, which the module reads as the source `events`.
 //!
 //! What is lowered is the plain tree of `opentide_cql::reading`. Only
-//! [`outline`] walks the parser's tree, to tell the session what is there.
+//! `outline` walks the parser's tree, to tell the session what is there.
 //!
 //! Verus: pending #5245
 
