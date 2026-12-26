@@ -23,9 +23,9 @@ use crate::among::{is_among, lemma_all_among};
 use crate::entered::{Entered, same_who};
 #[cfg(verus_keep_ghost)]
 use crate::entered::{all_placed, entries_of, entry_of};
-use crate::given::{Ended, Environment, Lacks};
+use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking, lemma_some_env};
+use crate::given::{given_by, lacking, lemma_some_env};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::ints_of;
 use crate::hunt::{Hunt, Met, one_key};
@@ -144,7 +144,7 @@ fn add_different<'a>(out: &mut Vec<&'a Entered>, rows: &'a Vec<Entered>) {
     ensures
         match r {
             Ok(r) => forall|e: Env, site: Site, order: Seq<By>|
-                extends(e, given_of(*g)) && runs(order, ways@) ==> #[trigger] sorted(
+                extends(e, given_by(*g)) && runs(order, ways@) ==> #[trigger] sorted(
                     shuffled(e, site, turns_of(rows@)),
                     entry_order(order),
                 ) == turns_of(r@),
@@ -153,7 +153,7 @@ fn add_different<'a>(out: &mut Vec<&'a Entered>, rows: &'a Vec<Entered>) {
         },
 )]
 fn in_one_order<'a>(
-    g: &Environment,
+    g: &Given<'_>,
     ways: &Vec<Way>,
     rows: &Vec<&'a Entered>,
 ) -> Result<Vec<&'a Entered>, Ended> {
@@ -206,7 +206,7 @@ fn in_one_order<'a>(
             assert(values_of(places@[i]) == values_of(rows@[picks@[i] as int].place));
         }
         assert forall|e: Env, site: Site, order: Seq<By>|
-            extends(e, given_of(*g)) && runs(order, ways@) implies #[trigger] sorted(
+            extends(e, given_by(*g)) && runs(order, ways@) implies #[trigger] sorted(
                 shuffled(e, site, all),
                 entry_order(order),
             ) == turns_of(out@) by {
@@ -237,7 +237,7 @@ fn in_one_order<'a>(
     ensures
         match r {
             Ok(r) => forall|e: Env, site: Site, order: Seq<By>|
-                extends(e, given_of(*g)) && runs(order, ways@) ==> #[trigger] sorted(
+                extends(e, given_by(*g)) && runs(order, ways@) ==> #[trigger] sorted(
                     shuffled(
                         e,
                         site,
@@ -251,7 +251,7 @@ fn in_one_order<'a>(
         r matches Ok(r) ==> all_among(r@, tables@, until@),
 )]
 pub(crate) fn broken<'a>(
-    g: &Environment,
+    g: &Given<'_>,
     ways: &Vec<Way>,
     tables: &'a Vec<Vec<Entered>>,
     until: &'a Vec<Entered>,
@@ -310,7 +310,7 @@ pub open(crate) spec fn rows_among(broken: Seq<&Entered>, rows: Seq<Entered>) ->
 /// The one order of all rows has each of them.
 #[verifier::spinoff_prover]
 proof fn lemma_among(
-    g: Environment,
+    g: Given,
     ways: Seq<Way>,
     tables: Seq<Vec<Entered>>,
     until: Seq<Entered>,
@@ -318,7 +318,7 @@ proof fn lemma_among(
 )
     requires
         forall|e: Env, site: Site, order: Seq<By>|
-            extends(e, given_of(g)) && runs(order, ways) ==> #[trigger] sorted(
+            extends(e, given_by(g)) && runs(order, ways) ==> #[trigger] sorted(
                 shuffled(
                     e,
                     site,
@@ -331,7 +331,7 @@ proof fn lemma_among(
 {
     let steps = all_entries(tables);
     let all = steps.flatten() + entries_of(until);
-    let e = lemma_some_env(g);
+    let e = lemma_some_env(*g.env);
     let site: Site = arbitrary();
     let order = Seq::new(
         ways.len(),

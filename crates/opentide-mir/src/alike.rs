@@ -4,15 +4,13 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_alert, lemma_each_term};
+use crate::held::{all_held, is_home, lemma_alert, lemma_each_term, lemma_rule_opens};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{
     alert_key, alert_scope, all_stay, first_row, has_keys, stays, suppressed_by, undropped,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, RunId, Scope as Sees, Site, Stop, Table, each};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::well_formed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{KeyedBy, RowKey, as_keys, keys_of as formal_keys_of, read_all};
 #[cfg(verus_keep_ghost)]
@@ -22,7 +20,7 @@ use opentide_semantics::meaning::{World, keyed, reads};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::some_terms;
+use opentide_semantics::part::{key_opens, some_terms};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::nth_term;
 #[cfg(verus_keep_ghost)]
@@ -39,7 +37,7 @@ use crate::family::{
 };
 use crate::given::{Ended, Row};
 #[cfg(verus_keep_ghost)]
-use crate::given::{ends, lacking};
+use crate::given::{are_open, ends, lacking, lemma_open_both};
 use crate::keyed::keys_of;
 #[cfg(verus_keep_ghost)]
 use crate::keyed::row_keys_of;
@@ -282,6 +280,7 @@ pub(crate) fn key_of(w: &Here<'_>, of: &Vec<Term>, rows: &Vec<Line>) -> Result<V
 #[verus_spec(r =>
     requires
         all_held(*w, some_terms(terms_of(by.terms))),
+        are_open(*w.env, key_opens(keyed_of(*by))),
     ensures
         forall|f: World| #![trigger keyed(f, keyed_of(*by))] suits(*w, f) ==> agrees(
             *w,
@@ -392,7 +391,7 @@ pub open(crate) spec fn all_known(
 /// What `dedup` knows an alert by.
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         match r {
@@ -427,7 +426,7 @@ fn by_dedup(
 /// What `suppression` does.
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         match r {
@@ -448,7 +447,11 @@ fn by_suppression(
     rule: &Alert,
     rows: &Vec<Line>,
 ) -> Result<(Option<Vec<Option<Vec<Value>>>>, Option<Ended>), Ended> {
-    proof! { lemma_alert(module_of(*w.module), *rule); }
+    proof! {
+        lemma_alert(module_of(*w.module), *rule);
+        lemma_rule_opens(*w.env, *rule);
+        broadcast use lemma_open_both;
+    }
     match &rule.suppression {
         Some((_, by, false)) => {
             let found = suppression_of(w, by, rows);
@@ -466,7 +469,7 @@ fn by_suppression(
 /// What `consumes` does.
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         match r {
@@ -502,7 +505,7 @@ fn by_consumes(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         match r {

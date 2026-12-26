@@ -2,7 +2,7 @@
 //! (specs/mir.md, "Sequences").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan, lemma_step_opened};
+use crate::held::{all_held, lemma_plan, lemma_sequence_opens, lemma_step_opened};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -436,7 +436,10 @@ fn entered_row(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_sequence_opens(*w, *p);
+    }
     let by = if step < steps.len() {
         proof! { lemma_step_opened(module_of(*w.module), *steps, step as int); }
         &steps[step].by

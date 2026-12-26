@@ -16,9 +16,9 @@ use opentide_semantics::value::Text;
 
 use crate::behind::{Behind, Union};
 use crate::budget::Budget;
-use crate::given::{Ended, Environment, Lacks};
+use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking};
+use crate::given::{given_by, lacking};
 use crate::grouping::{Gathered, Grouping};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, are_rows, group_of, grouping_of, ints_of, within};
@@ -159,14 +159,14 @@ pub(crate) fn all_groups(of: Grouping) -> Vec<Gathered> {
     ensures
         match r {
             Ok(r) => (forall|n: int| all_within(all@, n) ==> #[trigger] all_within(r@, n))
-                && forall|e: Env, site: Site| extends(e, given_of(*g)) ==> plain_of(r@)
+                && forall|e: Env, site: Site| extends(e, given_by(*g)) ==> plain_of(r@)
                 == (#[trigger] shuffled(e, site, plain_of(all@))).take(most as int),
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
         },
 )]
 pub(crate) fn picked_groups(
-    g: &Environment,
+    g: &Given<'_>,
     all: &Vec<Gathered>,
     most: usize,
 ) -> Result<Vec<Gathered>, Ended> {
@@ -201,7 +201,7 @@ pub(crate) fn picked_groups(
                 lemma_as_low(out@[k].rows@, from.rows@, n);
             }
         }
-        assert forall|e: Env, site: Site| extends(e, given_of(*g)) implies plain_of(out@)
+        assert forall|e: Env, site: Site| extends(e, given_by(*g)) implies plain_of(out@)
             == (#[trigger] shuffled(e, site, plain_of(all@))).take(most as int) by {
             assert(picked(e, site, all@.len()) == numbers_of(picks@));
             assert(plain_of(out@) =~= shuffled(e, site, plain_of(all@)).take(most as int));
@@ -215,13 +215,13 @@ pub(crate) fn picked_groups(
     ensures
         match r {
             Ok(r) => (forall|n: int| are_rows(rows@, n) ==> #[trigger] are_rows(r@, n))
-                && forall|e: Env, site: Site| extends(e, given_of(*g)) ==> ints_of(r@)
+                && forall|e: Env, site: Site| extends(e, given_by(*g)) ==> ints_of(r@)
                 == #[trigger] some_of(e, site, ints_of(rows@)),
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
         },
 )]
-pub(crate) fn some_rows(g: &Environment, rows: &Vec<usize>) -> Result<Vec<usize>, Ended> {
+pub(crate) fn some_rows(g: &Given<'_>, rows: &Vec<usize>) -> Result<Vec<usize>, Ended> {
     let many = rows.len();
     if many == usize::MAX {
         return Err(Ended::Lacks(Lacks::Range));
@@ -260,7 +260,7 @@ pub(crate) fn some_rows(g: &Environment, rows: &Vec<usize>) -> Result<Vec<usize>
         assert(i <= many);
         assert(all[i as int] == many);
         assert(at == i);
-        assert forall|e: Env, site: Site| extends(e, given_of(*g)) implies ints_of(r@)
+        assert forall|e: Env, site: Site| extends(e, given_by(*g)) implies ints_of(r@)
             == #[trigger] some_of(e, site, ints_of(rows@)) by {
             assert(picked(e, site, (many + 1) as nat) == all);
             if i > 0 {

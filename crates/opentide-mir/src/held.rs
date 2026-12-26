@@ -3,21 +3,33 @@
 use vstd::prelude::*;
 
 use opentide_semantics::formed::{
-    aggregate_well, aggregates_well, alert_parts, alert_well, cap_terms, dedup_terms, holds_part,
-    maybe_terms, part_holds, plan_well, predicate_well, suppression_terms, term_well, well_formed,
+    aggregate_well, aggregates_well, alert_opens, alert_parts, alert_well, call_of, cap_opens,
+    cap_terms, dedup_opens, dedup_terms, each_guardrail, holds_open, holds_part, maybe_terms,
+    part_holds, plan_well, predicate_well, schedule_opens, suppression_opens, suppression_terms,
+    term_well, well_formed,
 };
 use opentide_semantics::module as means;
 use opentide_semantics::part::{
-    At, Part, Parts, Role, Way, aggregate_own, aggregate_parts, call_parts, each_argument,
-    each_case, each_order, each_pair, each_row, each_update, frame_terms, function_parts,
-    key_terms, left_role, maybe_predicate, one_predicate, one_term, order_terms, part_at, parts,
-    plan, plan_parts, plan_under, plans_under, predicate_parts, reach_terms, right_role, set_terms,
-    some_predicates, some_steps, some_terms, term_parts, until_parts,
+    At, Opens, Part, Parts, Role, Way, agg_opens, aggregate_opens, aggregate_own, aggregate_parts,
+    call_parts, each_aggregate_opens, each_argument, each_case, each_key, each_order,
+    each_order_opens, each_pair, each_row, each_update, frame_opens, frame_terms, function_parts,
+    key_opens, key_terms, left_role, maybe_order_opens, maybe_predicate, one_predicate, one_term,
+    open_if, open_in, opens, order_opens, order_terms, part_at, parts, plan, plan_parts,
+    plan_under, plans_under, predicate_parts, reach_terms, right_role, set_terms, some_predicates,
+    some_steps, some_terms, term_parts, until_opens, until_parts,
 };
 use opentide_semantics::provenance::lemma_part_at;
 use opentide_semantics::value::Text;
 
+#[cfg(verus_keep_ghost)]
+use crate::by_key::missing_if;
+use crate::given::{
+    Given, are_open, asks_box, asks_open, asks_order, asks_table, calls_box, lemma_asks_open,
+    lemma_open_both, lemma_open_flat, reads_table,
+};
 use crate::module::*;
+#[cfg(verus_keep_ghost)]
+use crate::option::{chosen_if, limit_of_if, span_of_if};
 use crate::scope::Here;
 use crate::view::*;
 
@@ -30,9 +42,157 @@ pub open spec fn are_parts(m: means::Module, of: Parts) -> bool {
     &&& forall|i: int| 0 <= i < of.len() ==> holds_part(m, (#[trigger] of[i]).0)
 }
 
+/// Whether what is given is given for the module that runs, which is well
+/// formed.
+pub open(crate) spec fn is_home(w: Here) -> bool {
+    &&& well_formed(module_of(*w.module))
+    &&& w.env.module == Some(w.module)
+}
+
 /// Whether these are parts of the module that runs, which is well formed.
 pub open(crate) spec fn all_held(w: Here, of: Parts) -> bool {
-    are_parts(module_of(*w.module), of)
+    &&& are_parts(module_of(*w.module), of)
+    &&& w.env.module == Some(w.module)
+}
+
+/// The module that runs is well formed where some parts of it are held.
+pub(crate) proof fn lemma_home(w: Here, of: Parts)
+    requires
+        all_held(w, of),
+    ensures
+        is_home(w),
+{
+    reveal(are_parts);
+}
+
+/// The open values that a held part has itself are the module's.
+pub(crate) proof fn lemma_opens(w: Here, of: Part, roles: Seq<Role>)
+    requires
+        all_held(w, seq![(of, roles)]),
+    ensures
+        are_open(*w.env, opens(of)),
+{
+    reveal(are_parts);
+    reveal(are_open);
+    let m = module_of(*w.module);
+    assert(seq![(of, roles)][0].0 == of);
+    assert(holds_part(m, of));
+    assert forall|i: int| 0 <= i < opens(of).len() implies holds_open(
+        m,
+        #[trigger] opens(of)[i],
+    ) by {
+        assert(opens(of).contains(opens(of)[i]));
+    }
+}
+
+/// The table that a held `reference` reads is one the module asks for.
+pub(crate) proof fn lemma_table(w: Here, p: Plan)
+    requires
+        all_held(w, plan(plan_of(p))),
+    ensures
+        p matches Plan::Reference { name, .. } ==> asks_table(*w.env, name@),
+{
+    reveal(are_parts);
+    reveal(asks_table);
+    reveal(reads_table);
+    let of = Part::Plan(plan_of(p));
+    assert(plan(plan_of(p))[0].0 == of);
+    assert(holds_part(module_of(*w.module), of));
+}
+
+/// So is the box that a held part calls.
+pub(crate) proof fn lemma_box_asked(w: Here, of: Part, roles: Seq<Role>)
+    requires
+        all_held(w, seq![(of, roles)]),
+    ensures
+        call_of(of) matches Some(call) ==> asks_box(*w.env, call.name),
+{
+    reveal(are_parts);
+    reveal(asks_box);
+    reveal(calls_box);
+    assert(seq![(of, roles)][0].0 == of);
+    assert(holds_part(module_of(*w.module), of));
+}
+
+/// The open values that an aggregate has itself.
+pub open spec fn own_opens(a: means::Aggregate) -> Opens {
+    open_in(a.skip_missing) + open_if(a.max) + maybe_order_opens(a.order) + agg_opens(a.agg)
+}
+
+/// Those of each of some aggregates.
+pub(crate) proof fn lemma_aggregate_opens(g: Given, of: Vec<Aggregate>, i: int)
+    requires
+        are_open(g, aggregate_opens(aggregates_of(of))),
+        0 <= i < of@.len(),
+    ensures
+        are_open(g, own_opens(aggregate_of(of@[i]))),
+{
+    lemma_open_flat(g, each_aggregate_opens(aggregates_of(of)), i);
+    assert(each_aggregate_opens(aggregates_of(of))[i] == own_opens(aggregate_of(of@[i])));
+}
+
+/// Those of the keys of an order.
+pub open spec fn keys_opens(keys: Vec<OrderKey>) -> Opens {
+    each_key(order_of(keys)).flatten()
+}
+
+/// Those of each key of an order.
+pub(crate) proof fn lemma_key_opens(g: Given, keys: Vec<OrderKey>, i: int)
+    requires
+        are_open(g, keys_opens(keys)),
+        0 <= i < keys@.len(),
+    ensures
+        are_open(g, open_in(chosen(keys@[i].dir))),
+        are_open(g, open_in(chosen(keys@[i].missing))),
+{
+    lemma_open_flat(g, each_key(order_of(keys)), i);
+    let key = order_key_of(keys@[i]);
+    assert(each_key(order_of(keys))[i] == open_in(key.dir) + open_in(key.missing));
+    lemma_open_both(g, open_in(key.dir), open_in(key.missing));
+}
+
+/// Those of an order: its own, and those of the keys of each candidate.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_order_opens(g: Given, order: Choice<Vec<OrderKey>>)
+    requires
+        are_open(g, order_opens(ordering_of(order))),
+    ensures
+        match order {
+            Choice::Set(keys) => are_open(g, keys_opens(keys)),
+            Choice::Open(open) => {
+                &&& asks_open(g, open.id@)
+                &&& open.candidates is None ==> asks_order(g, open.id@)
+                &&& open.candidates matches Some(all) ==> forall|i: int|
+                    0 <= i < all@.len() ==> are_open(g, keys_opens(#[trigger] all@[i]))
+            },
+        },
+{
+    match order {
+        Choice::Set(keys) => {
+            lemma_open_both(g, open_in(ordering_of(order)), keys_opens(keys));
+        },
+        Choice::Open(open) => {
+            let of = open_ordering_of(open);
+            assert(ordering_of(order) == means::Choice::Open(of));
+            let more = match of.candidates {
+                Some(all) => each_order_opens(all).flatten(),
+                None => Seq::empty(),
+            };
+            lemma_open_both(g, open_in(ordering_of(order)), more);
+            lemma_asks_open(g, of);
+            if let Some(all) = open.candidates {
+                let each = each_order_opens(orders_of(all));
+                assert(of.candidates == Some(orders_of(all)));
+                assert forall|i: int| 0 <= i < all@.len() implies are_open(
+                    g,
+                    keys_opens(#[trigger] all@[i]),
+                ) by {
+                    lemma_open_flat(g, each, i);
+                    assert(each[i] == keys_opens(all@[i]));
+                }
+            }
+        },
+    }
 }
 
 /// The parts of a part of a module are parts of it.
@@ -1057,6 +1217,162 @@ pub proof fn lemma_step_opened(m: means::Module, steps: Vec<Step>, i: int)
     assert(parts(Part::Step(step_of(s))) == p0 + p1 + p2);
     lemma_both(m, p0 + p1, p2);
     lemma_both(m, p0, p1);
+}
+
+/// The options of a held `window`, each by its name.
+pub(crate) proof fn lemma_window_opens(w: Here, p: Plan)
+    requires
+        all_held(w, plan(plan_of(p))),
+    ensures
+        p matches Plan::Window { partition, order, frame, aggs, .. } ==> {
+            &&& are_open(*w.env, key_opens(keyed_of(partition)))
+            &&& are_open(*w.env, order_opens(ordering_of(order)))
+            &&& are_open(*w.env, frame_opens(frame_of(frame)))
+            &&& are_open(*w.env, aggregate_opens(aggregates_of(aggs)))
+        },
+{
+    broadcast use lemma_open_both;
+
+    lemma_opens(w, Part::Plan(plan_of(p)), Seq::empty());
+}
+
+/// The options of a held `group`, each by its name.
+pub(crate) proof fn lemma_group_opens(w: Here, p: Plan)
+    requires
+        all_held(w, plan(plan_of(p))),
+    ensures
+        p matches Plan::Group { keys, aggs, max_groups, past, on_empty, .. } ==> {
+            &&& are_open(*w.env, key_opens(keyed_of(keys)))
+            &&& are_open(*w.env, aggregate_opens(aggregates_of(aggs)))
+            &&& are_open(*w.env, open_if(limit_of_if(max_groups)))
+            &&& are_open(*w.env, open_if(chosen_if(past)))
+            &&& are_open(*w.env, open_if(chosen_if(on_empty)))
+        },
+{
+    broadcast use lemma_open_both;
+
+    lemma_opens(w, Part::Plan(plan_of(p)), Seq::empty());
+}
+
+/// The options of a held `sequence`, each by its name.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_sequence_opens(w: Here, p: Plan)
+    requires
+        all_held(w, plan(plan_of(p))),
+    ensures
+        p matches Plan::Sequence {
+            order,
+            in_order,
+            reuse,
+            ties,
+            within,
+            edge,
+            until,
+            settled,
+            pick,
+            missing,
+            list,
+            ..
+        } ==> {
+            &&& are_open(*w.env, order_opens(ordering_of(order)))
+            &&& are_open(*w.env, open_in(chosen(in_order)))
+            &&& are_open(*w.env, open_in(chosen(reuse)))
+            &&& are_open(*w.env, open_in(chosen(ties)))
+            &&& are_open(*w.env, open_if(span_of_if(within)))
+            &&& are_open(*w.env, open_if(chosen_if(edge)))
+            &&& until matches Some(until) ==> are_open(*w.env, open_in(chosen(until.edges)))
+            &&& are_open(*w.env, open_if(chosen_if(settled)))
+            &&& are_open(*w.env, open_in(chosen(pick)))
+            &&& are_open(*w.env, open_if(missing_if(missing)))
+            &&& are_open(*w.env, open_in(chosen(list)))
+        },
+{
+    lemma_opens(w, Part::Plan(plan_of(p)), Seq::empty());
+    if let Plan::Sequence {
+        order,
+        in_order,
+        reuse,
+        ties,
+        within,
+        edge,
+        until,
+        settled,
+        pick,
+        missing,
+        list,
+        ..
+    } = p {
+        let p0 = order_opens(ordering_of(order));
+        let p1 = open_in(chosen(in_order));
+        let p2 = open_in(chosen(reuse));
+        let p3 = open_in(chosen(ties));
+        let p4 = open_if(span_of_if(within));
+        let p5 = open_if(chosen_if(edge));
+        let p6 = until_opens(
+            match until {
+                Some(v) => Some(until_of(v)),
+                None => None,
+            },
+        );
+        let p7 = open_if(chosen_if(settled));
+        let p8 = open_in(chosen(pick));
+        let p9 = open_if(missing_if(missing));
+        let p10 = open_in(chosen(list));
+        assert(opens(Part::Plan(plan_of(p))) == p0 + p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9
+            + p10);
+        lemma_open_both(*w.env, p0 + p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9, p10);
+        lemma_open_both(*w.env, p0 + p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8, p9);
+        lemma_open_both(*w.env, p0 + p1 + p2 + p3 + p4 + p5 + p6 + p7, p8);
+        lemma_open_both(*w.env, p0 + p1 + p2 + p3 + p4 + p5 + p6, p7);
+        lemma_open_both(*w.env, p0 + p1 + p2 + p3 + p4 + p5, p6);
+        lemma_open_both(*w.env, p0 + p1 + p2 + p3 + p4, p5);
+        lemma_open_both(*w.env, p0 + p1 + p2 + p3, p4);
+        lemma_open_both(*w.env, p0 + p1 + p2, p3);
+        lemma_open_both(*w.env, p0 + p1, p2);
+        lemma_open_both(*w.env, p0, p1);
+    }
+}
+
+/// Those of one of some held steps.
+pub(crate) proof fn lemma_step_opens(w: Here, steps: Vec<Step>, i: int)
+    requires
+        all_held(w, some_steps(steps_of(steps))),
+        0 <= i < steps@.len(),
+    ensures
+        are_open(*w.env, opens(Part::Step(step_of(steps@[i])))),
+{
+    let of = Part::Step(step_of(steps@[i]));
+    lemma_one(module_of(*w.module), some_steps(steps_of(steps)), i, of, Seq::empty());
+    lemma_opens(w, of, Seq::empty());
+}
+
+/// The options of the alert level, each by its name.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_rule_opens(g: Given, rule: Alert)
+    requires
+        g.module matches Some(m) ==> module_of(*m).alert == Some(alert_of(rule)),
+    ensures
+        are_open(g, schedule_opens(schedule_of(rule.schedule))),
+        are_open(g, open_in(limit_of(rule.trigger.1))),
+        are_open(g, cap_opens(alert_of(rule).cap)),
+        are_open(g, dedup_opens(alert_of(rule).dedup)),
+        are_open(g, suppression_opens(alert_of(rule).suppression)),
+        are_open(g, each_guardrail(guardrails_of(rule.guardrails)).flatten()),
+{
+    broadcast use lemma_open_both;
+
+    let all = alert_opens(alert_of(rule));
+    assert(are_open(g, all)) by {
+        reveal(are_open);
+        if let Some(m) = g.module {
+            assert forall|i: int| 0 <= i < all.len() implies holds_open(
+                module_of(*m),
+                #[trigger] all[i],
+            ) by {
+                assert(all.contains(all[i]));
+            }
+        }
+    }
 }
 
 } // verus!

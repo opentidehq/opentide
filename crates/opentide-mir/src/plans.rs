@@ -3,11 +3,11 @@
 #[cfg(verus_keep_ghost)]
 use crate::held::{
     all_held, lemma_both, lemma_each_column, lemma_each_plan, lemma_each_row, lemma_named,
-    lemma_plan, lemma_well_formed,
+    lemma_opens, lemma_plan, lemma_table, lemma_well_formed,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{
-    one_predicate, one_term, plan, plans_under, reach_terms, set_terms,
+    Part, one_predicate, one_term, plan, plans_under, reach_terms, set_terms,
 };
 use vstd::prelude::*;
 
@@ -49,7 +49,7 @@ use crate::family::{
 use crate::fill::fill;
 use crate::given::{Ended, Lacks, Row, place_of};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lemma_place};
+use crate::given::{given_by, lemma_open_both, lemma_place};
 use crate::group::group;
 use crate::join::join;
 use crate::keep::keep;
@@ -607,6 +607,10 @@ fn window_of(w: &Here<'_>, window: &Reach, at: Scope<'_>) -> Result<(Value, Valu
 )]
 fn events(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let mut one: Vec<String> = Vec::new();
     let (names, clock, window) = match p {
         Plan::Source {
@@ -665,6 +669,7 @@ fn events(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Reference,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -674,6 +679,7 @@ fn reference(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> 
         return Err(Ended::Lacks(Lacks::Module));
     };
     let _ = at;
+    proof! { lemma_table(*w, *p); }
     let rows = w.env.reference(name)?;
     let r = read_reference(rows);
     proof! {
@@ -683,7 +689,7 @@ fn reference(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> 
             #[trigger] formal::table(f, plan_of(*p), s),
         ) by {
             reference_is(f, plan_of(*p), s);
-            assert(given_of(*w.env).references.contains_key(name@));
+            assert(given_by(*w.env).references.contains_key(name@));
         }
     }
     Ok(r)
@@ -1055,6 +1061,10 @@ fn expand(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     proof! { lemma_expand_node(*w, at, plan_of(*p)); }
     proof_decl! {
         let ghost of = Expands {
@@ -1166,6 +1176,10 @@ fn hop(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     proof! { lemma_hop_node(*w, at, plan_of(*p)); }
     proof_decl! {
         let ghost of = Hops {

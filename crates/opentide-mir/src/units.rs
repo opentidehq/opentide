@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{lemma_alert, lemma_named};
+use crate::held::{is_home, lemma_alert, lemma_named, lemma_rule_opens};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{
     alert_scope, by_events, found, in_turn, led, rows_of, with_events,
@@ -15,8 +15,6 @@ use opentide_semantics::env::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::extends;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::well_formed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::those;
 #[cfg(verus_keep_ghost)]
@@ -40,7 +38,7 @@ use crate::entered::lemma_ids;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
 #[cfg(verus_keep_ghost)]
-use crate::given::given_of;
+use crate::given::given_by;
 use crate::given::{Ended, Row};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{Gathered, group_of, grouping_of, groups_of, ints_of, within};
@@ -129,7 +127,7 @@ fn with_event(rows: Vec<Line>, id: &String) -> Vec<Line> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         w.left == module_of(*w.module).plans.dom().len(),
     ensures
         forall|f: World| #[trigger] starts(*w, by, f) ==> agrees(
@@ -471,7 +469,7 @@ fn group_units(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> agrees(
@@ -482,6 +480,7 @@ fn group_units(
 )]
 pub(crate) fn units(w: &Here<'_>, rule: &Alert, rows: Vec<Line>) -> Result<Vec<Vec<Line>>, Ended> {
     let op = rule.trigger.0;
+    proof! { lemma_rule_opens(*w.env, *rule); }
     let count = limit(w.env, &rule.trigger.1)?;
     let none: Vec<Vec<Line>> = Vec::new();
     proof! { assert(tables_of(none@) =~= Seq::empty()); }
@@ -578,7 +577,7 @@ fn known_first(w: &Here<'_>, rule: &Alert, now: Vec<Vec<Line>>) -> Result<Vec<Ve
             assert forall|f: World| #[trigger] suits(*w, f) implies lines_of(out@[k]@) == led(
                 f, alert_of(*rule), tables_of(now@))[k] by {
                 let site = alert_scope(f.run.id, 6, Seq::empty()).site.at(Crumb::Row(k as nat));
-                assert(extends(f.env, given_of(*w.env)));
+                assert(extends(f.env, given_by(*w.env)));
                 assert(picked_of(f.env, site, rows@.len()) == numbers_of(picks@));
                 assert(tables_of(now@)[k] == lines_of(rows@));
                 assert(lines_of(out@[k]@) =~= shuffled(f.env, site, lines_of(rows@)));
@@ -634,7 +633,7 @@ pub(crate) fn turned(
         assert forall|f: World| #[trigger] suits(*w, f) implies tables_of(out@) == in_turn(
             f, alert_of(*rule), led(f, alert_of(*rule), found)) by {
             let site = alert_scope(f.run.id, 5, Seq::empty()).site;
-            assert(extends(f.env, given_of(*w.env)));
+            assert(extends(f.env, given_by(*w.env)));
             assert(picked_of(f.env, site, now@.len()) == numbers_of(picks@));
             assert(tables_of(out@) =~= shuffled(f.env, site, tables_of(now@)));
         }

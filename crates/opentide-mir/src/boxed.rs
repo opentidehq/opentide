@@ -2,9 +2,9 @@
 //! (specs/mir.md, "Boxes").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_both, lemma_plan};
+use crate::held::{all_held, lemma_both, lemma_box_asked, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::{call_parts, each_argument, one_predicate, plan};
+use opentide_semantics::part::{Part, call_parts, each_argument, one_predicate, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -29,9 +29,9 @@ use crate::budget::Budget;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks, Row};
+#[cfg(verus_keep_ghost)]
+use crate::given::{asks_box, given_by};
 use crate::keyed::{again, map_again, one};
 use crate::members::elements;
 use crate::module::{Opaque, Plan};
@@ -124,7 +124,7 @@ proof fn lemma_each_row(
 proof fn lemma_reply(w: Here, f: World, ask: Ask, v: Means)
     requires
         crate::scope::suits(w, f),
-        (given_of(*w.env).boxes)(ask.call.name, ask.args) == Some(v),
+        (given_by(*w.env).boxes)(ask.call.name, ask.args) == Some(v),
     ensures
         reply(f.env, ask) == Reply::Gives(v),
 {
@@ -399,6 +399,7 @@ fn answer_to(v: &Value, may_drop: bool, names: &Option<Vec<String>>, line: &Line
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        asks_box(*w.env, call.name@),
         all_held(*w, call_parts(opaque_of(*call))),
         inputs@.len() > 0,
         i < inputs@[0]@.len(),
@@ -487,6 +488,7 @@ fn answer_nth(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        asks_box(*w.env, call.name@),
         all_held(*w, call_parts(opaque_of(*call))),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
@@ -587,6 +589,7 @@ fn answer_all(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        asks_box(*w.env, call.name@),
         all_held(*w, call_parts(opaque_of(*call))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -645,6 +648,7 @@ fn answers(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             all_held(*w, call_parts(opaque_of(*call))),
+            asks_box(*w.env, call.name@),
             i <= many,
             inputs@.len() > 0,
             many == inputs@[0]@.len(),
@@ -696,6 +700,7 @@ pub(crate) fn boxed(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! { lemma_box_asked(*w, Part::Plan(plan_of(*p)), Seq::empty()); }
     let found = tables(w, inputs, at);
     proof_decl! { let ghost given = to_tables(found); }
     let r = match found {

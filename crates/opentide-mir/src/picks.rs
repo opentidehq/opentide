@@ -8,9 +8,9 @@ use opentide_semantics::env::{Env, Site, is_order, picked};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::extends;
 
-use crate::given::{Ended, Environment, Lacks, Picks};
+use crate::given::{Ended, Given, Lacks, Picks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking, order_of, shuffled_by};
+use crate::given::{given_by, lacking, order_of, shuffled_by};
 
 verus! {
 
@@ -199,13 +199,13 @@ fn backwards(n: usize) -> Vec<usize> {
     ensures
         match r {
             Ok(r) => r@.len() == n && (forall|i: int| 0 <= i < n ==> #[trigger] r@[i] < n) && is_order(numbers_of(r@), n as nat) && forall|e: Env, site: Site|
-                #[trigger] picked(e, site, n as nat) == numbers_of(r@) || !extends(e, given_of(*g)),
+                #[trigger] picked(e, site, n as nat) == numbers_of(r@) || !extends(e, given_by(*g)),
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
         },
 )]
-pub(crate) fn order(g: &Environment, n: usize) -> Result<Vec<usize>, Ended> {
-    let Some(picks) = g.pick else {
+pub(crate) fn order(g: &Given<'_>, n: usize) -> Result<Vec<usize>, Ended> {
+    let Some(picks) = g.env.pick else {
         // One row, or none, has one order.
         if n > 1 {
             return Err(Ended::Lacks(Lacks::Pick));
@@ -237,12 +237,12 @@ pub(crate) fn order(g: &Environment, n: usize) -> Result<Vec<usize>, Ended> {
         assert forall|i: int| 0 <= i < n implies #[trigger] r@[i] < n by {
             assert(numbers_of(r@)[i] == r@[i]);
         }
-        assert forall|e: Env, site: Site| extends(e, given_of(*g)) implies #[trigger] picked(
+        assert forall|e: Env, site: Site| extends(e, given_by(*g)) implies #[trigger] picked(
             e,
             site,
             n as nat,
         ) == numbers_of(r@) by {
-            assert(e.order == given_of(*g).order->Some_0);
+            assert(e.order == given_by(*g).order->Some_0);
             assert((e.order)(site, n as nat) == order_of(picks, n as nat));
         }
     }
