@@ -15,7 +15,9 @@
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
-use opentide_s1ql::reading::{Against, Form, Function, Literal, Math, Over, Part, Says, Sign, What};
+use opentide_s1ql::reading::{
+    Against, Form, Function, Literal, Math, Over, Part, Says, Sign, What,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Ask, Env, Fate, Reply, Run, RunId, Site};
 #[cfg(verus_keep_ghost)]
@@ -31,14 +33,11 @@ use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_number;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{
-    Record, Text, Value, column, key, leaves, listed, one, own,
-};
+use opentide_semantics::value::{Record, Text, Value, column, key, leaves, listed, one, own};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
     Case, Depends, Dialect, Fraction, Kind as Type, NoMatch, OnFail, OnFailure, Quotient, Repeats,
-    Span,
-    TextSide, TextUnit as Unit, Whole,
+    Span, TextSide, TextUnit as Unit, Whole,
 };
 use vstd::prelude::*;
 

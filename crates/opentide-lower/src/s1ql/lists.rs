@@ -12,28 +12,26 @@ use opentide_semantics::canonical::{get, has_key};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each as each_fate, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, chosen};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{call, chosen};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, term as value_of_term, time_or_missing};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::spelled::inner_of;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect, Fraction, NoMatch, OnFail, Quotient, Word as _};
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
-use super::calls::{
-    closed_off, comes, lemma_comes, lemma_core, lemma_named, lemma_names, named,
-};
 use super::calls::{characters, of_count, written_int, written_text};
+#[cfg(verus_keep_ghost)]
+use super::calls::{closed_off, comes, lemma_comes, lemma_core, lemma_named, lemma_names, named};
 use super::kind::{width, written};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, open_name};
@@ -44,30 +42,32 @@ use super::place::Lower;
 use super::place::{hidden, same_named};
 #[cfg(verus_keep_ghost)]
 use super::shared::inner;
+use crate::called::mapped;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
     all_worth, is_filtered, is_mapped, lemma_arguments_give, lemma_call_gives, lemma_called,
     lemma_calls, lemma_filtered_made, lemma_mapped_worth, lemma_option, over_each,
 };
-use crate::called::mapped;
 #[cfg(verus_keep_ghost)]
 use crate::clock::lemma_length;
 #[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Choice, Constant, Duration, Predicate, Term, int};
 #[cfg(verus_keep_ghost)]
 use crate::made::Reads as _;
 #[cfg(verus_keep_ghost)]
-use crate::form::Unknown;
-use crate::form::{Choice, Constant, Duration, Predicate, Term, int};
-#[cfg(verus_keep_ghost)]
-use crate::told::{lemma_plain_gives, lemma_some_tells, second, tells};
+use crate::made::{
+    call_json, each, lemma_absent, lemma_there, open_json, put_in, says, says_term, terms_say,
+};
+use crate::placed::{not, present, put, term};
 #[cfg(verus_keep_ghost)]
 use crate::tested::lemma_every_tells;
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_absent, lemma_there, call_json, each, open_json, put_in, says, says_term, terms_say};
-use crate::placed::{not, present, put, term};
-#[cfg(verus_keep_ghost)]
 use crate::told::{alike, gives, lemma_each, one_meets, there, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_plain_gives, lemma_some_tells, second, tells};
 
 verus! {
 
@@ -347,6 +347,10 @@ proof fn lemma_worth_alike(w: World, of: Term, a: Scope, b: Scope, v: Value)
     assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(w, x, b, v) by {
         assert(gives(w, x, a, v));
         reveal(gives);
+        assert forall|here: Scope| #[trigger] alike(here, b) implies (value_of_term(w, x, here)
+            matches Ok(u) && u == v) by {
+            assert(alike(here, a));
+        }
     }
 }
 
@@ -743,7 +747,8 @@ fn has_group(of: &str) -> bool {
                     after(letters.as_slice(), i, 2),
                     after(letters.as_slice(), i, 3),
                 );
-                if one != '?' || two == '<' && three != '=' && three != '!' && letters.len() - i > 3 {
+                if one != '?' || two == '<' && three != '=' && three != '!' && letters.len() - i > 3
+                {
                     return true;
                 }
             }
@@ -1085,7 +1090,10 @@ impl Lower<'_, '_> {
         let size = self.applied("size", two, at);
         proof_decl! { let ghost (total, count) = (sum, size); }
         let (value, none) = if mean {
-            (self.quotient(sum, &size, at), self.constant(Constant::Missing, at))
+            (
+                self.quotient(sum, &size, at),
+                self.constant(Constant::Missing, at),
+            )
         } else {
             (sum, size)
         };
@@ -1145,7 +1153,11 @@ impl Lower<'_, '_> {
                     ==> worth(w, r, here, meaning::over_numbers(q.env, f, v)),
     )]
     fn ended(&self, f: Function, list: &Term, at: ByteSpan) -> Term {
-        let end: i64 = if matches!(f, Function::ListMin) { 0 } else { -1 };
+        let end: i64 = if matches!(f, Function::ListMin) {
+            0
+        } else {
+            -1
+        };
         let own = list.again();
         proof_decl! { let ghost held = own; }
         let of_shared = self.share(own, "$list", at);
@@ -1417,7 +1429,14 @@ impl Lower<'_, '_> {
                     0 <= i < listed(v).len() && alike(h, here) ==> true_when(w, meets, #[trigger] h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])))
                     ==> true_when(w, r, here, answered(every, v, hold)),
     )]
-    pub(super) fn each_asked(&self, every: bool, list: Term, name: &str, meets: Predicate, at: ByteSpan) -> Predicate {
+    pub(super) fn each_asked(
+        &self,
+        every: bool,
+        list: Term,
+        name: &str,
+        meets: Predicate,
+        at: ByteSpan,
+    ) -> Predicate {
         proof_decl! { let ghost (held, said) = (list, meets); }
         let asked = if every {
             Predicate::every(list, name, meets)
@@ -1702,18 +1721,24 @@ impl Lower<'_, '_> {
         Some(r)
     }
 
-    /// `percent_of_total` and `intersect`, which are of two values.
+    /// `percent_of_total`, from the value and the sum of its column.
     #[verus_spec(r =>
         requires
             terms@.len() == args@.len(),
-            f is Percent || f is Intersect,
+            f is Percent,
         ensures
             forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
                 #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs) && lasting(w, f, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, f, args@, vs)),
     )]
-    fn of_a_pair(&self, f: Function, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
+    fn part_of_all(
+        &self,
+        f: Function,
+        args: &[Part],
+        terms: &[Term],
+        at: ByteSpan,
+    ) -> Option<Term> {
         match f {
             Function::Percent => {
                 if args.len() != 2 {
@@ -1732,6 +1757,29 @@ impl Lower<'_, '_> {
                 }
                 Some(r)
             }
+            _ => None,
+        }
+    }
+
+    /// `intersect`, from the two lists.
+    #[verus_spec(r =>
+        requires
+            terms@.len() == args@.len(),
+            f is Intersect,
+        ensures
+            forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
+                #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs) && lasting(w, f, terms@, here, vs)
+                    ==> gave(w, r, here, meaning::of_array(q, f, args@, vs)),
+    )]
+    fn in_both_lists(
+        &self,
+        f: Function,
+        args: &[Part],
+        terms: &[Term],
+        at: ByteSpan,
+    ) -> Option<Term> {
+        match f {
             Function::Intersect => {
                 if args.len() != 2 {
                     return None;
@@ -1762,7 +1810,13 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs) && lasting(w, f, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, f, args@, vs)),
     )]
-    fn of_one_list(&self, f: Function, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
+    fn of_one_list(
+        &self,
+        f: Function,
+        args: &[Part],
+        terms: &[Term],
+        at: ByteSpan,
+    ) -> Option<Term> {
         match f {
             Function::ListSum | Function::ListMean => {
                 if args.len() != 1 {
@@ -1818,7 +1872,8 @@ impl Lower<'_, '_> {
         proof! { lemma_names(); }
         match f {
             Function::Start | Function::End | Function::Span => self.edge(f, args, at),
-            Function::Percent | Function::Intersect => self.of_a_pair(f, args, terms, at),
+            Function::Percent => self.part_of_all(f, args, terms, at),
+            Function::Intersect => self.in_both_lists(f, args, terms, at),
             Function::List => {
                 if !literals(args) {
                     return None;
