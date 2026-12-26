@@ -9,7 +9,8 @@ use opentide_esql::reading::{Compare, Expr, Says};
 use opentide_mir::Kind as Is;
 
 use super::compared::equal;
-use super::expr::{Lower, Stands, lowercase, plainly};
+use super::expr::{Lower, Stands};
+use super::same::same;
 use super::value::Val;
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Why, copy, under};
 use crate::words::{Elements, Truth};
@@ -100,26 +101,17 @@ impl Lower<'_> {
         Predicate::not(asked)
     }
 
-    /// The text of the operand that a part compares with a literal by `==`.
-    // unproved(pending #5242)
-    fn equated(&self, part: &Expr) -> Option<String> {
-        match against(part) {
-            Some((of, Compare::Eq, _)) => Some(plainly(&self.of(of.at))),
-            _ => None,
-        }
-    }
-
     /// Whether another part of an `OR` compares the same operand with a literal.
     // unproved(pending #5242)
     fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
-        let Some(own) = self.equated(part) else {
+        let Some(own) = equated(part) else {
             return false;
         };
         let mut found = false;
         let mut i = 0;
         while i < parts.len() {
-            if let Some(other) = self.equated(&parts[i])
-                && other == own
+            if let Some(other) = equated(&parts[i])
+                && same(own, other)
             {
                 if found {
                     return true;
@@ -133,14 +125,14 @@ impl Lower<'_> {
 
     /// What a part asks of an operand: it, the operator and the literal.
     // unproved(pending #5242)
-    fn asks(&self, part: &Expr) -> Option<(String, Compare, Written)> {
+    fn asks<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, Compare, Written)> {
         let (of, operator, literal) = against(part)?;
         let written = match (self.string(literal), &literal.says) {
             (Some(text), _) => Written::Text(text),
-            (None, Says::Bool(_)) => Written::Text(lowercase(&self.of(literal.at))),
-            _ => Written::Number(number_written(&self.of(literal.at))?),
+            (None, Says::Bool(of)) => Written::Text(truth_written(*of)),
+            _ => Written::Number(number_of(literal)?),
         };
-        Some((plainly(&self.of(of.at)), operator, written))
+        Some((of, operator, written))
     }
 
     /// Whether the parts of an `AND` ask one operand for two values, or for one
@@ -148,7 +140,7 @@ impl Lower<'_> {
     /// so a missing operand gives false too.
     // unproved(pending #5242)
     fn contradict(&self, parts: &[Expr]) -> bool {
-        let mut asked: Vec<(String, Compare, Written)> = Vec::new();
+        let mut asked: Vec<(&Expr, Compare, Written)> = Vec::new();
         let mut i = 0;
         while i < parts.len() {
             if let Some(of) = self.asks(&parts[i]) {
@@ -275,10 +267,35 @@ pub(super) fn turned(operator: Compare) -> Compare {
     }
 }
 
-/// The number a text writes, whatever spaces it has.
+/// The operand that a part compares with a literal by `==`.
+// unproved(pending #5242)
+fn equated(part: &Expr) -> Option<&Expr> {
+    match against(part) {
+        Some((of, Compare::Eq, _)) => Some(of),
+        _ => None,
+    }
+}
+
+/// `true` or `false`, as a literal that others follow.
+// unproved(pending #5242)
+fn truth_written(of: bool) -> String {
+    String::from(if of { "true" } else { "false" })
+}
+
+/// The number a literal writes, with its signs.
+// unproved(pending #5242)
+fn number_of(literal: &Expr) -> Option<f64> {
+    match &literal.says {
+        Says::Number(written) => number_written(written),
+        Says::Minus(of) => Some(-number_of(of)?),
+        _ => None,
+    }
+}
+
+/// The number a text writes.
 // unproved(pending #5242)
 fn number_written(text: &str) -> Option<f64> {
-    text.split_whitespace().collect::<String>().parse().ok()
+    text.parse().ok()
 }
 
 /// How one literal stands to another.
@@ -302,10 +319,10 @@ fn fails(operator: Compare, order: Ordering) -> bool {
 
 /// Whether some part rules out the value that one asks its operand for.
 // unproved(pending #5242)
-fn ruled_out(asked_for: &(String, Compare, Written), all: &[(String, Compare, Written)]) -> bool {
+fn ruled_out(asked_for: &(&Expr, Compare, Written), all: &[(&Expr, Compare, Written)]) -> bool {
     let mut i = 0;
     while i < all.len() {
-        if asked_for.0 == all[i].0
+        if same(asked_for.0, all[i].0)
             && let Some(order) = order_of(&asked_for.2, &all[i].2)
             && fails(all[i].1, order)
         {

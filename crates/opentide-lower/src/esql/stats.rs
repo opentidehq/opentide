@@ -5,7 +5,7 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Field, Pipeline, Says, Stats, Title};
 
-use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, plainly, read_by, some_of_it};
+use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by, some_of_it};
 use super::value::{Ty, Val, stored};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why,
@@ -103,7 +103,7 @@ impl Lower<'_> {
             let asked = self.asked(field)?;
             let value = self.value(asked.value, Stands::default());
             let column = Column::made(&asked.name, value.ty, true);
-            repeated.push((plainly(&self.of(asked.value.outer)), column));
+            repeated.push((asked.value.clone(), column));
             if keys.iter().any(|(name, _)| *name == asked.name) {
                 for earlier in stats.by.iter().take(n) {
                     if self.asked(earlier).is_some_and(|a| a.name == asked.name) {

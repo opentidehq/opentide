@@ -8,6 +8,7 @@ use opentide_esql::reading::{Expr, Says};
 use opentide_mir::Kind as Is;
 
 use super::arithmetic::negated_number;
+use super::same::same;
 use super::value::{Length, Ty, Val, length, length_of, number, stored};
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
@@ -174,8 +175,8 @@ pub struct Aggs {
     pub env: Env,
     /// The condition of the one being read.
     pub only: Option<Predicate>,
-    /// The keys: the text of each, its name and what is known of it.
-    pub keys: Vec<(String, Column)>,
+    /// The keys: the expression of each, its name and what is known of it.
+    pub keys: Vec<(Expr, Column)>,
 }
 
 /// One lowering of an ES|QL query.
@@ -234,11 +235,6 @@ pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
     of.same_answer = Some(Repeats::Always);
     of.on_failure = Some(OnFailure::Missing);
     of
-}
-
-/// The text of an expression, whatever its spaces and letter case.
-pub fn plainly(of: &str) -> String {
-    of.split_whitespace().collect::<String>().to_lowercase()
 }
 
 /// The values of some expressions, each in turn.
@@ -345,11 +341,10 @@ impl Lower<'_> {
         if matches!(expr.says, Says::Name(_)) {
             return None;
         }
-        let says = plainly(&self.of(expr.at));
         let mut i = 0;
         while i < aggs.keys.len() {
-            let (text, key) = &aggs.keys[i];
-            if *text == says {
+            let (asked, key) = &aggs.keys[i];
+            if same(asked, expr) {
                 return Some(column_value(key));
             }
             i += 1;
