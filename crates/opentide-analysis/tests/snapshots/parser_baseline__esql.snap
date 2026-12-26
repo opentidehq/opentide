@@ -832,7 +832,6 @@ esql_parse_error error 0:35-0:37 ES|QL syntax error near `*/`: expected `|` or t
 12..20 keyword
 21..24 constant
 25..34 comment
-36..37 operator
 38..39 operator.pipe
 40..45 keyword
 46..47 number

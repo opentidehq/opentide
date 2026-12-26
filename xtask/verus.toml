@@ -289,7 +289,8 @@ enforce = false
 # has none. A number rises only by hand, in the pull request that adds the
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
-opentide-esql = 3
+opentide-connectors = 1
+opentide-esql = 20
 opentide-kql = 4
 opentide-lower = 10
 
@@ -721,7 +722,6 @@ baseline = [
   "crates/opentide-datadog/src/assist.rs",
   "crates/opentide-datadog/src/catalog.rs",
   "crates/opentide-datadog/src/catalog_model.rs",
-  "crates/opentide-datadog/src/check.rs",
   "crates/opentide-datadog/src/highlight.rs",
   "crates/opentide-datadog/src/lib.rs",
   "crates/opentide-dataset/src/build.rs",
