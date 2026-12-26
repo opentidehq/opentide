@@ -54,7 +54,7 @@ source = 'https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/cust
 
 [[answer]]
 to = 'words'
-says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way. `a&&b` finds both words in any order, as measured in free text; whether each side is a search by itself is open. Whether the words of a term such as `hello-world` must stand next to each other, or in one attribute, is open; words that escaped spaces join stand next to each other.'
+says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way. `a&&b` in free text finds both words in any order, as measured; whether each side is a search by itself is open, and so is what `&&` does in a value of `*:` or `message:`. Whether the words of a term such as `hello-world` must stand next to each other, or in one attribute, is open; words that escaped spaces join stand next to each other.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -90,7 +90,11 @@ reason = 'A term without quotes that holds a separator other than an escaped spa
 
 [[open]]
 name = 'glued_and'
-reason = '`alpha&&beta` was measured to find `beta alpha`. Nothing says why: `&&` may be AND, so that each side is a search by itself ("both terms are in the selected events"), or separate the words of one term, which one attribute then holds.'
+reason = '`alpha&&beta` was measured to find `beta alpha`. Nothing says why: `&&` may be AND, so that each side is a search by itself ("both terms are in the selected events"), or ask that one attribute holds both sides, in any order.'
+
+[[open]]
+name = 'searched_and'
+reason = "`&&` in a value of `*:` or `message:` was not measured. Nothing says whether it separates words there, as other marks do, or asks for both sides, as in free text. The page says of `*:` that the rules of free text apply."
 
 [[open]]
 name = 'no_words'
@@ -352,7 +356,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['all_attributes']
-code = 'A search of the words of every value of the event, as free text reads a term: a quoted text is a phrase, words that escaped spaces join stand next to each other, and whether those that other separators join do, `&&` among them, or are in one attribute, is open.'
+code = 'A search of the words of every value of the event, as free text reads a term: a quoted text is a phrase, words that escaped spaces join stand next to each other, and whether those that other separators join do, or are in one attribute, is open. So is whether `&&` is one of those separators.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -401,7 +405,7 @@ source = 'crates/testdata/oracles/datadog/expected.tsv'
 [[row]]
 of = 'operator'
 names = ['&&']
-code = '`all` when it stands alone; glued between free words, both words: each side as a search by itself, or both in one attribute. Between the words of a value of `*:` or `message:` it separates them as other marks do. Glued in a term that has `**` or `?`, a box where words are searched: no page says what that finds.'
+code = '`all` when it stands alone; glued between free words, both words: whether each side is a search by itself, or both are in one attribute, is open. So is whether it does the same in a value of `*:` or `message:`, or separates words there. A box where words are searched and the term has `**` or `?`, a negation before it (`-a&&b`, `a!b&&c`), or a `-`, a `+` or an escaped space that touches it: no page says what those find.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 
