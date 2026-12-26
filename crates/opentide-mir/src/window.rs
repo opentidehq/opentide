@@ -1,6 +1,10 @@
 //! `window`: "every input row, with aggregates over its frame" (specs/mir.md,
 //! "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_plan};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -69,7 +73,7 @@ use crate::value::Value;
 use crate::value::{value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{
-    aggregate_of, aggregates_of, frame_of, keyed_of, names_of, ordering_of, plan_of,
+    aggregate_of, aggregates_of, frame_of, keyed_of, module_of, names_of, ordering_of, plan_of,
 };
 use crate::windowed::nth_value;
 #[cfg(verus_keep_ghost)]
@@ -645,6 +649,7 @@ pub open(crate) spec fn runs_by(w: Here, p: Plan, ways: Seq<Way>) -> bool {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         runs_by(*w, *p, ways@),
         nth < window_names(*p).len(),
         i < part@.len(),
@@ -689,6 +694,7 @@ fn value_here(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         runs_by(*w, *p, ways@),
         many == window_names(*p).len(),
         here.1 < here.0@.len(),
@@ -724,6 +730,7 @@ fn row_values(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             k <= many,
             out@.len() == k,
             here.1 < here.0@.len(),
@@ -759,6 +766,7 @@ fn row_values(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { order, .. } && all_run(*w, ordering_of(*order), ways@),
         i < part@.len(),
         all_stand(part@, table@.len() as int, ways@.len()),
@@ -833,6 +841,7 @@ fn one_row(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         all_stand(part@, table@.len() as int, how.0@.len()),
         names_of(*how.1) == window_names(*p),
@@ -863,6 +872,7 @@ fn part_rows(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= part@.len(),
             *p matches Plan::Window { order, .. } && all_run(*w, ordering_of(order), how.0@),
             all_stand(part@, table@.len() as int, how.0@.len()),
@@ -884,6 +894,7 @@ fn part_rows(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         parts_stand(parts@, table@.len() as int, how.0@.len()),
         names_of(*how.1) == window_names(*p),
@@ -914,6 +925,7 @@ fn parts_rows(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= parts@.len(),
             *p matches Plan::Window { order, .. } && all_run(*w, ordering_of(order), how.0@),
             parts_stand(parts@, table@.len() as int, how.0@.len()),
@@ -951,6 +963,7 @@ fn parts_rows(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         are_rows(rows@, table@.len() as int),
         names_of(*how.1) == window_names(*p),
@@ -973,6 +986,7 @@ fn partition_rows(
     let Plan::Window { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = rows_ordered(w, order, how.0, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -1029,6 +1043,7 @@ fn partition_rows(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         all_within(groups@, table@.len() as int),
         names_of(*how.1) == window_names(*p),
@@ -1059,6 +1074,7 @@ fn all_partitions(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= groups@.len(),
             *p matches Plan::Window { order, .. } && all_run(*w, ordering_of(order), how.0@),
             all_within(groups@, table@.len() as int),
@@ -1179,6 +1195,7 @@ fn lonely_rows(names: &Vec<String>, table: &Vec<Line>, alone: &Vec<usize>) -> Ve
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Window,
     ensures
         makes(*w, at, window_node(*p), lines_of(rows@), r),
@@ -1199,6 +1216,7 @@ fn window_made(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let names = columns_of_aggs(aggs);
@@ -1272,6 +1290,7 @@ fn window_made(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Window,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -1281,7 +1300,10 @@ pub(crate) fn window(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>,
     let Plan::Window { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_window_node(*w, at, *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_window_node(*w, at, *p);
+    }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,
         Err(why) => {
