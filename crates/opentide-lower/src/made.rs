@@ -47,7 +47,7 @@ pub mod nodes;
 #[cfg(verus_keep_ghost)]
 pub use dressed::{
     dressed, lemma_dress, lemma_dressed, lemma_dressed_plainly, lemma_dressed_plan,
-    lemma_dressed_term,
+    lemma_dressed_term, lemma_one_form, lemma_one_form_plan,
 };
 
 verus! {
