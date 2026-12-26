@@ -84,6 +84,17 @@ pub(super) struct Placeholder {
     typed: Option<Typed>,
 }
 
+/// A field that `match` groups by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Matched {
+    /// Its event variable, or `""`.
+    of: String,
+    /// Its path.
+    path: String,
+    /// The column of the groups that has its value.
+    column: String,
+}
+
 /// One query at work: a rule, a search, or a stage of one.
 pub(super) struct Lowering<'a, 'q> {
     session: &'a mut Session<'q>,
@@ -107,6 +118,8 @@ pub(super) struct Lowering<'a, 'q> {
     rows: bool,
     /// The names `match` groups by.
     keys: BTreeSet<String>,
+    /// The fields `match` groups by.
+    matched: Vec<Matched>,
     /// The aggregates of the outcome being lowered, when it has any.
     aggregating: Option<Vec<Aggregate>>,
     /// How many columns this has named for itself.
@@ -138,6 +151,7 @@ impl<'a, 'q> Lowering<'a, 'q> {
             setup: Vec::new(),
             rows: false,
             keys: BTreeSet::new(),
+            matched: Vec::new(),
             aggregating: None,
             made: 0,
             counts: Vec::new(),

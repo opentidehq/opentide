@@ -7721,5 +7721,1179 @@
    "a"
   ],
   "quiet": true
+ },
+ {
+  "name": "a field that only a test across two events reads",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $f.metadata.event_type = \"B\"\n    $h = $e.principal.hostname\n    $h = $f.principal.hostname\n    $e.principal.port < $f.principal.port\n  match:\n    $h by 5m\n  condition:\n    $e and $f\n}",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ]
+ },
+ {
+  "name": "two equal fields that only their test reads",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $f.metadata.event_type = \"B\"\n    $h = $e.principal.hostname\n    $h = $f.principal.hostname\n    $e.principal.port != $f.principal.port\n  match:\n    $h by 5m\n  condition:\n    $e and $f\n}",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 1
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "two of the tests of two events",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $f.metadata.event_type = \"B\"\n    $h = $e.principal.hostname\n    $h = $f.principal.hostname\n    2 of [$e.principal.port = 1, $f.principal.port = 2]\n  match:\n    $h by 5m\n  condition:\n    $e and $f\n}",
+  "covers": [
+   "operator::any of [..]"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an or of two events that alone reads their fields",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $f.metadata.event_type = \"B\"\n    $h = $e.principal.hostname\n    $h = $f.principal.hostname\n    ($e.principal.port = 1 or $f.principal.port = 7)\n  match:\n    $h by 5m\n  condition:\n    $e and $f\n}",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a repeated field that only an or of two events reads",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $f.metadata.event_type = \"B\"\n    $h = $e.principal.hostname\n    $h = $f.principal.hostname\n    ($e.principal.ip = \"1\" or $f.principal.port = 7)\n  match:\n    $h by 5m\n  condition:\n    $e and $f\n}",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "3",
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "any of a list that only an or of two events reads",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $f.metadata.event_type = \"B\"\n    $h = $e.principal.hostname\n    $h = $f.principal.hostname\n    (any $e.principal.ip = \"1\" or $f.principal.port = 7)\n  match:\n    $h by 5m\n  condition:\n    $e and $f\n}",
+  "covers": [
+   "operator::any"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "3",
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a host that is one of two fields of another event",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $f.metadata.event_type = \"B\"\n    $e.principal.hostname = $f.src.hostname or $e.principal.hostname = $f.target.hostname\n  condition:\n    $e and $f\n}",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "target.hostname": "g"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "an entity's field that only an or beside an event reads",
+  "query": "rule r {\n  events:\n    $h = $e.principal.hostname\n    $h = $g.graph.entity.hostname\n    ($e.principal.port = 1 or $g.graph.entity.user.userid = \"u\")\n  match:\n    $h by 5m\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 2
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.user.userid": "u",
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "h": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a table's column that only a test beside an event reads",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = %t.host\n    $e.principal.port < %t.port\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 9
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "port": 5
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "two events of a search joined on a field that nothing else reads",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$e.principal.hostname = $f.principal.hostname\nselect:\n  $e.principal.hostname",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-joins",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "g"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "two events joined on what a function gives",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $f.metadata.event_type = \"B\"\n    $h = $e.principal.hostname\n    $h = $f.principal.hostname\n    strings.to_lower($e.principal.application) = $f.principal.application\n  match:\n    $h by 5m\n  condition:\n    $e and $f\n}",
+  "covers": [
+   "function::strings.to_lower"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.application": "X"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.application": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a variable of two events beside a third",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.port\n    $x = $b.principal.port\n    $x != $c.target.port\n  condition:\n    $a and $b and $c\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "C",
+     "target.port": 1
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a variable of two events that are joined after a third",
+  "query": "rule r {\n  events:\n    $x != $a.target.port\n    $x = $b.principal.port\n    $x = $c.principal.port\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  condition:\n    $a and $b and $c\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "target.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "C",
+     "principal.port": 1
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "dedup of a field that nothing else reads",
+  "query": "principal.hostname = \"h\"\ndedup:\n  principal.port",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 2
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "dedup of a repeated field that nothing else reads",
+  "query": "principal.hostname = \"h\"\ndedup:\n  principal.ip",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "Each event has one address, so that it has one copy: https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "dedup of a key that nothing else reads",
+  "query": "principal.hostname = \"h\"\ndedup:\n  additional.fields[\"k\"]",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "k": "1"
+     }
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "k": "2"
+     }
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "dedup of a repeated field that match groups by",
+  "query": "principal.hostname = \"h\"\nmatch:\n  target.ip, principal.ip\ndedup:\n  principal.ip",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "target.ip": [
+      "1"
+     ],
+     "principal.ip": [
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "target.ip": [
+      "1"
+     ],
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "target.ip": "1",
+    "principal.ip": "1"
+   },
+   {
+    "target.ip": "1",
+    "principal.ip": "2"
+   }
+  ]
+ },
+ {
+  "name": "a sort by a field that nothing else reads",
+  "query": "principal.hostname = \"h\"\norder:\n  principal.port desc\nlimit:\n  1",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 3
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 2
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a sort by a repeated field that match groups by",
+  "query": "principal.hostname = \"h\"\nmatch:\n  principal.ip\norder:\n  principal.ip desc\nlimit:\n  1",
+  "covers": [
+   "section::order"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": "2"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a sort by a count that nothing else reads",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$h = $e.principal.hostname\n$h = $f.principal.hostname\nmatch:\n  $f.principal.port by 5m\norder:\n  #f desc\nlimit:\n  1",
+  "covers": [
+   "section::order"
+  ],
+  "says": "hand",
+  "source": "`#f` is the number of events of `$f`, as in a condition: https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 3
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 3
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 3,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an outcome of a repeated field that match groups by",
+  "query": "principal.hostname = \"h\"\nmatch:\n  principal.ip\noutcome:\n  $x = if(principal.ip = \"1\", 1, 2)",
+  "covers": [
+   "section::outcome"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": "1",
+    "x": 1
+   },
+   {
+    "principal.ip": "2",
+    "x": 2
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select shows the whole map of a key",
+  "query": "principal.hostname = \"h\"\nselect:\n  additional.fields[\"k\"], additional.fields[\"j\"], principal.port",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "k": "1",
+      "j": "2"
+     },
+     "principal.port": 4
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "additional.fields": {
+     "k": "1",
+     "j": "2"
+    },
+    "principal.port": 4
+   },
+   {
+    "principal.port": 0
+   }
+  ]
+ },
+ {
+  "name": "select shows a repeated field whole and once",
+  "query": "principal.hostname = \"h\"\nselect:\n  principal.ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": [
+     "1",
+     "2"
+    ]
+   },
+   {
+    "principal.ip": []
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select shows the whole list of a place",
+  "query": "principal.hostname = \"h\"\nselect:\n  principal.ip[0], about[0].ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "about": [
+      {
+       "ip": [
+        "3",
+        "4"
+       ]
+      },
+      {
+       "ip": [
+        "5"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": [
+     "1",
+     "2"
+    ],
+    "about.ip": [
+     "3",
+     "4",
+     "5"
+    ]
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select shows the whole list that a test reads one of",
+  "query": "principal.hostname = \"h\"\nprincipal.ip = \"2\"\nselect:\n  principal.ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": [
+     "1",
+     "2"
+    ]
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select shows an entity's field that nothing else reads",
+  "query": "graph.entity.hostname = \"h\"\nselect:\n  graph.entity.ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.ip": [
+       "1",
+       "2"
+      ]
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "entity.ip": [
+     "1",
+     "2"
+    ]
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select of a repeated field that match groups by",
+  "query": "principal.hostname = \"h\"\nmatch:\n  principal.ip\nselect:\n  principal.ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": "1"
+   },
+   {
+    "principal.ip": "2"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of a key leaves out the whole map",
+  "query": "principal.hostname = \"h\"\nunselect:\n  additional.fields[\"k\"]",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "k": "1",
+      "j": "2"
+     }
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "match groups by one path of two events",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$h = $e.principal.hostname\n$h = $f.principal.hostname\nmatch:\n  $e.principal.port, $f.principal.port by 5m\n",
+  "covers": [
+   "section::match"
+  ],
+  "says": "hand",
+  "source": "A row for each pair of values. No page names the two columns; each has its event variable before its path: https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 3
+    }
+   }
+  ],
+  "rows": [
+   {
+    "e.principal.port": 1,
+    "f.principal.port": 2,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   },
+   {
+    "e.principal.port": 1,
+    "f.principal.port": 3,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ]
+ },
+ {
+  "name": "what is after a match by one path of two events",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$h = $e.principal.hostname\n$h = $f.principal.hostname\nmatch:\n  $e.principal.port, $f.principal.port by 5m\noutcome:\n  $p = $f.principal.port\norder:\n  $f.principal.port desc\nlimit:\n  1\nselect:\n  $f.principal.port, $p",
+  "covers": [
+   "section::match"
+  ],
+  "says": "hand",
+  "source": "A row for each pair of values. No page names the two columns; each has its event variable before its path: https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 3
+    }
+   }
+  ],
+  "rows": [
+   {
+    "f.principal.port": 3,
+    "p": 3
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "dedup of the one event's field that match groups by",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$h = $e.principal.hostname\n$h = $f.principal.hostname\nmatch:\n  $f.principal.port by 5m\ndedup:\n  $f.principal.port",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "A",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "metadata.event_type": "B",
+     "principal.port": 3
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 2,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   },
+   {
+    "principal.port": 3,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a word for many fields, some of them lists, beside an entity's field",
+  "query": "principal.hostname = $g.graph.entity.hostname\n(ip = \"1\" or $g.graph.entity.user.userid = \"v\")",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-syntax-reference",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2",
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.user.userid": "u",
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a word for many fields beside an entity's field",
+  "query": "principal.hostname = $g.graph.entity.hostname\n(hostname = \"x\" or $g.graph.entity.user.userid = \"v\")",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/search-syntax-reference",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "target.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.user.userid": "u",
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ],
+  "quiet": true
  }
 ]

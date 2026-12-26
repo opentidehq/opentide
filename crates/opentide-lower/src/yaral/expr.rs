@@ -13,7 +13,7 @@ use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST, walk};
-use crate::form::{Constant, Duration, Op, Predicate, Term, Why};
+use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why};
 use crate::seal::Connective;
 use crate::words::Truth;
 
@@ -293,6 +293,16 @@ impl Lowering<'_, '_> {
     // unproved(pending #5246)
     pub(super) fn field(&mut self, expr: &Part, ctx: Ctx, whole: bool) -> Term {
         let at = expr.at;
+        if ctx == Ctx::Grouped {
+            // A group has the fields that `match` names and no other, and one
+            // value of each, not a list.
+            return match &expr.is {
+                Kind::Field(path) if !whole && let Some(column) = self.grouped_by(path) => {
+                    Term::field(column, None).at(self.session.place(at), self.session.via())
+                }
+                _ => self.boxed_term(expr, "yaral.grouped_field", Why::Unsupported, ctx),
+            };
+        }
         match self.locate(expr) {
             Some((input, path)) => self.column(input, &path, whole, at, ctx),
             None => self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
@@ -395,7 +405,21 @@ impl Lowering<'_, '_> {
                 };
             }
         }
-        if let Source::Stage(_) = one.source {
+        if let Source::Stage(stage) = &one.source {
+            // A stage that groups by one path of two events has two columns of
+            // it, and no page says which of them this is.
+            let columns = self.stages.get(stage).map(|s| &s.columns);
+            let end = format!(".{written}");
+            if columns.is_some_and(|c| {
+                !c.contains_key(&written) && c.keys().filter(|c| c.ends_with(&end)).count() > 1
+            }) {
+                let of = Boxed::new(
+                    "yaral.stage_field",
+                    Why::Unresolved,
+                    vec![Argument::Of(Term::text(&written))],
+                );
+                return Term::boxed(of).at(place, self.session.via());
+            }
             let bound = matches!(written.as_str(), "window_start" | "window_end");
             let windowed = self.stage_window(one).is_some();
             self.inputs[input].table.insert(written.clone());
@@ -455,13 +479,11 @@ impl Lowering<'_, '_> {
             } else {
                 let input = match ctx {
                     Ctx::Below(one) => one,
-                    Ctx::Where { right } => found
-                        .inputs
-                        .iter()
-                        .copied()
-                        .find(|i| *i != right)
-                        .unwrap_or(right),
-                    Ctx::Above | Ctx::Grouped => found.inputs.first().copied().unwrap_or(0),
+                    // Another one that has it may be joined later than this.
+                    Ctx::Where { right } if found.inputs.contains(&right) => right,
+                    Ctx::Where { .. } | Ctx::Above | Ctx::Grouped => {
+                        found.inputs.first().copied().unwrap_or(0)
+                    }
                 };
                 let column = format!("$ph.{name}");
                 return self
@@ -612,7 +634,8 @@ impl Lowering<'_, '_> {
         ))
     }
 
-    /// The repeated levels of a path, or nothing where it has none.
+    /// The repeated levels of a path, or nothing where it has none or there are
+    /// groups, which have no lists of an event.
     pub(super) fn levels(
         &mut self,
         input: usize,
@@ -620,6 +643,9 @@ impl Lowering<'_, '_> {
         place: ByteSpan,
         ctx: Ctx,
     ) -> Option<fields::Quantified> {
+        if ctx == Ctx::Grouped {
+            return None;
+        }
         let one = self.inputs.get_mut(input)?;
         let mut made = one.quantified(self.profile, path, place);
         // The column of the outermost list is where the join reads it.

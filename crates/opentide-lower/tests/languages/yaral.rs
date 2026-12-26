@@ -706,3 +706,77 @@ fn a_key_that_holds_brackets_has_a_column_of_its_own() {
         "{module}"
     );
 }
+
+/// Above the groups there are the fields that `match` names. Another one is
+/// a box, not a column that is never there.
+#[test]
+fn a_field_that_no_group_has_is_a_box_above_them() {
+    let of = |rest: &str| format!("target.port = 1\nmatch:\n principal.ip\n{rest}");
+    for rest in [
+        "outcome:\n $x = src.port\n",
+        "condition:\n src.port = 1\n",
+        "dedup:\n src.port\n",
+        "order:\n src.port\nlimit:\n 1\n",
+        "select:\n src.port\n",
+    ] {
+        let module = module_of(&of(rest));
+        assert_eq!(boxes(&module), ["yaral.grouped_field"], "{rest}");
+        let module = module_of(&of(&rest.replace("src.port", "principal.ip")));
+        assert_eq!(boxes(&module), [""; 0], "{rest}");
+    }
+    let rule = "rule r { events: $e.principal.hostname = $h match: $h by 5m condition: $e and $e.target.port = 1 }";
+    assert_eq!(boxes(&module_of(rule)), ["yaral.grouped_field"]);
+}
+
+/// A group has one value of the field it groups by, and no list of an event.
+#[test]
+fn a_list_of_an_event_is_a_box_above_the_groups() {
+    for (rest, name) in [
+        ("condition:\n any principal.ip = \"1\"", "yaral"),
+        ("condition:\n ip = \"1\"", "yaral"),
+        (
+            "condition:\n group(principal.ip, target.ip) = \"1\"",
+            "group",
+        ),
+        (
+            "outcome:\n $n = arrays.length(principal.ip)",
+            "yaral.grouped_field",
+        ),
+    ] {
+        let module = module_of(&format!("target.port = 1\nmatch:\n principal.ip\n{rest}\n"));
+        assert_eq!(boxes(&module)[0], name, "{rest}");
+    }
+}
+
+/// A stage that groups by one path of two events has a column for each, and
+/// the path alone names neither.
+#[test]
+fn a_stage_field_that_two_columns_could_be_is_a_box() {
+    let of = |by: &str, read: &str| {
+        format!(
+            "stage s {{\n $h = $e.principal.hostname\n $h = $f.principal.hostname\n match:\n {by} by 5m\n outcome:\n $n = count($e.metadata.id)\n}}\n$x = $s.{read}\nmatch:\n $x\n"
+        )
+    };
+    let two = "$e.principal.port, $f.principal.port";
+    let module = module_of(&of(two, "principal.port"));
+    assert_eq!(boxes(&module), ["yaral.stage_field"]);
+    assert_eq!(boxes(&module_of(&of(two, "n"))), [""; 0]);
+    let one = "$e.principal.port, $f.target.port";
+    assert_eq!(boxes(&module_of(&of(one, "principal.port"))), [""; 0]);
+}
+
+/// A sort that is left out reads nothing: a repeated field read for it would
+/// be a row for each of its values.
+#[test]
+fn a_sort_that_nothing_cuts_reads_no_field() {
+    let query = "target.port = 1\norder:\n principal.ip\n";
+    let expands = |query: &str| {
+        let module = module_of(query);
+        having(&module, "node")
+            .iter()
+            .filter(|o| o["node"] == "expand")
+            .count()
+    };
+    assert_eq!(expands(query), 0);
+    assert_eq!(expands(&format!("{query}limit:\n 1\n")), 1);
+}

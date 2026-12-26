@@ -71,6 +71,14 @@ pub(super) struct Path {
     pub list: bool,
 }
 
+impl Path {
+    /// Whether a field of it is a repeated one, of which no element is picked.
+    pub(super) fn repeats(&self) -> bool {
+        let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
+        self.steps.iter().any(repeated)
+    }
+}
+
 /// The data source a path starts with, if it names one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Root {
@@ -428,6 +436,27 @@ impl Input {
         name
     }
 
+    /// The column of a path's value in the event itself, before a repeated field
+    /// is unnested: of one below a repeated field, the list of all its values.
+    pub(super) fn whole(&mut self, profile: &Profile, path: &Path, at: ByteSpan) -> String {
+        let name = format!("$whole.{}", written(&path.steps));
+        let value = value_of(None, &path.steps, at);
+        let zero = if path.repeats() {
+            Some(empty_list())
+        } else {
+            path.zero.term(profile)
+        };
+        let value = match zero {
+            Some(zero) => {
+                self.zeros.push((name.clone(), zero.again()));
+                call("coalesce", vec![value, zero]).at(at, &[])
+            }
+            None => value,
+        };
+        self.set(0, &name, value);
+        name
+    }
+
     /// The column that has each value of several fields in a copy of the event
     /// of its own: `group(principal.ip, target.ip)`.
     pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
@@ -435,8 +464,7 @@ impl Input {
             .iter()
             .map(|path| {
                 let value = value_of(None, &path.steps, at);
-                let many = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
-                if path.steps.iter().any(many) {
+                if path.repeats() {
                     return call("coalesce", vec![value, empty_list()]).at(at, &[]);
                 }
                 let value = match path.zero.term(profile) {
