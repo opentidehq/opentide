@@ -224,7 +224,7 @@ fn readings(written: &str) -> (Option<String>, Option<String>) {
     (first, second)
 }
 
-/// The patterns that RE2 may be given for one that the query writes: [`readings`] of what
+/// The patterns that RE2 may be given for one that the query writes: `readings` of what
 /// is between its quotes.
 #[verus_spec(r =>
     ensures

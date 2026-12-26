@@ -27,9 +27,13 @@ pub struct Stage {
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a search has few stages, and a proof reads them without a box"
+// Where a pointer has 32 bits, the variant is not large.
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "a search has few stages, and a proof reads them without a box"
+    )
 )]
 pub enum Stages {
     /// Clauses, in any order.
