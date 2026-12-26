@@ -96,7 +96,8 @@ impl Lowering<'_, '_> {
                         vec![Argument::Of(Term::text(self.session.written(at)))],
                     );
                     let term = Term::boxed(of).at(self.session.place(at), self.session.via());
-                    rest.keys.push(("window".to_owned(), term));
+                    // No variable of a query has a name with a `$` in it.
+                    rest.keys.push(("$window".to_owned(), term));
                 }
             }
         }
