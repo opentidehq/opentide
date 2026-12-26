@@ -900,9 +900,9 @@ impl Lower<'_, '_> {
             decreases own.len() - i
         ))]
         while i < own.len() {
-            let test = self.words(of, &own[i], WordPart::Phrase, at);
+            let found = self.words(of, &own[i], WordPart::Phrase, at);
             proof_decl! { let ghost before = tests@; }
-            tests.push(test);
+            tests.push(found);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
                     self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, meaning::has_words(q, of, own@[k]@, WordPart::Phrase)) by {
