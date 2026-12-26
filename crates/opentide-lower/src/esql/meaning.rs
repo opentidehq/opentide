@@ -6,10 +6,34 @@
 //! An expression gives one value, `Missing` for a null. A condition gives one
 //! truth value of three. A part that nobody computes is asked of the engine, by
 //! its name and the values of its arguments. A function whose row of the profile
-//! is a term or a test is [`by_row`]. Aggregates and commands are not said here.
-//! Nothing here speaks of a module, and the lowering is proved to say the same.
+//! is a term or a test is [`by_row`]. A part that has no meaning here at all is
+//! [`opaque`]. Aggregates and commands are not said here. Nothing here speaks of a
+//! module, and the lowering is proved to say the same.
 //!
 //! Only ghost code: a normal build has none of it.
+//!
+//! # What this leaves out
+//!
+//! Each of these is known. The source named is Elasticsearch 9.5.6's, and the end
+//! of the line says where an answer can differ.
+//!
+//! - Arithmetic with a literal that the engine moves to the other side of a
+//!   comparison (`SimplifyComparisonsArithmetics.java`): past a type's range, where
+//!   the sum overflows.
+//! - `x IS NULL AND …`, where it puts null for `x` in the other parts
+//!   (`PropagateNullable.java`): under a `NOT`.
+//! - Contradictions it finds between operands that are not columns
+//!   (`PropagateEquals.java`, `CombineBinaryComparisons.java`): for a null.
+//! - A null argument that makes a whole call null before a row is read, inside a
+//!   call that reads the row (`FoldNull.java`): for a null.
+//! - A field that one of several indices lacks
+//!   (`ReplaceFieldWithConstantOrNull.java`): for a null.
+//! - What `TO_LOWER(s) NOT LIKE "FOO"` gives after a `STATS` or a `LIMIT`
+//!   (`ReplaceStringCasingWithInsensitiveRegexMatch.java`): under a `NOT`.
+//! - A `$2` in `REPLACE` where the pattern has one group (`Replace.java`): the
+//!   engine gives no value and this file a text, also without a `NOT`.
+//! - An `integer` column whose type the query does not say ("`integer` has 32
+//!   bits"): past a type's range.
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -42,7 +66,7 @@ use opentide_semantics::text::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any, not};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::{unicode_lower, unicode_space};
+use opentide_semantics::unicode::{Property, has, unicode_lower, unicode_space};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, key, keys, listed, one, two_to};
 #[cfg(verus_keep_ghost)]
@@ -91,7 +115,7 @@ pub ghost struct Columns {
 pub ghost struct Column {
     /// Its name in the module's rows.
     pub stored: Text,
-    /// Its type.
+    /// Its type; `Unknown` for a `date_nanos`, since `Ty::Time` is `date` alone.
     pub ty: Ty,
     /// Whether it never holds a list.
     pub single: bool,
@@ -117,12 +141,18 @@ pub ghost enum Span {
 /// it is filled as written is proved elsewhere. `of` is `function` or `operator`.
 pub uninterp spec fn by_row(e: Env, now: int, of: Text, name: Text, args: Seq<Value>) -> Value;
 
-/// The type ECS gives a field; `Unknown` where ECS has no field of this name.
+/// The type ECS gives a field; `Unknown` where ECS has no field of this name,
+/// and where it gives `date_nanos`.
 pub uninterp spec fn ecs_type(name: Text) -> Ty;
 
 /// The instant, in nanoseconds since the epoch, that the engine reads a text as
 /// where it stands beside a date; `None` where it reads none.
 pub uninterp spec fn dated(text: Text) -> Option<int>;
+
+/// The pattern of `RLIKE` with each ASCII letter that stands outside a range
+/// written as both its cases: Lucene's `RegExp`, told to ignore case, folds a
+/// letter and not the ends of a range (`RLikePattern.java` of 9.5.6).
+pub uninterp spec fn letters_folded(pattern: Text) -> Text;
 
 /// Whether Lucene's automaton for a pattern is larger than the engine builds.
 pub uninterp spec fn too_costly(pattern: Text) -> bool;
@@ -317,8 +347,9 @@ pub open spec fn joined_type(a: Ty, b: Ty) -> Ty {
     } else if a is Span && b is Span {
         Ty::Span
     } else if a is Span || b is Span {
-        // A time span adds to a date only, also where the other type is not known.
-        Ty::Time
+        // A time span adds to a date only, and where the other type is not known
+        // that is a `date` or a `date_nanos`.
+        Ty::Unknown
     } else if a is Double || b is Double {
         Ty::Double
     } else if a is Unknown || b is Unknown {
@@ -356,8 +387,11 @@ pub open spec fn cast_type(name: Text, of: Ty) -> Ty {
         Ty::Double
     } else if name == "keyword"@ || name == "string"@ {
         Ty::Text
-    } else if name == "date"@ || name == "datetime"@ || name == "date_nanos"@ {
+    } else if name == "date"@ || name == "datetime"@ {
         Ty::Time
+    } else if name == "date_nanos"@ {
+        // It keeps what a `date` loses, as a field of an unknown type may.
+        Ty::Unknown
     } else if name == "time_duration"@ {
         Ty::Span
     } else if name == "ip"@ {
@@ -472,7 +506,7 @@ pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
         == "qstr"@ {
         Ty::Bool
     } else if name == "now"@ || name == "date_parse"@ || name == "to_datetime"@ || name
-        == "to_date_nanos"@ || name == "tbucket"@ {
+        == "tbucket"@ {
         Ty::Time
     } else if name == "date_trunc"@ {
         at(1)
@@ -696,7 +730,8 @@ pub open spec fn converted(beside: Ty, v: Value) -> Value {
 
 /// The text a query writes, beside a value of a type that only the mapping says:
 /// "where the field's type is not known and the text reads as either, the test
-/// asks for each type"; "only the texts `true` and `false` are read" as booleans.
+/// asks for each type"; "only the texts `true` and `false` are read" as
+/// booleans, `true` in any letter case.
 pub open spec fn beside_unknown(value: Value, text: Text) -> Value {
     match one(value) {
         Value::Time(_) => match dated(text) {
@@ -707,7 +742,7 @@ pub open spec fn beside_unknown(value: Value, text: Text) -> Value {
             Some(address) => address,
             None => Value::Str(text),
         },
-        Value::Bool(_) => if text == "true"@ {
+        Value::Bool(_) => if fold(Case::Ascii, text) == "true"@ {
             Value::Bool(true)
         } else if text == "false"@ {
             Value::Bool(false)
@@ -805,9 +840,52 @@ pub open spec fn as_value(t: Truth) -> Value {
     }
 }
 
+/// Whether a text is a date with more than milliseconds: a `date` loses the rest
+/// and a `date_nanos` does not.
+pub open spec fn finer(s: Text) -> bool {
+    dated(s) matches Some(at) && at != millis(at)
+}
+
+/// Whether the engine says how two sides compare, whatever the operator: "== and
+/// != compare the whole vector, so they are a box too", and a finer text beside
+/// a type only the mapping says is one instant for a `date` and another for a
+/// `date_nanos`.
+pub open spec fn asks_outright(ta: Ty, a_text: Option<Text>, tb: Ty, b_text: Option<Text>) -> bool {
+    ||| ta is Vector || tb is Vector
+    ||| ta is Unknown && a_text is None && (b_text matches Some(s) && finer(s))
+    ||| tb is Unknown && b_text is None && (a_text matches Some(s) && finer(s))
+}
+
+/// Whether a text could be a version: digits between dots.
+pub open spec fn version_like(s: Text) -> bool {
+    &&& s.contains('.')
+    &&& s.len() > 0 && s[0] != '.' && s.last() != '.'
+    &&& forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]) == '.' || ('0' <= s[i] && s[i] <= '9')
+    &&& forall|i: int| 0 <= i < s.len() - 1 ==> (#[trigger] s[i]) != '.' || s[i + 1] != '.'
+}
+
+/// Whether only the mapping says in which order two sides are compared: both have
+/// a type only it says, or one has and the other is a text that could be a
+/// version. "A text that is a date or an address is that where the value is one."
+pub open spec fn order_by_mapping(
+    a: Value,
+    ta: Ty,
+    a_text: Option<Text>,
+    b: Value,
+    tb: Ty,
+    b_text: Option<Text>,
+) -> bool {
+    ||| ta is Unknown && tb is Unknown
+    ||| ta is Unknown && a_text is None && (b_text matches Some(s) && version_like(s)
+        && beside_unknown(a, s) is Str)
+    ||| tb is Unknown && b_text is None && (a_text matches Some(s) && version_like(s)
+        && beside_unknown(b, s) is Str)
+}
+
 /// `==` or an order between two values as the query writes them, each beside the
 /// other's type, `!=` being asked as `==`. `a_text` and `b_text` are the texts of
-/// the sides that are text literals.
+/// the sides that are text literals, and `left` is the open value of the left
+/// side's mapping.
 #[verifier::opaque]
 pub open spec fn compared(
     q: Asked,
@@ -818,27 +896,21 @@ pub open spec fn compared(
     b: Value,
     tb: Ty,
     b_text: Option<Text>,
+    left: Text,
 ) -> Truth {
-    if ta is Vector || tb is Vector {
-        // "== and != compare the whole vector, so they are a box too."
+    let ordered = !(op is Eq || op is Ne);
+    if asks_outright(ta, a_text, tb, b_text) {
         as_truth(boxed(q, sign_of(op), seq![a, b]))
-    } else if (ta is Version || tb is Version) && !(op is Eq || op is Ne) {
+    } else if ordered && (ta is Version || tb is Version) {
         // "The order of a `version` is a box."
+        as_truth(boxed(q, sign_of(op), seq![a, b]))
+    } else if ordered && order_by_mapping(a, ta, a_text, b, tb, b_text) && second(q.env, left) {
+        // "Where a field's type is not known, which order it has is open."
         as_truth(boxed(q, sign_of(op), seq![a, b]))
     } else {
         match (a_text, b_text) {
-            (None, Some(s)) if ta is Unknown => if dated(s) matches Some(at) && at != millis(at) {
-                // The column may be a `date`, which loses the rest, or a
-                // `date_nanos`, which does not: the engine says.
-                as_truth(boxed(q, sign_of(op), seq![a, b]))
-            } else {
-                meet(q, op, a, beside_unknown(a, s))
-            },
-            (Some(s), None) if tb is Unknown => if dated(s) matches Some(at) && at != millis(at) {
-                as_truth(boxed(q, sign_of(op), seq![a, b]))
-            } else {
-                meet(q, op, beside_unknown(b, s), b)
-            },
+            (None, Some(s)) if ta is Unknown => meet(q, op, a, beside_unknown(a, s)),
+            (Some(s), None) if tb is Unknown => meet(q, op, beside_unknown(b, s), b),
             (None, Some(_)) => meet(q, op, a, converted(ta, b)),
             (Some(_), None) => meet(q, op, converted(tb, a), b),
             _ => meet(q, op, a, b),
@@ -892,19 +964,9 @@ pub open spec fn cased_test(of: Expr) -> Option<((Seq<Text>, Text), Seq<Text>)> 
         } else {
             None
         },
-        Says::In(x, is_not, values) => if !is_not && cased_column(*x) is Some {
-            Some(
-                (
-                    cased_column(*x)->0,
-                    values@.map_values(
-                        |v: Expr|
-                            match text_literal(v) {
-                                Some(s) => s,
-                                None => Seq::empty(),
-                            },
-                    ),
-                ),
-            )
+        Says::In(x, is_not, values) => if !is_not && cased_column(*x) is Some && forall|i: int|
+            0 <= i < values@.len() ==> text_literal(#[trigger] values@[i]) is Some {
+            Some((cased_column(*x)->0, values@.map_values(|v: Expr| text_literal(v)->0)))
         } else {
             None
         },
@@ -947,12 +1009,24 @@ pub open spec fn unchanged(q: Asked, casing: Expr, s: Text) -> bool {
         == Value::Str(s)
 }
 
+/// Whether a text has a letter that is not ASCII. The index and the compute
+/// engine differ on the case of one, so a test that ignores case is then the
+/// engine's to answer.
+pub open spec fn foreign(s: Text) -> bool {
+    exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]) as u32 > 127 && has(Property::Letter, s[i])
+}
+
 /// "`==` with TO_LOWER(x) or TO_UPPER(x) is written as the engine does it: x is
 /// compared whatever the letter case of ASCII". `x` is what the casing is of.
-pub open spec fn alike_ascii(x: Value, s: Text) -> Truth {
+/// With a letter that is not ASCII, in `x` or in the text, the engine is asked.
+pub open spec fn alike(q: Asked, x: Value, s: Text) -> Truth {
     match one(x) {
         Value::Missing | Value::List(_) => Truth::Unknown,
-        Value::Str(v) => said(fold(Case::Ascii, v) == fold(Case::Ascii, s)),
+        Value::Str(v) => if foreign(v) || foreign(s) {
+            as_truth(boxed(q, "equal in any case"@, seq![one(x), Value::Str(s)]))
+        } else {
+            said(fold(Case::Ascii, v) == fold(Case::Ascii, s))
+        },
         _ => Truth::False,
     }
 }
@@ -961,11 +1035,7 @@ pub open spec fn alike_ascii(x: Value, s: Text) -> Truth {
 /// and `!=` asks whether x has a value". `x` is what the casing is of.
 pub open spec fn cased_equals(q: Asked, casing: Expr, x: Value, s: Text, negated: bool) -> Truth {
     if unchanged(q, casing, s) {
-        if negated {
-            not(alike_ascii(x, s))
-        } else {
-            alike_ascii(x, s)
-        }
+        negate_if(negated, alike(q, x, s))
     } else if negated {
         said(there(x))
     } else {
@@ -1064,16 +1134,36 @@ pub open spec fn like_plain(q: Asked, v: Value, patterns: Seq<Text>, regex: bool
     }
 }
 
-/// The letter case that `LIKE` and `RLIKE` ignore on `TO_LOWER(x)`: ASCII's for
-/// one pattern of `LIKE`, and for a pattern that is one text; Unicode's where
-/// Lucene builds a regular expression or a list of patterns (cases
-/// `TO_LOWER(s) LIKE "k*"`, `RLIKE "k.*"` and `LIKE ("k*","foo")`, where the
-/// value is the Kelvin sign).
-pub open spec fn ignored_case(patterns: Seq<Text>, regex: bool) -> Case {
-    if patterns.len() == 1 && (!regex || only_text(patterns[0], regex) is Some) {
-        Case::Ascii
-    } else {
-        Case::Simple
+/// `LIKE` or `RLIKE` of a value with some patterns, whatever the letter case of
+/// ASCII: `LIKE` ignores it, and `RLIKE` is the exact test of the pattern with
+/// [`letters_folded`]. With a letter that is not ASCII, in the value or in a
+/// pattern, the engine is asked of the value and the patterns (cases
+/// `TO_LOWER(s) LIKE "k*"` and `LIKE ("k*","foo")`, where the value is the
+/// Kelvin sign).
+pub open spec fn matches_uncased(q: Asked, x: Value, patterns: Seq<Text>, regex: bool) -> Truth {
+    match one(x) {
+        Value::Str(v) if foreign(v) || exists|i: int|
+            0 <= i < patterns.len() && foreign(#[trigger] patterns[i]) => as_truth(
+            boxed(
+                q,
+                if regex {
+                    "RLIKE"@
+                } else {
+                    "LIKE"@
+                },
+                seq![one(x)] + patterns.map_values(|p: Text| Value::Str(p)),
+            ),
+        ),
+        _ => any(
+            patterns.map_values(
+                |p: Text|
+                    if regex {
+                        matches_one(q, x, letters_folded(p), true, Case::Exact)
+                    } else {
+                        matches_one(q, x, p, false, Case::Ascii)
+                    },
+            ),
+        ),
     }
 }
 
@@ -1092,7 +1182,6 @@ pub open spec fn like_cased(
     negated: bool,
 ) -> Truth {
     let kept = patterns.filter(|p: Text| unchanged(q, casing, p));
-    let case = ignored_case(patterns, regex);
     if exists|i: int| 0 <= i < patterns.len() && matches_all(#[trigger] patterns[i], regex) {
         negate_if(negated, said(there(v)))
     } else if patterns.len() == 1 && only_text(patterns[0], regex) is Some {
@@ -1100,7 +1189,7 @@ pub open spec fn like_cased(
     } else if kept.len() == 0 {
         negate_if(negated, Truth::False)
     } else {
-        negate_if(negated, any(kept.map_values(|p: Text| matches_one(q, x, p, regex, case))))
+        negate_if(negated, matches_uncased(q, x, kept, regex))
     }
 }
 
@@ -1111,6 +1200,12 @@ pub open spec fn negate_if(negated: bool, t: Truth) -> Truth {
     } else {
         t
     }
+}
+
+/// Whether every pattern is a text that is read. A `LIKE` or `RLIKE` with any
+/// other has no meaning here.
+pub open spec fn patterns_read(of: Like) -> bool {
+    forall|i: int| 0 <= i < of.patterns@.len() ==> text_literal(#[trigger] of.patterns@[i]) is Some
 }
 
 /// The texts of the patterns, which the language has as literals.
@@ -1141,6 +1236,45 @@ pub open spec fn like_truth(q: Asked, of: Like, v: Value, x: Value, negated: boo
 /// for any s but a".
 pub open spec fn among(each: Seq<Truth>) -> Truth {
     any(each)
+}
+
+/// `x IN (…)` of two values or more, `v` the value of `x` and `each` those of the
+/// values. Where `==` with one of them is the engine's to say, it is asked once,
+/// for the operand and every value.
+pub open spec fn in_list(
+    q: Asked,
+    x: Expr,
+    values: Seq<Expr>,
+    v: Value,
+    each: Seq<Value>,
+) -> Truth {
+    if exists|i: int|
+        0 <= i < values.len() && asks_outright(
+            type_of(q.cols, x),
+            text_literal(x),
+            type_of(q.cols, #[trigger] values[i]),
+            text_literal(values[i]),
+        ) {
+        as_truth(boxed(q, "=="@, seq![v] + each))
+    } else {
+        among(
+            Seq::new(
+                values.len(),
+                |i: int|
+                    compared(
+                        q,
+                        Compare::Eq,
+                        v,
+                        type_of(q.cols, x),
+                        text_literal(x),
+                        each[i],
+                        type_of(q.cols, values[i]),
+                        text_literal(values[i]),
+                        mapping_id(q, x),
+                    ),
+            ),
+        )
+    }
 }
 
 /// `x IN (FROM …)`: "a null in it leaves a value that is not found unknown, and
@@ -2041,13 +2175,27 @@ pub open spec fn analyzed(s: Text) -> Seq<Text> {
     cut(s, words(Map::empty(), "unicode"@, s)).map_values(|w: Text| unicode_lower(w, false))
 }
 
+/// Whether a text writes a fraction of a second, and so one instant.
+pub open spec fn has_fraction(s: Text) -> bool {
+    s.contains('.') || s.contains(',')
+}
+
 /// One value of a field "equals the text (keyword, number, date), is in the
 /// network (ip)". `asked` is what the query writes: a text, a number or a
-/// boolean.
+/// boolean. A text without a fraction of a second stands for the whole second,
+/// minute, hour or day beside a date: the engine is asked.
 pub open spec fn equals_one(q: Asked, item: Value, asked: Value) -> bool {
     match item {
         Value::Ip(..) => in_network(item, asked) is True,
-        Value::Time(_) | Value::Bool(_) => match asked {
+        Value::Time(_) => match asked {
+            Value::Str(s) => if has_fraction(s) {
+                meet(q, Compare::Eq, item, beside_unknown(item, s)) is True
+            } else {
+                as_truth(boxed(q, "MATCH"@, seq![item, asked])) is True
+            },
+            _ => meet(q, Compare::Eq, item, asked) is True,
+        },
+        Value::Bool(_) => match asked {
             Value::Str(s) => meet(q, Compare::Eq, item, beside_unknown(item, s)) is True,
             _ => meet(q, Compare::Eq, item, asked) is True,
         },
@@ -2441,13 +2589,11 @@ pub open spec fn connective(q: Asked, of: Expr) -> Truth
             } else {
                 not(holds(q, *x))
             },
-            Says::Like(like) => like_truth(
-                q,
-                like,
-                value(q, *like.of),
-                uncased(q, *like.of),
-                !like.is_not,
-            ),
+            Says::Like(like) => if patterns_read(like) {
+                like_truth(q, like, value(q, *like.of), uncased(q, *like.of), !like.is_not)
+            } else {
+                not(holds(q, *x))
+            },
             _ => not(holds(q, *x)),
         },
         Says::Compare(op, left, right) => comparison(
@@ -2479,23 +2625,18 @@ pub open spec fn connective(q: Asked, of: Expr) -> Truth
         } else {
             negate_if(
                 is_not,
-                among(
+                in_list(
+                    q,
+                    *x,
+                    values@,
+                    value(q, *x),
                     Seq::new(
                         values@.len(),
                         |i: int|
                             if 0 <= i < values@.len() {
-                                compared(
-                                    q,
-                                    Compare::Eq,
-                                    value(q, *x),
-                                    type_of(q.cols, *x),
-                                    text_literal(*x),
-                                    value(q, values@[i]),
-                                    type_of(q.cols, values@[i]),
-                                    text_literal(values@[i]),
-                                )
+                                value(q, values@[i])
                             } else {
-                                Truth::Unknown
+                                Value::Missing
                             },
                     ),
                 ),
@@ -2507,15 +2648,32 @@ pub open spec fn connective(q: Asked, of: Expr) -> Truth
         ),
         // "`present`": a list of several has a value.
         Says::IsNull(x, is_not) => said(there(value(q, *x)) == is_not),
-        Says::Like(like) => like_truth(
-            q,
-            like,
-            value(q, *like.of),
-            uncased(q, *like.of),
-            like.is_not,
-        ),
+        Says::Like(like) => if patterns_read(like) {
+            like_truth(q, like, value(q, *like.of), uncased(q, *like.of), like.is_not)
+        } else {
+            as_truth(opaque(q, of))
+        },
         Says::Match(field, asked) => said(matched(q, *field, value(q, *asked), false)),
-        // `IN` of tuples is not said here.
+        // The plain tree has what stands before the `IN` only: the engine is
+        // asked.
+        Says::InTuples(operands, is_not) => negate_if(
+            is_not,
+            as_truth(
+                boxed(
+                    q,
+                    "IN"@,
+                    Seq::new(
+                        operands@.len(),
+                        |i: int|
+                            if 0 <= i < operands@.len() {
+                                value(q, operands@[i])
+                            } else {
+                                Value::Missing
+                            },
+                    ),
+                ),
+            ),
+        ),
         _ => Truth::Unknown,
     }
 }
@@ -2535,6 +2693,7 @@ pub open spec fn computed_equals(q: Asked, of: Expr) -> Truth
             value(q, *right),
             type_of(q.cols, *right),
             text_literal(*right),
+            mapping_id(q, *left),
         ),
         Says::In(x, _, values) => if values@.len() == 1 {
             compared(
@@ -2546,6 +2705,7 @@ pub open spec fn computed_equals(q: Asked, of: Expr) -> Truth
                 value(q, values@[0]),
                 type_of(q.cols, values@[0]),
                 text_literal(values@[0]),
+                mapping_id(q, *x),
             )
         } else {
             Truth::Unknown
@@ -2559,6 +2719,7 @@ pub open spec fn computed_equals(q: Asked, of: Expr) -> Truth
             Value::Str(only_text(pattern_texts(like)[0], like.is_regex)->0),
             Ty::Text,
             Some(only_text(pattern_texts(like)[0], like.is_regex)->0),
+            mapping_id(q, *like.of),
         ),
         _ => Truth::Unknown,
     }
@@ -2639,6 +2800,7 @@ pub open spec fn comparison(
                 b,
                 type_of(q.cols, right),
                 text_literal(right),
+                mapping_id(q, left),
             ),
         )
     }
