@@ -190,6 +190,26 @@ pub open spec fn rename_stage(call: Call) -> Option<Stage> {
     }
 }
 
+// ---- select()
+/// `select()`: "Specify a set of fields to select from each event" (functions-select).
+/// `fields`, which may stand without its name, is required.
+pub open spec fn select_stage(call: Call) -> Option<Stage> {
+    let args = args_of(call);
+    match names_given(args, "fields"@) {
+        Some(names) => if of_parameters(args, seq!["fields"@]) && names.len() > 0 {
+            Some(selects(names))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// Each event with only these fields of it.
+pub open spec fn selects(names: Seq<Text>) -> Stage {
+    each_by(|g: Ground, x: Event, y: Event| y == rows::select(rows_asked(g), x, names))
+}
+
 // ---- default()
 /// Whether an argument writes a value that `default()` may give: a literal or a
 /// parameter. "value: string" (functions-default), so an expression is none.

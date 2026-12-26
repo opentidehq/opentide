@@ -1516,3 +1516,11 @@ default(field=x, value="", replaceEmpty=true) | x=""
 ## default of a name in backticks
 default(field="`x`", value="-") | x="-"
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[34,39],"input":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"map","set":[["x",{"args":[{"at":[0,31],"field":"x"},{"at":[27,30],"const":"-"}],"at":[0,31],"call":"coalesce"}]]},"node":"filter","where":{"as":"string","at":[34,39],"missing":false,"op":"eq","test":{"at":[34,35],"field":"x"},"values":[{"at":[36,39],"const":"-"}],"written":"="}}},"profile":"cql/1"}
+
+## select of a name in backticks
+select(["`x`"]) | x=abc
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[18,23],"input":{"at":[0,15],"input":{"name":"events","node":"source"},"keep":["x","$time","$arrived","$id","$source"],"node":"map","set":[]},"node":"filter","where":{"as":"string","at":[18,23],"missing":false,"op":"eq","test":{"at":[18,19],"field":"x"},"values":[{"at":[20,23],"const":"abc"}],"written":"="}}},"profile":"cql/1"}
+
+## a name behind an element of an array is none of its elements
+splitString(field=m, by=",", as=p) | "p[0]x"=v
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[37,46],"input":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"map","set":[["p",{"args":[{"at":[0,34],"field":"m"},{"at":[0,34],"const":","}],"at":[0,34],"call":"split"}]]},"node":"filter","where":{"as":"string","at":[37,46],"missing":false,"op":"eq","test":{"at":[37,44],"const":null},"values":[{"at":[45,46],"const":"v"}],"written":"="}}},"profile":"cql/1"}

@@ -10,9 +10,8 @@ use crate::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::filter::RAW;
-use super::names::Names;
 use super::values::plain_pattern;
-use super::{Event, Flow, KEPT, Lowerer};
+use super::{Flow, Lowerer};
 use opentide_cql::reading::{Assignment, Call, Kind};
 
 /// The columns a module keeps through a `project`: the event's own.
@@ -86,6 +85,13 @@ impl SortKey {
     pub closed spec fn says(self) -> (Seq<char>, bool, Compared, bool) {
         (self.column@, self.descending, self.compared, self.present)
     }
+}
+
+/// What a key says of its column.
+pub(super) proof fn lemma_column_of_key(key: SortKey)
+    ensures
+        key.says().0 == key.column@,
+{
 }
 
 } // verus!
@@ -167,59 +173,15 @@ impl Lowerer<'_> {
     }
 
     /// Only these columns, and the event's own.
+    // unproved(pending #5245): the order before it is not proved yet
     fn only(&mut self, flow: &mut Flow, at: ByteSpan, names: Vec<String>) {
-        for name in &names {
-            self.wants(name, &flow.cols);
-        }
-        self.closes(&flow.cols);
-        flow.cols.open.clear();
-        // An element of an array that is one column becomes a column, and so does
-        // what is of the event itself. The array has no field of its own name.
-        let anew = |n: &String| {
-            let of_the_event = matches!(n.as_str(), "@id" | "@ingesttimestamp");
-            flow.cols.in_list(n)
-                || of_the_event && !flow.cols.changed && !flow.cols.made.contains(n)
-        };
-        let set: Vec<(String, (Term, bool))> = names
-            .iter()
-            .filter(|n| anew(n))
-            .map(|n| (n.clone(), self.read(n, &flow.cols, at)))
-            .collect();
-        let names: Vec<String> = names
-            .iter()
-            .filter(|n| !flow.cols.lists.contains(n) && !anew(n))
-            .cloned()
-            .collect();
-        let kept = Names::of_all(&names);
-        flow.cols.made.keep(&kept);
-        flow.cols.numbers.keep(&kept);
-        flow.cols.present.keep(&kept);
-        flow.cols.lists = Names::new();
-        for (name, (_, numeric)) in &set {
-            flow.cols.set(name, *numeric);
-        }
-        let set = set
-            .into_iter()
-            .map(|(name, (term, _))| (stored(&name), term))
-            .collect();
-        flow.cols.no_time |= !names.iter().any(|n| n == TIMESTAMP);
-        flow.cols.changed = true;
-        let kept = (flow.cols.event == Event::Kept).then_some(KEPT);
-        let sorted = flow.cols.sorted.iter().map(|key| key.column.as_str());
-        let own = EVENT.iter().copied().chain(kept);
-        let own = own.chain(sorted.filter(|column| *column != TIME));
-        let keep = names.iter().map(|name| stored(name));
-        let keep = keep.chain(own.map(str::to_owned)).collect();
-        self.node(flow, at, |plan| plan.project(set, keep));
+        self.keep_only(flow, at, &names);
     }
 
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn select(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = self
-            .names(call, "fields")
-            .filter(|n| !n.is_empty() && call.args.iter().all(|(p, _)| p == "fields"));
-        match names {
-            Some(names) => self.only(flow, at, names),
-            None => self.box_call(call, flow, at),
+        if !self.selecting(call, flow, at) {
+            self.box_call(call, flow, at);
         }
     }
 

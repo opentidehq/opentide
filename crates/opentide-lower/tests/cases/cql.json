@@ -16675,5 +16675,42 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "select of a name in backticks",
+  "query": "select([\"`x`\"]) | x=abc",
+  "covers": [
+   "function::select"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a name behind an element of an array is none of its elements",
+  "query": "splitString(field=m, by=\",\", as=p) | \"p[0]x\"=v",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "an array's fields are its elements; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "m": "a,b",
+     "p[0]x": "v"
+    }
+   }
+  ],
+  "ids": []
  }
 ]
