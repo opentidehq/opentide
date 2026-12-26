@@ -346,6 +346,21 @@ ours = "rejects"
 short = [' like - 1$']
 
 [[esql]]
+id = "esql-short-limit-and-sample"
+reason = "@elastic/esql reads any constant after `LIMIT` and `SAMPLE`. Elasticsearch's LogicalPlanBuilder then refuses a limit that is no whole number or a negative one and a probability that is not between 0 and 1. Ours reports them as it does, as esql_parse_error."
+ours = "rejects"
+short = [
+  'limit (1 [^| )]+|1\.5|- 1(\.5)?( [^| ]+)?|\+ 1(\.5| [^| ]+)( [^| ]+)?|"s"|null)( \|| by [^|]|$)',
+  'sample (1( [^| ]+)?|1\.5|- 1(\.5)?( [^| ]+)?|\+ 1(\.5)?( [^| ]+)?|"s"|null)$',
+]
+
+[[esql]]
+id = "esql-short-signed-input"
+reason = "@elastic/esql reads a number with its sign as the input of these commands, and Elasticsearch then refuses it: each takes a text. In ours a sign is an operator there, so it is a syntax error, as `LIKE -1` is."
+ours = "rejects"
+short = ['(grok|rerank|uri_parts \S+ =) [-+] 1(\.5)?( |$)']
+
+[[esql]]
 id = "esql-short-completion-endpoint"
 reason = "As esql-8.19-only-forms: `COMPLETION prompt WITH endpoint` is 8.19's and 9.1's, and ours reads it with an esql_unavailable warning."
 ours = "accepts"
