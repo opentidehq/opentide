@@ -255,3 +255,20 @@ fn deep_and_long_queries_lower_on_a_small_stack() {
         );
     }
 }
+
+/// `null AND x` is null in the condition that chooses rows, and only there. A
+/// query after `IN` is read by itself: what it has changes nothing of the
+/// condition around it, and it takes nothing from there.
+#[test]
+fn a_subquery_keeps_to_itself() {
+    let nulled = |query: &str| {
+        let module = lower(query, Context::default()).unwrap().module.write();
+        module.matches(r#"{"lit":true}"#).count()
+    };
+    let sub = "a IN (FROM u | WHERE b == 1 | KEEP b)";
+    let null = "NOT (null AND c == 1)";
+    assert_eq!(nulled(&format!("FROM t | WHERE {null} OR {sub}")), 1);
+    assert_eq!(nulled(&format!("FROM t | WHERE {sub} OR {null}")), 1);
+    let eval = "FROM t | WHERE a IN (FROM u | EVAL z = (null AND n == 7) | KEEP z)";
+    assert_eq!(nulled(eval), 0);
+}

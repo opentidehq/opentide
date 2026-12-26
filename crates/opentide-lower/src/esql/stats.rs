@@ -5,7 +5,7 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Field, Pipeline, Says, Stats, Title};
 
-use super::expr::{Aggs, Column, Env, Lower, Rank, plainly, read_by, some_of_it};
+use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, plainly, read_by, some_of_it};
 use super::value::{Ty, Val, stored};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why,
@@ -101,7 +101,7 @@ impl Lower<'_> {
         let mut repeated = Vec::new();
         for (n, field) in stats.by.iter().enumerate() {
             let asked = self.asked(field)?;
-            let value = self.value(asked.value);
+            let value = self.value(asked.value, Stands::default());
             let column = Column::made(&asked.name, value.ty, true);
             repeated.push((plainly(&self.of(asked.value.outer)), column));
             if keys.iter().any(|(name, _)| *name == asked.name) {
@@ -139,13 +139,15 @@ impl Lower<'_> {
                 break;
             };
             let filter = asked.only;
-            let only = asked.only.map(|only| self.with_rows(|l| l.condition(only)));
+            let only = asked
+                .only
+                .map(|only| self.with_rows(|l| l.condition(only, Stands::default())));
             let kept = only.as_ref().map(Predicate::again);
             if let Some(aggs) = &mut self.aggs {
                 aggs.only = only;
             }
             let before = self.aggs.as_ref().map_or(0, |aggs| aggs.made.len());
-            let mut value = self.value(asked.value);
+            let mut value = self.value(asked.value, Stands::default());
             let after = self.aggs.as_ref().map_or(0, |aggs| aggs.made.len());
             if let Some((only, filter)) = kept.zip(filter).filter(|_| before == after) {
                 self.unfiltered(&mut value, only, field, asked.value, filter);
@@ -225,7 +227,13 @@ impl Lower<'_> {
     /// A call of an aggregate function.
     // unproved(pending #5242)
     #[expect(clippy::too_many_lines, reason = "one arm for each row")]
-    pub fn aggregated(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Val {
+    pub fn aggregated(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Val {
         let place = self.s.place(at);
         let via = self.s.via().to_vec();
         let here = |of: Aggregate| of.at(place, &via);
@@ -239,15 +247,15 @@ impl Lower<'_> {
             _ => usize::MAX,
         };
         if args.len() > takes {
-            return self.collected(function, args);
+            return self.collected(function, args, stands);
         }
         let first = args.first().filter(|n| n.says != Says::Star);
-        let of = first.map(|n| self.with_rows(|l| l.value(n)));
+        let of = first.map(|n| self.with_rows(|l| l.value(n, stands)));
         let Some(of) = of else {
             if function == "count" {
                 return Val::one(self.made(Agg::Rows, here), Ty::Long);
             }
-            return self.collected(function, args);
+            return self.collected(function, args, stands);
         };
         let ty = of.ty;
         let term = of.term.again();
@@ -261,7 +269,7 @@ impl Lower<'_> {
             let made = rest_written.then(|| self.of_constant(function, &of, here));
             return made
                 .flatten()
-                .unwrap_or_else(|| self.collected(function, args));
+                .unwrap_or_else(|| self.collected(function, args, stands));
         }
         // `COUNT` of a vector counts rows, and `SUM` adds them place by place.
         // Of a summary each counts what the value stands for. No aggregate of
@@ -272,18 +280,18 @@ impl Lower<'_> {
                 "first" | "last" | "earliest" | "latest" | "present" | "absent"
             )
         {
-            return self.collected(function, args);
+            return self.collected(function, args, stands);
         }
         let rank = self.rank(&of);
         match function {
             "count" => Val::one(self.made(Agg::Count(term), each), Ty::Long),
             "count_distinct" => {
                 let precision = match args.get(1) {
-                    Some(n) => self.value(n).int(),
+                    Some(n) => self.value(n, stands).int(),
                     None => Some(PRECISION),
                 };
                 if precision.is_none() {
-                    return self.collected(function, args);
+                    return self.collected(function, args, stands);
                 }
                 let says = precision.map(|n| ("close_up_to", int(n)));
                 let how = |of: Aggregate| each(of).estimate(says);
@@ -301,7 +309,7 @@ impl Lower<'_> {
                     Agg::Max(term)
                 };
                 let plain = self.made(agg, each);
-                Val::one(self.or_by_rank(plain, &rank, function, args), ty)
+                Val::one(self.or_by_rank(plain, &rank, function, args, stands), ty)
             }
             "values" => Val {
                 term: self.made(Agg::Set(term), |of| each(of).with("empty", "missing")),
@@ -309,7 +317,7 @@ impl Lower<'_> {
                 one: false,
             },
             "top" => {
-                let count = args.get(1).and_then(|n| self.value(n).int());
+                let count = args.get(1).and_then(|n| self.value(n, stands).int());
                 let count = count.and_then(|n| u32::try_from(n).ok());
                 let order = match args.get(2) {
                     None => Some("asc".to_owned()),
@@ -318,11 +326,11 @@ impl Lower<'_> {
                 let dir = match order.as_deref() {
                     Some("asc") => Dir::Asc,
                     Some("desc") => Dir::Desc,
-                    _ => return self.collected(function, args),
+                    _ => return self.collected(function, args, stands),
                 };
                 let (Some(count), None, false) = (count, args.get(3), matches!(rank, Rank::Other))
                 else {
-                    return self.collected(function, args);
+                    return self.collected(function, args, stands);
                 };
                 let by = Order(vec![(
                     Term::element("value"),
@@ -337,7 +345,7 @@ impl Lower<'_> {
                 };
                 let plain = self.made(Agg::List(term), how);
                 Val {
-                    term: self.or_by_rank(plain, &rank, function, args),
+                    term: self.or_by_rank(plain, &rank, function, args, stands),
                     ty,
                     one: count == 1,
                 }
@@ -346,14 +354,14 @@ impl Lower<'_> {
                 let p = match args.get(1) {
                     None => Some(int(50)),
                     Some(n) => {
-                        let p = self.value(n);
+                        let p = self.value(n, stands);
                         p.number()
                             .filter(|p| (0.0..=100.0).contains(p))
                             .and_then(|_| p.term.as_constant().map(|(json, _)| copy(json)))
                     }
                 };
                 let Some(p) = p else {
-                    return self.collected(function, args);
+                    return self.collected(function, args, stands);
                 };
                 let agg = Agg::Percentile(term, p, Method::Linear.into());
                 Val::one(self.made(agg, |of| each(of).estimate(None)), Ty::Double)
@@ -379,16 +387,16 @@ impl Lower<'_> {
             }
             // They leave out what the condition says, against the engine's pages.
             "earliest" | "latest" if self.aggs.as_ref().is_some_and(|a| a.only.is_some()) => {
-                self.collected(function, args)
+                self.collected(function, args, stands)
             }
             "first" | "last" | "earliest" | "latest" => {
                 let by = match (function, args.get(1)) {
                     // Measured: `FIRST(x, -n)` gives what `FIRST(x, n)` does, so
                     // what an expression sorts by is not known.
                     ("first" | "last", Some(n)) if !is_name_or_constant(n) => {
-                        return self.collected(function, args);
+                        return self.collected(function, args, stands);
                     }
-                    ("first" | "last", Some(n)) => self.with_rows(|l| l.value(n)),
+                    ("first" | "last", Some(n)) => self.with_rows(|l| l.value(n, stands)),
                     ("earliest" | "latest", None) => self.with_rows(|l| {
                         let column = l.env.column("@timestamp");
                         Val {
@@ -397,7 +405,7 @@ impl Lower<'_> {
                             one: column.one,
                         }
                     }),
-                    _ => return self.collected(function, args),
+                    _ => return self.collected(function, args, stands),
                 };
                 let newest = matches!(function, "last" | "latest");
                 let by = end(by, newest);
@@ -419,27 +427,34 @@ impl Lower<'_> {
             }
             "weighted_avg" => {
                 let Some(weight) = args.get(1) else {
-                    return self.collected(function, args);
+                    return self.collected(function, args, stands);
                 };
-                let weight = self.with_rows(|l| l.value(weight)).term;
+                let weight = self.with_rows(|l| l.value(weight, stands)).term;
                 let product = Term::call("multiply", vec![term, weight.again()]);
                 let above = self.made(Agg::Sum(product), here);
                 let below = self.made(Agg::Sum(weight), each);
                 let of = Term::call("divide", vec![above, below]).with("result", "real");
                 Val::one(of, Ty::Double)
             }
-            _ => self.collected(function, args),
+            _ => self.collected(function, args, stands),
         }
     }
 
     /// An aggregate by the values' own order, or, where the field may be an
     /// address or a version, a box.
     // unproved(pending #5242)
-    fn or_by_rank(&mut self, plain: Term, rank: &Rank, function: &str, args: &[Expr]) -> Term {
+    fn or_by_rank(
+        &mut self,
+        plain: Term,
+        rank: &Rank,
+        function: &str,
+        args: &[Expr],
+        stands: Stands,
+    ) -> Term {
         if matches!(rank, Rank::Own) {
             return plain;
         }
-        let boxed = self.collected(function, args).term;
+        let boxed = self.collected(function, args, stands).term;
         rank.choose(plain, boxed)
     }
 
@@ -473,14 +488,14 @@ impl Lower<'_> {
     /// An aggregate the MIR does not have: a box over the values of its
     /// arguments, collected.
     // unproved(pending #5242)
-    fn collected(&mut self, function: &str, args: &[Expr]) -> Val {
+    fn collected(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
         let mut of = Vec::new();
         for arg in args {
             if matches!(arg.says, Says::Options | Says::Star) {
                 of.push(Argument::Of(Term::text(&self.of(arg.at))));
                 continue;
             }
-            let value = self.with_rows(|l| l.value(arg));
+            let value = self.with_rows(|l| l.value(arg, stands));
             of.push(Argument::Of(if value.literal() {
                 value.term
             } else {
@@ -661,8 +676,7 @@ impl Lower<'_> {
         let inner = std::mem::replace(&mut self.env, env);
         self.carried = carried;
         self.aggs = aggs;
-        let mut columns = inner.columns.values();
-        let (Some(column), None, false) = (columns.next(), columns.next(), inner.open) else {
+        let ([(_, column)], false) = (inner.columns.list(), inner.open) else {
             let of = Boxed::new("IN", Why::Unsupported, vec![Argument::Of(left.term)]);
             let place = self.s.place(sub.at);
             return Predicate::truth(Term::boxed(of).at(place, self.s.via()));

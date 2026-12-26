@@ -2,7 +2,6 @@
 //!
 //! Verus: pending #5242
 
-use std::collections::HashMap;
 use std::net::Ipv4Addr;
 
 use opentide_core::ByteSpan;
@@ -55,7 +54,7 @@ impl Column {
 )]
 pub struct Env {
     /// Those with a name the query has given or read.
-    pub columns: HashMap<String, Column>,
+    pub columns: Columns,
     /// Whether the index may have others.
     pub open: bool,
     /// Whether these are fields of ECS.
@@ -64,6 +63,73 @@ pub struct Env {
     pub clock: bool,
     /// Whether the rows are those of time series, not aggregated yet.
     pub series: bool,
+}
+
+/// The columns the query has named, each name once.
+#[derive(Debug, Clone, Default)]
+pub struct Columns(Vec<(String, Column)>);
+
+impl Columns {
+    /// Where a name is.
+    // unproved(pending #5242)
+    fn find(&self, name: &str) -> Option<usize> {
+        let mut i = 0;
+        while i < self.0.len() {
+            if self.0[i].0.as_str() == name {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// The column of a name.
+    // unproved(pending #5242)
+    pub fn get(&self, name: &str) -> Option<&Column> {
+        match self.find(name) {
+            Some(i) => Some(&self.0[i].1),
+            None => None,
+        }
+    }
+
+    /// Whether a name is one of them.
+    // unproved(pending #5242)
+    pub fn has(&self, name: &str) -> bool {
+        self.find(name).is_some()
+    }
+
+    /// Sets the column of a name.
+    // unproved(pending #5242)
+    pub fn insert(&mut self, name: String, column: Column) {
+        match self.find(&name) {
+            Some(i) => self.0[i].1 = column,
+            None => self.0.push((name, column)),
+        }
+    }
+
+    /// Takes a name away.
+    // unproved(pending #5242)
+    pub fn remove(&mut self, name: &str) {
+        if let Some(i) = self.find(name) {
+            self.0.remove(i);
+        }
+    }
+
+    /// Every name with its column, in no order that means anything.
+    pub fn list(&self) -> &[(String, Column)] {
+        &self.0
+    }
+
+    /// Leaves every name and nothing else that is known of its column.
+    // unproved(pending #5242)
+    pub fn forget(&mut self) {
+        let mut i = 0;
+        while i < self.0.len() {
+            self.0[i].1.ty = Ty::Unknown;
+            self.0[i].1.one = false;
+            i += 1;
+        }
+    }
 }
 
 impl Env {
@@ -124,10 +190,6 @@ pub struct Aggs {
 }
 
 /// One lowering of an ES|QL query.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each is one thing the engine knows, and all mix"
-)]
 pub struct Lower<'q> {
     /// The draft.
     pub s: Session<'q>,
@@ -147,12 +209,17 @@ pub struct Lower<'q> {
     pub carried: Vec<String>,
     /// The most rows the end of a query without a `LIMIT` keeps.
     pub last_cut: u32,
-    /// Whether it reads a condition that chooses rows.
+}
+
+/// Where a part stands, as far as the engine reads it by that.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stands {
+    /// Whether it is in a condition that chooses rows.
     pub choosing: bool,
-    /// Whether the comparison it reads is one of several of one operand, which
-    /// the engine reads as one `IN`.
+    /// Whether it is in one of several comparisons of one operand, which the
+    /// engine reads as one `IN`.
     pub several: bool,
-    /// Whether the condition it reads next stands right under a `NOT`.
+    /// Whether it is a condition right under a `NOT`.
     pub under_not: bool,
 }
 
@@ -237,11 +304,11 @@ impl Lower<'_> {
 
     /// An expression as a value.
     // unproved(pending #5242)
-    pub fn value(&mut self, expr: &Expr) -> Val {
+    pub fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
         let key = self.key(expr);
         let mut of = match key {
             Some(key) => key,
-            None => self.value_of(expr),
+            None => self.value_of(expr, stands),
         };
         of.term = of.term.at(self.s.place(expr.at), self.s.via());
         of
@@ -264,7 +331,7 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
-    fn value_of(&mut self, expr: &Expr) -> Val {
+    fn value_of(&mut self, expr: &Expr, stands: Stands) -> Val {
         match &expr.says {
             Says::Null => constant(Constant::Missing, Ty::Null),
             Says::Bool(of) => constant(Constant::Bool(*of), Ty::Bool),
@@ -277,11 +344,9 @@ impl Lower<'_> {
                 Some(of) => constant(Constant::Duration(Duration(of)), Ty::Span),
                 _ => self.opaque(expr),
             },
-            Says::List(items) => self.array(expr, items),
+            Says::List(items) => self.array(expr, items, stands),
             // Beside aggregates only the keys are columns.
-            Says::Name(Some(name))
-                if self.aggs.is_some() && !self.env.columns.contains_key(name) =>
-            {
+            Says::Name(Some(name)) if self.aggs.is_some() && !self.env.columns.has(name) => {
                 self.opaque(expr)
             }
             Says::Name(Some(name)) => {
@@ -292,16 +357,16 @@ impl Lower<'_> {
                     one: of.one,
                 }
             }
-            Says::Minus(of) => self.negative(of),
+            Says::Minus(of) => self.negative(of, stands),
             Says::Chain(first, rest) => {
-                let mut left = self.value(first);
+                let mut left = self.value(first, stands);
                 for (sign, right) in rest {
-                    left = self.computed(left, *sign, right);
+                    left = self.computed(left, *sign, right, stands);
                 }
                 left
             }
-            Says::Cast(of, to) => self.cast(expr, of, to),
-            Says::Call(call) => self.call(call, expr.at),
+            Says::Cast(of, to) => self.cast(expr, of, to, stands),
+            Says::Call(call) => self.call(call, expr.at, stands),
             Says::Compare(..)
             | Says::All(_)
             | Says::Any(_)
@@ -311,7 +376,7 @@ impl Lower<'_> {
             | Says::InTuples(..)
             | Says::IsNull(..)
             | Says::Like(_)
-            | Says::Match(..) => Val::one(Term::bool(self.condition(expr)), Ty::Bool),
+            | Says::Match(..) => Val::one(Term::bool(self.condition(expr, stands)), Ty::Bool),
             Says::Text(None)
             | Says::Name(None)
             | Says::Parameter
@@ -339,14 +404,14 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
-    fn array(&mut self, expr: &Expr, parts: &[(bool, Expr)]) -> Val {
+    fn array(&mut self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
         let (mut items, mut ty) = (Vec::new(), Ty::Unknown);
         for (minus, part) in parts {
             let of = match &part.says {
                 Says::Number(written) if *minus => number(&format!("-{written}")),
                 Says::Number(written) => number(written),
                 _ => {
-                    let of = self.value(part);
+                    let of = self.value(part, stands);
                     match of.term.as_constant() {
                         Some((json, None)) => Some((Constant::Json(copy(json)), of.ty)),
                         _ => None,
@@ -391,7 +456,7 @@ impl Lower<'_> {
 
     /// `-a`.
     // unproved(pending #5242)
-    fn negative(&mut self, operand: &Expr) -> Val {
+    fn negative(&mut self, operand: &Expr, stands: Stands) -> Val {
         if let Says::Number(written) = &operand.says
             && let Some((of, ty)) = number(&format!("-{written}"))
         {
@@ -402,7 +467,7 @@ impl Lower<'_> {
         {
             return constant(Constant::Duration(Duration(of)), Ty::Span);
         }
-        let of = self.value(operand);
+        let of = self.value(operand, stands);
         self.narrow |= matches!(of.ty, Ty::Int | Ty::Unknown);
         let (ty, one) = (of.ty, of.one);
         Val {
@@ -413,7 +478,7 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
-    fn computed(&mut self, left: Val, operator: Sign, right: &Expr) -> Val {
+    fn computed(&mut self, left: Val, operator: Sign, right: &Expr, stands: Stands) -> Val {
         // A month has no fixed length, and neither has a date plus one.
         let months = matches!(self.span(right), Some(Length::Months(_)));
         if months
@@ -427,13 +492,13 @@ impl Lower<'_> {
             let right = if months {
                 Term::text(&self.of(right.outer))
             } else {
-                self.value(right).term
+                self.value(right, stands).term
             };
             let args = vec![left.term, right];
             let of = pure(sign, args);
             return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
         }
-        let right = self.value(right);
+        let right = self.value(right, stands);
         let ty = if right.ty == Ty::Span && left.ty == Ty::Unknown {
             Ty::Time
         } else {
@@ -476,19 +541,19 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
-    fn cast(&mut self, expr: &Expr, of: &Expr, to: &str) -> Val {
+    fn cast(&mut self, expr: &Expr, of: &Expr, to: &str, stands: Stands) -> Val {
         let row = Catalog::cached().cast_type(to);
         let Some(function) = row.map(|row| row.function.clone()) else {
             return self.opaque(expr);
         };
-        self.function(&function, std::slice::from_ref(of), expr.at)
+        self.function(&function, std::slice::from_ref(of), expr.at, stands)
     }
 
     /// A call of a function by its row.
     // unproved(pending #5242)
-    fn call(&mut self, call: &Call, at: ByteSpan) -> Val {
+    fn call(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
         if call.kind == Kind::Unknown {
-            let args = call.args.iter().map(|n| self.argument(n)).collect();
+            let args = call.args.iter().map(|n| self.argument(n, stands)).collect();
             let of = Boxed::new(&call.name.to_ascii_uppercase(), Why::Unresolved, args);
             return Val {
                 term: Term::boxed(of),
@@ -497,25 +562,31 @@ impl Lower<'_> {
             };
         }
         if call.kind == Kind::Aggregate && self.aggs.is_some() {
-            return self.aggregated(&call.name, &call.args, at);
+            return self.aggregated(&call.name, &call.args, at, stands);
         }
-        self.function(&call.name, &call.args, at)
+        self.function(&call.name, &call.args, at, stands)
     }
 
     /// An argument of a box.
     // unproved(pending #5242)
-    fn argument(&mut self, expr: &Expr) -> Argument {
+    fn argument(&mut self, expr: &Expr, stands: Stands) -> Argument {
         match expr.says {
             Says::Star | Says::Options => Argument::Of(Term::text(&self.of(expr.at))),
-            _ => Argument::Of(self.value(expr).term),
+            _ => Argument::Of(self.value(expr, stands).term),
         }
     }
 
     /// A box of a call, with what its row says of it.
     // unproved(pending #5242)
-    pub fn boxed(&mut self, function: &str, args: &[Expr], says: Option<&Signature>) -> Val {
+    pub fn boxed(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        says: Option<&Signature>,
+        stands: Stands,
+    ) -> Val {
         let name = function.to_ascii_uppercase();
-        let args = args.iter().map(|n| self.argument(n)).collect();
+        let args = args.iter().map(|n| self.argument(n, stands)).collect();
         let of = match says {
             Some(says) => says.of(&name, args),
             None => Boxed::new(&name, Why::Unsupported, args),
@@ -528,46 +599,48 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
-    fn function(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Val {
+    fn function(&mut self, function: &str, args: &[Expr], at: ByteSpan, stands: Stands) -> Val {
         let profile = self.s.profile;
         let Some(row) = profile.row("function", function) else {
-            return self.boxed(function, args, None);
+            return self.boxed(function, args, None, stands);
         };
         let options = args.iter().any(|n| n.says == Says::Options);
         let gives = row.gives.as_deref().unwrap_or_default();
         match &row.lowers {
             Lowers::Box(says) => {
-                let of = self.boxed(function, args, Some(says));
+                let of = self.boxed(function, args, Some(says), stands);
                 Val {
                     ty: Ty::read(gives.trim_end_matches(['*', '[', ']'])),
                     one: !gives.is_empty() && !gives.ends_with(['*', ']']),
                     ..of
                 }
             }
-            Lowers::Code(_) if !options => self.coded(function, args, at).unwrap_or_else(|| {
-                let of = self.boxed(function, args, None);
-                // What is not read here is still a function of its arguments.
-                let term = of
-                    .term
-                    .with("reads", "args")
-                    .with("same_answer", "always")
-                    .with("on_failure", "missing");
-                Val { term, ..of }
-            }),
+            Lowers::Code(_) if !options => {
+                self.coded(function, args, at, stands).unwrap_or_else(|| {
+                    let of = self.boxed(function, args, None, stands);
+                    // What is not read here is still a function of its arguments.
+                    let term = of
+                        .term
+                        .with("reads", "args")
+                        .with("same_answer", "always")
+                        .with("on_failure", "missing");
+                    Val { term, ..of }
+                })
+            }
             Lowers::Test(_) if function == "cidr_match" => self
-                .in_networks(args)
-                .unwrap_or_else(|| self.boxed(function, args, None)),
+                .in_networks(args, stands)
+                .unwrap_or_else(|| self.boxed(function, args, None, stands)),
             Lowers::Term(_) if function == "exp" => self
-                .power_of_e(args)
-                .unwrap_or_else(|| self.boxed(function, args, None)),
+                .power_of_e(args, stands)
+                .unwrap_or_else(|| self.boxed(function, args, None, stands)),
             // A call of nothing is no term.
             Lowers::Term(_) | Lowers::Test(_)
                 if !(options || args.is_empty() && function == "coalesce") =>
             {
-                let values = args.iter().map(|n| self.value(n)).collect();
+                let values = args.iter().map(|n| self.value(n, stands)).collect();
                 self.filled("function", function, function, values)
             }
-            _ => self.boxed(function, args, None),
+            _ => self.boxed(function, args, None, stands),
         }
     }
 
@@ -673,12 +746,12 @@ impl Lower<'_> {
     /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
     /// network leaves the answer unknown.
     // unproved(pending #5242)
-    fn in_networks(&mut self, args: &[Expr]) -> Option<Val> {
+    fn in_networks(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         let (of, blocks) = args.split_first()?;
-        let of = self.value(of);
+        let of = self.value(of, stands);
         let mut networks = Vec::new();
         for block in blocks {
-            let block = self.value(block);
+            let block = self.value(block, stands);
             if block.ty == Ty::Null {
                 for unread in args {
                     self.s
@@ -698,9 +771,9 @@ impl Lower<'_> {
 
     /// `EXP`.
     // unproved(pending #5242)
-    fn power_of_e(&mut self, args: &[Expr]) -> Option<Val> {
+    fn power_of_e(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         let [of] = args else { return None };
-        let of = self.value(of);
+        let of = self.value(of, stands);
         // Past this it is infinite, which no number of a module is.
         let most = vec![Term::constant(Constant::Real(709.0))];
         let fits = Predicate::test(of.term.again(), Op::Le, most, Truth::False);
@@ -718,10 +791,10 @@ impl Lower<'_> {
 
     /// `ROUND`, which the engine computes with numbers of the type it is given.
     // unproved(pending #5242)
-    fn rounded(&mut self, args: &[Expr]) -> Option<Val> {
-        let of = self.value(args.first()?);
+    fn rounded(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
+        let of = self.value(args.first()?, stands);
         let digits = match args.get(1) {
-            Some(digits) => self.value(digits).int()?,
+            Some(digits) => self.value(digits, stands).int()?,
             None => 0,
         };
         if digits >= 0
@@ -769,18 +842,24 @@ impl Lower<'_> {
     /// it does not write what one needs: a box.
     // unproved(pending #5242)
     #[expect(clippy::too_many_lines, reason = "one arm for each row")]
-    fn coded(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Option<Val> {
+    fn coded(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Option<Val> {
         let of = match function {
-            "case" if args.len() > 1 => self.case(args),
-            "case" => self.boxed(function, args, None),
+            "case" if args.len() > 1 => self.case(args, stands),
+            "case" => self.boxed(function, args, None, stands),
             "match" | "match_phrase" => {
                 let [field, query] = args else { return None };
-                let of = self.matches(field, query, function == "match_phrase");
+                let of = self.matches(field, query, function == "match_phrase", stands);
                 Val::one(Term::bool(of), Ty::Bool)
             }
             "kql" | "qstr" => self.held(function, args, at)?,
             "greatest" | "least" => {
-                let given: Vec<Val> = args.iter().map(|n| self.value(n)).collect();
+                let given: Vec<Val> = args.iter().map(|n| self.value(n, stands)).collect();
                 let there = given
                     .iter()
                     .map(|v| Predicate::present(v.term.again()))
@@ -804,23 +883,26 @@ impl Lower<'_> {
                 Val::one(rank.choose(of, boxed), ty)
             }
             "log" => match args {
-                [of] => Val::one(Term::call("log", vec![self.value(of).term]), Ty::Double),
+                [of] => Val::one(
+                    Term::call("log", vec![self.value(of, stands).term]),
+                    Ty::Double,
+                ),
                 [base, of] => {
-                    let base = self.value(base);
+                    let base = self.value(base, stands);
                     let n = base
                         .number()
                         .filter(|n| *n > 0.0 && (*n - 1.0).abs() > 0.0)?;
                     let base = base.int().map_or_else(|| Constant::Real(n), Constant::Int);
                     let base = copy(Term::constant(base).as_constant()?.0);
-                    let of = self.value(of).term;
+                    let of = self.value(of, stands).term;
                     Val::one(Term::call("log", vec![of]).with("base", base), Ty::Double)
                 }
                 _ => return None,
             },
-            "round" if args.len() < 3 => self.rounded(args)?,
+            "round" if args.len() < 3 => self.rounded(args, stands)?,
             "substring" if args.len() < 4 => {
-                let of = self.value(args.first()?).term;
-                let start = self.value(args.get(1)?).int()?;
+                let of = self.value(args.first()?, stands).term;
+                let start = self.value(args.get(1)?, stands).int()?;
                 let from = if start >= 0 {
                     whole((start - 1).max(0))
                 } else {
@@ -830,13 +912,13 @@ impl Lower<'_> {
                 };
                 let mut given = vec![of, from];
                 if let Some(count) = args.get(2) {
-                    given.push(self.value(count).term);
+                    given.push(self.value(count, stands).term);
                 }
                 Val::one(chars("substring", given), Ty::Text)
             }
             "locate" => {
                 let [of, what] = args else { return None };
-                let (of, what) = (self.value(of), self.value(what));
+                let (of, what) = (self.value(of, stands), self.value(what, stands));
                 let single = |v: &Val| {
                     // A list has no place in it that a text would have.
                     if v.one {
@@ -854,7 +936,7 @@ impl Lower<'_> {
             }
             "replace" => {
                 let [of, what, new] = args else { return None };
-                let (what, new) = (self.string(what)?, self.value(new));
+                let (what, new) = (self.string(what)?, self.value(new, stands));
                 // `$1` is a group, and any other `$` an error.
                 let group = |rest: &str| rest.starts_with(|c: char| c.is_ascii_digit());
                 if new
@@ -867,7 +949,7 @@ impl Lower<'_> {
                     Some(what) => (what, Case::Ascii),
                     None => (what.as_str(), Case::Exact),
                 };
-                let of = self.value(of).term;
+                let of = self.value(of, stands).term;
                 let term = Term::call("replace", vec![of, Term::text(what), new.term])
                     .with("dialect", Dialect::Java)
                     .with("case", case);
@@ -882,14 +964,14 @@ impl Lower<'_> {
                 if !["md5", "sha1", "sha256", "sha512"].contains(&algorithm.as_str()) {
                     return None;
                 }
-                let of = self.value(of).term;
+                let of = self.value(of, stands).term;
                 let term = Term::call("hash", vec![of]).with("algorithm", algorithm.as_str());
                 Val::one(term, Ty::Text)
             }
             "field_extract" => {
                 let [field, key] = args else { return None };
                 let key = self.string(key)?;
-                let field = self.value(field);
+                let field = self.value(field, stands);
                 let column = field.column().filter(|_| !field.one)?;
                 // The index holds each value of a `flattened` field as a text,
                 // whatever the event had, and an object is no value. A fraction
@@ -915,7 +997,10 @@ impl Lower<'_> {
                 some_of_it(all, Ty::Text)
             }
             "mv_union" => {
-                let given = args.iter().map(|n| self.value(n)).collect::<Vec<_>>();
+                let given = args
+                    .iter()
+                    .map(|n| self.value(n, stands))
+                    .collect::<Vec<_>>();
                 let ty = given.first()?.ty;
                 let all = Term::call("list_concat", given.into_iter().map(|v| v.term).collect());
                 some_of_it(Term::call("list_distinct", vec![all]), ty)
@@ -927,26 +1012,26 @@ impl Lower<'_> {
                     Some(Some(order)) if order.eq_ignore_ascii_case("asc") => {}
                     Some(_) => return None,
                 }
-                let of = self.value(args.first()?);
+                let of = self.value(args.first()?, stands);
                 let sorted = Term::call("list_sort", vec![of.term.again()]);
                 let boxed = Term::boxed(pure("MV_SORT", vec![of.term.again()]));
                 let term = self.rank(&of).choose(sorted, boxed);
                 Val { term, ..of }
             }
             "mv_slice" if args.len() < 4 => {
-                let start = self.value(args.get(1)?).int()?;
-                let end = self.value(args.get(2)?).int()?;
+                let start = self.value(args.get(1)?, stands).int()?;
+                let end = self.value(args.get(2)?, stands).int()?;
                 if start < 0 || end < start {
                     return None;
                 }
-                let of = self.value(args.first()?);
+                let of = self.value(args.first()?, stands);
                 let count = whole(end - start + 1);
                 some_of_it(
                     Term::call("slice", vec![of.term, whole(start), count]),
                     of.ty,
                 )
             }
-            "date_diff" => self.date_diff(args)?,
+            "date_diff" => self.date_diff(args, stands)?,
             "date_extract" => {
                 let [part, of] = args else { return None };
                 let part = match self.string(part)?.to_ascii_lowercase().as_str() {
@@ -960,7 +1045,7 @@ impl Lower<'_> {
                     "day_of_year" => "yearday",
                     _ => return None,
                 };
-                let of = converted(&self.value(of), Ty::Time).term;
+                let of = converted(&self.value(of, stands), Ty::Time).term;
                 Val::one(
                     Term::call("date_part", vec![of]).with("part", part),
                     Ty::Long,
@@ -972,11 +1057,11 @@ impl Lower<'_> {
                     [format, of] => (java_format(&self.string(format)?)?, of),
                     _ => return None,
                 };
-                self.formatted(&format, of)?
+                self.formatted(&format, of, stands)?
             }
             "day_name" | "month_name" => {
                 let [of] = args else { return None };
-                self.formatted(if function == "day_name" { "%A" } else { "%B" }, of)?
+                self.formatted(if function == "day_name" { "%A" } else { "%B" }, of, stands)?
             }
             "date_parse" => {
                 let [format, of] = args else { return None };
@@ -985,7 +1070,7 @@ impl Lower<'_> {
                 if !format.contains("%Y") {
                     return None;
                 }
-                let of = self.value(of).term;
+                let of = self.value(of, stands).term;
                 // Java reads as many digits as the format has letters.
                 let digits = Op::Regex(Case::Exact.into(), Dialect::Re2, "", Span::Whole);
                 let digits = Predicate::test(
@@ -999,16 +1084,20 @@ impl Lower<'_> {
             }
             "date_trunc" => {
                 let [span, of] = args else { return None };
-                self.truncated(span, of)?
+                self.truncated(span, of, stands)?
             }
             "bucket" => {
                 let [of, span] = args else { return None };
-                self.truncated(span, of)?
+                self.truncated(span, of, stands)?
             }
             "tbucket" => {
                 let [span] = args else { return None };
                 let of = self.env.column("@timestamp");
-                self.binned(span, Val::one(Term::field(&of.stored, None), Ty::Time))?
+                self.binned(
+                    span,
+                    Val::one(Term::field(&of.stored, None), Ty::Time),
+                    stands,
+                )?
             }
             "to_dateperiod" | "to_timeduration" => {
                 let [of] = args else { return None };
@@ -1022,24 +1111,24 @@ impl Lower<'_> {
 
     /// A format of no letters has no word in a module.
     // unproved(pending #5242)
-    fn formatted(&mut self, format: &str, of: &Expr) -> Option<Val> {
+    fn formatted(&mut self, format: &str, of: &Expr, stands: Stands) -> Option<Val> {
         if format.is_empty() {
             return None;
         }
-        let of = converted(&self.value(of), Ty::Time).term;
+        let of = converted(&self.value(of, stands), Ty::Time).term;
         let term = Term::call("format_time", vec![of]).with("format", format);
         Some(Val::one(term, Ty::Text))
     }
 
     // unproved(pending #5242)
-    fn truncated(&mut self, span: &Expr, of: &Expr) -> Option<Val> {
-        let of = converted(&self.value(of), Ty::Time);
-        self.binned(span, of)
+    fn truncated(&mut self, span: &Expr, of: &Expr, stands: Stands) -> Option<Val> {
+        let of = converted(&self.value(of, stands), Ty::Time);
+        self.binned(span, of, stands)
     }
 
     /// The start of the span a value is in.
     // unproved(pending #5242)
-    fn binned(&mut self, span: &Expr, of: Val) -> Option<Val> {
+    fn binned(&mut self, span: &Expr, of: Val, stands: Stands) -> Option<Val> {
         match self.span(span) {
             Some(span) if span.fixed().is_some_and(|width| width > 0) => {
                 let width = span.fixed()?;
@@ -1064,7 +1153,7 @@ impl Lower<'_> {
             }
             Some(_) => None,
             None => {
-                let width = self.value(span);
+                let width = self.value(span, stands);
                 width.number().filter(|n| *n > 0.0)?;
                 let width = copy(width.term.as_constant()?.0);
                 let term = Term::call("bin", vec![of.term]).with("width", width);
@@ -1077,11 +1166,11 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
-    fn date_diff(&mut self, args: &[Expr]) -> Option<Val> {
+    fn date_diff(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         let [unit, from, to] = args else { return None };
         let unit = self.string(unit)?.to_ascii_lowercase();
-        let from = converted(&self.value(from), Ty::Time).term;
-        let to = converted(&self.value(to), Ty::Time).term;
+        let from = converted(&self.value(from, stands), Ty::Time).term;
+        let to = converted(&self.value(to, stands), Ty::Time).term;
         let passed = |unit: &str, from: Term, to: Term| {
             Term::call("date_diff", vec![from, to])
                 .with("unit", unit)
@@ -1121,7 +1210,7 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
-    fn case(&mut self, args: &[Expr]) -> Val {
+    fn case(&mut self, args: &[Expr], stands: Stands) -> Val {
         let mut cases = Vec::new();
         let (mut ty, mut one) = (Ty::Null, true);
         let mut seen = |of: &Val| {
@@ -1134,12 +1223,12 @@ impl Lower<'_> {
         };
         let (pairs, last) = args.as_chunks::<2>();
         for [when, then] in pairs {
-            let when = self.condition(when);
-            let then = self.value(then);
+            let when = self.condition(when, stands);
+            let then = self.value(then, stands);
             seen(&then);
             cases.push((when, then.term));
         }
-        let otherwise = last.first().map(|last| self.value(last));
+        let otherwise = last.first().map(|last| self.value(last, stands));
         if let Some(last) = &otherwise {
             seen(last);
         }
@@ -1153,25 +1242,33 @@ impl Lower<'_> {
 
     /// An expression as a condition.
     // unproved(pending #5242)
-    pub fn condition(&mut self, expr: &Expr) -> Predicate {
-        let under_not = std::mem::take(&mut self.under_not);
+    pub fn condition(&mut self, expr: &Expr, stands: Stands) -> Predicate {
+        let under_not = stands.under_not;
+        // Only the condition right under a `NOT` stands there.
+        let stands = Stands {
+            choosing: stands.choosing,
+            several: stands.several,
+            under_not: false,
+        };
         let of = match &expr.says {
-            Says::All(parts) => self.joined(expr, parts, true),
-            Says::Any(parts) => self.joined(expr, parts, false),
-            Says::Not(part) => self.negated(part),
+            Says::All(parts) => self.joined(expr, parts, true, stands),
+            Says::Any(parts) => self.joined(expr, parts, false, stands),
+            Says::Not(part) => self.negated(part, stands),
             Says::Compare(operator, left, right) => {
-                self.comparison(expr, *operator, left, right, under_not)
+                self.comparison(expr, *operator, left, right, under_not, stands)
             }
-            Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => self.one_of(expr, under_not),
+            Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => {
+                self.one_of(expr, under_not, stands)
+            }
             Says::IsNull(operand, not) => {
-                let of = self.value(operand);
+                let of = self.value(operand, stands);
                 let there = Predicate::present(of.term);
                 if *not { there } else { Predicate::not(there) }
             }
-            Says::Like(like) => self.like(expr, like, under_not),
-            Says::Match(field, query) => self.matches(field, query, false),
+            Says::Like(like) => self.like(expr, like, under_not, stands),
+            Says::Match(field, query) => self.matches(field, query, false, stands),
             _ => {
-                let of = self.value(expr);
+                let of = self.value(expr, stands);
                 self.as_condition(of)
             }
         };
@@ -1180,19 +1277,21 @@ impl Lower<'_> {
 
     /// `AND` and `OR` of a chain.
     // unproved(pending #5242)
-    fn joined(&mut self, expr: &Expr, parts: &[Expr], and: bool) -> Predicate {
-        let before = self.several;
+    fn joined(&mut self, expr: &Expr, parts: &[Expr], and: bool, stands: Stands) -> Predicate {
         let mut read = Vec::new();
         for part in parts {
-            self.several = !and && self.shares(part, parts);
-            read.push(self.condition(part));
+            let among = Stands {
+                choosing: stands.choosing,
+                several: !and && self.shares(part, parts),
+                under_not: false,
+            };
+            read.push(self.condition(part, among));
         }
-        self.several = before;
         if !and {
             return Predicate::some_of(read);
         }
         let null = parts.iter().any(|part| part.says == Says::Null);
-        let null = null && self.choosing;
+        let null = null && stands.choosing;
         let all = Predicate::all(read).at(self.s.place(expr.at), self.s.via());
         if null {
             // The engine takes this for null, whatever the others are.
@@ -1208,9 +1307,13 @@ impl Lower<'_> {
 
     /// `NOT` of a condition. The engine turns `NOT a == b` into `a != b` first.
     // unproved(pending #5242)
-    fn negated(&mut self, of: &Expr) -> Predicate {
-        self.under_not = true;
-        let asked = self.condition(of);
+    fn negated(&mut self, of: &Expr, stands: Stands) -> Predicate {
+        let under = Stands {
+            choosing: stands.choosing,
+            several: stands.several,
+            under_not: true,
+        };
+        let asked = self.condition(of, under);
         Predicate::not(asked)
     }
 
@@ -1320,11 +1423,12 @@ impl Lower<'_> {
         left: &Expr,
         right: &Expr,
         under_not: bool,
+        stands: Stands,
     ) -> Predicate {
-        if let Some(as_one) = self.recased(expr, operator, left, right, under_not) {
+        if let Some(as_one) = self.recased(expr, operator, left, right, under_not, stands) {
             return as_one;
         }
-        let (left, right) = (self.value(left), self.value(right));
+        let (left, right) = (self.value(left, stands), self.value(right, stands));
         let (left, right, operator) = if left.literal() && !right.literal() {
             (right, left, turned(operator))
         } else {
@@ -1370,8 +1474,9 @@ impl Lower<'_> {
         left: &Expr,
         right: &Expr,
         under_not: bool,
+        stands: Stands,
     ) -> Option<Predicate> {
-        if self.several || !matches!(operator, Compare::Eq | Compare::Ne) {
+        if stands.several || !matches!(operator, Compare::Eq | Compare::Ne) {
             return None;
         }
         let (read, lower, says) = match (self.cased(left), self.cased(right)) {
@@ -1381,10 +1486,13 @@ impl Lower<'_> {
         };
         let differ = operator == Compare::Ne;
         let of = match self.string(says) {
-            Some(says) => self.equal_in_case(read, lower, &says, differ, under_not),
+            Some(says) => self.equal_in_case(read, lower, &says, differ, under_not, stands),
             // One it computes first, from no column.
             None if says.says != Says::Null && !says.has_name => {
-                let args = vec![self.value(left).term, self.value(right).term];
+                let args = vec![
+                    self.value(left, stands).term,
+                    self.value(right, stands).term,
+                ];
                 Predicate::truth(Term::boxed(pure(if differ { "!=" } else { "==" }, args)))
             }
             None => return None,
@@ -1400,9 +1508,10 @@ impl Lower<'_> {
         says: &str,
         differ: bool,
         under_not: bool,
+        stands: Stands,
     ) -> Predicate {
         let place = read.outer;
-        let read = self.value(read);
+        let read = self.value(read, stands);
         if !in_case(says, lower) {
             // What `under_not` gives stands under a `not`.
             return match (differ, under_not) {
@@ -1516,10 +1625,10 @@ impl Lower<'_> {
 
     /// `IN`, with its values, a query or tuples.
     // unproved(pending #5242)
-    fn one_of(&mut self, expr: &Expr, under_not: bool) -> Predicate {
+    fn one_of(&mut self, expr: &Expr, under_not: bool, stands: Stands) -> Predicate {
         match &expr.says {
             Says::InTuples(left, negated) => {
-                let left: Vec<_> = left.iter().map(|n| self.value(n).term).collect();
+                let left: Vec<_> = left.iter().map(|n| self.value(n, stands).term).collect();
                 let of = Boxed::new(
                     "IN",
                     Why::Unsupported,
@@ -1530,44 +1639,45 @@ impl Lower<'_> {
                 if *negated { Predicate::not(of) } else { of }
             }
             Says::InQuery(left, negated, sub) => {
-                let left = self.value(left);
+                let left = self.value(left, stands);
                 let of = self.in_subquery(left, sub);
                 if *negated { Predicate::not(of) } else { of }
             }
             Says::In(left, negated, parts) => {
                 if let ([only], false, Some((read, lower))) =
-                    (parts.as_slice(), self.several, self.cased(left))
+                    (parts.as_slice(), stands.several, self.cased(left))
                     && let Some(says) = self.string(only)
                 {
                     // One of one text is `==`.
-                    return self.equal_in_case(read, lower, &says, *negated, under_not);
+                    return self.equal_in_case(read, lower, &says, *negated, under_not, stands);
                 }
-                let left = self.value(left);
-                let values = parts.iter().map(|n| self.value(n)).collect();
+                let left = self.value(left, stands);
+                let values = parts.iter().map(|n| self.value(n, stands)).collect();
                 let of = equal(left, values);
                 if *negated { of.negated() } else { of }
             }
             _ => {
-                let of = self.value(expr);
+                let of = self.value(expr, stands);
                 self.as_condition(of)
             }
         }
     }
 
     // unproved(pending #5242)
-    fn like(&mut self, expr: &Expr, like: &Like, under_not: bool) -> Predicate {
+    fn like(&mut self, expr: &Expr, like: &Like, under_not: bool, stands: Stands) -> Predicate {
         let (negated, regex) = (like.is_not, like.is_regex);
         let parts = &like.patterns;
         let patterns: Option<Vec<String>> = parts.iter().map(|n| self.string(n)).collect();
         if let (Some(patterns), Some((read, lower))) = (&patterns, self.cased(&like.of))
-            && let Some(of) = self.like_in_case(read, lower, patterns, regex, (negated, under_not))
+            && let Some(of) =
+                self.like_in_case(read, lower, patterns, regex, (negated, under_not), stands)
         {
             return of;
         }
-        let of = self.value(&like.of);
+        let of = self.value(&like.of, stands);
         let Some(patterns) = patterns else {
             let mut args = vec![of.term];
-            args.extend(parts.iter().map(|n| self.value(n).term));
+            args.extend(parts.iter().map(|n| self.value(n, stands).term));
             let of = pure(if regex { "RLIKE" } else { "LIKE" }, args);
             let place = self.s.place(expr.at);
             let of = Predicate::truth(Term::boxed(of).at(place, self.s.via()));
@@ -1623,6 +1733,7 @@ impl Lower<'_> {
         patterns: &[String],
         regex: bool,
         (negated, under_not): (bool, bool),
+        stands: Stands,
     ) -> Option<Predicate> {
         if patterns.iter().all(|p| !in_case(p, lower)) {
             let special: &[char] = if regex {
@@ -1637,7 +1748,7 @@ impl Lower<'_> {
             if let [only] = patterns
                 && !only.contains(special)
             {
-                return Some(self.equal_in_case(read, lower, only, negated, under_not));
+                return Some(self.equal_in_case(read, lower, only, negated, under_not, stands));
             }
             // Nothing reads what the letters are changed of.
             self.s.leave_out(read.outer, IN_THE_OTHER_CASE);
@@ -1650,7 +1761,7 @@ impl Lower<'_> {
         {
             return None;
         }
-        let read = self.value(read);
+        let read = self.value(read, stands);
         let of = if only.is_ascii() {
             let op = if regex {
                 Op::Regex(Case::Simple.into(), Dialect::Lucene, "s", Span::Whole)
@@ -1678,7 +1789,7 @@ impl Lower<'_> {
     /// The operator `:`, `MATCH` and `MATCH_PHRASE`: whether any value of a field
     /// matches, by the field's mapping.
     // unproved(pending #5242)
-    fn matches(&mut self, field: &Expr, query: &Expr, phrase: bool) -> Predicate {
+    fn matches(&mut self, field: &Expr, query: &Expr, phrase: bool, stands: Stands) -> Predicate {
         // `field::type` reads the same field.
         let (field, direct) = match &field.says {
             Says::Cast(of, _) => (&**of, of.at == of.outer),
@@ -1690,7 +1801,7 @@ impl Lower<'_> {
             }
             _ => None,
         };
-        let (of, query) = (self.value(field), self.value(query));
+        let (of, query) = (self.value(field, stands), self.value(query, stands));
         let called = if phrase { "MATCH_PHRASE" } else { "MATCH" };
         let boxed = |of: &Val, query: &Val| {
             let args = vec![of.term.again(), query.term.again()];
