@@ -41,7 +41,7 @@ use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
 #[cfg(verus_keep_ghost)]
-use crate::given::given_of;
+use crate::given::given_by;
 use crate::given::{Ended, Row};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
@@ -369,7 +369,7 @@ pub(crate) fn ranked(
             Err(stop) => Err(stop),
         } && runs(order_stays(by(f, keys)), ways@) by {
             lemma_ranked(f, keys, table, ints_of(rows@), s);
-            assert(extends(f.env, given_of(*w.env)));
+            assert(extends(f.env, given_by(*w.env)));
             assert(suits(*w, f));
             assert(as_ordered(picked(f.env, s.site, heads@.len()), ints_of(rows@)) == ints_of(picks@));
             assert(ints_of(picks@).len() == picks@.len());
