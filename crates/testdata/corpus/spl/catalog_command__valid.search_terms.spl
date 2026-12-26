@@ -1,0 +1,2 @@
+``` prod:catalog_command valid
+| metasearch index=main (host=a OR host=b) sourcetype IN (x, y) | inputcsv hosts where host=a, owner=b

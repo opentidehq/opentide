@@ -120,7 +120,9 @@ fn options(p: &mut Parser<'_>) {
     loop {
         if at_option(p) {
             command_option(p);
-        } else if !eat(p, K::COMMA) {
+        } else if on(p, 0, K::COMMA) {
+            p.bump();
+        } else {
             break;
         }
     }
@@ -174,6 +176,22 @@ fn column(p: &mut Parser<'_>) -> bool {
         return false;
     }
     true
+}
+
+/// The options before a table, and the table.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::led_table(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 35nat,
+)]
+fn led_table(p: &mut Parser<'_>) {
+    options(p);
+    if !table(p) {
+        p.error("expected a lookup table");
+    }
 }
 
 /// Whether `text`, a word or a string with its quotes, names a dataset: `lookup:users`. Trusted:
@@ -284,7 +302,8 @@ fn joined(p: &mut Parser<'_>) {
     loop {
         if at_option(p) {
             command_option(p);
-        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::COMMA) {
+            p.bump();
         } else if at_dataset(p) {
             break;
         } else if on(p, 0, K::MACRO_TOKEN) {
@@ -398,7 +417,8 @@ fn lookup_fields(p: &mut Parser<'_>, outputs: bool, stands: bool) {
         // After `output` a field may be called `output`.
         if !outputs && at_output(p) {
             break;
-        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::COMMA) {
+            p.bump();
         } else if at_option(p) {
             command_option(p);
         } else if on(p, 0, K::MACRO_TOKEN) {
@@ -407,8 +427,7 @@ fn lookup_fields(p: &mut Parser<'_>, outputs: bool, stands: bool) {
         } else if on(p, 0, K::L_BRACKET) {
             search::subsearch(p);
             any = true;
-        } else if at_field(p) || on(p, 0, K::STRING_TOKEN) {
-            lookup_field(p);
+        } else if lookup_field(p) {
             any = true;
         } else {
             break;
@@ -419,21 +438,24 @@ fn lookup_fields(p: &mut Parser<'_>, outputs: bool, stands: bool) {
     }
 }
 
-/// `a as b`: a field of the table, and the event's.
-#[verus_spec(
+/// `a as b`: a field of the table, and the event's. `false`, with nothing read, when none starts
+/// here.
+#[verus_spec(r =>
     requires
         ready(*old(p)),
-        old(p)@.live(),
-        old(p)@.cut() || gr::column_at(old(p)@.toks, old(p)@.pos),
     ensures
         ready(*final(p)),
-        eats(final(p)@, old(p)@, gr::matched(old(p)@.toks, old(p)@.pos)),
-        final(p)@.left() < old(p)@.left(),
+        tried(final(p)@, old(p)@, r, gr::matched(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == gr::column_at(old(p)@.toks, old(p)@.pos),
     decreases old(p)@.left(), 21nat,
 )]
-fn lookup_field(p: &mut Parser<'_>) {
+fn lookup_field(p: &mut Parser<'_>) -> bool {
     let item = p.start();
-    column(p);
+    if !column(p) {
+        item.abandon(p);
+        return false;
+    }
     if kw(p, "as") {
         let alias = p.start();
         p.bump_as(K::AS_KW.raw());
@@ -445,6 +467,7 @@ fn lookup_field(p: &mut Parser<'_>) {
         alias.complete(p, K::LOOKUP_ALIAS.raw());
     }
     item.complete(p, K::LOOKUP_FIELD.raw());
+    true
 }
 
 /// `inputlookup [options] table [options|subsearch]* [where terms]`. With
@@ -465,10 +488,7 @@ fn inputlookup(p: &mut Parser<'_>, first: bool) {
     p.bump_as(K::INPUTLOOKUP_KW.raw());
     // `inputlookup` alone, as the first stage, is the one form with no table.
     if !(first && at_stage_end(p)) {
-        options(p);
-        if !table(p) {
-            p.error("expected a lookup table");
-        }
+        led_table(p);
         limits(p);
         filtered(p);
     }
@@ -515,7 +535,8 @@ fn limits(p: &mut Parser<'_>) {
     loop {
         if at_option(p) && !kw(p, "where") {
             command_option(p);
-        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::COMMA) {
+            p.bump();
         } else if on(p, 0, K::L_BRACKET) {
             search::subsearch(p);
         } else {
@@ -557,10 +578,7 @@ fn filtered(p: &mut Parser<'_>) {
 fn outputlookup(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::OUTPUTLOOKUP_KW.raw());
-    options(p);
-    if !table(p) {
-        p.error("expected a lookup table");
-    }
+    led_table(p);
     options(p);
     m.complete(p, K::OUTPUTLOOKUP_COMMAND.raw());
 }
@@ -625,7 +643,8 @@ fn templated(p: &mut Parser<'_>) {
     loop {
         if at_option(p) {
             command_option(p);
-        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::COMMA) {
+            p.bump();
         } else if on(p, 0, K::MACRO_TOKEN) {
             search::macro_call(p);
             any = true;
@@ -707,7 +726,8 @@ fn paths(p: &mut Parser<'_>) {
     loop {
         if at_option(p) {
             command_option(p);
-        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::COMMA) {
+            p.bump();
         } else if !table(p) {
             break;
         }
@@ -776,7 +796,8 @@ fn members(p: &mut Parser<'_>) {
             typed_field(p);
         } else if at_field(p) {
             name_leaf(p);
-        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::COMMA) {
+            p.bump();
         } else if on(p, 0, K::GLOB_TOKEN) {
             leaf(p, K::GLOB, K::GLOB_TOKEN);
         } else if on(p, 0, K::STRING_TOKEN) {
@@ -986,10 +1007,13 @@ fn word(p: &mut Parser<'_>) {
         w::lemma_name_end(p@.toks, p@.pos);
     }
     if reserved(p) {
-        let word = match p.current_text() {
-            "AND" => K::AND_KW,
-            "OR" => K::OR_KW,
-            _ => K::NOT_KW,
+        let text = p.current_text();
+        let word = if text == "AND" {
+            K::AND_KW
+        } else if text == "OR" {
+            K::OR_KW
+        } else {
+            K::NOT_KW
         };
         leaf(p, K::SEARCH_BOOLEAN, word);
     } else if on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD) {
@@ -1115,6 +1139,11 @@ pub(super) fn catalog_or_unknown(p: &mut Parser<'_>, name: &str) {
 )]
 fn formatted(p: &mut Parser<'_>) {
     if on(p, 0, K::MACRO_TOKEN) || expr::at_assignable(p) && on(p, 1, K::EQ) {
+        proof! {
+            if !p@.cut() && !g::on(p@.toks, p@.pos, K::MACRO_TOKEN) {
+                gr::lemma_one_word_name(p@.toks, p@.pos);
+            }
+        }
         expr::item(p);
         return;
     }
@@ -1134,6 +1163,7 @@ fn formatted(p: &mut Parser<'_>) {
                 at == old(p)@.pos,
                 p@.follows(old(p)@),
                 p@.level(old(p)@),
+                p@.cut() || !gr::ends_format_name(t, at),
                 p@.cut() || p@.errors == old(p)@.errors && at <= p@.pos && gr::format_name_end(t, at)
                     == gr::format_name_end(t, p@.pos),
             ensures

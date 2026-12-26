@@ -1,0 +1,2 @@
+``` prod:catalog_command invalid
+index=main | fieldformat a | fieldformat =1 | fieldformat a!=1

@@ -11,8 +11,8 @@ use super::words::{
     quoted_name, stage_end,
 };
 use super::{
-    ahead, expr, filter, filters, left, name_or_call, on, search, spells, starts_search, subsearch,
-    then, word,
+    ahead, assignable, expr, filter, filters, item, left, name_or_call, on, search, spells,
+    starts_search, subsearch, then, word,
 };
 use crate::parser::expr::OR;
 use crate::syntax::SyntaxKind as K;
@@ -93,6 +93,20 @@ pub open spec fn table(t: Seq<Tok>, i: int) -> Option<int>
         subsearch(t, i)
     } else {
         None
+    }
+}
+
+/// `options table`.
+pub open spec fn led_table(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 35nat,
+{
+    match options(t, i) {
+        Some(o) => if i <= o {
+            table(t, o)
+        } else {
+            None
+        },
+        None => None,
     }
 }
 
@@ -378,18 +392,11 @@ pub open spec fn inputlookup(t: Seq<Tok>, i: int, first: bool) -> Option<int>
             None
         }
     } else {
-        match options(t, i + 1) {
-            Some(o) => if ahead(t, i, o) {
-                match table(t, o) {
-                    Some(n) => if ahead(t, i, n) {
-                        match limits(t, n) {
-                            Some(e) => if ahead(t, i, e) {
-                                filtered(t, e)
-                            } else {
-                                None
-                            },
-                            None => None,
-                        }
+        match led_table(t, i + 1) {
+            Some(n) => if ahead(t, i, n) {
+                match limits(t, n) {
+                    Some(e) => if ahead(t, i, e) {
+                        filtered(t, e)
                     } else {
                         None
                     },
@@ -407,16 +414,9 @@ pub open spec fn inputlookup(t: Seq<Tok>, i: int, first: bool) -> Option<int>
 pub open spec fn outputlookup(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 40nat,
 {
-    match options(t, i + 1) {
-        Some(o) => if ahead(t, i, o) {
-            match table(t, o) {
-                Some(n) => if ahead(t, i, n) {
-                    options(t, n)
-                } else {
-                    None
-                },
-                None => None,
-            }
+    match led_table(t, i + 1) {
+        Some(n) => if ahead(t, i, n) {
+            options(t, n)
         } else {
             None
         },
@@ -705,12 +705,12 @@ pub open spec fn argument_list(t: Seq<Tok>, i: int, name: Seq<char>) -> Option<i
     let clause = spells(name, "inputcsv"@);
     if argument_at(t, i) && !(clause && keyword(t, i, "where"@)) {
         match arguments(t, i, spells(name, "transaction"@), of_fields(name), clause) {
-            Some(e) => if !ahead(t, i, e) {
-                None
-            } else if clause {
+            Some(e) => if !clause {
+                Some(e)
+            } else if i <= e {
                 filtered(t, e)
             } else {
-                Some(e)
+                None
             },
             None => None,
         }
@@ -757,6 +757,19 @@ pub open spec fn command(t: Seq<Tok>, i: int, first: bool) -> Option<int>
     } else {
         members(t, i + 1)
     }
+}
+
+// ---- What the parser needs
+/// Where `eval` can read an assignment, the name before its `=` is one token.
+pub proof fn lemma_one_word_name(t: Seq<Tok>, i: int)
+    requires
+        assignable(t, i),
+        on(t, i + 1, K::EQ),
+    ensures
+        format_name_end(t, i) == i + 1,
+        formatted(t, i) == item(t, i),
+{
+    reveal_with_fuel(format_name_end, 2);
 }
 
 } // verus!

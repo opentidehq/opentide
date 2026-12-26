@@ -1,0 +1,2 @@
+``` prod:join_command valid
+index=main | join type=left host datamodel:"Network.All" | join user "savedsearch:users" | join `keys`, sum(bytes) lookup:assets

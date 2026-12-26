@@ -1,0 +1,2 @@
+``` prod:lookup_command valid
+index=main | lookup local=t assets, sum(x) as "total bytes", true output owner as `alias`, update=t city | lookup `table_and_fields` | lookup [ search index=other ] host

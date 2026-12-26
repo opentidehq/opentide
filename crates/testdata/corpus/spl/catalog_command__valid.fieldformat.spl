@@ -1,0 +1,2 @@
+``` prod:catalog_command valid
+index=main | fieldformat sum(bytes)=tostring(bytes, "commas") | fieldformat total-count = a."%" | fieldformat "a b"=1 | fieldformat `assignment`

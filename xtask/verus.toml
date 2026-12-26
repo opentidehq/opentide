@@ -914,7 +914,6 @@ baseline = [
   "crates/opentide-spl/src/index.rs",
   "crates/opentide-spl/src/lib.rs",
   "crates/opentide-spl/src/parens.rs",
-  "crates/opentide-spl/src/parser/rest.rs",
   "crates/opentide-spl/src/parser/table.rs",
   "crates/opentide-spl/src/perf.rs",
   "crates/opentide-spl/src/search_operators.rs",
