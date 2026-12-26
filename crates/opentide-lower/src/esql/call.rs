@@ -380,7 +380,8 @@ fn filled_with(row: &Row, of: &Val) -> Option<Term> {
         term: of.term.again(),
         test: None,
     }];
-    row.fill(&holes).map(Term::from_json)
+    let filled = row.fill(&holes)?;
+    Some(Term::from_json(filled))
 }
 
 /// Whether a template has a hole for each of so many arguments. One that leaves
@@ -406,7 +407,10 @@ fn is_every_ipv4(block: &Val) -> bool {
 /// Whether a term converts each element of a list.
 // unproved(pending #5242)
 fn maps(of: &Term) -> bool {
-    matches!(under(of.draft(), "call").map(|c| &c.kind), Some(Is::Str(call)) if call == "list_map")
+    match under(of.draft(), "call") {
+        Some(called) => matches!(&called.kind, Is::Str(call) if call == "list_map"),
+        None => false,
+    }
 }
 
 /// A date as its milliseconds. A time with more than those is a `date_nanos`,
