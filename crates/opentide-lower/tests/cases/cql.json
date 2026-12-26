@@ -16712,5 +16712,22 @@
    }
   ],
   "ids": []
+ },
+ {
+  "name": "assignment to a name in backticks",
+  "query": "\"`x`\" := \"v\" | x=v",
+  "covers": [
+   "operator:::="
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

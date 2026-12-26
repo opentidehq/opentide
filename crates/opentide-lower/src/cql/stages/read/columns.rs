@@ -2,7 +2,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_cql::reading::{Arg, Call, Given, Kind};
+use opentide_cql::reading::{Arg, Assignment, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
@@ -11,7 +11,7 @@ use vstd::prelude::*;
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::{self, Stage, each_by};
+use super::super::super::flow::{self, Stage, assigns, each_by};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
     self, args_of, argument, items_of, parameter_text, unticked, written_number,
@@ -185,6 +185,18 @@ pub open spec fn rename_stage(call: Call) -> Option<Stage> {
     match rename_pairs(args_of(call)) {
         Some(pairs) => Some(
             each_by(|g: Ground, x: Event, y: Event| rows::renames(rows_asked(g), x, pairs, y)),
+        ),
+        None => None,
+    }
+}
+
+// ---- field := value
+/// `field := value`, which "is short for eval" (syntax-fields): "eval(f=expr) only
+/// results in an assignment to f when expr yields a result" (functions-eval).
+pub open spec fn assign_stage(assignment: Assignment, depth: nat) -> Option<Stage> {
+    match name_in(*assignment.field) {
+        Some(name) => Some(
+            each_by(assigns(name, |q: meaning::Asked| meaning::value(q, *assignment.value, depth))),
         ),
         None => None,
     }

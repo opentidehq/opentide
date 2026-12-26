@@ -115,19 +115,18 @@ impl Clone for SortKey {
 
 impl Lowerer<'_> {
     /// `field := expression`.
+    // unproved(pending #5245): a stage function that writes the column itself, and
+    // the box of a name that cannot be written, are not proved yet
     pub(super) fn assignment_step(
         &mut self,
         assignment: &Assignment,
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let Some(name) = assignment
-            .field
-            .literal()
-            .filter(|name| flow.cols.free(name))
-        else {
+        let name = assignment.field.literal();
+        if name.is_none_or(|name| !flow.cols.free(&name)) {
             return self.opaque(flow, at, ":=", Why::Unsupported);
-        };
+        }
         // A function that is a stage writes the column itself.
         if let Kind::Call(call) = &assignment.value.is {
             let mut call = call.clone();
@@ -145,8 +144,9 @@ impl Lowerer<'_> {
                 return self.run(&call, flow, at);
             }
         }
-        let (value, number) = self.valued(&assignment.value, &flow.cols);
-        self.set(flow, at, &name, value, number);
+        if !self.assigning(assignment, flow, at) {
+            self.opaque(flow, at, ":=", Why::Unsupported);
+        }
     }
 
     /// `rename()`, of one field or of pairs.
