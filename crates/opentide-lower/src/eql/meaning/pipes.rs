@@ -300,8 +300,8 @@ pub open spec fn taken(w: Window, line: Table) -> Table {
 /// and one of the other name counts back from there.
 ///
 /// Of events, the places are counted on where there are fewer rows than a count:
-/// of four events, `tail 5 | head 3` gives two, the fifth and fourth latest being
-/// none.
+/// of four events, `tail 5 | head 3` gives two, the third and fourth latest, as
+/// there is no fifth.
 ///
 /// Of sequences, a window that runs past the last row is moved back: of four
 /// sequences `tail 5 | head 3` gives the first three. Yet `head 13 | tail 4 | head 1`
