@@ -1,5 +1,5 @@
 //! A file of Sigma rules, correlations and filters: a plan for each rule that is named, and `main`
-//! for those that nobody names.
+//! for those that nobody names and those that a correlation with `generate` names.
 //!
 //! What is proved: the module is the one that `book` says, whatever the rules are and however the
 //! correlations name each other.
@@ -12,8 +12,8 @@ pub(super) mod read;
 
 #[cfg(verus_keep_ghost)]
 use super::book::{
-    Named, all_documents, are_mains, deep, find_from, is_a_question, is_book, is_lowered,
-    is_own_rule, is_path, raises, stands_for,
+    Named, all_documents, are_mains, are_raised, deep, find_from, is_a_question, is_book,
+    is_lowered, is_own_rule, is_path, stands_for, without_a_rule,
 };
 use super::correlation;
 use super::detection::{self, Added};
@@ -21,7 +21,7 @@ use super::detection::{self, Added};
 use super::detection::{bare, is_file};
 #[cfg(verus_keep_ghost)]
 use super::names::files_of;
-use super::names::{Names, filters};
+use super::names::{Names, filters, nones};
 use super::notes::{Note, left_out, tell_all};
 use super::{boxed, everything};
 #[cfg(verus_keep_ghost)]
@@ -39,8 +39,8 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use read::{
-    all_raise, lemma_book, lemma_found, lemma_lowered_wider, lemma_named_grows,
-    lemma_one_more_main, lemma_one_more_plan, lemma_ref_read, lemma_stands_wider, lemma_union_read,
+    all_parts, are_main_parts, lemma_book, lemma_found, lemma_no_mains, lemma_one_more_part,
+    lemma_one_more_plan, lemma_ref_read,
 };
 
 /// How many correlations may name one another in a chain. Past it, the next is a box.
@@ -148,6 +148,11 @@ impl<'r> Rules<'r> {
     }
 }
 
+/// The documents that a list has.
+pub(super) open spec fn numbers(list: Seq<usize>) -> Seq<int> {
+    list.map_values(|n: usize| n as int)
+}
+
 /// Whether all of some documents are detection rules and filters.
 pub(super) open spec fn is_alone(of: Seq<Document>) -> bool {
     forall|i: int|
@@ -244,8 +249,6 @@ pub(super) fn file(
     let names = Names::new(own, others);
     let mut rules = Rules::new(&names, &filters, dialect);
     let mains = names.mains();
-    let mut plans: Vec<Plan> = Vec::new();
-    let mut i = 0;
     proof_decl! {
         let ghost start = rules;
         let ghost docs = names.documents();
@@ -255,36 +258,12 @@ pub(super) fn file(
         assert(own.documents@.len() <= docs.len());
         assert(start.path().len() == 0);
     }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= mains@.len(),
-            goes_on(start, Seq::empty(), rules, s.named()),
-            start.documents() == docs,
-            start.regexes() == dialect,
-            start.path().len() == 0,
-            found == mains@.map_values(|n: usize| n as int),
-            are_mains(docs, own.documents@.len(), found),
-            own.documents@.len() <= docs.len(),
-            plans@.len() == i,
-            all_raise(
-                docs,
-                dialect,
-                named_of(docs, s.named()),
-                found,
-                plans@,
-            ),
-        decreases mains@.len() - i,
-    ))]
-    while i < mains.len() {
-        proof_decl! { let ghost (so_far, parts) = (s.named(), plans@); }
-        let n = mains[i];
-        proof! { assert(is_own_rule(docs, own.documents@.len(), found[i as int])); }
-        let one = rules.alerts(&mut s, n);
-        plans.push(one);
-        proof! {
-            lemma_one_more_main(docs, dialect, so_far, s.named(), found, parts, plans@.last());
-        }
-        i += 1;
+    proof_with!(Ghost(own.documents@.len()));
+    let plans = rules.parts(&mut s, &mains);
+    proof_decl! {
+        let ghost raised = choose|raised: Seq<int>| #[trigger]
+            are_main_parts(docs, dialect, named_of(docs, s.named()), found, raised, plans@);
+        assert(found == numbers(mains@));
     }
     proof_decl! {
         let ghost parts = plans@;
@@ -298,7 +277,20 @@ pub(super) fn file(
     let r = s.finish_boxing(main);
     proof! {
         if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
-            lemma_book(r->Ok_0.module@, dialect, *own, files_of(others@), had, found, parts, last);
+            if found.len() == 0 {
+                lemma_no_mains(docs, found, raised, docs.len());
+            }
+            lemma_book(
+                r->Ok_0.module@,
+                dialect,
+                *own,
+                files_of(others@),
+                had,
+                found,
+                raised,
+                parts,
+                last,
+            );
         }
     }
     r
@@ -321,7 +313,7 @@ impl<'r> Rules<'r> {
             dialect,
             filters,
             names,
-            plans: names_none(names.len()),
+            plans: nones(names.len()),
             open: Vec::new(),
             used: vec![false; names.len()],
         };
@@ -341,141 +333,168 @@ impl<'r> Rules<'r> {
         self.names
     }
 
-    /// The rows a rule of the file raises, with those of the rules it says raise theirs too.
+    /// The parts of `main`: the rows of the mains, then the rows of each rule that `generate`
+    /// adds, then a question for each word of those correlations that no rule has.
     #[verus_spec(r =>
+        with
+            Ghost(own): Ghost<nat>,
         requires
             old(self).knows(old(session).named()),
             old(self).path().len() == 0,
-            n < old(self).documents().len(),
-            !(old(self).documents()[n as int].what is Filter)
-                || old(self).documents()[n as int].action is Some,
+            are_mains(old(self).documents(), own, mains@.map_values(|n: usize| n as int)),
+            own <= old(self).documents().len(),
         ensures
             goes_on(*old(self), old(session).named(), *final(self), final(session).named()),
-            forall|p: means::Plan| #[trigger]
-                says_plan(r.formal(), p) ==> raises(
+            exists|raised: Seq<int>| #[trigger]
+                are_main_parts(
                     final(self).documents(),
                     final(self).regexes(),
                     named_of(final(self).documents(), final(session).named()),
-                    n as int,
-                    p,
+                    numbers(mains@),
+                    raised,
+                    r@,
                 ),
     )]
     #[expect(clippy::too_many_lines, reason = "most are its proof")]
-    fn alerts(&mut self, session: &mut Session<'_>, n: usize) -> Plan {
-        proof_decl! { let ghost (was, had) = (*self, session.named()); }
-        let plan = self.rows(session, n, false);
-        proof! { assert(was.path().push(n as int) =~= seq![n as int]); }
-        let Some((document, _)) = self.names.document(n) else {
-            return plan;
-        };
-        let What::Correlation(of) = &document.what else {
-            return plan;
-        };
-        if document.action.is_some() || !of.generate {
-            return plan;
+    fn parts(&mut self, session: &mut Session<'_>, mains: &[usize]) -> Vec<Plan> {
+        proof_decl! {
+            let ghost (start, had) = (*self, session.named());
+            let ghost docs = self.documents();
+            let ghost found = mains@.map_values(|n: usize| n as int);
         }
-        let mut all = vec![plan];
-        let mut k = 0;
+        proof! {
+            assert forall|i: int| 0 <= i < mains@.len() implies is_own_rule(
+                docs,
+                own,
+                (#[trigger] mains@[i]) as int,
+            ) by {
+                assert(found[i] == mains@[i]);
+            }
+        }
+        let beside = self.names.raised(mains);
+        proof_decl! {
+            let ghost raised = choose|raised: Seq<int>| #[trigger]
+                are_raised(docs, found, raised) && beside@.len() == raised.len() + without_a_rule(
+                    docs,
+                    found,
+                    docs.len(),
+                ) && (forall|i: int|
+                    0 <= i < beside@.len() ==> find_from(docs, (#[trigger] beside@[i]).text@, 0)
+                        == if i < raised.len() {
+                        Some(raised[i])
+                    } else {
+                        None
+                    });
+        }
+        let mut plans: Vec<Plan> = Vec::new();
+        let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                k <= of.rules@.len(),
-                goes_on(was, had, *self, session.named()),
-                was.path() == Seq::<int>::empty(),
-                all@.len() == k + 1,
-                forall|p: means::Plan| #[trigger]
-                    says_plan(all@[0].formal(), p) ==> is_lowered(
-                        self.documents(),
-                        self.regexes(),
-                        named_of(self.documents(), session.named()),
-                        seq![n as int],
-                        n as int,
-                        false,
-                        p,
-                    ),
-                forall|i: int, q: means::Plan|
-                    0 <= i < k && #[trigger] says_plan(all@[i + 1].formal(), q) ==> stands_for(
-                        self.documents(),
-                        named_of(self.documents(), session.named()),
-                        Seq::empty(),
-                        of.rules@[i].text@,
-                        q,
-                    ),
-            decreases of.rules@.len() - k,
+                i <= mains@.len(),
+                goes_on(start, had, *self, session.named()),
+                start.documents() == docs,
+                start.path().len() == 0,
+                own <= docs.len(),
+                found == mains@.map_values(|n: usize| n as int),
+                forall|j: int|
+                    0 <= j < mains@.len() ==> is_own_rule(docs, own, (#[trigger] mains@[j]) as int),
+                plans@.len() == i,
+                all_parts(
+                    docs,
+                    start.regexes(),
+                    named_of(docs, session.named()),
+                    found,
+                    raised,
+                    plans@,
+                ),
+            decreases mains@.len() - i,
         ))]
-        while k < of.rules.len() {
-            proof_decl! {
-                let ghost (here, so_far, parts) = (*self, session.named(), all@);
-            }
-            all.push(self.reference(session, &of.rules[k]));
+        while i < mains.len() {
+            proof_decl! { let ghost (so_far, parts) = (session.named(), plans@); }
+            let n = mains[i];
             proof! {
-                let docs = self.documents();
-                let (less, more) = (named_of(docs, so_far), named_of(docs, session.named()));
-                lemma_named_grows(docs, so_far, session.named());
-                assert(all@[0] == parts[0]);
-                assert forall|p: means::Plan| #[trigger]
-                    says_plan(all@[0].formal(), p) implies is_lowered(
-                    docs,
-                    self.regexes(),
-                    more,
-                    seq![n as int],
-                    n as int,
-                    false,
-                    p,
-                ) by {
-                    lemma_lowered_wider(
-                        docs,
-                        self.regexes(),
-                        less,
-                        more,
-                        seq![n as int],
-                        n as int,
-                        false,
-                        p,
-                    );
-                }
-                assert forall|i: int, q: means::Plan|
-                    0 <= i < k + 1 && #[trigger] says_plan(all@[i + 1].formal(), q) implies stands_for(
-                    docs,
-                    more,
-                    Seq::empty(),
-                    of.rules@[i].text@,
-                    q,
-                ) by {
-                    if i < k {
-                        assert(all@[i + 1] == parts[i + 1]);
-                        lemma_stands_wider(docs, less, more, Seq::empty(), of.rules@[i].text@, q);
-                    }
-                }
+                assert(is_own_rule(docs, own, mains@[i as int] as int));
+                assert(self.path() =~= Seq::<int>::empty());
+                assert(self.path().push(n as int) =~= seq![n as int]);
             }
-            k += 1;
+            let one = self.rows(session, n, false);
+            plans.push(one);
+            proof! {
+                lemma_one_more_part(
+                    docs,
+                    start.regexes(),
+                    so_far,
+                    session.named(),
+                    found,
+                    raised,
+                    parts,
+                    one,
+                );
+            }
+            i += 1;
         }
-        proof_decl! { let ghost parts = all@; }
-        let r = Plan::union(all);
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= beside@.len(),
+                goes_on(start, had, *self, session.named()),
+                start.documents() == docs,
+                start.path().len() == 0,
+                found.len() == mains@.len(),
+                raised.len() <= beside@.len(),
+                forall|i: int|
+                    0 <= i < beside@.len() ==> find_from(docs, (#[trigger] beside@[i]).text@, 0)
+                        == if i < raised.len() {
+                        Some(raised[i])
+                    } else {
+                        None
+                    },
+                plans@.len() == mains@.len() + j,
+                all_parts(
+                    docs,
+                    start.regexes(),
+                    named_of(docs, session.named()),
+                    found,
+                    raised,
+                    plans@,
+                ),
+            decreases beside@.len() - j,
+        ))]
+        while j < beside.len() {
+            proof_decl! { let ghost (so_far, parts) = (session.named(), plans@); }
+            proof! { assert(self.path() =~= Seq::<int>::empty()); }
+            let one = self.reference(session, beside[j]);
+            plans.push(one);
+            proof! {
+                assert(find_from(docs, beside@[j as int].text@, 0) == if j < raised.len() {
+                    Some(raised[j as int])
+                } else {
+                    None
+                });
+                lemma_one_more_part(
+                    docs,
+                    start.regexes(),
+                    so_far,
+                    session.named(),
+                    found,
+                    raised,
+                    parts,
+                    one,
+                );
+            }
+            j += 1;
+        }
         proof! {
-            let docs = self.documents();
-            let named = named_of(docs, session.named());
-            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies raises(
+            assert(are_main_parts(
                 docs,
-                self.regexes(),
-                named,
-                n as int,
-                p,
-            ) by {
-                lemma_union_read(r.formal(), parts, p);
-                let inputs = p->Union_inputs;
-                assert(says_plan(parts[0].formal(), inputs[0]));
-                assert forall|i: int| 0 <= i < of.rules@.len() implies stands_for(
-                    docs,
-                    named,
-                    Seq::empty(),
-                    (#[trigger] of.rules@[i]).text@,
-                    inputs[i + 1],
-                ) by {
-                    assert(says_plan(parts[i + 1].formal(), inputs[i + 1]));
-                }
-            }
+                start.regexes(),
+                named_of(docs, session.named()),
+                numbers(mains@),
+                raised,
+                plans@,
+            ));
         }
-        r
+        plans
     }
 
     /// The rows of a rule; `inner` where another one names it.
@@ -733,26 +752,6 @@ impl<'r> Rules<'r> {
         }
         notes
     }
-}
-
-/// No name for any of so many documents.
-#[verus_spec(r =>
-    ensures
-        r@.len() == n,
-        forall|i: int| 0 <= i < n ==> (#[trigger] r@[i]) is None,
-)]
-fn names_none(n: usize) -> Vec<Option<String>> {
-    let mut all = Vec::with_capacity(n);
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            all@.len() <= n,
-            forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i]) is None,
-        decreases n - all@.len(),
-    ))]
-    while all.len() < n {
-        all.push(None);
-    }
-    all
 }
 
 /// A question to the product in place of the rows of a rule, about every event.

@@ -1,15 +1,15 @@
 //! The documents of a file and of those beside it, by the names that a correlation has for them.
 //!
-//! What a name is of is `book::find_from`, and which rules a file finds is `book::are_mains`:
-//! what is here is proved to answer so.
+//! What a name is of is `book::find_from`, which rules a file finds is `book::are_mains`, and which
+//! `generate` adds is `book::are_raised`: what is here is proved to answer so.
 use opentide_sigma::rule::{Correlation, Document, File, What, Word};
 use vstd::hash_map::StringHashMap;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::book::{
-    all_documents, are_mains, filters_among, find_from, is_own_rule, is_path, key_of, names,
-    rules_of,
+    all_documents, are_mains, are_raised, correlation_at, filters_among, find_from, generates,
+    has_no_rule, is_own_rule, is_path, key_of, names, rules_of, without_a_rule,
 };
 #[cfg(verus_keep_ghost)]
 use super::correlated;
@@ -189,6 +189,26 @@ fn titled(document: &Document) -> &str {
             None => "",
         },
     }
+}
+
+/// No value for any of so many documents.
+#[verus_spec(r =>
+    ensures
+        r@.len() == n,
+        forall|i: int| 0 <= i < n ==> (#[trigger] r@[i]) is None,
+)]
+pub(super) fn nones<T>(n: usize) -> Vec<Option<T>> {
+    let mut all = Vec::with_capacity(n);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@.len() <= n,
+            forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i]) is None,
+        decreases n - all@.len(),
+    ))]
+    while all.len() < n {
+        all.push(None);
+    }
+    all
 }
 
 /// The numbers whose flag is set, in their order.
@@ -776,6 +796,283 @@ impl<'r> Names<'r> {
         mains
     }
 
+    /// Marks the mains and all that they name.
+    #[verus_spec(r =>
+        requires
+            forall|i: int| 0 <= i < mains@.len() ==> #[trigger] mains@[i] < self.documents().len(),
+        ensures
+            r@.len() == self.documents().len(),
+            forall|m: int|
+                0 <= m < r@.len() ==> (#[trigger] r@[m] <==> exists|path: Seq<int>| #[trigger]
+                    is_path(self.documents(), path) && path.len() > 0 && mains@.map_values(
+                        |n: usize| n as int,
+                    ).contains(path[0]) && path.last() == m),
+    )]
+    fn reached_from(&self, mains: &[usize]) -> Vec<bool> {
+        proof_decl! {
+            let ghost all = self.documents();
+            let ghost starts = mains@.map_values(|n: usize| n as int);
+        }
+        let mut reached = vec![false; self.all.len()];
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all == self.documents(),
+                starts == mains@.map_values(|n: usize| n as int),
+                forall|j: int| 0 <= j < mains@.len() ==> #[trigger] mains@[j] < all.len(),
+                i <= mains@.len(),
+                reached@.len() == all.len(),
+                is_closed(all, reached@),
+                forall|j: int| 0 <= j < i ==> reached@[#[trigger] mains@[j] as int],
+                forall|m: int|
+                    0 <= m < reached@.len() && #[trigger] reached@[m] ==> exists|from: int|
+                        starts.contains(from) && #[trigger] reaches(all, from, m),
+            decreases mains@.len() - i,
+        ))]
+        while i < mains.len() {
+            proof_decl! { let ghost before = reached@; }
+            let main = mains[i];
+            self.reach(main, &mut reached);
+            proof! {
+                assert(starts[i as int] == main);
+                lemma_reached_more(all, starts, before, reached@, main as int);
+            }
+            i += 1;
+        }
+        proof! { lemma_reached_all(all, mains@, reached@); }
+        reached
+    }
+
+    /// Keeps each word of a correlation by the rule it names, or, where no rule has it, apart.
+    #[verus_spec(
+        requires
+            old(named)@.len() == self.documents().len(),
+            are_words(self.documents(), old(named)@),
+            are_unnamed(self.documents(), old(loose)@),
+        ensures
+            final(named)@.len() == self.documents().len(),
+            are_words(self.documents(), final(named)@),
+            are_unnamed(self.documents(), final(loose)@),
+            forall|n: int|
+                0 <= n < final(named)@.len() ==> ((#[trigger] final(named)@[n]) is Some <==> old(
+                    named,
+                )@[n] is Some || is_among(self.documents(), of.rules@, n)),
+            final(loose)@.len() == old(loose)@.len() + of.rules@.filter(
+                has_no_rule(self.documents()),
+            ).len(),
+    )]
+    fn words_of(
+        &self,
+        of: &'r Correlation,
+        named: &mut [Option<&'r Word>],
+        loose: &mut Vec<&'r Word>,
+    ) {
+        proof_decl! {
+            let ghost all = self.documents();
+            let ghost (start, before) = (named@, loose@.len());
+        }
+        let mut k = 0;
+        proof! {
+            reveal(Seq::filter);
+            assert(of.rules@.take(0) =~= Seq::<Word>::empty());
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all == self.documents(),
+                k <= of.rules@.len(),
+                named@.len() == all.len(),
+                start.len() == all.len(),
+                are_words(all, named@),
+                are_unnamed(all, loose@),
+                forall|n: int|
+                    0 <= n < named@.len() ==> ((#[trigger] named@[n]) is Some <==> start[n] is Some
+                        || is_among(all, of.rules@.take(k as int), n)),
+                loose@.len() == before + of.rules@.take(k as int).filter(has_no_rule(all)).len(),
+            decreases of.rules@.len() - k,
+        ))]
+        while k < of.rules.len() {
+            proof_decl! { let ghost so_far = named@; }
+            let word = &of.rules[k];
+            match self.find(&word.text) {
+                Some(n) => named[n] = Some(word),
+                None => loose.push(word),
+            }
+            proof! {
+                lemma_words_step(all, of.rules@, k as int);
+                assert forall|n: int| 0 <= n < named@.len() implies ((#[trigger] named@[n]) is Some
+                    <==> start[n] is Some || is_among(all, of.rules@.take(k + 1), n)) by {
+                    assert(so_far[n] is Some <==> start[n] is Some || is_among(
+                        all,
+                        of.rules@.take(k as int),
+                        n,
+                    ));
+                }
+            }
+            k += 1;
+        }
+        proof! { assert(of.rules@.take(k as int) =~= of.rules@); }
+    }
+
+    /// The words by which `main` has rows beside those of the mains: for each rule that
+    /// `generate` adds, in the order of the documents, a word that names it, and then each word
+    /// that no rule has of the correlations whose `generate` counts.
+    #[verus_spec(r =>
+        requires
+            forall|i: int| 0 <= i < mains@.len() ==> #[trigger] mains@[i] < self.documents().len(),
+        ensures
+            is_raise(
+                self.documents(),
+                mains@.map_values(|n: usize| n as int),
+                r@,
+            ),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most are its proof")]
+    pub(super) fn raised(&self, mains: &[usize]) -> Vec<&'r Word> {
+        proof_decl! {
+            let ghost all = self.documents();
+            let ghost starts = mains@.map_values(|n: usize| n as int);
+        }
+        let reached = self.reached_from(mains);
+        // Of each document, a word of a correlation with `generate` that names it.
+        let mut named: Vec<Option<&'r Word>> = nones(self.all.len());
+        let mut loose: Vec<&'r Word> = Vec::new();
+        let mut m = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all == self.documents(),
+                starts == mains@.map_values(|n: usize| n as int),
+                m <= all.len(),
+                self.all@.len() == all.len(),
+                reached@.len() == all.len(),
+                forall|i: int|
+                    0 <= i < reached@.len() ==> (#[trigger] reached@[i] <==> is_reached(
+                        all,
+                        starts,
+                        i,
+                    )),
+                named@.len() == all.len(),
+                are_words(all, named@),
+                are_unnamed(all, loose@),
+                forall|n: int|
+                    0 <= n < named@.len() ==> ((#[trigger] named@[n]) is Some <==> is_generated(
+                        all,
+                        starts,
+                        m as int,
+                        n,
+                    )),
+                loose@.len() == without_a_rule(all, starts, m as nat),
+            decreases all.len() - m,
+        ))]
+        while m < self.all.len() {
+            proof_decl! { let ghost so_far = named@; }
+            let generating = if reached[m] { self.generating(m) } else { None };
+            proof! { lemma_generates(all, starts, m as int); }
+            if let Some(of) = generating {
+                self.words_of(of, &mut named, &mut loose);
+            }
+            proof! {
+                assert forall|n: int| 0 <= n < named@.len() implies ((#[trigger] named@[n]) is Some
+                    <==> is_generated(all, starts, m + 1, n)) by {
+                    lemma_generated_step(all, starts, m as int, n);
+                    assert(so_far[n] is Some <==> is_generated(all, starts, m as int, n));
+                }
+            }
+            m += 1;
+        }
+        // A main has its rows already.
+        let mut i = 0;
+        proof_decl! { let ghost of_all = named@; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all == self.documents(),
+                forall|j: int| 0 <= j < mains@.len() ==> #[trigger] mains@[j] < all.len(),
+                starts == mains@.map_values(|n: usize| n as int),
+                i <= mains@.len(),
+                named@.len() == all.len(),
+                of_all.len() == all.len(),
+                are_words(all, named@),
+                forall|n: int|
+                    0 <= n < named@.len() ==> #[trigger] named@[n] == if starts.take(
+                        i as int,
+                    ).contains(n) {
+                        None
+                    } else {
+                        of_all[n]
+                    },
+            decreases mains@.len() - i,
+        ))]
+        while i < mains.len() {
+            named[mains[i]] = None;
+            proof! {
+                assert(starts.take(i + 1) =~= starts.take(i as int).push(mains@[i as int] as int));
+                assert forall|n: int| #[trigger]
+                    starts.take(i + 1).contains(n) <==> starts.take(i as int).contains(n) || n
+                        == mains@[i as int] by {
+                    lemma_contains_push(starts.take(i as int), mains@[i as int] as int, n);
+                }
+            }
+            i += 1;
+        }
+        proof! { assert(starts.take(i as int) =~= starts); }
+        let mut found: Vec<&'r Word> = Vec::new();
+        let mut n = 0;
+        proof_decl! { let ghost mut raised = Seq::<int>::empty(); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all == self.documents(),
+                n <= named@.len(),
+                named@.len() == all.len(),
+                are_words(all, named@),
+                found@.len() == raised.len(),
+                are_listed_rules(named@, raised, n as int),
+                forall|j: int|
+                    0 <= j < found@.len() ==> find_from(all, (#[trigger] found@[j]).text@, 0) == Some(
+                        raised[j],
+                    ),
+            decreases named@.len() - n,
+        ))]
+        while n < named.len() {
+            proof_decl! { let ghost before = raised; }
+            if let Some(word) = named[n] {
+                found.push(word);
+                proof! { raised = raised.push(n as int); }
+            }
+            proof! { lemma_rules_step(named@, before, raised, n as int); }
+            n += 1;
+        }
+        proof_decl! { let ghost (rules, others) = (found@, loose@); }
+        found.append(&mut loose);
+        proof! {
+            lemma_is_raise(all, starts, of_all, named@, raised, rules, others);
+            assert(found@ =~= rules + others);
+        }
+        found
+    }
+
+    /// The correlation that a document is, where it says `generate`.
+    #[verus_spec(r =>
+        requires
+            n < self.documents().len(),
+        ensures
+            match r {
+                Some(of) => self.documents()[n as int].action is None && correlation_at(
+                    self.documents(),
+                    n as int,
+                ) == Some(*of) && of.generate,
+                None => !(self.documents()[n as int].action is None && (correlation_at(
+                    self.documents(),
+                    n as int,
+                ) matches Some(of) && of.generate)),
+            },
+    )]
+    fn generating(&self, n: usize) -> Option<&'r Correlation> {
+        let (document, _) = self.document(n)?;
+        match &document.what {
+            What::Correlation(of) if document.action.is_none() && of.generate => Some(of),
+            _ => None,
+        }
+    }
+
     /// Whether what a correlation names is one itself.
     #[verus_spec(r =>
         ensures
@@ -821,6 +1118,357 @@ impl<'r> Names<'r> {
 }
 
 verus! {
+
+/// Whether the words for `main` are those of the rules that `generate` adds to the mains, one for
+/// each in their order, and then those that no rule has.
+pub(super) open spec fn is_raise(all: Seq<Document>, mains: Seq<int>, words: Seq<&Word>) -> bool {
+    exists|raised: Seq<int>| #[trigger]
+        are_raised(all, mains, raised) && words.len() == raised.len() + without_a_rule(
+            all,
+            mains,
+            all.len(),
+        ) && (forall|i: int|
+            0 <= i < words.len() ==> find_from(all, (#[trigger] words[i]).text@, 0) == if i
+                < raised.len() {
+                Some(raised[i])
+            } else {
+                None
+            })
+}
+
+/// Whether some path leads from a main to a document.
+spec fn is_reached(all: Seq<Document>, mains: Seq<int>, m: int) -> bool {
+    exists|path: Seq<int>| #[trigger]
+        is_path(all, path) && path.len() > 0 && mains.contains(path[0]) && path.last() == m
+}
+
+/// Whether a correlation before `upto` whose `generate` counts names a document.
+spec fn is_generated(all: Seq<Document>, mains: Seq<int>, upto: int, n: int) -> bool {
+    exists|m: int| #[trigger] generates(all, mains, m) && m < upto && names(all, m, n)
+}
+
+/// Whether one of some words is of a document.
+spec fn is_among(all: Seq<Document>, words: Seq<Word>, n: int) -> bool {
+    exists|k: int| 0 <= k < words.len() && find_from(all, (#[trigger] words[k]).text@, 0) == Some(n)
+}
+
+/// Whether each word that is kept by a document is of it.
+spec fn are_words(all: Seq<Document>, named: Seq<Option<&Word>>) -> bool {
+    forall|n: int|
+        0 <= n < named.len() ==> (#[trigger] named[n] matches Some(word) ==> find_from(
+            all,
+            word.text@,
+            0,
+        ) == Some(n))
+}
+
+/// Whether no rule has any of some words.
+spec fn are_unnamed(all: Seq<Document>, words: Seq<&Word>) -> bool {
+    forall|i: int| 0 <= i < words.len() ==> find_from(all, (#[trigger] words[i]).text@, 0) is None
+}
+
+/// One word more of a list.
+proof fn lemma_words_step(all: Seq<Document>, words: Seq<Word>, k: int)
+    requires
+        0 <= k < words.len(),
+    ensures
+        forall|n: int| #[trigger]
+            is_among(all, words.take(k + 1), n) <==> is_among(all, words.take(k), n) || find_from(
+                all,
+                words[k].text@,
+                0,
+            ) == Some(n),
+        words.take(k + 1).filter(has_no_rule(all)).len() == words.take(k).filter(
+            has_no_rule(all),
+        ).len() + if find_from(all, words[k].text@, 0) is None {
+            1nat
+        } else {
+            0nat
+        },
+{
+    let (less, more) = (words.take(k), words.take(k + 1));
+    assert(more =~= less.push(words[k]));
+    less.lemma_filter_push(words[k], has_no_rule(all));
+    assert forall|n: int| #[trigger]
+        is_among(all, more, n) <==> is_among(all, less, n) || find_from(all, words[k].text@, 0)
+            == Some(n) by {
+        if is_among(all, more, n) {
+            let j = choose|j: int|
+                0 <= j < more.len() && find_from(all, (#[trigger] more[j]).text@, 0) == Some(n);
+            if j < k {
+                assert(less[j] == more[j]);
+            }
+        }
+        if is_among(all, less, n) {
+            let j = choose|j: int|
+                0 <= j < less.len() && find_from(all, (#[trigger] less[j]).text@, 0) == Some(n);
+            assert(more[j] == less[j]);
+        }
+        if find_from(all, words[k].text@, 0) == Some(n) {
+            assert(more[k] == words[k]);
+        }
+    }
+}
+
+/// What the `generate` of a document that is reached, or is not, says.
+proof fn lemma_generates(all: Seq<Document>, mains: Seq<int>, m: int)
+    ensures
+        generates(all, mains, m) <==> is_reached(all, mains, m) && all[m].action is None && (
+        correlation_at(all, m) matches Some(of) && of.generate),
+{
+}
+
+/// One document more adds what it names, where its `generate` counts.
+proof fn lemma_generated_step(all: Seq<Document>, mains: Seq<int>, m: int, n: int)
+    ensures
+        is_generated(all, mains, m + 1, n) <==> is_generated(all, mains, m, n) || generates(
+            all,
+            mains,
+            m,
+        ) && (correlation_at(all, m) matches Some(of) && is_among(all, of.rules@, n)),
+{
+    if is_generated(all, mains, m + 1, n) {
+        let j = choose|j: int| #[trigger] generates(all, mains, j) && j < m + 1 && names(all, j, n);
+        if j < m {
+            assert(is_generated(all, mains, m, n));
+        }
+    }
+    if is_generated(all, mains, m, n) {
+        let j = choose|j: int| #[trigger] generates(all, mains, j) && j < m && names(all, j, n);
+        assert(generates(all, mains, j));
+    }
+    if generates(all, mains, m) && (correlation_at(all, m) matches Some(of) && is_among(
+        all,
+        of.rules@,
+        n,
+    )) {
+        assert(names(all, m, n));
+    }
+}
+
+/// What is reached after one walk more.
+proof fn lemma_reached_more(
+    all: Seq<Document>,
+    mains: Seq<int>,
+    before: Seq<bool>,
+    after: Seq<bool>,
+    from: int,
+)
+    requires
+        mains.contains(from),
+        before.len() == after.len(),
+        forall|m: int|
+            0 <= m < before.len() && #[trigger] before[m] ==> exists|from: int|
+                mains.contains(from) && #[trigger] reaches(all, from, m),
+        forall|i: int|
+            0 <= i < after.len() && #[trigger] after[i] ==> before[i] || reaches(all, from, i),
+    ensures
+        forall|m: int|
+            0 <= m < after.len() && #[trigger] after[m] ==> exists|from: int|
+                mains.contains(from) && #[trigger] reaches(all, from, m),
+{
+    assert forall|m: int| 0 <= m < after.len() && #[trigger] after[m] implies exists|way: int|
+        mains.contains(way) && #[trigger] reaches(all, way, m) by {
+        if before[m] {
+            let way = choose|way: int| mains.contains(way) && #[trigger] reaches(all, way, m);
+            assert(reaches(all, way, m));
+        } else {
+            assert(reaches(all, from, m));
+        }
+    }
+}
+
+/// Marks that are closed, have the mains and nothing they do not reach are those of the paths from
+/// them.
+proof fn lemma_reached_all(all: Seq<Document>, mains: Seq<usize>, reached: Seq<bool>)
+    requires
+        reached.len() == all.len(),
+        is_closed(all, reached),
+        forall|j: int| 0 <= j < mains.len() ==> #[trigger] mains[j] < all.len(),
+        forall|j: int| 0 <= j < mains.len() ==> reached[#[trigger] mains[j] as int],
+        forall|m: int|
+            0 <= m < reached.len() && #[trigger] reached[m] ==> exists|from: int|
+                mains.map_values(|n: usize| n as int).contains(from) && #[trigger] reaches(
+                    all,
+                    from,
+                    m,
+                ),
+    ensures
+        forall|m: int|
+            0 <= m < reached.len() ==> (#[trigger] reached[m] <==> is_reached(
+                all,
+                mains.map_values(|n: usize| n as int),
+                m,
+            )),
+{
+    let starts = mains.map_values(|n: usize| n as int);
+    assert forall|m: int| 0 <= m < reached.len() implies (#[trigger] reached[m] <==> is_reached(
+        all,
+        starts,
+        m,
+    )) by {
+        if reached[m] {
+            let from = choose|from: int| starts.contains(from) && #[trigger] reaches(all, from, m);
+            lemma_path_of(all, from, m);
+        }
+        if is_reached(all, starts, m) {
+            let path = choose|path: Seq<int>| #[trigger]
+                is_path(all, path) && path.len() > 0 && starts.contains(path[0]) && path.last()
+                    == m;
+            let j = choose|j: int| 0 <= j < starts.len() && starts[j] == path[0];
+            assert(reached[mains[j] as int]);
+            lemma_closed_path(all, reached, path);
+        }
+    }
+}
+
+proof fn lemma_contains_push(list: Seq<int>, one: int, n: int)
+    ensures
+        list.push(one).contains(n) <==> list.contains(n) || n == one,
+{
+    if list.contains(n) {
+        let k = choose|k: int| 0 <= k < list.len() && list[k] == n;
+        assert(list.push(one)[k] == n);
+    }
+    if n == one {
+        assert(list.push(one)[list.len() as int] == n);
+    }
+}
+
+/// Whether a list has the documents below `n` that a word is kept by, each once and in their
+/// order.
+spec fn are_listed_rules(named: Seq<Option<&Word>>, list: Seq<int>, n: int) -> bool {
+    &&& forall|i: int, j: int| 0 <= i < j < list.len() ==> #[trigger] list[i] < #[trigger] list[j]
+    &&& forall|i: int| 0 <= i < list.len() ==> 0 <= #[trigger] list[i] < n && named[list[i]] is Some
+    &&& forall|m: int| 0 <= m < n && (#[trigger] named[m]) is Some ==> list.contains(m)
+}
+
+proof fn lemma_rules_step(named: Seq<Option<&Word>>, list: Seq<int>, after: Seq<int>, n: int)
+    requires
+        are_listed_rules(named, list, n),
+        0 <= n < named.len(),
+        after == if named[n] is Some {
+            list.push(n)
+        } else {
+            list
+        },
+    ensures
+        are_listed_rules(named, after, n + 1),
+{
+    assert forall|i: int, j: int| 0 <= i < j < after.len() implies #[trigger] after[i]
+        < #[trigger] after[j] by {
+        assert(after[i] == list[i]);
+        if j < list.len() {
+            assert(after[j] == list[j]);
+        }
+    }
+    assert forall|i: int| 0 <= i < after.len() implies 0 <= #[trigger] after[i] < n + 1
+        && named[after[i]] is Some by {
+        if i < list.len() {
+            assert(after[i] == list[i]);
+        }
+    }
+    assert forall|m: int| 0 <= m < n + 1 && (#[trigger] named[m]) is Some implies after.contains(
+        m,
+    ) by {
+        if m < n {
+            assert(list.contains(m));
+        }
+        if named[n] is Some {
+            lemma_contains_push(list, n, m);
+        }
+    }
+}
+
+/// The words kept by the documents that are no mains, and those apart, are those of [`is_raise`].
+proof fn lemma_is_raise(
+    all: Seq<Document>,
+    mains: Seq<int>,
+    of_all: Seq<Option<&Word>>,
+    named: Seq<Option<&Word>>,
+    raised: Seq<int>,
+    rules: Seq<&Word>,
+    others: Seq<&Word>,
+)
+    requires
+        of_all.len() == all.len(),
+        named.len() == all.len(),
+        forall|n: int|
+            0 <= n < of_all.len() ==> ((#[trigger] of_all[n]) is Some <==> is_generated(
+                all,
+                mains,
+                all.len() as int,
+                n,
+            )),
+        forall|n: int|
+            0 <= n < named.len() ==> #[trigger] named[n] == if mains.contains(n) {
+                None
+            } else {
+                of_all[n]
+            },
+        are_listed_rules(named, raised, named.len() as int),
+        rules.len() == raised.len(),
+        forall|j: int|
+            0 <= j < rules.len() ==> find_from(all, (#[trigger] rules[j]).text@, 0) == Some(
+                raised[j],
+            ),
+        are_unnamed(all, others),
+        others.len() == without_a_rule(all, mains, all.len()),
+    ensures
+        is_raise(all, mains, rules + others),
+{
+    assert forall|i: int| 0 <= i < raised.len() implies !mains.contains(#[trigger] raised[i])
+        && exists|m: int| #[trigger] generates(all, mains, m) && names(all, m, raised[i]) by {
+        let n = raised[i];
+        assert(named[n] is Some);
+        assert(of_all[n] is Some);
+        assert(is_generated(all, mains, all.len() as int, n));
+    }
+    assert forall|m: int, n: int| #[trigger]
+        generates(all, mains, m) && #[trigger] names(all, m, n) && !mains.contains(
+            n,
+        ) implies raised.contains(n) by {
+        lemma_named_is_one(all, mains, m, n);
+        assert(is_generated(all, mains, all.len() as int, n));
+        assert(named[n] == of_all[n]);
+    }
+    assert(are_raised(all, mains, raised));
+    let words = rules + others;
+    assert forall|i: int| 0 <= i < words.len() implies find_from(
+        all,
+        (#[trigger] words[i]).text@,
+        0,
+    ) == if i < raised.len() {
+        Some(raised[i])
+    } else {
+        None
+    } by {
+        if i < raised.len() {
+            assert(words[i] == rules[i]);
+        } else {
+            assert(words[i] == others[i - raised.len()]);
+        }
+    }
+}
+
+/// What a correlation whose `generate` counts names is a document, and so is the correlation.
+proof fn lemma_named_is_one(all: Seq<Document>, mains: Seq<int>, m: int, n: int)
+    requires
+        generates(all, mains, m),
+        names(all, m, n),
+    ensures
+        0 <= m < all.len(),
+        0 <= n < all.len(),
+{
+    lemma_generates(all, mains, m);
+    let path = choose|path: Seq<int>| #[trigger]
+        is_path(all, path) && path.len() > 0 && mains.contains(path[0]) && path.last() == m;
+    assert(0 <= path[path.len() - 1] < all.len());
+    let of = correlation_at(all, m)->0;
+    let k = choose|k: int|
+        0 <= k < of.rules@.len() && find_from(all, (#[trigger] of.rules@[k]).text@, 0) == Some(n);
+    lemma_find_from(all, of.rules@[k].text@, 0);
+}
 
 /// The documents without the names of their files.
 pub(super) open spec fn bodies(all: Seq<(&Document, Option<&str>)>) -> Seq<Document> {

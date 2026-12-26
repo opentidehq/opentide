@@ -1693,6 +1693,80 @@ detection:
 
 {"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"inputs":[{"at":[24,132],"input":{"aggs":[{"agg":"distinct","name":"sigma::count::1::fixed","of":{"field":"$id"}}],"frame":"all","input":{"aggs":[{"agg":"distinct","name":"sigma::count::1","of":{"field":"$id"}}],"frame":{"edges":{"id":"sigma:edge","open":["[]","(]"],"reason":"Sigma does not say whether two events exactly a `timespan` apart are in one time frame."},"of":{"field":"$time"},"span":["-1m","0s"]},"input":{"input":{"node":"ref","plan":"rule::r"},"node":"map","set":[["sigma::by::u",{"id":"sigma:key_case","open":[{"args":[{"field":"u"}],"call":"cast","to":"string"},{"args":[{"args":[{"field":"u"}],"call":"cast","to":"string"}],"call":"lower","case":"ascii"}],"reason":"Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."}]]},"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"window","order":[],"partition":[{"field":"sigma::by::u"}]},"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"window","order":[],"partition":[{"field":"sigma::by::u"},{"args":[{"field":"$time"}],"call":"bin","width":"1m"}]},"node":"filter","where":{"at":[111,132],"id":"sigma:time_frame","open":[{"missing":"unknown","op":"ge","test":{"field":"sigma::count::1"},"values":[{"const":2}]},{"missing":"unknown","op":"ge","test":{"field":"sigma::count::1::fixed"},"values":[{"const":2}]}],"reason":"The specification counts events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."}},{"node":"ref","plan":"rule::r"}],"node":"union"},"rule::r":{"at":[230,231],"input":{"at":[154,191],"name":"t::c::*","node":"source"},"node":"filter","where":{"as":"string","at":[212,216],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[230,231],"definition":"query","name":"s"}]}}},"profile":"sigma/1"}
 
+## generate in a correlation that another names raises its rules' rows
+title: c
+correlation:
+  type: temporal
+  rules:
+    - inner
+  group-by:
+    - u
+  timespan: 1m
+---
+title: inner
+name: inner
+generate: true
+correlation:
+  type: event_count
+  rules:
+    - r
+  group-by:
+    - u
+  timespan: 1m
+  condition:
+    gte: 2
+---
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f: a
+  condition: s
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"inputs":[{"at":[9,94],"edge":{"id":"sigma:edge","open":["stays","splits"],"reason":"Sigma does not say whether two events exactly a `timespan` apart are in one time frame."},"in_order":false,"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"sequence","order":[{"by":{"field":"sigma::time"},"dir":"asc","missing":"last"}],"pick":{"id":"sigma:occurrences","open":["every","one"],"reason":"Sigma does not say whether a `temporal` correlation gives every combination of events, or one for each group."},"reuse":true,"steps":[{"by":[{"field":"sigma::by::u"}],"input":{"input":{"node":"ref","plan":"rule::inner"},"node":"map","set":[["sigma::by::u",{"id":"sigma:key_case","open":[{"args":[{"field":"sigma::by::u"}],"call":"cast","to":"string"},{"args":[{"args":[{"field":"sigma::by::u"}],"call":"cast","to":"string"}],"call":"lower","case":"ascii"}],"reason":"Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."}],["sigma::rule",{"const":0}],["sigma::time",{"id":"sigma:nested_time","open":[{"field":"sigma::last"},{"field":"sigma::first"}],"reason":"Sigma does not say when a correlation that another one names has happened: at its first event or at its last."}]]},"name":"1"}],"ties":"together","within":"1m"},{"node":"ref","plan":"rule::r"}],"node":"union"},"rule::inner":{"at":[139,247],"input":{"input":{"aggs":[{"agg":"distinct","name":"sigma::count::1::fixed","of":{"field":"$id"}},{"agg":"min","name":"sigma::first::fixed","of":{"field":"$time"}}],"frame":"all","input":{"aggs":[{"agg":"distinct","name":"sigma::count::1","of":{"field":"$id"}},{"agg":"min","name":"sigma::first","of":{"field":"$time"}}],"frame":{"edges":{"id":"sigma:edge","open":["[]","(]"],"reason":"Sigma does not say whether two events exactly a `timespan` apart are in one time frame."},"of":{"field":"$time"},"span":["-1m","0s"]},"input":{"input":{"node":"ref","plan":"rule::r"},"node":"map","set":[["sigma::by::u",{"id":"sigma:key_case","open":[{"args":[{"field":"u"}],"call":"cast","to":"string"},{"args":[{"args":[{"field":"u"}],"call":"cast","to":"string"}],"call":"lower","case":"ascii"}],"reason":"Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."}]]},"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"window","order":[],"partition":[{"field":"sigma::by::u"}]},"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"window","order":[],"partition":[{"field":"sigma::by::u"},{"args":[{"field":"$time"}],"call":"bin","width":"1m"}]},"node":"map","set":[["sigma::first",{"id":"sigma:time_frame","open":[{"field":"sigma::first"},{"field":"sigma::first::fixed"}],"reason":"The specification counts events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."}],["sigma::last",{"field":"$time"}]]},"node":"filter","where":{"at":[226,247],"id":"sigma:time_frame","open":[{"missing":"unknown","op":"ge","test":{"field":"sigma::count::1"},"values":[{"const":2}]},{"missing":"unknown","op":"ge","test":{"field":"sigma::count::1::fixed"},"values":[{"const":2}]}],"reason":"The specification counts events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."}},"rule::r":{"at":[345,346],"input":{"at":[269,306],"name":"t::c::*","node":"source"},"node":"filter","where":{"as":"string","at":[327,331],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[345,346],"definition":"query","name":"s"}]}}},"profile":"sigma/1"}
+
+## a rule that two correlations with generate name is raised once
+title: c
+name: c
+generate: true
+correlation:
+  type: event_count
+  rules:
+    - r
+  group-by:
+    - u
+  timespan: 1m
+  condition:
+    gte: 2
+---
+title: d
+name: d
+generate: true
+correlation:
+  type: event_count
+  rules:
+    - r
+  group-by:
+    - u
+  timespan: 1m
+  condition:
+    gte: 2
+---
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f: a
+  condition: s
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"inputs":[{"at":[32,140],"input":{"aggs":[{"agg":"distinct","name":"sigma::count::1::fixed","of":{"field":"$id"}}],"frame":"all","input":{"aggs":[{"agg":"distinct","name":"sigma::count::1","of":{"field":"$id"}}],"frame":{"edges":{"id":"sigma:edge","open":["[]","(]"],"reason":"Sigma does not say whether two events exactly a `timespan` apart are in one time frame."},"of":{"field":"$time"},"span":["-1m","0s"]},"input":{"input":{"node":"ref","plan":"rule::r"},"node":"map","set":[["sigma::by::u",{"id":"sigma:key_case","open":[{"args":[{"field":"u"}],"call":"cast","to":"string"},{"args":[{"args":[{"field":"u"}],"call":"cast","to":"string"}],"call":"lower","case":"ascii"}],"reason":"Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."}]]},"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"window","order":[],"partition":[{"field":"sigma::by::u"}]},"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"window","order":[],"partition":[{"field":"sigma::by::u"},{"args":[{"field":"$time"}],"call":"bin","width":"1m"}]},"node":"filter","where":{"at":[119,140],"id":"sigma:time_frame","open":[{"missing":"unknown","op":"ge","test":{"field":"sigma::count::1"},"values":[{"const":2}]},{"missing":"unknown","op":"ge","test":{"field":"sigma::count::1::fixed"},"values":[{"const":2}]}],"reason":"The specification counts events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."}},{"at":[177,285],"input":{"aggs":[{"agg":"distinct","name":"sigma::count::1::fixed","of":{"field":"$id"}}],"frame":"all","input":{"aggs":[{"agg":"distinct","name":"sigma::count::1","of":{"field":"$id"}}],"frame":{"edges":{"id":"sigma:edge","open":["[]","(]"],"reason":"Sigma does not say whether two events exactly a `timespan` apart are in one time frame."},"of":{"field":"$time"},"span":["-1m","0s"]},"input":{"input":{"node":"ref","plan":"rule::r"},"node":"map","set":[["sigma::by::u",{"id":"sigma:key_case","open":[{"args":[{"field":"u"}],"call":"cast","to":"string"},{"args":[{"args":[{"field":"u"}],"call":"cast","to":"string"}],"call":"lower","case":"ascii"}],"reason":"Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."}]]},"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"window","order":[],"partition":[{"field":"sigma::by::u"}]},"missing_key":{"id":"sigma:missing_key","open":["drop","same"],"reason":"Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."},"node":"window","order":[],"partition":[{"field":"sigma::by::u"},{"args":[{"field":"$time"}],"call":"bin","width":"1m"}]},"node":"filter","where":{"at":[264,285],"id":"sigma:time_frame","open":[{"missing":"unknown","op":"ge","test":{"field":"sigma::count::1"},"values":[{"const":2}]},{"missing":"unknown","op":"ge","test":{"field":"sigma::count::1::fixed"},"values":[{"const":2}]}],"reason":"The specification counts events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."}},{"node":"ref","plan":"rule::r"}],"node":"union"},"rule::r":{"at":[383,384],"input":{"at":[307,344],"name":"t::c::*","node":"source"},"node":"filter","where":{"as":"string","at":[365,369],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[383,384],"definition":"query","name":"s"}]}}},"profile":"sigma/1"}
+
 ## a correlation of a correlation, by name
 title: c
 correlation:

@@ -1,5 +1,6 @@
-//! What a file of Sigma rules, correlations and filters is lowered to: which rule a name is of, the
-//! rules that nobody names, and that the module has a plan for each rule that says what the rule
+//! What a file of Sigma rules, correlations and filters is lowered to: which rule a name is of,
+//! which rules have their rows in `main` (those that nobody names, and those that a correlation
+//! with `generate` names), and that the module has a plan for each rule that says what the rule
 //! means (`detection`, `correlation`), where a correlation reads the plans of the rules it names.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -227,34 +228,6 @@ pub(super) open spec fn is_lowered(
     }
 }
 
-/// Whether a plan has what a rule of the file finds, and what the rules find that it names, where
-/// it says that those raise alerts of their own (`generate`).
-pub(super) open spec fn raises(
-    all: Seq<Document>,
-    dialect: Dialect,
-    named: Named,
-    n: int,
-    p: means::Plan,
-) -> bool {
-    match correlation_at(all, n) {
-        Some(of) if all[n].action is None && of.generate => {
-            p matches means::Plan::Union { inputs, tag } && tag is None && {
-                &&& inputs.len() == of.rules@.len() + 1
-                &&& is_lowered(all, dialect, named, seq![n], n, false, inputs[0])
-                &&& forall|k: int|
-                    0 <= k < of.rules@.len() ==> stands_for(
-                        all,
-                        named,
-                        Seq::empty(),
-                        (#[trigger] of.rules@[k]).text@,
-                        inputs[k + 1],
-                    )
-            }
-        },
-        _ => is_lowered(all, dialect, named, seq![n], n, false, p),
-    }
-}
-
 /// Whether the plans with names are what their rules find, each made of those before it.
 pub(super) open spec fn are_lowered(
     all: Seq<Document>,
@@ -274,6 +247,79 @@ pub(super) open spec fn are_lowered(
         }
 }
 
+// ---- `main` ----
+//
+// The specification of correlation rules says of `generate` that it "defines if the rules referred
+// from the correlation rule should be converted as stand-alone rules or if only the correlation
+// query should be generated (default)". It says so of every correlation of a file, also of one that
+// another correlation names.
+/// Whether a document is a correlation whose `generate` counts: one of the mains, or one that they
+/// name, by way of however many.
+pub(super) open spec fn generates(all: Seq<Document>, mains: Seq<int>, m: int) -> bool {
+    &&& exists|path: Seq<int>| #[trigger]
+        is_path(all, path) && path.len() > 0 && mains.contains(path[0]) && path.last() == m
+    &&& all[m].action is None
+    &&& correlation_at(all, m) matches Some(of) && of.generate
+}
+
+/// Whether some rules are those whose rows `generate` adds to those of the mains: every rule that
+/// such a correlation names and that is no main, each once and in the order of the documents.
+pub(super) open spec fn are_raised(all: Seq<Document>, mains: Seq<int>, raised: Seq<int>) -> bool {
+    &&& forall|i: int, j: int|
+        0 <= i < j < raised.len() ==> #[trigger] raised[i] < #[trigger] raised[j]
+    &&& forall|i: int|
+        0 <= i < raised.len() ==> !mains.contains(#[trigger] raised[i]) && exists|m: int|
+         #[trigger]
+            generates(all, mains, m) && names(all, m, raised[i])
+    &&& forall|m: int, n: int| #[trigger]
+        generates(all, mains, m) && #[trigger] names(all, m, n) && !mains.contains(n)
+            ==> raised.contains(n)
+}
+
+/// Whether no rule has a word.
+pub(super) open spec fn has_no_rule(all: Seq<Document>) -> spec_fn(Word) -> bool {
+    |word: Word| find_from(all, word.text@, 0) is None
+}
+
+/// How many words no rule has, in the correlations among the first `n` documents whose `generate`
+/// counts.
+pub(super) open spec fn without_a_rule(all: Seq<Document>, mains: Seq<int>, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 {
+        0
+    } else {
+        without_a_rule(all, mains, (n - 1) as nat) + if generates(all, mains, n - 1) {
+            correlation_at(all, n - 1)->0.rules@.filter(has_no_rule(all)).len()
+        } else {
+            0
+        }
+    }
+}
+
+/// Whether a plan is the part of `main` at `i`. First come the mains, each with its own rows. Then
+/// the rules that `generate` adds, each with the rows of the one plan it has by name. Then, for
+/// each word of such a correlation that no rule has, a question.
+pub(super) open spec fn is_part(
+    all: Seq<Document>,
+    dialect: Dialect,
+    named: Named,
+    mains: Seq<int>,
+    raised: Seq<int>,
+    i: int,
+    p: means::Plan,
+) -> bool {
+    if i < mains.len() {
+        is_lowered(all, dialect, named, seq![mains[i]], mains[i], false, p)
+    } else if i < mains.len() + raised.len() {
+        exists|k: int|
+            0 <= k < named.len() && (#[trigger] named[k]).1 == raised[i - mains.len()] && p == (
+            means::Plan::Ref { plan: named[k].0 })
+    } else {
+        is_a_question(p)
+    }
+}
+
 /// Whether a module is what a file finds, with the files beside it.
 pub(super) open spec fn is_book(
     m: means::Module,
@@ -282,16 +328,17 @@ pub(super) open spec fn is_book(
     others: Seq<File>,
 ) -> bool {
     let all = all_documents(own, others);
-    exists|named: Named, mains: Seq<int>|
+    exists|named: Named, mains: Seq<int>, raised: Seq<int>|
         {
             &&& #[trigger] are_lowered(all, dialect, named, m.plans)
             &&& #[trigger] are_mains(all, own.documents@.len(), mains)
+            &&& #[trigger] are_raised(all, mains, raised)
             &&& mains.len() > 0
             &&& m.plans.contains_key("main"@)
             &&& joins(
                 m.plans["main"@],
-                mains.len(),
-                |i: int, one: means::Plan| raises(all, dialect, named, mains[i], one),
+                mains.len() + raised.len() + without_a_rule(all, mains, all.len()),
+                |i: int, one: means::Plan| is_part(all, dialect, named, mains, raised, i, one),
             )
         }
 }
