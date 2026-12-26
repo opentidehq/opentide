@@ -125,8 +125,7 @@ pub open spec fn settled(e: Expr) -> Settled
         } else {
             Settled::True
         },
-        Says::Or(of) => if exists|i: int|
-            0 <= i < of@.len() && settled(#[trigger] of@[i]) is True {
+        Says::Or(of) => if exists|i: int| 0 <= i < of@.len() && settled(#[trigger] of@[i]) is True {
             Settled::True
         } else if exists|i: int| 0 <= i < of@.len() && settled(#[trigger] of@[i]) is Unsaid {
             Settled::Unsaid
@@ -227,9 +226,23 @@ pub ghost struct Window {
 /// `n` places of a window, from its front or from its back.
 pub open spec fn narrowed(w: Window, front: bool, n: int) -> Window {
     if front {
-        Window { lo: w.lo, hi: if w.lo + n < w.hi { w.lo + n } else { w.hi } }
+        Window {
+            lo: w.lo,
+            hi: if w.lo + n < w.hi {
+                w.lo + n
+            } else {
+                w.hi
+            },
+        }
     } else {
-        Window { lo: if w.hi - n > w.lo { w.hi - n } else { w.lo }, hi: w.hi }
+        Window {
+            lo: if w.hi - n > w.lo {
+                w.hi - n
+            } else {
+                w.lo
+            },
+            hi: w.hi,
+        }
     }
 }
 
@@ -262,8 +275,16 @@ pub open spec fn pushed_in(w: Window, len: int) -> Window {
 
 /// The rows at the places of a window; a place with no row gives none.
 pub open spec fn taken(w: Window, line: Table) -> Table {
-    let lo = if w.lo < 0 { 0 } else { w.lo };
-    let hi = if w.hi > line.len() { line.len() as int } else { w.hi };
+    let lo = if w.lo < 0 {
+        0
+    } else {
+        w.lo
+    };
+    let hi = if w.hi > line.len() {
+        line.len() as int
+    } else {
+        w.hi
+    };
     if lo < hi {
         line.subrange(lo, hi)
     } else {
@@ -320,7 +341,9 @@ pub open spec fn asked_rows(env: Env, pipe: Pipe, before: Table, after: Fate<Tab
         #![trigger reply(env, ask)]
         {
             &&& ask.call.name == pipe.name@
-            &&& ask.args == pipe.args@.map_values(|a: opentide_eql::reading::Arg| Value::Str(a.text@))
+            &&& ask.args == pipe.args@.map_values(
+                |a: opentide_eql::reading::Arg| Value::Str(a.text@),
+            )
             &&& ask.inputs == seq![before]
             &&& after == said_of_all(reply(env, ask), seq![before])
         }
@@ -400,10 +423,8 @@ proof fn example_moved_back(line: Table)
     requires
         line.len() == 9,
     ensures
-        taken(
-            pushed_in(narrowed(narrowed(Window { lo: 0, hi: 20 }, false, 3), true, 1), 9),
-            line,
-        ) == line.subrange(8, 9),
+        taken(pushed_in(narrowed(narrowed(Window { lo: 0, hi: 20 }, false, 3), true, 1), 9), line)
+            == line.subrange(8, 9),
 {
 }
 
