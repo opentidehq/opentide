@@ -19,6 +19,7 @@ use super::alike::{
     lemma_outcomes_alike, lemma_passes_alike, lemma_sooner,
 };
 use super::{Passes, Todo};
+use crate::budget::Budget;
 #[cfg(verus_keep_ghost)]
 use super::{does, list_of, over, over_all, state_of};
 use crate::tree::Node;
@@ -35,10 +36,16 @@ const LEAST_EACH: u64 = 8;
 #[verus_verify]
 const MOST_EACH: u64 = 64;
 
-/// How many failures and how many shapes one memory keeps. Behind that no more
-/// is remembered, and the search goes on without.
+/// How many failures one memory keeps. Behind that no more is remembered, and
+/// the search goes on without.
 #[verus_verify]
-const MOST_KEPT: usize = 1 << 20;
+const MOST_KEPT: usize = 1 << 21;
+
+/// And how many shapes. A pattern that makes more, as repetitions of numbers of
+/// passes inside each other do, seldom comes back to one, and to look for each
+/// in a longer list takes longer than to try it.
+#[verus_verify]
+const MOST_SHAPES: usize = 1 << 16;
 
 /// In how many searches a memory may save nothing before it is given up. Some
 /// patterns never come to the same place with the same left to do from two
@@ -96,7 +103,7 @@ enum Worth {
     Nothing(u32),
     /// It saved one.
     Saving,
-    /// It is given up.
+    /// It is given up: it saved none in many, or there was no room for it.
     GivenUp,
 }
 
@@ -118,6 +125,8 @@ pub(crate) struct Memory {
     /// The shapes, and the places from which they lead nowhere.
     failed: Vec<(usize, usize)>,
     failed_by: Index,
+    /// The bytes it has of the room that a budget leaves for memories.
+    room: u64,
 }
 
 verus! {
@@ -723,7 +732,10 @@ fn hash_of(shape: Shape, rest: Option<usize>) -> u64 {
         Shape::Pass(p) => of_passes(mixed(on, 4), p),
         Shape::After(p) => of_passes(mixed(on, 5), p),
         Shape::Meets(i, at) => mixed(mixed(mixed(on, 6), i as u64), at as u64),
-        Shape::Numbers(_, _, _, many) => mixed(mixed(on, 7), many as u64),
+        Shape::Numbers(low, high, wide, many) => {
+            let on = mixed(mixed(mixed(on, 7), low), high);
+            mixed(mixed(on, wide as u64), many as u64)
+        }
     }
 }
 
@@ -735,7 +747,10 @@ fn of_passes(on: u64, p: Passes) -> u64 {
         None => u64::MAX,
     };
     let on = mixed(mixed(on, p.of as u64), u64::from(p.least));
-    mixed(mixed(on, most), if p.later { 1 } else { 0 })
+    let ways = (if p.later { 1 } else { 0 })
+        + (if p.lazy { 2 } else { 0 })
+        + (if p.once { 4 } else { 0 });
+    mixed(mixed(on, most), ways)
 }
 
 /// Whether a pattern has no back reference.
@@ -857,6 +872,7 @@ impl Memory {
             shapes_by: Index::new(),
             failed: Vec::new(),
             failed_by: Index::new(),
+            room: 0,
         }
     }
 
@@ -966,12 +982,61 @@ impl Memory {
             self.worth = Worth::Nothing(idle + 1);
             return;
         }
+        self.give_up();
+    }
+
+    /// Keeps nothing, and does not remember again.
+    #[verus_spec(
+        ensures
+            !final(self).remembers(),
+            final(self).knows_free() == old(self).knows_free(),
+            forall|of: Seq<Node>, s: Text, w: Want|
+                old(self).is_right(of, s, w) ==> #[trigger] final(self).is_right(of, s, w),
+    )]
+    fn give_up(&mut self) {
         self.on = false;
         self.worth = Worth::GivenUp;
         self.shapes = Vec::new();
         self.shapes_by = Index::new();
         self.failed = Vec::new();
         self.failed_by = Index::new();
+    }
+
+    /// Takes room for this many bytes in all, 1 KB at least at a time. Where
+    /// there is none it is given up: the search then goes on without it, as one
+    /// that never remembered, and has the same answer.
+    #[verus_spec(
+        ensures
+            final(self).remembers() ==> old(self).remembers() && is_more(*old(self), *final(self)),
+            final(self).knows_free() == old(self).knows_free(),
+            forall|of: Seq<Node>, s: Text, w: Want|
+                old(self).is_right(of, s, w) ==> #[trigger] final(self).is_right(of, s, w),
+    )]
+    pub(super) fn takes(&mut self, bytes: u64, budget: &Budget) {
+        let more = bytes.saturating_sub(self.room);
+        if more < 1024 {
+            return;
+        }
+        if budget.remember(more) {
+            self.room = bytes;
+            return;
+        }
+        self.rests(budget);
+        self.give_up();
+    }
+
+    /// Gives its room back, as a search does when it ends: another place of the
+    /// text takes it again.
+    #[verus_spec(
+        ensures
+            is_more(*old(self), *final(self)),
+            final(self).remembers() == old(self).remembers(),
+            forall|of: Seq<Node>, s: Text, w: Want|
+                old(self).is_right(of, s, w) ==> #[trigger] final(self).is_right(of, s, w),
+    )]
+    pub(super) fn rests(&mut self, budget: &Budget) {
+        budget.forget(self.room);
+        self.room = 0;
     }
 
     /// The number of a shape before another, which it gets when it has none.
@@ -1011,7 +1076,7 @@ impl Memory {
             at = next;
         }
         let at = self.shapes.len();
-        if at >= MOST_KEPT {
+        if at >= MOST_SHAPES {
             return None;
         }
         self.shapes.push((shape, rest));
@@ -1180,6 +1245,10 @@ mod tests {
     use opentide_semantics::words::{Case, Dialect};
     use serde_json::Value as Json;
 
+    use super::{FAILURE_BYTES, Memory, SHAPE_BYTES, Tag};
+    use crate::budget::{Budget, MOST_REMEMBERED};
+    use crate::leads::{Stand, Todo, Wants, search_with};
+    use crate::pattern::needed;
     use crate::{Ended, Lacks, Sought, Spans, find_matches};
 
     thread_local! {
@@ -1334,5 +1403,129 @@ mod tests {
                 same(of, text);
             }
         }
+    }
+
+    /// Whether `(?:a|a)*b` is found in so many `a`, with this budget: without a
+    /// memory, the search tries each way to pass over them.
+    fn tried(memory: &mut Memory, budget: &Budget, length: usize) -> Result<bool, ()> {
+        let read = Budget::new(1_000);
+        let of = needed(
+            Dialect::Pcre,
+            "(?:a|a)*b",
+            "",
+            Case::Exact,
+            Asks::Part,
+            &read,
+        )
+        .map_err(|_| ())?;
+        let st = Stand {
+            at: 0,
+            groups: Vec::new(),
+        };
+        search_with(
+            &of.nodes,
+            &vec!['a'; length],
+            Todo::Node(of.root),
+            st,
+            Wants::Any,
+            of.root,
+            9,
+            budget,
+            memory,
+        )
+        .map(|found| found.is_some())
+        .map_err(|_| ())
+    }
+
+    #[test]
+    fn a_search_with_no_room_to_remember_goes_on_without() {
+        // Without a memory no number of steps is enough for forty `a`.
+        let budget = Budget::new(100_000);
+        let mut memory = Memory::of(true, 0);
+        assert_eq!(tried(&mut memory, &budget, 1_000), Ok(false));
+        assert!(memory.is_on());
+        // It gives its room back, all but nothing: the whole of it is free.
+        assert!(memory.bytes() > 1_024);
+        assert!(budget.remember(MOST_REMEMBERED));
+
+        // With no room it is given up, and a short text has its answer yet.
+        let mut memory = Memory::of(true, 0);
+        assert_eq!(tried(&mut memory, &budget, 12), Ok(false));
+        assert!(!memory.is_on(), "it is given up");
+        assert_eq!(memory.bytes(), 0);
+        assert_eq!(tried(&mut memory, &budget, 1_000), Err(()));
+    }
+
+    #[test]
+    fn what_is_known_from_another_place_takes_its_room_again() {
+        let budget = Budget::new(100_000);
+        let mut memory = Memory::of(true, 0);
+        assert_eq!(tried(&mut memory, &budget, 1_000), Ok(false));
+        // Another has the room by now, but for less than this one keeps.
+        assert!(budget.remember(MOST_REMEMBERED - memory.bytes() + 1));
+        assert_eq!(tried(&mut memory, &budget, 0), Ok(false));
+        assert!(!memory.is_on(), "it is given up");
+    }
+
+    #[test]
+    fn a_memory_that_saves_nothing_is_given_up() {
+        let tag = Tag { shape: 0, past: 0 };
+        for (saves, stays) in [(false, false), (true, true)] {
+            let mut memory = Memory::of(true, 0);
+            assert!(memory.start());
+            memory.keep(tag, 7);
+            assert!(memory.knows(tag, 7));
+            if saves {
+                memory.saved();
+            }
+            for _ in 0..super::MOST_IDLE {
+                memory.begins();
+                assert!(memory.is_on());
+            }
+            memory.begins();
+            assert_eq!(memory.is_on(), stays);
+            assert_eq!(memory.knows(tag, 7), stays);
+            assert_eq!(memory.start(), stays, "one given up does not start again");
+            assert_eq!(memory.ahead(), u64::MAX);
+        }
+    }
+
+    #[test]
+    fn a_memory_counts_what_it_keeps() {
+        let mut memory = Memory::of(true, 0);
+        assert_eq!(memory.bytes(), 0);
+        let cells = vec![(Todo::Node(3), None), (Todo::Close(1, 0), Some(0))];
+        let first = memory.tag(&cells, 0, None);
+        let second = memory.tag(&cells, 1, first);
+        assert!(first.is_some() && second.is_some());
+        memory.keep(first.unwrap(), 5);
+        assert_eq!(memory.bytes(), 2 * SHAPE_BYTES + FAILURE_BYTES);
+    }
+
+    #[test]
+    fn shapes_that_differ_in_one_number_have_hashes_of_their_own() {
+        use super::{Passes, Shape, hash_of};
+        let passes = |lazy, once, later| Passes {
+            of: 1,
+            least: 2,
+            most: Some(3),
+            lazy,
+            once,
+            later,
+        };
+        let mut shapes = vec![
+            Shape::Numbers(1, 2, 3, 4),
+            Shape::Numbers(0, 2, 3, 4),
+            Shape::Numbers(1, 0, 3, 4),
+            Shape::Numbers(1, 2, 0, 4),
+            Shape::Numbers(1, 2, 3, 0),
+        ];
+        for i in 0..8 {
+            shapes.push(Shape::Pass(passes(i & 1 > 0, i & 2 > 0, i & 4 > 0)));
+        }
+        let mut all: Vec<u64> = shapes.iter().map(|s| hash_of(*s, None)).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), shapes.len());
     }
 }

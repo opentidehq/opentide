@@ -2102,8 +2102,8 @@ fn tag_all(
 }
 
 /// Tags the new cells and settles the marks behind which nothing is left to
-/// try, as a search does at each state while it remembers. What that keeps is
-/// held, a KB at a time: `charged` is what is.
+/// try, as a search does at each state while it remembers, and says whether it
+/// goes on remembering: not where there is no room for what that keeps.
 #[inline(never)]
 #[cold]
 #[verus_spec(r =>
@@ -2114,9 +2114,9 @@ fn tag_all(
         in_line(old(marks)@),
         are_due(old(marks)@, *old(memory), of@, s@, cells@, entries@, want_of(want)),
     ensures
-        r matches Err(why) ==> is_short(why),
+        r == final(memory).remembers(),
+        !r ==> final(marks)@.len() == 0 && final(tags)@.len() == 0,
         final(memory).is_right(of@, s@, want_of(want)),
-        final(memory).remembers() == old(memory).remembers(),
         are_tags(final(tags)@, *final(memory), cells@),
         in_line(final(marks)@),
         are_due(final(marks)@, *final(memory), of@, s@, cells@, entries@, want_of(want)),
@@ -2138,10 +2138,9 @@ fn remember(
     tags: &mut Vec<Option<Tag>>,
     marks: &mut Vec<Mark>,
     memory: &mut Memory,
-    charged: &mut u64,
     top: usize,
     budget: &Budget,
-) -> Result<(), Ended> {
+) -> bool {
     proof_decl! {
         let ghost w = want_of(want);
         let ghost m0 = *memory;
@@ -2158,15 +2157,22 @@ fn remember(
         assert(cells@.len() == cells.len());
         lemma_still_tags(tags@, m1, *memory, cells@, cells@, cells@);
     }
-    let now = memory
+    let bytes = memory
         .bytes()
         .saturating_add((tags.len() as u64).saturating_mul(TAG_BYTES))
         .saturating_add((marks.len() as u64).saturating_mul(MARK_BYTES));
-    if now > *charged && now - *charged >= 1024 {
-        budget.hold(now - *charged)?;
-        *charged = now;
+    proof_decl! { let ghost m2 = *memory; }
+    memory.takes(bytes, budget);
+    if memory.is_on() {
+        proof! {
+            lemma_still_tags(tags@, m2, *memory, cells@, cells@, cells@);
+            lemma_due_more(marks@, m2, *memory, of@, s@, cells@, entries@, w);
+        }
+        return true;
     }
-    Ok(())
+    *tags = Vec::new();
+    *marks = Vec::new();
+    false
 }
 
 /// The first wanted outcome of something to do, for a search inside another.
@@ -2250,12 +2256,11 @@ pub(crate) fn search_with(
         }
     }
     let held = budget.held();
-    // What is remembered from other places of the text is held again. Its steps
-    // were taken when it was made.
-    if memory.is_on() {
-        budget.leave(held.saturating_add(memory.bytes()))?;
-    }
+    // What is remembered from other places of the text takes its room again.
+    let known = memory.bytes();
+    memory.takes(known, budget);
     let found = follow(of, s, todo, st, want, top, room, budget, memory)?;
+    memory.rests(budget);
     budget.leave(held)?;
     Ok(found)
 }
@@ -2302,9 +2307,6 @@ fn follow(
     let mut counted: usize = 0;
     let mut cells: Cells = Vec::new();
     let mut on = memory.is_on();
-    // The bytes of what is remembered that are counted. A memory that was not
-    // on holds nothing yet.
-    let mut charged = if on { memory.bytes() } else { 0 };
     let mut tags: Vec<Option<Tag>> = Vec::new();
     let mut marks: Vec<Mark> = Vec::new();
     proof_decl! {
@@ -2390,7 +2392,7 @@ fn follow(
                 }
             }
             if on {
-                remember(
+                on = remember(
                     of,
                     s,
                     want,
@@ -2399,10 +2401,13 @@ fn follow(
                     &mut tags,
                     &mut marks,
                     memory,
-                    &mut charged,
                     top,
                     budget,
-                )?;
+                );
+                if !on {
+                    // It is given up: what is still to be tried is as it was.
+                    from = 0;
+                }
             }
         }
         proof_decl! {

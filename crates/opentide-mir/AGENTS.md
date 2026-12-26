@@ -99,10 +99,11 @@ dependency: a crate that is not proved would be a hole in this one.
   one that is written wrong, and one that engines of the dialect read differently.
 - A search for a regular expression takes a step of the budget for every eight states it tries. One
   that tries many states for the length of its text (`after_of`) remembers from then on what led
-  nowhere, by what is left to do and the place, and what it keeps is held bytes of the budget. A
+  nowhere, by what is left to do and the place. What it keeps takes no steps, and has room of its own
+  beside the bytes that may be held (`MOST_REMEMBERED`), so it never takes an answer away. A
   pattern with a back reference or with no choice remembers nothing, a search inside another only its
-  own, and a memory that saves nothing from many places is given up: these can try more than the
-  budget has, and then the evaluation says so. No answer depends on when it remembers
+  own, and a memory that saves nothing from many places, or that has no room, is given up: these can
+  try more than the budget has, and then the evaluation says so. No answer depends on when it remembers
   (`leads/memory.rs`'s tests compare with it on from the first state).
 
 ## Test

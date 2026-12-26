@@ -210,3 +210,30 @@ fn a_search_that_a_memory_cannot_help_takes_the_steps_it_took_without_one() {
     let r = captured("^(?:(a)|b)*$", &text, 1_178_000);
     assert_eq!(r, Ok(format!("\"{text}\"")));
 }
+
+#[test]
+fn a_search_inside_another_remembers_too() {
+    // Without a memory of its own the group would try each way to pass over the
+    // text, two for each character.
+    let long = "a".repeat(2_000);
+    let r = captured("^(?>(?:a|a)*x|a)", &long, 32_000);
+    assert_eq!(r, Ok("\"a\"".to_owned()));
+}
+
+#[test]
+fn what_a_search_remembers_takes_no_answer_away() {
+    // It takes no steps, and no room that the search itself could use: each of
+    // these has an answer within the steps that it took before a search
+    // remembered anything, and the second one holds 1 GB (#5501).
+    let many = format!("(?>(?:{}|.)*x)y", ["b"; 100].join("|"));
+    let r = captured(&many, &"a".repeat(200), 1_340_473);
+    assert_eq!(r, Ok("null".to_owned()));
+    let of = Sought {
+        dialect: Dialect::Java,
+        pattern: "(?:([a-b1])??)*",
+        flags: "",
+        case: Case::Exact,
+    };
+    let r = found(of, Asks::Whole, &"a".repeat(690_000));
+    assert_eq!(r.map(|all| all.len()), Ok(1));
+}
