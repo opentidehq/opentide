@@ -273,33 +273,39 @@ pub open spec fn number_in(q: Asked, s: Text, radix: int) -> Value {
 /// `parseInt()` (functions-parseint) of a text. What a minus gives, "the
 /// conversion is always unsigned", is open (`parse_int_sign`, and for another
 /// base `parse_int_range`); a text that is no such digits gives no value.
-pub open spec fn parse_int_of(q: Asked, v: Value, radix: int, little: bool) -> Value {
+///
+/// None, the vendor's answer, for a prefix the page does not settle: it names
+/// `0x` and `16#` ("other than 0x and 16#"), so `0X` is not said, nor is what
+/// either is before digits of another base.
+pub open spec fn parse_int_of(q: Asked, v: Value, radix: int, little: bool) -> Option<Value> {
     match as_text(v) {
-        None => Value::Missing,
+        None => Some(Value::Missing),
         Some(s) => if s.len() > 0 && s[0] == '-' {
-            left_open(
-                q,
-                if radix == 10 {
-                    "parse_int_sign"@
+            Some(
+                left_open(
+                    q,
+                    if radix == 10 {
+                        "parse_int_sign"@
+                    } else {
+                        "parse_int_range"@
+                    },
+                ),
+            )
+        } else if unprefixed(s) != s && (radix != 16 || s[1] == 'X') {
+            None
+        } else {
+            let digits = unprefixed(s);
+            Some(
+                if !all_digits(digits, radix) {
+                    Value::Missing
+                } else if !little {
+                    number_in(q, digits, radix)
+                } else if digits.len() % 2 == 1 {
+                    left_open(q, "parse_int_range"@)
                 } else {
-                    "parse_int_range"@
+                    number_in(q, swapped(digits), radix)
                 },
             )
-        } else {
-            let digits = if radix == 16 {
-                unprefixed(s)
-            } else {
-                s
-            };
-            if !all_digits(digits, radix) {
-                Value::Missing
-            } else if !little {
-                number_in(q, digits, radix)
-            } else if digits.len() % 2 == 1 {
-                left_open(q, "parse_int_range"@)
-            } else {
-                number_in(q, swapped(digits), radix)
-            }
         },
     }
 }
@@ -314,7 +320,7 @@ pub open spec fn parse_int_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Val
     ) {
         (Some(v), Some(radix), Some(endian)) => if 2 <= radix <= 36 && (endian == "big"@ || (endian
             == "little"@ && radix == 16)) {
-            Some(parse_int_of(q, v, radix, endian == "little"@))
+            parse_int_of(q, v, radix, endian == "little"@)
         } else {
             None
         },
@@ -836,6 +842,21 @@ proof fn fact_a_prefix_is_no_digit()
     assert(seq!['f'].drop_last() =~= Seq::<char>::empty());
 }
 
+/// "parseInt", of prefixes the page does not settle: `0XF` in base 16 and
+/// `0xF` in base 10 are the vendor's.
+proof fn fact_another_prefix_is_the_vendors(q: Asked)
+    ensures
+        parse_int_of(q, Value::Str(seq!['0', 'X', 'F']), 16, false) is None,
+        parse_int_of(q, Value::Str(seq!['0', 'x', 'F']), 10, false) is None,
+{
+    let upper = seq!['0', 'X', 'F'];
+    let lower = seq!['0', 'x', 'F'];
+    assert(upper.skip(2).len() == 1);
+    assert(lower.skip(2).len() == 1);
+    assert(unprefixed(upper) != upper);
+    assert(unprefixed(lower) != lower);
+}
+
 /// "parseInt reads binary digits": `00011001` is 25.
 proof fn fact_binary_digits_add_up()
     ensures
@@ -959,7 +980,7 @@ proof fn fact_no_number_of_a_missing_field(q: Asked)
         ceil_of(Value::Missing) == Value::Missing,
         round_of(q, "floor"@, Value::Missing) == Some(Value::Missing),
         entropy_value(q, Value::Missing) == Value::Missing,
-        parse_int_of(q, Value::Missing, 16, false) == Value::Missing,
+        parse_int_of(q, Value::Missing, 16, false) == Some(Value::Missing),
         geohash_at(Value::Missing, Value::Int(0), 12) == Some(Value::Missing),
         distance_at(Value::Int(0), Value::Int(0), Value::Int(0), Value::Missing) == Some(
             Value::Missing,

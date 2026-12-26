@@ -9,16 +9,17 @@ use opentide_semantics::coded::{Coding, decoded, from_base64, from_hex, in_chars
 use opentide_semantics::digest::hash;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{length, rewritten, trimmed_end, trimmed_start};
+use opentide_semantics::perl::number_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::whole;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks as Matches, ascii_lower, ascii_upper, find, joined, regex_matches,
+    Asks as Matches, Match, ascii_lower, ascii_upper, find, joined, regex_matches,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::{unicode_lower, unicode_space, unicode_upper};
+use opentide_semantics::unicode::{unicode_lower, unicode_upper};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
@@ -82,7 +83,7 @@ pub open spec fn lower_given(q: Asked, up: bool, args: Seq<(Text, Arg)>) -> Opti
 
 // ---- length
 /// The length in UTF-16 units, "the number of Java characters"
-/// (functions-length); the rows of `length` and `text:length` both count so.
+/// (functions-length).
 pub open spec fn utf16_length(v: Value) -> Value {
     match as_text(v) {
         Some(s) => Value::Int(length(s, TextUnit::Utf16) as int),
@@ -98,29 +99,72 @@ pub open spec fn length_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value>
     }
 }
 
+/// "The number of grapheme clusters" (functions-text-length), which is not what
+/// the row counts: only a text with one character to a cluster has a meaning
+/// here, where both count the same.
+pub open spec fn cluster_length(v: Value) -> Option<Value> {
+    match as_text(v) {
+        Some(s) => if one_to_a_cluster(s) {
+            Some(Value::Int(s.len() as int))
+        } else {
+            None
+        },
+        None => Some(Value::Missing),
+    }
+}
+
 /// The `text:length()` function: of an expression.
 pub open spec fn text_length_given(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Option<Value>
     decreases room(depth), 2nat, 0nat,
 {
     if argument(args, "string"@) is Some {
-        Some(utf16_length(of_arg(q, args, "string"@, depth)))
+        cluster_length(of_arg(q, args, "string"@, depth))
     } else {
         None
     }
 }
 
 // ---- replace
+/// A letter of A to Z.
+pub open spec fn letter(c: char) -> bool {
+    ('a' <= c <= 'z') || ('A' <= c <= 'Z')
+}
+
+/// A name of a group as Java writes one: letters and digits, a letter first.
+pub open spec fn group_name(name: Text) -> bool {
+    name.len() > 0 && letter(name[0]) && forall|i: int|
+        0 <= i < name.len() ==> letter(#[trigger] name[i]) || '0' <= name[i] <= '9'
+}
+
+/// The name in the braces that open at `at`.
+pub open spec fn braced(new: Text, at: int) -> Text {
+    match find(new, seq!['}'], (at + 1) as nat) {
+        Some(end) => new.subrange(at + 1, end as int),
+        None => Seq::empty(),
+    }
+}
+
 /// Whether a replacement says the same in Java's syntax and in the module's:
-/// no `\`, and every `$` before one digit that no other follows, or before a
-/// name in braces.
+/// no `\`, and every `$` before one digit that no other follows ("numbered
+/// references", functions-replace), or before a name in braces.
 pub open spec fn plain_replacement(new: Text) -> bool {
     &&& !new.contains('\\')
     &&& forall|i: int|
         0 <= i < new.len() && #[trigger] new[i] == '$' ==> {
             ||| i + 1 < new.len() && '0' <= new[i + 1] <= '9' && !(i + 2 < new.len() && '0'
                 <= new[i + 2] <= '9')
-            ||| i + 1 < new.len() && new[i + 1] == '{' && find(new, seq!['}'], (i + 2) as nat)
-                is Some
+            ||| i + 1 < new.len() && new[i + 1] == '{' && group_name(braced(new, i + 1))
+        }
+}
+
+/// Whether each group a replacement names is one the pattern has. No page says
+/// what naming another gives.
+pub open spec fn has_groups(new: Text, m: Match) -> bool {
+    forall|i: int|
+        0 <= i && i + 1 < new.len() && #[trigger] new[i] == '$' ==> if new[i + 1] == '{' {
+            number_of(m.names, braced(new, i + 1)) is Some
+        } else {
+            (new[i + 1] as int - '0' as int) < m.groups.len()
         }
 }
 
@@ -134,7 +178,7 @@ pub open spec fn replace_flags(flags: Text) -> bool {
 }
 
 /// The text with every match replaced; none where a module does not read the
-/// pattern.
+/// pattern, or the replacement names a group it lacks.
 pub open spec fn replace_of(q: Asked, pattern: Text, new: Text, flags: Text, v: Value) -> Option<
     Value,
 > {
@@ -148,7 +192,12 @@ pub open spec fn replace_of(q: Asked, pattern: Text, new: Text, flags: Text, v: 
             Matches::Groups,
             s,
         ) {
-            Some(found) => Some(Value::Str(rewritten(s, found, new, 0, false))),
+            Some(found) => if forall|i: int|
+                0 <= i < found.len() ==> has_groups(new, #[trigger] found[i]) {
+                Some(Value::Str(rewritten(s, found, new, 0, false)))
+            } else {
+                None
+            },
             None => None,
         },
     }
@@ -259,20 +308,25 @@ pub open spec fn base64_char(c: char) -> bool {
     ('a' <= c <= 'z') || ('A' <= c <= 'Z') || ('0' <= c <= '9') || c == '+' || c == '/' || c == '='
 }
 
-/// `base64Decode()` of a value: no value for what is no Base64, the vendor's
-/// answer for bytes that are no text in the charset, since no page says which
-/// character stands for them.
+/// `base64Decode()` of a value: no value for what is no Base64. The vendor's
+/// answer for a last group of two or three characters without its `=`, which no
+/// page calls valid or invalid, and for bytes that are no text in the charset,
+/// since no page says which character stands for them.
 pub open spec fn base64_of(charset: Charset, v: Value) -> Option<Value> {
     match as_text(v) {
         None => Some(Value::Missing),
         Some(s) => {
             let kept = s.filter(|c: char| base64_char(c));
-            match from_base64(vstd::utf8::encode_utf8(kept)) {
-                None => Some(Value::Missing),
-                Some(bytes) => match in_charset(charset, bytes) {
-                    Some(t) => Some(Value::Str(t)),
-                    None => None,
-                },
+            if kept.len() % 4 > 1 {
+                None
+            } else {
+                match from_base64(vstd::utf8::encode_utf8(kept)) {
+                    None => Some(Value::Missing),
+                    Some(bytes) => match in_charset(charset, bytes) {
+                        Some(t) => Some(Value::Str(t)),
+                        None => None,
+                    },
+                }
             }
         },
     }
@@ -395,10 +449,21 @@ pub open spec fn substring_given(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -
     }
 }
 
-/// Without the white space of Unicode at the sides `mode` says
-/// (functions-text-trim): `both`, `start` or `end`.
+/// White space as `text:trim()` takes it: "the combined patterns of `\h`
+/// (Unicode horizontal whitespace) and `\v` (Unicode vertical whitespace)"
+/// (functions-text-trim), as Java lists them.
+pub open spec fn trim_space(c: char) -> bool {
+    ||| c == ' ' || c == '\t' || c == '\u{a0}' || c == '\u{1680}' || c == '\u{180e}'
+    ||| '\u{2000}' <= c <= '\u{200a}'
+    ||| c == '\u{202f}' || c == '\u{205f}' || c == '\u{3000}'
+    ||| '\n' <= c <= '\r'
+    ||| c == '\u{85}' || c == '\u{2028}' || c == '\u{2029}'
+}
+
+/// Without the white space at the sides `mode` says (functions-text-trim):
+/// `both`, `start` or `end`.
 pub open spec fn trimmed(mode: Text, v: Value) -> Option<Value> {
-    let space = |c: char| unicode_space(c);
+    let space = |c: char| trim_space(c);
     match as_text(v) {
         None => Some(Value::Missing),
         Some(s) => if mode == "both"@ {
@@ -469,9 +534,13 @@ proof fn fact_length_counts_units()
 /// "length of a text": `ab` is 2 long, and a missing field gives no value.
 proof fn fact_a_text_of_two_letters()
     ensures
-        utf16_length(Value::Str(seq!['a', 'b'])) == Value::Int(2),
+        cluster_length(Value::Str(seq!['a', 'b'])) == Some(Value::Int(2)),
+        cluster_length(Value::Missing) == Some(Value::Missing),
+        // "the string 🇩🇰 … returns 1": two characters to a cluster.
+        cluster_length(Value::Str(seq!['\u{1f1e9}', '\u{1f1f0}'])) is None,
 {
-    fact_length_counts_units();
+    let flag = seq!['\u{1f1e9}', '\u{1f1f0}'];
+    assert(flag[0] as u32 >= 0x300);
 }
 
 /// "replace all matches into another field": `o+` found at 1 to 3 of `noone`
@@ -534,18 +603,15 @@ proof fn fact_a_substring_ends_before_end()
     assert(s.subrange(1, 3) =~= seq!['b', 'c']);
 }
 
-/// "trim", stated of the white space that Unicode has: a space at each side of
-/// `x` is taken off.
+/// "trim": a space at each side of `x` is taken off.
 proof fn fact_trim_takes_off_both_sides()
-    requires
-        unicode_space(' '),
-        !unicode_space('x'),
     ensures
         trimmed("both"@, Value::Str(seq![' ', ' ', 'x', ' '])) == Some(Value::Str(seq!['x'])),
 {
     reveal_with_fuel(trimmed_start, 3);
     reveal_with_fuel(trimmed_end, 3);
-    let space = |c: char| unicode_space(c);
+    let space = |c: char| trim_space(c);
+    assert(space(' ') && !space('x'));
     let s = seq![' ', ' ', 'x', ' '];
     assert(s.skip(1) =~= seq![' ', 'x', ' ']);
     assert(s.skip(1).skip(1) =~= seq!['x', ' ']);
@@ -594,6 +660,19 @@ proof fn fact_a_digest_is_of_the_texts_in_turn(algorithm: Algorithm)
     assert(tb.drop_last() =~= seq![seq!['a', 'b', 'c']]);
     assert(joined(ta, Seq::empty()) =~= seq!['a', 'b', 'c']);
     assert(joined(tb, Seq::empty()) =~= seq!['a', 'b', 'c']);
+}
+
+/// "base64 decode": whether `aGk`, without its `=`, is Base64 is the vendor's.
+proof fn fact_a_group_without_its_padding_is_open(charset: Charset)
+    ensures
+        base64_of(charset, Value::Str(seq!['a', 'G', 'k'])) is None,
+{
+    let s = seq!['a', 'G', 'k'];
+    reveal_with_fuel(Seq::filter, 4);
+    assert(s.drop_last() =~= seq!['a', 'G']);
+    assert(s.drop_last().drop_last() =~= seq!['a']);
+    assert(s.drop_last().drop_last().drop_last() =~= Seq::<char>::empty());
+    assert(s.filter(|c: char| base64_char(c)) =~= s);
 }
 
 /// "base64 decode" and "hex string": a missing field gives none.

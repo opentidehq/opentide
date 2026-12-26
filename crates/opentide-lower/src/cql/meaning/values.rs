@@ -145,9 +145,10 @@ pub open spec fn given(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: nat)
 }
 
 // ---- What is known of a value
-/// The functions whose value is a number that they compute.
+/// The functions whose value is a number that they compute, the `math:` ones
+/// first.
 pub open spec fn gives_number(name: Text) -> bool {
-    ||| super::numbers::is_math(name)
+    ||| name.len() > 5 && name.take(5) == "math:"@
     ||| time_part_of(name) matches Some(part) && !(part is DayName || part is MonthName)
     ||| name == "length"@
     ||| name == "text:length"@
@@ -166,44 +167,15 @@ pub open spec fn gives_number(name: Text) -> bool {
     ||| name == "end"@
 }
 
-/// The functions whose value is a text that they make.
-pub open spec fn gives_text(name: Text) -> bool {
-    ||| time_part_of(name) matches Some(part) && (part is DayName || part is MonthName)
-    ||| name == "lower"@
-    ||| name == "upper"@
-    ||| name == "concat"@
-    ||| name == "concatArray"@
-    ||| name == "format"@
-    ||| name == "formatTime"@
-    ||| name == "replace"@
-    ||| name == "urlDecode"@
-    ||| name == "crypto:md5"@
-    ||| name == "crypto:sha1"@
-    ||| name == "crypto:sha256"@
-    ||| name == "base64Decode"@
-    ||| name == "parseHexString"@
-    ||| name == "text:substring"@
-    ||| name == "text:trim"@
-    ||| name == "subnet"@
-    ||| name == "geohash"@
-    ||| name == "bitfield:extractFlagsAsString"@
-    ||| name == "communityId"@
-    ||| name == "base64Encode"@
-    ||| name == "urlEncode"@
-    ||| name == "formatDuration"@
-    ||| name == "stripAnsiCodes"@
-}
-
 /// What is known of it before there is a row: by the function's name, also
-/// where the call is a box. `if`, `coalesce`, `getField` and `beta:param` give
-/// what their arguments hold, and `splitString` without `index` an array.
+/// where the call is a box. Only a number is known. A text that a function
+/// makes is a value like a field's ("no types associated with values at
+/// runtime", syntax-expressions), not one "that the query writes"
+/// ([`Ty::Str`]): `==` reads it as it reads a field. `if`, `coalesce`,
+/// `getField` and `beta:param` give what their arguments hold.
 pub open spec fn call_kind(q: Asked, call: Call) -> Ty {
-    let name = call.name@;
-    if gives_number(name) {
+    if gives_number(call.name@) {
         Ty::Num
-    } else if gives_text(name) || (name == "splitString"@ && argument(args_of(call), "index"@)
-        is Some) {
-        Ty::Str
     } else {
         Ty::Any
     }
@@ -740,8 +712,10 @@ pub open spec fn split_string_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
 }
 
 // ---- getField, beta:param, now, start, end
-/// `getField()` (functions-getfield): "the column a literal names". One whose
-/// name is computed has no meaning here.
+/// `getField()` (functions-getfield): "the column a literal names". "It takes
+/// expressions as input", so a bare `getField(a)` reads the field whose name
+/// `a` holds, not `a`; that and every other computed name has a box by the row,
+/// the vendor's answer here.
 pub open spec fn get_field_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match argument(args, "source"@) {
         Some(arg) => match arg.is {
@@ -904,6 +878,49 @@ proof fn fact_a_match_splits()
     assert(s.subrange(0, 1) =~= seq!['c']);
     assert(s.skip(2) =~= seq!['d']);
     assert(segments(s, found, 0) =~= seq![seq!['c'], seq!['d']]);
+}
+
+/// "getField": a bare name is not the name of the column, so the call is the
+/// vendor's.
+proof fn fact_a_bare_name_is_computed(q: Asked, args: Seq<(Text, Arg)>, name: Expr)
+    requires
+        argument(args, "source"@) matches Some(arg) && arg.is == Given::Expr(name),
+        name.is is Name,
+    ensures
+        get_field_given(q, args) is None,
+{
+}
+
+/// "a filter on a field made by a function": a text a function makes is not
+/// one the query writes, and a number one computes is a number.
+proof fn fact_only_a_number_is_known_beforehand(q: Asked, call: Call)
+    ensures
+        call.name@ == "concat"@ ==> call_kind(q, call) == Ty::Any,
+        call.name@ == "length"@ ==> call_kind(q, call) == Ty::Num,
+        call.name@ == "math:mod"@ ==> call_kind(q, call) == Ty::Num,
+{
+    reveal_strlit("concat");
+    reveal_strlit("length");
+    reveal_strlit("math:mod");
+    reveal_strlit("math:");
+    reveal_strlit("text:length");
+    reveal_strlit("round");
+    reveal_strlit("parseInt");
+    reveal_strlit("now");
+    reveal_strlit("end");
+    reveal_strlit("start");
+    reveal_strlit("hash");
+    reveal_strlit("duration");
+    reveal_strlit("array:length");
+    reveal_strlit("shannonEntropy");
+    reveal_strlit("text:positionOf");
+    reveal_strlit("text:editDistance");
+    reveal_strlit("parseTimestamp");
+    reveal_strlit("geography:distance");
+    assert("math:mod"@.take(5) =~= "math:"@);
+    if call.name@ == "concat"@ {
+        assert(call.name@.take(5)[0] == 'c');
+    }
 }
 
 /// "if chooses by a test": `then` where the condition holds, else `else`.

@@ -385,8 +385,25 @@ pub open spec fn format_time_of(f: Text, unit: Text, zone: Text, v: Value) -> Op
     }
 }
 
+/// Whether a format writes the name of the zone, `%Z` or the `%c` that holds
+/// it.
+pub open spec fn names_the_zone(f: Text) -> bool
+    decreases f.len(),
+{
+    if f.len() < 2 {
+        false
+    } else if f[0] == '%' {
+        f[1] == 'Z' || f[1] == 'c' || names_the_zone(f.skip(2))
+    } else {
+        names_the_zone(f.skip(1))
+    }
+}
+
 /// The `formatTime()` function: on `@timestamp`, in UTC and with the unit
-/// `auto` when it says none. A `locale` other than English has no meaning.
+/// `auto` when it says none. A `locale` other than English has no meaning, and
+/// neither has the name of a zone that the call writes otherwise than `UTC`:
+/// the page's `%Z` is `UTC` and its `%c` writes `Z`, so what `timezone=Z` or
+/// `GMT` is called is not said.
 pub open spec fn format_time_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     let english = match argument(args, "locale"@) {
         Some(_) => literal_of(q, args, "locale"@) == Some("en"@) || literal_of(q, args, "locale"@)
@@ -401,7 +418,12 @@ pub open spec fn format_time_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<V
     ) {
         (Some(f), Some(unit), Some(zone), Some(v)) => match zone_of(zone) {
             Some(zone) => if english && (unit == "auto"@ || unit == "seconds"@ || unit
-                == "milliseconds"@) {
+                == "milliseconds"@) && (!names_the_zone(f) || literal_or(
+                q,
+                args,
+                "timezone"@,
+                "UTC"@,
+            ) == Some("UTC"@)) {
                 format_time_of(f, unit, zone, v)
             } else {
                 None
@@ -823,7 +845,7 @@ pub open spec fn parse_zone(q: Asked, args: Seq<(Text, Arg)>) -> Option<Option<T
 /// `parseTimestamp()` of a value by a pattern of Java's: a year is needed, "a
 /// pattern with another letter or without a year … the vendor guesses"
 /// (`parseTimestamp`). An offset in the pattern with a `timezone` beside it has
-/// no meaning here.
+/// no meaning here, nor one in an optional part, which a time may lack.
 pub open spec fn custom_time(q: Asked, args: Seq<(Text, Arg)>, format: Text, v: Value) -> Option<
     Value,
 > {
@@ -835,8 +857,10 @@ pub open spec fn custom_time(q: Asked, args: Seq<(Text, Arg)>, format: Text, v: 
         } else {
             let offsets = exists|i: int|
                 0 <= i < formats.len() && has_piece(#[trigger] formats[i], Piece::Offset);
+            let every = forall|i: int|
+                0 <= i < formats.len() ==> has_piece(#[trigger] formats[i], Piece::Offset);
             let zone = if offsets {
-                if argument(args, "timezone"@) is Some {
+                if argument(args, "timezone"@) is Some || !every {
                     None
                 } else {
                     Some(Some("UTC"@))
@@ -919,6 +943,19 @@ proof fn fact_small_numbers_are_seconds()
     assert("auto"@[0] != "seconds"@[0]);
     assert("auto"@.len() != "milliseconds"@.len());
     assert("seconds"@.len() != "milliseconds"@.len());
+}
+
+/// "formatTime writes the parts": `%F %Z` names the zone, `%%Z` does not.
+proof fn fact_a_doubled_percent_names_no_zone()
+    ensures
+        names_the_zone(seq!['%', 'F', ' ', '%', 'Z']),
+        !names_the_zone(seq!['%', '%', 'Z']),
+{
+    reveal_with_fuel(names_the_zone, 4);
+    let f = seq!['%', 'F', ' ', '%', 'Z'];
+    assert(f.skip(2) =~= seq![' ', '%', 'Z']);
+    assert(f.skip(2).skip(1) =~= seq!['%', 'Z']);
+    assert(seq!['%', '%', 'Z'].skip(2) =~= seq!['Z']);
 }
 
 /// "formatTime writes the parts strftime has no letter for": at 15:04:05.678
@@ -1081,8 +1118,21 @@ proof fn fact_an_optional_space()
     assert(f.subrange(1, 2) =~= inner);
     assert(!inner.contains('['));
     assert(f.skip(3) =~= rest);
-    assert(java_formats(f) matches Some(of) && of =~= seq![inner + day] + seq![day]) by {
-        reveal_with_fuel(java_formats, 1);
+    // The optional part taken, then left out.
+    assert(java_formats(f) matches Some(of) && of.len() == 2 && of[0] =~= inner + day && of[1]
+        =~= day) by {
+        assert(f[0] == '[');
+        assert(java_formats(f.subrange(1, 2)) == Some(seq![inner]));
+        assert(java_formats(f.skip(3)) == Some(seq![day]));
+        // One format of each part, so one product.
+        let taken = seq![inner];
+        let after = seq![day];
+        assert(taken.len() * after.len() == 1) by (nonlinear_arith)
+            requires
+                taken.len() == 1,
+                after.len() == 1,
+        ;
+        assert(0int / 1int == 0 && 0int % 1int == 0);
     }
     assert(inner + day =~= seq![' ', '%', '-', 'd']);
 }
