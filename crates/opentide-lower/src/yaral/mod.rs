@@ -19,6 +19,8 @@ mod expr;
 mod fields;
 mod funcs;
 mod kinds;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
 mod plans;
 mod query;
 mod setup;
