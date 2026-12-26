@@ -4,32 +4,51 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::*;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::key;
+use opentide_semantics::value::Key;
 
+#[cfg(verus_keep_ghost)]
+use super::super::windowed::{lemma_one_key, lemma_one_present, lemma_whole_ways, ones};
 use super::*;
 
 verus! {
 
-// ---- One row of each key, and all that have none
 /// Whether these are the numbers of all rows that have no key, and of one row of each key.
-pub open spec fn is_one_of_each(which: Seq<int>, key_at: spec_fn(int) -> Value, n: nat) -> bool {
+pub open spec fn is_one_of_each(
+    which: Seq<int>,
+    key_at: spec_fn(int) -> Option<Seq<Key>>,
+    n: nat,
+) -> bool {
     &&& are_rows(which, n)
-    &&& forall|i: int| 0 <= i < n && #[trigger] key_at(i) is Missing ==> which.contains(i)
-    &&& forall|i: int|
-        0 <= i < n && !(#[trigger] key_at(i) is Missing) ==> exists|k: int|
-            0 <= k < which.len() && !(key_at(#[trigger] which[k]) is Missing) && key(
-                key_at(which[k]),
-            ) == key(key_at(i))
+    &&& forall|i: int| 0 <= i < n && #[trigger] key_at(i) is None ==> which.contains(i)
+    &&& forall|i: int| 0 <= i < n && #[trigger] key_at(i) is Some ==> has_its_key(which, key_at, i)
     &&& forall|k: int, l: int|
-        0 <= k < l < which.len() && !(key_at(which[k]) is Missing) && !(key_at(which[l]) is Missing)
-            ==> key(key_at(#[trigger] which[k])) != key(key_at(#[trigger] which[l]))
+        0 <= k < l < which.len() && key_at(which[k]) is Some ==> key_at(#[trigger] which[k])
+            != key_at(#[trigger] which[l])
 }
 
-/// The key of each row, whose one key term has this value.
-pub open spec fn keys_at_rows(rows: Table, value: spec_fn(Record) -> Value) -> spec_fn(
+/// Whether the key of a row is that of one of some rows.
+pub open spec fn has_its_key(
+    some: Seq<int>,
+    key_at: spec_fn(int) -> Option<Seq<Key>>,
+    i: int,
+) -> bool {
+    exists|g: int| 0 <= g < some.len() && key_at(#[trigger] some[g]) == key_at(i)
+}
+
+/// The key that some values are, each read whole: none where one of them is missing.
+pub open spec fn key_if_any(values: Seq<Value>) -> Option<Seq<Key>> {
+    if lacks(ones(values)) {
+        None
+    } else {
+        Some(as_keys(ones(values)))
+    }
+}
+
+/// The key of each row, whose key terms have these values.
+pub open spec fn keys_at_rows(rows: Table, values: spec_fn(Record) -> Seq<Value>) -> spec_fn(
     int,
-) -> Value {
-    |i: int| one(value(rows[i].row))
+) -> Option<Seq<Key>> {
+    |i: int| key_if_any(values(rows[i].row))
 }
 
 /// The same key options, but that a row without a key is left out.
@@ -53,13 +72,13 @@ proof fn lemma_dropping(w: World, per: means::Keyed)
     reveal(opentide_semantics::meaning::missing_key);
 }
 
-/// "The first row of each group" where nothing orders them and a row without its one key stands
-/// alone: all of those, and of each key a row that the engine picks.
+/// "The first row of each group" where nothing orders them and a row without a part of its key
+/// stands alone: all of those, and of each key a row that the engine picks.
 pub proof fn lemma_keep_one_tells(
     w: World,
     p: means::Plan,
     at: Scope,
-    value: spec_fn(Record) -> Value,
+    values: spec_fn(Record) -> Seq<Value>,
 )
     requires
         p matches means::Plan::Keep { n, per, order, ties, past, .. } && {
@@ -69,15 +88,20 @@ pub proof fn lemma_keep_one_tells(
             &&& taken(w.env, n) == 1
             &&& taken(w.env, per.list) is Whole
             &&& per.missing matches Some(missing) && taken(w.env, missing) is Alone
-            &&& per.terms.len() == 1
-            &&& forall|here: Scope| #[trigger]
-                within(here, at) ==> gives(w, per.terms[0], here, value(here.row))
+            &&& forall|here: Scope, k: int|
+                within(here, at) && 0 <= k < per.terms.len() ==> #[trigger] gives(
+                    w,
+                    per.terms[k],
+                    here,
+                    values(here.row)[k],
+                )
+            &&& forall|row: Record| (#[trigger] values(row)).len() == per.terms.len()
         },
     ensures
         p matches means::Plan::Keep { input, .. } && match table(w, *input, at.part(0)) {
             Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
             Ok(rows) => table(w, p, at) matches Ok(out) && exists|which: Seq<int>| #[trigger]
-                is_one_of_each(which, keys_at_rows(rows, value), rows.len()) && out == those(
+                is_one_of_each(which, keys_at_rows(rows, values), rows.len()) && out == those(
                     rows,
                     which,
                 ),
@@ -94,113 +118,70 @@ pub proof fn lemma_keep_one_tells(
                 reveal(opentide_semantics::meaning::by);
             }
             assert(within(top.part(0), at));
-            let values = |row: Record| seq![value(row)];
             let less = dropping(per);
-            assert forall|here: Scope, k: int|
-                within(here, at) && 0 <= k < less.terms.len() implies #[trigger] gives(
-                w,
-                less.terms[k],
-                here,
-                values(here.row)[k],
-            ) by {
-                assert(k == 0);
-            }
+            let whole = |i: int| ones(values(rows[i].row));
             lemma_rows_keys(w, less, top.part(0), rows, values);
             lemma_wide_keys(w.env, less, values);
-            lemma_one_key(w.env, less, value, values);
+            lemma_key_or_none(w.env, less, values);
             lemma_dropping(w, per);
-            lemma_keep_one_node(
-                w.env,
+            let keys = keys_by(w.env, less, values);
+            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] is_keyed(
                 rows,
-                by,
-                keyed(w, less),
-                top,
-                keys_by(w.env, less, values),
-                keys_at_rows(rows, value),
-            );
+                keys,
+                whole,
+                i,
+            ) by {
+                assert(keys_by(w.env, less, values)(rows[i].row) == keys(rows[i].row));
+            }
+            lemma_keep_one_node(w.env, rows, by, keyed(w, less), top, keys, whole);
+            assert(keys_at_rows(rows, values) =~= key_at_of(whole));
         }
     }
 }
 
-/// Of one key, it or nothing is left.
-proof fn lemma_one_left(way: Seq<Value>, stays: spec_fn(Seq<Value>) -> bool)
-    ensures
-        seq![way].filter(stays) == (if stays(way) {
-            seq![way]
+/// The key of a row whose values these are, read whole already.
+spec fn key_at_of(whole: spec_fn(int) -> Seq<Value>) -> spec_fn(int) -> Option<Seq<Key>> {
+    |i: int|
+        if lacks(whole(i)) {
+            None
         } else {
-            Seq::<Seq<Value>>::empty()
-        }),
-{
-    let ways = seq![way];
-    reveal_with_fuel(Seq::filter, 2);
-    assert(ways.drop_last() =~= Seq::<Seq<Value>>::empty());
-    assert(ways.last() == way);
-    assert(Seq::<Seq<Value>>::empty().push(way) =~= ways);
+            Some(as_keys(whole(i)))
+        }
 }
 
-/// The keys of a row with one key term: its value, unless it has none.
-proof fn lemma_one_key(
-    e: Env,
-    less: means::Keyed,
-    value: spec_fn(Record) -> Value,
-    values: spec_fn(Record) -> Seq<Value>,
-)
+/// The keys of a row whose key is read whole: its values, unless one is missing.
+proof fn lemma_key_or_none(e: Env, less: means::Keyed, values: spec_fn(Record) -> Seq<Value>)
     requires
         less.missing == Some(means::Choice::Set(MissingKey::Drop)),
         taken(e, less.list) is Whole,
-        forall|row: Record| #[trigger] values(row) == seq![value(row)],
     ensures
         forall|row: Record| #[trigger]
-            keys_by(e, less, values)(row) == (if one(value(row)) is Missing {
+            keys_by(e, less, values)(row) == (if lacks(ones(values(row))) {
                 Seq::<Seq<Value>>::empty()
             } else {
-                seq![seq![one(value(row))]]
+                seq![ones(values(row))]
             }),
 {
     assert forall|row: Record| #[trigger]
-        keys_by(e, less, values)(row) == (if one(value(row)) is Missing {
+        keys_by(e, less, values)(row) == (if lacks(ones(values(row))) {
             Seq::<Seq<Value>>::empty()
         } else {
-            seq![seq![one(value(row))]]
+            seq![ones(values(row))]
         }) by {
-        assert(values(row) == seq![value(row)]);
-        lemma_one_way(value(row));
-        let way = seq![one(value(row))];
-        lemma_one_left(way, |k: Seq<Value>| !lacks(k));
-        assert(values(row).map_values(|v: Value| choices(v, ListKey::Whole)) =~= seq![
-            value(row),
-        ].map_values(|v: Value| choices(v, ListKey::Whole)));
-        assert(way[0] == one(value(row)));
-        if one(value(row)) is Missing {
-            assert(lacks(way));
-        }
+        lemma_one_way(values(row));
+        lemma_one_present(ones(values(row)), |k: Seq<Value>| !lacks(k));
     }
 }
 
-/// One value taken whole is one key.
-proof fn lemma_one_way(v: Value)
+/// Values taken whole are one key.
+proof fn lemma_one_way(values: Seq<Value>)
     ensures
-        different_keys(product(seq![v].map_values(|v: Value| choices(v, ListKey::Whole)))) == seq![
-            seq![one(v)],
+        different_keys(product(values.map_values(|v: Value| choices(v, ListKey::Whole)))) == seq![
+            ones(values),
         ],
 {
-    let columns = seq![v].map_values(|v: Value| choices(v, ListKey::Whole));
-    assert(columns =~= seq![seq![one(v)]]);
-    let way = seq![one(v)];
-    assert(columns.drop_last() =~= Seq::<Seq<Value>>::empty());
-    reveal_with_fuel(product, 2);
-    let nothing = Seq::<Value>::empty();
-    let last = columns.last();
-    let each = |front: Seq<Value>| last.map_values(|v: Value| front.push(v));
-    assert(last.map_values(|v: Value| nothing.push(v)) =~= seq![way]) by {
-        assert(nothing.push(one(v)) =~= way);
-    }
-    assert(seq![nothing].map_values(each) =~= seq![seq![way]]);
-    seq![seq![way]].lemma_flatten_one_element();
-    let all = product(columns);
-    assert(all == seq![way]);
-    reveal_with_fuel(different_keys, 2);
-    assert(all.drop_last() =~= Seq::<Seq<Value>>::empty());
+    lemma_whole_ways(ListKey::Whole, values);
+    lemma_one_key(ones(values));
 }
 
 /// The keys of a row for which one without a key stands alone, beside those for which it is left out.
@@ -209,7 +190,6 @@ proof fn lemma_alone_keys(by: KeyedBy, less: KeyedBy, at: Scope, k: Seq<Seq<Valu
         less == (KeyedBy { missing: MissingKey::Drop, ..by }),
         by.missing is Alone,
         by.list is Whole,
-        by.terms.len() == 1,
         row_keys(less, at) == Ok::<Seq<RowKey>, Stop>(k.map_values(|k: Seq<Value>| Some(k))),
     ensures
         row_keys(by, at) == Ok::<Seq<RowKey>, Stop>(
@@ -221,14 +201,10 @@ proof fn lemma_alone_keys(by: KeyedBy, less: KeyedBy, at: Scope, k: Seq<Seq<Valu
         ),
 {
     let values = read_all(by.terms, at)->Ok_0;
-    crate::told::lemma_each(1, |i: int| (by.terms[i])(at.part(i as nat)));
-    assert(values.len() == 1);
-    let v = values[0];
-    assert(values =~= seq![v]);
-    lemma_one_way(v);
-    let way = seq![one(v)];
+    lemma_one_way(values);
+    let way = ones(values);
     let ways = seq![way];
-    lemma_one_left(way, |k: Seq<Value>| !lacks(k));
+    lemma_one_present(way, |k: Seq<Value>| !lacks(k));
     let left = ways.filter(|k: Seq<Value>| !lacks(k));
     let some = |k: Seq<Value>| Some(k);
     assert(left.map_values(some) == k.map_values(some));
@@ -261,7 +237,6 @@ proof fn lemma_alone_grouped(
         less == (KeyedBy { missing: MissingKey::Drop, ..by }),
         by.missing is Alone,
         by.list is Whole,
-        by.terms.len() == 1,
         forall|i: int|
             #![trigger rows[i]]
             0 <= i < rows.len() ==> row_keys(less, at.on(i as nat, rows[i].row)) == Ok::<
@@ -375,13 +350,12 @@ proof fn lemma_keep_one_node(
     less: KeyedBy,
     at: Scope,
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
-    key_at: spec_fn(int) -> Value,
+    whole: spec_fn(int) -> Seq<Value>,
 )
     requires
         less == (KeyedBy { missing: MissingKey::Drop, ..by }),
         by.missing is Alone,
         by.list is Whole,
-        by.terms.len() == 1,
         forall|i: int|
             #![trigger rows[i]]
             0 <= i < rows.len() ==> row_keys(less, at.part(0).on(i as nat, rows[i].row)) == Ok::<
@@ -389,17 +363,13 @@ proof fn lemma_keep_one_node(
                 Stop,
             >(keys(rows[i].row).map_values(|k: Seq<Value>| Some(k))),
         forall|row: Record| distinct_keys(#[trigger] keys(row)),
-        forall|i: int|
-            0 <= i < rows.len() ==> keys(rows[i].row) == (if (#[trigger] key_at(i)) is Missing {
-                Seq::<Seq<Value>>::empty()
-            } else {
-                seq![seq![key_at(i)]]
-            }),
+        forall|i: int| 0 <= i < rows.len() ==> #[trigger] is_keyed(rows, keys, whole, i),
     ensures
         nodes::keep(e, rows, 1, by, Seq::empty(), KeepTies::Pick, PastKeep::Cut, at) matches Ok(out)
             && exists|which: Seq<int>| #[trigger]
-            is_one_of_each(which, key_at, rows.len()) && out == those(rows, which),
+            is_one_of_each(which, key_at_of(whole), rows.len()) && out == those(rows, which),
 {
+    let key_at = key_at_of(whole);
     lemma_all_grouped(less, rows, at.part(0), keys);
     lemma_alone_grouped(by, less, rows, at.part(0), keys, rows.len());
     let found = grouped_by(by, rows, at.part(0), rows.len())->Ok_0;
@@ -412,58 +382,47 @@ proof fn lemma_keep_one_node(
     lemma_keep_groups(e, rows, 1, by, at, found, f);
     let which = found.alone + chosen.flatten();
     assert(those(rows, found.alone) + those(rows, chosen.flatten()) =~= those(rows, which));
-    assert forall|i: int| 0 <= i < rows.len() implies #[trigger] is_keyed(
-        rows,
-        keys,
-        key_at,
-        i,
-    ) by {
-        assert(key_at(i) == key_at(i));
-    }
-    lemma_chosen_keys(rows, keys, key_at, groups, chosen);
+    lemma_chosen_keys(rows, keys, whole, groups, chosen);
     assert forall|k: int| 0 <= k < found.alone.len() implies key_at(
         #[trigger] found.alone[k],
-    ) is Missing by {
+    ) is None by {
         assert(found.alone.contains(found.alone[k]));
-        assert(is_keyed(rows, keys, key_at, found.alone[k]));
+        assert(is_keyed(rows, keys, whole, found.alone[k]));
+    }
+    assert forall|i: int|
+        0 <= i < rows.len() && #[trigger] key_at(i) is None implies found.alone.contains(i) by {
+        assert(is_keyed(rows, keys, whole, i));
     }
     assert(all_alone(found.alone, key_at, rows.len()));
     lemma_alone_and_keyed(found.alone, chosen.flatten(), key_at, rows.len());
 }
 
 /// Whether some rows have a key each, no two the same.
-spec fn all_keyed(ones: Seq<int>, key_at: spec_fn(int) -> Value, n: nat) -> bool {
+spec fn all_keyed(some: Seq<int>, key_at: spec_fn(int) -> Option<Seq<Key>>, n: nat) -> bool {
     &&& forall|g: int|
-        0 <= g < ones.len() ==> 0 <= #[trigger] ones[g] < n && !(key_at(ones[g]) is Missing)
+        0 <= g < some.len() ==> 0 <= #[trigger] some[g] < n && key_at(some[g]) is Some
     &&& forall|g: int, h: int|
-        0 <= g < h < ones.len() ==> key(key_at(#[trigger] ones[g])) != key(
-            key_at(#[trigger] ones[h]),
-        )
+        0 <= g < h < some.len() ==> key_at(#[trigger] some[g]) != key_at(#[trigger] some[h])
 }
 
 /// Whether some rows are all that have no key.
-spec fn all_alone(alone: Seq<int>, key_at: spec_fn(int) -> Value, n: nat) -> bool {
+spec fn all_alone(alone: Seq<int>, key_at: spec_fn(int) -> Option<Seq<Key>>, n: nat) -> bool {
     &&& are_rows(alone, n)
-    &&& forall|k: int| 0 <= k < alone.len() ==> key_at(#[trigger] alone[k]) is Missing
-    &&& forall|i: int| 0 <= i < n && #[trigger] key_at(i) is Missing ==> alone.contains(i)
+    &&& forall|k: int| 0 <= k < alone.len() ==> key_at(#[trigger] alone[k]) is None
+    &&& forall|i: int| 0 <= i < n && #[trigger] key_at(i) is None ==> alone.contains(i)
 }
 
-/// Whether the key of a row is that of one of some rows.
-spec fn has_its_key(ones: Seq<int>, key_at: spec_fn(int) -> Value, i: int) -> bool {
-    exists|g: int| 0 <= g < ones.len() && key(key_at(#[trigger] ones[g])) == key(key_at(i))
-}
-
-/// The key of a row, which is of one value.
+/// Whether a row has its values as its one key, or none where one is missing.
 spec fn is_keyed(
     rows: Table,
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
-    key_at: spec_fn(int) -> Value,
+    whole: spec_fn(int) -> Seq<Value>,
     i: int,
 ) -> bool {
-    keys(rows[i].row) == (if key_at(i) is Missing {
+    keys(rows[i].row) == (if lacks(whole(i)) {
         Seq::<Seq<Value>>::empty()
     } else {
-        seq![seq![key_at(i)]]
+        seq![whole(i)]
     })
 }
 
@@ -471,7 +430,7 @@ spec fn is_keyed(
 proof fn lemma_key_of_group(
     rows: Table,
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
-    key_at: spec_fn(int) -> Value,
+    whole: spec_fn(int) -> Seq<Value>,
     groups: Seq<Group>,
     g: int,
     i: int,
@@ -480,47 +439,43 @@ proof fn lemma_key_of_group(
         is_grouped(rows, keys, groups),
         0 <= g < groups.len(),
         groups[g].rows.contains(i),
-        0 <= i < rows.len() ==> is_keyed(rows, keys, key_at, i),
+        0 <= i < rows.len() ==> is_keyed(rows, keys, whole, i),
     ensures
         0 <= i < rows.len(),
-        !(key_at(i) is Missing),
-        as_keys(groups[g].values) == seq![key(key_at(i))],
+        key_at_of(whole)(i) == Some(as_keys(groups[g].values)),
 {
     assert(has_key(keys(rows[i].row), groups[g].values));
-    assert(as_keys(seq![key_at(i)]) =~= seq![key(key_at(i))]);
 }
 
 /// A row with a key has the key of one of the groups.
 proof fn lemma_group_of_key(
     rows: Table,
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
-    key_at: spec_fn(int) -> Value,
+    whole: spec_fn(int) -> Seq<Value>,
     groups: Seq<Group>,
     i: int,
 ) -> (g: int)
     requires
         is_grouped(rows, keys, groups),
         0 <= i < rows.len(),
-        !(key_at(i) is Missing),
-        is_keyed(rows, keys, key_at, i),
+        key_at_of(whole)(i) is Some,
+        is_keyed(rows, keys, whole, i),
     ensures
         0 <= g < groups.len(),
-        as_keys(groups[g].values) == seq![key(key_at(i))],
+        key_at_of(whole)(i) == Some(as_keys(groups[g].values)),
 {
     let own = keys(rows[i].row);
-    assert(own[0] == seq![key_at(i)]);
+    assert(own[0] == whole(i));
     assert(in_a_group(groups, own[0]));
-    let g = choose|g: int|
-        0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(own[0]);
-    assert(as_keys(own[0]) =~= seq![key(key_at(i))]);
-    g
+    choose|g: int|
+        0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(own[0])
 }
 
 /// One row of each group has each key once.
 proof fn lemma_chosen_keys(
     rows: Table,
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
-    key_at: spec_fn(int) -> Value,
+    whole: spec_fn(int) -> Seq<Value>,
     groups: Seq<Group>,
     chosen: Seq<Seq<int>>,
 )
@@ -529,100 +484,92 @@ proof fn lemma_chosen_keys(
         chosen.len() == groups.len(),
         forall|g: int|
             0 <= g < groups.len() ==> is_some_of(#[trigger] chosen[g], groups[g].rows, 1),
-        forall|i: int| 0 <= i < rows.len() ==> #[trigger] is_keyed(rows, keys, key_at, i),
+        forall|i: int| 0 <= i < rows.len() ==> #[trigger] is_keyed(rows, keys, whole, i),
     ensures
-        all_keyed(chosen.flatten(), key_at, rows.len()),
+        all_keyed(chosen.flatten(), key_at_of(whole), rows.len()),
         forall|i: int|
-            0 <= i < rows.len() && !(#[trigger] key_at(i) is Missing) ==> has_its_key(
+            0 <= i < rows.len() && #[trigger] key_at_of(whole)(i) is Some ==> has_its_key(
                 chosen.flatten(),
-                key_at,
+                key_at_of(whole),
                 i,
             ),
 {
+    let key_at = key_at_of(whole);
     assert forall|g: int| 0 <= g < chosen.len() implies (#[trigger] chosen[g]).len() == 1 by {
         assert(groups[g].rows.len() > 0);
     }
     lemma_ones(chosen);
-    let ones = chosen.flatten();
-    assert forall|g: int| 0 <= g < ones.len() implies {
-        let i = #[trigger] ones[g];
-        &&& 0 <= i < rows.len()
-        &&& !(key_at(i) is Missing)
-        &&& as_keys(groups[g].values) == seq![key(key_at(i))]
+    let some = chosen.flatten();
+    assert forall|g: int| 0 <= g < some.len() implies {
+        &&& 0 <= #[trigger] some[g] < rows.len()
+        &&& key_at(some[g]) == Some(as_keys(groups[g].values))
     } by {
-        assert(chosen[g][0] == ones[g]);
-        assert(groups[g].rows.contains(ones[g]));
-        assert(0 <= ones[g] < rows.len());
-        assert(is_keyed(rows, keys, key_at, ones[g]));
-        lemma_key_of_group(rows, keys, key_at, groups, g, ones[g]);
+        assert(chosen[g][0] == some[g]);
+        assert(groups[g].rows.contains(some[g]));
+        assert(0 <= some[g] < rows.len());
+        assert(is_keyed(rows, keys, whole, some[g]));
+        lemma_key_of_group(rows, keys, whole, groups, g, some[g]);
     }
-    assert forall|g: int, h: int| 0 <= g < h < ones.len() implies key(key_at(#[trigger] ones[g]))
-        != key(key_at(#[trigger] ones[h])) by {
+    assert forall|g: int, h: int| 0 <= g < h < some.len() implies key_at(#[trigger] some[g])
+        != key_at(#[trigger] some[h]) by {
         assert(as_keys(groups[g].values) != as_keys(groups[h].values));
     }
-    assert forall|i: int|
-        0 <= i < rows.len() && !(#[trigger] key_at(i) is Missing) implies has_its_key(
-        ones,
+    assert forall|i: int| 0 <= i < rows.len() && #[trigger] key_at(i) is Some implies has_its_key(
+        some,
         key_at,
         i,
     ) by {
-        assert(is_keyed(rows, keys, key_at, i));
-        let g = lemma_group_of_key(rows, keys, key_at, groups, i);
-        let j = ones[g];
-        assert(seq![key(key_at(i))][0] == seq![key(key_at(j))][0]);
+        assert(is_keyed(rows, keys, whole, i));
+        let g = lemma_group_of_key(rows, keys, whole, groups, i);
+        assert(key_at(some[g]) == key_at(i));
     }
 }
 
 /// Those without a key and one of each key are what is kept.
 proof fn lemma_alone_and_keyed(
     alone: Seq<int>,
-    ones: Seq<int>,
-    key_at: spec_fn(int) -> Value,
+    some: Seq<int>,
+    key_at: spec_fn(int) -> Option<Seq<Key>>,
     n: nat,
 )
     requires
         all_alone(alone, key_at, n),
-        all_keyed(ones, key_at, n),
-        forall|i: int|
-            0 <= i < n && !(#[trigger] key_at(i) is Missing) ==> has_its_key(ones, key_at, i),
+        all_keyed(some, key_at, n),
+        forall|i: int| 0 <= i < n && #[trigger] key_at(i) is Some ==> has_its_key(some, key_at, i),
     ensures
-        is_one_of_each(alone + ones, key_at, n),
+        is_one_of_each(alone + some, key_at, n),
 {
-    let which = alone + ones;
+    let which = alone + some;
     let m = alone.len() as int;
     assert forall|k: int| 0 <= k < which.len() implies #[trigger] which[k] == (if k < m {
         alone[k]
     } else {
-        ones[k - m]
+        some[k - m]
     }) by {}
     assert forall|k: int, l: int| 0 <= k < l < which.len() implies which[k] != which[l] by {
         if l >= m && k >= m {
-            assert(key(key_at(ones[k - m])) != key(key_at(ones[l - m])));
+            assert(key_at(some[k - m]) != key_at(some[l - m]));
         }
     }
-    assert forall|i: int| 0 <= i < n && #[trigger] key_at(i) is Missing implies which.contains(
-        i,
-    ) by {
+    assert forall|i: int| 0 <= i < n && #[trigger] key_at(i) is None implies which.contains(i) by {
         assert(alone.contains(i));
         let k = choose|k: int| 0 <= k < alone.len() && alone[k] == i;
         assert(which[k] == i);
     }
-    assert forall|i: int| 0 <= i < n && !(#[trigger] key_at(i) is Missing) implies exists|k: int|
-        0 <= k < which.len() && !(key_at(#[trigger] which[k]) is Missing) && key(key_at(which[k]))
-            == key(key_at(i)) by {
-        assert(has_its_key(ones, key_at, i));
-        let g = choose|g: int|
-            0 <= g < ones.len() && key(key_at(#[trigger] ones[g])) == key(key_at(i));
-        assert(which[m + g] == ones[g]);
+    assert forall|i: int| 0 <= i < n && #[trigger] key_at(i) is Some implies has_its_key(
+        which,
+        key_at,
+        i,
+    ) by {
+        assert(has_its_key(some, key_at, i));
+        let g = choose|g: int| 0 <= g < some.len() && key_at(#[trigger] some[g]) == key_at(i);
+        assert(which[m + g] == some[g]);
     }
     assert forall|k: int, l: int|
-        0 <= k < l < which.len() && !(key_at(which[k]) is Missing) && !(key_at(
-            which[l],
-        ) is Missing) implies key(key_at(#[trigger] which[k])) != key(
-        key_at(#[trigger] which[l]),
-    ) by {
+        0 <= k < l < which.len() && key_at(which[k]) is Some implies key_at(#[trigger] which[k])
+        != key_at(#[trigger] which[l]) by {
         assert(k >= m);
-        assert(key(key_at(ones[k - m])) != key(key_at(ones[l - m])));
+        assert(key_at(some[k - m]) != key_at(some[l - m]));
     }
 }
 

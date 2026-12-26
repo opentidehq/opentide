@@ -4002,6 +4002,187 @@
   ]
  },
  {
+  "name": "value_sum counts two events of one instant and one value, each once",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  timespan: 1m\n  condition:\n    gt: 1000\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 600
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 600
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "value_sum counts an event once in the one group that an alias gives it",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  group-by:\n    - ip\n  timespan: 1m\n  aliases:\n    ip:\n      p: src\n      q: dst\n  condition:\n    gt: 500\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "dst": "h",
+     "n": 600
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "value_sum counts an event once in each group that an alias gives it",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  group-by:\n    - ip\n  timespan: 1m\n  aliases:\n    ip:\n      p: src\n      q: dst\n  condition:\n    gt: 1000\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "src": "g",
+     "dst": "h",
+     "n": 600
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "dst": "h",
+     "n": 500
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "value_sum counts an event once where only one rule's alias has a value",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  timespan: 1m\n  aliases:\n    n:\n      p: bin\n      q: bout\n  condition:\n    gt: 500\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "bout": 600
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1
+   }
+  },
+  "ids": [
+   "a",
+   "a"
+  ]
+ },
+ {
+  "name": "value_sum counts an event without a group once",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  group-by:\n    - ip\n  timespan: 1m\n  condition:\n    gt: 1000\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 600
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 500
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1,
+    "sigma:missing_key": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
   "name": "value_avg",
   "query": "title: c\ncorrelation:\n  type: value_avg\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    eq: 3\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
   "covers": [

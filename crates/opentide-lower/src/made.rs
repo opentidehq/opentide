@@ -1605,7 +1605,7 @@ pub proof fn lemma_keep_first(
 }
 
 /// The first row of each value of a term, where a row without one stands alone.
-pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Term, p: means::Plan)
+pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Seq<Term>, p: means::Plan)
     requires
         says_plan(j, p),
         nodes::is_node(
@@ -1614,7 +1614,7 @@ pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Term, p: 
             seq![
                 ("input"@, input),
                 ("n"@, 1u32.formal()),
-                ("per"@, each(seq![per])),
+                ("per"@, each(per)),
                 ("missing_key"@, MissingKey::Alone.formal()),
                 ("order"@, formal::Json::List(Seq::empty())),
             ],
@@ -1623,10 +1623,8 @@ pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Term, p: 
         p matches means::Plan::Keep { input: q, n, per: by, order, ties, past } && says_plan(
             input,
             *q,
-        ) && n == means::Choice::Set(1nat) && by.terms.len() == 1 && says_term(
-            per.formal(),
-            by.terms[0],
-        ) && by.list == means::Choice::Set(ListKey::Whole) && by.missing == Some(
+        ) && n == means::Choice::Set(1nat) && terms_say(each(per), by.terms) && by.list
+            == means::Choice::Set(ListKey::Whole) && by.missing == Some(
             means::Choice::Set(MissingKey::Alone),
         ) && order == means::Choice::Set(Seq::<means::OrderKey>::empty()) && ties
             == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(PastKeep::Cut),
@@ -1635,7 +1633,7 @@ pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Term, p: 
     let of = seq![
         ("input"@, input),
         ("n"@, 1u32.formal()),
-        ("per"@, each(seq![per])),
+        ("per"@, each(per)),
         ("missing_key"@, MissingKey::Alone.formal()),
         ("order"@, formal::Json::List(Seq::empty())),
     ];
@@ -1660,7 +1658,6 @@ pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Term, p: 
     nodes::lemma_count(1, p->Keep_n);
     let by = p->Keep_per;
     nodes::lemma_set::<MissingKey>(MissingKey::Alone, by.missing->0);
-    assert(each(seq![per])->List_0[0] == per.formal());
     let order = p->Keep_order;
     let empty = formal::Json::List(Seq::empty());
     reveal(nodes::says_order);

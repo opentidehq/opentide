@@ -6,22 +6,22 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop, Table, behind, each};
 use opentide_semantics::equation::union_is;
 use opentide_semantics::meaning::{World, table, tables};
 use opentide_semantics::module as means;
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Text, Value, key};
 use opentide_sigma::rule::Correlation;
 use vstd::prelude::*;
 
 use super::super::correlated::{
-    Hit, Rules, are_read, counts, holds_at, ids, is_grouped, looks_near, meets_all, numbers, once,
-    read_for, some_of,
+    Hit, Rules, alike, are_read, as_a_number, counts, fields_of, has_same, holds_at, is_grouped,
+    looks_near, meets_all, numbers, once, one_value, read_for, same_hits, some_of, under,
 };
 use super::super::detection::{lemma_union_of, together};
 use super::says::{
-    all_give_columns, all_happened, all_lined_up, all_prepared, are_plans, are_tables, can_compare,
-    correlates, gives_columns, gives_numbers, gives_occurrences, gives_what_passes, happened,
-    has_all_numbers, has_columns, has_found, has_numbers, has_once, has_table, has_the_numbers,
-    has_what_passes, hits, hits_of, ids_of, is_counted, is_counted_in, is_found,
+    all_give_columns, all_happened, all_lined_up, all_prepared, are_plans, are_tables, by_column,
+    can_compare, correlates, gives_columns, gives_numbers, gives_occurrences, gives_what_passes,
+    happened, has_all_numbers, has_columns, has_found, has_numbers, has_once, has_table,
+    has_the_numbers, has_what_passes, held, hits, hits_of, is_counted, is_counted_in, is_found,
     is_near_each_other, keeps, one_stops, passes, prepares, read_column, reading, readings,
-    reads_once, rows_of, same_fields, seen,
+    reads_once, rows_of, same_fields, same_rows_of, same_under, seen, value_column,
 };
 use super::sequence::rows::{lemma_at, lemma_find, off};
 use crate::form::{Plan, Value as _};
@@ -885,7 +885,8 @@ proof fn lemma_counted_at(
         match #[trigger] table(w, joined, under) {
             Err(stop) => left_over == Err::<Table, Stop>(stop),
             Ok(rows) => left_over matches Ok(out) && exists|left: Seq<int>| #[trigger]
-                are_read(once(e, rules, of), ids_of(rows), left) && out == rows_of(rows, left),
+                are_read(once(e, rules, of), rows.len(), same_rows_of(of, rows), left) && out
+                    == rows_of(rows, left),
         };
     match table(w, joined, under) {
         Err(stop) => lemma_stops(rules, of, qs, ps, w, stop),
@@ -897,10 +898,8 @@ proof fn lemma_counted_at(
                 lemma_together(e, rules, of, from, to);
                 let every = hits(rules, of, from);
                 let left = choose|left: Seq<int>| #[trigger]
-                    are_read(once(e, rules, of), ids_of(all), left) && left_over->Ok_0 == rows_of(
-                        all,
-                        left,
-                    );
+                    are_read(once(e, rules, of), all.len(), same_rows_of(of, all), left)
+                        && left_over->Ok_0 == rows_of(all, left);
                 lemma_some_together(e, rules, of, from.flatten(), all, every, left);
                 let (a, b, h) = (
                     rows_of(from.flatten(), left),
@@ -921,6 +920,65 @@ proof fn lemma_counted_at(
     }
 }
 
+/// Two rows have the same where their hits give it.
+proof fn lemma_same_hits(e: Env, rules: Rules, of: Correlation, b: Table, h: Seq<Hit>)
+    requires
+        all_prepared(e, rules, of, h, b),
+        once(e, rules, of),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < h.len() && 0 <= j < h.len() ==> #[trigger] same_rows_of(of, b)(i, j)
+                == same_hits(e, rules, of, h)(i, j),
+{
+    assert forall|i: int, j: int|
+        0 <= i < h.len() && 0 <= j < h.len() implies #[trigger] same_rows_of(of, b)(i, j)
+        == same_hits(e, rules, of, h)(i, j) by {
+        let (x, y) = (b[i].row, b[j].row);
+        assert(super::says::prepared(e, rules, of, h[i], x));
+        assert(super::says::prepared(e, rules, of, h[j], y));
+        assert forall|k: int| 0 <= k < of.group_by@.len() implies same_under(
+            by_column((#[trigger] of.group_by@[k]).text@),
+            x,
+            y,
+        ) == one_value(
+            alike(e, under(rules, of, of.group_by@[k], h[i])),
+            alike(e, under(rules, of, of.group_by@[k], h[j])),
+        ) by {
+            lemma_held(
+                alike(e, under(rules, of, of.group_by@[k], h[i])),
+                alike(e, under(rules, of, of.group_by@[k], h[j])),
+            );
+        }
+        assert forall|k: int| 0 <= k < fields_of(of).len() implies same_under(
+            value_column((#[trigger] fields_of(of)[k]).text@),
+            x,
+            y,
+        ) == one_value(
+            as_a_number(e, under(rules, of, fields_of(of)[k], h[i])),
+            as_a_number(e, under(rules, of, fields_of(of)[k], h[j])),
+        ) by {
+            lemma_held(
+                as_a_number(e, under(rules, of, fields_of(of)[k], h[i])),
+                as_a_number(e, under(rules, of, fields_of(of)[k], h[j])),
+            );
+        }
+    }
+}
+
+/// Two values that are no lists are one where they are it in a list.
+proof fn lemma_held(a: Value, b: Value)
+    requires
+        !(a is List),
+        !(b is List),
+    ensures
+        one_value(held(a), held(b)) == one_value(a, b),
+{
+    reveal_with_fuel(Seq::filter, 3);
+    assert(seq![a].drop_last() =~= Seq::empty());
+    assert(seq![b].drop_last() =~= Seq::empty());
+    reveal_with_fuel(key, 3);
+}
+
 /// Some of the rows, by their places, are together with the hits at those places.
 proof fn lemma_some_together(
     e: Env,
@@ -934,15 +992,31 @@ proof fn lemma_some_together(
     requires
         same_rows(a, b),
         all_prepared(e, rules, of, h, b),
-        are_read(once(e, rules, of), ids_of(b), left),
+        are_read(once(e, rules, of), b.len(), same_rows_of(of, b), left),
     ensures
-        are_read(once(e, rules, of), ids(h), left),
+        are_read(once(e, rules, of), h.len(), same_hits(e, rules, of, h), left),
         same_rows(rows_of(a, left), rows_of(b, left)),
         all_prepared(e, rules, of, some_of(h, left), rows_of(b, left)),
 {
-    assert(ids(h) =~= ids_of(b)) by {
-        assert forall|i: int| 0 <= i < h.len() implies ids(h)[i] == ids_of(b)[i] by {
-            assert(super::says::prepared(e, rules, of, h[i], b[i].row));
+    if once(e, rules, of) {
+        lemma_same_hits(e, rules, of, b, h);
+        let (rows, hits) = (same_rows_of(of, b), same_hits(e, rules, of, h));
+        assert forall|i: int| 0 <= i < h.len() implies #[trigger] left.contains(i) || has_same(
+            hits,
+            left,
+            i,
+        ) by {
+            if !left.contains(i) {
+                assert(has_same(rows, left, i));
+                let k = choose|k: int| 0 <= k < left.len() && rows(i, #[trigger] left[k]);
+                assert(hits(i, left[k]));
+            }
+        }
+        assert forall|k: int, l: int| 0 <= k < l < left.len() implies !hits(
+            #[trigger] left[k],
+            #[trigger] left[l],
+        ) by {
+            assert(!rows(left[k], left[l]));
         }
     }
     assert forall|k: int| 0 <= k < left.len() implies {

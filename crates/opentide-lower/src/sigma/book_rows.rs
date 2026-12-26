@@ -31,8 +31,8 @@ use super::book::{
     is_of, is_path, names, reads_all, rules_of, stand_for, stands_for,
 };
 use super::correlated::{
-    Hit, Rules, are_read, counted_for, has_meaning, ids, inner, looks_near, occurs, once, some_of,
-    span, when,
+    Hit, Rules, are_read, counted_for, has_meaning, inner, looks_near, occurs, once, same_hits,
+    some_of, span, when,
 };
 use super::correlation::says::{
     all_happened, are_tables, correlates, happened, has_found, has_table, hit_of, hits, hits_of,
@@ -446,15 +446,8 @@ pub(super) proof fn lemma_found_happened(
         lemma_near_happened(e, rules, of, rows, all, out, found, s);
     } else {
         let left = choose|left: Seq<int>| #[trigger]
-            are_read(once(e, rules, of), ids(all), left) && is_counted_in(
-                e,
-                rules,
-                of,
-                true,
-                rows_of(rows, left),
-                some_of(all, left),
-                out,
-            );
+            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
+                && is_counted_in(e, rules, of, true, rows_of(rows, left), some_of(all, left), out);
         let (some, theirs) = (rows_of(rows, left), some_of(all, left));
         assert forall|k: int| 0 <= k < some.len() implies #[trigger] is_sound_at(
             some,

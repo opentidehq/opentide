@@ -529,36 +529,69 @@ pub open spec fn adds_up(kind: Text) -> bool {
         == "value_percentile"@
 }
 
-/// Whether an event gives one value, however many rules of the correlation match it. "Sigma does
-/// not say whether an event that two rules match gives its value once or for each of them"
-/// (`repeated_event`). What another correlation found is no event, and always gives its own.
+/// Whether an event gives a value once, however often the rules of the correlation match it. "Sigma
+/// does not say whether an event that two rules match, or two conditions of one rule, gives its
+/// value once or each time" (`repeated_event`). What another correlation found is no event, and
+/// always gives its own. Where one of the rules is a correlation this is not asked, so there an
+/// event that two plain rules match gives its value for each.
 pub open spec fn once(e: Env, rules: Rules, of: Correlation) -> bool {
     &&& of.kind matches Some(kind) && adds_up(kind.text@)
     &&& forall|n: int| 0 <= n < of.rules@.len() ==> #[trigger] inner(rules, of, n) is None
     &&& choice(e, "repeated_event"@, 2) == 1
 }
 
+/// Whether two values are one.
+pub open spec fn one_value(a: Value, b: Value) -> bool {
+    key(a) == key(b)
+}
+
 /// Whether two hits, by their ids, are of one event. One without an id is of none that is known.
 pub open spec fn one_event(a: Value, b: Value) -> bool {
-    !(a is Missing) && !(b is Missing) && key(a) == key(b)
+    !(a is Missing) && !(b is Missing) && one_value(a, b)
 }
 
-/// Whether `left` are the hits that a correlation reads, in any order, by the ids of all: each of
-/// them, or one of each event. Nothing says which one of an event, and it matters only where an
-/// alias gives two rules a field each.
-pub open spec fn are_read(once: bool, ids: Seq<Value>, left: Seq<int>) -> bool {
-    &&& left.no_duplicates()
-    &&& forall|k: int| 0 <= k < left.len() ==> 0 <= #[trigger] left[k] < ids.len()
+/// Whether two hits give a sum the same: one event, in one group, with one value. An alias can give
+/// two rules a field each, and then one event gives two groups its value, or one group two values.
+pub open spec fn give_the_same(e: Env, rules: Rules, of: Correlation, a: Hit, b: Hit) -> bool {
+    &&& one_event(a.id, b.id)
     &&& forall|i: int|
-        0 <= i < ids.len() ==> left.contains(i) || once && exists|k: int|
-            0 <= k < left.len() && one_event(ids[i], #[trigger] ids[left[k]])
-    &&& once ==> forall|k: int, l: int|
-        0 <= k < l < left.len() ==> !one_event(ids[#[trigger] left[k]], ids[#[trigger] left[l]])
+        0 <= i < of.group_by@.len() ==> one_value(
+            alike(e, under(rules, of, #[trigger] of.group_by@[i], a)),
+            alike(e, under(rules, of, of.group_by@[i], b)),
+        )
+    &&& forall|i: int|
+        0 <= i < fields_of(of).len() ==> one_value(
+            as_a_number(e, under(rules, of, #[trigger] fields_of(of)[i], a)),
+            as_a_number(e, under(rules, of, fields_of(of)[i], b)),
+        )
 }
 
-/// The ids of some hits.
-pub open spec fn ids(hits: Seq<Hit>) -> Seq<Value> {
-    hits.map_values(|hit: Hit| hit.id)
+/// Which of some hits do.
+pub open spec fn same_hits(e: Env, rules: Rules, of: Correlation, hits: Seq<Hit>) -> spec_fn(
+    int,
+    int,
+) -> bool {
+    |i: int, j: int| give_the_same(e, rules, of, hits[i], hits[j])
+}
+
+/// Whether `left` are those of `n` hits that a correlation reads, in any order: each of them, or
+/// one of those that give the same.
+pub open spec fn are_read(
+    once: bool,
+    n: nat,
+    same: spec_fn(int, int) -> bool,
+    left: Seq<int>,
+) -> bool {
+    &&& left.no_duplicates()
+    &&& forall|k: int| 0 <= k < left.len() ==> 0 <= #[trigger] left[k] < n
+    &&& forall|i: int| 0 <= i < n ==> #[trigger] left.contains(i) || once && has_same(same, left, i)
+    &&& once ==> forall|k: int, l: int|
+        0 <= k < l < left.len() ==> !same(#[trigger] left[k], #[trigger] left[l])
+}
+
+/// Whether one of some hits gives the same as another one.
+pub open spec fn has_same(same: spec_fn(int, int) -> bool, left: Seq<int>, i: int) -> bool {
+    exists|k: int| 0 <= k < left.len() && same(i, #[trigger] left[k])
 }
 
 /// Some of the hits, by their places.

@@ -9,7 +9,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, Table, Tuple, behind};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::extreme;
+use opentide_semantics::function::{extreme, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
@@ -24,9 +24,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{
-    Hit, Rules, alike, are_read, as_a_number, counted_for, counts, fields_of, finds_near, ids,
-    inner, is_grouped, looks_near, meets_all, near, numbers, on_a_grid, once, read_for, some_of,
-    span, under, when,
+    Hit, Rules, alike, are_read, as_a_number, counted_for, counts, fields_of, finds_near, inner,
+    is_grouped, looks_near, meets_all, near, numbers, on_a_grid, once, one_event, one_value,
+    read_for, same_hits, some_of, span, under, when,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Plan, Value as _};
@@ -240,9 +240,36 @@ pub open spec fn all_give_columns(
 }
 
 // ---- the rows that are read: `once.rs` ----
-/// The ids of the events of some rows.
-pub open spec fn ids_of(rows: Table) -> Seq<Value> {
-    rows.map_values(|t: Tuple| seen(t.row, "$id"@))
+/// A value in a list, and the empty list where there is none: a key that every row has.
+pub open spec fn held(v: Value) -> Value {
+    Value::List(present(seq![v]))
+}
+
+/// Whether two rows have the same event, group and values.
+pub open spec fn have_the_same(of: Correlation, a: Record, b: Record) -> bool {
+    &&& one_event(seen(a, "$id"@), seen(b, "$id"@))
+    &&& forall|i: int|
+        0 <= i < of.group_by@.len() ==> same_under(
+            by_column((#[trigger] of.group_by@[i]).text@),
+            a,
+            b,
+        )
+    &&& forall|i: int|
+        0 <= i < fields_of(of).len() ==> same_under(
+            value_column((#[trigger] fields_of(of)[i]).text@),
+            a,
+            b,
+        )
+}
+
+/// Whether two rows have one value, or both none, in a column.
+pub open spec fn same_under(name: Text, a: Record, b: Record) -> bool {
+    one_value(held(seen(a, name)), held(seen(b, name)))
+}
+
+/// Which of some rows have the same.
+pub open spec fn same_rows_of(of: Correlation, rows: Table) -> spec_fn(int, int) -> bool {
+    |i: int, j: int| have_the_same(of, rows[i].row, rows[j].row)
 }
 
 /// Whether a table has the rows of `q` that a correlation reads.
@@ -257,7 +284,8 @@ pub open spec fn has_once(
         match #[trigger] table(w, q, below) {
             Err(stop) => made == Err::<Table, Stop>(stop),
             Ok(rows) => made matches Ok(out) && exists|left: Seq<int>| #[trigger]
-                are_read(once(w.env, rules, of), ids_of(rows), left) && out == rows_of(rows, left),
+                are_read(once(w.env, rules, of), rows.len(), same_rows_of(of, rows), left) && out
+                    == rows_of(rows, left),
         }
 }
 
@@ -633,15 +661,8 @@ pub open spec fn is_found(
             is_near_each_other(e, rules, of, inner, rows, all, out, found)
     } else {
         exists|left: Seq<int>| #[trigger]
-            are_read(once(e, rules, of), ids(all), left) && is_counted_in(
-                e,
-                rules,
-                of,
-                inner,
-                rows_of(rows, left),
-                some_of(all, left),
-                out,
-            )
+            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
+                && is_counted_in(e, rules, of, inner, rows_of(rows, left), some_of(all, left), out)
     }
 }
 
