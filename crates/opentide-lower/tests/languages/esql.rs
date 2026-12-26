@@ -318,3 +318,49 @@ fn a_part_that_is_not_read_takes_the_row_where_it_names_a_column() {
         assert!(of.contains(&format!("{args},{said}")), "{value}: {of}");
     }
 }
+
+/// A function that writes an argument several times writes a large one once: a
+/// query with such calls inside each other grows with their number, and does not
+/// double with each.
+#[test]
+fn calls_inside_each_other_do_not_double() {
+    let size = |open: &str, close: &str, n: usize| {
+        let query = format!("FROM t | EVAL x = {}a{}", open.repeat(n), close.repeat(n));
+        lower(&query, Context::default())
+            .unwrap()
+            .module
+            .write()
+            .len()
+    };
+    for (open, close) in [
+        ("EXP(", ")"),
+        ("GREATEST(", ", b)"),
+        ("LEAST(b, ", ")"),
+        ("LOCATE(", ", \"a\")"),
+        ("MV_SORT(", ")"),
+        ("MV_UNION(", ", b)"),
+        ("MV_SLICE(", ", 0, 1)"),
+        ("SUBSTRING(", ", -2)"),
+        ("TO_LONG(", ")"),
+        ("TO_STRING(", ")"),
+        ("MV_MIN(", ")"),
+        ("RIGHT(", ", 2)"),
+        ("MV_APPEND(", ", b)"),
+        ("CLAMP(", ", 1, 2)"),
+        ("SIGNUM(", ")"),
+        ("MV_AVG(", ")"),
+        ("TO_DOUBLE(TO_DATETIME(", "))"),
+        ("1 / (", ")"),
+    ] {
+        let (four, eight) = (size(open, close, 4), size(open, close, 8));
+        assert!(eight < 3 * four, "{open}: {four} then {eight}");
+    }
+}
+
+/// The last place of a slice may be the greatest whole number there is.
+#[test]
+fn a_slice_to_the_greatest_place_lowers() {
+    let query = "FROM t | EVAL r = MV_SLICE(x, 0, 9223372036854775807)";
+    let module = lower(query, Context::default()).unwrap().module.write();
+    assert!(module.contains(r#""call":"slice""#), "{module}");
+}

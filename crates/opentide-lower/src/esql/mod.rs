@@ -16,6 +16,7 @@ mod dates;
 mod expr;
 mod lists;
 mod matched;
+mod once;
 mod outline;
 mod same;
 mod stats;

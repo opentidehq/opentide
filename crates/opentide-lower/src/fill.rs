@@ -554,7 +554,7 @@ fn fits(of: &Json, room: &mut usize) -> bool {
     ensures
         r == (parts(json(*of)) <= most),
 )]
-fn is_small(of: &Json, most: usize) -> bool {
+pub(crate) fn is_small(of: &Json, most: usize) -> bool {
     let mut room = most;
     fits(of, &mut room)
 }
@@ -865,6 +865,19 @@ fn holes(template: &Json) -> usize {
         i += 1;
     }
     all
+}
+
+/// Whether a row writes its arguments more often than it has them: several
+/// holes for one, or, where an argument may be a list, one inside the mapping of
+/// a list, which is then written again to say whether it is empty.
+// unproved(pending #5242)
+pub(crate) fn writes_again(template: &Template, args: usize, one: bool) -> bool {
+    holes(&template.0) > args
+        || !one
+            && matches!(
+                crate::form::under(&template.0, "call").map(|call| &call.kind),
+                Some(Is::Str(call)) if call == "list_map"
+            )
 }
 
 /// A row's expression with its holes filled. `None` where an argument it needs

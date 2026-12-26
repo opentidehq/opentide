@@ -6,6 +6,7 @@
 use opentide_esql::reading::Expr;
 
 use super::expr::{Lower, Stands, joined, lowercase, pure, some_of_it, whole};
+use super::once::{bound, held, held_one};
 use super::value::{Ty, Val};
 use crate::form::{Op, Predicate, Term};
 use crate::words::{Case, Dialect, Truth};
@@ -17,11 +18,18 @@ impl Lower<'_> {
         if args.is_empty() || args.len() > 3 {
             return None;
         }
-        let of = self.value(&args[0], stands).term;
+        let of = self.value(&args[0], stands);
         if args.len() < 2 {
             return None;
         }
         let start = self.value(&args[1], stands).int()?;
+        // Counting from the end writes the text twice.
+        let (of, held) = if start >= 0 {
+            (of, Vec::new())
+        } else {
+            held_one(&of)
+        };
+        let of = of.term;
         let from = if start >= 0 {
             whole(if start > 1 { start - 1 } else { 0 })
         } else {
@@ -33,7 +41,8 @@ impl Lower<'_> {
         if args.len() > 2 {
             given.push(self.value(&args[2], stands).term);
         }
-        Some(Val::one(by_chars("substring", given), Ty::Text))
+        let term = bound(by_chars("substring", given), held);
+        Some(Val::one(term, Ty::Text))
     }
 
     /// `LOCATE` without a start.
@@ -44,11 +53,14 @@ impl Lower<'_> {
         }
         let of = self.value(&args[0], stands);
         let what = self.value(&args[1], stands);
-        let there = Predicate::all(vec![single(&of), single(&what)]);
-        let found = Term::call("index_of", vec![of.term, what.term]);
+        let (values, held) = held(vec![of, what]);
+        let (of, what) = (&values[0], &values[1]);
+        let there = Predicate::all(vec![single(of), single(what)]);
+        let found = Term::call("index_of", vec![of.term.again(), what.term.again()]);
         let found = Term::call("add", vec![found, whole(1)]);
         let found = Term::call("coalesce", vec![found, whole(0)]);
-        Some(Val::one(Term::choose(vec![(there, found)], None), Ty::Int))
+        let term = bound(Term::choose(vec![(there, found)], None), held);
+        Some(Val::one(term, Ty::Int))
     }
 
     /// `REPLACE`, whose pattern the query writes.

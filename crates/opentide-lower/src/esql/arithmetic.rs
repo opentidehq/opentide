@@ -5,6 +5,7 @@
 use opentide_esql::reading::{Expr, Says, Sign};
 
 use super::expr::{Lower, Stands, constant, pure, whole};
+use super::once::{bound, held};
 use super::value::{Length, Ty, Val, number};
 use crate::form::{Constant, Duration, Term, copy};
 
@@ -89,8 +90,10 @@ impl Lower<'_> {
                     // One answer for each pair of fields that decide it.
                     let of = undecided(&left, &right);
                     let whole = self.unknown("whole_numbers", Some(&of));
-                    let truncated = divided(&left, &right, "truncate");
-                    Term::open(&whole, truncated, divided(&left, &right, "real"))
+                    let (sides, held) = held(vec![left, right]);
+                    let truncated = divided(&sides[0], &sides[1], "truncate");
+                    let real = divided(&sides[0], &sides[1], "real");
+                    bound(Term::open(&whole, truncated, real), held)
                 }
             },
             Sign::Plus => Term::call("add", vec![left.term, right.term]),

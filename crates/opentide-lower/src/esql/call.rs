@@ -8,7 +8,9 @@ use opentide_mir::Kind as Is;
 
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
+use super::once::{bound, held, held_one};
 use super::value::{Ty, Val, has_every_ipv4};
+use crate::fill::writes_again;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
 use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
 use crate::words::{Case, Dialect, Span, Truth};
@@ -138,15 +140,37 @@ impl Lower<'_> {
         {
             let rank = self.rank(&args[0]);
             let ty = args[0].ty;
-            return Val::one(rank.choose(plain, boxed_call(called, args)), ty);
+            let (of, held) = held_one(&args[0]);
+            let plain = if held.is_empty() {
+                Some(plain)
+            } else {
+                filled_with(row, &of)
+            };
+            if let Some(plain) = plain {
+                let term = rank.choose(plain, boxed_call(called, vec![of]));
+                return Val::one(bound(term, held), ty);
+            }
         }
         let ty = type_given(gives, &args);
         let one = !is_list(gives) && (!may_be_list(gives) || all_one(&args));
+        // Arguments that are written again, where the row or the code here does.
+        let again = (name == "to_long" || name == "to_double")
+            || matches!(&row.lowers, Lowers::Term(template) | Lowers::Test(template) if writes_again(template, args.len(), one));
+        let (args, held) = if again {
+            held(args)
+        } else {
+            (args, Vec::new())
+        };
         if (name == "to_long" || name == "to_double")
             && args.len() == 1
             && matches!(args[0].ty, Ty::Time)
         {
-            return since_1970(&args[0], name == "to_long");
+            let of = since_1970(&args[0], name == "to_long");
+            return Val {
+                term: bound(of.term, held),
+                ty: of.ty,
+                one: of.one,
+            };
         }
         let holes = holes_of(&args);
         let term = match (&row.lowers, row.fill(&holes)) {
@@ -173,6 +197,7 @@ impl Lower<'_> {
         } else {
             ty
         };
+        let term = bound(term, held);
         Val { term, ty, one }
     }
 
@@ -227,7 +252,7 @@ impl Lower<'_> {
         if args.len() != 1 {
             return None;
         }
-        let of = self.value(&args[0], stands);
+        let (of, held) = held_one(&self.value(&args[0], stands));
         // Past this it is infinite, which no number of a module is.
         let most = vec![Term::constant(Constant::Real(709.0))];
         let fits = Predicate::test(of.term.again(), Op::Le, most, Truth::False);
@@ -237,10 +262,8 @@ impl Lower<'_> {
         let single = Predicate::test(single, Op::Gt, vec![whole(1)], Truth::False);
         let is_large = Predicate::all(vec![there, Predicate::not(single)]);
         let term = Term::call("exp", vec![of.term]);
-        Some(Val::one(
-            Term::choose(vec![(fits, term), (is_large, large)], None),
-            Ty::Double,
-        ))
+        let term = Term::choose(vec![(fits, term), (is_large, large)], None);
+        Some(Val::one(bound(term, held), Ty::Double))
     }
 }
 

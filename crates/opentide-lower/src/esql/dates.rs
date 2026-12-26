@@ -8,6 +8,7 @@ use opentide_esql::reading::Expr;
 
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, in_32_bits, lowercase, whole};
+use super::once::{bound, held, held_one};
 use super::value::{DAY, Length, Ty, Val, digits_of, java_format};
 use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, copy};
 use crate::words::{Case, Dialect, Span, Truth};
@@ -23,6 +24,14 @@ enum Counted {
     Quarters,
 }
 
+impl Counted {
+    /// Whether there may be more than an `integer` holds.
+    // unproved(pending #5242)
+    fn may_not_fit(&self) -> bool {
+        matches!(self, Self::Shorter(_) | Self::Passed(_, true))
+    }
+}
+
 impl Lower<'_> {
     /// `DATE_DIFF` of a unit the query writes.
     // unproved(pending #5242)
@@ -31,9 +40,17 @@ impl Lower<'_> {
             return None;
         }
         let unit = lowercase(&self.string(&args[0])?);
-        let from = converted(&self.value(&args[1], stands), Ty::Time).term;
-        let to = converted(&self.value(&args[2], stands), Ty::Time).term;
-        let (term, large) = match counted(&unit)? {
+        let from = converted(&self.value(&args[1], stands), Ty::Time);
+        let to = converted(&self.value(&args[2], stands), Ty::Time);
+        let counted = counted(&unit)?;
+        // The range that a large count fits writes both times again.
+        let (from, to, held) = if counted.may_not_fit() {
+            let (values, held) = held(vec![from, to]);
+            (values[0].term.again(), values[1].term.again(), held)
+        } else {
+            (from.term, to.term, Vec::new())
+        };
+        let (term, large) = match counted {
             Counted::Shorter(of) => (spans_between(of, from, to), true),
             Counted::Passed(unit, large) => (passed(unit, from, to), large),
             Counted::Quarters => {
@@ -49,7 +66,7 @@ impl Lower<'_> {
         } else {
             term
         };
-        Some(Val::one(term, Ty::Int))
+        Some(Val::one(bound(term, held), Ty::Int))
     }
 
     /// `DATE_EXTRACT` of a part the query writes.
@@ -113,13 +130,15 @@ impl Lower<'_> {
         if !has_year(&format) {
             return None;
         }
-        let of = self.value(&args[1], stands).term;
+        let (of, held) = held_one(&self.value(&args[1], stands));
+        let of = of.term;
         // Java reads as many digits as the format has letters.
         let digits = Op::Regex(Choice::of(Case::Exact), Dialect::Re2, "", Span::Whole);
         let pattern = vec![Term::text(&digits_of(&format))];
         let digits = Predicate::test(of.again(), digits, pattern, Truth::False);
         let term = Term::call("parse_time", vec![of]).with("format", format.as_str());
-        Some(Val::one(Term::choose(vec![(digits, term)], None), Ty::Time))
+        let term = bound(Term::choose(vec![(digits, term)], None), held);
+        Some(Val::one(term, Ty::Time))
     }
 
     /// `DATE_TRUNC(span, date)`.

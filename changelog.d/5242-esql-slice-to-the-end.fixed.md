@@ -1,0 +1,1 @@
+- **`MV_SLICE` up to the greatest whole number no longer crashes `opentide`** ([#5242](https://github.com/opentidehq/opentide/issues/5242)).
