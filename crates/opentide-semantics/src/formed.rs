@@ -321,7 +321,11 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
             &&& never_every(list)
             &&& is_listed(list)
             &&& keys_agree(steps)
-            &&& settled_well(steps, settled, within)
+            &&& settled_well(
+                steps,
+                settled,
+                within,
+            )
             // "It needs `in_order` and no `reuse`."
             &&& !never_pending(pick) ==> always_is(in_order, true) && always_is(reuse, false)
         },

@@ -870,8 +870,9 @@ pub open spec fn agg(j: Json) -> Option<Agg> {
 pub open spec fn agg_options(j: Json) -> bool {
     &&& maybe(j, "over"@, |v: Json| option::<Over>(v)) is Some
     &&& maybe(j, "one"@, |v: Json| option::<OfOne>(v)) is Some
-    &&& maybe(j, "p"@, |v: Json| a_number(v)) matches Some(p) && (p matches Some(v)
-        ==> is_percent(v))
+    &&& maybe(j, "p"@, |v: Json| a_number(v)) matches Some(p) && (p matches Some(v) ==> is_percent(
+        v,
+    ))
     &&& maybe(j, "method"@, |v: Json| option::<Method>(v)) is Some
     &&& maybe(j, "offset"@, |v: Json| natural(v)) matches Some(n) && n != Some(0nat)
 }
@@ -894,8 +895,7 @@ pub open spec fn empty_fits(v: Json, agg: Agg) -> bool {
 pub open spec fn options_fit(j: Json, agg: Agg) -> bool {
     &&& has_key(j, "skip_missing"@) ==> agg is First || agg is Last
     &&& get(j, "empty"@) matches Some(v) ==> empty_fits(v, agg)
-    &&& get(j, "estimate"@) matches Some(v) ==> has_key(v, "rank_within"@)
-        ==> agg is Percentile
+    &&& get(j, "estimate"@) matches Some(v) ==> has_key(v, "rank_within"@) ==> agg is Percentile
 }
 
 /// The value of an aggregate "with no value to read"; `None` for an empty

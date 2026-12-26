@@ -945,10 +945,10 @@ pub(crate) fn aggregates_well(of: &Vec<Aggregate>, in_window: bool) -> bool {
 /// "`missing_key` is required where there is a key."
 #[verus_spec(r =>
     ensures
-        r == formed::keyed_well(keyed_of(*of)),
+        (r && formed::is_listed(chosen(of.list))) == formed::keyed_well(keyed_of(*of)),
 )]
 pub(crate) fn keyed_well(of: &Keyed) -> bool {
-    (of.terms.is_empty() || of.missing.is_some()) && is_listed(&of.list)
+    of.terms.is_empty() || of.missing.is_some()
 }
 
 /// Whether the candidates of an open `list_key` are listed.
