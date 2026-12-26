@@ -74,6 +74,7 @@ pub use saved::Definitions;
 /// How deep filters, expressions, branches and subqueries are read before the
 /// rest is one box. A module may nest 400 deep, but a debug build checks a
 /// deep one only on a large stack: at this depth a 1 MiB stack holds it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const DEPTH: usize = 16;
 /// The most plans that nest in one before it gets a name.
 const PLANS: usize = 20;
@@ -415,6 +416,34 @@ spec fn columns_of(names: Set<Text>) -> Set<Text> {
     names.map(|name: Text| meaning::column_of(name))
 }
 
+/// The columns of the names that two sets share are those that both have.
+proof fn lemma_columns_of_both(one: Set<Text>, other: Set<Text>)
+    ensures
+        columns_of(one.intersect(other)) == columns_of(one).intersect(columns_of(other)),
+{
+    let of = |name: Text| meaning::column_of(name);
+    assert forall|a: Text, b: Text| #[trigger] of(a) == #[trigger] of(b) implies a == b by {
+        flow::columns::lemma_columns_apart(a, b);
+    }
+    let both = one.intersect(other);
+    assert forall|c: Text| #[trigger]
+        columns_of(both).contains(c) <==> columns_of(one).intersect(columns_of(other)).contains(
+            c,
+        ) by {
+        if columns_of(one).contains(c) && columns_of(other).contains(c) {
+            let a = choose|a: Text| one.contains(a) && of(a) == c;
+            let b = choose|b: Text| other.contains(b) && of(b) == c;
+            assert(of(a) == of(b));
+            assert(both.contains(a));
+        }
+        if columns_of(both).contains(c) {
+            let a = choose|a: Text| both.contains(a) && of(a) == c;
+            assert(one.contains(a) && other.contains(a));
+        }
+    }
+    assert(columns_of(both) =~= columns_of(one).intersect(columns_of(other)));
+}
+
 /// The columns of some names with one more, and with one less.
 proof fn lemma_columns_of(names: Set<Text>, one: Text)
     ensures
@@ -487,6 +516,11 @@ impl Columns {
             self.sorted@.map_values(|key: transform::SortKey| key.says()),
             self.lost,
         )
+    }
+
+    /// The names of those that hold a list.
+    spec fn lists_named(self) -> Set<Text> {
+        self.lists.of()
     }
 
     /// What the meaning calls the layout of the columns.
@@ -614,6 +648,141 @@ impl Columns {
             self.numbers.remove(name);
         }
     }
+
+    /// Whether what a name has before its last `[` is an array that is one column.
+    #[verus_spec(r =>
+        ensures
+            r == flow::layouts::array_of(self.layout(), name@) is Some,
+    )]
+    fn within(&self, name: &str) -> bool {
+        match names::before_open(name) {
+            Some(before) => {
+                proof! { lemma_columns_of(self.lists.of(), before@); }
+                self.lists.contains(&before)
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a name is that of one element of an array that is one column.
+    #[verus_spec(r =>
+        ensures
+            r == (name@.len() > 0 && name@.last() == ']'
+                && flow::layouts::array_of(self.layout(), name@) is Some),
+    )]
+    fn in_list(&self, name: &str) -> bool {
+        names::ends_in(name, ']') && self.within(name)
+    }
+
+    /// A column the query takes away. What is of the event itself is then read as a
+    /// column that is not there.
+    #[verus_spec(
+        ensures
+            final(self).layout() == flow::layouts::drop_in(old(self).layout(), name@),
+            final(self).kept() == (old(self).kept().0.remove(name@), old(self).kept().1, old(self).kept().2),
+    )]
+    fn drop(&mut self, name: &str) {
+        proof! {
+            lemma_columns_of(self.made.of(), name@);
+            lemma_columns_of(self.numbers.of(), name@);
+        }
+        let of_the_event = (name == "@id" || name == "@ingesttimestamp") && !self.changed;
+        if of_the_event {
+            self.made.insert(name.to_owned());
+        } else {
+            self.made.remove(name);
+        }
+        self.numbers.remove(name);
+        self.present.remove(name);
+        self.no_time = self.no_time || name == "@timestamp";
+    }
+
+    /// Whether a name that is selected becomes a column of its own.
+    #[verus_spec(r =>
+        ensures
+            r == flow::keeps::anew(self.layout(), name@),
+    )]
+    fn becomes_column(&self, name: &str) -> bool {
+        proof! { lemma_columns_of(self.made.of(), name@); }
+        let of_the_event = name == "@id" || name == "@ingesttimestamp";
+        self.within(name) || of_the_event && !self.changed && !self.made.contains(name)
+    }
+
+    /// Only these names are left, and none holds a list: the rows are no longer the
+    /// events of the search.
+    #[verus_spec(
+        ensures
+            final(self).layout() == (meaning::Layout {
+                made: old(self).layout().made.intersect(columns_of(names::texts_of(names@).to_set())),
+                numbers: old(self).layout().numbers.intersect(columns_of(names::texts_of(names@).to_set())),
+                lists: Set::empty(),
+                changed: true,
+                no_time: old(self).layout().no_time || !names::texts_of(names@).contains("@timestamp"@),
+                ..old(self).layout()
+            }),
+            final(self).kept() == (old(self).kept().0.intersect(names::texts_of(names@).to_set()), old(self).kept().1, old(self).kept().2),
+    )]
+    fn only_named(&mut self, names: &[String]) {
+        proof_decl! { let ghost was = *self; }
+        let kept = Names::of_all(names);
+        self.made.keep(&kept);
+        self.numbers.keep(&kept);
+        self.present.keep(&kept);
+        self.lists = Names::new();
+        let mut timed = false;
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= names@.len(),
+                timed == names::texts_of(names@.take(next as int)).contains("@timestamp"@),
+            decreases names@.len() - next,
+        ))]
+        while next < names.len() {
+            proof! {
+                let (less, more) = (names::texts_of(names@.take(next as int)), names::texts_of(names@.take(next + 1)));
+                assert(more =~= less.push(names@[next as int]@));
+                flow::drops::lemma_pushed(less, names@[next as int]@, "@timestamp"@);
+            }
+            if names[next].as_str() == "@timestamp" {
+                timed = true;
+            }
+            next += 1;
+        }
+        self.no_time = self.no_time || !timed;
+        self.changed = true;
+        proof! {
+            assert(names@.take(next as int) =~= names@);
+            lemma_columns_of_both(was.made.of(), kept.of());
+            lemma_columns_of_both(was.numbers.of(), kept.of());
+            assert(columns_of(Set::empty()) =~= Set::empty());
+        }
+    }
+
+    /// The columns that the rows are ordered by.
+    #[verus_spec(r =>
+        ensures
+            names::texts_of(r@) == flow::ways::columns(self.kept().1),
+    )]
+    fn sorted_columns(&self) -> Vec<String> {
+        let mut columns: Vec<String> = Vec::new();
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= self.sorted@.len(),
+                columns@.len() == next,
+                forall|i: int| 0 <= i < next ==> (#[trigger] columns@[i])@ == self.sorted@[i].says().0,
+            decreases self.sorted@.len() - next,
+        ))]
+        while next < self.sorted.len() {
+            proof! { transform::lemma_column_of_key(self.sorted@[next as int]); }
+            columns.push(self.sorted[next].column.clone());
+            next += 1;
+        }
+        proof! {
+            assert(names::texts_of(columns@) =~= flow::ways::columns(self.kept().1));
+        }
+        columns
+    }
 }
 
 #[verus_verify]
@@ -688,28 +857,6 @@ impl Columns {
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('['))
         };
         !name.is_empty() && !self.lists.list().iter().any(within)
-    }
-
-    /// A column the query takes away. What is of the event itself is then read as a
-    /// column that is not there.
-    fn drop(&mut self, name: &str) {
-        let of_the_event = matches!(name, "@id" | "@ingesttimestamp") && !self.changed;
-        if of_the_event {
-            self.made.insert(name.to_owned());
-        } else {
-            self.made.remove(name);
-        }
-        self.numbers.remove(name);
-        self.present.remove(name);
-        self.no_time |= name == "@timestamp";
-    }
-
-    /// Whether a name is that of one element of an array that is one column.
-    fn in_list(&self, name: &str) -> bool {
-        name.ends_with(']')
-            && name
-                .split_once('[')
-                .is_some_and(|(base, _)| self.lists.contains(base))
     }
 }
 

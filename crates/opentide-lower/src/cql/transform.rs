@@ -10,10 +10,10 @@ use crate::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::filter::RAW;
-use super::names::Names;
+use super::names::bare;
 use super::values::plain_pattern;
-use super::{Event, Flow, KEPT, Lowerer};
-use opentide_cql::reading::{Arg, Assignment, Call, Kind};
+use super::{Flow, Lowerer};
+use opentide_cql::reading::{Assignment, Call, Kind};
 
 /// The columns a module keeps through a `project`: the event's own.
 pub(super) const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
@@ -88,6 +88,13 @@ impl SortKey {
     }
 }
 
+/// What a key says of its column.
+pub(super) proof fn lemma_column_of_key(key: SortKey)
+    ensures
+        key.says().0 == key.column@,
+{
+}
+
 } // verus!
 
 #[verus_verify]
@@ -109,19 +116,18 @@ impl Clone for SortKey {
 
 impl Lowerer<'_> {
     /// `field := expression`.
+    // unproved(pending #5245): a stage function that writes the column itself, and
+    // the box of a name that cannot be written, are not proved yet
     pub(super) fn assignment_step(
         &mut self,
         assignment: &Assignment,
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let Some(name) = assignment
-            .field
-            .literal()
-            .filter(|name| flow.cols.free(name))
-        else {
+        let name = assignment.field.literal();
+        if name.is_none_or(|name| !flow.cols.free(&name)) {
             return self.opaque(flow, at, ":=", Why::Unsupported);
-        };
+        }
         // A function that is a stage writes the column itself.
         if let Kind::Call(call) = &assignment.value.is {
             let mut call = call.clone();
@@ -139,55 +145,17 @@ impl Lowerer<'_> {
                 return self.run(&call, flow, at);
             }
         }
-        let (value, number) = self.valued(&assignment.value, &flow.cols);
-        self.set(flow, at, &name, value, number);
+        if !self.assigning(assignment, flow, at) {
+            self.opaque(flow, at, ":=", Why::Unsupported);
+        }
     }
 
     /// `rename()`, of one field or of pairs.
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn rename(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let Some(pairs) = self.renames(call) else {
-            return self.box_call(call, flow, at);
-        };
-        for (old, new) in pairs {
-            if old == new {
-                self.s
-                    .leave_out(at, "a field renamed to its own name stays as it is");
-                continue;
-            }
-            let (value, numeric) = self.read(&old, &flow.cols, at);
-            let kept = self.read(&new, &flow.cols, at).0;
-            let value = self.at(Term::call("coalesce", vec![value, kept]), at);
-            flow.cols.set(&new, numeric);
-            let dropped = stored(&old);
-            let new = stored(&new);
-            self.node(flow, at, |plan| plan.map(vec![(new, value)]));
-            self.node(flow, at, |plan| plan.without(vec![dropped]));
-            flow.cols.drop(&old);
+        if !self.renaming(call, flow, at) {
+            self.box_call(call, flow, at);
         }
-    }
-
-    fn renames(&self, call: &Call) -> Option<Vec<(String, String)>> {
-        if !call.only(&["field", "as"]) {
-            return None;
-        }
-        if call.get("as").is_some() {
-            let old = match call.all("field").as_slice() {
-                [one] => one.literal()?,
-                _ => return None,
-            };
-            let new = call.literal("as")?;
-            return Some(vec![(old, new)]);
-        }
-        let field = call.get("field")?;
-        let elements = field.elements();
-        let pair = |of: &[Arg]| match of {
-            [old, new] => Some((old.literal()?, new.literal()?)),
-            _ => None,
-        };
-        if elements.iter().all(|e| e.literal().is_some()) {
-            return pair(&elements).map(|p| vec![p]);
-        }
-        elements.iter().map(|e| pair(&e.elements())).collect()
     }
 
     /// The names written for a parameter that takes several, none a pattern.
@@ -198,124 +166,44 @@ impl Lowerer<'_> {
             .collect()
     }
 
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn drop_columns(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = self
-            .names(call, "fields")
-            .filter(|n| !n.is_empty() && call.args.iter().all(|(p, _)| p == "fields"));
-        let Some(names) = names else {
-            return self.box_call(call, flow, at);
-        };
-        let mut dropped = Vec::new();
-        for name in &names {
-            if flow.cols.lists.contains(name) {
-                self.s
-                    .leave_out(at, "an array has no field of its own name to drop");
-            } else {
-                flow.cols.drop(name);
-                dropped.push(stored(name));
-            }
-        }
-        if !dropped.is_empty() {
-            self.node(flow, at, |plan| plan.without(dropped));
+        if !self.dropping(call, flow, at) {
+            self.box_call(call, flow, at);
         }
     }
 
     /// Only these columns, and the event's own.
+    // unproved(pending #5245): the order before it is not proved yet
     fn only(&mut self, flow: &mut Flow, at: ByteSpan, names: Vec<String>) {
-        for name in &names {
-            self.wants(name, &flow.cols);
-        }
-        self.closes(&flow.cols);
-        flow.cols.open.clear();
-        // An element of an array that is one column becomes a column, and so does
-        // what is of the event itself. The array has no field of its own name.
-        let anew = |n: &String| {
-            let of_the_event = matches!(n.as_str(), "@id" | "@ingesttimestamp");
-            flow.cols.in_list(n)
-                || of_the_event && !flow.cols.changed && !flow.cols.made.contains(n)
-        };
-        let set: Vec<(String, (Term, bool))> = names
-            .iter()
-            .filter(|n| anew(n))
-            .map(|n| (n.clone(), self.read(n, &flow.cols, at)))
-            .collect();
-        let names: Vec<String> = names
-            .iter()
-            .filter(|n| !flow.cols.lists.contains(n) && !anew(n))
-            .cloned()
-            .collect();
-        let kept = Names::of_all(&names);
-        flow.cols.made.keep(&kept);
-        flow.cols.numbers.keep(&kept);
-        flow.cols.present.keep(&kept);
-        flow.cols.lists = Names::new();
-        for (name, (_, numeric)) in &set {
-            flow.cols.set(name, *numeric);
-        }
-        let set = set
-            .into_iter()
-            .map(|(name, (term, _))| (stored(&name), term))
-            .collect();
-        flow.cols.no_time |= !names.iter().any(|n| n == TIMESTAMP);
-        flow.cols.changed = true;
-        let kept = (flow.cols.event == Event::Kept).then_some(KEPT);
-        let sorted = flow.cols.sorted.iter().map(|key| key.column.as_str());
-        let own = EVENT.iter().copied().chain(kept);
-        let own = own.chain(sorted.filter(|column| *column != TIME));
-        let keep = names.iter().map(|name| stored(name));
-        let keep = keep.chain(own.map(str::to_owned)).collect();
-        self.node(flow, at, |plan| plan.project(set, keep));
+        self.keep_only(flow, at, &names);
     }
 
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn select(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = self
-            .names(call, "fields")
-            .filter(|n| !n.is_empty() && call.args.iter().all(|(p, _)| p == "fields"));
-        match names {
-            Some(names) => self.only(flow, at, names),
-            None => self.box_call(call, flow, at),
+        if !self.selecting(call, flow, at) {
+            self.box_call(call, flow, at);
         }
     }
 
-    /// `default()`: a value for each field that has none.
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn default_value(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = self.names(call, "field");
-        let empty = call.flag("replaceEmpty", false);
-        let value = call.get("value").cloned();
-        let (Some(names), Some(empty), Some(value), true) = (
-            names,
-            empty,
-            value,
-            call.only(&["field", "value", "replaceEmpty"]),
-        ) else {
-            return self.box_call(call, flow, at);
-        };
-        if names.is_empty() {
-            return self.box_call(call, flow, at);
-        }
-        for name in names {
-            let (value, number) = self.argued(&value, &flow.cols);
-            let (old, numeric) = self.read(&name, &flow.cols, at);
-            let term = Term::call("coalesce", vec![old, value]);
-            let term = if empty {
-                term.with("empty", true)
-            } else {
-                term
-            };
-            let term = self.at(term, at);
-            flow.cols.set(&name, numeric && number);
-            self.node(flow, at, |plan| plan.map(vec![(stored(&name), term)]));
+        if !self.defaulting(call, flow, at) {
+            self.box_call(call, flow, at);
         }
     }
 
     /// `splitString()` without `index`: a list, which `split()` may take apart.
+    // unproved(pending #5245): the list's column hides what the event had under
+    // the array's name, which `rows::split_string` keeps
     pub(super) fn split_list(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let by = call.literal("by").and_then(|by| plain_pattern(&by));
         let field = match call.get("field") {
-            Some(field) => field.literal(),
+            // Backticks quote a name and are no part of it.
+            Some(field) => field.literal().map(|name| bare(&name)),
             None => Some(RAW.to_owned()),
         };
-        let column = call.output();
+        let column = call.output().map(|name| bare(&name));
         let (Some(by), Some(field), Some(column), true) =
             (by, field, column, call.only(&["field", "by", "as"]))
         else {

@@ -37,6 +37,12 @@ use super::{Flow, Lowerer};
 mod boxes;
 mod chain;
 mod filters;
+mod assigns;
+mod defaults;
+mod drops;
+mod keeps;
+mod renames;
+mod written;
 
 /// A field that a stage sets.
 #[verus_verify]

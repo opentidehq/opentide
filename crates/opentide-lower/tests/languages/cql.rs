@@ -367,6 +367,21 @@ fn a_box_writes_the_columns_of_its_fields() {
     assert!(beside.contains(r#""rows":"each""#), "{beside}");
 }
 
+/// One element of an array that is one column cannot be taken out of it.
+#[test]
+fn drop_of_an_element_of_an_array_is_a_box() {
+    let split = "splitString(field=m, by=\",\", as=p)";
+    boxes(
+        "drop",
+        &[
+            (&format!("{split} | drop([\"p[0]\"])"), true),
+            (&format!("{split} | drop([x, \"p[0]\"])"), true),
+            (&format!("{split} | drop([p])"), false),
+            ("drop([\"p[0]\"])", false),
+        ],
+    );
+}
+
 /// An argument that changes nothing the query reads is said to be left out.
 #[test]
 fn a_prefix_that_nothing_reads_is_left_out() {

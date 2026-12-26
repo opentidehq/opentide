@@ -125,8 +125,9 @@ pub open spec fn default_value(
     replace_empty: bool,
 ) -> Event {
     |name: Text|
-        if fields.contains(name) && (!there(e(name)) || (replace_empty && text_of(e(name)).len()
-            == 0)) {
+        if fields.contains(name) && (!there(e(name)) || (replace_empty && e(name) == Value::Str(
+            Seq::empty(),
+        ))) {
             value
         } else {
             e(name)

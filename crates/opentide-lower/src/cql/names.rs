@@ -3,9 +3,12 @@
 //!
 //! What is proved: it has the names that were put in and not taken out, each once.
 //!
-//! Only `Names` itself reads its parts.
+//! Only `Names` itself reads its parts. Beside it, what is read of one name.
 use vstd::hash_set::StringHashSet;
 use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::meaning::{last_open, unticked};
 
 /// Some names, each once.
 #[verus_verify]
@@ -343,6 +346,135 @@ proof fn lemma_pushed(was: Seq<Seq<char>>, one: Seq<char>)
 }
 
 } // verus!
+
+/// The characters of a text.
+#[verus_spec(r =>
+    ensures
+        r@ == of@,
+)]
+pub(super) fn chars_of(of: &str) -> Vec<char> {
+    let mut all = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == of@,
+            all@ == of@.take(it.index@ as int),
+    ))]
+    for c in of.chars() {
+        proof! { assert(of@.take(it.index@ + 1) =~= of@.take(it.index@ as int).push(c)); }
+        all.push(c);
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    all
+}
+
+/// The characters from one place to another, as a text.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r@ == of@.subrange(from as int, to as int),
+)]
+pub(super) fn text_of(of: &[char], from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut at = from;
+    proof! { assert(of@.subrange(from as int, from as int) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= at <= to <= of@.len(),
+            out@ == of@.subrange(from as int, at as int),
+        decreases to - at,
+    ))]
+    while at < to {
+        proof! {
+            assert(of@.subrange(from as int, at + 1) =~= of@.subrange(from as int, at as int).push(of@[at as int]));
+        }
+        out.push(of[at]);
+        at += 1;
+    }
+    out
+}
+
+/// Whether a text has this character.
+#[verus_spec(r =>
+    ensures
+        r == of@.contains(c),
+)]
+pub(super) fn has_char(of: &str, c: char) -> bool {
+    let all = chars_of(of);
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= all@.len(),
+            all@ == of@,
+            forall|i: int| 0 <= i < at ==> #[trigger] of@[i] != c,
+        decreases all@.len() - at,
+    ))]
+    while at < all.len() {
+        if all[at] == c {
+            proof! { assert(of@[at as int] == c); }
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// A name without the backticks around it, with which a query quotes a field.
+#[verus_spec(r =>
+    ensures
+        r@ == unticked(name@),
+)]
+pub(super) fn bare(name: &str) -> String {
+    let all = chars_of(name);
+    let n = all.len();
+    if n >= 2 && all[0] == '`' && all[n - 1] == '`' {
+        text_of(&all, 1, n - 1)
+    } else {
+        name.to_owned()
+    }
+}
+
+/// What a name has before its last `[`, where it has one.
+#[verus_spec(r =>
+    ensures
+        r matches Some(before) ==> 0 <= last_open(name@) && before@ == name@.take(last_open(name@)),
+        r is None ==> last_open(name@) < 0,
+)]
+pub(super) fn before_open(name: &str) -> Option<String> {
+    let all = chars_of(name);
+    let mut left = all.len();
+    proof! { assert(name@.take(left as int) =~= name@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            left <= all@.len(),
+            all@ == name@,
+            last_open(name@) == last_open(name@.take(left as int)),
+        decreases left,
+    ))]
+    while left > 0 {
+        left -= 1;
+        proof! {
+            let to = name@.take(left + 1);
+            assert(to.drop_last() =~= name@.take(left as int));
+            assert(to.last() == name@[left as int]);
+        }
+        if all[left] == '[' {
+            proof! { assert(name@.subrange(0, left as int) =~= name@.take(left as int)); }
+            return Some(text_of(&all, 0, left));
+        }
+    }
+    None
+}
+
+/// Whether a text ends with this character.
+#[verus_spec(r =>
+    ensures
+        r == (of@.len() > 0 && of@.last() == c),
+)]
+pub(super) fn ends_in(of: &str, c: char) -> bool {
+    let all = chars_of(of);
+    !all.is_empty() && all[all.len() - 1] == c
+}
 
 #[verus_verify]
 impl Clone for Names {
