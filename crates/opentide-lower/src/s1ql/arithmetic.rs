@@ -220,7 +220,8 @@ impl Lower<'_> {
         })
     }
 
-    /// Dividing by zero gives the text `Infinity`.
+    /// Dividing a number by zero gives the text `Infinity`.
+    // unproved(pending #5247): a hunt's stages come next, with the proved `numbers`
     fn divide(&mut self, left: Term, right: Term, at: ByteSpan) -> Term {
         let infinity = self.term_at(Term::text("Infinity"), at);
         let constant = right.as_constant().map(|(value, _)| match value.kind {
@@ -229,7 +230,11 @@ impl Lower<'_> {
             _ => false,
         });
         match constant {
-            Some(true) => infinity,
+            Some(true) => {
+                let number = self.term_at(Term::call("abs", vec![left]), at);
+                let number = self.pred_at(Predicate::present(number), at);
+                Term::choose(vec![(number, infinity)], None)
+            }
             Some(false) => Term::call("divide", vec![left, right]).with("result", "real"),
             None if size(right.draft()) <= MOST_COPIED => {
                 let zero = self.term_at(Term::constant(Constant::Int(0)), at);
