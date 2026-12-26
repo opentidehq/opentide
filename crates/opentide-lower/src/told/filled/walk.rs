@@ -1478,7 +1478,7 @@ proof fn lemma_of_term(
 }
 
 /// What two predicates say of each element of a list is the same where they say
-/// the same of every element.
+/// the same of every element, and nothing stops the second.
 proof fn lemma_over(
     u: World,
     w: World,
@@ -1520,6 +1520,125 @@ proof fn lemma_over(
         each_same(n, left, right);
         lemma_each(n, right);
     }
+}
+
+/// What is shown of the predicate asked of each element, `body` read from it
+/// filled.
+proof fn lemma_each_body(
+    h: Case,
+    t: formal::Json,
+    e: nat,
+    a: Scope,
+    b: Scope,
+    bound: Seq<Seq<char>>,
+    name: Seq<char>,
+    body: means::Predicate,
+)
+    requires
+        held(h),
+        paired(h, a, b, bound),
+        may_bind(name),
+        tidy_at(t, Spot::Pred, bound.push(name)),
+        (readers(e).predicate)(filled_with(t, h.of)) == Some(body),
+    ensures
+        (readers(e).predicate)(named(h, t)) is Some,
+        forall|i: nat, v: Value|
+            (#[trigger] pred(h.w, body, b.part(1).element(i, name, v))) is Ok,
+        forall|d: nat, i: nat, v: Value|
+            #![trigger (readers(d).predicate)(named(h, t)), a.part(1).element(i, name, v)]
+            (readers(d).predicate)(named(h, t)) matches Some(p) ==> pred(
+                h.row,
+                p,
+                a.part(1).element(i, name, v),
+            ) == pred(h.w, body, b.part(1).element(i, name, v)),
+    decreases parts(t), 4nat,
+{
+    let inner = bound.push(name);
+    assert forall|i: nat, v: Value|
+        #![trigger b.part(1).element(i, name, v)]
+        holds_at(h, t, e, a.part(1).element(i, name, v), b.part(1).element(i, name, v), body) by {
+        lemma_moved(h, a, b, bound, 1, 1);
+        lemma_bind(h, a.part(1), b.part(1), bound, name, i, v);
+        lemma_pred_filled(
+            h,
+            t,
+            e,
+            a.part(1).element(i, name, v),
+            b.part(1).element(i, name, v),
+            inner,
+            body,
+        );
+    }
+    assert((readers(e).predicate)(named(h, t)) is Some) by {
+        let v = Value::Missing;
+        assert(holds_at(h, t, e, a.part(1).element(0, name, v), b.part(1).element(0, name, v), body));
+    }
+    assert forall|i: nat, v: Value|
+        (#[trigger] pred(h.w, body, b.part(1).element(i, name, v))) is Ok by {
+        assert(holds_at(h, t, e, a.part(1).element(i, name, v), b.part(1).element(i, name, v), body));
+    }
+    assert forall|d: nat, i: nat, v: Value|
+        #![trigger (readers(d).predicate)(named(h, t)), a.part(1).element(i, name, v)]
+        (readers(d).predicate)(named(h, t)) is Some implies pred(
+        h.row,
+        (readers(d).predicate)(named(h, t))->0,
+        a.part(1).element(i, name, v),
+    ) == pred(h.w, body, b.part(1).element(i, name, v)) by {
+        assert(holds_at(h, t, e, a.part(1).element(i, name, v), b.part(1).element(i, name, v), body));
+    }
+}
+
+/// `some` or `every` of an element.
+pub open spec fn quantified(
+    every: bool,
+    x: means::Term,
+    name: Seq<char>,
+    p: means::Predicate,
+) -> means::Predicate {
+    if every {
+        means::Predicate::Every(x, name, Box::new(p))
+    } else {
+        means::Predicate::Some(x, name, Box::new(p))
+    }
+}
+
+/// Two quantified predicates whose list and predicate give the same give the
+/// same.
+#[verifier::spinoff_prover]
+proof fn lemma_quantified_value(
+    h: Case,
+    every: bool,
+    x: means::Term,
+    xx: means::Term,
+    name: Seq<char>,
+    body: means::Predicate,
+    asked: means::Predicate,
+    a: Scope,
+    b: Scope,
+)
+    requires
+        term(h.row, xx, a.part(0)) == term(h.w, x, b.part(0)),
+        term(h.w, x, b.part(0)) is Ok,
+        forall|i: nat, v: Value|
+            pred(h.row, asked, #[trigger] a.part(1).element(i, name, v)) == pred(
+                h.w,
+                body,
+                b.part(1).element(i, name, v),
+            ),
+        forall|i: nat, v: Value|
+            (#[trigger] pred(h.w, body, b.part(1).element(i, name, v))) is Ok,
+    ensures
+        pred(h.row, quantified(every, xx, name, asked), a) == pred(
+            h.w,
+            quantified(every, x, name, body),
+            b,
+        ),
+        pred(h.w, quantified(every, x, name, body), b) is Ok,
+{
+    let v = term(h.w, x, b.part(0))->Ok_0;
+    lemma_pred(h.w, quantified(every, x, name, body), b);
+    lemma_pred(h.row, quantified(every, xx, name, asked), a);
+    lemma_over(h.row, h.w, v, name, asked, body, a, b);
 }
 
 /// `some` and `every`.
@@ -1564,97 +1683,34 @@ proof fn lemma_quantified_pred(
     assert(may_bind(name));
     let x = (readers(e).term)(filled_with(list, h.of))->0;
     let body = (readers(e).predicate)(filled_with(each_one, h.of))->0;
-    assert(q == if shape is Some {
-        means::Predicate::Some(x, name, Box::new(body))
-    } else {
-        means::Predicate::Every(x, name, Box::new(body))
-    });
+    let every = shape is Every;
+    assert(q == quantified(every, x, name, body));
     lemma_moved(h, a, b, bound, 0, 0);
     lemma_term_filled(h, list, e, a.part(0), b.part(0), bound, x);
-    let inner = bound.push(name);
-    assert forall|i: nat, v: Value|
-        #![trigger b.part(1).element(i, name, v)]
-        holds_at(h, each_one, e, a.part(1).element(i, name, v), b.part(1).element(i, name, v), body) by {
-        lemma_moved(h, a, b, bound, 1, 1);
-        lemma_bind(h, a.part(1), b.part(1), bound, name, i, v);
-        lemma_pred_filled(
-            h,
-            each_one,
-            e,
-            a.part(1).element(i, name, v),
-            b.part(1).element(i, name, v),
-            inner,
-            body,
-        );
-    }
-    assert((readers(e).predicate)(named(h, each_one)) is Some) by {
-        let v = Value::Missing;
-        assert(holds_at(
-            h,
-            each_one,
-            e,
-            a.part(1).element(0, name, v),
-            b.part(1).element(0, name, v),
-            body,
-        ));
-    }
-    lemma_pred(h.w, q, b);
-    assert forall|d: nat|
-        (#[trigger] form::predicate_form(readers(d), fx)) is Some implies {
-            let p = ((form::predicate_form(readers(d), fx)))->0;
-            pred(h.row, p, a)
-        == pred(h.w, q, b) && pred(h.w, q, b) is Ok
-        } by {
-        if let Some(p) = form::predicate_form(readers(d), fx) {
-            let xx = (readers(d).term)(named(h, list))->0;
-            assert((readers(d).term)(named(h, list)) == Some(xx));
-            let asked = (readers(d).predicate)(named(h, each_one))->0;
-            assert((readers(d).predicate)(named(h, each_one)) == Some(asked));
-            lemma_pred(h.row, p, a);
-            let v = term(h.w, x, b.part(0))->Ok_0;
-            assert forall|i: nat, v: Value|
-                pred(h.row, asked, #[trigger] a.part(1).element(i, name, v)) == pred(
-                    h.w,
-                    body,
-                    b.part(1).element(i, name, v),
-                ) by {
-                assert(holds_at(
-                    h,
-                    each_one,
-                    e,
-                    a.part(1).element(i, name, v),
-                    b.part(1).element(i, name, v),
-                    body,
-                ));
-            }
-            assert forall|i: nat, v: Value|
-                (#[trigger] pred(h.w, body, b.part(1).element(i, name, v))) is Ok by {
-                assert(holds_at(
-                    h,
-                    each_one,
-                    e,
-                    a.part(1).element(i, name, v),
-                    b.part(1).element(i, name, v),
-                    body,
-                ));
-            }
-            lemma_over(h.row, h.w, v, name, asked, body, a, b);
-        }
-    }
+    lemma_each_body(h, each_one, e, a, b, bound, name, body);
     assert(pred(h.w, q, b) is Ok) by {
-        let v = term(h.w, x, b.part(0))->Ok_0;
         assert forall|i: nat, v: Value|
-            (#[trigger] pred(h.w, body, b.part(1).element(i, name, v))) is Ok by {
-            assert(holds_at(
-                h,
-                each_one,
-                e,
-                a.part(1).element(i, name, v),
-                b.part(1).element(i, name, v),
+            pred(h.w, body, #[trigger] b.part(1).element(i, name, v)) == pred(
+                h.w,
                 body,
-            ));
-        }
-        lemma_over(h.w, h.w, v, name, body, body, b, b);
+                b.part(1).element(i, name, v),
+            ) by {}
+        let twin = Case { row: h.w, ..h };
+        lemma_quantified_value(twin, every, x, x, name, body, body, b, b);
+    }
+    assert forall|d: nat|
+        (#[trigger] form::predicate_form(readers(d), fx)) is Some implies pred(
+        h.row,
+        form::predicate_form(readers(d), fx)->0,
+        a,
+    ) == pred(h.w, q, b) by {
+        let p = form::predicate_form(readers(d), fx)->0;
+        let xx = (readers(d).term)(named(h, list))->0;
+        assert((readers(d).term)(named(h, list)) == Some(xx));
+        let asked = (readers(d).predicate)(named(h, each_one))->0;
+        assert((readers(d).predicate)(named(h, each_one)) == Some(asked));
+        assert(p == quantified(every, xx, name, asked));
+        lemma_quantified_value(h, every, x, xx, name, body, asked, a, b);
     }
 }
 
