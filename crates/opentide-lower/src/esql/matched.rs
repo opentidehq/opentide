@@ -6,7 +6,8 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Says};
 
-use super::expr::{Lower, Stands, converted, ecs_type, is_bare, pure, readings};
+use super::compared::{converted, readings};
+use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
 use super::value::{Ty, Val, address, instant, network, number};
 use crate::form::{Choice, Op, Predicate, Term};
 use crate::words::{Case, Truth, WordPart};

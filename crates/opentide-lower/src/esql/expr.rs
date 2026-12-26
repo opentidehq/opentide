@@ -2,16 +2,14 @@
 //!
 //! Verus: pending #5242
 
-use std::net::Ipv4Addr;
-
 use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
-use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
+use opentide_esql::reading::{Call, Expr, Kind, Says, Sign};
 use opentide_mir::Kind as Is;
 
+use super::compared::converted;
 use super::value::{
-    DAY, Length, Ty, Val, address, digits_of, has_every_ipv4, instant, java_format, length,
-    length_of, number, stored, versioned,
+    DAY, Length, Ty, Val, digits_of, has_every_ipv4, java_format, length, length_of, number, stored,
 };
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
@@ -19,7 +17,7 @@ use crate::form::{
 };
 use crate::profile::{Given, Lowers, Signature, asks};
 use crate::session::Session;
-use crate::words::{Case, Depends, Dialect, Elements, OnFailure, Repeats, Span, Truth};
+use crate::words::{Case, Depends, Dialect, OnFailure, Repeats, Span, Truth};
 
 /// A column of the query: the module's name for it, and what is known of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,14 +240,25 @@ pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
     of
 }
 
-/// The predicate a term is, where it is one.
-fn unwrapped(term: &Term) -> Option<Predicate> {
-    under(term.draft(), "bool").map(|p| Predicate::from_json(copy(p)))
-}
-
 /// The text of an expression, whatever its spaces and letter case.
 pub fn plainly(of: &str) -> String {
     of.split_whitespace().collect::<String>().to_lowercase()
+}
+
+/// The values of some expressions, each in turn.
+// unproved(pending #5242)
+pub fn terms(of: Vec<Val>) -> Vec<Term> {
+    let mut terms = Vec::with_capacity(of.len());
+    for one in of {
+        terms.push(one.term);
+    }
+    terms
+}
+
+/// A text with its ASCII letters in lower case.
+// unproved(pending #5242)
+pub fn lowercase(of: &str) -> String {
+    of.to_ascii_lowercase()
 }
 
 /// The type that ECS gives a field.
@@ -299,6 +308,18 @@ impl Lower<'_> {
             Says::Text(of) => of.clone(),
             _ => None,
         }
+    }
+
+    /// The values of some expressions, in order.
+    // unproved(pending #5242)
+    pub(super) fn values(&mut self, of: &[Expr], stands: Stands) -> Vec<Val> {
+        let mut values = Vec::with_capacity(of.len());
+        let mut i = 0;
+        while i < of.len() {
+            values.push(self.value(&of[i], stands));
+            i += 1;
+        }
+        values
     }
 
     /// An expression as a value.
@@ -1215,336 +1236,6 @@ impl Lower<'_> {
         };
         Val { term, ty, one }
     }
-
-    /// An expression as a condition.
-    // unproved(pending #5242)
-    pub fn condition(&mut self, expr: &Expr, stands: Stands) -> Predicate {
-        let under_not = stands.under_not;
-        // Only the condition right under a `NOT` stands there.
-        let stands = Stands {
-            choosing: stands.choosing,
-            several: stands.several,
-            under_not: false,
-        };
-        let of = match &expr.says {
-            Says::All(parts) => self.joined(expr, parts, true, stands),
-            Says::Any(parts) => self.joined(expr, parts, false, stands),
-            Says::Not(part) => self.negated(part, stands),
-            Says::Compare(operator, left, right) => {
-                self.comparison(expr, *operator, left, right, under_not, stands)
-            }
-            Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => {
-                self.one_of(expr, under_not, stands)
-            }
-            Says::IsNull(operand, not) => {
-                let of = self.value(operand, stands);
-                let there = Predicate::present(of.term);
-                if *not { there } else { Predicate::not(there) }
-            }
-            Says::Like(like) => self.like(expr, like, under_not, stands),
-            Says::Match(field, query) => self.matches(field, query, false, stands),
-            _ => {
-                let of = self.value(expr, stands);
-                self.as_condition(of)
-            }
-        };
-        of.at(self.s.place(expr.at), self.s.via())
-    }
-
-    /// `AND` and `OR` of a chain.
-    // unproved(pending #5242)
-    fn joined(&mut self, expr: &Expr, parts: &[Expr], and: bool, stands: Stands) -> Predicate {
-        let mut read = Vec::new();
-        for part in parts {
-            let among = Stands {
-                choosing: stands.choosing,
-                several: !and && self.shares(part, parts),
-                under_not: false,
-            };
-            read.push(self.condition(part, among));
-        }
-        if !and {
-            return Predicate::some_of(read);
-        }
-        let null = parts.iter().any(|part| part.says == Says::Null);
-        let null = null && stands.choosing;
-        let all = Predicate::all(read).at(self.s.place(expr.at), self.s.via());
-        if null {
-            // The engine takes this for null, whatever the others are.
-            let either = Predicate::some_of(vec![all, Predicate::literal(Truth::True)]);
-            Predicate::all(vec![either, Predicate::literal(Truth::Unknown)])
-        } else if self.contradict(parts) {
-            // Also where an operand is missing.
-            Predicate::all(vec![all, Predicate::literal(Truth::False)])
-        } else {
-            all
-        }
-    }
-
-    /// `NOT` of a condition. The engine turns `NOT a == b` into `a != b` first.
-    // unproved(pending #5242)
-    fn negated(&mut self, of: &Expr, stands: Stands) -> Predicate {
-        let under = Stands {
-            choosing: stands.choosing,
-            several: stands.several,
-            under_not: true,
-        };
-        let asked = self.condition(of, under);
-        Predicate::not(asked)
-    }
-
-    /// The operand, the operator and the literal of a comparison with one.
-    // unproved(pending #5242)
-    #[expect(clippy::unused_self, reason = "one of the conditions")]
-    fn against<'e>(&self, expr: &'e Expr) -> Option<(&'e Expr, Compare, &'e Expr)> {
-        let Says::Compare(operator, left, right) = &expr.says else {
-            return None;
-        };
-        let literal = |n: &Expr| {
-            matches!(
-                n.says,
-                Says::Text(_) | Says::Number(_) | Says::Bool(_) | Says::Minus(_)
-            ) && !n.has_name
-        };
-        match (literal(left), literal(right)) {
-            (false, true) => Some((left, *operator, right)),
-            (true, false) => Some((right, turned(*operator), left)),
-            _ => None,
-        }
-    }
-
-    /// Whether another part of an `OR` compares the same operand with a literal.
-    // unproved(pending #5242)
-    fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
-        let of = |part: &Expr| {
-            self.against(part)
-                .filter(|(_, operator, _)| *operator == Compare::Eq)
-                .map(|(of, _, _)| plainly(&self.of(of.at)))
-        };
-        let Some(own) = of(part) else { return false };
-        parts
-            .iter()
-            .filter(|p| of(p).as_ref() == Some(&own))
-            .count()
-            > 1
-    }
-
-    /// Whether the parts of an `AND` ask one operand for two values, or for one
-    /// that another part rules out. The engine sees that without reading a row,
-    /// so a missing operand gives false too.
-    // unproved(pending #5242)
-    fn contradict(&self, parts: &[Expr]) -> bool {
-        let mut asked: Vec<(String, Compare, Written)> = Vec::new();
-        for part in parts {
-            let Some((of, operator, says)) = self.against(part) else {
-                continue;
-            };
-            let says = match (self.string(says), &says.says) {
-                (Some(text), _) => Written::Text(text),
-                (None, Says::Bool(_)) => Written::Text(self.of(says.at).to_ascii_lowercase()),
-                _ => match self
-                    .of(says.at)
-                    .split_whitespace()
-                    .collect::<String>()
-                    .parse()
-                {
-                    Ok(n) => Written::Number(n),
-                    Err(_) => continue,
-                },
-            };
-            asked.push((plainly(&self.of(of.at)), operator, says));
-        }
-        asked.iter().any(|(of, operator, value)| {
-            *operator == Compare::Eq
-                && asked.iter().any(|(other, operator, limit)| {
-                    let order = value.partial_cmp(limit);
-                    of == other
-                        && order.is_some_and(|order| match operator {
-                            Compare::Eq => order.is_ne(),
-                            Compare::Lt => order.is_ge(),
-                            Compare::Le => order.is_gt(),
-                            Compare::Gt => order.is_le(),
-                            Compare::Ge => order.is_lt(),
-                            Compare::Ne => false,
-                        })
-                })
-        })
-    }
-
-    /// A value as a condition: only `true` is one.
-    #[expect(clippy::unused_self, reason = "one of the conditions")]
-    fn as_condition(&self, of: Val) -> Predicate {
-        if let Some(of) = unwrapped(&of.term) {
-            return of;
-        }
-        if let Some((json, None)) = of.term.as_constant() {
-            return Predicate::literal(match json.kind {
-                Is::Bool(true) => Truth::True,
-                Is::Bool(false) => Truth::False,
-                _ => Truth::Unknown,
-            });
-        }
-        if of.one {
-            return Predicate::truth(of.term);
-        }
-        let yes = Term::constant(Constant::Bool(true));
-        Predicate::test(of.term, Op::Eq(None), vec![yes], Truth::Unknown).elements(Elements::Single)
-    }
-
-    // unproved(pending #5242)
-    fn comparison(
-        &mut self,
-        expr: &Expr,
-        operator: Compare,
-        left: &Expr,
-        right: &Expr,
-        under_not: bool,
-        stands: Stands,
-    ) -> Predicate {
-        if let Some(as_one) = self.recased(expr, operator, left, right, under_not, stands) {
-            return as_one;
-        }
-        let (left, right) = (self.value(left, stands), self.value(right, stands));
-        let (left, right, operator) = if left.literal() && !right.literal() {
-            (right, left, turned(operator))
-        } else {
-            (left, right, operator)
-        };
-        let op = match operator {
-            Compare::Eq => return equal(left, vec![right]),
-            Compare::Ne => return equal(left, vec![right]).negated(),
-            Compare::Lt => || Op::Lt,
-            Compare::Le => || Op::Le,
-            Compare::Gt => || Op::Gt,
-            Compare::Ge => || Op::Ge,
-        };
-        self.ordered(left, op, right)
-    }
-
-    /// Which of two comes first.
-    // unproved(pending #5242)
-    fn ordered(&mut self, left: Val, op: fn() -> Op, right: Val) -> Predicate {
-        let version = |left: &Val, right: &Val| {
-            let name = match op() {
-                Op::Lt => "<",
-                Op::Le => "<=",
-                Op::Gt => ">",
-                _ => ">=",
-            };
-            let args = vec![left.term.again(), right.term.again()];
-            Predicate::truth(Term::boxed(pure(name, args)))
-        };
-        if left.ty == Ty::Version || right.ty == Ty::Version {
-            return version(&left, &right);
-        }
-        let right = converted(&right, left.ty);
-        let left = converted(&left, right.ty);
-        // The engine orders an IPv4 address as the IPv6 one it maps to.
-        let addresses = |left: Val, right: Val| -> Predicate {
-            let low = |of: &Val| {
-                test(
-                    of.again(),
-                    Op::Cidr,
-                    vec![Val::one(Term::text("::/80"), Ty::Text)],
-                )
-            };
-            let four = matches!(right.term.as_constant(), Some((text, _))
-                if matches!(&text.kind, Is::Str(text) if text.parse::<Ipv4Addr>().is_ok()));
-            let (when, then) = if four {
-                let before = matches!(op(), Op::Lt | Op::Le);
-                let before = if before { Truth::True } else { Truth::False };
-                (low(&left), Term::bool(Predicate::literal(before)))
-            } else {
-                let either = Predicate::some_of(vec![low(&left), low(&right)]);
-                (either, Term::bool(version(&left, &right)))
-            };
-            let plain = Term::bool(test(left, op(), vec![right]));
-            Predicate::truth(Term::choose(vec![(when, then)], Some(plain)))
-        };
-        if left.ty == Ty::Ip && right.ty == Ty::Ip {
-            return addresses(left, right);
-        }
-        if left.ty != Ty::Unknown || left.literal() {
-            return test(left, op(), vec![right]);
-        }
-        let Some(says) = right.text() else {
-            if right.literal() || right.ty != Ty::Unknown {
-                return test(left, op(), vec![right]);
-            }
-            // Two addresses, or two versions, have an order of their own.
-            let why = self.unknown("mapping", left.column());
-            let boxed = version(&left, &right);
-            return Predicate::open(&why, test(left, op(), vec![right]), boxed);
-        };
-        // The text is a date or an address where the field is one.
-        if finer(&right) {
-            return version(&left, &right);
-        }
-        if instant(says).is_some() || address(says).is_some() {
-            let (word, ty) = if instant(says).is_some() {
-                ("time", Ty::Time)
-            } else {
-                ("ip", Ty::Ip)
-            };
-            let kind = Term::call("type_of", vec![left.term.again()]);
-            let is = Predicate::test(kind, Op::Eq(None), vec![Term::text(word)], Truth::False);
-            let typed = converted(&right, ty);
-            let typed = if ty == Ty::Ip {
-                addresses(left.again(), typed)
-            } else {
-                test(left.again(), op(), vec![typed])
-            };
-            let typed = Term::bool(typed);
-            let plain = Term::bool(test(left, op(), vec![right]));
-            return Predicate::truth(Term::choose(vec![(is, typed)], Some(plain)));
-        }
-        if versioned(says) {
-            let why = self.unknown("mapping", left.column());
-            let boxed = version(&left, &right);
-            return Predicate::open(&why, test(left, op(), vec![right]), boxed);
-        }
-        test(left, op(), vec![right])
-    }
-
-    /// `IN`, with its values, a query or tuples.
-    // unproved(pending #5242)
-    fn one_of(&mut self, expr: &Expr, under_not: bool, stands: Stands) -> Predicate {
-        match &expr.says {
-            Says::InTuples(left, negated) => {
-                let left: Vec<_> = left.iter().map(|n| self.value(n, stands).term).collect();
-                let of = Boxed::new(
-                    "IN",
-                    Why::Unsupported,
-                    left.into_iter().map(Argument::Of).collect(),
-                );
-                let place = self.s.place(expr.at);
-                let of = Predicate::truth(Term::boxed(of).at(place, self.s.via()));
-                if *negated { Predicate::not(of) } else { of }
-            }
-            Says::InQuery(left, negated, sub) => {
-                let left = self.value(left, stands);
-                let of = self.in_subquery(left, sub);
-                if *negated { Predicate::not(of) } else { of }
-            }
-            Says::In(left, negated, parts) => {
-                if let ([only], false, Some((read, lower))) =
-                    (parts.as_slice(), stands.several, self.cased(left))
-                    && let Some(says) = self.string(only)
-                {
-                    // One of one text is `==`.
-                    return self.equal_in_case(read, lower, &says, *negated, under_not, stands);
-                }
-                let left = self.value(left, stands);
-                let values = parts.iter().map(|n| self.value(n, stands)).collect();
-                let of = equal(left, values);
-                if *negated { of.negated() } else { of }
-            }
-            _ => {
-                let of = self.value(expr, stands);
-                self.as_condition(of)
-            }
-        }
-    }
 }
 
 /// A list, or nothing where it is empty.
@@ -1556,108 +1247,6 @@ pub fn some_of_it(of: Term, ty: Ty) -> Val {
         ty,
         one: false,
     }
-}
-
-/// A text the query writes, as the type of what it stands beside.
-pub fn converted(of: &Val, to: Ty) -> Val {
-    if let (Ty::Time, Some(says)) = (to, of.text())
-        && instant(says).is_none()
-    {
-        // A date in a form that is not read here.
-        let of = pure("TO_DATETIME", vec![of.term.again()]);
-        return Val::one(Term::boxed(of), Ty::Time);
-    }
-    let typed = of.text().and_then(|says| match to {
-        // A `date` has milliseconds, and the engine drops what is past them.
-        Ty::Time => instant(says)
-            .map(|at| Constant::Time(at.div_euclid(1_000_000).saturating_mul(1_000_000))),
-        Ty::Bool => Some(Constant::Bool(says.eq_ignore_ascii_case("true"))),
-        Ty::Ip => address(says).map(Constant::Ip),
-        _ => None,
-    });
-    match typed {
-        Some(typed) => constant(typed, to),
-        None => of.again(),
-    }
-}
-
-/// Every value a text may stand for beside a field whose type nobody gave.
-pub fn readings(of: &Val) -> Vec<Term> {
-    let mut out = vec![of.term.again()];
-    if let Some(says) = of.text() {
-        out.extend(instant(says).map(|at| Term::constant(Constant::Time(at))));
-        out.extend(address(says).map(|at| Term::constant(Constant::Ip(at))));
-        let bool = says.to_ascii_lowercase().parse::<bool>().ok();
-        out.extend(bool.map(|of| Term::constant(Constant::Bool(of))));
-    }
-    out
-}
-
-/// Whether a text is a date with more than milliseconds, which a `date` and a
-/// `date_nanos` read as two.
-fn finer(of: &Val) -> bool {
-    of.text()
-        .and_then(instant)
-        .is_some_and(|at| at.rem_euclid(1_000_000) != 0)
-}
-
-/// A literal, as far as one follows another.
-#[derive(PartialEq, PartialOrd)]
-enum Written {
-    Text(String),
-    Number(f64),
-}
-
-/// The operator of the same comparison from the other side.
-// unproved(pending #5242)
-fn turned(operator: Compare) -> Compare {
-    match operator {
-        Compare::Lt => Compare::Gt,
-        Compare::Le => Compare::Ge,
-        Compare::Gt => Compare::Lt,
-        Compare::Ge => Compare::Le,
-        same => same,
-    }
-}
-
-/// A test that is unknown on a missing value and on a list.
-pub fn test(of: Val, op: Op, values: Vec<Val>) -> Predicate {
-    let single = !of.one || values.iter().any(|v| !v.one);
-    let values = values.into_iter().map(|v| v.term).collect();
-    let made = Predicate::test(of.term, op, values, Truth::Unknown);
-    if single {
-        made.elements(Elements::Single)
-    } else {
-        made
-    }
-}
-
-/// Whether a value is one of some others.
-fn equal(of: Val, values: Vec<Val>) -> Predicate {
-    let ty = match of.ty {
-        Ty::Text if of.literal() => values.first().map_or(Ty::Text, |v| v.ty),
-        ty => ty,
-    };
-    let of = converted(&of, ty);
-    // A vector is compared whole, where a list of anything else has no answer.
-    let vector = ty == Ty::Vector || values.iter().any(|v| v.ty == Ty::Vector);
-    if vector || (ty == Ty::Unknown && values.iter().any(finer)) {
-        let mut args = vec![of.term];
-        args.extend(values.into_iter().map(|v| v.term));
-        // A test of what the box gives, so that `!=` can negate it.
-        let same = Term::boxed(pure("==", args));
-        let yes = vec![Term::constant(Constant::Bool(true))];
-        return Predicate::test(same, Op::Eq(None), yes, Truth::Unknown);
-    }
-    let mut each = Vec::new();
-    for value in values {
-        if ty == Ty::Unknown && value.text().is_some() {
-            each.extend(readings(&value).into_iter().map(|t| Val::one(t, Ty::Text)));
-        } else {
-            each.push(converted(&value, ty));
-        }
-    }
-    test(of, Op::Eq(None), each)
 }
 
 /// Whether a term converts each element of a list.

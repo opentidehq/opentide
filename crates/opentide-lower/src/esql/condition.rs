@@ -1,0 +1,344 @@
+//! Conditions: the connectives, `IN`, `IS NULL`, and what one `AND` or `OR`
+//! says of the comparisons in it.
+//!
+//! Verus: pending #5242
+
+use std::cmp::Ordering;
+
+use opentide_esql::reading::{Compare, Expr, Says};
+use opentide_mir::Kind as Is;
+
+use super::compared::equal;
+use super::expr::{Lower, Stands, lowercase, plainly};
+use super::value::Val;
+use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Why, copy, under};
+use crate::words::{Elements, Truth};
+
+/// A literal, as far as one follows another.
+#[derive(PartialEq, PartialOrd)]
+enum Written {
+    Text(String),
+    Number(f64),
+}
+
+impl Lower<'_> {
+    /// An expression as a condition.
+    // unproved(pending #5242)
+    pub(super) fn condition(&mut self, expr: &Expr, stands: Stands) -> Predicate {
+        let under_not = stands.under_not;
+        // Only the condition right under a `NOT` stands there.
+        let stands = Stands {
+            choosing: stands.choosing,
+            several: stands.several,
+            under_not: false,
+        };
+        let of = match &expr.says {
+            Says::All(parts) => self.joined(expr, parts, true, stands),
+            Says::Any(parts) => self.joined(expr, parts, false, stands),
+            Says::Not(part) => self.negated(part, stands),
+            Says::Compare(operator, left, right) => {
+                self.comparison(expr, *operator, left, right, under_not, stands)
+            }
+            Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => {
+                self.one_of(expr, under_not, stands)
+            }
+            Says::IsNull(operand, not) => {
+                let of = self.value(operand, stands);
+                let there = Predicate::present(of.term);
+                if *not { there } else { Predicate::not(there) }
+            }
+            Says::Like(like) => self.like(expr, like, under_not, stands),
+            Says::Match(field, query) => self.matches(field, query, false, stands),
+            _ => {
+                let of = self.value(expr, stands);
+                as_condition(of)
+            }
+        };
+        of.at(self.s.place(expr.at), self.s.via())
+    }
+
+    /// `AND` and `OR` of a chain.
+    // unproved(pending #5242)
+    fn joined(&mut self, expr: &Expr, parts: &[Expr], and: bool, stands: Stands) -> Predicate {
+        let mut read = Vec::new();
+        let mut i = 0;
+        while i < parts.len() {
+            let among = Stands {
+                choosing: stands.choosing,
+                several: !and && self.shares(&parts[i], parts),
+                under_not: false,
+            };
+            read.push(self.condition(&parts[i], among));
+            i += 1;
+        }
+        if !and {
+            return Predicate::some_of(read);
+        }
+        let null = stands.choosing && has_null(parts);
+        let all = Predicate::all(read).at(self.s.place(expr.at), self.s.via());
+        if null {
+            // The engine takes this for null, whatever the others are.
+            let either = Predicate::some_of(vec![all, Predicate::literal(Truth::True)]);
+            Predicate::all(vec![either, Predicate::literal(Truth::Unknown)])
+        } else if self.contradict(parts) {
+            // Also where an operand is missing.
+            Predicate::all(vec![all, Predicate::literal(Truth::False)])
+        } else {
+            all
+        }
+    }
+
+    /// `NOT` of a condition. The engine turns `NOT a == b` into `a != b` first.
+    // unproved(pending #5242)
+    fn negated(&mut self, of: &Expr, stands: Stands) -> Predicate {
+        let under = Stands {
+            choosing: stands.choosing,
+            several: stands.several,
+            under_not: true,
+        };
+        let asked = self.condition(of, under);
+        Predicate::not(asked)
+    }
+
+    /// The text of the operand that a part compares with a literal by `==`.
+    // unproved(pending #5242)
+    fn equated(&self, part: &Expr) -> Option<String> {
+        match against(part) {
+            Some((of, Compare::Eq, _)) => Some(plainly(&self.of(of.at))),
+            _ => None,
+        }
+    }
+
+    /// Whether another part of an `OR` compares the same operand with a literal.
+    // unproved(pending #5242)
+    fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
+        let Some(own) = self.equated(part) else {
+            return false;
+        };
+        let mut found = false;
+        let mut i = 0;
+        while i < parts.len() {
+            if let Some(other) = self.equated(&parts[i])
+                && other == own
+            {
+                if found {
+                    return true;
+                }
+                found = true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// What a part asks of an operand: it, the operator and the literal.
+    // unproved(pending #5242)
+    fn asks(&self, part: &Expr) -> Option<(String, Compare, Written)> {
+        let (of, operator, literal) = against(part)?;
+        let written = match (self.string(literal), &literal.says) {
+            (Some(text), _) => Written::Text(text),
+            (None, Says::Bool(_)) => Written::Text(lowercase(&self.of(literal.at))),
+            _ => Written::Number(number_written(&self.of(literal.at))?),
+        };
+        Some((plainly(&self.of(of.at)), operator, written))
+    }
+
+    /// Whether the parts of an `AND` ask one operand for two values, or for one
+    /// that another part rules out. The engine sees that without reading a row,
+    /// so a missing operand gives false too.
+    // unproved(pending #5242)
+    fn contradict(&self, parts: &[Expr]) -> bool {
+        let mut asked: Vec<(String, Compare, Written)> = Vec::new();
+        let mut i = 0;
+        while i < parts.len() {
+            if let Some(of) = self.asks(&parts[i]) {
+                asked.push(of);
+            }
+            i += 1;
+        }
+        let mut i = 0;
+        while i < asked.len() {
+            if matches!(asked[i].1, Compare::Eq) && ruled_out(&asked[i], &asked) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// `IN`, with its values, a query or tuples.
+    // unproved(pending #5242)
+    fn one_of(&mut self, expr: &Expr, under_not: bool, stands: Stands) -> Predicate {
+        match &expr.says {
+            Says::InTuples(left, negated) => {
+                let mut args = Vec::new();
+                let mut i = 0;
+                while i < left.len() {
+                    args.push(Argument::Of(self.value(&left[i], stands).term));
+                    i += 1;
+                }
+                let of = Boxed::new("IN", Why::Unsupported, args);
+                let place = self.s.place(expr.at);
+                let of = Predicate::truth(Term::boxed(of).at(place, self.s.via()));
+                negated_if(*negated, of)
+            }
+            Says::InQuery(left, negated, sub) => {
+                let left = self.value(left, stands);
+                let of = self.in_subquery(left, sub);
+                negated_if(*negated, of)
+            }
+            Says::In(left, negated, parts) => {
+                // One of one text is `==`.
+                if let Some((read, lower, says)) = self.one_text_in_case(left, parts, stands) {
+                    return self.equal_in_case(read, lower, &says, *negated, under_not, stands);
+                }
+                let left = self.value(left, stands);
+                let values = self.values(parts, stands);
+                let of = equal(left, values);
+                if *negated { of.negated() } else { of }
+            }
+            _ => {
+                let of = self.value(expr, stands);
+                as_condition(of)
+            }
+        }
+    }
+
+    /// What a call of `TO_LOWER` or `TO_UPPER` reads, where an `IN` of it has
+    /// one value, a text.
+    // unproved(pending #5242)
+    fn one_text_in_case<'e>(
+        &self,
+        of: &'e Expr,
+        values: &[Expr],
+        stands: Stands,
+    ) -> Option<(&'e Expr, bool, String)> {
+        if values.len() != 1 || stands.several {
+            return None;
+        }
+        let (read, lower) = self.cased(of)?;
+        Some((read, lower, self.string(&values[0])?))
+    }
+}
+
+/// A predicate, or its `not`.
+// unproved(pending #5242)
+pub(super) fn negated_if(negated: bool, of: Predicate) -> Predicate {
+    if negated { Predicate::not(of) } else { of }
+}
+
+/// Whether one of the parts is `null`.
+// unproved(pending #5242)
+fn has_null(parts: &[Expr]) -> bool {
+    let mut i = 0;
+    while i < parts.len() {
+        if matches!(parts[i].says, Says::Null) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether an expression is a literal of a comparison.
+// unproved(pending #5242)
+fn is_literal(of: &Expr) -> bool {
+    matches!(
+        of.says,
+        Says::Text(_) | Says::Number(_) | Says::Bool(_) | Says::Minus(_)
+    ) && !of.has_name
+}
+
+/// The operand, the operator and the literal of a comparison with one.
+// unproved(pending #5242)
+fn against(expr: &Expr) -> Option<(&Expr, Compare, &Expr)> {
+    let Says::Compare(operator, left, right) = &expr.says else {
+        return None;
+    };
+    match (is_literal(left), is_literal(right)) {
+        (false, true) => Some((left, *operator, right)),
+        (true, false) => Some((right, turned(*operator), left)),
+        _ => None,
+    }
+}
+
+/// The operator of the same comparison from the other side.
+// unproved(pending #5242)
+pub(super) fn turned(operator: Compare) -> Compare {
+    match operator {
+        Compare::Lt => Compare::Gt,
+        Compare::Le => Compare::Ge,
+        Compare::Gt => Compare::Lt,
+        Compare::Ge => Compare::Le,
+        Compare::Eq => Compare::Eq,
+        Compare::Ne => Compare::Ne,
+    }
+}
+
+/// The number a text writes, whatever spaces it has.
+// unproved(pending #5242)
+fn number_written(text: &str) -> Option<f64> {
+    text.split_whitespace().collect::<String>().parse().ok()
+}
+
+/// How one literal stands to another.
+// unproved(pending #5242)
+fn order_of(value: &Written, limit: &Written) -> Option<Ordering> {
+    value.partial_cmp(limit)
+}
+
+/// Whether a value that compares so with a limit fails the comparison.
+// unproved(pending #5242)
+fn fails(operator: Compare, order: Ordering) -> bool {
+    match operator {
+        Compare::Eq => !matches!(order, Ordering::Equal),
+        Compare::Lt => !matches!(order, Ordering::Less),
+        Compare::Le => matches!(order, Ordering::Greater),
+        Compare::Gt => !matches!(order, Ordering::Greater),
+        Compare::Ge => matches!(order, Ordering::Less),
+        Compare::Ne => false,
+    }
+}
+
+/// Whether some part rules out the value that one asks its operand for.
+// unproved(pending #5242)
+fn ruled_out(asked_for: &(String, Compare, Written), all: &[(String, Compare, Written)]) -> bool {
+    let mut i = 0;
+    while i < all.len() {
+        if asked_for.0 == all[i].0
+            && let Some(order) = order_of(&asked_for.2, &all[i].2)
+            && fails(all[i].1, order)
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The predicate a term is, where it is one.
+// unproved(pending #5242)
+fn unwrapped(term: &Term) -> Option<Predicate> {
+    let of = under(term.draft(), "bool")?;
+    Some(Predicate::from_json(copy(of)))
+}
+
+/// A value as a condition: only `true` is one.
+// unproved(pending #5242)
+fn as_condition(of: Val) -> Predicate {
+    if let Some(of) = unwrapped(&of.term) {
+        return of;
+    }
+    if let Some((json, None)) = of.term.as_constant() {
+        return Predicate::literal(match json.kind {
+            Is::Bool(true) => Truth::True,
+            Is::Bool(false) => Truth::False,
+            _ => Truth::Unknown,
+        });
+    }
+    if of.one {
+        return Predicate::truth(of.term);
+    }
+    let yes = Term::constant(Constant::Bool(true));
+    Predicate::test(of.term, Op::Eq(None), vec![yes], Truth::Unknown).elements(Elements::Single)
+}

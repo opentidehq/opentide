@@ -5,7 +5,9 @@
 
 use opentide_esql::reading::{Compare, Expr, Like, Says};
 
-use super::expr::{Lower, Stands, constant, pure, test};
+use super::compared::test;
+use super::condition::negated_if;
+use super::expr::{Lower, Stands, constant, pure};
 use super::value::{Ty, Val};
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
@@ -247,12 +249,6 @@ impl Lower<'_> {
         };
         Some(if negated { of.negated() } else { of })
     }
-}
-
-/// A predicate, or its `not`.
-// unproved(pending #5242)
-fn negated_if(negated: bool, of: Predicate) -> Predicate {
-    if negated { Predicate::not(of) } else { of }
 }
 
 /// Whether one of some patterns asks only for a value; `None` where nobody
