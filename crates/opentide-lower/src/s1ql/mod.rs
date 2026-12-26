@@ -122,6 +122,8 @@ pub fn search_profile() -> Result<&'static Profile, &'static Wrong> {
 /// # Errors
 ///
 /// A query that does not parse, or is empty.
+// unproved(library): it hands the plain data of a text to `powerquery`, and tells the
+// session what the tree has
 pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
     let profile = search_profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
     let (root, error) = opentide_s1ql::tree(query, true);
