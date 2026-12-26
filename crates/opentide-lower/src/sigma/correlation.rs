@@ -20,15 +20,20 @@ use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::book::{correlation_at, deep, is_of};
+#[cfg(verus_keep_ghost)]
 use super::correlated::{fields_of, has_meaning, looks_near, seconds, span};
 use super::detection::joined;
-use super::rules::Rules;
-#[cfg(verus_keep_ghost)]
-use super::rules::{goes_on, named_of};
-#[cfg(verus_keep_ghost)]
-use super::book::{correlation_at, is_of};
 use super::names::Names;
-use super::{boxed, everything, unknown};
+#[cfg(verus_keep_ghost)]
+use super::rules::read::{
+    lemma_boxed_is_of, lemma_found_is_of, lemma_named_here, lemma_none_is_of, lemma_one_more_input,
+    stand_for_first,
+};
+use super::rules::{Rules, question};
+#[cfg(verus_keep_ghost)]
+use super::rules::{goes_on, may_name, named_of};
+use super::unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
@@ -131,52 +136,35 @@ spec fn inner_of(rules: super::correlated::Rules, of: Correlation, n: int) -> Op
     super::correlated::inner(rules, of, n)
 }
 
-/// One word more, which is put to the others where its text is not there yet.
-proof fn lemma_one_more(once: Seq<&Word>, of: Seq<Word>, word: &Word, there: bool)
-    requires
-        are_once(once, of),
-        there == exists|i: int|
-            0 <= i < once.len() && (#[trigger] once[i]).text@ == word.text@,
-    ensures
-        are_once(
-            if there {
-                once
-            } else {
-                once.push(word)
-            },
-            of.push(*word),
-        ),
-{
-    let now = if there {
-        once
-    } else {
-        once.push(word)
-    };
-    let all = of.push(*word);
-    assert forall|i: int| 0 <= i < now.len() implies all.contains(*#[trigger] now[i]) by {
-        if i < once.len() {
-            assert(now[i] == once[i]);
-            let j = choose|j: int| 0 <= j < of.len() && of[j] == *once[i];
-            assert(all[j] == *once[i]);
-        } else {
-            assert(all[of.len() as int] == *word);
-        }
-    }
-    assert forall|i: int| 0 <= i < all.len() implies exists|j: int|
-        0 <= j < now.len() && (#[trigger] now[j]).text@ == (#[trigger] all[i]).text@ by {
-        if i < of.len() {
-            assert(all[i] == of[i]);
-            let j = choose|j: int|
-                0 <= j < once.len() && (#[trigger] once[j]).text@ == of[i].text@;
-            assert(now[j] == once[j]);
-        } else if there {
-            let j = choose|j: int|
-                0 <= j < once.len() && (#[trigger] once[j]).text@ == word.text@;
-            assert(now[j] == once[j]);
-        } else {
-            assert(now[once.len() as int] == word);
-        }
-    }
+// The three parts of [`are_once`], by names of their own: the loop of [`once_each`] takes them one
+// at a time, for together their quantifiers call each other up.
+/// Whether each of those kept is a word of the list.
+spec fn each_is_of(once: Seq<&Word>, of: Seq<Word>) -> bool {
+    forall|i: int| 0 <= i < once.len() ==> of.contains(*#[trigger] once[i])
+}
+
+/// Whether one of some words has a text.
+spec fn has_text(once: Seq<&Word>, text: Seq<char>) -> bool {
+    exists|j: int| 0 <= j < once.len() && (#[trigger] once[j]).text@ == text
+}
+
+/// Whether each word of the list has one of its text among those kept.
+spec fn each_has_one(once: Seq<&Word>, of: Seq<Word>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> has_text(once, (#[trigger] of[i]).text@)
+}
+
+/// Whether those kept are of different texts.
+spec fn all_differ(once: Seq<&Word>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < once.len() ==> (#[trigger] once[i]).text@ != (#[trigger] once[j]).text@
+}
+
+/// The three parts, unopened: what the loop keeps.
+#[verifier::opaque]
+spec fn so_far_once(once: Seq<&Word>, of: Seq<Word>) -> bool {
+    &&& each_is_of(once, of)
+    &&& each_has_one(once, of)
+    &&& all_differ(once)
 }
 
 /// Whether some words are those of a list, each once by its text.
@@ -189,10 +177,157 @@ spec fn are_once(once: Seq<&Word>, of: Seq<Word>) -> bool {
         0 <= i < j < once.len() ==> (#[trigger] once[i]).text@ != (#[trigger] once[j]).text@
 }
 
+/// No words are those of no list.
+proof fn lemma_none_once()
+    ensures
+        so_far_once(Seq::empty(), Seq::empty()),
+{
+    reveal(so_far_once);
+}
+
+/// One word more of the list is one that a word kept is.
+proof fn lemma_still_of(once: Seq<&Word>, of: Seq<Word>, word: Word)
+    requires
+        each_is_of(once, of),
+    ensures
+        each_is_of(once, of.push(word)),
+{
+    let all = of.push(word);
+    assert forall|i: int| 0 <= i < once.len() implies all.contains(*#[trigger] once[i]) by {
+        let j = choose|j: int| 0 <= j < of.len() && of[j] == *once[i];
+        assert(all[j] == *once[i]);
+    }
+}
+
+/// A word whose text is there already leaves those kept as they are.
+proof fn lemma_still_has_one(once: Seq<&Word>, of: Seq<Word>, word: Word)
+    requires
+        each_has_one(once, of),
+        has_text(once, word.text@),
+    ensures
+        each_has_one(once, of.push(word)),
+{
+    let all = of.push(word);
+    assert forall|i: int| 0 <= i < all.len() implies has_text(once, (#[trigger] all[i]).text@) by {
+        if i < of.len() {
+            assert(all[i] == of[i]);
+        }
+    }
+}
+
+/// A word of a new text is put to those kept, and each of them is of the list.
+proof fn lemma_new_is_of(once: Seq<&Word>, of: Seq<Word>, word: &Word)
+    requires
+        each_is_of(once, of),
+    ensures
+        each_is_of(once.push(word), of.push(*word)),
+{
+    let now = once.push(word);
+    let all = of.push(*word);
+    assert forall|i: int| 0 <= i < now.len() implies all.contains(*#[trigger] now[i]) by {
+        if i < once.len() {
+            assert(now[i] == once[i]);
+            let j = choose|j: int| 0 <= j < of.len() && of[j] == *once[i];
+            assert(all[j] == *once[i]);
+        } else {
+            assert(all[of.len() as int] == *word);
+        }
+    }
+}
+
+/// Each word of the list still has one of its text among those kept.
+proof fn lemma_new_has_one(once: Seq<&Word>, of: Seq<Word>, word: &Word)
+    requires
+        each_has_one(once, of),
+    ensures
+        each_has_one(once.push(word), of.push(*word)),
+{
+    let now = once.push(word);
+    let all = of.push(*word);
+    assert forall|i: int| 0 <= i < all.len() implies has_text(now, (#[trigger] all[i]).text@) by {
+        if i < of.len() {
+            assert(all[i] == of[i]);
+            assert(has_text(once, of[i].text@));
+            let j = choose|j: int| 0 <= j < once.len() && (#[trigger] once[j]).text@ == of[i].text@;
+            assert(now[j] == once[j]);
+        } else {
+            assert(now[once.len() as int] == word);
+        }
+    }
+}
+
+/// Those kept are still of different texts.
+proof fn lemma_new_differs(once: Seq<&Word>, word: &Word)
+    requires
+        all_differ(once),
+        !has_text(once, word.text@),
+    ensures
+        all_differ(once.push(word)),
+{
+    let now = once.push(word);
+    assert forall|i: int, j: int| 0 <= i < j < now.len() implies (#[trigger] now[i]).text@ != (
+    #[trigger] now[j]).text@ by {
+        assert(now[i] == once[i]);
+        if j < once.len() {
+            assert(now[j] == once[j]);
+        } else {
+            assert(now[j] == word);
+        }
+    }
+}
+
+/// A step of [`once_each`].
+proof fn lemma_next_once(once: Seq<&Word>, of: Seq<Word>, word: &Word, there: bool)
+    requires
+        so_far_once(once, of),
+        there == has_text(once, word.text@),
+    ensures
+        so_far_once(
+            if there {
+                once
+            } else {
+                once.push(word)
+            },
+            of.push(*word),
+        ),
+{
+    reveal(so_far_once);
+    if there {
+        lemma_still_of(once, of, *word);
+        lemma_still_has_one(once, of, *word);
+    } else {
+        lemma_new_is_of(once, of, word);
+        lemma_new_has_one(once, of, word);
+        lemma_new_differs(once, word);
+    }
+}
+
+/// What the loop kept.
+proof fn lemma_all_once(once: Seq<&Word>, of: Seq<Word>)
+    requires
+        so_far_once(once, of),
+    ensures
+        are_once(once, of),
+{
+    reveal(so_far_once);
+    assert forall|i: int| 0 <= i < of.len() implies exists|j: int|
+        0 <= j < once.len() && (#[trigger] once[j]).text@ == (#[trigger] of[i]).text@ by {
+        assert(has_text(once, of[i].text@));
+        let j = choose|j: int| 0 <= j < once.len() && (#[trigger] once[j]).text@ == of[i].text@;
+        assert(once[j].text@ == of[i].text@);
+    }
+    // The goal reads `of[i]` only beside one of those kept: with one of them named, the prover
+    // comes to the word, and from the word to what is said of it above.
+    if of.len() > 0 {
+        assert(has_text(once, of[0].text@));
+        let j = choose|j: int| 0 <= j < once.len() && (#[trigger] once[j]).text@ == of[0].text@;
+        assert(once[j].text@ == of[0].text@);
+    }
+}
+
 } // verus!
 
 /// The rows of a correlation; `inner` where another one names it.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     requires
         old(rules).knows(old(session).named()),
@@ -210,6 +345,7 @@ spec fn are_once(once: Seq<&Word>, of: Seq<Word>) -> bool {
                 inner,
                 p,
             ),
+    decreases deep() + 2 - old(rules).path().len(), 2int,
 )]
 pub(super) fn lower(
     rules: &mut Rules<'_>,
@@ -217,20 +353,87 @@ pub(super) fn lower(
     of: &Correlation,
     inner: bool,
 ) -> Plan {
+    proof_decl! { let ghost (was, had) = (*rules, session.named()); }
+    proof! { lemma_named_here(*rules, had, *of); }
     let mut inputs: Vec<Plan> = Vec::with_capacity(of.rules.len());
-    for word in &of.rules {
-        inputs.push(rules.reference(session, word));
+    let mut kept: Vec<Plan> = Vec::with_capacity(of.rules.len());
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= of.rules@.len(),
+            was == *old(rules),
+            goes_on(was, had, *rules, session.named()),
+            forall|i: int|
+                0 <= i < of.rules@.len() ==> may_name(
+                    was.documents(),
+                    was.path(),
+                    (#[trigger] of.rules@[i]).text@,
+                ),
+            inputs@.len() == n,
+            kept@.len() == n,
+            forall|i: int| 0 <= i < n ==> (#[trigger] kept@[i]).formal() == inputs@[i].formal(),
+            stand_for_first(
+                rules.documents(),
+                named_of(rules.documents(), session.named()),
+                rules.path(),
+                of.rules@,
+                inputs@,
+            ),
+        decreases of.rules@.len() - n,
+    ))]
+    while n < of.rules.len() {
+        proof_decl! { let ghost (here, so_far, parts) = (*rules, session.named(), inputs@); }
+        let one = rules.reference(session, &of.rules[n]);
+        proof_decl! { let ghost draft = one.formal(); }
+        kept.push(one.again());
+        inputs.push(one);
+        proof! {
+            lemma_one_more_input(
+                rules.documents(),
+                so_far,
+                session.named(),
+                rules.path(),
+                of.rules@,
+                parts,
+                inputs@.last(),
+            );
+        }
+        n += 1;
     }
-    let kept: Vec<Plan> = inputs.iter().map(Plan::again).collect();
+    proof_decl! {
+        let ghost (given, others) = (inputs@, kept@);
+        let ghost docs = rules.documents();
+        let ghost named = named_of(docs, session.named());
+        let ghost path = rules.path();
+    }
     let made = plan(rules.names(), session, of, inner, inputs);
     let (at, via) = (session.place(of.at), session.via());
     match made {
-        Ok(plan) => plan.at(at, via),
+        Ok(plan) => {
+            proof_decl! { let ghost bare = plan; }
+            let r = plan.at(at, via);
+            proof! {
+                lemma_found_is_of(docs, named, path, *of, inner, given, bare, r.formal());
+            }
+            r
+        }
         Err(_) if kept.is_empty() => {
-            boxed(session, "correlation", Why::Unresolved, everything(), of.at)
+            let r = question(session, "correlation", Why::Unresolved, of.at);
+            proof! {
+                lemma_none_is_of(docs, named, path, *of, inner, r.formal());
+            }
+            r
         }
         Err(Not(name, why)) => {
-            Plan::boxed(Boxed::new(name, why, Vec::new()), kept, BoxRows::Any).at(at, via)
+            let what = Boxed::new(name, why, Vec::new());
+            proof_decl! { let ghost call = what; }
+            let boxed = Plan::boxed(what, kept, BoxRows::Any);
+            proof_decl! { let ghost bare = boxed.formal(); }
+            let r = boxed.at(at, via);
+            proof! {
+                lemma_boxed_is_of(docs, named, path, *of, inner, given, others, call, bare, r.formal());
+            }
+            r
         }
     }
 }
@@ -447,12 +650,16 @@ impl Whole<'_> {
         are_once(r@, of@),
 )]
 fn once_each(of: &[Word]) -> Vec<&Word> {
+    proof! {
+        lemma_none_once();
+        assert(of@.take(0) =~= Seq::empty());
+    }
     let mut all: Vec<&Word> = Vec::with_capacity(of.len());
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= of@.len(),
-            are_once(all@, of@.take(n as int)),
+            so_far_once(all@, of@.take(n as int)),
         decreases of@.len() - n,
     ))]
     while n < of.len() {
@@ -462,10 +669,16 @@ fn once_each(of: &[Word]) -> Vec<&Word> {
         if !there {
             all.push(word);
         }
-        proof! { lemma_one_more(was, so_far, word, there); assert(of@.take(n + 1) =~= so_far.push(*word)); }
+        proof! {
+            lemma_next_once(was, so_far, word, there);
+            assert(of@.take(n + 1) =~= so_far.push(*word));
+        }
         n += 1;
     }
-    proof! { assert(of@.take(n as int) =~= of@); }
+    proof! {
+        assert(of@.take(n as int) =~= of@);
+        lemma_all_once(all@, of@);
+    }
     all
 }
 

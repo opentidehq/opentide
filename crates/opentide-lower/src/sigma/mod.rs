@@ -58,7 +58,7 @@ use vstd::prelude::*;
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Plan, Predicate, Term, Unknown, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_plan;
+use crate::made::{lemma_dressed, lemma_dressed_plan, lemma_dressed_term, says_plan};
 use crate::profile::Profile;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
@@ -145,12 +145,39 @@ fn everything() -> Plan {
 }
 
 /// The rows of a plan that something nobody defined keeps.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(r.formal(), p) ==> (p matches means::Plan::Filter { input: of, condition }
+                && says_plan(input.formal(), *of) && (condition matches means::Predicate::Truth(x)
+                && x is Opaque)),
+)]
 fn boxed(session: &Session<'_>, name: &str, why: Why, input: Plan, at: ByteSpan) -> Plan {
     let term = Term::boxed(Boxed::new(name, why, vec![Argument::Row]));
     let (at, via) = (session.place(at), session.via());
-    input
-        .filter(Predicate::truth(term.at(at, via)).at(at, via))
-        .at(at, via)
+    proof_decl! { let ghost bare = term.formal(); }
+    let term = term.at(at, via);
+    proof_decl! { let ghost placed = term.formal(); }
+    let truth = Predicate::truth(term);
+    proof_decl! { let ghost said = truth.formal(); }
+    let truth = truth.at(at, via);
+    proof_decl! { let ghost (of, meets) = (input.formal(), truth.formal()); }
+    let filter = input.filter(truth);
+    proof_decl! { let ghost sifted = filter.formal(); }
+    let r = filter.at(at, via);
+    proof! {
+        assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies (
+            p matches means::Plan::Filter { input: events, condition }
+                && says_plan(of, *events) && (condition matches means::Predicate::Truth(x)
+                && x is Opaque)) by {
+            lemma_dressed_plan(r.formal(), sifted, p);
+            let condition = p->Filter_condition;
+            lemma_dressed(meets, said, condition);
+            let x = condition->Truth_0;
+            lemma_dressed_term(placed, bare, x);
+        }
+    }
+    r
 }
 
 /// Why a value is open.
