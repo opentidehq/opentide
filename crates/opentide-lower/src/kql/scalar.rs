@@ -10,7 +10,7 @@ use super::tree::{
     Tabular,
 };
 use super::types::{Table, Type};
-use super::{Held, Kql, literal};
+use super::{Held, Ignored, Kql, literal};
 use crate::form::{
     Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, Json, Keys, Op, Plan,
     Predicate, Term, Via, Why, under,
@@ -1659,26 +1659,23 @@ impl Kql<'_> {
         let (one, function) = stands.function()?;
         let mut plain = args.iter().filter(|a| !matches!(a, Argument::Named(..)));
         let mut piped = piped;
-        let mut unread = Vec::new();
+        let mut defaults = Vec::new();
         // Given only when all are read: an argument may call the function too.
         let mut given = Vec::new();
         for parameter in &function.takes {
             if let Some(table) = piped.take() {
-                given.push((parameter.number, self.rows_argument(table)));
+                given.push((parameter.number, self.rows_argument(table), None));
                 continue;
             }
             let value = argument_for(parameter, args, &mut plain)?;
-            if !parameter.is_read {
-                let because = "the function does not read this argument";
-                unread.push((value.outer, because));
-            }
             if let Some(default) = &parameter.default
                 && default.outer != value.outer
             {
-                unread.push((
-                    default.outer,
-                    "a call that gives this argument reads no default",
-                ));
+                defaults.push(Ignored {
+                    at: default.at,
+                    outer: default.outer,
+                    because: "a call that gives this argument reads no default",
+                });
             }
             let held = if parameter.is_table {
                 let table = self.table_of(value)?;
@@ -1686,7 +1683,8 @@ impl Kql<'_> {
             } else {
                 self.value_argument(value, parameter.ty, row)
             };
-            given.push((parameter.number, held));
+            let ignored = (!parameter.is_read).then_some(value);
+            given.push((parameter.number, held, ignored));
         }
         let known = |name: &str| function.takes.iter().any(|p| p.name == name);
         let stray = args.iter().any(|a| match a {
@@ -1698,15 +1696,19 @@ impl Kql<'_> {
             return None;
         }
         let depth = self.s.expansions() + 1;
-        for (number, held) in given {
+        for (number, held, ignored) in given {
+            let because = "the function does not read this argument";
+            match (ignored, &held) {
+                (Some(of), Held::Value(term, _)) => self.ignore(of, term, because),
+                (Some(of), Held::Rows(..)) => self.s.leave_out(of.outer, because),
+                (None, _) => {}
+            }
             self.give(number, held);
         }
         self.declare(&function.lets, depth);
         // Used only now: a call whose arguments do not fit reads no body.
         self.uses(one.at);
-        for (at, because) in unread {
-            self.s.leave_out(at, because);
-        }
+        self.ignored.extend(defaults);
         Some(function)
     }
 

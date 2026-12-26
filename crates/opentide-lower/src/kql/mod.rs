@@ -35,12 +35,12 @@ use opentide_core::ByteSpan;
 use opentide_kql::{Catalog, CatalogRef, Dialect};
 use opentide_mir::{Json, Kind as Is};
 
-use crate::form::{Argument as BoxArgument, Boxed, Plan, Term, Why};
+use crate::form::{Argument as BoxArgument, Boxed, Plan, Term, Why, under};
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{Dir, Place};
 use kinds::Kinds;
-use tree::Let;
+use tree::{Expr, Let, Says};
 use types::{Columns, Table, Type};
 
 /// The most expansions inside one another: Kusto's functions do not call
@@ -165,6 +165,18 @@ struct Kql<'q> {
     depths: Vec<(usize, usize)>,
     /// What a `let` of a table became at its first use, by where it is written.
     made: Vec<(usize, Made)>,
+    /// The values that an answer did not depend on where they were read.
+    ignored: Vec<Ignored>,
+}
+
+/// A value that an answer does not depend on. Another call of the function it
+/// is in may read it, which only the whole module says.
+struct Ignored {
+    /// The place that its part of a module has.
+    at: ByteSpan,
+    /// The same with the parentheses around it.
+    outer: ByteSpan,
+    because: &'static str,
 }
 
 /// What a parameter of a function, or a name that `as` gives, stands for.
@@ -200,6 +212,7 @@ impl<'q> Kql<'q> {
             given: Vec::new(),
             depths: Vec::new(),
             made: Vec::new(),
+            ignored: Vec::new(),
         }
     }
 
@@ -214,6 +227,7 @@ impl<'q> Kql<'q> {
         let table = self.tabular(&query.body);
         let table = Self::unordered(table);
         self.unused();
+        self.say_ignored(&table.plan);
         self.s.finish_boxing(table.plan)
     }
 
@@ -339,6 +353,42 @@ impl<'q> Kql<'q> {
         }
     }
 
+    /// An answer does not depend on a value, whatever is in it: the expression,
+    /// and the arguments and `let`s that its names stand for.
+    fn ignore(&mut self, of: &Expr, value: &Term, because: &'static str) {
+        let mut others = Vec::new();
+        places_outside(value.draft(), of.outer, &mut others);
+        let is_name = matches!(of.says, Says::Name(_));
+        if !is_name || others.is_empty() {
+            self.ignored.push(Ignored {
+                at: of.at,
+                outer: of.outer,
+                because,
+            });
+        }
+        self.ignored.extend(others.into_iter().map(|at| Ignored {
+            at,
+            outer: at,
+            because,
+        }));
+    }
+
+    /// Says which of the ignored values no part of the module has.
+    fn say_ignored(&mut self, main: &Plan) {
+        if self.ignored.is_empty() {
+            return;
+        }
+        let mut kept = BTreeSet::new();
+        for plan in self.s.drafts().chain([main.draft()]) {
+            places(plan, &mut kept);
+        }
+        for one in std::mem::take(&mut self.ignored) {
+            if !kept.contains(&(one.at.start, one.at.end)) {
+                self.s.leave_out(one.outer, one.because);
+            }
+        }
+    }
+
     /// Whether one more expansion fits.
     fn may_expand(&mut self) -> bool {
         self.calls += 1;
@@ -359,6 +409,60 @@ impl<'q> Kql<'q> {
     /// A table with no columns known.
     fn nowhere(plan: Plan) -> Table {
         Table::new(plan, Vec::new(), true)
+    }
+}
+
+/// The parts of a part of a module: neither the value of a constant nor the
+/// expansions around it, whose places are those of names.
+fn parts(of: &Json) -> Vec<&Json> {
+    match &of.kind {
+        Is::List(items) => items.iter().collect(),
+        Is::Object(members) => {
+            let members = members
+                .iter()
+                .filter(|(key, _)| key != "const" && key != "via");
+            members.map(|(_, item)| item).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Where a part of a module says it is.
+fn place_of(of: &Json) -> Option<(usize, usize)> {
+    let Is::List(at) = &under(of, "at")?.kind else {
+        return None;
+    };
+    match at.as_slice() {
+        [from, to] => match (&from.kind, &to.kind) {
+            (Is::Int(from), Is::Int(to)) => {
+                Some((usize::try_from(*from).ok()?, usize::try_from(*to).ok()?))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Every place that a part of a plan says it is at.
+fn places(of: &Json, into: &mut BTreeSet<(usize, usize)>) {
+    into.extend(place_of(of));
+    for part in parts(of) {
+        places(part, into);
+    }
+}
+
+/// The places in a value that are not inside this one, nor inside each other.
+fn places_outside(of: &Json, inside: ByteSpan, into: &mut Vec<ByteSpan>) {
+    let within = match place_of(of) {
+        Some((from, to)) if from < inside.start || inside.end < to => {
+            let at = ByteSpan::new(from, to);
+            into.push(at);
+            at
+        }
+        _ => inside,
+    };
+    for part in parts(of) {
+        places_outside(part, within, into);
     }
 }
 

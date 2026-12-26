@@ -281,6 +281,11 @@ impl<'q> Session<'q> {
         self.plans.iter().any(|(n, _)| n == name)
     }
 
+    /// The plans that have a name, as they are drafted.
+    pub(crate) fn drafts(&self) -> impl Iterator<Item = &Json> {
+        self.plans.iter().map(|(_, plan)| plan)
+    }
+
     /// The same plan, or, when it nests too deep for more, a reference to it as
     /// one with a name. Called after each stage.
     pub fn eased(&mut self, plan: Plan) -> Plan {

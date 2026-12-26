@@ -113,7 +113,7 @@ impl Kql<'_> {
                 match text_of(&what) {
                     Some("") => {
                         let because = "it replaces an empty text, which is in none";
-                        self.s.leave_out(by.outer, because);
+                        self.ignore(by, &new, because);
                         return text(of);
                     }
                     Some(_) => {}
@@ -158,7 +158,7 @@ impl Kql<'_> {
                 };
                 if group > i64::try_from(groups(pattern)).unwrap_or(0) {
                     let because = "the pattern has no such group, whatever the text is";
-                    self.s.leave_out(from.outer, because);
+                    self.ignore(from, &of, because);
                     return Some(match to {
                         Type::Str => Expressed::Value(Term::text(""), to),
                         _ => Expressed::Value(Term::constant(Constant::Missing), to),
