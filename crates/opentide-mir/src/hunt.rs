@@ -14,7 +14,7 @@ use vstd::prelude::*;
 use opentide_semantics::env::Run;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{
-    By, against as formal_against, distance as formal_distance, places,
+    By, against as formal_against, measured as formal_measured, places,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{first_in, last_in};
@@ -28,7 +28,7 @@ use opentide_semantics::words::{Edge, Edges, StepTies};
 
 #[cfg(verus_keep_ghost)]
 use crate::apart::end_of as limit_of;
-use crate::apart::{against, distance, within};
+use crate::apart::{against, far, measured};
 #[cfg(verus_keep_ghost)]
 use crate::double::ordering;
 use crate::entered::Entered;
@@ -315,16 +315,22 @@ pub(crate) proof fn lemma_alike_extends(x: Search, y: Search, found: Found, row:
 }
 
 /// The same row is the earliest, or the latest.
-pub(crate) proof fn lemma_alike_ends(x: Search, y: Search, found: Found, latest: bool)
+pub(crate) proof fn lemma_alike_ends(
+    x: Search,
+    y: Search,
+    ties: StepTies,
+    found: Found,
+    latest: bool,
+)
     requires
         alike(x, y),
     ensures
-        formal::end_of(x, found, latest) == formal::end_of(y, found, latest),
+        formal::end_of(x, ties, found, latest) == formal::end_of(y, ties, found, latest),
     decreases found.len(),
 {
     lemma_alike_stands(x, y);
     if found.len() > 1 {
-        lemma_alike_ends(x, y, found.drop_last(), latest);
+        lemma_alike_ends(x, y, ties, found.drop_last(), latest);
     }
 }
 
@@ -357,8 +363,10 @@ pub(crate) proof fn lemma_alike_rules(x: Search, y: Search, found: Found)
                 == formal::in_the_way(y, slot, found, row),
 {
     lemma_alike_stands(x, y);
-    lemma_alike_ends(x, y, found, false);
-    lemma_alike_ends(x, y, found, true);
+    assert forall|ties: StepTies, latest: bool| #[trigger]
+        formal::end_of(x, ties, found, latest) == formal::end_of(y, ties, found, latest) by {
+        lemma_alike_ends(x, y, ties, found, latest);
+    }
     assert forall|slot: int, row: Entry|
         0 <= slot < x.slots.len() implies #[trigger] formal::in_the_way(x, slot, found, row)
         == formal::in_the_way(y, slot, found, row) by {
@@ -409,6 +417,23 @@ fn before(h: &Hunt<'_>, ties: StepTies, a: Met<'_>, b: Met<'_>) -> bool {
     }
 }
 
+/// Whether a row may follow another in steps alike.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        is_met(*h, a),
+        is_met(*h, b),
+    ensures
+        r == formal::next_alike(plain(*h), met_of(a), met_of(b)),
+)]
+fn next_alike(h: &Hunt<'_>, a: Met<'_>, b: Met<'_>) -> bool {
+    match stands(h, h.ties, a, b) {
+        Ordering::Less => true,
+        Ordering::Equal => matches!(h.ties, StepTies::Together) && a.turn < b.turn,
+        Ordering::Greater => false,
+    }
+}
+
 /// Whether two rows have one key.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -436,7 +461,7 @@ pub(crate) fn one_key(
         r == formal::near(met_of(a), met_of(b), limit_of(*limit), edge),
 )]
 fn near(a: Met<'_>, b: Met<'_>, limit: &Option<Value>, edge: Option<Edge>) -> bool {
-    within(&a.of.at, &b.of.at, limit, edge)
+    !far(&a.of.at, &b.of.at, limit, edge)
 }
 
 verus! {
@@ -458,16 +483,7 @@ spec fn stands_next(x: Search, found: Found, row: Entry) -> bool {
     let n = found.len() as int;
     let same_step = x.slots[x.wanted[n - 1]].step == x.slots[x.wanted[n]].step;
     &&& n > 0 && x.seq.in_order ==> formal::before(x, x.seq.ties, found[n - 1], row)
-    &&& n > 0 && !x.seq.in_order && same_step ==> match formal::stands(
-        x,
-        x.seq.ties,
-        found[n - 1],
-        row,
-    ) {
-        Order::Before => true,
-        Order::Tied => found[n - 1].nth < row.nth,
-        Order::After => false,
-    }
+    &&& n > 0 && same_step ==> formal::next_alike(x, found[n - 1], row)
 }
 
 /// Both together say whether it can fill the next slot.
@@ -588,17 +604,10 @@ pub(crate) fn extends(h: &Hunt<'_>, found: &Vec<Met<'_>>, row: Met<'_>) -> bool 
         assert(all[n - 1] == met_of(last));
         assert(x.wanted[n - 1] == h.wanted@[n - 1]);
     }
-    if h.in_order {
-        return before(h, h.ties, last, row);
+    if h.slots[h.wanted[n - 1]].step == step && !next_alike(h, last, row) {
+        return false;
     }
-    if h.slots[h.wanted[n - 1]].step != step {
-        return true;
-    }
-    match stands(h, h.ties, last, row) {
-        Ordering::Less => true,
-        Ordering::Equal => last.of.nth < row.of.nth,
-        Ordering::Greater => false,
-    }
+    !h.in_order || before(h, h.ties, last, row)
 }
 
 /// The earliest of some rows, or the latest.
@@ -608,10 +617,15 @@ pub(crate) fn extends(h: &Hunt<'_>, found: &Vec<Met<'_>>, row: Met<'_>) -> bool 
         found@.len() > 0,
         all_met(*h, found@),
     ensures
-        met_of(r) == formal::end_of(plain(*h), found_of(found@), latest),
+        met_of(r) == formal::end_of(plain(*h), ties, found_of(found@), latest),
         is_met(*h, r),
 )]
-fn end_of<'a>(h: &Hunt<'a>, found: &Vec<Met<'a>>, latest: bool) -> Met<'a> {
+pub(crate) fn end_of<'a>(
+    h: &Hunt<'a>,
+    ties: StepTies,
+    found: &Vec<Met<'a>>,
+    latest: bool,
+) -> Met<'a> {
     let mut best = found[0];
     let mut i: usize = 1;
     proof_decl! { let ghost all = found_of(found@); }
@@ -622,7 +636,7 @@ fn end_of<'a>(h: &Hunt<'a>, found: &Vec<Met<'a>>, latest: bool) -> Met<'a> {
             all_met(*h, found@),
             is_met(*h, best),
             all == found_of(found@),
-            met_of(best) == formal::end_of(plain(*h), all.take(i as int), latest),
+            met_of(best) == formal::end_of(plain(*h), ties, all.take(i as int), latest),
         decreases found@.len() - i,
     ))]
     while i < found.len() {
@@ -631,7 +645,7 @@ fn end_of<'a>(h: &Hunt<'a>, found: &Vec<Met<'a>>, latest: bool) -> Met<'a> {
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all.take(i + 1).last() == met_of(one));
         }
-        match stands(h, h.ties, one, best) {
+        match stands(h, ties, one, best) {
             Ordering::Greater if latest => best = one,
             Ordering::Less if !latest => best = one,
             _ => {}
@@ -675,7 +689,10 @@ pub(crate) fn cut_off(h: &Hunt<'_>, found: &Vec<Met<'_>>) -> bool {
     let Some(edges) = h.edges else {
         return false;
     };
-    let (first, last) = (end_of(h, found, false), end_of(h, found, true));
+    let (first, last) = (
+        end_of(h, h.ties, found, false),
+        end_of(h, h.ties, found, true),
+    );
     let (at_first, at_last) = (
         matches!(edges, Edges::Closed | Edges::RightOpen),
         matches!(edges, Edges::Closed | Edges::LeftOpen),
@@ -692,8 +709,8 @@ pub(crate) fn cut_off(h: &Hunt<'_>, found: &Vec<Met<'_>>) -> bool {
             h.edges == Some(edges),
             at_first == first_in(edges),
             at_last == last_in(edges),
-            met_of(first) == formal::end_of(x, found_of(found@), false),
-            met_of(last) == formal::end_of(x, found_of(found@), true),
+            met_of(first) == formal::end_of(x, x.seq.ties, found_of(found@), false),
+            met_of(last) == formal::end_of(x, x.seq.ties, found_of(found@), true),
             forall|k: int| 0 <= k < i ==> !cuts(
                 x,
                 edges,
@@ -799,7 +816,8 @@ fn is_among(
         0 < found@.len() <= h.wanted@.len(),
         all_met(*h, found@),
         is_met(*h, row),
-        formal::wanted_before(plain(*h), slot as int, h.wanted@.len()) < found@.len(),
+        formal::wanted_before(plain(*h), slot as int, h.wanted@.len()) + 1 < found@.len()
+            || found@.len() == h.wanted@.len(),
     ensures
         r == formal::in_the_way(plain(*h), slot as int, found_of(found@), met_of(row)),
 )]
@@ -822,16 +840,15 @@ pub(crate) fn in_the_way(h: &Hunt<'_>, slot: usize, found: &Vec<Met<'_>>, row: M
     if !one_key(h, row, found[0]) || is_among(h, found, row) {
         return false;
     }
-    if right > 0 && !before(h, ties, found[right - 1], row) {
-        return false;
+    if right == 0 || right >= h.wanted.len() {
+        let (first, last) = (end_of(h, ties, found, false), end_of(h, ties, found, true));
+        return if right == 0 {
+            before(h, ties, row, first) && near(last, row, &h.within, h.edge)
+        } else {
+            before(h, ties, last, row) && near(first, row, &h.within, h.edge)
+        };
     }
-    if right < found.len() && !before(h, ties, row, found[right]) {
-        return false;
-    }
-    if right == 0 && !near(end_of(h, found, true), row, &h.within, h.edge) {
-        return false;
-    }
-    right < h.wanted.len() || near(end_of(h, found, false), row, &h.within, h.edge)
+    before(h, ties, found[right - 1], row) && before(h, ties, row, found[right])
 }
 
 /// "And `within` has passed since the first row at the end of the run's
@@ -849,9 +866,12 @@ pub(crate) fn has_settled(h: &Hunt<'_>, found: &Vec<Met<'_>>) -> bool {
         return true;
     }
     let end = Value::Time(h.end);
-    let first = end_of(h, found, false);
-    match (&h.within, distance(&first.of.at, &end)) {
-        (Some(limit), Some(away)) => !matches!(against(&away, limit), Ordering::Less),
-        _ => false,
+    let first = end_of(h, h.ties, found, false);
+    let Some(limit) = &h.within else {
+        return false;
+    };
+    match measured(&first.of.at, &end, limit) {
+        Some(away) => !matches!(against(&away, limit), Ordering::Less),
+        None => false,
     }
 }

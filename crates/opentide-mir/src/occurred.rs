@@ -1,16 +1,12 @@
 //! "One row per occurrence" of a `sequence`: each step's columns under its
 //! name, and the times of its first and last row (specs/mir.md, "Sequences").
 
-use std::cmp::Ordering;
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope as Sees, Site, behind, picked, shuffled};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::extends;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::function::extreme;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -29,13 +25,13 @@ use crate::every::copied;
 #[cfg(verus_keep_ghost)]
 use crate::every::{all_whole, founds_of};
 #[cfg(verus_keep_ghost)]
-use crate::fits::{is_ready, lemma_step, search};
+use crate::fits::{is_hunt, is_ready, lemma_step, search};
 use crate::given::{Ended, Given, Row};
 #[cfg(verus_keep_ghost)]
 use crate::given::{Lacks, given_by, lacking};
-use crate::hunt::{Hunt, Met, one_key};
+use crate::hunt::{Hunt, Met, end_of, one_key};
 #[cfg(verus_keep_ghost)]
-use crate::hunt::{all_met, found_of, met_of};
+use crate::hunt::{all_met, found_of, lemma_alike_ends, met_of, plain};
 use crate::keyed::again;
 use crate::module::Plan;
 use crate::path::{name_under, row_under};
@@ -43,10 +39,7 @@ use crate::path::{name_under, row_under};
 use crate::picks::numbers_of;
 use crate::picks::order;
 #[cfg(verus_keep_ghost)]
-use crate::scope::Here;
-#[cfg(verus_keep_ghost)]
-use crate::stand::key_of;
-use crate::stand::stand;
+use crate::scope::{Here, suits};
 use crate::stirred::row_over;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
@@ -267,46 +260,38 @@ fn rows_of_step<'a>(h: &Hunt<'a>, found: &Vec<Met<'a>>, step: usize) -> Vec<&'a 
     out
 }
 
-/// The least time of some rows, or the greatest.
+/// The time of the first of some rows, or of the last.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    with
+        Ghost(w): Ghost<Here<'_>>,
+        Ghost(p): Ghost<Plan>,
+    requires
+        is_ready(w, *h, p),
+        found@.len() > 0,
+        all_met(*h, found@),
     ensures
-        value_of(r) == formal::time_of(found_of(found@), latest),
+        forall|f: World, s: Sees| suits(w, f) ==> value_of(r) == formal::end_of(
+            #[trigger] search(*h, p, f, s),
+            h.ties,
+            found_of(found@),
+            latest,
+        ).at,
 )]
-fn time_of(found: &Vec<Met<'_>>, latest: bool) -> Value {
-    if found.is_empty() {
-        return Value::Missing;
-    }
-    let mut best = 0;
-    let mut i: usize = 1;
-    proof_decl! { let ghost all = found_of(found@).map_values(|r: Entry| r.at); }
+fn time_of(h: &Hunt<'_>, found: &Vec<Met<'_>>, latest: bool) -> Value {
+    let end = end_of(h, h.ties, found, latest);
     proof! {
-        assert(all.take(1)[0] == value_of(found@[0].of.at));
-        assert(all.take(1).len() == 1);
-    }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            0 < i <= found@.len(),
-            best < found@.len(),
-            all == found_of(found@).map_values(|r: Entry| r.at),
-            all.len() == found@.len(),
-            value_of(found@[best as int].of.at) == extreme(all.take(i as int), latest),
-        decreases found@.len() - i,
-    ))]
-    while i < found.len() {
-        proof! {
-            assert(all.take(i + 1).drop_last() =~= all.take(i as int));
-            assert(all.take(i + 1).last() == value_of(found@[i as int].of.at));
+        reveal(is_hunt);
+        assert forall|f: World, s: Sees| suits(w, f) implies value_of(end.of.at) == formal::end_of(
+            #[trigger] search(*h, p, f, s),
+            h.ties,
+            found_of(found@),
+            latest,
+        ).at by {
+            lemma_alike_ends(search(*h, p, f, s), plain(*h), h.ties, found_of(found@), latest);
         }
-        match stand(&found[i].of.at, &found[best].of.at) {
-            Ordering::Greater if latest => best = i,
-            Ordering::Less if !latest => best = i,
-            _ => {}
-        }
-        i += 1;
     }
-    proof! { assert(all.take(i as int) =~= all); }
-    again(&found[best].of.at)
+    again(&end.of.at)
 }
 
 /// The events behind some rows.
@@ -465,7 +450,7 @@ pub(crate) proof fn lemma_filtered_same<T>(of: Seq<T>, a: spec_fn(T) -> bool, b:
         all_whole(*h, all@),
     ensures
         match r {
-            Ok(r) => forall|f: World, s: Sees| #[trigger] formal::rows_of(
+            Ok(r) => forall|f: World, s: Sees| suits(w, f) ==> #[trigger] formal::rows_of(
                 search(*h, *p, f, s),
                 founds_of(all@),
                 h.limits@.len(),
@@ -488,7 +473,7 @@ pub(crate) fn rows_of(
             is_ready(w, *h, *p),
             all_whole(*h, all@),
             forall|f: World, s: Sees, k: int| #![trigger search(*h, *p, f, s), out@[k]]
-                0 <= k < i ==> line_of(out@[k]) == formal::rows_of(
+                suits(w, f) && 0 <= k < i ==> line_of(out@[k]) == formal::rows_of(
                     search(*h, *p, f, s),
                     founds_of(all@),
                     h.limits@.len(),
@@ -500,8 +485,12 @@ pub(crate) fn rows_of(
         proof_with! { Ghost(w) }
         let made = output(h, p, found);
         let mut row = made;
-        set(&mut row, "first".to_string(), time_of(found, false));
-        set(&mut row, "last".to_string(), time_of(found, true));
+        proof_with! { Ghost(w), Ghost(*p) }
+        let first = time_of(h, found, false);
+        proof_with! { Ghost(w), Ghost(*p) }
+        let last = time_of(h, found, true);
+        set(&mut row, "first".to_string(), first);
+        set(&mut row, "last".to_string(), last);
         proof! {
             assert(founds_of(all@)[i as int] == found_of(found@));
         }
@@ -509,7 +498,7 @@ pub(crate) fn rows_of(
         i += 1;
     }
     proof! {
-        assert forall|f: World, s: Sees| #[trigger] formal::rows_of(
+        assert forall|f: World, s: Sees| suits(w, f) implies #[trigger] formal::rows_of(
             search(*h, *p, f, s),
             founds_of(all@),
             h.limits@.len(),

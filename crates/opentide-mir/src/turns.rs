@@ -4,20 +4,18 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Site, picked, shuffled};
+use opentide_semantics::env::{Env, Site, came_at, picked, shuffled};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::extends;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{By, as_keys, places};
+use opentide_semantics::keys::{By, places};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{self as formal, Entry, Who};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Order, Text, Value as Means, key, keys, numbers};
-use opentide_semantics::words::{Dir, Place};
+use opentide_semantics::value::{Order, Text, numbers};
 
-use crate::aggregated::how_many;
 #[cfg(verus_keep_ghost)]
 use crate::among::{is_among, lemma_all_among};
 use crate::entered::{Entered, same_who};
@@ -38,13 +36,14 @@ use crate::keyed::all_again;
 use crate::picks::numbers_of;
 use crate::picks::order;
 #[cfg(verus_keep_ghost)]
-use crate::sorting::{below, first};
+use crate::sorting::{below, by_size, first};
+use crate::sorting::sizes_in_order;
 use crate::standing::{Way, in_order};
 #[cfg(verus_keep_ghost)]
-use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs, stands};
+use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
-use crate::value::{value_of, values_of};
+use crate::value::values_of;
 use vstd::hash_map::StringHashMap;
 
 verus! {
@@ -62,6 +61,25 @@ pub open(crate) spec fn entry_order(order: Seq<By>) -> spec_fn(Entry, Entry) -> 
 /// How two rows stand by their turns.
 pub open(crate) spec fn turn_order(broken: Seq<Entry>) -> spec_fn(Entry, Entry) -> Order {
     |a: Entry, b: Entry| numbers(formal::turn(broken, a.who), formal::turn(broken, b.who))
+}
+
+/// "The engine breaks each tie once": some different rows in the one order,
+/// which starts from that of the events.
+pub open(crate) spec fn one_order(e: Env, site: Site, of: Seq<Entry>, order: Seq<By>) -> Seq<
+    Entry,
+> {
+    sorted(shuffled(e, site, sorted(of, formal::by_event(e.came))), entry_order(order))
+}
+
+/// Of no more than one, the order says nothing.
+proof fn lemma_one_sorted<T>(of: Seq<T>, by: spec_fn(T, T) -> Order)
+    requires
+        of.len() <= 1,
+    ensures
+        sorted(of, by) == of,
+{
+    reveal_with_fuel(sorted, 3);
+    assert(sorted(of, by) =~= of);
 }
 
 /// Whether all have a place of so many values.
@@ -119,6 +137,71 @@ fn add_different<'a>(out: &mut Vec<&'a Entered>, index: &mut Index, rows: &'a Ve
     proof! { assert(all.take(i as int) =~= all); }
 }
 
+/// Some rows in the order of the events behind them.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    with
+        Ghost(many): Ghost<nat>,
+    requires
+        refs_placed(rows@, many),
+    ensures
+        r@.len() == rows@.len(),
+        refs_placed(r@, many),
+        turns_of(r@) == sorted(turns_of(rows@), formal::by_event(given_by(*g).came)),
+)]
+fn by_event<'a>(g: &Given<'_>, rows: &Vec<&'a Entered>) -> Vec<&'a Entered> {
+    let mut places: Vec<usize> = Vec::with_capacity(rows.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= rows@.len(),
+            places@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] places@[k] == came_at(
+                given_by(*g).came,
+                entry_of(*rows@[k]).tuple.behind,
+            ),
+        decreases rows@.len() - i,
+    ))]
+    while i < rows.len() {
+        places.push(match g.came {
+            Some(came) => came.place(&rows[i].line.behind),
+            None => 0,
+        });
+        i += 1;
+    }
+    let found = sizes_in_order(&places);
+    let mut out: Vec<&'a Entered> = Vec::with_capacity(found.len());
+    let mut k: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= found@.len(),
+            out@.len() == k,
+            below(ints_of(found@), rows@.len() as int),
+            forall|j: int| 0 <= j < k ==> #[trigger] out@[j] == rows@[found@[j] as int],
+        decreases found@.len() - k,
+    ))]
+    while k < found.len() {
+        proof! { assert(ints_of(found@)[k as int] == found@[k as int]); }
+        out.push(rows[found[k]]);
+        k += 1;
+    }
+    proof! {
+        let items = turns_of(rows@);
+        let by = formal::by_event(given_by(*g).came);
+        lemma_by_size(items, by, places@);
+        assert(turns_of(out@) =~= sorted(items, by)) by {
+            assert forall|j: int| 0 <= j < out@.len() implies #[trigger] turns_of(out@)[j]
+                == items[found@[j] as int] by {
+                assert(ints_of(found@)[j] == found@[j]);
+            }
+        }
+        assert forall|j: int| 0 <= j < out@.len() implies (#[trigger] out@[j]).place@.len() == many by {
+            assert(ints_of(found@)[j] == found@[j]);
+        }
+    }
+    out
+}
+
 /// The different rows, in the one order.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -127,9 +210,11 @@ fn add_different<'a>(out: &mut Vec<&'a Entered>, index: &mut Index, rows: &'a Ve
     ensures
         match r {
             Ok(r) => forall|e: Env, site: Site, order: Seq<By>|
-                extends(e, given_by(*g)) && runs(order, ways@) ==> #[trigger] sorted(
-                    shuffled(e, site, turns_of(rows@)),
-                    entry_order(order),
+                extends(e, given_by(*g)) && runs(order, ways@) ==> #[trigger] one_order(
+                    e,
+                    site,
+                    turns_of(rows@),
+                    order,
                 ) == turns_of(r@),
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
@@ -141,6 +226,9 @@ fn in_one_order<'a>(
     rows: &Vec<&'a Entered>,
 ) -> Result<Vec<&'a Entered>, Ended> {
     let picks = order(g, rows.len())?;
+    proof_decl! { let ghost given = turns_of(rows@); }
+    proof_with! { Ghost(ways@.len()) }
+    let rows = &by_event(g, rows);
     let mut places: Vec<Vec<Value>> = Vec::with_capacity(picks.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -189,10 +277,17 @@ fn in_one_order<'a>(
             assert(values_of(places@[i]) == values_of(rows@[picks@[i] as int].place));
         }
         assert forall|e: Env, site: Site, order: Seq<By>|
-            extends(e, given_by(*g)) && runs(order, ways@) implies #[trigger] sorted(
-                shuffled(e, site, all),
-                entry_order(order),
+            extends(e, given_by(*g)) && runs(order, ways@) implies #[trigger] one_order(
+                e,
+                site,
+                given,
+                order,
             ) == turns_of(out@) by {
+            if g.env.pick is None {
+                lemma_one_sorted(given, formal::by_event(e.came));
+                lemma_one_sorted(given, formal::by_event(given_by(*g).came));
+            }
+            assert(sorted(given, formal::by_event(e.came)) == all);
             assert(picked(e, site, rows@.len()) == numbers_of(picks@));
             assert(shuffled(e, site, all) =~= items);
             assert forall|i: int, j: int| 0 <= i < items.len() && 0 <= j < items.len() implies
@@ -220,13 +315,11 @@ fn in_one_order<'a>(
     ensures
         match r {
             Ok(r) => forall|e: Env, site: Site, order: Seq<By>|
-                extends(e, given_by(*g)) && runs(order, ways@) ==> #[trigger] sorted(
-                    shuffled(
-                        e,
-                        site,
-                        formal::once_each(all_entries(tables@).flatten() + entries_of(until@)),
-                    ),
-                    entry_order(order),
+                extends(e, given_by(*g)) && runs(order, ways@) ==> #[trigger] one_order(
+                    e,
+                    site,
+                    formal::once_each(all_entries(tables@).flatten() + entries_of(until@)),
+                    order,
                 ) == turns_of(r@),
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
@@ -303,27 +396,26 @@ proof fn lemma_among(
 )
     requires
         forall|e: Env, site: Site, order: Seq<By>|
-            extends(e, given_by(g)) && runs(order, ways) ==> #[trigger] sorted(
-                shuffled(
-                    e,
-                    site,
-                    formal::once_each(all_entries(tables).flatten() + entries_of(until)),
-                ),
-                entry_order(order),
+            extends(e, given_by(g)) && runs(order, ways) ==> #[trigger] one_order(
+                e,
+                site,
+                formal::once_each(all_entries(tables).flatten() + entries_of(until)),
+                order,
             ) == turns_of(r),
     ensures
         all_among(r, tables, until),
 {
     let steps = all_entries(tables);
     let all = steps.flatten() + entries_of(until);
-    let e = lemma_some_env(*g.env);
+    let e = lemma_some_env(g);
     let site: Site = arbitrary();
     let order = Seq::new(
         ways.len(),
         |i: int| By { term: arbitrary(), dir: ways[i].0, missing: ways[i].1 },
     );
     assert(runs(order, ways));
-    lemma_all_among(e, site, all, entry_order(order));
+    lemma_all_among(e, site, all, formal::by_event(e.came), entry_order(order));
+    assert(one_order(e, site, formal::once_each(all), order) == turns_of(r));
     assert forall|i: int| 0 <= i < tables.len() implies rows_among(r, (#[trigger] tables[i])@) by {
         assert forall|k: int| 0 <= k < tables[i]@.len() implies is_among(
             turns_of(r),
@@ -753,19 +845,24 @@ fn has_met(h: &Hunt<'_>, all: &Vec<Met<'_>>, one: Met<'_>) -> bool {
 
 verus! {
 
-/// Two times stand as keys the way their numbers do.
-proof fn lemma_by_number(a: int, b: int)
+/// Items that stand as some numbers do are in their order.
+proof fn lemma_by_size<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, sizes: Seq<usize>)
+    requires
+        sizes.len() == items.len(),
+        forall|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < items.len() ==> #[trigger] by(items[i], items[j])
+                == numbers(sizes[i] as int, sizes[j] as int),
     ensures
-        stands(
-            seq![(Dir::Asc, Place::First)],
-            as_keys(seq![Means::Time(a)]),
-            as_keys(seq![Means::Time(b)]),
-            1,
-        ) == numbers(a, b),
+        sorted(items, by) == sorted(first(items.len()), by_size(sizes)).map_values(
+            |i: int| items[i],
+        ),
 {
-    reveal_with_fuel(stands, 2);
-    reveal_with_fuel(key, 2);
-    reveal_with_fuel(keys, 2);
+    assert forall|i: int, j: int| 0 <= i < items.len() && 0 <= j < items.len() implies by(
+        items[i],
+        items[j],
+    ) == #[trigger] by_size(sizes)(i, j) by {}
+    lemma_sorted(items, by, by_size(sizes), items.len());
+    assert(items.take(items.len() as int) =~= items);
 }
 
 } // verus!
@@ -776,41 +873,28 @@ proof fn lemma_by_number(a: int, b: int)
     requires
         is_sound(*h),
     ensures
-        match r {
-            Ok(r) => all_met(*h, r@) && found_of(r@) == sorted(
-                formal::once_by_key(steps_of(h.tables@).flatten()),
-                turn_order(turns_of(h.broken@)),
-            ),
-            Err(why) => why == Ended::Lacks(Lacks::Range),
-        },
+        all_met(*h, r@),
+        found_of(r@) == sorted(
+            formal::once_by_key(steps_of(h.tables@).flatten()),
+            turn_order(turns_of(h.broken@)),
+        ),
 )]
-#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
-pub(crate) fn read_once<'a>(h: &Hunt<'a>) -> Result<Vec<Met<'a>>, Ended> {
+pub(crate) fn read_once<'a>(h: &Hunt<'a>) -> Vec<Met<'a>> {
     let all = once_by_key(h);
-    let mut ways: Vec<Way> = Vec::with_capacity(1);
-    ways.push((Dir::Asc, Place::First));
-    let mut places: Vec<Vec<Value>> = Vec::with_capacity(all.len());
+    let mut turns: Vec<usize> = Vec::with_capacity(all.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= all@.len(),
-            places@.len() == i,
-            forall|k: int| 0 <= k < i ==> (#[trigger] places@[k])@.len() == 1
-                && values_of(places@[k]) == seq![Means::Time(all@[k].turn as int)],
+            turns@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] turns@[k] == all@[k].turn,
         decreases all@.len() - i,
     ))]
     while i < all.len() {
-        let mut one = Vec::with_capacity(1);
-        let Value::Int(turn) = how_many(all[i].turn)? else {
-            return Err(Ended::Lacks(Lacks::Range));
-        };
-        one.push(Value::Time(turn));
-        proof! { assert(values_of(one) =~= seq![Means::Time(all@[i as int].turn as int)]); }
-        places.push(one);
+        turns.push(all[i].turn);
         i += 1;
     }
-    proof! { assert(ways@ =~= seq![(Dir::Asc, Place::First)]); }
-    let found = in_order(&ways, &places);
+    let found = sizes_in_order(&turns);
     let mut out: Vec<Met<'a>> = Vec::with_capacity(found.len());
     let mut k: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -830,19 +914,75 @@ pub(crate) fn read_once<'a>(h: &Hunt<'a>) -> Result<Vec<Met<'a>>, Ended> {
     }
     proof! {
         let items = found_of(all@);
-        let by = by_place(ways@, places_of(places@));
         let broken = turns_of(h.broken@);
         assert forall|i: int, j: int| 0 <= i < items.len() && 0 <= j < items.len() implies
-            turn_order(broken)(items[i], items[j]) == #[trigger] by(i, j) by {
+            #[trigger] turn_order(broken)(items[i], items[j]) == numbers(
+                turns@[i] as int,
+                turns@[j] as int,
+            ) by {
             assert(items[i] == met_of(all@[i]) && items[j] == met_of(all@[j]));
-            lemma_by_number(all@[i].turn as int, all@[j].turn as int);
         }
-        lemma_sorted(items, turn_order(broken), by, items.len());
-        assert(items.take(items.len() as int) =~= items);
+        lemma_by_size(items, turn_order(broken), turns@);
         assert forall|j: int| 0 <= j < out@.len() implies #[trigger] found_of(out@)[j] == items[found@[j] as int] by {
             assert(ints_of(found@)[j] == found@[j]);
         }
         assert(found_of(out@) =~= sorted(items, turn_order(broken)));
+    }
+    out
+}
+
+/// The rows of a step in the order in which the engine reads its copies of one.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    with
+        Ghost(broken): Ghost<Seq<&Entered>>,
+        Ghost(many): Ghost<nat>,
+    requires
+        forall|i: int| 0 <= i < rows@.len() ==> has_turn(broken, many, #[trigger] rows@[i]),
+    ensures
+        match r {
+            Ok(r) => (forall|i: int| 0 <= i < r@.len() ==> has_turn(broken, many, #[trigger] r@[i]))
+                && forall|e: Env, site: Site| extends(e, given_by(*g)) ==> #[trigger] shuffled(
+                    e,
+                    site,
+                    found_of(rows@),
+                ) == found_of(r@),
+            Err(Ended::Lacks(what)) => lacking(*g, what),
+            Err(_) => false,
+        },
+)]
+pub(crate) fn as_picked<'a>(g: &Given<'_>, rows: &Vec<Met<'a>>) -> Result<Vec<Met<'a>>, Ended> {
+    let picks = order(g, rows.len())?;
+    let mut out: Vec<Met<'a>> = Vec::with_capacity(rows.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= picks@.len(),
+            out@.len() == i,
+            picks@.len() == rows@.len(),
+            forall|k: int| 0 <= k < picks@.len() ==> #[trigger] picks@[k] < rows@.len(),
+            forall|k: int| 0 <= k < rows@.len() ==> has_turn(broken, many, #[trigger] rows@[k]),
+            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == rows@[picks@[k] as int],
+        decreases picks@.len() - i,
+    ))]
+    while i < picks.len() {
+        out.push(rows[picks[i]]);
+        i += 1;
+    }
+    proof! {
+        let all = found_of(rows@);
+        assert forall|e: Env, site: Site| extends(e, given_by(*g)) implies #[trigger] shuffled(
+            e,
+            site,
+            all,
+        ) == found_of(out@) by {
+            assert(picked(e, site, rows@.len()) == numbers_of(picks@));
+            assert forall|k: int| 0 <= k < out@.len() implies #[trigger] shuffled(e, site, all)[k]
+                == found_of(out@)[k] by {
+                assert(numbers_of(picks@)[k] == picks@[k]);
+            }
+            assert(shuffled(e, site, all) =~= found_of(out@));
+        }
     }
     Ok(out)
 }
