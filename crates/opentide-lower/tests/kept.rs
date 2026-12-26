@@ -638,8 +638,8 @@ fn an_eql_part_no_module_says_is_a_box() {
     assert!(module.contains(r#""box":"<""#), "{module}");
 }
 
-/// Of a `double` that a negative number takes a factor of, Elasticsearch asks for
-/// minus zero, and of one that divides, the wrong side: those are boxes.
+/// Of a `double` that divides, Elasticsearch asks for the wrong side, and a zero
+/// that is worked out is not told from minus zero: those are boxes.
 #[test]
 fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
     let context = opentide_lower::eql::Context {
@@ -647,9 +647,15 @@ fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
         ..Default::default()
     };
     for (condition, boxed) in [
-        ("event.risk_score * -1 == 0", true),
-        ("event.risk_score / -3 != 0", true),
-        ("-event.risk_score * 49 < 0", true),
+        ("event.risk_score * -1 == 0", false),
+        ("event.risk_score / -3 != 0", false),
+        ("-event.risk_score * 49 < 0", false),
+        ("event.risk_score * 0 == 1 - 1", true),
+        ("event.risk_score * 0 == 60 * 60", false),
+        ("event.risk_score == 0.1 + 0.2", true),
+        ("event.risk_score == 1 + 2", false),
+        ("event.risk_score * 1 == 0.0 * -1", true),
+        ("event.risk_score == -0.0", false),
         ("2 / event.risk_score < 4", true),
         ("event.risk_score * (48 + 1) == 1", true),
         ("event.risk_score * 49 == 0", false),

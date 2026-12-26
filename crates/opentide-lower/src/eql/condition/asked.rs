@@ -281,7 +281,7 @@ impl Lower<'_> {
             let is = equal(&of, &literal, readings);
             let holds = match zeros {
                 Some(zeros) => Predicate::all(vec![is, signed(zeros, minus)]),
-                None if minus => Predicate::literal(Truth::False),
+                None if minus => self.never(left),
                 None => is,
             };
             let is = self.answered(holds, false);
@@ -308,6 +308,14 @@ impl Lower<'_> {
         };
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
+    }
+
+    /// Whether a value that is never minus zero is that.
+    // unproved(pending #5241)
+    fn never(&mut self, of: &Expr) -> Predicate {
+        self.s
+            .leave_out(of.at, "a whole number and a field are never minus zero");
+        Predicate::literal(Truth::False)
     }
 
     /// A comparison with what the query computes from literals.
@@ -741,7 +749,7 @@ impl Lower<'_> {
                     all.retain(|l| !is_minus_zero(l));
                 }
                 if all.is_empty() {
-                    return Predicate::literal(Truth::False);
+                    return self.never(left);
                 }
                 let plus = all.iter().any(|l| l.is_zero() && !is_minus_zero(l));
                 let all = all.iter().map(Literal::term).collect();
