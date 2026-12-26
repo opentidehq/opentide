@@ -8,16 +8,33 @@ use opentide_mir::Kind as Is;
 
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
+#[cfg(verus_keep_ghost)]
+use super::fits::{casts, filled_row, gives_box, gives_call, gives_expr, keeps};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::once::{bound, held, held_one};
 use super::value::{Ty, Val, has_every_ipv4};
 use crate::fill::writes_again;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
 use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
 use crate::words::{Case, Dialect, Span, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lower<'_> {
     /// A call of a function or an aggregate.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|of: Expr|
+                    (of.says matches Says::Call(c) && c == *call) ==> #[trigger] gives_expr(*old(self), r, of, stands),
+    )]
     pub(super) fn call(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
         if matches!(call.kind, Kind::Unknown) {
             let args = self.arguments(&call.args, stands, Vec::new());
@@ -32,6 +49,7 @@ impl Lower<'_> {
 
     /// The arguments of a box, in order, after those it already has.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn arguments(
         &mut self,
         of: &[Expr],
@@ -48,6 +66,7 @@ impl Lower<'_> {
 
     /// An argument of a box.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn argument(&mut self, expr: &Expr, stands: Stands) -> Argument {
         match expr.says {
             Says::Star | Says::Options => Argument::Of(Term::text(&self.of(expr.at))),
@@ -58,6 +77,12 @@ impl Lower<'_> {
     /// A box of a call: with what its row says of it, or, where the row is not
     /// of a box, as a function of what it reads that gives null where it fails.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            gives_box(*old(self), r, function@, args@, stands),
+    )]
     pub(super) fn boxed(
         &mut self,
         function: &str,
@@ -79,6 +104,15 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            gives_call(*old(self), r, function@, args@, stands),
+            forall|of: Expr, operand: Expr, to: Text|
+                    #[trigger] casts(of, operand, to) && args@ == seq![operand] && meaning::cast_function(to)
+                        == function@ ==> gives_expr(*old(self), r, of, stands),
+    )]
     pub(super) fn function(
         &mut self,
         function: &str,
@@ -121,6 +155,12 @@ impl Lower<'_> {
 
     /// A row's expression over these arguments, or a box where they do not fit.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            filled_row(*old(self), r, of@, name@, args@),
+    )]
     pub(super) fn filled(&mut self, of: &str, name: &str, called: &str, args: Vec<Val>) -> Val {
         let profile = self.s.profile;
         let Some(row) = profile.row(of, name) else {
@@ -204,6 +244,15 @@ impl Lower<'_> {
     /// A value that `CEIL`, `FLOOR` and `ROUND` leave as it is: a whole number,
     /// or a list of them.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                    Some(v) => (of.ty is Int || of.ty is Long) && v.ty == of.ty && v.one == of.one
+                        && v.term.formal() == of.term.formal(),
+                    None => !(of.ty is Int || of.ty is Long),
+                },
+    )]
     pub(super) fn already_whole(&self, of: &Val) -> Option<Val> {
         match of.ty {
             Ty::Int | Ty::Long => Some(of.again()),
@@ -214,6 +263,12 @@ impl Lower<'_> {
     /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
     /// network leaves the answer unknown.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "cidr_match"@, args@, stands),
+    )]
     fn in_networks(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.is_empty() {
             return None;
@@ -237,6 +292,7 @@ impl Lower<'_> {
 
     /// Leaves arguments out of the answer, which is null whatever they say.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn leave_all_out(&mut self, args: &[Expr]) {
         let mut i = 0;
         while i < args.len() {
@@ -248,6 +304,12 @@ impl Lower<'_> {
 
     /// `EXP`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "exp"@, args@, stands),
+    )]
     fn power_of_e(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 1 {
             return None;

@@ -6,13 +6,23 @@ use opentide_core::ByteSpan;
 use opentide_esql::reading::Expr;
 
 use super::expr::{Lower, Stands};
+#[cfg(verus_keep_ghost)]
+use super::fits::{gives_call, keeps};
 use super::value::{Ty, Val};
 use crate::form::Term;
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lower<'_> {
     /// The functions whose lowering goes by what the query writes. `None` where
     /// it does not write what one needs: a box.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands),
+    )]
     pub(super) fn coded(
         &mut self,
         function: &str,
@@ -79,6 +89,18 @@ impl Lower<'_> {
 
     /// `MATCH` and `MATCH_PHRASE`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(
+                    *old(self),
+                    v,
+                    if phrase { "match_phrase"@ } else { "match"@ },
+                    args@,
+                    stands,
+                ),
+    )]
     fn match_called(&mut self, args: &[Expr], phrase: bool, stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
@@ -90,6 +112,12 @@ impl Lower<'_> {
     /// `CASE`: a condition and its value in turn, and the value where none
     /// holds.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            args@.len() > 1 ==> gives_call(*old(self), r, "case"@, args@, stands),
+    )]
     fn case(&mut self, args: &[Expr], stands: Stands) -> Val {
         let mut cases = Vec::new();
         let (mut ty, mut one) = (Ty::Null, true);

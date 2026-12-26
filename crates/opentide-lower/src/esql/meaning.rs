@@ -45,11 +45,11 @@ use opentide_semantics::digest::hash;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
     date_diff, date_part, different, extreme, rewritten, sorted, trimmed_start,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
@@ -144,6 +144,9 @@ pub ghost enum Span {
 /// where it is a `term` or a `test`: what `data/catalogs/esql/mir/` has. `of` is
 /// `function` or `operator`.
 pub uninterp spec fn row_of(of: Text, name: Text) -> formal::Json;
+
+/// Whether the profile has a row of these that is a `term` or a `test`.
+pub uninterp spec fn row_written(of: Text, name: Text) -> bool;
 
 /// Whether that row is a `test`.
 pub uninterp spec fn row_is_test(of: Text, name: Text) -> bool;

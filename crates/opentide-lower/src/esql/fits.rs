@@ -14,7 +14,7 @@
 //!
 //! [`meaning`]: super::meaning
 
-use opentide_esql::reading::{Call, Expr, Says};
+use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
 use opentide_semantics::formed::admits;
@@ -22,13 +22,13 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::text::{digits_value, leading};
 use opentide_semantics::truth::{Truth, not};
-use opentide_semantics::value::{Text, Value};
+use opentide_semantics::value::{Text, Value, column, one};
 use vstd::prelude::*;
 
 use super::expr;
 use super::expr::{Lower, Stands};
 use super::meaning::{self, Asked};
-use super::value::{Ty, Val};
+use super::value::{Length, Ty, Val};
 use crate::form::{Predicate, Term, Value as _};
 use crate::made::plainly;
 use crate::told::filled::{stays_truth, stays_worth, tidy, tidy_test};
@@ -89,7 +89,9 @@ pub(super) open spec fn singles_hold(q: Asked) -> bool {
 /// one that [`crate::told::filled`] covers. A test of the profile reads them
 /// all.
 pub(super) open spec fn rows_hold() -> bool {
-    forall|of: Text, name: Text|
+    &&& meaning::row_written("operator"@, "neg"@)
+    &&& meaning::row_written("operator"@, "mod"@)
+    &&& forall|of: Text, name: Text|
         if meaning::row_is_test(of, name) {
             tidy_test(#[trigger] meaning::row_of(of, name))
         } else {
@@ -444,6 +446,217 @@ pub(super) open spec fn gives_call(
     stands: Stands,
 ) -> bool {
     forall|of: Expr| #[trigger] calls(of, name, args) ==> gives_expr(l, r, of, stands)
+}
+
+/// The same of each of some expressions, a value for each.
+pub(super) open spec fn gives_each(
+    l: Lower<'_>,
+    r: Seq<Val>,
+    of: Seq<Expr>,
+    stands: Stands,
+) -> bool {
+    &&& r.len() == of.len()
+    &&& forall|i: int| 0 <= i < r.len() ==> gives_expr(l, #[trigger] r[i], of[i], stands)
+}
+
+/// Whether a value is what a chain gives after its first `n` steps, with all
+/// [`gives_expr`] says of a value.
+pub(super) open spec fn gives_chain(
+    l: Lower<'_>,
+    r: Val,
+    of: Expr,
+    n: int,
+    stands: Stands,
+) -> bool {
+    let cols = cols_of(l.env);
+    &&& typed(cols, of) ==> {
+        &&& r.ty == meaning::chain_type(cols, of, n as nat)
+        &&& n > 0 && r.ty is Unknown ==> column_in(r.term) is None
+    }
+    &&& typed(cols, of) && n == 0 ==> (of.says matches Says::Chain(first, _) ==> shaped(
+        cols,
+        r,
+        *first,
+    ))
+    &&& plainly(r.term.formal())
+    &&& forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, of, n as nat))]
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) ==> {
+            &&& stays_worth(w, r.term, at, meaning::chain_value(q, of, n as nat))
+            &&& r.one ==> !(meaning::chain_value(q, of, n as nat) is List)
+        }
+}
+
+/// Whether the step `n` of a chain is this operator with this operand.
+pub(super) open spec fn chain_step(of: Expr, n: int, operator: Sign, right: Expr) -> bool {
+    of.says matches Says::Chain(_, rest) && 0 <= n < rest@.len() && rest@[n].0 == operator
+        && rest@[n].1 == right
+}
+
+/// Whether an expression is `-x` of this `x`.
+pub(super) open spec fn negates(of: Expr, operand: Expr) -> bool {
+    of.says matches Says::Minus(x) && *x == operand
+}
+
+/// Whether an expression is `x::type` of this `x` and this type.
+pub(super) open spec fn casts(of: Expr, operand: Expr, to: Text) -> bool {
+    of.says matches Says::Cast(x, t) && *x == operand && t@ == to
+}
+
+/// What [`super::meaning`] asks of the engine as the text of a part.
+pub(super) open spec fn gives_opaque(l: Lower<'_>, r: Val, of: Expr) -> bool {
+    &&& r.ty is Unknown && !r.one
+    &&& plainly(r.term.formal())
+    &&& const_of(r.term) is None && column_in(r.term) is None
+    &&& forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::opaque(q, of))]
+        fits(l, q, w, at) ==> stays_worth(w, r.term, at, meaning::opaque(q, of))
+}
+
+/// What a term that reads a column gives: the column of the row, a list of one
+/// being that value.
+pub(super) open spec fn gives_column(r: Val, c: expr::Column) -> bool {
+    &&& r.ty == c.ty && r.one == c.one
+    &&& plainly(r.term.formal())
+    &&& const_of(r.term) is None
+    &&& column_in(r.term) == Some(c.stored@)
+    &&& forall|w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))]
+        stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))
+}
+
+/// Whether a call of a function says `MATCH` or `MATCH_PHRASE` of these two.
+pub(super) open spec fn truth_match(
+    l: Lower<'_>,
+    r: Predicate,
+    field: Expr,
+    asked: Expr,
+    phrase: bool,
+    stands: Stands,
+) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)))]
+        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(q, stands.choosing, asked)
+            && steady(q, stands, field) && steady(q, stands, asked) ==> stays_truth(
+            w,
+            r,
+            at,
+            meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)),
+        )
+}
+
+/// Whether an expression is `left op right` of these.
+pub(super) open spec fn compare_of(of: Expr, operator: Compare, left: Expr, right: Expr) -> bool {
+    of.says matches Says::Compare(op, a, b) && op == operator && *a == left && *b == right
+}
+
+/// What the span a query writes is, by the length the lowering reads of it.
+pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
+    &&& of.says is Interval ==> match r {
+        Some(Length::Fixed(n)) => meaning::span_of(of) == Some(meaning::Span::Clock(n as int)),
+        Some(Length::Days(n)) => meaning::span_of(of) == Some(meaning::Span::Days(n as int)),
+        Some(Length::Months(_)) => meaning::span_of(of) matches Some(meaning::Span::Months(_))
+            || meaning::span_of(of) matches Some(meaning::Span::Years(_)),
+        None => meaning::span_of(of) is None,
+    }
+    &&& !(of.says is Interval || of.says is Text) ==> r is None
+    &&& of.says is Text && !(r matches Some(Length::Months(_))) ==> !(meaning::span_of(
+        of,
+    ) matches Some(meaning::Span::Months(_))) && !(meaning::span_of(of) matches Some(
+        meaning::Span::Years(_),
+    ))
+}
+
+/// A term of a list, as nothing where the list is empty.
+pub(super) open spec fn gives_some(of: Term, r: Val) -> bool {
+    forall|w: World, at: Scope, items: Seq<Value>|
+        #![trigger stays_worth(w, of, at, Value::List(items))]
+        plainly(of.formal()) && stays_worth(w, of, at, Value::List(items)) ==> stays_worth(
+            w,
+            r.term,
+            at,
+            if items.len() == 0 {
+                Value::Missing
+            } else {
+                Value::List(items)
+            },
+        )
+}
+
+/// A value read as the type of what stands beside it: a text the query writes
+/// is converted, and what is no text is left as it is. A text that writes no
+/// value of the type is left to the engine's refusal.
+pub(super) open spec fn gives_converted(of: Val, to: Ty, r: Val) -> bool {
+    &&& r.one == of.one || r.one
+    &&& plainly(of.term.formal()) ==> plainly(r.term.formal())
+    &&& forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of.term, at, v), meaning::converted(to, v)]
+        stays_worth(w, of.term, at, v) && (match text_of(of) {
+            Some(text) => (to is Time ==> meaning::dated(text) is Some) && (to is Ip
+                ==> meaning::addressed(text) is Some),
+            None => !(v is Str),
+        }) ==> stays_worth(w, r.term, at, meaning::converted(to, v))
+}
+
+/// The value of a call that is asked of the engine by the function's name.
+pub(super) open spec fn gives_box(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+) -> bool {
+    &&& plainly(r.term.formal())
+    &&& forall|of: Expr, q: Asked, w: World, at: Scope|
+        #![trigger calls(of, name, args), stays_worth(w, r.term, at, meaning::value(q, of))]
+        calls(of, name, args) && fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(
+            q,
+            stands,
+            of,
+        ) && (of.says matches Says::Call(c) && meaning::value(q, of) == meaning::call_box(
+            q,
+            c,
+            meaning::values_to(q, of, args.len()),
+        )) ==> stays_worth(w, r.term, at, meaning::value(q, of))
+}
+
+/// Values of terms, one for each, at every place of the scope.
+pub(super) open spec fn holds_values(w: World, at: Scope, args: Seq<Val>, values: Seq<Value>) -> bool {
+    &&& values.len() == args.len()
+    &&& forall|i: int|
+        0 <= i < args.len() ==> {
+            &&& plainly((#[trigger] args[i]).term.formal())
+            &&& stays_worth(w, args[i].term, at, values[i])
+            &&& args[i].one ==> !(values[i] is List)
+        }
+}
+
+/// The open value that `rank` names for a value.
+pub(super) open spec fn mapping_of(of: Val) -> Text {
+    match column_in(of.term) {
+        Some(name) => "esql:mapping:"@ + name,
+        None => "esql:mapping"@,
+    }
+}
+
+/// What a row of the profile gives of these arguments. `MV_MIN` and `MV_MAX` of
+/// what has no order of its own are not the row's.
+pub(super) open spec fn filled_row(
+    l: Lower<'_>,
+    r: Val,
+    of: Text,
+    name: Text,
+    args: Seq<Val>,
+) -> bool {
+    &&& plainly(r.term.formal())
+    &&& forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
+        #![trigger stays_worth(w, r.term, at, meaning::of_row(q, of, name, values))]
+        fits(l, q, w, at) && meaning::row_written(of, name) && holds_values(w, at, args, values)
+            && ((name == "mv_min"@ || name == "mv_max"@) && args.len() == 1 ==> !(args[0].ty is Ip)
+            && !(args[0].ty is Version) && (args[0].ty is Unknown ==> !second(
+            q.env,
+            mapping_of(args[0]),
+        ))) ==> stays_worth(w, r.term, at, meaning::of_row(q, of, name, values))
 }
 
 } // verus!

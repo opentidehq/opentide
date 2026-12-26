@@ -5,13 +5,23 @@
 use opentide_esql::reading::{Expr, Says, Sign};
 
 use super::expr::{Lower, Stands, constant, pure, whole};
+#[cfg(verus_keep_ghost)]
+use super::fits::{chain_step, gives_call, gives_chain, gives_expr, keeps, negates};
 use super::once::{bound, held};
 use super::value::{Length, Ty, Val, number};
 use crate::form::{Constant, Duration, Term, copy};
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lower<'_> {
     /// `-a`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|of: Expr| #[trigger] negates(of, *operand) ==> gives_expr(*old(self), r, of, stands),
+    )]
     pub(super) fn negative(&mut self, operand: &Expr, stands: Stands) -> Val {
         if let Says::Number(written) = &operand.says
             && let Some((of, ty)) = number(&negated_number(written))
@@ -38,6 +48,14 @@ impl Lower<'_> {
 
     /// `a + b`, `a - b`, `a * b`, `a / b` and `a % b`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|of: Expr, n: int|
+                    #[trigger] chain_step(of, n, operator, *right) && gives_chain(*old(self), left, of, n, stands)
+                        ==> gives_chain(*old(self), r, of, n + 1, stands),
+    )]
     pub(super) fn computed(
         &mut self,
         left: Val,
@@ -103,6 +121,12 @@ impl Lower<'_> {
 
     /// `LOG` of the last argument, to the base of the first of two.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "log"@, args@, stands),
+    )]
     pub(super) fn log(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() == 1 {
             let of = self.value(&args[0], stands).term;
@@ -128,6 +152,12 @@ impl Lower<'_> {
 
     /// `ROUND`, which the engine computes with numbers of the type it is given.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "round"@, args@, stands),
+    )]
     pub(super) fn rounded(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.is_empty() || args.len() > 2 {
             return None;

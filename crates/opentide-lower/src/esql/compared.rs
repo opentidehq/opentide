@@ -10,13 +10,23 @@ use opentide_mir::Kind as Is;
 
 use super::condition::turned;
 use super::expr::{Lower, Stands, constant, pure, terms};
+#[cfg(verus_keep_ghost)]
+use super::fits::{compare_of, gives_converted, keeps, truth_of};
 use super::value::{Ty, Val, address, instant, versioned};
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::words::{Elements, Truth};
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lower<'_> {
     /// `==`, `!=`, `<` and the like. A literal is read as what stands beside it.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            compare_of(*expr, operator, *left, *right) ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+    )]
     pub(super) fn comparison(
         &mut self,
         expr: &Expr,
@@ -47,6 +57,7 @@ impl Lower<'_> {
 
     /// Which of two comes first.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn ordered(&self, left: Val, operator: Compare, right: Val) -> Predicate {
         if matches!(left.ty, Ty::Version) || matches!(right.ty, Ty::Version) {
             return boxed_order(operator, &left, &right);
@@ -272,6 +283,11 @@ pub(super) fn equal(of: Val, values: Vec<Val>) -> Predicate {
 
 /// A text the query writes, as the type of what it stands beside.
 // unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        gives_converted(*of, to, r),
+)]
 pub(super) fn converted(of: &Val, to: Ty) -> Val {
     if matches!(to, Ty::Time) && is_unread_date(of) {
         // A date in a form that is not read here.

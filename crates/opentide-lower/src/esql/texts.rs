@@ -6,14 +6,24 @@
 use opentide_esql::reading::Expr;
 
 use super::expr::{Lower, Stands, joined, lowercase, pure, some_of_it, whole};
+#[cfg(verus_keep_ghost)]
+use super::fits::{gives_call, keeps};
 use super::once::{bound, held, held_one};
 use super::value::{Ty, Val};
 use crate::form::{Op, Predicate, Term};
 use crate::words::{Case, Dialect, Truth};
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lower<'_> {
     /// `SUBSTRING`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "substring"@, args@, stands),
+    )]
     pub(super) fn substring(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.is_empty() || args.len() > 3 {
             return None;
@@ -47,6 +57,12 @@ impl Lower<'_> {
 
     /// `LOCATE` without a start.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "locate"@, args@, stands),
+    )]
     pub(super) fn locate(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
@@ -65,6 +81,12 @@ impl Lower<'_> {
 
     /// `REPLACE`, whose pattern the query writes.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "replace"@, args@, stands),
+    )]
     pub(super) fn replace(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 3 {
             return None;
@@ -85,6 +107,12 @@ impl Lower<'_> {
 
     /// `HASH` by an algorithm the query writes.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "hash"@, args@, stands),
+    )]
     pub(super) fn hash(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
@@ -103,6 +131,12 @@ impl Lower<'_> {
     /// the text of the event (`1.0`, `1.50`, `1e-05`), which its value does not
     /// say.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "field_extract"@, args@, stands),
+    )]
     pub(super) fn field_extract(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;

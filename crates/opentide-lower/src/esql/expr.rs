@@ -6,9 +6,17 @@ use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
 use opentide_esql::reading::{Expr, Says};
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    casts, gives_column, gives_each, gives_expr, gives_opaque, gives_some, keeps, spans,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::same::same;
 use super::value::{Length, Ty, Val, length, length_of, number, stored};
 use crate::form::{
@@ -69,9 +77,11 @@ pub struct Env {
 #[derive(Debug, Clone, Default)]
 pub struct Columns(pub(super) Vec<(String, Column)>);
 
+#[verus_verify]
 impl Columns {
     /// Where a name is.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn find(&self, name: &str) -> Option<usize> {
         let mut i = 0;
         while i < self.0.len() {
@@ -85,6 +95,7 @@ impl Columns {
 
     /// The column of a name.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn get(&self, name: &str) -> Option<&Column> {
         match self.find(name) {
             Some(i) => Some(&self.0[i].1),
@@ -93,12 +104,14 @@ impl Columns {
     }
 
     /// Whether a name is one of them.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn has(&self, name: &str) -> bool {
         self.find(name).is_some()
     }
 
     /// Sets the column of a name.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn insert(&mut self, name: String, column: Column) {
         match self.find(&name) {
             Some(i) => self.0[i].1 = column,
@@ -108,6 +121,7 @@ impl Columns {
 
     /// Takes a name away.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn remove(&mut self, name: &str) {
         if let Some(i) = self.find(name) {
             self.0.remove(i);
@@ -115,12 +129,14 @@ impl Columns {
     }
 
     /// Every name with its column, in no order that means anything.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn list(&self) -> &[(String, Column)] {
         &self.0
     }
 
     /// Leaves every name and nothing else that is known of its column.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn forget(&mut self) {
         let mut i = 0;
         while i < self.0.len() {
@@ -131,8 +147,10 @@ impl Columns {
     }
 }
 
+#[verus_verify]
 impl Env {
     /// A column.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn column(&self, name: &str) -> Column {
         if let Some(column) = self.columns.get(name) {
             return column.clone();
@@ -299,8 +317,10 @@ pub fn in_32_bits(of: &Term) -> Predicate {
     Predicate::all(vec![least, most])
 }
 
+#[verus_verify]
 impl Lower<'_> {
     /// The text of a part of the query.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn of(&self, at: ByteSpan) -> String {
         self.text
             .get(at.start..at.end)
@@ -310,6 +330,7 @@ impl Lower<'_> {
 
     /// Why a value is open, for one field where the answer goes by it.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn unknown(&self, name: &str, field: Option<&str>) -> Unknown {
         let mut of = self.s.profile.unknown(name);
         if let Some(field) = field {
@@ -321,7 +342,15 @@ impl Lower<'_> {
     /// The value of a string.
     // unproved(pending #5242)
     #[expect(clippy::unused_self, reason = "one of the readers of an expression")]
-    pub fn string(&self, expr: &Expr) -> Option<String> {
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                    Some(s) => meaning::text_literal(*expr) == Some(s@),
+                    None => meaning::text_literal(*expr) is None,
+                },
+    )]
+    pub(super) fn string(&self, expr: &Expr) -> Option<String> {
         match &expr.says {
             Says::Text(of) => of.clone(),
             _ => None,
@@ -330,6 +359,12 @@ impl Lower<'_> {
 
     /// The values of some expressions, in order.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            gives_each(*old(self), r@, of@, stands),
+    )]
     pub(super) fn values(&mut self, of: &[Expr], stands: Stands) -> Vec<Val> {
         let mut values = Vec::with_capacity(of.len());
         let mut i = 0;
@@ -342,7 +377,13 @@ impl Lower<'_> {
 
     /// An expression as a value.
     // unproved(pending #5242)
-    pub fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            gives_expr(*old(self), r, *expr, stands),
+    )]
+    pub(super) fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
         let key = self.key(expr);
         let mut of = match key {
             Some(key) => key,
@@ -354,6 +395,11 @@ impl Lower<'_> {
 
     /// The key of a `STATS` that an expression beside its aggregates repeats.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            self.aggs is None ==> r is None,
+    )]
     fn key(&self, expr: &Expr) -> Option<Val> {
         let aggs = self.aggs.as_ref()?;
         if matches!(expr.says, Says::Name(_)) {
@@ -371,6 +417,12 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            gives_expr(*old(self), r, *expr, stands),
+    )]
     fn value_of(&mut self, expr: &Expr, stands: Stands) -> Val {
         match &expr.says {
             Says::Null => constant(Constant::Missing, Ty::Null),
@@ -424,6 +476,12 @@ impl Lower<'_> {
 
     /// `::` and the conversions it stands for.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            casts(*expr, *of, to@) ==> gives_expr(*old(self), r, *expr, stands),
+    )]
     pub(super) fn cast(&mut self, expr: &Expr, of: &Expr, to: &str, stands: Stands) -> Val {
         let Some(function) = cast_function(to) else {
             return self.opaque(expr);
@@ -435,6 +493,11 @@ impl Lower<'_> {
     /// part that is too deep, a name or a text that does not read. A box of its
     /// text, which takes the event's row where it may read a column.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            gives_opaque(*self, r, *expr),
+    )]
     pub(super) fn opaque(&self, expr: &Expr) -> Val {
         let mut args = Vec::new();
         if expr.has_name || matches!(expr.says, Says::Name(_) | Says::Deep) {
@@ -452,6 +515,12 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            expr.says matches Says::List(items) && items@ == parts@ ==> gives_expr(*old(self), r, *expr, stands),
+    )]
     fn array(&mut self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
         let (mut items, mut ty) = (Vec::new(), Ty::Unknown);
         let mut i = 0;
@@ -493,6 +562,13 @@ impl Lower<'_> {
 
     /// The nanoseconds of a span a query writes, where it always has as many.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(n) ==> expr.says is Interval || expr.says is Text,
+            r matches Some(n) ==> (expr.says is Interval ==> meaning::interval_value(*expr)
+                    == Value::Duration(n as int)),
+    )]
     pub(super) fn fixed_span(&self, expr: &Expr) -> Option<i64> {
         match self.span(expr) {
             Some(of) => of.fixed(),
@@ -502,7 +578,12 @@ impl Lower<'_> {
 
     /// The span a query writes, as an interval or in a text.
     // unproved(pending #5242)
-    pub fn span(&self, expr: &Expr) -> Option<Length> {
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            spans(*expr, r),
+    )]
+    pub(super) fn span(&self, expr: &Expr) -> Option<Length> {
         match &expr.says {
             Says::Interval(count, unit) => length(count, unit),
             Says::Text(_) => length_of(&self.string(expr)?),
@@ -512,6 +593,7 @@ impl Lower<'_> {
 
     /// How the values of a column are ranked.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn rank(&self, of: &Val) -> Rank {
         match of.ty {
             Ty::Ip | Ty::Version => Rank::Other,
@@ -535,7 +617,14 @@ fn alone(of: &Expr) -> &[Expr] {
 }
 
 /// A list, or nothing where it is empty.
-pub fn some_of_it(of: Term, ty: Ty) -> Val {
+// unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r.ty == ty && !r.one,
+        gives_some(of, r),
+)]
+pub(super) fn some_of_it(of: Term, ty: Ty) -> Val {
     let size = Term::call("size", vec![of.again()]);
     let there = Predicate::test(size, Op::Gt, vec![whole(0)], Truth::False);
     Val {
@@ -584,6 +673,12 @@ pub fn joined(of: &str, by: char, more: &str) -> String {
 }
 
 /// A column as a value.
+// unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        gives_column(r, *of),
+)]
 fn column_value(of: &Column) -> Val {
     Val {
         term: Term::field(&of.stored, None),

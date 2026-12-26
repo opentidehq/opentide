@@ -8,10 +8,13 @@ use opentide_esql::reading::Expr;
 
 use super::compared::converted;
 use super::expr::{Lower, Stands, constant, in_32_bits, lowercase, whole};
+#[cfg(verus_keep_ghost)]
+use super::fits::{gives_call, keeps};
 use super::once::{bound, held, held_one};
 use super::value::{DAY, Length, Ty, Val, digits_of, java_format};
 use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, copy};
 use crate::words::{Case, Dialect, Span, Truth};
+use vstd::prelude::*;
 
 /// How `DATE_DIFF` counts a unit.
 enum Counted {
@@ -32,9 +35,16 @@ impl Counted {
     }
 }
 
+#[verus_verify]
 impl Lower<'_> {
     /// `DATE_DIFF` of a unit the query writes.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_diff"@, args@, stands),
+    )]
     pub(super) fn date_diff(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 3 {
             return None;
@@ -71,6 +81,12 @@ impl Lower<'_> {
 
     /// `DATE_EXTRACT` of a part the query writes.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_extract"@, args@, stands),
+    )]
     pub(super) fn date_extract(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
@@ -83,6 +99,12 @@ impl Lower<'_> {
 
     /// `DATE_FORMAT`, with a format the query writes, or none.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_format"@, args@, stands),
+    )]
     pub(super) fn date_format(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() == 1 {
             return self.formatted("%Y-%m-%dT%H:%M:%S.%3fZ", &args[0], stands);
@@ -96,6 +118,13 @@ impl Lower<'_> {
 
     /// `DAY_NAME` and `MONTH_NAME`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, args@, stands)),
+            r matches Some(v) ==> (format@ == "%B"@ ==> gives_call(*old(self), v, "month_name"@, args@, stands)),
+    )]
     pub(super) fn named_part(
         &mut self,
         format: &str,
@@ -110,6 +139,7 @@ impl Lower<'_> {
 
     /// A format of no letters has no word in a module.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn formatted(&mut self, format: &str, of: &Expr, stands: Stands) -> Option<Val> {
         if format.is_empty() {
             return None;
@@ -121,6 +151,12 @@ impl Lower<'_> {
 
     /// `DATE_PARSE` by a format the query writes, with the year.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_parse"@, args@, stands),
+    )]
     pub(super) fn date_parse(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
@@ -143,6 +179,12 @@ impl Lower<'_> {
 
     /// `DATE_TRUNC(span, date)`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, args@, stands),
+    )]
     pub(super) fn date_trunc(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
@@ -152,6 +194,12 @@ impl Lower<'_> {
 
     /// `BUCKET(date, span)`, or of a number.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "bucket"@, args@, stands),
+    )]
     pub(super) fn bucket(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
@@ -161,6 +209,12 @@ impl Lower<'_> {
 
     /// `TBUCKET(span)`, of the event's time.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "tbucket"@, args@, stands),
+    )]
     pub(super) fn tbucket(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 1 {
             return None;
@@ -172,6 +226,14 @@ impl Lower<'_> {
 
     /// `TO_DATEPERIOD` and `TO_TIMEDURATION` of a span the query writes.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(v) ==> forall|stands: Stands|
+                    #[trigger] gives_call(*self, v, "to_dateperiod"@, args@, stands),
+            r matches Some(v) ==> forall|stands: Stands|
+                    #[trigger] gives_call(*self, v, "to_timeduration"@, args@, stands),
+    )]
     pub(super) fn to_span(&self, args: &[Expr]) -> Option<Val> {
         if args.len() != 1 {
             return None;
@@ -181,6 +243,7 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn truncated(&mut self, span: &Expr, of: &Expr, stands: Stands) -> Option<Val> {
         let of = converted(&self.value(of, stands), Ty::Time);
         self.binned(span, of, stands)
@@ -188,6 +251,7 @@ impl Lower<'_> {
 
     /// The start of the span a value is in.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn binned(&mut self, span: &Expr, of: Val, stands: Stands) -> Option<Val> {
         let Some(length) = self.span(span) else {
             let width = self.value(span, stands);

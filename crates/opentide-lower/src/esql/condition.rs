@@ -10,10 +10,13 @@ use opentide_mir::Kind as Is;
 
 use super::compared::equal;
 use super::expr::{Lower, Stands};
+#[cfg(verus_keep_ghost)]
+use super::fits::{keeps, truth_of};
 use super::same::same;
 use super::value::Val;
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Why, copy, under};
 use crate::words::{Elements, Truth};
+use vstd::prelude::*;
 
 /// A literal, as far as one follows another.
 #[derive(PartialEq, PartialOrd)]
@@ -22,9 +25,16 @@ enum Written {
     Number(f64),
 }
 
+#[verus_verify]
 impl Lower<'_> {
     /// An expression as a condition.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            truth_of(*old(self), r, *expr, stands),
+    )]
     pub(super) fn condition(&mut self, expr: &Expr, stands: Stands) -> Predicate {
         let under_not = stands.under_not;
         // Only the condition right under a `NOT` stands there.
@@ -60,6 +70,16 @@ impl Lower<'_> {
 
     /// `AND` and `OR` of a chain.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            (if and {
+                    expr.says matches Says::All(list) && list@ == parts@
+                } else {
+                    expr.says matches Says::Any(list) && list@ == parts@
+                }) && !stands.under_not ==> truth_of(*old(self), r, *expr, stands),
+    )]
     fn joined(&mut self, expr: &Expr, parts: &[Expr], and: bool, stands: Stands) -> Predicate {
         let mut read = Vec::new();
         let mut i = 0;
@@ -91,6 +111,13 @@ impl Lower<'_> {
 
     /// `NOT` of a condition. The engine turns `NOT a == b` into `a != b` first.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|whole: Expr|
+                    (whole.says matches Says::Not(x) && *x == *of) ==> #[trigger] truth_of(*old(self), r, whole, Stands { under_not: false, ..stands }),
+    )]
     fn negated(&mut self, of: &Expr, stands: Stands) -> Predicate {
         let under = Stands {
             choosing: stands.choosing,
@@ -103,6 +130,7 @@ impl Lower<'_> {
 
     /// Whether another part of an `OR` compares the same operand with a literal.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn shares(&self, part: &Expr, parts: &[Expr]) -> bool {
         let Some(own) = equated(part) else {
             return false;
@@ -125,6 +153,7 @@ impl Lower<'_> {
 
     /// What a part asks of an operand: it, the operator and the literal.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn asks<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, Compare, Written)> {
         let (of, operator, literal) = against(part)?;
         let written = match (self.string(literal), &literal.says) {
@@ -139,6 +168,7 @@ impl Lower<'_> {
     /// that another part rules out. The engine sees that without reading a row,
     /// so a missing operand gives false too.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn contradict(&self, parts: &[Expr]) -> bool {
         let mut asked: Vec<(&Expr, Compare, Written)> = Vec::new();
         let mut i = 0;
@@ -160,6 +190,12 @@ impl Lower<'_> {
 
     /// `IN`, with its values, a query or tuples.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            (expr.says is In || expr.says is InQuery || expr.says is InTuples) ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+    )]
     fn one_of(&mut self, expr: &Expr, under_not: bool, stands: Stands) -> Predicate {
         match &expr.says {
             Says::InTuples(left, negated) => {
@@ -199,6 +235,7 @@ impl Lower<'_> {
     /// What a call of `TO_LOWER` or `TO_UPPER` reads, where an `IN` of it has
     /// one value, a text.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn one_text_in_case<'e>(
         &self,
         of: &'e Expr,

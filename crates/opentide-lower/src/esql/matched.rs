@@ -8,15 +8,25 @@ use opentide_esql::reading::{Expr, Says};
 
 use super::compared::{converted, readings};
 use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
+#[cfg(verus_keep_ghost)]
+use super::fits::{gives_call, keeps, truth_match};
 use super::value::{Ty, Val, address, instant, network, number};
 use crate::form::{Choice, Op, Predicate, Term};
 use crate::words::{Case, Truth, WordPart};
 use crate::{kuery, lucene};
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lower<'_> {
     /// The operator `:`, `MATCH` and `MATCH_PHRASE`: whether any value of a field
     /// matches, by the field's mapping.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            truth_match(*old(self), r, *field, *query, phrase, stands),
+    )]
     pub(super) fn matches(
         &mut self,
         field: &Expr,
@@ -68,6 +78,7 @@ impl Lower<'_> {
     /// A match of a field whose mapping nobody gave: any of the values the text
     /// may stand for, or its words.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn either(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
         let mut values = readings(query);
         if let Some((n, _)) = number(says) {
@@ -81,6 +92,12 @@ impl Lower<'_> {
     /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
     /// engine takes them only where nothing has changed those yet.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> forall|stands: Stands| #[trigger] gives_call(*old(self), v, function@, args@, stands),
+    )]
     pub(super) fn held(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Option<Val> {
         if args.len() != 1 {
             return None;

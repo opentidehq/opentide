@@ -8,19 +8,24 @@ use opentide_esql::reading::{Compare, Expr, Like, Says};
 use super::compared::test;
 use super::condition::negated_if;
 use super::expr::{Lower, Stands, constant, pure};
+#[cfg(verus_keep_ghost)]
+use super::fits::{compare_of, keeps, truth_of};
 use super::value::{Ty, Val};
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
 use crate::letters::letters_folded;
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
+use vstd::prelude::*;
 
 /// Why what `TO_LOWER` or `TO_UPPER` reads is left out.
 const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in the other";
 
+#[verus_verify]
 impl Lower<'_> {
     /// What `TO_LOWER` or `TO_UPPER` reads, where an expression is a call of one,
     /// and whether it is the first.
     // unproved(pending #5242)
     #[expect(clippy::unused_self, reason = "one of the conditions")]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn cased<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
         let Says::Call(call) = &of.says else {
             return None;
@@ -43,6 +48,12 @@ impl Lower<'_> {
     /// other case it answers without a comparison: `==` is false, and `!=`, which
     /// it makes of a `NOT` before that, asks whether `x` has a value.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(p) ==> (compare_of(*expr, operator, *left, *right) ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
+    )]
     pub(super) fn recased(
         &mut self,
         expr: &Expr,
@@ -77,6 +88,7 @@ impl Lower<'_> {
 
     /// Whether what `read` gives, in the case the call puts it in, is a text.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn equal_in_case(
         &mut self,
         read: &Expr,
@@ -116,6 +128,12 @@ impl Lower<'_> {
 
     /// `LIKE` and `RLIKE`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            (expr.says matches Says::Like(l) && l == *like) ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+    )]
     pub(super) fn like(
         &mut self,
         expr: &Expr,
@@ -163,6 +181,7 @@ impl Lower<'_> {
 
     /// The texts that some expressions are, where each is one.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn strings(&self, parts: &[Expr]) -> Option<Vec<String>> {
         let mut texts = Vec::new();
         let mut i = 0;
@@ -175,6 +194,7 @@ impl Lower<'_> {
 
     /// A `LIKE` of patterns that the engine cannot read: a box.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn like_computed(&mut self, expr: &Expr, like: &Like, of: Val, stands: Stands) -> Predicate {
         let mut args = vec![of.term];
         let mut i = 0;
@@ -190,6 +210,7 @@ impl Lower<'_> {
 
     /// `LIKE` of a `TO_LOWER` or a `TO_UPPER` with patterns the query writes.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn like_cased(
         &mut self,
         like: &Like,
@@ -205,6 +226,7 @@ impl Lower<'_> {
     /// `LIKE` and `RLIKE` of a `TO_LOWER` or a `TO_UPPER`. `None` where the
     /// engine computes the call.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn like_in_case(
         &mut self,
         read: &Expr,

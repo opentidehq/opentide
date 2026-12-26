@@ -6,14 +6,24 @@
 use opentide_esql::reading::Expr;
 
 use super::expr::{Lower, Rank, Stands, pure, some_of_it, terms, uppercase, whole};
+#[cfg(verus_keep_ghost)]
+use super::fits::{gives_call, keeps};
 use super::once::{Held, bound, held, held_one};
 use super::value::Val;
 use crate::form::{Predicate, Term};
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lower<'_> {
     /// `GREATEST` and `LEAST`: of all values of all arguments, where each is
     /// there.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, function@, args@, stands),
+    )]
     pub(super) fn extreme(&mut self, function: &str, args: &[Expr], stands: Stands) -> Option<Val> {
         let given = self.values(args, stands);
         if given.is_empty() {
@@ -52,6 +62,12 @@ impl Lower<'_> {
 
     /// `MV_UNION`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "mv_union"@, args@, stands),
+    )]
     pub(super) fn mv_union(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         let given = self.values(args, stands);
         if given.is_empty() {
@@ -66,6 +82,12 @@ impl Lower<'_> {
 
     /// `MV_SORT`, up or, where the query says nothing else, not at all.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "mv_sort"@, args@, stands),
+    )]
     pub(super) fn mv_sort(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.is_empty() || args.len() > 2 {
             return None;
@@ -91,6 +113,12 @@ impl Lower<'_> {
 
     /// `MV_SLICE` between two places the query writes, from the start.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "mv_slice"@, args@, stands),
+    )]
     pub(super) fn mv_slice(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() < 2 || args.len() > 3 {
             return None;

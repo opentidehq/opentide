@@ -256,6 +256,8 @@ pub fn number(raw: &str) -> Option<(Constant, Ty)> {
 pub const DAY: i64 = 86_400_000_000_000;
 
 /// How long a span a query writes is.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Length {
     /// So many nanoseconds.
