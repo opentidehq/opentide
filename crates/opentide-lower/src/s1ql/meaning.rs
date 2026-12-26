@@ -794,9 +794,9 @@ pub open spec fn edge(q: Asked, f: Function, args: Seq<Part>) -> Option<Value> {
     }
 }
 
-/// Whether every element of a list is a number.
+/// Whether every element of a list is a number: a list of one number is that number.
 pub open spec fn all_numbers(of: Seq<Value>) -> bool {
-    forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] is Int || of[i] is Real
+    forall|i: int| 0 <= i < of.len() ==> one(#[trigger] of[i]) is Int || one(of[i]) is Real
 }
 
 /// "Over the numbers of the list, NaN where one is no number"; the sum of none is 0, and
@@ -977,6 +977,22 @@ pub open spec fn parted(q: Asked, exact: bool, args: Seq<Part>, v: Value) -> Opt
     }
 }
 
+/// The elements of a list that are in another too, letter case as written.
+pub open spec fn in_both(q: Asked, a: Value, b: Value) -> Value {
+    if a is Missing {
+        Value::Missing
+    } else {
+        Value::List(
+            chosen(
+                listed(a),
+                listed(a).map_values(
+                    |x: Value| Value::Bool(meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(b)))),
+                ),
+            ),
+        )
+    }
+}
+
 /// What a function of an array gives, or one that makes an array.
 pub open spec fn of_array(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) -> Option<Value> {
     let e = q.env;
@@ -1014,23 +1030,7 @@ pub open spec fn of_array(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>
         Function::Concat => of(means::Function::ListConcat, 2),
         // "The elements in both."
         Function::Intersect => if args.len() == 2 {
-            Some(
-                if vs[0] is Missing {
-                    Value::Missing
-                } else {
-                    Value::List(
-                        chosen(
-                            listed(vs[0]),
-                            listed(vs[0]).map_values(
-                                |x: Value|
-                                    Value::Bool(
-                                        meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(vs[1]))),
-                                    ),
-                            ),
-                        ),
-                    )
-                },
-            )
+            Some(in_both(q, vs[0], vs[1]))
         } else {
             None
         },
@@ -1598,7 +1598,10 @@ pub open spec fn made(q: Asked, of: Part) -> Value
             computed(q.env, kind_of(*a), kept(q, *a))
         },
         // "The function of one element applied to each."
-        Says::Over(does, of, name, asked) => {
+        // A name that begins with `$` is the lowering's own: a box.
+        Says::Over(does, of, name, asked) => if name@.len() > 0 && name@[0] == '$' {
+            unsaid(q, "expression"@, at)
+        } else {
             let v = computed(q.env, kind_of(*of), kept(q, *of));
             let all = listed(v);
             match does {
@@ -1633,7 +1636,7 @@ pub open spec fn made(q: Asked, of: Part) -> Value
                     )
                 },
                 Over::Any => Value::Bool(
-                    exists|i: int|
+                    !(v is Missing) && exists|i: int|
                         0 <= i < all.len() && holds(with(q, name@, #[trigger] all[i]), *asked, false),
                 ),
                 Over::All => Value::Bool(

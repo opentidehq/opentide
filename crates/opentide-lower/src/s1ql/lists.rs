@@ -10,9 +10,9 @@ use opentide_semantics::alike::lemma_word;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Scope, taken};
+use opentide_semantics::env::{Env, Fate, Scope, Stop, each as each_fate, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::call;
+use opentide_semantics::function::{call, chosen};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -20,9 +20,11 @@ use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, term as value_of_term, time_or_missing};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::inner_of;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value};
+use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect, Fraction, NoMatch, OnFail, Quotient, Word as _};
 use vstd::prelude::*;
@@ -35,11 +37,18 @@ use super::calls::{characters, of_count, written_int, written_text};
 use super::kind::{width, written};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, open_name};
+#[cfg(verus_keep_ghost)]
+use super::numbers::throughout;
 use super::place::Lower;
+#[cfg(verus_keep_ghost)]
+use super::place::{hidden, same_named};
 #[cfg(verus_keep_ghost)]
 use super::shared::inner;
 #[cfg(verus_keep_ghost)]
-use crate::called::{all_worth, lemma_called, lemma_calls, lemma_option};
+use crate::called::{
+    all_worth, is_filtered, lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls,
+    lemma_filtered_made, lemma_option,
+};
 #[cfg(verus_keep_ghost)]
 use crate::clock::lemma_length;
 #[cfg(verus_keep_ghost)]
@@ -48,14 +57,14 @@ use crate::form::Value as _;
 use crate::made::Reads as _;
 #[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
-use crate::form::{Choice, Constant, Duration, Term, int};
+use crate::form::{Choice, Constant, Duration, Predicate, Term, int};
 #[cfg(verus_keep_ghost)]
-use crate::told::second;
+use crate::told::{lemma_plain_gives, lemma_some_tells, second, tells};
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_absent, lemma_there, call_json, each, open_json, put_in, says_term, terms_say};
-use crate::placed::{present, term};
+use crate::made::{lemma_absent, lemma_there, call_json, each, open_json, put_in, says, says_term, terms_say};
+use crate::placed::{not, present, put, term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{alike, gives, there, true_when, worth};
+use crate::told::{alike, gives, lemma_each, one_meets, there, true_when, worth};
 
 verus! {
 
@@ -66,6 +75,12 @@ pub open spec fn gave(w: World, r: Option<Term>, at: Scope, v: Option<Value>) ->
         (None, None) => true,
         _ => false,
     }
+}
+
+/// Whether the list that the elements of `intersect` are looked for in is at hand
+/// where each element is read too.
+pub open spec fn lasting(w: World, f: Function, terms: Seq<Term>, here: Scope, vs: Seq<Value>) -> bool {
+    f is Intersect && terms.len() == 2 ==> throughout(w, terms[1], here, vs[1])
 }
 
 /// Whether each argument is a literal, and none of them null.
@@ -183,6 +198,164 @@ proof fn lemma_units_made(
     let deep = lemma_called(r, "cast"@, args, x);
     reveal(form::function_form);
     reveal(form::cast_form);
+}
+
+/// A name that begins with `$` leaves those that a query can name as they are.
+proof fn lemma_hidden_added(of: Map<Seq<char>, Value>, name: Seq<char>, v: Value)
+    requires
+        hidden(name),
+    ensures
+        same_named(of, of.insert(name, v)),
+{
+}
+
+/// An element at its place is what has its name.
+proof fn lemma_element_named(w: World, written: Term, named: Term, at: Scope, v: Value)
+    requires
+        forall|t: means::Term| #[trigger] says_term(named.formal(), t) ==> says_term(written.formal(), t),
+        forall|t: means::Term| #[trigger] says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
+        at.elements.contains_key("$element"@),
+        at.elements["$element"@] == v,
+    ensures
+        worth(w, named, at, v),
+{
+    assert forall|t: means::Term| #[trigger] says_term(named.formal(), t) implies gives(w, t, at, v) by {
+        assert(says_term(written.formal(), t));
+        lemma_plain_gives(w, t, at, v);
+    }
+}
+
+/// A filter of each element by whether it is among a second list keeps what is in
+/// both.
+proof fn lemma_intersected(
+    w: World,
+    q: Asked,
+    r: Term,
+    of: Term,
+    set: Term,
+    written: Term,
+    named: Term,
+    is_in: Predicate,
+    at: Scope,
+    u: Value,
+    v: Value,
+)
+    requires
+        q.env == w.env,
+        q.own == w.module.tokenizers,
+        is_filtered(r, of, "$element"@, is_in),
+        worth(w, of, at, u),
+        throughout(w, set, at, v),
+        forall|t: means::Term| #[trigger] says_term(named.formal(), t) ==> says_term(written.formal(), t),
+        forall|t: means::Term| #[trigger] says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
+        forall|w: World, here: Scope, x: Value, these: Value|
+            #![trigger worth(w, named, here, x), worth(w, set, here, these)]
+            worth(w, named, here, x) && worth(w, set, here, these) ==> true_when(
+                w,
+                is_in,
+                here,
+                one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, x, listed(one(these))),
+            ),
+    ensures
+        worth(w, r, at, meaning::in_both(q, u, v)),
+{
+    let hold = |x: Value| meaning::meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(v)));
+    assert forall|i: int, here: Scope| 0 <= i < listed(u).len() && alike(here, at) implies true_when(
+        w,
+        is_in,
+        #[trigger] here.element(i as nat, "$element"@, listed(u)[i]),
+        hold(listed(u)[i]),
+    ) by {
+        let e = listed(u)[i];
+        let there_ = here.element(i as nat, "$element"@, e);
+        reveal_strlit("$element");
+        lemma_hidden_added(at.elements, "$element"@, e);
+        assert(worth(w, set, there_, v));
+        lemma_element_named(w, written, named, there_, e);
+    }
+    lemma_chosen_worth(w, r, of, "$element"@, is_in, at, u, hold);
+    assert(Seq::new(listed(u).len(), |i: int| Value::Bool(hold(listed(u)[i])))
+        =~= listed(u).map_values(|x: Value| Value::Bool(meaning::meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(v))))));
+}
+
+/// The same of every event, the list and the second one being read there.
+proof fn lemma_intersection(
+    lower: Lower<'_, '_>,
+    r: Term,
+    list: Term,
+    others: Term,
+    of: Term,
+    set: Term,
+    written: Term,
+    named: Term,
+    is_in: Predicate,
+)
+    requires
+        is_filtered(r, of, "$element"@, is_in),
+        of.formal() == list.formal(),
+        set.formal() == others.formal(),
+        forall|t: means::Term| #[trigger] says_term(named.formal(), t) ==> says_term(written.formal(), t),
+        forall|t: means::Term| #[trigger] says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
+        forall|w: World, here: Scope, x: Value, these: Value|
+            #![trigger worth(w, named, here, x), worth(w, set, here, these)]
+            worth(w, named, here, x) && worth(w, set, here, these) ==> true_when(
+                w,
+                is_in,
+                here,
+                one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, x, listed(one(these))),
+            ),
+    ensures
+        forall|q: Asked, w: World, here: Scope, u: Value, v: Value|
+            #![trigger lower.fits(q, w, here), worth(w, list, here, u), throughout(w, others, here, v)]
+            lower.fits(q, w, here) && worth(w, list, here, u) && throughout(w, others, here, v)
+                ==> worth(w, r, here, meaning::in_both(q, u, v)),
+{
+    assert forall|q: Asked, w: World, here: Scope, u: Value, v: Value|
+        #![trigger lower.fits(q, w, here), worth(w, list, here, u), throughout(w, others, here, v)]
+        lower.fits(q, w, here) && worth(w, list, here, u) && throughout(w, others, here, v)
+        implies worth(w, r, here, meaning::in_both(q, u, v)) by {
+        assert(worth(w, of, here, u));
+        assert(throughout(w, set, here, v)) by {
+            assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, set, s, v) by {
+                assert(worth(w, others, s, v));
+            }
+        }
+        lemma_intersected(w, q, r, of, set, written, named, is_in, here, u, v);
+    }
+}
+
+/// The count that a `slice` is given, as the values that follow its place.
+spec fn counted_by(count: Option<i64>) -> Seq<Value> {
+    match count {
+        Some(n) => seq![Value::Int(n as int)],
+        None => Seq::empty(),
+    }
+}
+
+/// What `slice` gives, from its place and, where both are written, its count.
+proof fn lemma_sliced(q: Asked, args: Seq<Part>, vs: Seq<Value>, from: int, rest: Seq<Value>)
+    requires
+        args.len() == 2 || args.len() == 3,
+        meaning::written_int(args[1]) == Some(from),
+        args.len() == 2 ==> rest == Seq::<Value>::empty(),
+        args.len() == 3 ==> {
+            &&& meaning::written_int(args[2]) is Some
+            &&& from >= 0 && meaning::written_int(args[2])->0 >= 0
+            &&& rest == seq![
+                Value::Int(
+                    if meaning::written_int(args[2])->0 < from {
+                        0
+                    } else {
+                        meaning::written_int(args[2])->0 - from
+                    },
+                ),
+            ]
+        },
+    ensures
+        meaning::of_array(q, Function::Slice, args, vs) == Some(
+            meaning::core(q.env, means::Function::Slice, seq![vs[0], Value::Int(from)] + rest),
+        ),
+{
 }
 
 /// The division that gives a real.
@@ -390,6 +563,97 @@ proof fn lemma_capture_core(e: Env, f: means::Function, g: means::Function, valu
         let none = |i: int, v: Value| Fate::<Value>::Ok(Value::Missing);
         assert(call(e, g, values, false, none) is Ok);
         assert(call(e, f, values, false, inner) == call(e, g, values, false, none));
+    }
+}
+
+/// What `list_filter` keeps of a value: of no value, none.
+pub open spec fn filtered(v: Value, hold: spec_fn(Value) -> bool) -> Value {
+    if v is Missing {
+        Value::Missing
+    } else {
+        Value::List(chosen(listed(v), Seq::new(listed(v).len(), |i: int| Value::Bool(hold(listed(v)[i])))))
+    }
+}
+
+/// The call gives that where the condition says it of each element.
+proof fn lemma_keeps(
+    e: Env,
+    name: Text,
+    condition: Box<means::Predicate>,
+    v: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+    hold: spec_fn(Value) -> bool,
+)
+    requires
+        forall|i: int|
+            0 <= i < listed(v).len() ==> #[trigger] inner(i, listed(v)[i]) == Ok::<Value, Stop>(
+                Value::Bool(hold(listed(v)[i])),
+            ),
+    ensures
+        call(e, means::Function::ListFilter { name, condition }, seq![v], false, inner)
+            == Ok::<Value, Stop>(filtered(v, hold)),
+{
+    reveal(call);
+    reveal(opentide_semantics::function::function);
+    assert(seq![v][0] == v);
+    let g = |i: int| inner(i, listed(v)[i]);
+    lemma_each(listed(v).len(), g);
+    if let Ok(of) = each_fate(listed(v).len(), g) {
+        assert forall|i: int| 0 <= i < of.len() implies of[i] == Value::Bool(hold(listed(v)[i])) by {
+            assert(g(i) == Ok::<Value, Stop>(of[i]));
+        }
+        assert(of =~= Seq::new(listed(v).len(), |i: int| Value::Bool(hold(listed(v)[i]))));
+    }
+}
+
+/// A filtered list is worth the elements that the predicate holds for.
+pub proof fn lemma_chosen_worth(
+    w: World,
+    r: Term,
+    of: Term,
+    name: Text,
+    holds: Predicate,
+    at: Scope,
+    v: Value,
+    hold: spec_fn(Value) -> bool,
+)
+    requires
+        is_filtered(r, of, name, holds),
+        worth(w, of, at, v),
+        forall|i: int, here: Scope|
+            0 <= i < listed(v).len() && alike(here, at) ==> true_when(
+                w,
+                holds,
+                #[trigger] here.element(i as nat, name, listed(v)[i]),
+                hold(listed(v)[i]),
+            ),
+    ensures
+        worth(w, r, at, filtered(v, hold)),
+{
+    let kept = filtered(v, hold);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, kept) by {
+        let (g, xs) = (x->Call_0, x->Call_1);
+        let p = g->condition;
+        lemma_arguments_give(w, seq![of], xs, at, seq![v]);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
+            w.env,
+            g,
+            seq![v],
+            false,
+            inner_of(w, g, here),
+        ) == Ok::<Value, Stop>(kept) by {
+            let inner = inner_of(w, g, here);
+            assert forall|i: int| 0 <= i < listed(v).len() implies #[trigger] inner(i, listed(v)[i])
+                == Ok::<Value, Stop>(Value::Bool(hold(listed(v)[i]))) by {
+                let there = here.element(i as nat, name, listed(v)[i]);
+                assert(true_when(w, holds, there, hold(listed(v)[i])));
+                assert(tells(w, *p, there, hold(listed(v)[i])));
+                reveal(tells);
+                assert(alike(there, there));
+            }
+            lemma_keeps(w.env, name, p, v, inner, hold);
+        }
+        lemma_call_gives(w, g, xs, at, seq![v], kept);
     }
 }
 
@@ -842,6 +1106,169 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// `min(list)` and `max(list)`: the first or the last of the list in order, `NaN`
+    /// where an element is no number.
+    #[verus_spec(r =>
+        requires
+            f is ListMin || f is ListMax,
+        ensures
+            forall|q: Asked, w: World, here: Scope, v: Value|
+                #![trigger self.fits(q, w, here), worth(w, *list, here, v)]
+                self.fits(q, w, here) && worth(w, *list, here, v)
+                    ==> worth(w, r, here, meaning::over_numbers(q.env, f, v)),
+    )]
+    fn ended(&self, f: Function, list: &Term, at: ByteSpan) -> Term {
+        let end: i64 = if matches!(f, Function::ListMin) { 0 } else { -1 };
+        let own = list.again();
+        proof_decl! { let ghost held = own; }
+        let of_shared = self.share(own, "$list", at);
+        proof_decl! { let ghost shared = of_shared; }
+        let first_read = of_shared.read.again();
+        proof_decl! { let ghost first_term = first_read; }
+        let there_is = present(self.s, first_read, at);
+        let element = Term::element("$element");
+        proof_decl! { let ghost written = element; }
+        let element = term(self.s, element, at);
+        proof_decl! { let ghost named = element; }
+        let number = self.typed_number(element, at);
+        proof_decl! { let ghost is_one = number; }
+        let other = not(self.s, number, at);
+        proof_decl! { let ghost is_other = other; }
+        let looked = of_shared.read.again();
+        proof_decl! { let ghost looked_at = looked; }
+        let some = Predicate::some(looked, "$element", other);
+        proof_decl! { let ghost asked = some; }
+        let some = put(self.s, some, at);
+        proof_decl! { let ghost has_other = some; }
+        let numbers = not(self.s, some, at);
+        proof_decl! { let ghost all_are = numbers; }
+        let sorting = vec![of_shared.read.again()];
+        proof_decl! { let ghost sorted_of = sorting@; }
+        proof! { lemma_names(); }
+        let sorted = self.applied("list_sort", sorting, at);
+        let place = self.constant(Constant::Int(end), at);
+        proof_decl! { let ghost (in_order, which) = (sorted, place); }
+        let getting = vec![sorted, place];
+        proof_decl! { let ghost got_of = getting@; }
+        let found = self.applied("get", getting, at);
+        proof_decl! { let ghost got = found; }
+        let none = self.constant(Constant::Missing, at);
+        proof_decl! { let ghost no_number = none; }
+        let value = self.choose(numbers, found, none, at);
+        proof_decl! { let ghost kept = value; }
+        let value = self.or_nan(value, at);
+        proof_decl! { let ghost or_not = value; }
+        let missing = self.constant(Constant::Missing, at);
+        proof_decl! { let ghost no_list = missing; }
+        let chosen = self.choose(there_is, value, missing, at);
+        proof_decl! { let ghost (when, picked) = (there_is, chosen); }
+        let r = self.unshare(of_shared, chosen, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope, v: Value|
+                #![trigger self.fits(q, w, here), worth(w, *list, here, v)]
+                self.fits(q, w, here) && worth(w, *list, here, v)
+                implies worth(w, r, here, meaning::over_numbers(q.env, f, v)) by {
+                let within = inner(shared, here, v);
+                assert(worth(w, held, here, v));
+                assert(worth(w, shared.whole(), here, v) && worth(w, shared.read, within, v));
+                assert(worth(w, first_term, within, v));
+                assert(worth(w, looked_at, within, v));
+                reveal_strlit("$list");
+                assert(self.fits(q, w, within));
+                assert(true_when(w, when, within, there(v)));
+                let hold = |x: Value| !(one(x) is Int || one(x) is Real);
+                let some_other = !(v is Missing) && exists|i: int| 0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i]);
+                assert(true_when(w, has_other, within, some_other)) by {
+                    assert forall|p: means::Predicate| #[trigger] says(has_other.formal(), p) implies tells(w, p, within, some_other) by {
+                        assert(says(asked.formal(), p));
+                        let x = p->Some_0;
+                        let meets = *p->Some_2;
+                        assert(says_term(looked_at.formal(), x));
+                        assert(gives(w, x, within, v));
+                        assert forall|i: int, at_: Scope| 0 <= i < listed(v).len() && alike(at_, within) implies tells(w, meets, #[trigger] at_.element(i as nat, "$element"@, listed(v)[i]), hold(listed(v)[i])) by {
+                            let e = listed(v)[i];
+                            let there_ = at_.element(i as nat, "$element"@, e);
+                            lemma_element_named(w, written, named, there_, e);
+                            assert(true_when(w, is_one, there_, one(e) is Int || one(e) is Real));
+                            assert(true_when(w, is_other, there_, hold(e)));
+                        }
+                        lemma_some_tells(w, x, "$element"@, meets, within, v, hold);
+                    }
+                }
+                assert(true_when(w, all_are, within, !some_other));
+                let in_order_of = meaning::core(w.env, means::Function::ListSort, seq![v]);
+                assert(worth(w, sorted_of[0], within, v));
+                assert(all_worth(w, sorted_of, within, seq![v]));
+                assert(worth(w, in_order, within, in_order_of));
+                let places = seq![in_order_of, Value::Int(end as int)];
+                assert(worth(w, which, within, places[1]));
+                assert(worth(w, got_of[0], within, places[0]));
+                assert(worth(w, got_of[1], within, places[1]));
+                assert(all_worth(w, got_of, within, places));
+                let last = meaning::core(w.env, means::Function::Get, places);
+                assert(worth(w, got, within, last));
+                assert(worth(w, no_number, within, Value::Missing));
+                let number_or_not = if some_other { Value::Missing } else { last };
+                assert(worth(w, kept, within, number_or_not));
+                assert(worth(w, or_not, within, meaning::or_nan(number_or_not)));
+                assert(worth(w, no_list, within, Value::Missing));
+                assert(worth(w, picked, within, if there(v) { meaning::or_nan(number_or_not) } else { Value::Missing }));
+                if there(v) {
+                    assert(some_other == !meaning::all_numbers(listed(v))) by {
+                        if some_other {
+                            let i = choose|i: int| 0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i]);
+                            assert(!(one(listed(v)[i]) is Int || one(listed(v)[i]) is Real));
+                        }
+                        if !meaning::all_numbers(listed(v)) {
+                            let i = choose|i: int| 0 <= i < listed(v).len() && !(one(#[trigger] listed(v)[i]) is Int || one(listed(v)[i]) is Real);
+                            assert(hold(listed(v)[i]));
+                        }
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// `intersect(list, other)`: the elements of the first that are in the second too.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, here: Scope, u: Value, v: Value|
+                #![trigger self.fits(q, w, here), worth(w, *list, here, u), throughout(w, *others, here, v)]
+                self.fits(q, w, here) && worth(w, *list, here, u) && throughout(w, *others, here, v)
+                    ==> worth(w, r, here, meaning::in_both(q, u, v)),
+    )]
+    fn intersect(&self, list: &Term, others: &Term, at: ByteSpan) -> Term {
+        let element = Term::element("$element");
+        proof_decl! { let ghost written = element; }
+        let element = term(self.s, element, at);
+        proof_decl! { let ghost named = element; }
+        let values = others.again();
+        proof_decl! { let ghost set = values; }
+        let in_other = self.among(element, values, at);
+        proof_decl! { let ghost is_in = in_other; }
+        let own = list.again();
+        proof_decl! { let ghost held = own; }
+        let args = vec![own];
+        proof_decl! { let ghost given = args@; }
+        let first = Term::call("list_filter", args);
+        proof_decl! { let ghost a = first; }
+        let second = first.with("as", "$element");
+        proof_decl! { let ghost b = second; }
+        let made = second.with("where", in_other);
+        proof_decl! { let ghost kept = made; }
+        let r = term(self.s, made, at);
+        proof! {
+            assert(given =~= seq![held]);
+            lemma_filtered_made(a, b, kept, held, "$element"@, is_in);
+            assert(is_filtered(r, held, "$element"@, is_in)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies says_term(kept.formal(), x) by {}
+            }
+            lemma_intersection(*self, r, *list, *others, held, set, written, named, is_in);
+        }
+        r
+    }
+
     /// `to_string(list)` and `to_string(list, between)`, with `,` where no text is given.
     #[verus_spec(r =>
         requires
@@ -881,6 +1308,44 @@ impl Lower<'_, '_> {
         Some(r)
     }
 
+    /// The elements of a list from a place on, and so many of them where that is said.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, here: Scope, v: Value|
+                #![trigger self.fits(q, w, here), worth(w, *list, here, v)]
+                self.fits(q, w, here) && worth(w, *list, here, v)
+                    ==> worth(w, r, here, meaning::core(w.env, means::Function::Slice, seq![v, Value::Int(from as int)] + counted_by(count))),
+    )]
+    fn cut(&self, list: &Term, from: i64, count: Option<i64>, at: ByteSpan) -> Term {
+        let start = self.constant(Constant::Int(from), at);
+        proof_decl! { let ghost first = start; }
+        let own = list.again();
+        proof_decl! { let ghost held = own; }
+        let mut of = vec![own, start];
+        if let Some(count) = count {
+            of.push(self.constant(Constant::Int(count), at));
+        }
+        proof_decl! { let ghost given = of@; }
+        proof! { lemma_names(); }
+        let r = self.applied("slice", of, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope, v: Value|
+                #![trigger self.fits(q, w, here), worth(w, *list, here, v)]
+                self.fits(q, w, here) && worth(w, *list, here, v)
+                implies worth(w, r, here, meaning::core(w.env, means::Function::Slice, seq![v, Value::Int(from as int)] + counted_by(count))) by {
+                let values = seq![v, Value::Int(from as int)] + counted_by(count);
+                assert(worth(w, held, here, v));
+                assert(worth(w, given[0], here, values[0]));
+                assert(worth(w, given[1], here, values[1]));
+                if count is Some {
+                    assert(worth(w, given[2], here, values[2]));
+                }
+                assert(all_worth(w, given, here, values));
+            }
+        }
+        r
+    }
+
     /// `slice(list, from)` and `slice(list, from, to)`: both ends counted from the
     /// start, or only the first given.
     #[verus_spec(r =>
@@ -904,32 +1369,14 @@ impl Lower<'_, '_> {
         } else {
             return None;
         };
-        let start = self.constant(Constant::Int(from), at);
-        proof_decl! { let ghost first = start; }
-        let mut of = vec![terms[0].again(), start];
-        if let Some(count) = count {
-            of.push(self.constant(Constant::Int(count), at));
-        }
-        proof_decl! { let ghost given = of@; }
-        proof! { lemma_names(); }
-        let r = self.applied("slice", of, at);
+        let r = self.cut(&terms[0], from, count, at);
         proof! {
             assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
                 #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
-                implies (meaning::of_array(q, Function::Slice, args@, vs) matches Some(v) && worth(w, r, here, v)) by {
-                let rest: Seq<Value> = match count {
-                    Some(n) => seq![Value::Int(n as int)],
-                    None => Seq::empty(),
-                };
-                let values = seq![vs[0], Value::Int(from as int)] + rest;
+                implies gave(w, Some(r), here, meaning::of_array(q, Function::Slice, args@, vs)) by {
                 assert(worth(w, terms@[0], here, vs[0]));
-                assert(worth(w, given[0], here, values[0]));
-                assert(worth(w, given[1], here, values[1]));
-                if count is Some {
-                    assert(worth(w, given[2], here, values[2]));
-                }
-                assert(all_worth(w, given, here, values));
+                lemma_sliced(q, args@, vs, from as int, counted_by(count));
             }
         }
         Some(r)
@@ -1110,26 +1557,19 @@ impl Lower<'_, '_> {
         Some(r)
     }
 
-    /// A function of an array, or one that makes an array.
+    /// `percent_of_total` and `intersect`, which are of two values.
     #[verus_spec(r =>
         requires
             terms@.len() == args@.len(),
+            f is Percent || f is Intersect,
         ensures
             forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
                 #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
-                self.fits(q, w, here) && all_worth(w, terms@, here, vs)
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs) && lasting(w, f, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, f, args@, vs)),
     )]
-    pub fn of_array(
-        &self,
-        f: Function,
-        args: &[Part],
-        terms: &[Term],
-        at: ByteSpan,
-    ) -> Option<Term> {
-        proof! { lemma_names(); }
+    fn of_a_pair(&self, f: Function, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
         match f {
-            Function::Start | Function::End | Function::Span => self.edge(f, args, at),
             Function::Percent => {
                 if args.len() != 2 {
                     return None;
@@ -1147,19 +1587,38 @@ impl Lower<'_, '_> {
                 }
                 Some(r)
             }
-            Function::List => {
-                if !literals(args) {
+            Function::Intersect => {
+                if args.len() != 2 {
                     return None;
                 }
-                of_count("list", args.len(), args, terms)
+                let r = self.intersect(&terms[0], &terms[1], at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
+                        #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
+                        self.fits(q, w, here) && all_worth(w, terms@, here, vs) && lasting(w, f, terms@, here, vs)
+                        implies worth(w, r, here, meaning::in_both(q, vs[0], vs[1])) by {
+                        assert(worth(w, terms@[0], here, vs[0]));
+                    }
+                }
+                Some(r)
             }
-            Function::Size => of_count("size", 1, args, terms),
-            Function::Distinct => of_count("list_distinct", 1, args, terms),
-            Function::Sorted => of_count("list_sort", 1, args, terms),
-            Function::Get => of_count("get", 2, args, terms),
-            Function::Concat => of_count("list_concat", 2, args, terms),
-            Function::FromJson => of_count("parse_json", 1, args, terms),
-            Function::ToJson => of_count("to_json", 1, args, terms),
+            _ => None,
+        }
+    }
+
+    /// The sum, the mean, the least and the greatest of a list.
+    #[verus_spec(r =>
+        requires
+            terms@.len() == args@.len(),
+            f is ListSum || f is ListMean || f is ListMin || f is ListMax,
+        ensures
+            forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
+                #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs) && lasting(w, f, terms@, here, vs)
+                    ==> gave(w, r, here, meaning::of_array(q, f, args@, vs)),
+    )]
+    fn of_one_list(&self, f: Function, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
+        match f {
             Function::ListSum | Function::ListMean => {
                 if args.len() != 1 {
                     return None;
@@ -1174,6 +1633,62 @@ impl Lower<'_, '_> {
                     }
                 }
                 Some(r)
+            }
+            Function::ListMin | Function::ListMax => {
+                if args.len() != 1 {
+                    return None;
+                }
+                let r = self.ended(f, &terms[0], at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
+                        #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
+                        self.fits(q, w, here) && all_worth(w, terms@, here, vs)
+                        implies worth(w, r, here, meaning::over_numbers(q.env, f, vs[0])) by {
+                        assert(worth(w, terms@[0], here, vs[0]));
+                    }
+                }
+                Some(r)
+            }
+            _ => None,
+        }
+    }
+
+    /// A function of an array, or one that makes an array.
+    #[verus_spec(r =>
+        requires
+            terms@.len() == args@.len(),
+        ensures
+            forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
+                #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs) && lasting(w, f, terms@, here, vs)
+                    ==> gave(w, r, here, meaning::of_array(q, f, args@, vs)),
+    )]
+    pub fn of_array(
+        &self,
+        f: Function,
+        args: &[Part],
+        terms: &[Term],
+        at: ByteSpan,
+    ) -> Option<Term> {
+        proof! { lemma_names(); }
+        match f {
+            Function::Start | Function::End | Function::Span => self.edge(f, args, at),
+            Function::Percent | Function::Intersect => self.of_a_pair(f, args, terms, at),
+            Function::List => {
+                if !literals(args) {
+                    return None;
+                }
+                of_count("list", args.len(), args, terms)
+            }
+            Function::Size => of_count("size", 1, args, terms),
+            Function::Distinct => of_count("list_distinct", 1, args, terms),
+            Function::Sorted => of_count("list_sort", 1, args, terms),
+            Function::Get => of_count("get", 2, args, terms),
+            Function::Concat => of_count("list_concat", 2, args, terms),
+            Function::FromJson => of_count("parse_json", 1, args, terms),
+            Function::ToJson => of_count("to_json", 1, args, terms),
+            Function::ListSum | Function::ListMean | Function::ListMin | Function::ListMax => {
+                self.of_one_list(f, args, terms, at)
             }
             Function::Matches(exact) => self.matches(exact, args, terms, at),
             Function::Join => self.joined_list(args, terms, at),

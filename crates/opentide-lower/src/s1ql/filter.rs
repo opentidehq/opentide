@@ -18,6 +18,8 @@ use vstd::prelude::*;
 use super::compared::Subject;
 use super::kind::{Kind, is_condition, kind_of, maybe_nan, number, plain, side, written};
 #[cfg(verus_keep_ghost)]
+use super::lists::lasting;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
 use super::numbers::{first_there, lemma_gives_throughout, numbered, throughout};
@@ -357,6 +359,11 @@ impl Lower<'_, '_> {
                     assert(vs[i] == meaning::value(q, args@[i]));
                 }
                 assert(all_worth(w, given, here, vs));
+                if f is Intersect && given.len() == 2 {
+                    lemma_gives_throughout(*self, q, w, here, given[1], |q: Asked| meaning::value(q, args@[1]));
+                    assert(vs[1] == meaning::value(q, args@[1]));
+                }
+                assert(lasting(w, f, given, here, vs));
                 assert(worth(w, clock, here, t));
                 assert(meaning::made(q, *of) == meaning::called(q, f, name@, args@, vs, t, of.at));
             }

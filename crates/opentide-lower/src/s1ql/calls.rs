@@ -32,6 +32,8 @@ use vstd::prelude::*;
 
 use super::kind::{bucketed, kind_of, number};
 #[cfg(verus_keep_ghost)]
+use super::lists::lasting;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, open_name};
 use super::place::Lower;
 #[cfg(verus_keep_ghost)]
@@ -413,7 +415,7 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, here: Scope, vs: Seq<Value>, t: Value|
                 #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs), worth(w, time, here, t)]
-                self.fits(q, w, here) && all_worth(w, terms@, here, vs) && worth(w, time, here, t) && terms.len() == args.len()
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs) && worth(w, time, here, t) && terms.len() == args.len() && lasting(w, f, terms@, here, vs)
                     ==> worth(w, r, here, meaning::called(q, f, name@, args@, vs, t, at)),
     )]
     pub fn call(
@@ -441,7 +443,7 @@ impl Lower<'_, '_> {
                     proof! {
                         assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>, t: Value|
                             #![trigger self.fits(q, w, here), all_worth(w, values_of, here, vs), worth(w, read_time, here, t)]
-                            self.fits(q, w, here) && all_worth(w, values_of, here, vs) && worth(w, read_time, here, t) && values_of.len() == args.len()
+                            self.fits(q, w, here) && all_worth(w, values_of, here, vs) && worth(w, read_time, here, t) && values_of.len() == args.len() && lasting(w, f, values_of, here, vs)
                             implies worth(w, r, here, meaning::called(q, f, name@, args@, vs, t, at)) by {
                             assert(meaning::tested(q, f, args@, vs) is Some);
                             assert(true_when(w, holds, here, meaning::tested(q, f, args@, vs)->0));
@@ -456,7 +458,7 @@ impl Lower<'_, '_> {
                         proof! {
                             assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>, t: Value|
                                 #![trigger self.fits(q, w, here), all_worth(w, values_of, here, vs), worth(w, read_time, here, t)]
-                                self.fits(q, w, here) && all_worth(w, values_of, here, vs) && worth(w, read_time, here, t) && values_of.len() == args.len()
+                                self.fits(q, w, here) && all_worth(w, values_of, here, vs) && worth(w, read_time, here, t) && values_of.len() == args.len() && lasting(w, f, values_of, here, vs)
                                 implies worth(w, r, here, meaning::called(q, f, name@, args@, vs, t, at)) by {
                                 assert(meaning::tested(q, f, args@, vs) is None);
                                 assert(meaning::given(q, f, args@, vs, t) is Some);
@@ -470,7 +472,7 @@ impl Lower<'_, '_> {
                         proof! {
                             assert forall|q: Asked, w: World, here: Scope, vs: Seq<Value>, t: Value|
                                 #![trigger self.fits(q, w, here), all_worth(w, values_of, here, vs), worth(w, read_time, here, t)]
-                                self.fits(q, w, here) && all_worth(w, values_of, here, vs) && worth(w, read_time, here, t) && values_of.len() == args.len()
+                                self.fits(q, w, here) && all_worth(w, values_of, here, vs) && worth(w, read_time, here, t) && values_of.len() == args.len() && lasting(w, f, values_of, here, vs)
                                 implies worth(w, r, here, meaning::called(q, f, name@, args@, vs, t, at)) by {
                                 assert(meaning::tested(q, f, args@, vs) is None);
                                 assert(meaning::given(q, f, args@, vs, t) is None);
@@ -637,7 +639,7 @@ impl Lower<'_, '_> {
                 worth(w, of, here, v) && worth(w, values, here, of_these)
                     ==> true_when(w, r, here, one_meets(w.env, w.module.tokenizers, means::Op::Eq, meaning_case(), v, listed(one(of_these)))),
     )]
-    fn among(&self, of: Term, values: Term, at: ByteSpan) -> Predicate {
+    pub(super) fn among(&self, of: Term, values: Term, at: ByteSpan) -> Predicate {
         let items = vec![values];
         proof_decl! {
             let ghost held = of;
@@ -1185,7 +1187,7 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, here: Scope, vs: Seq<Value>, t: Value|
                 #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs), worth(w, time, here, t)]
-                self.fits(q, w, here) && all_worth(w, terms@, here, vs) && worth(w, time, here, t) && terms.len() == args.len()
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs) && worth(w, time, here, t) && terms.len() == args.len() && lasting(w, f, terms@, here, vs)
                     ==> match (r, meaning::given(q, f, args@, vs, t)) {
                         (Some(made), Some(v)) => worth(w, made, here, v),
                         (None, None) => true,
@@ -1312,7 +1314,7 @@ proof fn lemma_after(done: Text, next: Text, rest: Option<Text>)
 }
 
 /// Letter case as it is written.
-spec fn meaning_case() -> Case {
+pub(super) open spec fn meaning_case() -> Case {
     Case::Exact
 }
 
