@@ -466,6 +466,14 @@ proof fn fact_length_counts_units()
     assert(seq!['a'].drop_last() =~= Seq::<char>::empty());
 }
 
+/// "length of a text": `ab` is 2 long, and a missing field gives no value.
+proof fn fact_a_text_of_two_letters()
+    ensures
+        utf16_length(Value::Str(seq!['a', 'b'])) == Value::Int(2),
+{
+    fact_length_counts_units();
+}
+
 /// "replace all matches into another field": `o+` found at 1 to 3 of `noone`
 /// and replaced by `0` gives `n0ne`; no match leaves the text.
 proof fn fact_a_match_is_replaced()

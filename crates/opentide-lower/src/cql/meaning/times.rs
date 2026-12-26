@@ -988,6 +988,43 @@ proof fn fact_weeks_go_with_their_thursday()
     assert(week_of_year(19358) == 52) by (compute_only);
 }
 
+/// "parts of a time": a second after 2026 began is in its first month and day,
+/// a Thursday, the first day of its year.
+proof fn fact_the_parts_of_the_first_second_of_2026()
+    ensures
+        part_of(TimePart::Year, 1767225601000, "UTC"@) == Value::Int(2026),
+        part_of(TimePart::Month, 1767225601000, "UTC"@) == Value::Int(1),
+        part_of(TimePart::Day, 1767225601000, "UTC"@) == Value::Int(1),
+        part_of(TimePart::Hour, 1767225601000, "UTC"@) == Value::Int(0),
+        part_of(TimePart::Minute, 1767225601000, "UTC"@) == Value::Int(0),
+        part_of(TimePart::Second, 1767225601000, "UTC"@) == Value::Int(1),
+        part_of(TimePart::Weekday, 1767225601000, "UTC"@) == Value::Int(4),
+        part_of(TimePart::Yearday, 1767225601000, "UTC"@) == Value::Int(1),
+{
+    assert(date(20454) == (2026int, 1int, 1int)) by (compute_only);
+    assert(day_number(2026, 1, 1) == 20454) by (compute_only);
+    let c = civil("UTC"@, 1767225601000int * 1_000_000int);
+    assert(c.year == 2026 && c.month == 1 && c.day == 1 && c.second == 1);
+}
+
+/// "day and month names of the sample time": a Wednesday in August, 312
+/// milliseconds after its second, in week 35.
+proof fn fact_the_names_of_the_sample_time()
+    ensures
+        part_of(TimePart::DayName, 1756284711312, "UTC"@) == Value::Str("Wednesday"@),
+        part_of(TimePart::MonthName, 1756284711312, "UTC"@) == Value::Str("August"@),
+        part_of(TimePart::Millisecond, 1756284711312, "UTC"@) == Value::Int(312),
+        part_of(TimePart::Week, 1756284711312, "UTC"@) == Value::Int(35),
+{
+    hide(opentide_semantics::text::date);
+    hide(week_of_year);
+    assert(date(20327) == (2025int, 8int, 27int)) by (compute_only);
+    assert(day_number(2025, 8, 27) == 20327) by (compute_only);
+    assert(week_of_year(20327) == 35) by (compute_only);
+    let c = civil("UTC"@, 1756284711312int * 1_000_000int);
+    assert(c.year == 2025 && c.month == 8 && c.day == 27);
+}
+
 /// "parse a time in seconds": 5 is 5000, and a missing field gives none.
 proof fn fact_seconds_are_thousands()
     ensures
@@ -1010,32 +1047,44 @@ proof fn fact_seconds_are_thousands()
 /// optional part of `[ ]d` is taken first, then left out.
 proof fn fact_an_optional_space()
     ensures
-        java_formats(seq!['[', ' ', ']', 'd']) == Some(
-            seq![seq![' ', '%', '-', 'd'], seq!['%', '-', 'd']],
-        ),
+        java_formats(seq!['[', ' ', ']', 'd']) matches Some(of) && of.len() == 2 && of[0] == seq![
+            ' ',
+            '%',
+            '-',
+            'd',
+        ] && of[1] == seq!['%', '-', 'd'],
 {
-    reveal_with_fuel(java_formats, 3);
-    reveal_with_fuel(find, 3);
-    reveal_with_fuel(literal_letters, 2);
-    reveal_with_fuel(run_length, 2);
     let f = seq!['[', ' ', ']', 'd'];
-    assert(f.skip(1) =~= seq![' ', ']', 'd']);
-    assert(f.skip(2) =~= seq![']', 'd']);
-    assert(f.skip(2).take(1) =~= seq![']']);
-    assert(f.skip(1).take(1)[0] == ' ');
-    assert(find(f, seq![']'], 1) == Some(2nat));
     let inner = seq![' '];
+    let rest = seq!['d'];
+    let none = Seq::<char>::empty();
+    let day = seq!['%', '-', 'd'];
+    assert(java_formats(none) matches Some(of) && of =~= seq![none]);
+    assert(run_length(rest) == 1) by {
+        reveal_with_fuel(run_length, 2);
+    }
+    assert(rest.skip(1) =~= none);
+    assert(java_formats(rest) matches Some(of) && of =~= seq![day]) by {
+        reveal_with_fuel(java_formats, 2);
+    }
+    assert(inner.skip(1) =~= none);
+    assert(java_formats(inner) matches Some(of) && of =~= seq![inner]) by {
+        reveal_with_fuel(java_formats, 2);
+        reveal_with_fuel(literal_letters, 2);
+        assert(literal_letters(seq![' ']) =~= inner);
+    }
+    assert(find(f, seq![']'], 1) == Some(2nat)) by {
+        reveal_with_fuel(find, 3);
+        assert(f.skip(1).take(1)[0] == ' ');
+        assert(f.skip(2).take(1) =~= seq![']']);
+    }
     assert(f.subrange(1, 2) =~= inner);
     assert(!inner.contains('['));
-    assert(inner.skip(1) =~= Seq::<char>::empty());
-    let rest = seq!['d'];
     assert(f.skip(3) =~= rest);
-    assert(rest.skip(1) =~= Seq::<char>::empty());
-    assert(java_formats(Seq::empty()) == Some(seq![Seq::<char>::empty()]));
-    assert(java_formats(rest)->0 =~= seq![seq!['%', '-', 'd']]);
-    assert(java_formats(inner)->0 =~= seq![seq![' ']]);
-    assert(seq![' '] + seq!['%', '-', 'd'] =~= seq![' ', '%', '-', 'd']);
-    assert(java_formats(f)->0 =~= seq![seq![' ', '%', '-', 'd'], seq!['%', '-', 'd']]);
+    assert(java_formats(f) matches Some(of) && of =~= seq![inner + day] + seq![day]) by {
+        reveal_with_fuel(java_formats, 1);
+    }
+    assert(inner + day =~= seq![' ', '%', '-', 'd']);
 }
 
 /// "a text that is no time makes no field": `soon`.

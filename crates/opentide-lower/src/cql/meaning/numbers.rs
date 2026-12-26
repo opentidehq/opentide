@@ -605,22 +605,38 @@ pub open spec fn set_names(names: Seq<(int, Text)>, n: nat, bit: nat) -> Seq<Tex
     }
 }
 
-/// The flags of a value: no value for a missing one, the vendor's answer for
-/// "a text that is no whole number of 64 bits". A negative number has the bits
-/// of its two's complement.
+/// The bits of a whole number of 64 bits: a negative one has those of its
+/// two's complement.
+pub open spec fn bits_of(n: int) -> nat {
+    if n < 0 {
+        (n + 0x1_0000_0000_0000_0000) as nat
+    } else {
+        n as nat
+    }
+}
+
+/// The flags of a value as one text: no value for a missing one, the vendor's
+/// answer for "a text that is no whole number of 64 bits".
 pub open spec fn flags_of(names: Seq<(int, Text)>, separator: Text, v: Value) -> Option<Value> {
     if as_text(v) is None {
         Some(Value::Missing)
     } else {
         match whole(v) {
-            Some(n) => {
-                let bits = if n < 0 {
-                    (n + 0x1_0000_0000_0000_0000) as nat
-                } else {
-                    n as nat
-                };
-                Some(Value::Str(joined(set_names(names, bits, 0), separator)))
-            },
+            Some(n) => Some(Value::Str(joined(set_names(names, bits_of(n), 0), separator))),
+            None => None,
+        }
+    }
+}
+
+/// The same as an array, "from the lowest bit".
+pub open spec fn flags_array_of(names: Seq<(int, Text)>, v: Value) -> Option<Value> {
+    if as_text(v) is None {
+        Some(Value::Missing)
+    } else {
+        match whole(v) {
+            Some(n) => Some(
+                Value::List(set_names(names, bits_of(n), 0).map_values(|at: Text| Value::Str(at))),
+            ),
             None => None,
         }
     }
@@ -668,7 +684,76 @@ pub open spec fn bitfield_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Valu
     }
 }
 
+/// The `bitfield:extractFlagsAsArray()` function. Where it writes the array,
+/// `asArray`, is not said here.
+pub open spec fn bitfield_array_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
+    let of = all_items(args, "flagNames"@);
+    match (named_value(q, args, "field"@), flag_pairs(q, of)) {
+        (Some(v), Some(names)) => if of.len() > 0 {
+            flags_array_of(names, v)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
 // ---- Facts from the cases and the pages
+/// "the set flags of a number as an array": no field, no array.
+proof fn fact_a_missing_field_has_no_flags(names: Seq<(int, Text)>, separator: Text)
+    ensures
+        flags_of(names, separator, Value::Missing) == Some(Value::Missing),
+        flags_array_of(names, Value::Missing) == Some(Value::Missing),
+{
+}
+
+/// "math arctan2 takes x then y": each `math:` name says its own function.
+proof fn fact_each_math_name_says_its_function(v: Value)
+    ensures
+        math_of("math:abs"@, v) == absolute(double(v)),
+        math_of("math:floor"@, v) == floor_of(double(v)),
+        math_of("math:ceil"@, v) == ceil_of(double(v)),
+        math_of("math:sqrt"@, v) == real_call(RealFunction::Sqrt, double(v), double(v)),
+        math_of("math:log"@, v) == real_call(RealFunction::Ln, double(v), double(v)),
+        math_of("math:log10"@, v) == real_call(RealFunction::Log, double(v), Value::Int(10)),
+        math_of("math:log2"@, v) == real_call(RealFunction::Log, double(v), Value::Int(2)),
+        math_of("math:exp"@, v) == real_call(RealFunction::Exp, double(v), double(v)),
+        math_of("math:sin"@, v) == real_call(RealFunction::Sin, double(v), double(v)),
+        math_of("math:cos"@, v) == real_call(RealFunction::Cos, double(v), double(v)),
+        math_of("math:tan"@, v) == real_call(RealFunction::Tan, double(v), double(v)),
+        math_of("math:arcsin"@, v) == real_call(RealFunction::Asin, double(v), double(v)),
+        math_of("math:arccos"@, v) == real_call(RealFunction::Acos, double(v), double(v)),
+        math_of("math:arctan"@, v) == real_call(RealFunction::Atan, double(v), double(v)),
+{
+    reveal_strlit("math:abs");
+    reveal_strlit("math:floor");
+    reveal_strlit("math:ceil");
+    reveal_strlit("math:sqrt");
+    reveal_strlit("math:log");
+    reveal_strlit("math:log10");
+    reveal_strlit("math:log2");
+    reveal_strlit("math:exp");
+    reveal_strlit("math:sin");
+    reveal_strlit("math:cos");
+    reveal_strlit("math:tan");
+    reveal_strlit("math:arcsin");
+    reveal_strlit("math:arccos");
+    reveal_strlit("math:arctan");
+    assert("math:abs"@[5] == 'a' && "math:floor"@[5] == 'f' && "math:ceil"@[5] == 'c');
+    assert("math:sqrt"@[6] == 'q' && "math:log"@[5] == 'l' && "math:exp"@[5] == 'e');
+    assert("math:sin"@[5] == 's' && "math:cos"@[6] == 'o' && "math:tan"@[5] == 't');
+    assert("math:ceil"@[6] == 'e' && "math:log10"@[8] == '1' && "math:log2"@[8] == '2');
+    assert("math:arcsin"@[8] == 's' && "math:arccos"@[8] == 'c' && "math:arctan"@[8] == 't');
+}
+
+/// "math pow": 8 to the power 2 is 64.
+proof fn fact_a_power_of_whole_numbers()
+    ensures
+        power(Value::Int(8), Value::Int(2)) == Value::Int(64),
+{
+    reveal(vstd::arithmetic::power::pow);
+    reveal_with_fuel(vstd::arithmetic::power::pow, 3);
+}
 /// "a duration in milliseconds": `1m` is 60000; a space may stand before the
 /// unit.
 proof fn fact_a_minute_is_in_milliseconds()

@@ -29,7 +29,7 @@ use super::{
 use super::format::format_given;
 #[cfg(verus_keep_ghost)]
 use super::numbers::{
-    bitfield_given, distance_given, duration_given, entropy_given, geohash_given, math_given,
+    bitfield_array_given, bitfield_given, distance_given, duration_given, entropy_given, geohash_given, math_given,
     parse_int_given, round_given, subnet_given,
 };
 #[cfg(verus_keep_ghost)]
@@ -137,6 +137,8 @@ pub open spec fn given(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: nat)
         distance_given(q, args)
     } else if name == "bitfield:extractFlagsAsString"@ {
         bitfield_given(q, args)
+    } else if name == "bitfield:extractFlagsAsArray"@ {
+        bitfield_array_given(q, args)
     } else {
         math_given(q, name, args)
     }
@@ -265,6 +267,8 @@ pub open spec fn has_parameter(name: Text, of: Text) -> bool {
         of == "lat1"@ || of == "lat2"@ || of == "lon1"@ || of == "lon2"@
     } else if name == "bitfield:extractFlagsAsString"@ {
         of == "field"@ || of == "flagNames"@ || of == "separator"@
+    } else if name == "bitfield:extractFlagsAsArray"@ {
+        of == "field"@ || of == "flagNames"@ || of == "asArray"@
     } else if name == "math:mod"@ {
         of == "field"@ || of == "divisor"@
     } else if name == "math:pow"@ {
@@ -285,7 +289,8 @@ pub open spec fn repeats(name: Text, of: Text) -> bool {
     ||| name == "coalesce"@ && of == "expressions"@
     ||| (name == "concat"@ || name == "format"@ || name == "crypto:md5"@ || name
         == "crypto:sha1"@ || name == "crypto:sha256"@) && of == "field"@
-    ||| name == "bitfield:extractFlagsAsString"@ && of == "flagNames"@
+    ||| (name == "bitfield:extractFlagsAsString"@ || name == "bitfield:extractFlagsAsArray"@) && of
+        == "flagNames"@
 }
 
 /// Whether each argument is of a parameter the function has, and none twice that
@@ -682,16 +687,35 @@ pub open spec fn part_at(parts: Seq<Text>, index: int) -> Value {
     }
 }
 
-/// `splitString()` with `index` (functions-splitstring): `by` is a regular
-/// expression, the field `@rawstring` when left out. No page says what a match
-/// of nothing splits, so one is the vendor's. Without `index` the value is an
-/// array, which no definition here says.
+/// What `splitString()` gives of the parts of a text: the one at `index`, or
+/// without it the array of them all. The page does not say whether an empty
+/// part at either end of the text stays, so that is the vendor's.
+pub open spec fn split_of(parts: Seq<Text>, index: Option<int>) -> Option<Value> {
+    if parts.len() == 0 || parts.first().len() == 0 || parts.last().len() == 0 {
+        None
+    } else {
+        Some(
+            match index {
+                Some(index) => part_at(parts, index),
+                None => Value::List(parts.map_values(|part: Text| Value::Str(part))),
+            },
+        )
+    }
+}
+
+/// `splitString()` (functions-splitstring): `by` is a regular expression, the
+/// field `@rawstring` when left out. No page says what a match of nothing
+/// splits, so one is the vendor's.
 pub open spec fn split_string_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    match (
-        written_int(literal_of(q, args, "index"@)),
-        literal_of(q, args, "by"@),
-        field_value(q, args, "field"@, "@rawstring"@),
-    ) {
+    let index = if argument(args, "index"@) is Some {
+        match written_int(literal_of(q, args, "index"@)) {
+            Some(index) => Some(Some(index)),
+            None => None,
+        }
+    } else {
+        Some(None)
+    };
+    match (index, literal_of(q, args, "by"@), field_value(q, args, "field"@, "@rawstring"@)) {
         (Some(index), Some(by), Some(v)) => match as_text(v) {
             None => Some(Value::Missing),
             Some(s) => match regex_matches(
@@ -704,7 +728,7 @@ pub open spec fn split_string_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
             ) {
                 Some(found) => if forall|i: int|
                     0 <= i < found.len() ==> (#[trigger] found[i]).start < found[i].end {
-                    Some(part_at(segments(s, found, 0), index))
+                    split_of(segments(s, found, 0), index)
                 } else {
                     None
                 },
@@ -845,6 +869,23 @@ proof fn fact_a_part_is_counted_from_the_end()
         part_at(seq![seq!['c'], seq!['d']], 2) == Value::Missing,
         part_at(seq![seq!['c'], seq!['d']], -3) == Value::Missing,
 {
+}
+
+/// "a part of a split string": the last of the parts of `c/d`, and all of them
+/// where no `index` is given; a text that ends in a match is the vendor's.
+proof fn fact_the_parts_of_a_split()
+    ensures
+        split_of(seq![seq!['c'], seq!['d']], Some(-1)) == Some(Value::Str(seq!['d'])),
+        split_of(seq![seq!['c'], seq!['d']], None) == Some(
+            Value::List(seq![Value::Str(seq!['c']), Value::Str(seq!['d'])]),
+        ),
+        split_of(seq![seq!['c'], Seq::empty()], Some(0)) is None,
+{
+    let parts = seq![seq!['c'], seq!['d']];
+    assert(parts.map_values(|part: Text| Value::Str(part)) =~= seq![
+        Value::Str(seq!['c']),
+        Value::Str(seq!['d']),
+    ]);
 }
 
 /// "a part of a split string": `/` cuts `c/d` in two.
