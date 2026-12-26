@@ -4,7 +4,8 @@
 //!
 //! Proved: [`walk`] types a path as [`meaning::typed_path`](super::meaning)
 //! does, and [`written`] gives two paths that read differently two names
-//! ([`lemma_one_name`]). The catalogue is trusted: [`field_of`] looks a field
+//! ([`lemma_one_name`]). What [`value_of`] and each of its steps are worth is
+//! what the meaning reads there. The catalogue is trusted: [`field_of`] looks a field
 //! up.
 //!
 //! Verus: pending #5246
@@ -19,15 +20,21 @@ pub(super) use opentide_yaral::reading::Step as Raw;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
+use opentide_semantics::env::{Env, Fate, Scope, Stop, each as each_fate, taken, taken_if};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{call as applies, chosen, function, get, present, some_missing};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::inner_of;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, conversion, converted, folded};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{decimal, digit, int_text};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
+use opentide_semantics::value::{Key, Value, column, key, listed, one, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::written::lemma_decimal;
 #[cfg(verus_keep_ghost)]
@@ -37,16 +44,29 @@ use super::kinds;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 #[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
-use crate::form::{Constant, Plan, Predicate, Term};
+use crate::called::{is_filtered, lemma_arguments_give, lemma_call_gives, lemma_filtered_made};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_term;
+use crate::form::Predicate;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Constant, Op, Plan, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::{Reads as _, call_json, each, says, says_function, says_term, terms_say};
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed, lemma_dressed_term};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_any_value;
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, lemma_text_worth, value_in, worth};
-use crate::words::{DropKeep, Maps, Truth};
+use crate::told::many::{lemma_plain_names, lemma_together, together};
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    alike, gives, lemma_constant_worth, lemma_each, lemma_get_named, lemma_plain_gives,
+    lemma_tests_tell, lemma_text_worth, plain, tells, tests, true_when, value_in, worth,
+};
+#[cfg(verus_keep_ghost)]
+use crate::words::{Case, Truth};
+use crate::words::{DropKeep, Maps};
 
 /// One step of a path.
 #[verus_verify]
@@ -699,9 +719,10 @@ proof fn lemma_from_the_front(steps: Seq<meaning::Written>)
         assert(steps[0] == steps[0]);
     } else {
         assert(plain_names(before)) by {
-            assert forall|i: int| 0 <= i < before.len() implies (#[trigger] before[i]
-                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
-                && !n.contains('[')) by {
+            assert forall|i: int| 0 <= i < before.len() implies (
+            #[trigger] before[i] matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains(
+                '.',
+            ) && !n.contains('[')) by {
                 assert(before[i] == steps[i]);
             }
         }
@@ -830,11 +851,30 @@ proof fn lemma_int(a: int, x: Seq<char>, b: int, y: Seq<char>)
     assert(t =~= r.take(t.len() as int));
     assert(x =~= l.skip(s.len() + 1int));
     assert(y =~= r.skip(t.len() + 1int));
-    let (p, q) = (if a < 0 { -a } else { a }, if b < 0 { -b } else { b });
+    let (p, q) = (
+        if a < 0 {
+            -a
+        } else {
+            a
+        },
+        if b < 0 {
+            -b
+        } else {
+            b
+        },
+    );
     lemma_decimal(p as nat);
     lemma_decimal(q as nat);
-    assert(s[0] == if a < 0 { '-' } else { decimal(p as nat)[0] });
-    assert(t[0] == if b < 0 { '-' } else { decimal(q as nat)[0] });
+    assert(s[0] == if a < 0 {
+        '-'
+    } else {
+        decimal(p as nat)[0]
+    });
+    assert(t[0] == if b < 0 {
+        '-'
+    } else {
+        decimal(q as nat)[0]
+    });
     assert((a < 0) == (b < 0));
     if a < 0 {
         assert(decimal(p as nat) =~= s.skip(1));
@@ -849,7 +889,11 @@ proof fn lemma_sign(a: int)
         int_text(a)[0] != '"',
         forall|i: int| 0 <= i < int_text(a).len() ==> #[trigger] int_text(a)[i] != ']',
 {
-    let p = if a < 0 { -a } else { a };
+    let p = if a < 0 {
+        -a
+    } else {
+        a
+    };
     lemma_decimal(p as nat);
     let t = int_text(a);
     assert forall|i: int| 0 <= i < t.len() implies #[trigger] t[i] != ']' && t[i] != '"' by {
@@ -883,16 +927,16 @@ proof fn lemma_rest_one(a: Seq<meaning::Written>, b: Seq<meaning::Written>)
         let (x, y) = (rest(a.drop_first()), rest(b.drop_first()));
         lemma_piece(a, b);
         assert(plain_names(a.drop_first())) by {
-            assert forall|i: int| 0 <= i < a.len() - 1 implies (#[trigger] a.drop_first()[i]
-                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
-                && !n.contains('[')) by {
+            assert forall|i: int| 0 <= i < a.len() - 1 implies (
+            #[trigger] a.drop_first()[i] matches meaning::Written::Name(n) ==> n.len() > 0
+                && !n.contains('.') && !n.contains('[')) by {
                 assert(a.drop_first()[i] == a[i + 1]);
             }
         }
         assert(plain_names(b.drop_first())) by {
-            assert forall|i: int| 0 <= i < b.len() - 1 implies (#[trigger] b.drop_first()[i]
-                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
-                && !n.contains('[')) by {
+            assert forall|i: int| 0 <= i < b.len() - 1 implies (
+            #[trigger] b.drop_first()[i] matches meaning::Written::Name(n) ==> n.len() > 0
+                && !n.contains('.') && !n.contains('[')) by {
                 assert(b.drop_first()[i] == b[i + 1]);
             }
         }
@@ -903,6 +947,7 @@ proof fn lemma_rest_one(a: Seq<meaning::Written>, b: Seq<meaning::Written>)
 }
 
 /// The first of them reads alike only where it is one.
+#[verifier::spinoff_prover]
 proof fn lemma_piece(a: Seq<meaning::Written>, b: Seq<meaning::Written>)
     requires
         a.len() > 0,
@@ -999,16 +1044,16 @@ pub proof fn lemma_one_name(a: Seq<meaning::Written>, b: Seq<meaning::Written>)
         }
         lemma_name_end(n, x, m, y);
         assert(plain_names(a.drop_first())) by {
-            assert forall|i: int| 0 <= i < a.len() - 1 implies (#[trigger] a.drop_first()[i]
-                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
-                && !n.contains('[')) by {
+            assert forall|i: int| 0 <= i < a.len() - 1 implies (
+            #[trigger] a.drop_first()[i] matches meaning::Written::Name(n) ==> n.len() > 0
+                && !n.contains('.') && !n.contains('[')) by {
                 assert(a.drop_first()[i] == a[i + 1]);
             }
         }
         assert(plain_names(b.drop_first())) by {
-            assert forall|i: int| 0 <= i < b.len() - 1 implies (#[trigger] b.drop_first()[i]
-                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
-                && !n.contains('[')) by {
+            assert forall|i: int| 0 <= i < b.len() - 1 implies (
+            #[trigger] b.drop_first()[i] matches meaning::Written::Name(n) ==> n.len() > 0
+                && !n.contains('.') && !n.contains('[')) by {
                 assert(b.drop_first()[i] == b[i + 1]);
             }
         }
@@ -1142,65 +1187,1137 @@ fn empty_list() -> Term {
     call("list", Vec::new())
 }
 
+verus! {
+
+/// What `get` gives, which is `missing` where an argument is.
+pub(super) open spec fn got_from(v: Value, key: Value) -> Value {
+    if v is Missing || key is Missing {
+        Value::Missing
+    } else {
+        get(v, key)
+    }
+}
+
+/// A field of nothing is nothing.
+proof fn lemma_nothing(name: Seq<char>)
+    ensures
+        get(Value::Missing, Value::Str(name)) == Value::Missing,
+{
+    let found = listed(Value::Missing).map_values(
+        |x: Value|
+            if one(x) is Map {
+                value_at(one(x)->Map_0, name)
+            } else {
+                Value::Missing
+            },
+    );
+    assert(found =~= seq![Value::Missing]);
+    let each = found.map_values(|v: Value| listed(v));
+    assert(each =~= seq![seq![Value::Missing]]);
+    each.lemma_flatten_one_element();
+    reveal_with_fuel(Seq::filter, 2);
+    assert(each.flatten().filter(|v: Value| !(v is Missing)) =~= Seq::<Value>::empty());
+}
+
+/// The elements of one value, those that are `missing` left out, as one list.
+proof fn lemma_one_list(v: Value)
+    ensures
+        together(seq![v]) == Value::List(present(listed(v))),
+{
+    let each = seq![v].map_values(|v: Value| listed(v));
+    assert(each =~= seq![listed(v)]);
+    each.lemma_flatten_one_element();
+}
+
+/// `get` as it is written.
+proof fn lemma_got(r: Term, base: Term, key: Term)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(seq![base, key]),
+                xs,
+            ) && says_function(call_json("get"@, each(seq![base, key])), f)),
+    ensures
+        forall|w: World, at: Scope, v: Value, k: Value|
+            #![trigger worth(w, base, at, v), worth(w, key, at, k)]
+            worth(w, base, at, v) && worth(w, key, at, k) ==> worth(w, r, at, got_from(v, k)),
+{
+    assert forall|w: World, at: Scope, v: Value, k: Value|
+        #![trigger worth(w, base, at, v), worth(w, key, at, k)]
+        worth(w, base, at, v) && worth(w, key, at, k) implies worth(w, r, at, got_from(v, k)) by {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+            w,
+            x,
+            at,
+            got_from(v, k),
+        ) by {
+            let (f, xs) = (x->Call_0, x->Call_1);
+            lemma_get_named(each(seq![base, key]), f);
+            assert(f == means::Function::Get);
+            lemma_arguments_give(w, seq![base, key], xs, at, seq![v, k]);
+            let args = seq![v, k];
+            assert forall|here: Scope| #[trigger] alike(here, at) implies applies(
+                w.env,
+                f,
+                args,
+                false,
+                inner_of(w, f, here),
+            ) == Ok::<Value, Stop>(got_from(v, k)) by {
+                reveal(applies);
+                reveal(function);
+                assert(args[0] == v && args[1] == k);
+                assert(some_missing(args) <==> v is Missing || k is Missing);
+            }
+            lemma_call_gives(w, f, xs, at, seq![v, k], got_from(v, k));
+        }
+    }
+}
+
+/// `list_concat` of one term is its elements.
+proof fn lemma_as_list(r: Term, of: Term)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                each(seq![of]),
+                xs,
+            ) && says_function(call_json("list_concat"@, each(seq![of])), f)),
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            #[trigger] worth(w, of, at, v) ==> worth(w, r, at, Value::List(present(listed(v)))),
+{
+    assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(
+        w,
+        r,
+        at,
+        Value::List(present(listed(v))),
+    ) by {
+        let made = Value::List(present(listed(v)));
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+            w,
+            x,
+            at,
+            made,
+        ) by {
+            let (f, xs) = (x->Call_0, x->Call_1);
+            lemma_plain_names("list_concat"@, each(seq![of]), f);
+            assert(f == means::Function::ListConcat);
+            lemma_arguments_give(w, seq![of], xs, at, seq![v]);
+            lemma_together(w.env, seq![v]);
+            lemma_one_list(v);
+            lemma_call_gives(w, f, xs, at, seq![v], made);
+        }
+    }
+}
+
+/// Saying where a term is changes none of its worth.
+proof fn lemma_placed(r: Term, of: Term)
+    requires
+        dressed(r.formal(), of.formal()),
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger]
+            worth(w, of, at, v) ==> worth(w, r, at, v),
+{
+    assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(
+        w,
+        r,
+        at,
+        v,
+    ) by {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+            w,
+            x,
+            at,
+            v,
+        ) by {
+            lemma_dressed_term(r.formal(), of.formal(), x);
+        }
+    }
+}
+
+/// A value that is one value is it once more.
+proof fn lemma_one_again(v: Value)
+    ensures
+        one(one(v)) == one(v),
+        one(v) matches Value::List(items) ==> items.len() != 1,
+    decreases v,
+{
+    if let Value::List(items) = v {
+        if items.len() == 1 {
+            lemma_one_again(items[0]);
+        }
+    }
+}
+
+/// Equal to a text with no case ignored is that text.
+proof fn lemma_same_text(e: Env, own: Map<Seq<char>, Seq<char>>, p: means::Test, a: Value, name: Seq<char>)
+    requires
+        p.op == means::Op::Eq,
+        p.convert is None,
+        taken(e, p.case) == opentide_semantics::words::Case::Exact,
+    ensures
+        compare(e, own, p, a, Value::Str(name)) is True <==> one(a) == Value::Str(name),
+{
+    let b = Value::Str(name);
+    let x = one(a);
+    assert(one(b) == b);
+    lemma_one_again(a);
+    assert(conversion(p.op, taken_if(e, p.convert)) is None);
+    assert(converted(None, x, b) == Some((x, b)));
+    assert(folded(opentide_semantics::words::Case::Exact, x) == x);
+    assert(folded(opentide_semantics::words::Case::Exact, b) == b);
+    assert(key(b) == Key::Str(name));
+    assert(key(x) == Key::Str(name) <==> x == b);
+}
+
+/// Whether an entry's `key` is the one asked for, as the test says it.
+proof fn lemma_keyed(w: World, p: means::Predicate, of: Term, key: Term, at: Scope, v: Value, name: Seq<char>)
+    requires
+        tests(p, of, Op::Eq(None), seq![key]),
+        worth(w, of, at, v),
+        worth(w, key, at, Value::Str(name)),
+    ensures
+        tells(
+            w,
+            p,
+            at,
+            exists|i: int| 0 <= i < listed(one(v)).len() && one(#[trigger] listed(one(v))[i])
+                == Value::Str(name),
+        ),
+{
+    let values = seq![Value::Str(name)];
+    assert forall|i: int| 0 <= i < 1 implies worth(w, #[trigger] seq![key][i], at, values[i]) && !(
+    values[i] is List) by {}
+    lemma_tests_tell(w, p, of, Op::Eq(None), seq![key], at, v, values);
+    let t = p->Test_0;
+    Case::Exact.lemma_reads();
+    let case = taken(w.env, t.case);
+    let all = listed(one(v));
+    assert(t.op == means::Op::Eq);
+    assert(case == opentide_semantics::words::Case::Exact);
+    assert forall|a: Value| #[trigger]
+        compare(w.env, w.module.tokenizers, plain(t.op, case), a, Value::Str(name)) is True <==> one(
+            a,
+        ) == Value::Str(name) by {
+        lemma_same_text(w.env, w.module.tokenizers, plain(t.op, case), a, name);
+    }
+    assert((exists|i: int, j: int|
+        0 <= i < all.len() && 0 <= j < values.len() && #[trigger] compare(
+            w.env,
+            w.module.tokenizers,
+            plain(t.op, case),
+            all[i],
+            values[j],
+        ) is True) <==> (exists|i: int| 0 <= i < all.len() && one(#[trigger] all[i]) == Value::Str(
+        name,
+    ))) by {
+        if exists|i: int| 0 <= i < all.len() && one(#[trigger] all[i]) == Value::Str(name) {
+            let i = choose|i: int| 0 <= i < all.len() && one(#[trigger] all[i]) == Value::Str(name);
+            assert(compare(w.env, w.module.tokenizers, plain(t.op, case), all[i], values[0]) is True);
+        }
+    }
+}
+
+/// What `list_filter` keeps is what its test holds for.
+proof fn lemma_chosen_are(items: Seq<Value>, keep: spec_fn(Value) -> bool)
+    ensures
+        chosen(items, Seq::new(items.len(), |i: int| Value::Bool(keep(items[i])))) == items.filter(
+            keep,
+        ),
+    decreases items.len(),
+{
+    let said = Seq::new(items.len(), |i: int| Value::Bool(keep(items[i])));
+    reveal_with_fuel(Seq::filter, 2);
+    reveal_with_fuel(chosen, 2);
+    if items.len() > 0 {
+        let before = items.drop_last();
+        assert(said.drop_last() =~= Seq::new(
+            before.len(),
+            |i: int| Value::Bool(keep(before[i])),
+        ));
+        lemma_chosen_are(before, keep);
+    }
+}
+
+/// A list's elements for which a test holds: `missing` of a `missing` list.
+proof fn lemma_kept(
+    w: World,
+    r: Term,
+    of: Term,
+    name: Seq<char>,
+    holds: Predicate,
+    at: Scope,
+    v: Value,
+    keep: spec_fn(Value) -> bool,
+)
+    requires
+        is_filtered(r, of, name, holds),
+        worth(w, of, at, v),
+        forall|i: int|
+            0 <= i < listed(v).len() ==> true_when(
+                w,
+                holds,
+                at.element(0, name, #[trigger] listed(v)[i]),
+                keep(listed(v)[i]),
+            ),
+    ensures
+        worth(
+            w,
+            r,
+            at,
+            if v is Missing {
+                Value::Missing
+            } else {
+                Value::List(listed(v).filter(keep))
+            },
+        ),
+{
+    let items = listed(v);
+    let made = if v is Missing {
+        Value::Missing
+    } else {
+        Value::List(items.filter(keep))
+    };
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        made,
+    ) by {
+        let (g, xs) = (x->Call_0, x->Call_1);
+        let p = g->condition;
+        lemma_arguments_give(w, seq![of], xs, at, seq![v]);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies applies(
+            w.env,
+            g,
+            seq![v],
+            false,
+            inner_of(w, g, here),
+        ) == Ok::<Value, Stop>(made) by {
+            let inner = inner_of(w, g, here);
+            reveal(applies);
+            reveal(function);
+            assert(seq![v][0] == v);
+            if v is Missing {
+                assert(some_missing(seq![v]));
+            } else {
+                let each_item = |i: int| inner(i, listed(v)[i]);
+                assert forall|i: int| 0 <= i < items.len() implies #[trigger] each_item(i) == Ok::<
+                    Value,
+                    Stop,
+                >(Value::Bool(keep(items[i]))) by {
+                    let there = at.element(0, name, items[i]);
+                    assert(true_when(w, holds, there, keep(items[i])));
+                    assert(tells(w, *p, there, keep(items[i])));
+                    reveal(tells);
+                    assert(alike(here.element(i as nat, name, items[i]), there));
+                }
+                lemma_each(items.len(), each_item);
+                if let Ok(of) = each_fate(items.len(), each_item) {
+                    assert forall|i: int| 0 <= i < of.len() implies of[i] == Value::Bool(
+                        keep(items[i]),
+                    ) by {
+                        assert(each_item(i) == Ok::<Value, Stop>(of[i]));
+                    }
+                    assert(of =~= Seq::new(items.len(), |i: int| Value::Bool(keep(items[i]))));
+                }
+                lemma_chosen_are(items, keep);
+                assert(!some_missing(seq![v]));
+            }
+        }
+        lemma_call_gives(w, g, xs, at, seq![v], made);
+    }
+}
+
+/// The entries of a list of labels with this key, of which `get` takes the
+/// first value: the meaning's `labelled`.
+proof fn lemma_label_value(v: Value, keep: spec_fn(Value) -> bool, key: Seq<char>)
+    requires
+        forall|e: Value| #[trigger] keep(e) == meaning::keyed_by(e, key),
+    ensures
+        ({
+            let kept = if v is Missing {
+                Value::Missing
+            } else {
+                Value::List(listed(v).filter(keep))
+            };
+            got_from(got_from(kept, Value::Str("value"@)), Value::Int(0)) == meaning::labelled(
+                v,
+                key,
+            )
+        }),
+{
+    reveal_strlit("value");
+    let by_key = |e: Value| meaning::keyed_by(e, key);
+    assert(keep =~= by_key);
+    let value = Value::Str("value"@);
+    if v is Missing {
+        assert(listed(v) =~= seq![Value::Missing]);
+        assert(!meaning::keyed_by(Value::Missing, key)) by {
+            lemma_nothing("key"@);
+            let keys = listed(one(get(Value::Missing, Value::Str("key"@))));
+            assert(keys =~= seq![Value::Missing]);
+        }
+        reveal_with_fuel(Seq::filter, 2);
+        assert(listed(v).filter(by_key) =~= Seq::<Value>::empty());
+        lemma_empty_get();
+        lemma_first_of(Value::Missing);
+    } else {
+        let found = listed(v).filter(keep);
+        lemma_gathers(Value::List(found), "value"@);
+        lemma_first_of(get(Value::List(found), value));
+    }
+}
+
+/// A field of no elements is nothing.
+proof fn lemma_empty_get()
+    ensures
+        get(Value::List(Seq::empty()), Value::Str("value"@)) == Value::Missing,
+{
+    let found = listed(Value::List(Seq::empty())).map_values(
+        |x: Value|
+            if one(x) is Map {
+                value_at(one(x)->Map_0, "value"@)
+            } else {
+                Value::Missing
+            },
+    );
+    assert(found =~= Seq::<Value>::empty());
+    let each = found.map_values(|v: Value| listed(v));
+    assert(each =~= Seq::<Seq<Value>>::empty());
+    reveal_with_fuel(Seq::filter, 2);
+    assert(each.flatten() =~= Seq::<Value>::empty());
+}
+
+/// What a field of a list gives is a list with nothing `missing` in it, or
+/// `missing`.
+proof fn lemma_gathers(of: Value, name: Seq<char>)
+    requires
+        of is List,
+    ensures
+        ({
+            let got = get(of, Value::Str(name));
+            got is Missing || (got is List && present(listed(got)) == got->List_0
+                && got->List_0.len() > 0)
+        }),
+{
+    let got = get(of, Value::Str(name));
+    if got is List {
+        let all = listed(of).map_values(
+            |x: Value|
+                if one(x) is Map {
+                    value_at(one(x)->Map_0, name)
+                } else {
+                    Value::Missing
+                },
+        ).map_values(|v: Value| listed(v)).flatten();
+        let keep = |v: Value| !(v is Missing);
+        assert(got->List_0 == all.filter(keep));
+        lemma_filtered_again(all, keep);
+        assert(present(got->List_0) =~= got->List_0);
+    }
+}
+
+proof fn lemma_filtered_again(of: Seq<Value>, keep: spec_fn(Value) -> bool)
+    ensures
+        of.filter(keep).filter(keep) == of.filter(keep),
+    decreases of.len(),
+{
+    reveal_with_fuel(Seq::filter, 2);
+    if of.len() > 0 {
+        lemma_filtered_again(of.drop_last(), keep);
+        let before = of.drop_last().filter(keep);
+        if keep(of.last()) {
+            assert(before.push(of.last()).drop_last() =~= before);
+        }
+    }
+}
+
+/// `get` of the number 0 takes the first of a gathered list.
+proof fn lemma_first_of(v: Value)
+    requires
+        v is Missing || (v is List && present(listed(v)) == v->List_0 && v->List_0.len() > 0),
+    ensures
+        got_from(v, Value::Int(0)) == meaning::first(v),
+{
+    assert(one(Value::Int(0)) == Value::Int(0));
+    if v is Missing {
+        assert(listed(v) =~= seq![Value::Missing]);
+        reveal_with_fuel(Seq::filter, 2);
+        assert(present(listed(v)) =~= Seq::<Value>::empty());
+    }
+}
+
+/// The first of some values, taken as `map access` takes it.
+proof fn lemma_first_is(v: Value)
+    ensures
+        got_from(Value::List(present(listed(v))), Value::Int(0)) == meaning::first(v),
+{
+    assert(one(Value::Int(0)) == Value::Int(0));
+}
+
+} // verus!
+/// `get` of two terms, placed.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, x: Scope, v: Value, k: Value|
+            #![trigger worth(w, base, x, v), worth(w, key, x, k)]
+            worth(w, base, x, v) && worth(w, key, x, k) ==> worth(w, r, x, got_from(v, k)),
+)]
+fn got(base: Term, key: Term, at: ByteSpan) -> Term {
+    proof_decl! { let ghost (b, k) = (base, key); }
+    let args = vec![base, key];
+    proof! { assert(args@ =~= seq![b, k]); }
+    let made = Term::call("get", args);
+    proof_decl! { let ghost unplaced = made; }
+    proof! { lemma_got(unplaced, b, k); }
+    let r = made.at(at, &[]);
+    proof! { lemma_placed(r, unplaced); }
+    r
+}
+
+/// The elements of a term's value as a list: one that is no list is one
+/// element.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, x: Scope, v: Value| #[trigger]
+            worth(w, of, x, v) ==> worth(w, r, x, Value::List(present(listed(v)))),
+)]
+fn as_list(of: Term, at: ByteSpan) -> Term {
+    proof_decl! { let ghost given = of; }
+    let args = vec![of];
+    proof! { assert(args@ =~= seq![given]); }
+    let made = Term::call("list_concat", args);
+    proof_decl! { let ghost unplaced = made; }
+    proof! { lemma_as_list(unplaced, given); }
+    let r = made.at(at, &[]);
+    proof! { lemma_placed(r, unplaced); }
+    r
+}
+
+/// The entries of a list of labels whose `key` is this one.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, x: Scope, v: Value| #[trigger]
+            worth(w, base, x, v) ==> worth(
+                w,
+                r,
+                x,
+                if v is Missing {
+                    Value::Missing
+                } else {
+                    Value::List(listed(v).filter(|e: Value| meaning::keyed_by(e, key@)))
+                },
+            ),
+)]
+fn entries_of(base: Term, key: &str, at: ByteSpan) -> Term {
+    let entry = Term::element("$label");
+    proof_decl! { let ghost element = entry; }
+    let word = Term::text("key");
+    proof_decl! { let ghost word_is = word; }
+    let of_key = got(entry, word, at);
+    let asked = Term::text(key);
+    proof_decl! { let ghost (of, asked_is) = (of_key, asked); }
+    let values = vec![asked];
+    proof! { assert(values@ =~= seq![asked_is]); }
+    let test = crate::index::test(of_key, Op::Eq(None), values);
+    proof_decl! { let ghost unplaced = test; }
+    let is_key = test.at(at, &[]);
+    proof_decl! { let ghost (holds, given) = (is_key, base); }
+    let args = vec![base];
+    proof! { assert(args@ =~= seq![given]); }
+    let first = Term::call("list_filter", args);
+    proof_decl! { let ghost first_is = first; }
+    let second = first.with("as", "$label");
+    proof_decl! { let ghost second_is = second; }
+    let third = second.with("where", is_key);
+    proof_decl! { let ghost third_is = third; }
+    let r = third.at(at, &[]);
+    proof! {
+        reveal_strlit("$label");
+        lemma_filtered_made(first_is, second_is, third_is, given, "$label"@, holds);
+        lemma_placed(r, third_is);
+        assert forall|w: World, x: Scope, v: Value| #[trigger] worth(w, given, x, v) implies worth(
+            w,
+            r,
+            x,
+            if v is Missing {
+                Value::Missing
+            } else {
+                Value::List(listed(v).filter(|e: Value| meaning::keyed_by(e, key@)))
+            },
+        ) by {
+            let keep = |e: Value| meaning::keyed_by(e, key@);
+            assert forall|i: int| 0 <= i < listed(v).len() implies true_when(
+                w,
+                holds,
+                x.element(0, "$label"@, #[trigger] listed(v)[i]),
+                keep(listed(v)[i]),
+            ) by {
+                let item = listed(v)[i];
+                let there = x.element(0, "$label"@, item);
+                assert(worth(w, element, there, item)) by {
+                    assert forall|t: means::Term| #[trigger] says_term(element.formal(), t) implies gives(
+                        w,
+                        t,
+                        there,
+                        item,
+                    ) by {
+                        lemma_plain_gives(w, t, there, item);
+                    }
+                }
+                reveal_strlit("key");
+                lemma_text_worth(w, word_is, there, "key"@);
+                lemma_text_worth(w, asked_is, there, key@);
+                let found = got_from(item, Value::Str("key"@));
+                assert(worth(w, of, there, found));
+                assert(found == get(item, Value::Str("key"@))) by {
+                    lemma_nothing("key"@);
+                }
+                assert forall|p: means::Predicate| #[trigger] says(holds.formal(), p) implies tells(
+                    w,
+                    p,
+                    there,
+                    keep(item),
+                ) by {
+                    lemma_dressed(holds.formal(), unplaced.formal(), p);
+                    lemma_keyed(w, p, of, asked_is, there, found, key@);
+                }
+            }
+            lemma_kept(w, third_is, given, "$label"@, holds, x, v, keep);
+        }
+    }
+    r
+}
+
 /// `get`, one step at a time.
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
+#[verus_spec(r =>
+    ensures
+        forall|w: World, x: Scope, v: Value| #[trigger]
+            worth(w, base, x, v) ==> worth(w, r, x, meaning::stepped(v, step_of(*step))),
+)]
 fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
-    let got = |base: Term, key: Term| call("get", vec![base, key]).at(at, &[]);
+    proof_decl! { let ghost given = base; }
     match step {
-        Step::Field { name, .. } => got(base, Term::text(name)),
+        Step::Field { name, .. } => {
+            let word = Term::text(name);
+            proof_decl! { let ghost word_is = word; }
+            let r = got(base, word, at);
+            proof! {
+                assert forall|w: World, x: Scope, v: Value| #[trigger] worth(w, given, x, v) implies worth(
+                    w,
+                    r,
+                    x,
+                    meaning::stepped(v, step_of(*step)),
+                ) by {
+                    lemma_text_worth(w, word_is, x, name@);
+                    lemma_nothing(name@);
+                    assert(got_from(v, Value::Str(name@)) == get(v, Value::Str(name@)));
+                }
+            }
+            r
+        }
         // As a list: a column with one message is that message, of which `get`
         // of a number would read a key.
         Step::Index(n) => {
-            let all = call("list_concat", vec![base]).at(at, &[]);
-            got(all, Term::constant(Constant::Int(*n)))
+            let number = Constant::Int(*n);
+            proof_decl! { let ghost of = number; }
+            let place = Term::constant(number);
+            proof_decl! { let ghost place_is = place; }
+            let all = as_list(base, at);
+            proof_decl! { let ghost all_is = all; }
+            let r = got(all, place, at);
+            proof! {
+                assert forall|w: World, x: Scope, v: Value| #[trigger] worth(w, given, x, v) implies worth(
+                    w,
+                    r,
+                    x,
+                    meaning::stepped(v, step_of(*step)),
+                ) by {
+                    lemma_constant_worth(w, of, place_is, x);
+                    assert(worth(w, all_is, x, Value::List(present(listed(v)))));
+                }
+            }
+            r
         }
         // "Map access refers to multiple values" under a repeated field, and
         // "will deterministic return the first value".
         Step::Key(key) => {
-            let all = call("list_concat", vec![got(base, Term::text(key))]).at(at, &[]);
-            got(all, Term::constant(Constant::Int(0)))
+            let word = Term::text(key);
+            proof_decl! { let ghost word_is = word; }
+            let found = got(base, word, at);
+            proof_decl! { let ghost found_is = found; }
+            let all = as_list(found, at);
+            proof_decl! { let ghost all_is = all; }
+            let number = Constant::Int(0);
+            proof_decl! { let ghost of = number; }
+            let place = Term::constant(number);
+            proof_decl! { let ghost place_is = place; }
+            let r = got(all, place, at);
+            proof! {
+                assert forall|w: World, x: Scope, v: Value| #[trigger] worth(w, given, x, v) implies worth(
+                    w,
+                    r,
+                    x,
+                    meaning::stepped(v, step_of(*step)),
+                ) by {
+                    let value = get(v, Value::Str(key@));
+                    lemma_text_worth(w, word_is, x, key@);
+                    lemma_nothing(key@);
+                    assert(got_from(v, Value::Str(key@)) == value);
+                    assert(worth(w, found_is, x, value));
+                    assert(worth(w, all_is, x, Value::List(present(listed(value)))));
+                    lemma_constant_worth(w, of, place_is, x);
+                    lemma_first_is(value);
+                }
+            }
+            r
         }
         Step::Label(key) => {
-            let entry = Term::element("$label");
-            let is_key = Predicate::test(
-                got(entry, Term::text("key")),
-                crate::form::Op::Eq(None),
-                vec![Term::text(key)],
-                Truth::False,
-            )
-            .at(at, &[]);
-            let entries = call("list_filter", vec![base])
-                .with("as", "$label")
-                .with("where", is_key)
-                .at(at, &[]);
-            got(
-                got(entries, Term::text("value")),
-                Term::constant(Constant::Int(0)),
-            )
+            let entries = entries_of(base, key, at);
+            proof_decl! { let ghost entries_is = entries; }
+            let word = Term::text("value");
+            proof_decl! { let ghost word_is = word; }
+            let values = got(entries, word, at);
+            proof_decl! { let ghost values_is = values; }
+            let number = Constant::Int(0);
+            proof_decl! { let ghost of = number; }
+            let place = Term::constant(number);
+            proof_decl! { let ghost place_is = place; }
+            let r = got(values, place, at);
+            proof! {
+                assert forall|w: World, x: Scope, v: Value| #[trigger] worth(w, given, x, v) implies worth(
+                    w,
+                    r,
+                    x,
+                    meaning::stepped(v, step_of(*step)),
+                ) by {
+                    let keep = |e: Value| meaning::keyed_by(e, key@);
+                    let kept = if v is Missing {
+                        Value::Missing
+                    } else {
+                        Value::List(listed(v).filter(keep))
+                    };
+                    assert(worth(w, entries_is, x, kept));
+                    reveal_strlit("value");
+                    lemma_text_worth(w, word_is, x, "value"@);
+                    assert(worth(w, values_is, x, got_from(kept, Value::Str("value"@))));
+                    lemma_constant_worth(w, of, place_is, x);
+                    lemma_label_value(v, keep, key@);
+                }
+            }
+            r
         }
     }
 }
 
+verus! {
+
+/// How many steps of a path are fields before the first that is none.
+pub(super) open spec fn plain_len(steps: Seq<meaning::Step>) -> nat
+    decreases steps.len(),
+{
+    if steps.len() > 0 && steps[0] is Field {
+        1 + plain_len(steps.drop_first())
+    } else {
+        0
+    }
+}
+
+/// The names of fields, gathered with `.` between them.
+pub(super) open spec fn gathered_names(steps: Seq<meaning::Step>) -> Seq<char>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Seq::empty()
+    } else {
+        meaning::dotted(gathered_names(steps.drop_last()), steps.last()->Field_0)
+    }
+}
+
+/// The column that has what stands under these names: of an element, or of the
+/// event.
+pub(super) open spec fn column_of(element: Option<Seq<char>>, names: Seq<char>) -> Seq<char> {
+    match element {
+        Some(element) => if names.len() == 0 {
+            element
+        } else {
+            element + seq!['.'] + names
+        },
+        None => names,
+    }
+}
+
+/// Whether the row's column for the fields a path starts with has what the
+/// meaning reads under those names in `v`.
+pub(super) open spec fn holds_column(
+    at: Scope,
+    element: Option<Seq<char>>,
+    steps: Seq<meaning::Step>,
+    v: Value,
+) -> bool {
+    let names = gathered_names(steps.take(plain_len(steps) as int));
+    one(column(Value::Map(at.row), column_of(element, names))) == meaning::at_name(v, names)
+}
+
+/// A value after each of these steps.
+pub(super) open spec fn reached(v: Value, steps: Seq<meaning::Step>) -> Value
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        v
+    } else {
+        meaning::stepped(reached(v, steps.drop_last()), steps.last())
+    }
+}
+
+/// The text of an element's name, where the path reads one.
+pub(super) open spec fn name_of(element: Option<&str>) -> Option<Seq<char>> {
+    match element {
+        Some(element) => Some(element@),
+        None => None,
+    }
+}
+
+proof fn lemma_plain_len(steps: Seq<meaning::Step>, n: nat)
+    requires
+        n <= steps.len(),
+        forall|i: int| 0 <= i < n ==> #[trigger] steps[i] is Field,
+        n < steps.len() ==> !(steps[n as int] is Field),
+    ensures
+        plain_len(steps) == n,
+    decreases n,
+{
+    if n > 0 {
+        assert forall|i: int| 0 <= i < n - 1 implies #[trigger] steps.drop_first()[i] is Field by {
+            assert(steps.drop_first()[i] == steps[i + 1]);
+        }
+        assert(steps[0] is Field);
+        lemma_plain_len(steps.drop_first(), (n - 1) as nat);
+    }
+}
+
+/// The names of fields are what the column is named by.
+proof fn lemma_names(steps: Seq<Step>)
+    requires
+        forall|i: int| 0 <= i < steps.len() ==> #[trigger] steps[i] is Field,
+    ensures
+        spelled_path(shapes(steps)) == gathered_names(steps_of(steps)),
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        assert(shapes(steps) =~= Seq::<meaning::Written>::empty());
+        assert(steps_of(steps) =~= Seq::<meaning::Step>::empty());
+    } else {
+        let before = steps.drop_last();
+        assert forall|i: int| 0 <= i < before.len() implies #[trigger] before[i] is Field by {
+            assert(before[i] == steps[i]);
+        }
+        lemma_names(before);
+        assert(shapes(steps).drop_last() =~= shapes(before));
+        assert(steps_of(steps).drop_last() =~= steps_of(before));
+        let last = steps.last();
+        assert(steps[steps.len() - 1] is Field);
+        assert(shapes(steps).last() == shape(last));
+        assert(steps_of(steps).last() == step_of(last));
+        assert(spelled_path(shapes(steps)) =~= gathered_names(steps_of(steps)));
+    }
+}
+
+/// Behind the first step that is no field, the meaning takes each step from the
+/// value before it.
+proof fn lemma_walked_tail(steps: Seq<meaning::Step>, v: Value, from: nat, i: nat)
+    requires
+        from <= i <= steps.len(),
+        forall|k: int| 0 <= k < steps.len() ==> !(#[trigger] steps[k] matches meaning::Step::Field(_, true)),
+    ensures
+        meaning::walked(v, Map::empty(), steps, i, Seq::empty(), true) == reached(
+            v,
+            steps.subrange(i as int, steps.len() as int),
+        ),
+    decreases steps.len() - i,
+{
+    let tail = steps.subrange(i as int, steps.len() as int);
+    if i == steps.len() {
+        assert(tail =~= Seq::<meaning::Step>::empty());
+    } else {
+        let next = meaning::stepped(v, steps[i as int]);
+        assert(!(steps[i as int] matches meaning::Step::Field(_, true)));
+        assert(meaning::walked(v, Map::empty(), steps, i, Seq::empty(), true) == meaning::walked(
+            next,
+            Map::empty(),
+            steps,
+            i + 1,
+            Seq::empty(),
+            true,
+        ));
+        lemma_walked_tail(steps, next, from, i + 1);
+        lemma_reached_front(v, tail);
+        assert(tail.drop_first() =~= steps.subrange(i + 1int, steps.len() as int));
+    }
+}
+
+/// The steps can be taken from the front as well.
+proof fn lemma_reached_front(v: Value, steps: Seq<meaning::Step>)
+    requires
+        steps.len() > 0,
+    ensures
+        reached(v, steps) == reached(meaning::stepped(v, steps[0]), steps.drop_first()),
+    decreases steps.len(),
+{
+    let next = meaning::stepped(v, steps[0]);
+    if steps.len() == 1 {
+        assert(steps.drop_last() =~= Seq::<meaning::Step>::empty());
+        assert(steps.drop_first() =~= Seq::<meaning::Step>::empty());
+    } else {
+        lemma_reached_front(v, steps.drop_last());
+        assert(steps.drop_last().drop_first() =~= steps.drop_first().drop_last());
+        assert(steps.drop_last()[0] == steps[0]);
+        assert(steps.drop_first().last() == steps.last());
+    }
+}
+
+/// A path with no list to unnest, whatever a copy picks: its fields are read by
+/// their gathered names, and every step behind them from the value before it.
+proof fn lemma_walked_head(steps: Seq<meaning::Step>, v: Value, n: nat, i: nat)
+    requires
+        i <= n <= steps.len(),
+        forall|k: int| 0 <= k < steps.len() ==> !(#[trigger] steps[k] matches meaning::Step::Field(_, true)),
+        forall|k: int| 0 <= k < n ==> #[trigger] steps[k] is Field,
+        n < steps.len() ==> !(steps[n as int] is Field),
+    ensures
+        meaning::walked(v, Map::empty(), steps, i, gathered_names(steps.take(i as int)), false)
+            == reached(
+            meaning::at_name(v, gathered_names(steps.take(n as int))),
+            steps.subrange(n as int, steps.len() as int),
+        ),
+    decreases n - i,
+{
+    let name = gathered_names(steps.take(i as int));
+    let tail = steps.subrange(n as int, steps.len() as int);
+    if i < n {
+        assert(steps[i as int] is Field);
+        assert(!(steps[i as int] matches meaning::Step::Field(_, true)));
+        assert(steps.take(i + 1int).drop_last() =~= steps.take(i as int));
+        assert(steps.take(i + 1int).last() == steps[i as int]);
+        lemma_walked_head(steps, v, n, i + 1);
+    } else if n == steps.len() {
+        assert(tail =~= Seq::<meaning::Step>::empty());
+    } else {
+        let next = meaning::stepped(meaning::at_name(v, name), steps[n as int]);
+        lemma_walked_tail(steps, next, n + 1, n + 1);
+        lemma_reached_front(meaning::at_name(v, name), tail);
+        assert(tail.drop_first() =~= steps.subrange(n + 1int, steps.len() as int));
+    }
+}
+
+} // verus!
 /// The value of `steps` read from a column that holds an element, or from the
 /// event's own columns.
+#[expect(clippy::too_many_lines, reason = "most of it is the proof")]
+#[verus_spec(r =>
+    ensures
+        forall|w: World, x: Scope, v: Value|
+            holds_column(x, name_of(element), steps_of(steps@), v) ==> #[trigger] worth(
+                w,
+                r,
+                x,
+                meaning::walked(
+                    v,
+                    Map::empty(),
+                    meaning::unrepeated(steps_of(steps@)),
+                    0,
+                    Seq::empty(),
+                    false,
+                ),
+            ),
+)]
 fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
-    let plain = steps
-        .iter()
-        .take_while(|s| matches!(s, Step::Field { .. }))
-        .count();
+    let mut plain = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            plain <= steps@.len(),
+            forall|k: int| 0 <= k < plain ==> #[trigger] steps@[k] is Field,
+        ensures
+            plain <= steps@.len(),
+            forall|k: int| 0 <= k < plain ==> #[trigger] steps@[k] is Field,
+            plain < steps@.len() ==> !(steps@[plain as int] is Field),
+        decreases steps@.len() - plain,
+    ))]
+    while plain < steps.len() {
+        if !matches!(steps[plain], Step::Field { .. }) {
+            break;
+        }
+        plain += 1;
+    }
     let (head, tail) = steps.split_at(plain);
     let name = written(head);
     let column = match element {
         Some(element) if name.is_empty() => element.to_owned(),
-        Some(element) => format!("{element}.{name}"),
+        Some(element) => {
+            let mut column = element.to_owned();
+            column.push('.');
+            column.push_str(&name);
+            column
+        }
         None => name,
     };
-    let mut value = Term::field(&column, None).at(at, &[]);
-    for step in tail {
-        value = step_into(value, step, at);
+    proof_decl! {
+        let ghost all = steps_of(steps@);
+        let ghost n = plain as int;
+        let ghost names = gathered_names(all.take(n));
+    }
+    proof! {
+        assert forall|k: int| 0 <= k < head@.len() implies #[trigger] head@[k] is Field by {
+            assert(head@[k] == steps@[k]);
+        }
+        lemma_names(head@);
+        assert(steps_of(head@) =~= all.take(n));
+        assert forall|k: int| 0 <= k < n implies #[trigger] all[k] is Field by {
+            assert(steps@[k] is Field);
+        }
+        lemma_plain_len(all, plain as nat);
+        reveal_strlit(".");
+        assert(column@ =~= column_of(name_of(element), names));
+        assert(all.subrange(n, n) =~= Seq::<meaning::Step>::empty());
+    }
+    let field = Term::field(&column, None);
+    proof_decl! { let ghost unplaced = field; }
+    let mut value = field.at(at, &[]);
+    proof! {
+        assert forall|w: World, x: Scope, v: Value|
+            holds_column(x, name_of(element), all, v) implies #[trigger] worth(
+            w,
+            value,
+            x,
+            reached(meaning::at_name(v, names), all.subrange(n, n)),
+        ) by {
+            assert(worth(w, unplaced, x, meaning::at_name(v, names))) by {
+                assert forall|t: means::Term| #[trigger] says_term(unplaced.formal(), t) implies gives(
+                    w,
+                    t,
+                    x,
+                    meaning::at_name(v, names),
+                ) by {
+                    lemma_plain_gives(w, t, x, meaning::at_name(v, names));
+                }
+            }
+            lemma_placed(value, unplaced);
+        }
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tail@.len(),
+            all == steps_of(steps@),
+            n + tail@.len() == steps@.len(),
+            0 <= n,
+            tail@ == steps@.subrange(n, steps@.len() as int),
+            forall|w: World, x: Scope, v: Value|
+                holds_column(x, name_of(element), all, v) ==> #[trigger] worth(
+                    w,
+                    value,
+                    x,
+                    reached(meaning::at_name(v, names), all.subrange(n, n + i)),
+                ),
+        decreases tail@.len() - i,
+    ))]
+    while i < tail.len() {
+        proof_decl! { let ghost before = value; }
+        value = step_into(value, &tail[i], at);
+        proof! {
+            let taken_so = all.subrange(n, n + i + 1);
+            assert(taken_so.drop_last() =~= all.subrange(n, n + i));
+            assert(taken_so.last() == step_of(tail@[i as int]));
+            assert forall|w: World, x: Scope, v: Value|
+                holds_column(x, name_of(element), all, v) implies #[trigger] worth(
+                w,
+                value,
+                x,
+                reached(meaning::at_name(v, names), all.subrange(n, n + i + 1)),
+            ) by {
+                assert(worth(w, before, x, reached(meaning::at_name(v, names), all.subrange(n, n + i))));
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        let flat = meaning::unrepeated(all);
+        assert(flat.len() == all.len());
+        assert forall|k: int| 0 <= k < flat.len() implies !(#[trigger] flat[k] matches meaning::Step::Field(_, true)) by {}
+        assert forall|k: int| 0 <= k < n implies #[trigger] flat[k] is Field by {
+            assert(all[k] is Field);
+        }
+        assert(n < flat.len() ==> !(flat[n] is Field)) by {
+            if n < flat.len() {
+                assert(!(steps@[n] is Field));
+            }
+        }
+        assert(gathered_names(flat.take(n)) == names) by {
+            lemma_unrepeated_names(all.take(n));
+            assert(flat.take(n) =~= meaning::unrepeated(all.take(n)));
+        }
+        assert(flat.take(0) =~= Seq::<meaning::Step>::empty());
+        assert forall|w: World, x: Scope, v: Value|
+            holds_column(x, name_of(element), all, v) implies #[trigger] worth(
+            w,
+            value,
+            x,
+            meaning::walked(v, Map::empty(), flat, 0, Seq::empty(), false),
+        ) by {
+            let start = meaning::at_name(v, names);
+            lemma_walked_head(flat, v, n as nat, 0);
+            lemma_reached_unrepeated(start, all.subrange(n, all.len() as int));
+            assert(flat.subrange(n, flat.len() as int) =~= meaning::unrepeated(
+                all.subrange(n, all.len() as int),
+            ));
+            assert(all.subrange(n, n + i) =~= all.subrange(n, all.len() as int));
+        }
     }
     value
 }
 
+verus! {
+
+/// Whether a field repeats is no part of its name.
+proof fn lemma_unrepeated_names(steps: Seq<meaning::Step>)
+    requires
+        forall|k: int| 0 <= k < steps.len() ==> #[trigger] steps[k] is Field,
+    ensures
+        gathered_names(meaning::unrepeated(steps)) == gathered_names(steps),
+    decreases steps.len(),
+{
+    let flat = meaning::unrepeated(steps);
+    if steps.len() > 0 {
+        let before = steps.drop_last();
+        assert forall|k: int| 0 <= k < before.len() implies #[trigger] before[k] is Field by {
+            assert(before[k] == steps[k]);
+        }
+        lemma_unrepeated_names(before);
+        assert(flat.drop_last() =~= meaning::unrepeated(before));
+        assert(steps[steps.len() - 1] is Field);
+        assert(flat.last()->Field_0 == steps.last()->Field_0);
+    }
+}
+
+/// Nor of what a step gives.
+proof fn lemma_reached_unrepeated(v: Value, steps: Seq<meaning::Step>)
+    ensures
+        reached(v, meaning::unrepeated(steps)) == reached(v, steps),
+    decreases steps.len(),
+{
+    let flat = meaning::unrepeated(steps);
+    if steps.len() > 0 {
+        assert(flat.drop_last() =~= meaning::unrepeated(steps.drop_last()));
+        lemma_reached_unrepeated(v, steps.drop_last());
+        let at = reached(v, steps.drop_last());
+        assert(meaning::stepped(at, flat.last()) == meaning::stepped(at, steps.last()));
+    } else {
+        assert(flat =~= steps);
+    }
+}
+
+} // verus!
 /// Where an input's rows come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Source {
