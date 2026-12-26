@@ -25,11 +25,10 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, Reading, all_within, bounded, field_name, open_name, other, picks, readings,
-    value_of, within,
+    self, Asked, Reading, all_within, bounded, field_name, other, picks, readings, value_of, within,
 };
 use super::number::{self, Operand};
-use super::place::{Lower, several, unknown, unknown_of};
+use super::place::{Lower, several, unknown_of};
 #[cfg(verus_keep_ghost)]
 use super::place::{each_when, formals};
 #[cfg(verus_keep_ghost)]
@@ -562,7 +561,7 @@ pub open spec fn column_within(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) 
 
 /// The same where one of the bounds is no number.
 spec fn of_texts(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
-    let nth = picks(q, open_name("range_of_text"@), 4);
+    let nth = picks(q, field_name("range_of_text"@, name), 4);
     read_within(
         q,
         name,
@@ -1161,7 +1160,7 @@ impl Lower<'_, '_> {
     )]
     fn by_range_of_text(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
         // Nothing says how such a bound compares.
-        let why = unknown("range_of_text");
+        let why = unknown_of("range_of_text", name);
         let as_text = self.within_all(name, bounds, Reads::Text, at);
         let as_number = self.within_all(name, bounds, Reads::Number, at);
         let each_as_text = self.within_all(name, bounds, Reads::AsText, at);

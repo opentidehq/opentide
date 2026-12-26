@@ -1146,7 +1146,7 @@ pub open spec fn facet_answers(q: Asked) -> int {
 pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Seq<Reading> {
     if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Other {
         // "Nothing says how a bound that is no number compares."
-        let nth = picks(q, open_name("range_of_text"@), 4);
+        let nth = picks(q, field_name("range_of_text"@, name), 4);
         if nth == 1 {
             seq![Reading::Number]
         } else if nth == 2 {

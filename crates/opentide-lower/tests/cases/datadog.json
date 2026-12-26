@@ -3749,7 +3749,7 @@
   ],
   "environment": {
    "open": {
-    "datadog:range_of_text": 0
+    "datadog:range_of_text:@port": 0
    }
   }
  },
@@ -3784,7 +3784,7 @@
   "ids": [],
   "environment": {
    "open": {
-    "datadog:range_of_text": 1
+    "datadog:range_of_text:@port": 1
    }
   }
  },
@@ -3822,7 +3822,7 @@
   ],
   "environment": {
    "open": {
-    "datadog:range_of_text": 2
+    "datadog:range_of_text:@port": 2
    }
   }
  },
@@ -3874,7 +3874,52 @@
   ],
   "environment": {
    "open": {
-    "datadog:range_of_text": 2
+    "datadog:range_of_text:@port": 2
+   }
+  }
+ },
+ {
+  "name": "each_field_compares_with_a_text_in_its_own_way",
+  "query": "@a:<abc -@b:<abc",
+  "covers": [
+   "operator::<",
+   "operator::-"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/facets/: a facet belongs to one attribute, so two may differ",
+  "events": [
+   {
+    "fields": {
+     "@a": 1,
+     "@b": 1
+    }
+   },
+   {
+    "fields": {
+     "@a": "1",
+     "@b": "1"
+    }
+   },
+   {
+    "fields": {
+     "@a": "zzz",
+     "@b": 1
+    }
+   },
+   {
+    "fields": {
+     "@b": 1
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text:@a": 2,
+    "datadog:range_of_text:@b": 1
    }
   }
  },
@@ -3927,7 +3972,7 @@
   ],
   "environment": {
    "open": {
-    "datadog:range_of_text": 3
+    "datadog:range_of_text:@port": 3
    }
   }
  },
@@ -3976,7 +4021,7 @@
   ],
   "environment": {
    "open": {
-    "datadog:range_of_text": 3
+    "datadog:range_of_text:@port": 3
    }
   }
  },
