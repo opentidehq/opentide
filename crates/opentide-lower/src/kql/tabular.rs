@@ -56,22 +56,18 @@ struct Split {
     now: String,
 }
 
-/// Those columns. A name that a leg has already, or another of them, gets a number.
+/// Those columns. A name that a leg has already, one of `before`, gets a number.
 fn by_type(all: &[(String, Vec<Type>)], before: &[String]) -> Vec<Split> {
-    let mut split: Vec<Split> = Vec::new();
-    for (of, types) in all.iter().filter(|(_, types)| types.len() > 1) {
-        for ty in types {
-            let now = fresh(&format!("{of}_{}", ty.name()), |name| {
-                before.iter().any(|n| n == name) || split.iter().any(|one| one.now == name)
-            });
-            split.push(Split {
-                of: of.clone(),
-                ty: *ty,
-                now,
-            });
-        }
-    }
-    split
+    let taken = |name: &str| before.iter().any(|n| n == name);
+    all.iter()
+        .filter(|(_, types)| types.len() > 1)
+        .flat_map(|(of, types)| types.iter().map(move |ty| (of, *ty)))
+        .map(|(of, ty)| Split {
+            of: of.clone(),
+            ty,
+            now: fresh(&format!("{of}_{}", ty.name()), taken),
+        })
+        .collect()
 }
 
 /// What a leg of a `union` sets, and what it then drops, for its columns to have
@@ -89,17 +85,11 @@ fn renamed_by_type(
             // `kind=inner` leaves it out.
             continue;
         }
-        let mut of_name = split.iter().filter(|one| one.of == was).peekable();
-        let to = if of_name.peek().is_none() {
-            was.to_owned()
-        } else if let Some(one) = of_name.find(|one| one.ty == *ty) {
-            one.now.clone()
-        } else {
-            // Of a type nobody knows, it has neither name.
-            format!("{was}_{}", ty.name())
-        };
-        if to != *now {
-            set.push((to, Term::field(now, None)));
+        // Of a type nobody knows, it keeps its name, which no text reads after.
+        let by_type = split.iter().find(|one| one.of == was && one.ty == *ty);
+        let to = by_type.map_or(was, |one| one.now.as_str());
+        if to != now {
+            set.push((to.to_owned(), Term::field(now, None)));
             gone.push(now.clone());
         }
     }
@@ -1596,8 +1586,6 @@ impl Kql<'_> {
                 types.len() == 1 && legs.iter().all(|(_, t)| has(t))
             });
         }
-        // The two columns of a name that no text of the query reads by either
-        // are those of two products' tables: said for those it can read.
         let split = by_type(&all, &before);
         for one in &split {
             // Who names `a` names the two that it becomes.
