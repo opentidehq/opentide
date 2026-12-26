@@ -1,0 +1,331 @@
+//! What the proof of a whole file needs beside the code: that what is said of the plans with names
+//! stays so when more are named, how the nodes that join them are read, and that one more plan
+//! keeps them all what their rules find.
+//!
+//! Only ghost code: a normal build has none of it.
+use opentide_semantics::canonical::{get, member};
+use opentide_semantics::json as formal;
+use opentide_semantics::module as means;
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
+
+use super::super::book::{
+    Named, find_from, is_called, is_lowered, is_of, raises, stand_for, stands_for,
+};
+use super::{all_lowered, named_of};
+use crate::form::{Boxed, Plan, Value as _};
+use crate::made::nodes::{
+    is_node, lemma_box_says, lemma_ref_says, lemma_union_says,
+};
+use crate::made::{each, lemma_under, says_plan};
+use crate::words::{BoxRows, Dialect};
+use opentide_sigma::rule::Document;
+
+verus! {
+
+/// The plans with names of more plans begin with those of fewer.
+pub(super) proof fn lemma_named_grows(
+    all: Seq<Document>,
+    had: Seq<(Text, formal::Json)>,
+    has: Seq<(Text, formal::Json)>,
+)
+    requires
+        had.is_prefix_of(has),
+    ensures
+        named_of(all, had).is_prefix_of(named_of(all, has)),
+{
+    assert(named_of(all, had) =~= named_of(all, has).take(had.len() as int));
+}
+
+/// What a word stands for, it stands for when more plans are named.
+pub(super) proof fn lemma_stands_wider(
+    all: Seq<Document>,
+    had: Named,
+    has: Named,
+    path: Seq<int>,
+    word: Text,
+    q: means::Plan,
+)
+    requires
+        had.is_prefix_of(has),
+        stands_for(all, had, path, word, q),
+    ensures
+        stands_for(all, has, path, word, q),
+{
+    if let Some(n) = find_from(all, word, 0) {
+        if exists|k: int|
+            0 <= k < had.len() && (#[trigger] had[k]).1 == n && q == (means::Plan::Ref {
+                plan: had[k].0,
+            }) {
+            let k = choose|k: int|
+                0 <= k < had.len() && (#[trigger] had[k]).1 == n && q == (means::Plan::Ref {
+                    plan: had[k].0,
+                });
+            assert(has[k] == had[k]);
+        }
+    }
+}
+
+/// What a rule finds, it finds when more plans are named.
+pub(super) proof fn lemma_lowered_wider(
+    all: Seq<Document>,
+    dialect: Dialect,
+    had: Named,
+    has: Named,
+    path: Seq<int>,
+    n: int,
+    inner: bool,
+    p: means::Plan,
+)
+    requires
+        had.is_prefix_of(has),
+        is_lowered(all, dialect, had, path, n, inner, p),
+    ensures
+        is_lowered(all, dialect, has, path, n, inner, p),
+{
+    if all[n].action is None {
+        if let opentide_sigma::rule::What::Correlation(of) = all[n].what {
+            let qs = choose|qs: Seq<means::Plan>| #[trigger]
+                stand_for(all, had, path, of, qs) && if super::super::correlated::has_meaning(
+                    super::super::book::rules_of(all),
+                    of,
+                ) {
+                    super::super::correlation::says::correlates(
+                        super::super::book::rules_of(all),
+                        of,
+                        inner,
+                        qs,
+                        p,
+                    )
+                } else {
+                    super::super::book::asks_over(p, qs)
+                };
+            assert forall|k: int| 0 <= k < qs.len() implies stands_for(
+                all,
+                has,
+                path,
+                of.rules@[k].text@,
+                #[trigger] qs[k],
+            ) by {
+                lemma_stands_wider(all, had, has, path, of.rules@[k].text@, qs[k]);
+            }
+            assert(stand_for(all, has, path, of, qs));
+            assert(is_of(all, has, path, of, inner, p));
+        }
+    }
+}
+
+/// What a rule raises, it raises when more plans are named.
+pub(super) proof fn lemma_raises_wider(
+    all: Seq<Document>,
+    dialect: Dialect,
+    had: Named,
+    has: Named,
+    n: int,
+    p: means::Plan,
+)
+    requires
+        had.is_prefix_of(has),
+        raises(all, dialect, had, n, p),
+    ensures
+        raises(all, dialect, has, n, p),
+{
+    match super::super::book::correlation_at(all, n) {
+        Some(of) if all[n].action is None && of.generate => {
+            let inputs = p->Union_inputs;
+            lemma_lowered_wider(all, dialect, had, has, seq![n], n, false, inputs[0]);
+            assert forall|k: int| 0 <= k < of.rules@.len() implies stands_for(
+                all,
+                has,
+                Seq::empty(),
+                (#[trigger] of.rules@[k]).text@,
+                inputs[k + 1],
+            ) by {
+                lemma_stands_wider(all, had, has, Seq::empty(), of.rules@[k].text@, inputs[k + 1]);
+            }
+        },
+        _ => {
+            lemma_lowered_wider(all, dialect, had, has, seq![n], n, false, p);
+        },
+    }
+}
+
+/// The rule that a name is of is one of them, and is no filter.
+pub(super) proof fn lemma_found(all: Seq<Document>, name: Text, from: nat)
+    ensures
+        find_from(all, name, from) matches Some(n) ==> from <= n < all.len() && is_called(
+            all[n],
+            name,
+        ),
+    decreases all.len() - from,
+{
+    if from < all.len() && !is_called(all[from as int], name) {
+        lemma_found(all, name, from + 1);
+    }
+}
+
+/// The plan of one more rule, made of those there are, keeps each what its rule finds.
+pub(super) proof fn lemma_one_more_plan(
+    all: Seq<Document>,
+    dialect: Dialect,
+    plans: Seq<(Text, formal::Json)>,
+    name: Text,
+    plan: formal::Json,
+    word: Text,
+    n: int,
+    path: Seq<int>,
+)
+    requires
+        all_lowered(all, dialect, plans),
+        name == "rule::"@ + word,
+        find_from(all, word, 0) == Some(n),
+        forall|k: int| 0 <= k < plans.len() ==> (#[trigger] named_of(all, plans)[k]).1 != n,
+        forall|p: means::Plan| #[trigger]
+            says_plan(plan, p) ==> is_lowered(
+                all,
+                dialect,
+                named_of(all, plans),
+                path,
+                n,
+                true,
+                p,
+            ),
+    ensures
+        all_lowered(all, dialect, plans.push((name, plan))),
+        named_of(all, plans.push((name, plan))) == named_of(all, plans).push((name, n)),
+{
+    reveal_strlit("rule::");
+    lemma_found(all, word, 0);
+    assert(name.skip("rule::"@.len() as int) =~= word);
+    assert(name.take("rule::"@.len() as int) =~= "rule::"@);
+    let has = plans.push((name, plan));
+    let (before, named) = (named_of(all, plans), named_of(all, has));
+    assert(named =~= before.push((name, n)));
+    assert forall|i: int, j: int| 0 <= i < j < named.len() implies (#[trigger] named[i]).0 != (
+    #[trigger] named[j]).0 && named[i].1 != named[j].1 by {
+        assert(named[i] == before[i]);
+        if j == plans.len() {
+            assert(before[i].1 != n);
+            // The same name would be of the same rule.
+            assert(before[i].0 == name ==> before[i].1 == n);
+        } else {
+            assert(named[j] == before[j]);
+        }
+    }
+    assert forall|k: int| 0 <= k < named.len() implies {
+        &&& (#[trigger] has[k]).0.len() >= "rule::"@.len()
+        &&& has[k].0.take("rule::"@.len() as int) == "rule::"@
+        &&& 0 <= named[k].1 < all.len()
+        &&& forall|p: means::Plan| #[trigger]
+            says_plan(has[k].1, p) ==> exists|path: Seq<int>| #[trigger]
+                is_lowered(all, dialect, named.take(k), path, named[k].1, true, p)
+    } by {
+        if k < plans.len() {
+            assert(has[k] == plans[k]);
+            assert(named[k] == before[k]);
+            assert(named.take(k) =~= before.take(k));
+        } else {
+            assert(named.take(k) =~= before);
+            assert forall|p: means::Plan| #[trigger] says_plan(has[k].1, p) implies exists|
+                way: Seq<int>,
+            | #[trigger] is_lowered(all, dialect, named.take(k), way, named[k].1, true, p) by {
+                assert(is_lowered(all, dialect, named.take(k), path, named[k].1, true, p));
+            }
+        }
+    }
+}
+
+/// A `ref` to a plan is read as one.
+pub(super) proof fn lemma_ref_read(j: formal::Json, name: Text, p: means::Plan)
+    requires
+        says_plan(j, p),
+        is_node(j, "ref"@, seq![("plan"@, formal::Json::Str(name))]),
+    ensures
+        p == (means::Plan::Ref { plan: name }),
+{
+    reveal_strlit("node");
+    reveal_strlit("plan");
+    let all = seq![("node"@, formal::Json::Str("ref"@))] + seq![("plan"@, formal::Json::Str(name))];
+    lemma_under(all, "node"@, 0);
+    lemma_under(all, "plan"@, 1);
+    lemma_ref_says(j, p);
+}
+
+/// A `union` of some plans, also of one, is read as their rows together.
+pub(super) proof fn lemma_union_read(j: formal::Json, parts: Seq<Plan>, p: means::Plan)
+    requires
+        says_plan(j, p),
+        is_node(j, "union"@, seq![("inputs"@, each(parts))]),
+    ensures
+        p matches means::Plan::Union { inputs, tag } && tag is None && inputs.len() == parts.len()
+            && forall|i: int|
+            0 <= i < parts.len() ==> says_plan(parts[i].formal(), #[trigger] inputs[i]),
+{
+    reveal_strlit("node");
+    reveal_strlit("inputs");
+    reveal_strlit("tag");
+    let all = seq![("node"@, formal::Json::Str("union"@))] + seq![("inputs"@, each(parts))];
+    lemma_under(all, "node"@, 0);
+    lemma_under(all, "inputs"@, 1);
+    lemma_under(all, "tag"@, -1);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "inputs"@) == member(all, "inputs"@));
+    assert(get(j, "tag"@) == member(all, "tag"@));
+    lemma_union_says(j, p);
+    let inputs = p->Union_inputs;
+    let written = each(parts)->List_0;
+    assert forall|i: int| 0 <= i < parts.len() implies says_plan(
+        parts[i].formal(),
+        #[trigger] inputs[i],
+    ) by {
+        assert(written[i] == parts[i].formal());
+    }
+}
+
+/// A box over some plans, with nothing else said of it, is read as its call over them.
+pub(in crate::sigma) proof fn lemma_box_over(
+    of: Boxed,
+    parts: Seq<Plan>,
+    j: formal::Json,
+    p: means::Plan,
+)
+    requires
+        of.reads is None,
+        of.same_answer is None,
+        of.on_failure is None,
+        says_plan(j, p),
+        is_node(
+            j,
+            "box"@,
+            of.says().insert(1, ("inputs"@, each(parts))).push(("rows"@, BoxRows::Any.formal())),
+        ),
+    ensures
+        p matches means::Plan::Opaque { inputs, .. } && inputs.len() == parts.len() && forall|
+            i: int,
+        |
+            0 <= i < parts.len() ==> says_plan(parts[i].formal(), #[trigger] inputs[i]),
+{
+    reveal_strlit("node");
+    reveal_strlit("box");
+    reveal_strlit("inputs");
+    reveal_strlit("args");
+    reveal_strlit("why");
+    reveal_strlit("rows");
+    let list = of.says().insert(1, ("inputs"@, each(parts))).push(("rows"@, BoxRows::Any.formal()));
+    assert(list + Seq::empty() =~= list);
+    lemma_box_says(of, each(parts), BoxRows::Any.formal(), None, j, p);
+    let all = seq![("node"@, formal::Json::Str("box"@))] + list;
+    assert(of.says().len() == 3);
+    lemma_under(all, "inputs"@, 2);
+    assert(get(j, "inputs"@) == member(all, "inputs"@));
+    let inputs = p->Opaque_inputs;
+    let written = each(parts)->List_0;
+    assert forall|i: int| 0 <= i < parts.len() implies says_plan(
+        parts[i].formal(),
+        #[trigger] inputs[i],
+    ) by {
+        assert(written[i] == parts[i].formal());
+    }
+}
+
+} // verus!

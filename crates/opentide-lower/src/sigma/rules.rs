@@ -3,19 +3,19 @@
 //!
 //! What is proved: the module is the one that `book` says, whatever the rules are and however the
 //! correlations name each other.
+use opentide_core::ByteSpan;
 use opentide_sigma::rule::{Document, File, What, Word};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+pub(super) mod read;
+
+#[cfg(verus_keep_ghost)]
 use super::book::{
-    Named, all_documents, asks_over, deep, find_from, is_book, is_lowered, is_path, raises,
-    rules_of, stand_for, stands_for,
+    Named, all_documents, deep, find_from, is_a_question, is_book, is_lowered, is_path, raises,
+    stands_for,
 };
-#[cfg(verus_keep_ghost)]
-use super::correlated::has_meaning;
 use super::correlation;
-#[cfg(verus_keep_ghost)]
-use super::correlation::says::correlates;
 use super::detection::{self, Added};
 #[cfg(verus_keep_ghost)]
 use super::detection::{bare, is_file};
@@ -37,6 +37,11 @@ use opentide_semantics::json as formal;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use read::{
+    lemma_found, lemma_lowered_wider, lemma_named_grows, lemma_one_more_plan, lemma_raises_wider,
+    lemma_ref_read, lemma_stands_wider, lemma_union_read,
+};
 
 /// How many correlations may name one another in a chain. Past it, the next is a box.
 #[verus_verify]
@@ -89,7 +94,7 @@ pub(super) open spec fn all_lowered(
             && named[i].1 != named[j].1
     &&& forall|k: int|
         0 <= k < named.len() ==> {
-            &&& (#[trigger] plans[k]).0.len() > "rule::"@.len()
+            &&& (#[trigger] plans[k]).0.len() >= "rule::"@.len()
             &&& plans[k].0.take("rule::"@.len() as int) == "rule::"@
             &&& 0 <= named[k].1 < all.len()
             &&& forall|p: means::Plan| #[trigger]
@@ -155,6 +160,34 @@ pub(super) open spec fn may_name(all: Seq<Document>, path: Seq<int>, word: Text)
         path.last(),
         n,
     ))
+}
+
+/// A rule that the last of a path names can be put to it.
+proof fn lemma_path_on(all: Seq<Document>, path: Seq<int>, word: Text, n: int)
+    requires
+        is_path(all, path),
+        may_name(all, path, word),
+        find_from(all, word, 0) == Some(n),
+    ensures
+        is_path(all, path.push(n)),
+{
+    lemma_found(all, word, 0);
+    let on = path.push(n);
+    assert forall|i: int| 0 <= i < on.len() implies 0 <= #[trigger] on[i] < all.len() by {
+        if i < path.len() {
+            assert(on[i] == path[i]);
+        }
+    }
+    assert forall|i: int| #![trigger on[i]] 0 <= i && i + 1 < on.len() implies super::book::names(
+        all,
+        on[i],
+        on[i + 1],
+    ) by {
+        assert(on[i] == path[i]);
+        if i + 1 < path.len() {
+            assert(on[i + 1] == path[i + 1]);
+        }
+    }
 }
 
 /// Whether a session has what it had, and perhaps more plans; the rules are the same.
@@ -223,7 +256,6 @@ pub(super) fn file(
 
 #[verus_verify]
 impl<'r> Rules<'r> {
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             super::book::filters_among(names.documents()) == bare(filters@),
@@ -235,14 +267,19 @@ impl<'r> Rules<'r> {
             r.by_names() == *names,
     )]
     fn new(names: &'r Names<'r>, filters: &'r [Added<'r>], dialect: Dialect) -> Self {
-        Self {
+        let r = Self {
             dialect,
             filters,
             names,
             plans: names_none(names.len()),
             open: Vec::new(),
             used: vec![false; names.len()],
+        };
+        proof! {
+            assert(r.path() =~= Seq::<int>::empty());
+            assert(named_of(r.documents(), Seq::empty()) =~= Seq::empty());
         }
+        r
     }
 
     /// The documents, by their names.
@@ -255,7 +292,6 @@ impl<'r> Rules<'r> {
     }
 
     /// The rows a rule of the file raises, with those of the rules it says raise theirs too.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             old(self).knows(old(session).named()),
@@ -275,7 +311,9 @@ impl<'r> Rules<'r> {
                 ),
     )]
     fn alerts(&mut self, session: &mut Session<'_>, n: usize) -> Plan {
+        proof_decl! { let ghost (was, had) = (*self, session.named()); }
         let plan = self.rows(session, n, false);
+        proof! { assert(was.path().push(n as int) =~= seq![n as int]); }
         let Some((document, _)) = self.names.document(n) else {
             return plan;
         };
@@ -286,14 +324,110 @@ impl<'r> Rules<'r> {
             return plan;
         }
         let mut all = vec![plan];
-        for word in &of.rules {
-            all.push(self.reference(session, word));
+        let mut k = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= of.rules@.len(),
+                goes_on(was, had, *self, session.named()),
+                was.path() == Seq::<int>::empty(),
+                all@.len() == k + 1,
+                forall|p: means::Plan| #[trigger]
+                    says_plan(all@[0].formal(), p) ==> is_lowered(
+                        self.documents(),
+                        self.regexes(),
+                        named_of(self.documents(), session.named()),
+                        seq![n as int],
+                        n as int,
+                        false,
+                        p,
+                    ),
+                forall|i: int, q: means::Plan|
+                    0 <= i < k && #[trigger] says_plan(all@[i + 1].formal(), q) ==> stands_for(
+                        self.documents(),
+                        named_of(self.documents(), session.named()),
+                        Seq::empty(),
+                        of.rules@[i].text@,
+                        q,
+                    ),
+            decreases of.rules@.len() - k,
+        ))]
+        while k < of.rules.len() {
+            proof_decl! {
+                let ghost (here, so_far, parts) = (*self, session.named(), all@);
+            }
+            all.push(self.reference(session, &of.rules[k]));
+            proof! {
+                let docs = self.documents();
+                let (less, more) = (named_of(docs, so_far), named_of(docs, session.named()));
+                lemma_named_grows(docs, so_far, session.named());
+                assert(all@[0] == parts[0]);
+                assert forall|p: means::Plan| #[trigger]
+                    says_plan(all@[0].formal(), p) implies is_lowered(
+                    docs,
+                    self.regexes(),
+                    more,
+                    seq![n as int],
+                    n as int,
+                    false,
+                    p,
+                ) by {
+                    lemma_lowered_wider(
+                        docs,
+                        self.regexes(),
+                        less,
+                        more,
+                        seq![n as int],
+                        n as int,
+                        false,
+                        p,
+                    );
+                }
+                assert forall|i: int, q: means::Plan|
+                    0 <= i < k + 1 && #[trigger] says_plan(all@[i + 1].formal(), q) implies stands_for(
+                    docs,
+                    more,
+                    Seq::empty(),
+                    of.rules@[i].text@,
+                    q,
+                ) by {
+                    if i < k {
+                        assert(all@[i + 1] == parts[i + 1]);
+                        lemma_stands_wider(docs, less, more, Seq::empty(), of.rules@[i].text@, q);
+                    }
+                }
+            }
+            k += 1;
         }
-        Plan::union(all)
+        proof_decl! { let ghost parts = all@; }
+        let r = Plan::union(all);
+        proof! {
+            let docs = self.documents();
+            let named = named_of(docs, session.named());
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies raises(
+                docs,
+                self.regexes(),
+                named,
+                n as int,
+                p,
+            ) by {
+                lemma_union_read(r.formal(), parts, p);
+                let inputs = p->Union_inputs;
+                assert(says_plan(parts[0].formal(), inputs[0]));
+                assert forall|i: int| 0 <= i < of.rules@.len() implies stands_for(
+                    docs,
+                    named,
+                    Seq::empty(),
+                    (#[trigger] of.rules@[i]).text@,
+                    inputs[i + 1],
+                ) by {
+                    assert(says_plan(parts[i + 1].formal(), inputs[i + 1]));
+                }
+            }
+        }
+        r
     }
 
     /// The rows of a rule; `inner` where another one names it.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             old(self).knows(old(session).named()),
@@ -316,16 +450,19 @@ impl<'r> Rules<'r> {
                 ),
             // A rule that is being lowered gets no plan of its own meanwhile.
             final(self).has(n as int) == old(self).has(n as int),
+        decreases deep() + 2 - old(self).path().len(), 0int,
     )]
     fn rows(&mut self, session: &mut Session<'_>, n: usize, inner: bool) -> Plan {
         let Some((document, _)) = self.names.document(n) else {
             return everything();
         };
+        proof_decl! { let ghost (was, had) = (*self, session.named()); }
         self.used[n] = true;
         if let Some(action) = &document.action {
             // A collection of Sigma 1: what its documents have in common is not in each.
-            let name = format!("action: {}", action.text);
-            return boxed(session, &name, Why::Unsupported, everything(), document.at);
+            let mut name = "action: ".to_owned();
+            name.push_str(&action.text);
+            return question(session, &name, Why::Unsupported, document.at);
         }
         match &document.what {
             What::Detection(of) => {
@@ -333,8 +470,29 @@ impl<'r> Rules<'r> {
             }
             What::Correlation(of) => {
                 self.open.push(n);
+                proof_decl! { let ghost here = *self; }
+                proof! {
+                    assert(here.path() =~= was.path().push(n as int));
+                    assert(here.path()[was.path().len() as int] == n);
+                    assert(here.knows(had));
+                }
                 let plan = correlation::lower(self, session, of, inner);
+                proof_decl! { let ghost after = *self; }
                 self.open.pop();
+                proof! {
+                    assert(after.path() == here.path());
+                    assert(self.path() =~= after.path().drop_last());
+                    assert(here.path().drop_last() =~= was.path());
+                    assert(here.path().contains(n as int));
+                    assert forall|m: int| #[trigger] was.path().contains(m) implies self.has(m)
+                        == was.has(m) by {
+                        let i = choose|i: int| 0 <= i < was.path().len() && was.path()[i] == m;
+                        assert(here.path()[i] == m);
+                        assert(here.path().contains(m));
+                        assert(after.has(m) == here.has(m));
+                    }
+                    assert(self.knows(session.named()));
+                }
                 plan
             }
             What::Filter(_) => everything(),
@@ -342,7 +500,6 @@ impl<'r> Rules<'r> {
     }
 
     /// The rows of a rule that another one names.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             old(self).knows(old(session).named()),
@@ -357,39 +514,159 @@ impl<'r> Rules<'r> {
                     word.text@,
                     p,
                 ),
+        decreases deep() + 2 - old(self).path().len(), 1int,
     )]
     pub(super) fn reference(&mut self, session: &mut Session<'_>, word: &Word) -> Plan {
+        proof_decl! { let ghost (was, had) = (*self, session.named()); }
         let mut name = "rule::".to_owned();
         name.push_str(&word.text);
         let found = self.names.find(&word.text);
         let n = match found {
             Some(n) if !self.open.contains(&n) && self.open.len() <= DEEP => n,
-            Some(_) => return boxed(session, &name, Why::Unsupported, everything(), word.at),
-            None => return boxed(session, &name, Why::Unresolved, everything(), word.at),
+            _ => {
+                // The rule names itself by way of others or is too deep, or no rule has the name.
+                let why = if found.is_some() {
+                    Why::Unsupported
+                } else {
+                    Why::Unresolved
+                };
+                let r = question(session, &name, why, word.at);
+                proof! {
+                    if let Some(n) = found {
+                        if self.open@.len() <= DEEP {
+                            assert(self.open@.contains(n));
+                            let i = choose|i: int| 0 <= i < self.open@.len() && self.open@[i] == n;
+                            assert(self.path()[i] == n);
+                            assert(self.path().contains(n as int));
+                        }
+                    }
+                }
+                return r;
+            }
         };
+        proof! {
+            lemma_found(self.documents(), word.text@, 0);
+            assert(!was.path().contains(n as int)) by {
+                if was.path().contains(n as int) {
+                    let i = choose|i: int| 0 <= i < was.path().len() && was.path()[i] == n;
+                    assert(self.open@[i] == n);
+                }
+            }
+        }
         if let Some(plan) = &self.plans[n] {
-            return Plan::named(plan);
+            let r = Plan::named(plan);
+            proof! {
+                let docs = self.documents();
+                let named = named_of(docs, had);
+                let k = choose|k: int| 0 <= k < named.len() && #[trigger] named[k] == (plan@, n as int);
+                assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies stands_for(
+                    docs,
+                    named,
+                    self.path(),
+                    word.text@,
+                    p,
+                ) by {
+                    lemma_ref_read(r.formal(), plan@, p);
+                    assert(named[k].1 == n);
+                }
+            }
+            return r;
         }
         // Several places may read the plan, so it is in no expansion but that of its own file.
         let call = session.place(word.at);
         let around = session.step_out(0);
-        let file = self.names.document(n).and_then(|(_, file)| file);
+        let file = match self.names.document(n) {
+            Some((_, file)) => file,
+            None => None,
+        };
         if let Some(file) = file {
             session.enter(&name, call, file);
             session.used(name.clone());
+        }
+        proof! {
+            // Nothing names the rule yet, so it is not among those being lowered.
+            assert(is_path(self.documents(), self.path().push(n as int))) by {
+                lemma_path_on(self.documents(), self.path(), word.text@, n as int);
+            }
         }
         let plan = self.rows(session, n, true);
         if file.is_some() {
             session.leave();
         }
         session.step_in(around);
+        proof_decl! { let ghost (here, so_far, made) = (*self, session.named(), plan.formal()); }
         self.plans[n] = Some(name.clone());
-        session.plan(&name, plan, false)
+        let r = session.plan(&name, plan, false);
+        proof! {
+            let docs = self.documents();
+            let (before, after) = (named_of(docs, so_far), named_of(docs, session.named()));
+            assert(!here.has(n as int));
+            assert forall|k: int| 0 <= k < so_far.len() implies (#[trigger] before[k]).1 != n by {
+                assert(here.plans@[n as int] is None);
+            }
+            lemma_one_more_plan(
+                docs,
+                self.dialect,
+                so_far,
+                name@,
+                made,
+                word.text@,
+                n as int,
+                was.path().push(n as int),
+            );
+            let last = before.len() as int;
+            assert(after[last] == (name@, n as int));
+            assert(before.is_prefix_of(after));
+            assert forall|m: int| 0 <= m < self.plans@.len() implies match #[trigger] self.plans@[m] {
+                Some(of) => exists|k: int| 0 <= k < after.len() && #[trigger] after[k] == (of@, m),
+                None => forall|k: int| 0 <= k < after.len() ==> (#[trigger] after[k]).1 != m,
+            } by {
+                if m != n {
+                    assert(self.plans@[m] == here.plans@[m]);
+                    match here.plans@[m] {
+                        Some(of) => {
+                            let k = choose|k: int|
+                                0 <= k < before.len() && #[trigger] before[k] == (of@, m);
+                            assert(after[k] == before[k]);
+                        },
+                        None => {
+                            assert forall|k: int| 0 <= k < after.len() implies (
+                            #[trigger] after[k]).1 != m by {
+                                if k < last {
+                                    assert(after[k] == before[k]);
+                                }
+                            }
+                        },
+                    }
+                }
+            }
+            assert(self.knows(session.named()));
+            assert forall|m: int| #[trigger] was.path().contains(m) implies self.has(m) == was.has(m) by {
+                assert(here.has(m) == was.has(m));
+                assert(m != n);
+            }
+            assert(had.is_prefix_of(session.named()));
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies stands_for(
+                docs,
+                after,
+                self.path(),
+                word.text@,
+                p,
+            ) by {
+                lemma_ref_read(r.formal(), name@, p);
+                assert(after[last].1 == n);
+            }
+        }
+        r
     }
 
     /// Says of each rule of the file that is not in the module why.
     // unproved(pending #5454)
     #[verus_verify(external_body)]
+    #[verus_spec(
+        ensures
+            final(session).named() == old(session).named(),
+    )]
     fn leave_out_unused(&self, session: &mut Session<'_>, own: &[Document]) {
         let mut used = Vec::new();
         for n in 0..self.names.len() {
@@ -409,8 +686,58 @@ impl<'r> Rules<'r> {
 }
 
 /// No name for any of so many documents.
+#[verus_spec(r =>
+    ensures
+        r@.len() == n,
+        forall|i: int| 0 <= i < n ==> (#[trigger] r@[i]) is None,
+)]
 fn names_none(n: usize) -> Vec<Option<String>> {
     let mut all = Vec::with_capacity(n);
-    all.resize(n, None);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@.len() <= n,
+            forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i]) is None,
+        decreases n - all@.len(),
+    ))]
+    while all.len() < n {
+        all.push(None);
+    }
+    all
+}
+
+/// A question to the product in place of the rows of a rule, about every event.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> is_a_question(p),
+)]
+pub(super) fn question(session: &Session<'_>, name: &str, why: Why, at: ByteSpan) -> Plan {
+    let all = everything();
+    proof_decl! { let ghost of = all.formal(); }
+    let r = boxed(session, name, why, all, at);
+    proof! {
+        assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies is_a_question(
+            p,
+        ) by {
+            let events = p->Filter_input;
+            assert(says_plan(of, *events));
+        }
+    }
+    r
+}
+
+/// Each of some documents.
+#[verus_spec]
+fn each_of(documents: &[Document]) -> Vec<&Document> {
+    let mut all = Vec::with_capacity(documents.len());
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= documents@.len(),
+        decreases documents@.len() - n,
+    ))]
+    while n < documents.len() {
+        all.push(&documents[n]);
+        n += 1;
+    }
     all
 }

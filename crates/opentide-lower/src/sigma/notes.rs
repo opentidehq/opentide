@@ -5,6 +5,7 @@
 
 use opentide_core::ByteSpan;
 use opentide_sigma::rule::{Condition, Document, Expr, Of, Search, What};
+use vstd::prelude::*;
 
 use super::detection::{Added, for_rule, is_for, too_many};
 use super::search::{DEEP, first, reached};
@@ -102,6 +103,11 @@ fn place(of: &Of) -> ByteSpan {
 /// Says what the module of some rules leaves out and why, and which filters of the context it
 /// reads. `own` is the file's documents; a rule of another file is told in its own.
 // unproved(pending #5454)
+#[verus_verify(external_body)]
+#[verus_spec(
+    ensures
+        final(session).named() == old(session).named(),
+)]
 pub(super) fn tell_left_out(
     session: &mut Session<'_>,
     own: &[Document],
