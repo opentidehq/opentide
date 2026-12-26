@@ -2,44 +2,35 @@
 //!
 //! A STAR custom rule's body (`s1ql`, [`lower`]) is one filter over single
 //! events: `PowerQuery`'s initial filter. A hunt (`powerquery`,
-//! [`lower_search`]) is that filter and `| command` stages. Both read the same
-//! tree and share the filter's expressions (`expr`), and each has a profile of
-//! its own, which `data/catalogs/s1ql/mir/` writes.
+//! [`lower_search`]) is that filter and `| command` stages. Both are read into plain
+//! data (`opentide_s1ql::reading` and `opentide_s1ql::hunt`), share the lowering of
+//! an expression (`filter`), and each has a profile of its own, which
+//! `data/catalogs/s1ql/mir/` writes.
 //!
 //! What is proved: the module of a rule body's filter (`alerting`) gives an event
 //! exactly when the filter holds for it, as `meaning` defines that, where the module
-//! is the draft as it was made. The rest is driven from `rowan` trees, and what it
-//! gives is what `crate::seal`, which is proved, lets through.
+//! is the draft as it was made. The stages of a hunt (`powerquery`) are not, and
+//! what they give is what `crate::seal`, which is proved, lets through.
 
-mod arithmetic;
-mod arrays;
-mod call;
 mod calls;
-mod combine;
-mod compare;
 mod compared;
-mod expr;
 mod filter;
-mod group;
 mod kind;
 mod lists;
-mod literal;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod never;
 mod numbers;
-mod parse;
-mod pipeline;
+mod outline;
 mod place;
 mod powerquery;
 mod shared;
 
 use std::sync::LazyLock;
 
-use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
-use opentide_s1ql::reading::{self, Against, Form, Literal, Part, Says, Sign};
-use opentide_s1ql::{SyntaxKind, SyntaxNode, ast};
+use opentide_s1ql::reading::{self, Against, Literal, Part, Says};
+use opentide_s1ql::ast;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::member;
 #[cfg(verus_keep_ghost)]
@@ -62,7 +53,6 @@ use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_dressed_plan, module_says, says_plan};
 use crate::profile::{Profile, Wrong};
-use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{lemma_filter_within, within};
@@ -71,10 +61,10 @@ use crate::told::{kept, tells, true_when};
 #[cfg(verus_keep_ghost)]
 use crate::words::Clock;
 
-use expr::{Lower, spanned, strip};
 #[cfg(verus_keep_ghost)]
 use meaning::{Asked, holds, steady};
 use never::{NO_NULL, nothing};
+use outline::{outline, spanned};
 
 /// The source of a rule or a hunt that names none.
 #[verus_verify]
@@ -316,110 +306,6 @@ fn inside(of: &Part) -> Vec<&Part> {
         Says::Compare(of, _, Against::List(_)) => vec![of],
         _ => Vec::new(),
     }
-}
-
-/// Whether a hunt's filter means what a rule body does. A hunt has more: the fields of a
-/// shortcut, a table of values in parentheses, and `== null`.
-// unproved(pending #5247): it goes when a hunt's filter is proved whole
-fn as_a_rule(of: &Part) -> bool {
-    let mut open = vec![of];
-    while let Some(next) = open.pop() {
-        let more = match &next.says {
-            Says::Shortcut | Says::Other(Form::Subquery) => true,
-            Says::Compare(_, Sign::Eq, Against::Part(with)) => {
-                matches!(with.says, Says::Literal(Literal::Null))
-            }
-            _ => false,
-        };
-        if more {
-            return false;
-        }
-        open.extend(inside(next));
-    }
-    true
-}
-
-/// Tells the session every connective the query writes, from the tree and
-/// before anything is made of it: a chain of one connective is one, whatever
-/// its parentheses. An `or` that chooses a value is no connective.
-fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
-    for node in root.descendants() {
-        let Some(expr) = ast::Expr::cast(node.clone()) else {
-            continue;
-        };
-        match &expr {
-            ast::Expr::AndExpr(_) | ast::Expr::OrExpr(_) => {
-                if continues(&node) {
-                    continue;
-                }
-                let what = if node.kind() == SyntaxKind::AND_EXPR {
-                    Connective::All
-                } else {
-                    Connective::Any
-                };
-                let parts = expr::operands(&expr);
-                if what == Connective::Any
-                    && is_a_value(&node)
-                    && !parts.iter().all(expr::is_predicate)
-                {
-                    continue;
-                }
-                let parts: Vec<ByteSpan> =
-                    parts.iter().map(|part| spanned(part.syntax())).collect();
-                session.connective(spanned(&node), what, &parts);
-            }
-            ast::Expr::PrefixExpr(prefix) if expr::negates(prefix) => {
-                if let Some(operand) = prefix.operand() {
-                    let of = spanned(strip(operand).syntax());
-                    session.connective(spanned(&node), Connective::Not, &[of]);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Whether an expression stands where its value is asked, and not whether it holds:
-/// in a comparison, in arithmetic, as an argument, as a branch of a ternary.
-// unproved(library): it reads a `rowan` tree
-fn is_a_value(node: &SyntaxNode) -> bool {
-    let mut of = node.clone();
-    while let Some(parent) = of.parent() {
-        match parent.kind() {
-            SyntaxKind::PAREN_EXPR => of = parent,
-            SyntaxKind::PREFIX_EXPR => {
-                return !ast::PrefixExpr::cast(parent).is_some_and(|of| expr::negates(&of));
-            }
-            SyntaxKind::TERNARY_EXPR => {
-                return ast::TernaryExpr::cast(parent)
-                    .and_then(|of| of.condition())
-                    .is_none_or(|condition| *condition.syntax() != of);
-            }
-            kind => {
-                return matches!(
-                    kind,
-                    SyntaxKind::COMPARISON
-                        | SyntaxKind::ADD_EXPR
-                        | SyntaxKind::MUL_EXPR
-                        | SyntaxKind::ARG_LIST
-                        | SyntaxKind::METHOD_CALL
-                );
-            }
-        }
-    }
-    false
-}
-
-/// Whether a chain's node is a part of a chain of the same connective.
-fn continues(node: &SyntaxNode) -> bool {
-    let mut above = node.parent();
-    while let Some(parent) = above {
-        if parent.kind() != SyntaxKind::PAREN_EXPR {
-            return parent.kind() == node.kind();
-        }
-        above = parent.parent();
-    }
-    false
 }
 
 #[cfg(test)]
