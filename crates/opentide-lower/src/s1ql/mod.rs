@@ -12,26 +12,54 @@
 mod arithmetic;
 mod arrays;
 mod call;
+mod calls;
 mod combine;
 mod compare;
+mod compared;
 mod expr;
+mod filter;
 mod group;
+mod kind;
 mod literal;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
+mod numbers;
 mod parse;
 mod pipeline;
+mod place;
+mod shared;
 
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
+use opentide_s1ql::reading::{self, Against, Literal, Part, Says, Sign};
 use opentide_s1ql::{SyntaxKind, SyntaxNode, ast};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Stop, Table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
+use vstd::prelude::*;
 
 use crate::form::Plan;
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
+#[cfg(verus_keep_ghost)]
+use crate::told::kept;
+#[cfg(verus_keep_ghost)]
+use crate::words::Clock;
 
-use expr::{Ctx, Lower, spanned, strip};
+use expr::{Lower, spanned, strip};
+use kind::Kind;
+#[cfg(verus_keep_ghost)]
+use meaning::{Asked, holds, steady};
 
 /// The source of a rule or a hunt that names none.
 const SOURCE: &str = "events";
@@ -130,13 +158,143 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let Some(filter) = ast::Query::cast(root.clone()).and_then(|query| query.expr()) else {
         return Err(Refused::Empty);
     };
-    let mut lower = Lower::new(Session::new(profile, query), query, false);
-    outline(&root, &mut lower.session);
-    let filter = strip(filter);
-    let at = spanned(filter.syntax());
-    let meets = lower.pred(&filter, Ctx::Filter);
-    let main = Plan::source(&[SOURCE.to_owned()]).filter(meets).at(at, &[]);
-    lower.session.finish_boxing(main)
+    let mut session = Session::new(profile, query);
+    outline(&root, &mut session);
+    let part = reading::read(&filter);
+    aside(&part, &mut session);
+    alerting(session, query, &part)
+}
+
+verus! {
+
+/// What a filter is asked of an event in a module.
+spec fn asked_of(w: World, query: &str, row: Record) -> Asked {
+    Asked {
+        env: w.env,
+        own: w.module.tokenizers,
+        language: "s1ql"@,
+        query: query@,
+        row,
+    }
+}
+
+/// Whether a plan gives, in every run, the events that meet a filter, in their order.
+spec fn keeps(p: means::Plan, query: &str, part: Part) -> bool {
+    p matches means::Plan::Filter { input, .. } && reads_all(*input) && forall|w: World, at: Scope|
+        admits(w.module, w.env) && steady(w.env) ==> #[trigger] table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(
+                kept(rows, |row: Record| holds(asked_of(w, query, row), part, true)),
+            ),
+        }
+}
+
+/// Whether a plan gives every event.
+spec fn reads_all(p: means::Plan) -> bool {
+    p matches means::Plan::Source { names, clock, window } && names == seq!["events"@] && clock
+        == means::Choice::Set(Clock::Time) && window is Run
+}
+
+} // verus!
+
+/// The module of a filter that is read: the events that meet it.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Ok(it) ==> it.as_drafted && s.named().len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& keeps(it.module@.plans["main"@], query, *part)
+        },
+)]
+fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused> {
+    let lower = place::Lower {
+        s: &s,
+        query,
+        language: "s1ql",
+    };
+    let meets = lower.holds(part, true);
+    let at = s.place(part.at);
+    let main = Plan::source(&[SOURCE.to_owned()])
+        .filter(meets)
+        .at(at, s.via());
+    s.finish_boxing(main)
+}
+
+/// Tells the session the parts of a filter that match nothing whatever the event has,
+/// which a module says as `false`.
+fn aside(of: &Part, session: &mut Session<'_>) {
+    let mut open = vec![of];
+    while let Some(next) = open.pop() {
+        match &next.says {
+            Says::All(parts)
+            | Says::Any(parts)
+            | Says::Each(_, parts)
+            | Says::Call(_, _, parts) => {
+                open.extend(parts);
+            }
+            Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => open.push(of),
+            Says::Math(a, _, b) => open.extend([&**a, &**b]),
+            Says::Choose(when, a, b) => open.extend([&**when, &**a, &**b]),
+            Says::Compare(of, sign, with) => {
+                if let Some(because) = nothing(of, *sign, with) {
+                    session.leave_out(next.at, because);
+                    continue;
+                }
+                open.push(of);
+                match with {
+                    Against::Part(with) => open.push(with),
+                    Against::List(values) => {
+                        for (value, at) in values {
+                            if matches!(value, Literal::Null) {
+                                session.leave_out(*at, NO_NULL);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Why a null in a list is not in the module.
+const NO_NULL: &str = "`in` does not match null";
+
+/// Why a comparison matches nothing. `None` where it may.
+fn nothing(of: &Part, sign: Sign, with: &Against) -> Option<&'static str> {
+    match sign {
+        Sign::Legacy => return Some("SentinelOne matches nothing with a 1.0 operator"),
+        Sign::NotIn => return Some("SentinelOne returns no row for `not in`"),
+        _ => {}
+    }
+    let literal = matches!(with, Against::List(_))
+        || matches!(with, Against::Part(of) if matches!(of.says, Says::Literal(_)));
+    let text = matches!(
+        sign,
+        Sign::Contains(_) | Sign::Matches(_) | Sign::Prefix(_) | Sign::Suffix(_)
+    );
+    let no_text = |of: &Part| {
+        let field = matches!(of.says, Says::Field(_));
+        match kind::kind_of(of) {
+            Some(Kind::Time) => true,
+            Some(Kind::Number | Kind::Bool) => field,
+            _ => false,
+        }
+    };
+    let every = match &of.says {
+        Says::Each(_, fields) => fields.iter().all(no_text),
+        _ => no_text(of),
+    };
+    if literal && text && every {
+        return Some("an operator on texts matches no number");
+    }
+    let nulls = matches!(with, Against::List(values)
+        if values.iter().all(|(value, _)| matches!(value, Literal::Null)));
+    (nulls && !text).then_some(NO_NULL)
 }
 
 /// Tells the session every connective the query writes, from the tree and

@@ -1,0 +1,334 @@
+//! What is known of an expression before any event is read: what it gives, and what
+//! its literals stand for.
+//!
+//! What is proved: each function gives what `meaning` calls by the same name.
+use opentide_mir::{Value as Read, read_number};
+use opentide_s1ql::catalog::Catalog;
+use opentide_s1ql::reading::{Function, Literal, Math, Part, Says};
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+use crate::form::{Constant, Duration};
+#[cfg(verus_keep_ghost)]
+use crate::told::value_in;
+
+/// What a value is known to be.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A number.
+    Number,
+    /// A text.
+    Text,
+    /// `true` or `false`.
+    Bool,
+    /// A time.
+    Time,
+    /// Several values.
+    List,
+}
+
+/// What an operand of arithmetic is known to be.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Side {
+    /// Its kind, where a time is a number.
+    pub kind: Option<Kind>,
+    /// Whether it may be the text `NaN` for what is no number.
+    pub nan: bool,
+}
+
+/// What a published field holds.
+// unproved(library): it reads the catalogue, a table of the crate `opentide_s1ql`
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == meaning::catalogued(name@))]
+pub fn catalogued(name: &str) -> Option<Kind> {
+    match Catalog::cached().field(name)?.ty.as_str() {
+        "number" => Some(Kind::Number),
+        "string" => Some(Kind::Text),
+        "boolean" => Some(Kind::Bool),
+        "timestamp" if name == "timestamp" => Some(Kind::Time),
+        _ => None,
+    }
+}
+
+/// How long the buckets are that a unit of `timebucket` names: `1h`, `5 minutes`.
+// unproved(vendor): the units are SentinelOne's
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        meaning::width_of(unit@) == match r { Some(of) => Some(of.0 as int), None => None },
+)]
+pub fn width(unit: &str) -> Option<Duration> {
+    let unit = unit.trim();
+    let digits = unit.len() - unit.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (number, word) = unit.split_at(digits);
+    let number: i64 = if number.is_empty() {
+        1
+    } else {
+        number.parse().ok()?
+    };
+    let seconds: i64 = match word.trim() {
+        "s" | "sec" | "secs" | "second" | "seconds" => 1,
+        "m" | "min" | "mins" | "minute" | "minutes" => 60,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+        "d" | "day" | "days" => 86_400,
+        _ => return None,
+    };
+    let length = number.checked_mul(seconds)?.checked_mul(1_000_000_000)?;
+    (length > 0).then_some(Duration(length))
+}
+
+/// The kind of what is computed with: a time is a number there.
+#[verus_spec(r => ensures r == meaning::plain(kind))]
+pub const fn plain(kind: Option<Kind>) -> Option<Kind> {
+    match kind {
+        Some(Kind::Time) => Some(Kind::Number),
+        other => other,
+    }
+}
+
+/// What one of two values is known to be.
+#[verus_spec(r => ensures r == meaning::either(a, b))]
+fn either(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
+    match (plain(a), plain(b)) {
+        (Some(Kind::Number), Some(Kind::Number)) => Some(Kind::Number),
+        (Some(Kind::Text), Some(Kind::Text)) => Some(Kind::Text),
+        (Some(Kind::Bool), Some(Kind::Bool)) => Some(Kind::Bool),
+        (Some(Kind::List), Some(Kind::List)) => Some(Kind::List),
+        _ => None,
+    }
+}
+
+/// What a sum is known to be.
+#[verus_spec(r => ensures r == meaning::summed(a, b))]
+const fn summed(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
+    match (plain(a), plain(b)) {
+        (Some(Kind::Text), _) | (_, Some(Kind::Text)) => Some(Kind::Text),
+        (Some(Kind::Number), Some(Kind::Number)) => Some(Kind::Number),
+        _ => None,
+    }
+}
+
+/// The width of a `timebucket` of a time.
+#[verus_spec(r =>
+    ensures
+        meaning::bucketed(args@, first) == match r { Some(of) => Some(of.0 as int), None => None },
+)]
+pub fn bucketed(args: &[Part], first: Option<Kind>) -> Option<Duration> {
+    let unit = match args {
+        [unit] => unit,
+        [_, unit] if matches!(first, Some(Kind::Time)) => unit,
+        _ => return None,
+    };
+    match &unit.says {
+        Says::Literal(Literal::Text(unit)) => width(unit),
+        _ => None,
+    }
+}
+
+/// What a call is known to give.
+#[verus_spec(r => ensures r == meaning::kind_of_call(f, args@, first, second))]
+fn kind_of_call(
+    f: Function,
+    args: &[Part],
+    first: Option<Kind>,
+    second: Option<Kind>,
+) -> Option<Kind> {
+    match f {
+        Function::Abs
+        | Function::Ceiling
+        | Function::Floor
+        | Function::Sqrt
+        | Function::Exp
+        | Function::Ln
+        | Function::Log
+        | Function::Pow
+        | Function::Len
+        | Function::Number => Some(Kind::Number),
+        Function::Lower
+        | Function::Upper
+        | Function::Trim
+        | Function::TrimStart
+        | Function::TrimEnd
+        | Function::Substr
+        | Function::Replace
+        | Function::Text => Some(Kind::Text),
+        Function::Bool
+        | Function::IsEmpty
+        | Function::IsBlank
+        | Function::IsIp
+        | Function::IsIpv4
+        | Function::IsIpv6
+        | Function::InSubnet
+        | Function::IsRfc1918
+        | Function::IsRfc4193 => Some(Kind::Bool),
+        Function::Min | Function::Max => {
+            if args.len() == 2 {
+                either(first, second)
+            } else {
+                None
+            }
+        }
+        Function::Bucket => {
+            if bucketed(args, first).is_some() {
+                Some(Kind::Time)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// What an expression is known to give, where it gives something.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::kind_of(*of),
+    decreases *of,
+)]
+pub fn kind_of(of: &Part) -> Option<Kind> {
+    match &of.says {
+        Says::All(_) | Says::Not(_) | Says::Compare(..) | Says::Pattern(_) => Some(Kind::Bool),
+        Says::Any(parts) => {
+            let mut i = 0;
+            while i < parts.len() {
+                if !matches!(kind_of(&parts[i]), Some(Kind::Bool)) {
+                    return None;
+                }
+                i += 1;
+            }
+            Some(Kind::Bool)
+        }
+        Says::Minus(_) => Some(Kind::Number),
+        Says::Math(a, Math::Plus, b) => summed(kind_of(a), kind_of(b)),
+        Says::Math(..) => Some(Kind::Number),
+        Says::Choose(_, a, b) => either(kind_of(a), kind_of(b)),
+        Says::Call(f, _, args) => {
+            let first = if args.is_empty() {
+                None
+            } else {
+                kind_of(&args[0])
+            };
+            let second = if args.len() > 1 {
+                kind_of(&args[1])
+            } else {
+                None
+            };
+            kind_of_call(*f, args.as_slice(), first, second)
+        }
+        Says::Field(name) => catalogued(name),
+        Says::Literal(Literal::Text(_)) => Some(Kind::Text),
+        Says::Literal(Literal::Number(_)) => Some(Kind::Number),
+        Says::Literal(Literal::Bool(_)) => Some(Kind::Bool),
+        _ => None,
+    }
+}
+
+/// Whether an expression may give the text `NaN` for what is no number.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::maybe_nan(*of),
+    decreases *of,
+)]
+pub fn maybe_nan(of: &Part) -> bool {
+    match &of.says {
+        Says::Minus(_) | Says::Call(Function::Number, _, _) => true,
+        Says::Math(..) => !matches!(kind_of(of), Some(Kind::Text)),
+        Says::Choose(_, a, b) => maybe_nan(a) || maybe_nan(b),
+        Says::Any(parts) | Says::Call(Function::Min | Function::Max, _, parts) => {
+            let mut i = 0;
+            while i < parts.len() {
+                if maybe_nan(&parts[i]) {
+                    return true;
+                }
+                i += 1;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// What an operand of arithmetic is known to be.
+#[verus_spec(r => ensures r == meaning::side(*of))]
+pub fn side(of: &Part) -> Side {
+    Side {
+        kind: plain(kind_of(of)),
+        nan: maybe_nan(of),
+    }
+}
+
+/// Whether an expression is a condition by itself.
+#[verus_spec(r => ensures r == meaning::is_condition(*of))]
+pub const fn is_condition(of: &Part) -> bool {
+    matches!(
+        of.says,
+        Says::All(_) | Says::Not(_) | Says::Compare(..) | Says::Pattern(_)
+    )
+}
+
+/// The double of these bits; `None` for one that is no number.
+// unproved(library): the standard library makes it, and says whether it is finite
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        opentide_semantics::number::is_finite(bits) == r is Some,
+        r matches Some(of) ==> of.to_bits_spec() == bits,
+)]
+fn double(bits: u64) -> Option<f64> {
+    let of = f64::from_bits(bits);
+    of.is_finite().then_some(of)
+}
+
+/// The number that digits write; `None` for one that no double holds.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match (r, meaning::written_number(digits@)) {
+            (Some(of), Some(v)) => value_in(of) == Some(v),
+            (None, None) => true,
+            _ => false,
+        },
+)]
+pub fn number(digits: &str) -> Option<Constant> {
+    match read_number(digits)? {
+        Read::Int(n) => Some(Constant::Int(n)),
+        Read::Real(bits) => double(bits).map(Constant::Real),
+        _ => None,
+    }
+}
+
+/// What a literal stands for.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match (r, meaning::written(*of)) {
+            (Some(of), Some(v)) => value_in(of) == Some(v),
+            (None, None) => true,
+            _ => false,
+        },
+)]
+pub fn written(of: &Literal) -> Option<Constant> {
+    match of {
+        Literal::Text(text) => Some(Constant::Text(text.clone())),
+        Literal::Number(digits) => number(digits),
+        Literal::Bool(is) => Some(Constant::Bool(*is)),
+        Literal::Null => Some(Constant::Missing),
+    }
+}
+
+/// Whether a pattern is longer than `matches` takes.
+// unproved(library): it counts the bytes of a text
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == meaning::too_long(pattern@))]
+pub const fn too_long(pattern: &str) -> bool {
+    pattern.len() > 1000
+}

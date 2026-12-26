@@ -87,6 +87,10 @@ reason = "SentinelOne's references say an empty text is false, and the public do
 name = "least-missing"
 reason = "No page says what min and max of two values give when one is null."
 
+[[open]]
+name = "null-in-text"
+reason = "No page says what a null adds to a text that it is joined with: nothing, or the word."
+
 # ---- Connectives ------------------------------------------------------------
 
 [[row]]
