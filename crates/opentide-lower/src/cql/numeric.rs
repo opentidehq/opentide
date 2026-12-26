@@ -53,6 +53,8 @@ use super::super::meaning::{Asked, open_name};
 #[expect(dead_code, reason = "the reading of expressions is what calls these")]
 #[path = "numeric/arithmetic.rs"]
 pub(in crate::cql) mod arithmetic;
+#[path = "numeric/formulas.rs"]
+pub(in crate::cql) mod formulas;
 #[path = "numeric/parsed.rs"]
 pub(in crate::cql) mod parsed;
 
