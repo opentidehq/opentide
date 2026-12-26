@@ -27,7 +27,7 @@ use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{args_of, argument};
+use super::super::super::meaning::{Layout, args_of, argument, column_of};
 #[cfg(verus_keep_ghost)]
 use super::super::rows::{self, ReadAs, directed_by};
 #[cfg(verus_keep_ghost)]
@@ -265,6 +265,59 @@ pub open spec fn table_asked(call: Call, fields: Seq<Text>, by: Seq<rows::By>, l
     &&& fields.len() > 0
     &&& all_named(fields)
     &&& keys_asked(args_of(call), "sortby"@, "@timestamp"@, by)
+    &&& limit_given(args_of(call)) == Some(limit)
+}
+
+// ---- head() and tail()
+/// The field that `head()` and `tail()` go by, after stages that left these columns:
+/// "@timestamp ..., if not available, the @ingesttimestamp field" (functions-tail).
+/// None where the two may both be there and no one column has the time of a row, or
+/// where neither is.
+pub open spec fn gone_by(cols: Layout) -> Option<Text> {
+    let ingested = cols.made.contains(column_of("@ingesttimestamp"@)) || !cols.changed;
+    if !cols.no_time || cols.made.contains(column_of("@timestamp"@)) {
+        if cols.no_time && ingested {
+            None
+        } else {
+            Some("@timestamp"@)
+        }
+    } else if ingested {
+        Some("@ingesttimestamp"@)
+    } else {
+        None
+    }
+}
+
+/// An event whose time is in the field gone by, as a value that a sort compares.
+pub open spec fn dated(field: Text, e: Event) -> bool {
+    &&& plain(e(field))
+    &&& if field == "@timestamp"@ {
+        there(e("@timestamp"@)) || !there(e("@ingesttimestamp"@))
+    } else {
+        !there(e("@timestamp"@))
+    }
+}
+
+/// Whether every one of some events is so dated.
+pub open spec fn all_dated(field: Text, events: Events) -> bool {
+    forall|i: int| 0 <= i < events.len() ==> dated(field, #[trigger] events[i])
+}
+
+/// `head()` of events whose time is in the field gone by.
+pub open spec fn headed(field: Text, limit: nat) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        all_dated(field, before) ==> rows::head(rows_asked(g), before, limit, after)
+}
+
+/// `tail()` of events whose time is in the field gone by.
+pub open spec fn tailed(field: Text, limit: nat) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        all_dated(field, before) ==> rows::tail(rows_asked(g), before, limit, after)
+}
+
+/// Whether a call of `head()` or `tail()` asks for this many events.
+pub open spec fn ends_asked(call: Call, limit: nat) -> bool {
+    &&& no_others(call, seq!["limit"@])
     &&& limit_given(args_of(call)) == Some(limit)
 }
 

@@ -18,7 +18,9 @@ use super::super::flow::sort_page::page_order;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_ready;
 #[cfg(verus_keep_ghost)]
-use super::super::flow::sort_rows::{lemma_keyed, lemma_keys_stand_as};
+use super::super::flow::sort_keyed::lemma_keyed;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_rows::lemma_keys_stand_as;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_stages::{lemma_by_fields, lemma_sorted_behind, lemma_table_behind};
 #[cfg(verus_keep_ghost)]
@@ -39,15 +41,36 @@ use super::super::stages::read::orders::*;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows;
 use super::super::transform::By;
-use super::super::{Flow, Lowerer};
-use crate::form::Limit;
+use super::super::{Columns, Flow, Lowerer};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_ends::{
+    lemma_back_is_turned, lemma_headed, lemma_said_other_way, lemma_tailed, other_way, time_key,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_turned::lemma_either_way;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_keep;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_rows::sorts_said;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_stages::lemma_first_behind;
+#[cfg(verus_keep_ghost)]
+use super::super::lemma_columns_of;
+#[cfg(verus_keep_ghost)]
+use crate::form::Term;
+use crate::form::{Keys, Limit, Order, Plan};
+#[cfg(verus_keep_ghost)]
+use crate::made::each;
+use crate::placed;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Record, Text};
 
 use super::written::{each_once, given, names_written, switched, text_written};
 
@@ -369,6 +392,31 @@ pub(in crate::cql) fn fields_written(
     Some(fields)
 }
 
+/// The field that `head()` and `tail()` go by, where one column has it.
+#[verus_spec(r =>
+    ensures
+        r matches Some(field) ==> gone_by(cols.layout()) == Some(field@)
+            && (field@ == "@timestamp"@ || field@ == "@ingesttimestamp"@),
+)]
+pub(in crate::cql) fn time_written(cols: &Columns) -> Option<&'static str> {
+    proof! {
+        lemma_columns_of(cols.made.of(), "@timestamp"@);
+        lemma_columns_of(cols.made.of(), "@ingesttimestamp"@);
+    }
+    let ingested = cols.made.contains("@ingesttimestamp") || !cols.changed;
+    if !cols.no_time || cols.made.contains("@timestamp") {
+        // Which of the two a row goes by is then its own.
+        if cols.no_time && ingested {
+            return None;
+        }
+        Some("@timestamp")
+    } else if ingested {
+        Some("@ingesttimestamp")
+    } else {
+        None
+    }
+}
+
 /// Whether none of some names is empty.
 #[verus_spec(r =>
     ensures
@@ -637,6 +685,245 @@ impl Lowerer<'_> {
             flow.said@ = made;
         }
         true
+    }
+
+    /// `head()` and `tail()` by the time of the events: the first rows by it, or the
+    /// last. `false` where the call is not lowered this way, and the flow is as it
+    /// was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+        ensures
+            final(self).query == old(self).query,
+            final(self).plans() == old(self).plans(),
+            !r ==> *final(flow) == *old(flow),
+            r ==> final(flow).told(final(self).query@, final(self).plans())
+                && final(flow).cols.layout() == old(flow).cols.layout()
+                && gone_by(old(flow).cols.layout()) is Some
+                && exists|limit: nat|
+                    #![trigger ends_asked(*call, limit)]
+                    ends_asked(*call, limit) && final(flow).may() == flow::behind(
+                        old(flow).may(),
+                        in_any_order(
+                            final(flow).cols.kept().2,
+                            if call.name@ == "tail"@ {
+                                tailed(gone_by(old(flow).cols.layout())->0, limit)
+                            } else {
+                                headed(gone_by(old(flow).cols.layout())->0, limit)
+                            },
+                        ),
+                    ),
+    )]
+    pub(in crate::cql) fn lower_ends(
+        &mut self,
+        call: &Call,
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) -> bool {
+        let rows = self.rows(call);
+        let field = time_written(&flow.cols);
+        let parameters = ["limit"];
+        let (Some(rows), Some(field), true) = (rows, field, only(call, &parameters)) else {
+            return false;
+        };
+        let tail = call.name.as_str() == "tail";
+        let keys = vec![By {
+            field: field.to_owned(),
+            descending: false,
+            number: true,
+        }];
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (plans, query, cols) = (self.plans(), self.query@, flow.cols.layout());
+            let ghost present = flow.cols.kept().0;
+            let ghost asked = keys@;
+            let ghost limit = limit_given(args_of(*call))->0;
+        }
+        proof! {
+            reveal_strlit("limit");
+            reveal_strlit("@timestamp");
+            reveal_strlit("@ingesttimestamp");
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["limit"@]);
+            assert(ends_asked(*call, limit));
+            assert(asked[0].field@ == field@);
+        }
+        let order = self.order_by(flow, at, keys, tail);
+        proof_decl! {
+            let ghost lost = flow.cols.kept().2;
+            let ghost (found, sources) = choose|found: Seq<ways::Way>, sources: Seq<flow::Says>|
+                {
+                    &&& #[trigger] sort_ready::ready(flow.plan.formal(), plans, query, cols, present,
+                        was.may(), order.0@, tail, found, sources, lost)
+                    &&& sort_keys::keys_of(cols, present, asked, found, sources)
+                    &&& !lost ==> flow.cols.kept().1 == found
+                };
+            let ghost shape = flow::Shape {
+                query,
+                cols,
+                by: if tail {
+                    ways::by_keys(found, true)
+                } else {
+                    sort_nodes::any_order()
+                },
+                also: sort_ready::ready_also(query, cols, present, found, sources, lost),
+            };
+            let ghost timed = asked.len() > 0 && sort_keys::timed_key(cols, asked.last(), true);
+            let ghost up = time_key(field@, true);
+        }
+        proof! {
+            lemma_keyed(shape, present, asked, found, sources);
+            assert(keys_said(asked) =~= up);
+            assert(!lost ==> ways::all_own(found)) by {
+                assert forall|k: int| 0 <= k < found.len() implies flow::ways::plain_column(
+                    (#[trigger] found[k]).0,
+                ) by {
+                    assert(sort_keys::key_of(cols, present, asked[k], found[k], sources[k],
+                        k == asked.len() - 1));
+                }
+            }
+        }
+        if tail {
+            proof_with! { Ghost(was.may()), Ghost(found), Ghost(sources), Ghost(field@), Ghost(timed),
+                Ghost(limit) }
+            self.keep_newest(flow, at, rows, order);
+        } else {
+            proof_decl! { let ghost is = page_order(up, found); }
+            proof! {
+                lemma_keys_stand_as(shape, up, found, sources, timed);
+                lemma_by_fields(up, found);
+            }
+            proof_with! { Ghost(was.may()), Ghost(found), Ghost(sources), Ghost(is), Ghost(limit) }
+            self.keep_in_order(flow, at, rows, order);
+            proof! {
+                let stage = headed(field@, limit);
+                let made = flow::behind(was.may(), in_any_order(lost, stage));
+                let shape = flow.shape(query);
+                assert forall|g: Ground, after: Events| #[trigger] flow.may()(g, after) implies made(
+                    g,
+                    after,
+                ) by {
+                    assert forall|before: Events, first: Events| #[trigger]
+                        flow::firsts(is, limit)(g, before, first) implies stage(g, before, first) by {
+                        lemma_headed(g, field@, found, limit, before, first);
+                    }
+                    lemma_first_behind(was.may(), is, limit, stage, lost, g, after);
+                }
+                lemma_weaker(flow.plan.formal(), plans, shape, shape.also, flow.may(), made);
+                flow.said@ = made;
+            }
+        }
+        true
+    }
+
+    /// Keeps the newest rows of those that `order_by` made ready newest first. They
+    /// stand oldest first too.
+    #[verus_spec(
+        with
+            Ghost(may): Ghost<flow::May>,
+            Ghost(found): Ghost<Seq<ways::Way>>,
+            Ghost(sources): Ghost<Seq<flow::Says>>,
+            Ghost(field): Ghost<Text>,
+            Ghost(timed): Ghost<bool>,
+            Ghost(n): Ghost<nat>
+        requires
+            sort_ready::ready(old(flow).plan.formal(), self.plans(), self.query@, old(flow).cols.layout(),
+                old(flow).cols.kept().0, may, order.0@, true, found, sources, old(flow).cols.kept().2),
+            sorts::counts(rows.formal(), n),
+            field == "@timestamp"@ || field == "@ingesttimestamp"@,
+            found.len() == 1,
+            sources.len() == 1,
+            sorts_said(
+                flow::Shape {
+                    query: self.query@,
+                    cols: old(flow).cols.layout(),
+                    by: ways::by_keys(found, true),
+                    also: sort_ready::ready_also(self.query@, old(flow).cols.layout(),
+                        old(flow).cols.kept().0, found, sources, old(flow).cols.kept().2),
+                },
+                time_key(field, true),
+                found,
+                sources,
+                timed,
+            ),
+            !old(flow).cols.kept().2 ==> old(flow).cols.kept().1 == found,
+            old(flow).cols.kept().2 ==> old(flow).cols.kept().1.len() == 0,
+            !old(flow).cols.kept().2 ==> ways::all_own(found),
+        ensures
+            final(flow).told(self.query@, self.plans()),
+            final(flow).may() == flow::behind(may,
+                in_any_order(old(flow).cols.kept().2, tailed(field, n))),
+            final(flow).cols.layout() == old(flow).cols.layout(),
+            final(flow).cols.kept() == old(flow).cols.kept(),
+    )]
+    fn keep_newest(&self, flow: &mut Flow, at: ByteSpan, rows: Limit<u32>, order: Order) {
+        proof_decl! { let ghost was = *flow; }
+        proof_decl! { let ghost (given, count) = (order, rows); }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let node = input.keep(rows, Keys::None, order);
+        flow.plan = placed::plan(&self.s, node, at);
+        proof! {
+            let (query, cols, present) = (self.query@, was.cols.layout(), was.cols.kept().0);
+            let (lost, kept) = (was.cols.kept().2, was.cols.kept().1);
+            let members = seq![
+                ("input"@, was.plan.formal()),
+                ("n"@, count.formal()),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, given.formal()),
+            ];
+            let none = Seq::<Term>::empty();
+            assert(each(none)->List_0 =~= Seq::<formal::Json>::empty());
+            assert(seq![("input"@, was.plan.formal()), ("n"@, count.formal()), ("per"@, each(Seq::<Term>::empty()))]
+                + Seq::<(Seq<char>, formal::Json)>::empty() + seq![("order"@, given.formal())] =~= members);
+            let also = sort_ready::ready_also(query, cols, present, found, sources, lost);
+            let turn = other_way(found);
+            let down = time_key(field, false);
+            let is = page_order(down, turn);
+            let shape = flow::Shape { query, cols, by: ways::by_keys(found, true), also };
+            let free = flow::Shape { query, cols, by: sort_nodes::any_order(), also };
+            assert(sorts_said(free, time_key(field, true), found, sources, timed)) by {
+                assert forall|g: Ground, row: Record| #[trigger] flow::fit(g, free, row)
+                    == flow::fit(g, shape, row) by {}
+            }
+            lemma_said_other_way(free, field, found, sources, timed);
+            lemma_back_is_turned(free, found, sources);
+            lemma_keys_stand_as(free, down, turn, sources, timed);
+            assert(down[0].field == field);
+            reveal_strlit("@timestamp");
+            reveal_strlit("@ingesttimestamp");
+            lemma_by_fields(down, turn);
+            sort_keep::lemma_kept_ready(node.formal(), was.plan.formal(), self.plans(), query, cols,
+                present, may, given, count.formal(), n, found, sources, kept, lost, is, true);
+            let taken = sort_keep::kept_may(may, is, n, lost);
+            let stage = tailed(field, n);
+            let made = flow::behind(may, in_any_order(lost, stage));
+            let end = flow::Shape { by: ways::by_keys(kept, false), ..shape };
+            if lost {
+                assert(ways::by_keys(kept, true) =~= ways::by_keys(kept, false)) by {
+                    assert(kept =~= Seq::empty());
+                }
+                assert forall|g: Ground, after: Events| #[trigger] taken(g, after) implies made(
+                    g,
+                    after,
+                ) by {
+                    assert forall|before: Events, first: Events| #[trigger]
+                        flow::firsts(is, n)(g, before, first) implies stage(g, before, first) by {
+                        lemma_tailed(g, field, turn, n, before, first);
+                    }
+                    lemma_first_behind(may, is, n, stage, lost, g, after);
+                }
+                lemma_weaker(node.formal(), self.plans(), end, also, taken, made);
+            } else {
+                lemma_either_way(node.formal(), self.plans(), shape, field, found, sources, timed, may, n);
+                assert(made =~= flow::behind(may, stage)) by {
+                    assert(in_any_order(lost, stage) =~= stage);
+                }
+            }
+            assert(flow::flows(node.formal(), self.plans(), end, made));
+            let there = flow.shape(query).also;
+            lemma_weaker(node.formal(), self.plans(), end, there, made, made);
+            flow.said@ = made;
+            flow::sets::lemma_as_flows(flow.plan.formal(), node.formal(), self.plans(), flow.shape(query), made);
+        }
     }
 
     /// Orders the rows by these keys and keeps the first of them: what `sort()` and

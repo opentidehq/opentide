@@ -58,7 +58,7 @@ use super::names::bare;
 use super::stages::digits;
 #[cfg(verus_keep_ghost)]
 use super::stages::read::orders;
-use super::steps::sorts::limit_written;
+use super::steps::sorts::{limit_written, time_written};
 use super::steps::written::given;
 use super::values::plain_pattern;
 use super::{Columns, Flow, Lowerer};
@@ -582,7 +582,7 @@ impl Lowerer<'_> {
             assert(seq![("input"@, was.plan.formal()), ("n"@, count.formal()), ("per"@, each(Seq::<Term>::empty()))]
                 + Seq::<(Seq<char>, formal::Json)>::empty() + seq![("order"@, given.formal())] =~= members);
             sort_keep::lemma_kept(node.formal(), was.plan.formal(), self.plans(), query, cols, present, may,
-                given, count.formal(), n, found, sources, was.cols.kept().1, lost, is);
+                given, count.formal(), n, found, sources, was.cols.kept().1, lost, is, false);
             let made = sort_keep::kept_may(may, is, n, lost);
             flow.said@ = made;
             flow::sets::lemma_as_flows(flow.plan.formal(), node.formal(), self.plans(), flow.shape(query), made);
@@ -1195,6 +1195,10 @@ impl Lowerer<'_> {
 
     /// `head()` and `tail()`.
     pub(super) fn ends(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if self.lower_ends(call, flow, at) {
+            flow.aggregated = true;
+            return;
+        }
         let Some(rows) = self.rows(call).filter(|_| call.only(&["limit"])) else {
             return self.box_call(call, flow, at);
         };
@@ -1214,17 +1218,15 @@ impl Lowerer<'_> {
         at: ByteSpan,
         tail: bool,
     ) -> Option<Order> {
-        let cols = &flow.cols;
-        let ingested = cols.made.contains(INGESTED) || !cols.changed;
-        let field = if !cols.no_time || cols.made.contains(TIMESTAMP) {
-            // Which of the two a row goes by is then its own.
-            if cols.no_time && ingested {
+        let Some(field) = time_written(&flow.cols) else {
+            let cols = &flow.cols;
+            // Where both may be there, no one column has the time of a row.
+            if !cols.no_time || cols.made.contains(TIMESTAMP) {
                 return None;
             }
-            TIMESTAMP
-        } else if ingested {
-            INGESTED
-        } else {
+            if cols.made.contains(INGESTED) || !cols.changed {
+                return None;
+            }
             return self.order_of(flow, at, tail);
         };
         let by = By {

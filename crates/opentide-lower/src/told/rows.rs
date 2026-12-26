@@ -558,7 +558,7 @@ proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
 
 /// Sorting by an order gives the same items, each once by what `of` tells them
 /// apart by, and none after a later one.
-pub(super) proof fn lemma_sorted_order<T>(
+pub(crate) proof fn lemma_sorted_order<T>(
     items: Seq<T>,
     by: spec_fn(T, T) -> Order,
     of: spec_fn(T) -> int,

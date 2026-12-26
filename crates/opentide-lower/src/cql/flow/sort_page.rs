@@ -188,7 +188,7 @@ proof fn lemma_number_field(e: Env, by: rows::By, way: Way, x: Value, y: Value)
 }
 
 /// The number that a key is made of is the number the page reads in a value.
-proof fn lemma_numbers(v: Value)
+pub(in crate::cql) proof fn lemma_numbers(v: Value)
     requires
         plain(v),
     ensures

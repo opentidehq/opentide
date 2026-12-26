@@ -29,7 +29,7 @@ use super::sort_rows::lemma_sorts;
 #[cfg(verus_keep_ghost)]
 use super::ways::Way;
 #[cfg(verus_keep_ghost)]
-use super::{May, alike, all_alike, arranged, behind, firsts};
+use super::{Before, May, Stage, alike, all_alike, arranged, behind, firsts};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 
@@ -108,26 +108,25 @@ pub(in crate::cql) proof fn lemma_by_fields(by: Seq<rows::By>, ways: Seq<Way>)
     }
 }
 
-/// The first rows in the order of the keys, in any order where that is lost, are
-/// among what the stage of `sort()` gives.
-pub(in crate::cql) proof fn lemma_sorted_behind(
+/// The first rows in an order, in any order where that is lost, are among what a
+/// stage gives that has all of those.
+pub(in crate::cql) proof fn lemma_first_behind(
     may: May,
-    by: Seq<rows::By>,
-    ways: Seq<Way>,
+    is: Before,
     limit: nat,
+    stage: Stage,
     lost: bool,
     g: Ground,
     after: Events,
 )
     requires
-        ways.len() == by.len(),
-        kept_may(may, page_order(by, ways), limit, lost)(g, after),
+        kept_may(may, is, limit, lost)(g, after),
+        forall|before: Events, made: Events| #[trigger]
+            firsts(is, limit)(g, before, made) ==> stage(g, before, made),
     ensures
-        behind(may, in_any_order(lost, sorted(by, limit)))(g, after),
+        behind(may, in_any_order(lost, stage))(g, after),
 {
-    let is = page_order(by, ways);
     let first = behind(may, firsts(is, limit));
-    let stage = sorted(by, limit);
     let out = if lost {
         let (some, order) = choose|some: Events, order: Seq<int>|
             {
@@ -141,11 +140,7 @@ pub(in crate::cql) proof fn lemma_sorted_behind(
     };
     let (before, made) = choose|before: Events, made: Events| #[trigger]
         may(g, before) && #[trigger] firsts(is, limit)(g, before, made) && all_alike(made, out.0);
-    assert(stage(g, before, made)) by {
-        if all_sortable(by, before) {
-            lemma_sorts(g, by, ways, limit, before, made);
-        }
-    }
+    assert(stage(g, before, made));
     let gives = match out.1 {
         Some(order) => arranged(made, order),
         None => made,
@@ -167,6 +162,33 @@ pub(in crate::cql) proof fn lemma_sorted_behind(
             }
         }
     }
+}
+
+/// The first rows in the order of the keys of a sort are what the stage of `sort()`
+/// gives.
+pub(in crate::cql) proof fn lemma_sorted_behind(
+    may: May,
+    by: Seq<rows::By>,
+    ways: Seq<Way>,
+    limit: nat,
+    lost: bool,
+    g: Ground,
+    after: Events,
+)
+    requires
+        ways.len() == by.len(),
+        kept_may(may, page_order(by, ways), limit, lost)(g, after),
+    ensures
+        behind(may, in_any_order(lost, sorted(by, limit)))(g, after),
+{
+    let (is, stage) = (page_order(by, ways), sorted(by, limit));
+    assert forall|before: Events, made: Events| #[trigger]
+        firsts(is, limit)(g, before, made) implies stage(g, before, made) by {
+        if all_sortable(by, before) {
+            lemma_sorts(g, by, ways, limit, before, made);
+        }
+    }
+    lemma_first_behind(may, is, limit, stage, lost, g, after);
 }
 
 /// Columns kept from what the stage of `sort()` gives are among what the stage of
