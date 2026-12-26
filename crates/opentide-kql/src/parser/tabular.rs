@@ -379,18 +379,16 @@ fn operator(p: &mut P<'_>) {
         | K::FACET_KW
         | K::PARTITION_KW
         | K::SCAN_KW
-        | K::SEARCH_KW
-        | K::MAKE_GRAPH_KW
+        | K::SEARCH_KW => third_operators(p),
+        K::MAKE_GRAPH_KW
         | K::GRAPH_MATCH_KW
         | K::GRAPH_SHORTEST_PATHS_KW
         | K::GRAPH_TO_TABLE_KW
         | K::GRAPH_MARK_COMPONENTS_KW
-        | K::FIND_KW
-        | K::INVOKE_KW
-        | K::GETSCHEMA_KW
-        | K::SAMPLE_KW
-        | K::EXTERNALDATA_KW
-        | K::CONSUME_KW => third_operators(p),
+        | K::FIND_KW => fourth_operators(p),
+        K::INVOKE_KW | K::GETSCHEMA_KW | K::SAMPLE_KW | K::EXTERNALDATA_KW | K::CONSUME_KW => {
+            keyword_operators(p);
+        }
         _ => other_operator(p),
     }
 }
@@ -586,14 +584,69 @@ fn second_operators(p: &mut P<'_>) {
             || g::on(old(p)@.toks, old(p)@.pos, K::FACET_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::PARTITION_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::SCAN_KW)
-            || g::on(old(p)@.toks, old(p)@.pos, K::SEARCH_KW)
-            || g::on(old(p)@.toks, old(p)@.pos, K::MAKE_GRAPH_KW)
+            || g::on(old(p)@.toks, old(p)@.pos, K::SEARCH_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::stage(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 29nat,
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn third_operators(p: &mut P<'_>) {
+    proof! { reveal(g::stage); }
+    let m = p.start();
+    let kind = match p.current() {
+        K::SAMPLE_DISTINCT_KW => sample_distinct_operator(p),
+        K::FORK_KW => fork_operator(p),
+        K::FACET_KW => facet(p),
+        K::PARTITION_KW => partition(p),
+        K::SCAN_KW => scan(p),
+        K::SEARCH_KW => search_operator(p),
+        // Reached only where an error is recorded.
+        _ => unknown_operator(p),
+    };
+    p.done(m, kind);
+}
+
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::MAKE_GRAPH_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::GRAPH_MATCH_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::GRAPH_SHORTEST_PATHS_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::GRAPH_TO_TABLE_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::GRAPH_MARK_COMPONENTS_KW)
-            || g::on(old(p)@.toks, old(p)@.pos, K::FIND_KW)
-            || g::on(old(p)@.toks, old(p)@.pos, K::INVOKE_KW)
+            || g::on(old(p)@.toks, old(p)@.pos, K::FIND_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::stage(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 29nat,
+)]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn fourth_operators(p: &mut P<'_>) {
+    proof! { reveal(g::stage); }
+    let m = p.start();
+    let kind = match p.current() {
+        K::MAKE_GRAPH_KW => make_graph(p),
+        K::GRAPH_MATCH_KW => graph_match_operator(p),
+        K::GRAPH_SHORTEST_PATHS_KW => graph_shortest_paths_operator(p),
+        K::GRAPH_TO_TABLE_KW => graph_to_table(p),
+        K::GRAPH_MARK_COMPONENTS_KW => graph_mark_components(p),
+        K::FIND_KW => {
+            find_rest(p);
+            K::FIND_OPERATOR
+        }
+        // Reached only where an error is recorded.
+        _ => unknown_operator(p),
+    };
+    p.done(m, kind);
+}
+
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::INVOKE_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::GETSCHEMA_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::SAMPLE_KW)
             || g::on(old(p)@.toks, old(p)@.pos, K::EXTERNALDATA_KW)
@@ -604,28 +657,10 @@ fn second_operators(p: &mut P<'_>) {
     decreases old(p)@.left(), 29nat,
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-fn third_operators(p: &mut P<'_>) {
-    proof! {
-        reveal(g::stage);
-        reveal(g::keyword_);
-    }
+fn keyword_operators(p: &mut P<'_>) {
+    proof! { reveal(g::stage); }
     let m = p.start();
     let kind = match p.current() {
-        K::SAMPLE_DISTINCT_KW => sample_distinct_operator(p),
-        K::FORK_KW => fork_operator(p),
-        K::FACET_KW => facet(p),
-        K::PARTITION_KW => partition(p),
-        K::SCAN_KW => scan(p),
-        K::SEARCH_KW => search_operator(p),
-        K::MAKE_GRAPH_KW => make_graph(p),
-        K::GRAPH_MATCH_KW => graph_match_operator(p),
-        K::GRAPH_SHORTEST_PATHS_KW => graph_shortest_paths_operator(p),
-        K::GRAPH_TO_TABLE_KW => graph_to_table(p),
-        K::GRAPH_MARK_COMPONENTS_KW => graph_mark_components(p),
-        K::FIND_KW => {
-            find_rest(p);
-            K::FIND_OPERATOR
-        }
         K::INVOKE_KW | K::GETSCHEMA_KW | K::SAMPLE_KW | K::EXTERNALDATA_KW | K::CONSUME_KW => {
             keyword_operator(p)
         }
