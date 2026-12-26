@@ -4,8 +4,8 @@
 use super::{
     operator,
     shared::{
-        Item, assignment_or_expr, at_named_option, declared_name, hint_options, list, listed,
-        mv_options, named_options, nulls, option_after_name, options, paren_subquery,
+        Item, Values, assignment_or_expr, at_named_option, declared_name, hint_options, list,
+        listed, mv_options, named_options, nulls, option_after_name, options, paren_subquery,
         refuse_own_word, table_call, typed_columns, with_options,
     },
     tabular_expression,
@@ -117,7 +117,7 @@ pub(super) fn render_operator(p: &mut P<'_>) -> K {
             p.0.lemma_length();
         }
         if at_named_option(p, &legacy) {
-            option_after_name(p, K::OPERATOR_OPTION);
+            option_after_name(p, K::OPERATOR_OPTION, Values::Free);
         } else if at_named_option(p, &title) {
             let property = p.start();
             p.bump_as(K::IDENT);
@@ -231,7 +231,7 @@ pub(super) fn parse_operator(p: &mut P<'_>) -> K {
         K::PARSE_WHERE_OPERATOR
     };
     p.bump();
-    options(p);
+    options(p, Values::Parse);
     expr::expr(p);
     p.expect(K::WITH_KW);
     parse_pattern(p);
@@ -310,10 +310,30 @@ fn parse_piece(p: &mut P<'_>) {
     } else {
         take_name(p, Place::Declared);
         if p.eat(K::COLON) {
-            statement::type_(p);
+            scalar(p);
         }
         p.done(m, K::PARSE_COLUMN);
     }
+}
+
+/// A scalar type, `dynamic` one of them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::scalar(old(p)@.toks, old(p)@.pos)),
+)]
+fn scalar(p: &mut P<'_>) {
+    let m = p.start();
+    if matches!(p.current(), K::DYNAMIC_KW) {
+        p.bump();
+    } else if p.name_at(0) {
+        statement::scalar_type_name(p, false);
+    } else {
+        p.expected("a scalar type");
+    }
+    p.done(m, K::TYPE);
 }
 
 /// `mv-expand kind=array a, b = c to typeof(string) limit 10`
@@ -466,7 +486,26 @@ pub(super) fn make_series(p: &mut P<'_>) -> K {
     list(p, Item::SeriesAggregate);
     p.expect(K::ON_KW);
     expr::expr(p);
+    series_axis(p);
+    if p.eat(K::BY_KW) {
+        list(p, Item::AssignmentOrExpr);
+    }
+    K::MAKE_SERIES_OPERATOR
+}
+
+/// The values of the column after `on`: `in range(1, 9, 1)`, or
+/// `from a to b step c`, the first two optional.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::series_axis(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 27nat,
+)]
+fn series_axis(p: &mut P<'_>) {
     proof! {
+        p.0.lemma_length();
         lemma_series_axis(p@.toks, p@.pos);
         lemma_series_to(p@.toks, p@.pos);
         lemma_series_step(p@.toks, p@.pos);
@@ -493,10 +532,6 @@ pub(super) fn make_series(p: &mut P<'_>) -> K {
             expr::expr(p);
         }
     }
-    if p.eat(K::BY_KW) {
-        list(p, Item::AssignmentOrExpr);
-    }
-    K::MAKE_SERIES_OPERATOR
 }
 
 /// `x = avg(y) default = 0`
@@ -775,7 +810,7 @@ pub(super) fn scan(p: &mut P<'_>) -> K {
         p.0.lemma_length();
     }
     p.bump();
-    options(p);
+    options(p, Values::Free);
     scan_order(p);
     scan_partition(p);
     scan_declare(p);
@@ -1035,14 +1070,17 @@ fn render_with(p: &mut P<'_>) {
                 p.0.lemma_length();
             }
             if p.name_at(0) && matches!(p.nth(1), K::EQ) {
-                in_list = is_column_property(p.nth_text(0));
+                let word = p.nth_text(0);
+                in_list = is_column_property(word);
+                let title = is_title(word);
+                let bound = is_bound(word);
                 let property = p.start();
                 p.bump_as(K::IDENT);
                 p.bump();
                 if in_list {
                     declared_name(p);
                 } else {
-                    expr::signed(p);
+                    render_value(p, title, bound);
                 }
                 p.done(property, K::NAMED_ARGUMENT);
             } else if in_list && p.any_name_at(0) && !listed(&properties, p.nth_text(0)) {
@@ -1066,6 +1104,78 @@ fn is_column_property(word: &str) -> bool {
     reserved::same(word, "ycolumns")
         || reserved::same(word, "series")
         || reserved::same(word, "anomalycolumns")
+}
+
+/// Whether the value of the property `word` is an expression with no operator.
+#[verus_spec(r => ensures r == g::title_property(word@))]
+fn is_title(word: &str) -> bool {
+    reserved::same(word, "title")
+        || reserved::same(word, "xtitle")
+        || reserved::same(word, "ytitle")
+}
+
+/// Whether the property `word` takes a signed number, and no signed timespan.
+#[verus_spec(r => ensures r == g::bound_property(word@))]
+fn is_bound(word: &str) -> bool {
+    reserved::same(word, "ymin") || reserved::same(word, "ymax")
+}
+
+/// The value of a property of `render`, one of a `title` or a `bound` (`ymin`,
+/// `ymax`). Kusto takes a sign that touches its number, and none in a title. A
+/// value that is refused is read all the same.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::render_value(old(p)@.toks, old(p)@.pos, title, bound)),
+    decreases old(p)@.left(), 11nat,
+)]
+fn render_value(p: &mut P<'_>, title: bool, bound: bool) {
+    proof! {
+        reveal(g::signed);
+        // No value starts with a sign.
+        reveal(g::value);
+        reveal(g::primary);
+    }
+    let sign = matches!(p.current(), K::MINUS | K::PLUS);
+    let number = p.touches(0)
+        && (matches!(p.nth(1), K::NUMBER) || matches!(p.nth(1), K::TIMESPAN) && !bound)
+        && !matches!(p.nth(2), K::DOT | K::L_BRACKET | K::QUOTED_IDENT);
+    if title && !sign || !title && sign && number {
+        expr::signed(p);
+    } else if title || sign || render_refused(p) {
+        p.expected(if title {
+            "a value with no sign"
+        } else {
+            "a literal or a name"
+        });
+        expr::signed(p);
+    } else {
+        expr::plain_value(p);
+    }
+}
+
+/// Whether what comes is no value of a property but a title: a group, a call,
+/// or a word that Kusto keeps.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::render_refused(p@.toks, p@.pos),
+)]
+fn render_refused(p: &P<'_>) -> bool {
+    match p.current() {
+        K::L_PAREN => true,
+        K::DYNAMIC_KW | K::TYPEOF_KW => false,
+        kind => {
+            p.any_name_at(0) && matches!(p.nth(p.name_width(0)), K::L_PAREN)
+                || !matches!(kind, K::BOOLEAN)
+                    && p.name_at(0)
+                    && reserved::at(Place::Listed, p.nth_text(0))
+        }
+    }
 }
 
 /// `reduce kind=source by x with threshold=0.1, characters="ab"`
@@ -1127,7 +1237,7 @@ fn reduce_options(p: &mut P<'_>) {
             p.expected("`threshold`, `characters` or `kind`");
             break;
         }
-        option_after_name(p, K::OPERATOR_OPTION);
+        option_after_name(p, K::OPERATOR_OPTION, Values::Free);
         if !p.eat(K::COMMA) {
             break;
         }
@@ -1189,7 +1299,7 @@ proof fn lemma_make_series(t: Seq<Tok>, i: int)
 proof fn lemma_scan(t: Seq<Tok>, i: int)
     ensures
         g::scan_(t, i) == (if g::on(t, i, K::SCAN_KW) {
-            match g::options(t, i + 1) {
+            match g::options(t, i + 1, Values::Free) {
                 Some(o) => if g::ahead(t, i, o) {
                     match g::scan_order(t, o) {
                         Some(a) => if g::ahead(t, i, a) {
@@ -1265,7 +1375,7 @@ proof fn lemma_render(t: Seq<Tok>, i: int)
 proof fn lemma_render_legacy(t: Seq<Tok>, i: int)
     ensures
         g::render_legacy(t, i) == (if g::named_option(t, i, g::legacy_options()) {
-            match g::option_after_name(t, i) {
+            match g::option_after_name(t, i, Values::Free) {
                 Some(e) => if g::ahead(t, i, e) {
                     g::render_legacy(t, e)
                 } else {
@@ -1303,7 +1413,12 @@ proof fn lemma_render_properties(t: Seq<Tok>, i: int, listing: bool)
                 if columns {
                     g::declared_name(t, i + 2)
                 } else {
-                    g::signed(t, i + 2)
+                    g::render_value(
+                        t,
+                        i + 2,
+                        g::title_property(g::text(t, i)),
+                        g::bound_property(g::text(t, i)),
+                    )
                 }
             } else if listing && g::any_name(t, i) && !g::among(
                 g::render_property_words(),
@@ -1324,7 +1439,6 @@ proof fn lemma_render_properties(t: Seq<Tok>, i: int, listing: bool)
         }),
 {
     reveal(g::render_properties);
-    reveal(g::signed);
 }
 
 proof fn lemma_facet(t: Seq<Tok>, i: int)

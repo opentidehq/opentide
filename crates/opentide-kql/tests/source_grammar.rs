@@ -18,6 +18,227 @@ fn the_parts_of_a_pattern_touch() {
     all(&["union T U", "union Sec *"], false);
 }
 
+/// Beside its stars a pattern has words that an assignment may give and whole
+/// numbers: no timespan, no `1.5`, and no word such as `kind` or `long`.
+#[test]
+fn a_pattern_has_words_and_whole_numbers() {
+    all(
+        &[
+            "T | project-away a*12",
+            "T | project-away *0x1e3",
+            "T | project-away a*0X1f",
+            "T | project-away *1b*2c",
+            "T | project-away where*",
+            "T | project-away *where*",
+            "T | project-away bool*",
+            "T | project-reorder a*asc",
+            "union where*, *Sec1",
+            "search in (*where) 'a'",
+        ],
+        true,
+    );
+    all(
+        &[
+            "T | project-away *1d",
+            "T | project-away a*1h",
+            "T | project-away a*1.5",
+            "T | project-away a*1e3",
+            "T | project-away a*12d",
+            "T | project-away *long",
+            "T | project-away *kind",
+            "T | project-away *true",
+            "T | project-away long*",
+            "T | project-away kind*",
+            "T | project-away true*",
+            "T | project-away 1*",
+            "T | union a*1d",
+            "union kind*",
+            "union long*",
+            "union withsource*",
+            "search in (kind*) 'a'",
+            "search in (*1d) 'a'",
+        ],
+        false,
+    );
+}
+
+/// On its right a `join` or a `lookup` takes an operator that makes a table in
+/// parentheses only. `range` that no `from` follows is a table's name.
+#[test]
+fn a_join_takes_a_source_operator_in_parentheses_only() {
+    all(
+        &[
+            "T | join (print x=1) on x",
+            "T | join (union U, V) on x",
+            "T | join (range x from 1 to 2 step 1) on x",
+            "T | join (search 'a') on x",
+            "T | join (find where a) on x",
+            "T | join range on x",
+            "T | join range where x == 1",
+            "T | lookup range on x",
+            "T | join datatable(x:int)[1] on x",
+        ],
+        true,
+    );
+    all(
+        &[
+            "T | join print x=1 on x",
+            "T | join union U on x",
+            "T | join union(1) on x",
+            "T | join range x from 1 to 2 step 1 on x",
+            "T | join search 'a' on x",
+            "T | join find where a on x",
+            "T | lookup print x=1 on x",
+            "T | lookup union U on x",
+        ],
+        false,
+    );
+}
+
+/// The value of an option is no word that Kusto keeps, unless it is one of the
+/// option's own (`kind=relaxed`), a boolean or in brackets.
+#[test]
+fn an_option_takes_no_word_that_kusto_keeps() {
+    all(
+        &[
+            "T | join hint.remote=true (U) on x",
+            "union withsource=['where'] U",
+            "T | parse kind=relaxed x with a",
+            "T | parse kind=simple x with a",
+            "T | parse-where kind=relaxed x with a",
+            "find datascope=hotcache where a",
+            "T | mv-expand with_itemindex=i x",
+        ],
+        true,
+    );
+    all(
+        &[
+            "T | join kind=where (U) on x",
+            "T | join kind=relaxed (U) on x",
+            "T | parse kind=where x with a",
+            "T | parse flags=relaxed x with a",
+            "T | parse kind=kind x with a",
+            "T | summarize hint.shufflekey=long count() by x",
+            "T | mv-expand bagexpansion=where x",
+            "T | mv-expand with_itemindex=kind x",
+            "T | getschema kind=relaxed",
+            "union isfuzzy=long U",
+            "find datascope=where where a",
+        ],
+        false,
+    );
+}
+
+/// The properties of `externaldata` are named as an assignment names a column,
+/// and take the same words.
+#[test]
+fn a_property_of_externaldata_is_a_name_and_no_hint() {
+    let with = |p: &str| format!(r#"externaldata(a:int)["x"] with ({p})"#);
+    for (property, expected) in [
+        ("format='csv'", true),
+        ("foo=1, where=2", true),
+        ("format=where", true),
+        ("format=true", true),
+        ("format=long", false),
+        ("format=kind", false),
+        ("kind=1", false),
+        ("long=1", false),
+        ("true=1", false),
+        ("hint.remote=1", false),
+    ] {
+        all(&[&with(property)], expected);
+    }
+}
+
+#[test]
+fn mv_expand_and_make_series_take_the_hints_kusto_knows() {
+    all(
+        &[
+            "T | mv-expand hint.spread=1 a",
+            "T | mv-apply hint.remote=1 a on (take 1)",
+        ],
+        true,
+    );
+    all(
+        &[
+            "T | mv-expand hint.x=1 a",
+            "T | mvexpand hint.x=1 a",
+            "T | mv-expand hint.Spread=1 a",
+            "T | mv-apply hint.x=1 a on (take 1)",
+            "T | make-series hint.x=1 count() on t step 1d",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_column_of_parse_has_a_scalar_type() {
+    all(
+        &[
+            "T | parse x with a:long",
+            "T | parse x with a:dynamic 'b'",
+            "T | parse-where x with * a:string",
+        ],
+        true,
+    );
+    all(
+        &[
+            "T | parse x with a:(x:long)",
+            "T | parse x with a:(*)",
+            "T | parse x with a:",
+            "T | parse x with a:foo",
+            "T | parse-where x with a:(*)",
+        ],
+        false,
+    );
+}
+
+/// A title is an expression with no sign. Any other property is a literal, a
+/// name or a number, whose sign touches it; `ymin` takes no signed timespan.
+#[test]
+fn a_property_of_render_takes_a_sign_only_before_its_number() {
+    let with = |p: &str| format!("T | render timechart with ({p})");
+    for (property, expected) in [
+        ("title=1", true),
+        ("title=(1)", true),
+        ("title=a.b", true),
+        ("title=['a']", true),
+        ("title=toscalar(1)", true),
+        ("xmin=-1", true),
+        ("xmin=+1.5", true),
+        ("xmin=-1d", true),
+        ("xmin=1d", true),
+        ("xmin=true", true),
+        ("xmin=datetime(2020-01-01)", true),
+        ("xmin=dynamic([1])", true),
+        ("xmin=typeof(int)", true),
+        ("ymin=-1", true),
+        ("ymin=1d", true),
+        ("xcolumn=['a b']", true),
+        ("title=-1", false),
+        ("title=+1", false),
+        ("xtitle=-1", false),
+        ("ytitle=-'a'", false),
+        ("xmin=- 1", false),
+        ("xmin=-(1)", false),
+        ("xmin=-a", false),
+        ("xmin=-1['b']", false),
+        ("xmin=-1 .b", false),
+        ("xmin=-1 [0]", false),
+        ("xmin=(1)", false),
+        ("xmin=a.b", false),
+        ("xmin=a[0]", false),
+        ("xmin=now()", false),
+        ("xmin=toscalar(1)", false),
+        ("xmin=['f'](1)", false),
+        ("xmin=kind", false),
+        ("ymin=-1d", false),
+        ("ymax=-1d", false),
+    ] {
+        all(&[&with(property)], expected);
+    }
+}
+
 #[test]
 fn a_literal_or_dynamic_is_no_table_to_call() {
     all(&["T | union f(1)"], true);
@@ -167,15 +388,6 @@ fn the_words_of_a_graph_touch_and_an_edge_is_bounded_by_numbers() {
 
 #[test]
 fn where_we_and_kusto_still_differ() {
-    // Kusto refuses these (#5513).
-    all(
-        &[
-            "T | project-away *1d",
-            "T | join print x=1 on x",
-            "union kind*",
-        ],
-        true,
-    );
     // Kusto takes these: `reduce` on purpose (`exceptions.toml`), the calls
     // with a blank before the parenthesis not yet (#5514).
     all(

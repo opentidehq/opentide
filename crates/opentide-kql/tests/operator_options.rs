@@ -235,6 +235,50 @@ const CASES: &[(&str, &str)] = &[
         "`['auto']` is a column, and `hint.strategy` takes none",
     ),
     (
+        "externaldata foo=1 (a:int)['x']",
+        "`foo` is not an option of `externaldata`",
+    ),
+    (
+        "externaldata format=1 (a:int)['x']",
+        "`format` is not an option of `externaldata`",
+    ),
+    (
+        "externaldata foo=['a'] (a:int)['x']",
+        "`foo` is not an option of `externaldata`",
+    ),
+    (
+        "externaldata hint.foo=1 (a:int)['x']",
+        "KQL syntax error: `hint.foo` is no hint Kusto knows",
+    ),
+    (
+        "externaldata (a:int)['x'] with (kind=1)",
+        "KQL syntax error: expected an option",
+    ),
+    (
+        "T | join union T on A",
+        "KQL syntax error: a `join` or a `lookup` takes `print`, `union`",
+    ),
+    (
+        "T | lookup print A='a' on A",
+        "KQL syntax error: a `join` or a `lookup` takes `print`, `union`",
+    ),
+    (
+        "T | render timechart with (title=-1)",
+        "KQL syntax error: expected a value with no sign",
+    ),
+    (
+        "T | render timechart with (xmin=(1))",
+        "KQL syntax error: expected a literal or a name",
+    ),
+    (
+        "T | parse A with a:(x:long)",
+        "KQL syntax error: expected a scalar type",
+    ),
+    (
+        "T | mv-expand hint.foo=1 d",
+        "KQL syntax error: `hint.foo` is no hint Kusto knows",
+    ),
+    (
         "externaldata kind=['csv'] (a:int)['x']",
         "`['csv']` is a column, and `kind` takes none",
     ),
@@ -512,6 +556,37 @@ fn operator_options_are_held_as_kusto_holds_them() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The options before the columns of `externaldata`: Kusto's parser takes each
+/// of these, and no other.
+#[test]
+fn externaldata_takes_the_options_kustos_parser_takes() {
+    for name in [
+        "__crossCluster",
+        "__crossDB",
+        "__id",
+        "__isFuzzy",
+        "__noWithSource",
+        "__packedColumn",
+        "__sourceColumnIndex",
+        "bagexpansion",
+        "cycles",
+        "decodeblocks",
+        "expandoutput",
+        "force_remote",
+        "hint.remote",
+        "isfuzzy",
+        "kind",
+        "with_itemindex",
+        "with_match_id",
+        "with_source",
+        "with_step_name",
+        "withsource",
+    ] {
+        let query = format!("externaldata {name}=1 (a:int)['x']");
+        assert_eq!(parse_errors(&query), [], "{query}");
+    }
 }
 
 /// The fix each error offers: the spelling when only the case differs, else
