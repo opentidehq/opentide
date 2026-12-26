@@ -225,21 +225,7 @@ fn alerting(
         start: 0,
         end: query.len(),
     };
-    let condition = if !whole {
-        // Falco joins the texts, so an `or` of the first would take in what the
-        // fragment joins with `and`.
-        let why = if definitions.appends_to.is_some() {
-            Why::Unsupported
-        } else {
-            Why::Unresolved
-        };
-        let r = work.of_row("tuned_rule_condition", why, all);
-        proof! {
-            assert(comes_so(r, d, 0, of_host("tuned_rule_condition"@)));
-            lemma_more(r, d, 0, of_host("tuned_rule_condition"@), 0, of_condition(query@));
-        }
-        r
-    } else {
+    let condition = if whole {
         let whole = Written::of(ast, text, 0);
         work.outline(&whole, text);
         proof_decl! { let ghost within = views(work.expanding@); }
@@ -257,6 +243,20 @@ fn alerting(
             }
         }
         work.read_lists(read);
+        r
+    } else {
+        // Falco joins the texts, so an `or` of the first would take in what the
+        // fragment joins with `and`.
+        let why = if definitions.appends_to.is_some() {
+            Why::Unsupported
+        } else {
+            Why::Unresolved
+        };
+        let r = work.of_row("tuned_rule_condition", why, all);
+        proof! {
+            assert(comes_so(r, d, 0, of_host("tuned_rule_condition"@)));
+            lemma_more(r, d, 0, of_host("tuned_rule_condition"@), 0, of_condition(query@));
+        }
         r
     };
     proof_decl! { let ghost first = condition; }
@@ -1499,7 +1499,6 @@ impl<'q> Work<'q> {
             !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_tree(page(text), *part.of, 0, views(old(self).expanding@))),
         decreases MAX_NEST + 4 - depth, 1nat,
     )]
-    #[expect(clippy::too_many_lines, reason = "much of it is the proof of each arm")]
     fn positive(&mut self, part: &Written<'_>, text: Text<'_>, depth: usize) -> Predicate {
         let at = part.at;
         if depth >= MAX_NEST {
