@@ -336,7 +336,7 @@ pub open spec fn maybe_nan(of: Part) -> bool
 /// "The first value where the condition is true: null, 0, false, NaN and an empty text
 /// are not." A list of several values is none of these.
 pub open spec fn truthy(nan: bool, v: Value) -> bool {
-    &&& there(v)
+    &&& there(one(v))
     &&& key(v) != key(Value::Str(Seq::empty()))
     &&& key(v) != key(Value::Int(0))
     &&& key(v) != key(Value::Bool(false))
