@@ -350,10 +350,84 @@ const CHART_OPTIONS: &[&str] = &[
 /// the axis, and `timechart` anywhere.
 const AXIS_OPTIONS: &[&str] = &["aligntime", "bins", "end", "minspan", "span", "start"];
 
+/// The options `geostats` takes, measured on Splunk 10.6.1.
+const GEOSTATS_OPTIONS: &[&str] = &[
+    "allnum",
+    "binspanlat",
+    "binspanlong",
+    "dedup_splitvals",
+    "delim",
+    "force_prestats",
+    "globallimit",
+    "latfield",
+    "limit",
+    "locallimit",
+    "longfield",
+    "maxzoomlevel",
+    "outputlatfield",
+    "outputlongfield",
+    "partition_fields",
+    "partitions",
+    "prestats_as_events",
+    "reset_after_preview",
+    "translatetoxy",
+];
+
+/// The options `tstats` takes, beside the `span` of its `by`.
+const TSTATS_OPTIONS: &[&str] = &[
+    "allow_old_summaries",
+    "append",
+    "chunk_size",
+    "fillnull_value",
+    "include_reduced_buckets",
+    "local",
+    "prestats",
+    "summariesonly",
+];
+
+/// The options `mstats` takes.
+const MSTATS_OPTIONS: &[&str] = &[
+    "append",
+    "backfill",
+    "chunk_size",
+    "fillnull_value",
+    "prestats",
+    "span",
+    "update_period",
+];
+
+/// The aggregates of `mstats`, beside the percentiles.
+const OF_MSTATS: &[&str] = &[
+    "avg",
+    "c",
+    "count",
+    "earliest",
+    "earliest_time",
+    "latest",
+    "latest_time",
+    "max",
+    "mean",
+    "median",
+    "min",
+    "range",
+    "rate",
+    "rate_avg",
+    "rate_sum",
+    "stdev",
+    "stdevp",
+    "sum",
+    "sumsq",
+    "var",
+    "varp",
+];
+
 /// Those of the options above that are booleans.
 const BOOLEANS: &[&str] = &[
     "allnum",
+    "allow_old_summaries",
+    "append",
     "avoidgaps",
+    "backfill",
     "cont",
     "convert_to_nums",
     "current",
@@ -361,34 +435,38 @@ const BOOLEANS: &[&str] = &[
     "fixedrange",
     "force_prestats",
     "global",
+    "include_reduced_buckets",
+    "local",
     "partial",
+    "prestats",
     "prestats_as_events",
     "reset_after_preview",
     "reset_on_change",
+    "summariesonly",
+    "translatetoxy",
     "usenull",
     "useother",
 ];
 
 /// An option a command of the stats family does not take, or a value that is no boolean.
+// unproved(pending #5394)
 fn stats_options(children: &[SyntaxNode], clauses: &Clauses, word: &str) -> Option<Finding> {
-    let own = children.iter().map(|n| (n, false));
-    let after = [&clauses.over, &clauses.by]
-        .into_iter()
-        .flatten()
-        .flat_map(|clause| &clause.children)
-        .map(|n| (n, true));
     let over = clauses.over.is_some();
-    for (option, on_axis) in own.chain(after) {
-        if option.kind() != K::COMMAND_OPTION {
-            continue;
-        }
+    for (option, place) in options(children, clauses) {
+        let on_axis = place == Place::Axis;
         let name = option_name(option).to_ascii_lowercase();
         let has = |names: &[&str]| names.contains(&name.as_str());
+        let charts = matches!(word, "chart" | "sichart" | "timechart" | "sitimechart");
         let taken = match word {
+            // A chart's `where` takes no option of the axis.
+            _ if place == Place::Where => has(CHART_OPTIONS),
             "stats" | "eventstats" | "sistats" => has(STATS_OPTIONS),
             "streamstats" => has(STATS_OPTIONS) || has(STREAMSTATS_OPTIONS),
             "chart" | "sichart" => has(CHART_OPTIONS) || (on_axis || over) && has(AXIS_OPTIONS),
             "timechart" | "sitimechart" => has(CHART_OPTIONS) || has(AXIS_OPTIONS),
+            "geostats" => has(GEOSTATS_OPTIONS),
+            "tstats" => has(TSTATS_OPTIONS) || on_axis && name == "span",
+            "mstats" => has(MSTATS_OPTIONS),
             _ => return None,
         };
         if templated(&name) {
@@ -412,15 +490,287 @@ fn stats_options(children: &[SyntaxNode], clauses: &Clauses, word: &str) -> Opti
         {
             return Some(found);
         }
-        let charts = matches!(word, "chart" | "sichart" | "timechart" | "sitimechart");
         // A chart's limit may be `top5`.
-        if (has(&["partitions", "window"]) || has(&["limit"]) && !charts)
+        if (has(&[
+            "chunk_size",
+            "globallimit",
+            "locallimit",
+            "partitions",
+            "update_period",
+            "window",
+        ]) || has(&["limit"]) && !charts)
             && let Some(found) = not_whole(option, 0)
+        {
+            return Some(found);
+        }
+        // A chart's limit is a number, or how many of the highest or the lowest.
+        if charts
+            && name == "limit"
+            && let Some(found) = not_a_limit(option)
+        {
+            return Some(found);
+        }
+        if has(&["reset_after", "reset_before"])
+            && let Some(found) = spread(option)
         {
             return Some(found);
         }
     }
     None
+}
+
+/// Where an option of a stats command is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Among the aggregates.
+    Command,
+    /// After `over` or `by`.
+    Axis,
+    /// In a chart's `where`.
+    Where,
+}
+
+/// The options of a command, those of its clauses among them.
+// unproved(pending #5394)
+fn options<'n>(
+    children: &'n [SyntaxNode],
+    clauses: &'n Clauses,
+) -> impl Iterator<Item = (&'n SyntaxNode, Place)> {
+    let own = children.iter().map(|n| (n, Place::Command));
+    let after = [
+        (&clauses.over, Place::Axis),
+        (&clauses.by, Place::Axis),
+        (&clauses.filter, Place::Where),
+    ]
+    .into_iter()
+    .filter_map(|(clause, place)| Some((clause.as_ref()?, place)))
+    .flat_map(|(clause, place)| clause.children.iter().map(move |n| (n, place)));
+    own.chain(after).filter(|(n, _)| {
+        // What is glued to `PREFIX(...)` is no option to Splunk, which takes the search.
+        matches!(n.kind(), K::COMMAND_OPTION | K::TSTATS_OPTION)
+            && n.prev_sibling_or_token()
+                .is_none_or(|before| before.kind() != K::PREFIX_CLAUSE)
+    })
+}
+
+/// An option given twice. A chart's options of the axis are each field's own.
+// unproved(pending #5394)
+fn repeated(children: &[SyntaxNode], clauses: &Clauses, family: Family) -> Option<Finding> {
+    let charts = matches!(family, Family::Chart | Family::Time);
+    let mut seen = BTreeSet::new();
+    for (option, _) in options(children, clauses) {
+        let name = option_name(option).to_ascii_lowercase();
+        if templated(&name) || charts && AXIS_OPTIONS.contains(&name.as_str()) {
+            continue;
+        }
+        if seen.contains(&name) {
+            let message = format!("write the option `{}` once", quoted(&name));
+            return Some(Finding::new(message, option.text_range()));
+        }
+        seen.insert(name);
+    }
+    None
+}
+
+/// `reset_after=a=0 AND b=1`, `reset_after = (a=1)`: Splunk reads the condition
+/// as one word, which a blank ends unless a parenthesis or a quote holds it.
+/// A field alone is no condition.
+// unproved(pending #5394)
+fn spread(option: &SyntaxNode) -> Option<Finding> {
+    let value = option.children().nth(1)?;
+    let text = option.text().to_string();
+    let own = value.text().to_string();
+    let glued = text
+        .strip_suffix(own.as_str())
+        .is_some_and(|head| head.ends_with('=') && !head.contains(char::is_whitespace));
+    let held = matches!(value.kind(), K::PAREN_EXPR | K::STR | K::MACRO_CALL);
+    let cut = !held && value.kind() != K::FUNCTION_CALL && own.contains(char::is_whitespace);
+    let name = quoted(&option_name(option));
+    // `(a=1)count`: Splunk reads on, to a blank or a comma.
+    let runs_on = option.next_sibling_or_token().is_some_and(|next| {
+        !matches!(
+            next.kind(),
+            K::WHITESPACE | K::COMMA | K::COMMENT | K::MACRO_CALL | K::SUBSEARCH
+        ) && !next.to_string().starts_with('$')
+    });
+    let message = if runs_on {
+        format!("leave a blank after the condition of `{name}`")
+    } else if !glued || cut {
+        format!(
+            "write the condition of `{name}` in parentheses, right after the `=`: `{name}=(...)`"
+        )
+    } else if value.kind() == K::IDENTIFIER && !templated(&own) {
+        format!("`{name}` needs a condition, and `{}` is none", quoted(&own))
+    } else {
+        return None;
+    };
+    Some(Finding::new(message, option.text_range()))
+}
+
+/// A chart's `limit` that is no count: `-1`, `top`, `5a`.
+// unproved(pending #5394)
+fn not_a_limit(option: &SyntaxNode) -> Option<Finding> {
+    let value = value_of(option)?;
+    let count = value.trim_matches('"').to_ascii_lowercase();
+    let digits = count
+        .strip_prefix("top")
+        .or_else(|| count.strip_prefix("bottom"))
+        .or_else(|| count.strip_prefix('+'))
+        .unwrap_or(&count);
+    (digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit())).then(|| {
+        Finding::new(
+            format!(
+                "`limit` must be a whole number, `top<n>` or `bottom<n>`, not `{}`",
+                quoted(&value)
+            ),
+            option.text_range(),
+        )
+    })
+}
+
+/// `by"host"`, which Splunk reads as one word, and a `PREFIX(` that is never closed. `tstats`
+/// takes both.
+// unproved(pending #5394)
+fn run_together(children: &[SyntaxNode]) -> Option<Finding> {
+    let parts = children
+        .iter()
+        .flat_map(|child| std::iter::once(child.clone()).chain(child.children()));
+    for part in parts {
+        if part.kind() == K::PREFIX_CLAUSE
+            && !part.children_with_tokens().any(|c| c.kind() == K::R_PAREN)
+            && !part.descendants().any(|n| n.kind() == K::MACRO_CALL)
+        {
+            let message = "write `)` to close `PREFIX(`".to_owned();
+            return Some(Finding::new(message, part.text_range()));
+        }
+        let glued = part.children_with_tokens().find(|c| {
+            matches!(c.kind(), K::AS_KW | K::BY_KW | K::OVER_KW)
+                && c.next_sibling_or_token()
+                    .is_some_and(|next| next.to_string().starts_with('"'))
+        });
+        if let Some(word) = glued {
+            let written = word.to_string();
+            let message = format!("leave a blank after `{}`", quoted(&written));
+            return Some(Finding::new(message, word.text_range()));
+        }
+    }
+    None
+}
+
+/// What a chart's `where` cannot read: it ranks or cuts the series of a
+/// split-by field by one of their aggregates.
+// unproved(pending #5394)
+fn filtered(clauses: &Clauses, word: &str) -> Option<Finding> {
+    let filter = clauses.filter.as_ref()?;
+    if clauses.by.is_none() {
+        let message =
+            format!("`where` picks among the series of `by`; `{word}` has no `by` before it");
+        return Some(Finding::new(message, filter.range));
+    }
+    let mut parts = filter
+        .children
+        .iter()
+        .filter(|n| n.kind() != K::COMMAND_OPTION);
+    let subject = parts.next()?;
+    let written = plain(subject);
+    let name = written.trim_matches('"').to_ascii_lowercase();
+    let aggregate = percentile(&name).is_some()
+        || AGGREGATES.binary_search(&name.as_str()).is_ok() && !SEVERAL.contains(&name.as_str());
+    if !aggregate && !templated(&name) {
+        let message = format!(
+            "`where` of `{word}` takes an aggregate, such as `sum` or `count`, and `{}` is none",
+            quoted(&written)
+        );
+        return Some(Finding::new(message, subject.text_range()));
+    }
+    let limit = parts.next()?;
+    let written = plain(limit);
+    let value = written.trim_matches('"');
+    if templated(value) {
+        return None;
+    }
+    let message = if filter.ranks {
+        let rank = value.to_ascii_lowercase();
+        let rank = rank
+            .strip_prefix("top")
+            .or_else(|| rank.strip_prefix("bottom"));
+        if rank.is_some_and(is_positive) {
+            return None;
+        }
+        format!(
+            "write `top<n>` or `bottom<n>`, such as `top5`, not `{}`",
+            quoted(value)
+        )
+    } else if value.parse::<f64>().is_ok() {
+        return None;
+    } else {
+        format!("`where` compares with a number, not `{}`", quoted(value))
+    };
+    Some(Finding::new(message, limit.text_range()))
+}
+
+/// `tstats ... by host span=1h`: the span is one of `_time`.
+// unproved(pending #5394)
+fn spans_no_time(children: &[SyntaxNode], clauses: &Clauses) -> Option<Finding> {
+    let span = options(children, clauses).find(|(option, place)| {
+        *place == Place::Axis && option_name(option).eq_ignore_ascii_case("span")
+    })?;
+    let by = clauses.by.as_ref()?;
+    // What a macro or a `$token$` gives is not known.
+    let timed = by.children.iter().any(|n| {
+        matches!(n.kind(), K::MACRO_CALL | K::SUBSEARCH) || {
+            let field = plain(n);
+            field.trim_matches('"') == "_time" || templated(&field) && n.kind() != K::COMMAND_OPTION
+        }
+    });
+    (!timed).then(|| {
+        Finding::new(
+            "`span` cuts `_time` into buckets; `by` names no `_time`".to_owned(),
+            span.0.text_range(),
+        )
+    })
+}
+
+/// What `mstats` refuses: an option or an aggregate it does not have.
+// unproved(pending #5394)
+fn metrics(children: &[SyntaxNode]) -> Option<Finding> {
+    let clauses = Clauses::of(children);
+    if let Some(found) = repeated(children, &clauses, Family::Tstats)
+        .or_else(|| stats_options(children, &clauses, "mstats"))
+    {
+        return Some(found);
+    }
+    children
+        .iter()
+        .filter(|n| n.kind() == K::AGGREGATE_ITEM)
+        .find_map(|item| {
+            let spec = item.first_child()?;
+            let text = plain(&spec);
+            let called = spec
+                .first_child()
+                .filter(|_| spec.kind() == K::FUNCTION_CALL);
+            let written = called.as_ref().map_or(Cow::Borrowed(&*text), plain);
+            let name = written.to_ascii_lowercase();
+            if templated(&text) {
+                return None;
+            }
+            let known = OF_MSTATS.contains(&name.as_str())
+                || percentile(&name).is_some_and(|(kind, n)| kind != "exactperc" && n.is_some());
+            let message = if called.is_none() {
+                if matches!(name.as_str(), "count" | "c") {
+                    return None;
+                }
+                format!(
+                    "`mstats` takes aggregates of a metric here, such as `avg(name)`, not `{}`",
+                    quoted(&written)
+                )
+            } else if known {
+                return None;
+            } else {
+                format!("`mstats` cannot compute `{}`", quoted(&written))
+            };
+            Some(Finding::new(message, spec.text_range()))
+        })
 }
 
 /// An option whose value must be a boolean and is none.
@@ -495,6 +845,7 @@ impl Item {
 }
 
 /// Checks a command of the stats family.
+// unproved(pending #5394)
 fn stats(node: &SyntaxNode) -> Option<Finding> {
     let word = command_word(node);
     let family = match word.as_str() {
@@ -502,6 +853,7 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
         "chart" | "sichart" => Family::Chart,
         "timechart" | "sitimechart" => Family::Time,
         "tstats" => Family::Tstats,
+        "mstats" => return metrics(&node.children().collect::<Vec<_>>()),
         _ => return None,
     };
     // Read once: each walk over the children makes a cursor for each.
@@ -510,8 +862,7 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
     if let Some(first) = nodes.clone().next()
         && plain(first).eq_ignore_ascii_case("by")
     {
-        // `stats by a` is valid, and has no aggregate to check. `geostats by` is reported as a
-        // syntax error.
+        // `geostats by` is reported as a syntax error.
         return matches!(family, Family::Chart | Family::Time).then(|| {
             Finding::new(
                 format!("`{word}` needs an aggregate before `by` (`{word} count by host`)"),
@@ -528,7 +879,20 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
             over.range,
         ));
     }
-    if let Some(found) = stats_options(&children, &clauses, &word) {
+    if let Some(found) = repeated(&children, &clauses, family)
+        .or_else(|| stats_options(&children, &clauses, &word))
+        .or_else(|| filtered(&clauses, &word))
+        .or_else(|| {
+            (family != Family::Tstats)
+                .then(|| run_together(&children))
+                .flatten()
+        })
+        .or_else(|| {
+            (family == Family::Tstats)
+                .then(|| spans_no_time(&children, &clauses))
+                .flatten()
+        })
+    {
         return Some(found);
     }
     let fields = clauses.fields();
@@ -550,7 +914,14 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
         },
     );
     wrong
-        .or_else(|| groups(&word, family, &fields))
+        .or_else(|| {
+            groups(
+                &word,
+                family,
+                &fields,
+                one_split(&word, &children, &clauses),
+            )
+        })
         .or_else(|| grouped_output(&items, &word, family, &fields))
         .or_else(|| twice(&items, &word, family))
 }
@@ -559,31 +930,41 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
 struct Clause {
     children: Vec<SyntaxNode>,
     range: TextRange,
+    /// Whether a chart's `where` has `in` or `notin`.
+    ranks: bool,
 }
 
 /// What a command of the stats family groups by.
 struct Clauses {
     over: Option<Clause>,
     by: Option<Clause>,
+    /// A chart's `where`.
+    filter: Option<Clause>,
 }
 
 impl Clauses {
     /// The clauses among a command's children.
+    // unproved(pending #5394)
     fn of(children: &[SyntaxNode]) -> Self {
         let clause = |kind| {
             let node = children.iter().find(|n| n.kind() == kind)?;
             Some(Clause {
                 children: node.children().collect(),
                 range: node.text_range(),
+                ranks: node
+                    .children_with_tokens()
+                    .any(|part| matches!(part.kind(), K::IN_LOWER_KW | K::NOTIN_KW)),
             })
         };
         Self {
             over: clause(K::OVER_CLAUSE),
             by: clause(K::BY_CLAUSE),
+            filter: clause(K::CHART_WHERE),
         }
     }
 
     /// The fields, with their nodes; what a macro or a subsearch gives is not known.
+    // unproved(pending #5394)
     fn fields(&self) -> Vec<(Cow<'_, str>, &SyntaxNode)> {
         [&self.over, &self.by]
             .into_iter()
@@ -592,7 +973,7 @@ impl Clauses {
             .filter(|n| {
                 matches!(
                     n.kind(),
-                    K::IDENTIFIER | K::STR | K::GLOB | K::PREFIX_CLAUSE
+                    K::IDENTIFIER | K::STR | K::GLOB | K::PREFIX_CLAUSE | K::FUNCTION_CALL
                 )
             })
             .map(|n| (plain(n), n))
@@ -896,8 +1277,29 @@ fn alias_finding(
     }
 }
 
+/// Whether `geostats` draws its pie charts, which take one field to split by: not with
+/// `translatetoxy=f`.
+// unproved(pending #5394)
+fn one_split(word: &str, children: &[SyntaxNode], clauses: &Clauses) -> bool {
+    word == "geostats"
+        && !options(children, clauses).any(|(option, _)| {
+            option_name(option).eq_ignore_ascii_case("translatetoxy")
+                && value_of(option).is_none_or(|value| {
+                    ["f", "false", "0", "no"]
+                        .iter()
+                        .any(|no| value.eq_ignore_ascii_case(no))
+                })
+        })
+}
+
 /// Checks the fields a command groups by.
-fn groups(word: &str, family: Family, fields: &[(Cow<'_, str>, &SyntaxNode)]) -> Option<Finding> {
+// unproved(pending #5394)
+fn groups(
+    word: &str,
+    family: Family,
+    fields: &[(Cow<'_, str>, &SyntaxNode)],
+    one: bool,
+) -> Option<Finding> {
     let mut seen: Vec<&str> = Vec::new();
     if family == Family::Time {
         seen.push("_time");
@@ -907,11 +1309,15 @@ fn groups(word: &str, family: Family, fields: &[(Cow<'_, str>, &SyntaxNode)]) ->
         Family::Chart => 2,
         // With `_time`.
         Family::Time => 2,
+        // "Multiple split-by/group-by fields not allowed in geoviz".
+        Family::Stats if one => 1,
         Family::Stats | Family::Tstats => usize::MAX,
     };
     for (name, field) in fields {
         if seen.len() == most {
-            let message = if family == Family::Chart {
+            let message = if word == "geostats" {
+                format!("`{word}` groups by one field, and `{name}` is one more")
+            } else if family == Family::Chart {
                 format!("`{word}` groups by two fields at most, and `{name}` is one more")
             } else {
                 format!("`{word}` groups by `_time` and one field, and `{name}` is one more")
