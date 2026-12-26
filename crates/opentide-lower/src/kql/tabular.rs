@@ -1053,8 +1053,6 @@ impl Kql<'_> {
                 .iter()
                 .map(|(n, _)| (n.clone(), Term::field(n, None)))
                 .collect();
-            // A key is read as a value.
-            table.copies.forget_all();
             return table.with(|plan| {
                 plan.group(Keys::by(keys, MissingKey::Same), Vec::new(), OnEmpty::None)
             });
@@ -1117,11 +1115,8 @@ impl Kql<'_> {
                 table.typed(&item.name, item.ty);
                 continue;
             }
-            columns.push((item.name.clone(), item.ty));
             let name = fresh(&item.name, |n| set.iter().any(|(c, _)| c == n));
-            if name != item.name {
-                columns.push((name.clone(), item.ty));
-            }
+            columns.push((name.clone(), item.ty));
             set.push((name, item.term));
         }
         // What each is a copy of, of the row before all of them.
@@ -2404,7 +2399,8 @@ fn named_as(of: &Aggregate, name: &str) -> bool {
     under(of.draft(), "name").and_then(super::scalar::as_text) == Some(name)
 }
 
-/// Whether a condition asks something of every column: `* has "a"`.
+/// Whether a condition asks something of every column: `* has "a"`. A `*` stands
+/// at the left of an operator that compares, and nowhere else.
 fn reads_all(of: &Expr) -> bool {
     let mut left = vec![of];
     while let Some(of) = left.pop() {
@@ -2412,11 +2408,7 @@ fn reads_all(of: &Expr) -> bool {
             Says::Star => return true,
             Says::All(each) | Says::Any(each) => left.extend(each),
             Says::Compare(_, a, b) => left.extend([&**a, &**b]),
-            Says::Among(_, of, _) | Says::Between(_, of, ..) => left.push(of),
             Says::Not(call) | Says::Call(call) => {
-                if call.args.iter().any(Argument::is_star) {
-                    return true;
-                }
                 left.extend(call.args.iter().filter_map(|of| match of {
                     Argument::Of(of) => Some(of),
                     _ => None,

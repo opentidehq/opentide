@@ -283,6 +283,16 @@ fn a_rename_is_a_box_only_where_a_name_is_taken() {
     }
 }
 
+/// Of two lists of one name Kusto calls the second `x1`, which no lowering does yet.
+#[test]
+fn an_mv_apply_of_two_lists_of_one_name_is_a_box() {
+    for stages in ["extend n = 1", "summarize n = count()"] {
+        let query = format!("T | mv-apply x = a, x = b on ({stages})");
+        let module = lower(&query).unwrap().module.write();
+        assert!(module.contains(r#""box":"mv-apply""#), "{query}: {module}");
+    }
+}
+
 /// A table that is not read keeps its text in the box.
 #[test]
 fn a_datatable_that_is_a_box_keeps_its_text() {

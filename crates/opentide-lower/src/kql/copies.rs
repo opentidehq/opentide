@@ -67,13 +67,6 @@ impl Copies {
         }
     }
 
-    /// Nothing is known of any column.
-    pub(super) fn forget_all(&mut self) {
-        self.of.clear();
-        self.lists = false;
-        self.others.clear();
-    }
-
     /// The column that has this one's value as it came: itself, or what it copies.
     pub(super) fn source<'a>(&'a self, name: &'a str) -> &'a str {
         let found = self.of.iter().find(|(copy, _)| copy == name);
@@ -171,7 +164,6 @@ pub(super) fn wanted(stages: &[Stage]) -> BTreeSet<String> {
                 let names = of.lists.iter().filter_map(|(item, _)| copied(item));
                 found.extend(names.map(str::to_owned));
             }
-            _ if found.is_empty() => {}
             Does::Rename(pairs) => {
                 for (new, old) in pairs {
                     if found.contains(new) {
