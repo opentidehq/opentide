@@ -7926,6 +7926,32 @@
   ]
  },
  {
+  "name": "a sort by time and then another field takes events of one millisecond as one time",
+  "query": "sort([@timestamp, n], order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01.000000002Z",
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01.000000001Z",
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "a sort by number takes the next field where two numbers are equal",
   "query": "sort([n, m], order=asc, limit=1)",
   "covers": [

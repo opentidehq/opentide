@@ -124,7 +124,14 @@ pub(in crate::cql) open spec fn so_far(
         made.sources,
     )
     &&& forall|k: int|
-        0 <= k < n ==> key_of(cols, present, by[k], #[trigger] made.found[k], made.sources[k])
+        0 <= k < n ==> key_of(
+            cols,
+            present,
+            by[k],
+            #[trigger] made.found[k],
+            made.sources[k],
+            k == by.len() - 1,
+        )
     &&& lost ==> !keeps
     &&& !lost && !keeps ==> forall|k: int| 0 <= k < n ==> (#[trigger] made.found[k]).0 == "$time"@
     &&& made.says.len() == made.set.len()
@@ -218,12 +225,13 @@ pub(in crate::cql) proof fn lemma_step(
             present,
             by[made.found.len() as int],
             way,
-            source_of(cols, by[made.found.len() as int].field@),
+            source_of(cols, by[made.found.len() as int], made.found.len() == by.len() - 1),
+            made.found.len() == by.len() - 1,
         ),
-        says == source_of(cols, by[made.found.len() as int].field@) || (keeps && plain_column(way.0)
+        says == source_of(cols, by[made.found.len() as int], made.found.len() == by.len() - 1) || (keeps && plain_column(way.0)
             && says == column_says(way.0)),
         last <= next,
-        set is Some <==> keeps && !timed(cols, by[made.found.len() as int].field@),
+        set is Some <==> keeps && !timed_key(cols, by[made.found.len() as int], made.found.len() == by.len() - 1),
         set matches Some(one) ==> {
             &&& last < next
             &&& one.0@ == way.0
@@ -233,7 +241,7 @@ pub(in crate::cql) proof fn lemma_step(
                 query,
                 cols,
                 one.1,
-                source_of(cols, by[made.found.len() as int].field@),
+                source_of(cols, by[made.found.len() as int], made.found.len() == by.len() - 1),
             )
         },
     ensures
@@ -246,13 +254,13 @@ pub(in crate::cql) proof fn lemma_step(
             order + more,
             back,
             keeps,
-            lost || !(timed(cols, by[made.found.len() as int].field@) || keeps),
+            lost || !(timed_key(cols, by[made.found.len() as int], made.found.len() == by.len() - 1) || keeps),
             first,
             next,
             grown(
                 made,
                 way,
-                source_of(cols, by[made.found.len() as int].field@),
+                source_of(cols, by[made.found.len() as int], made.found.len() == by.len() - 1),
                 match set {
                     Some(one) => made.set.push(one),
                     None => made.set,
@@ -264,7 +272,8 @@ pub(in crate::cql) proof fn lemma_step(
     reveal(so_far);
     let i = made.found.len() as int;
     let name = by[i].field@;
-    let source = source_of(cols, name);
+    let final_key = i == by.len() - 1;
+    let source = source_of(cols, by[i], final_key);
     let found = made.found.push(way);
     let sources = made.sources.push(source);
     lemma_next_key(
@@ -299,6 +308,7 @@ pub(in crate::cql) proof fn lemma_step(
         by[k],
         #[trigger] found[k],
         sources[k],
+        k == by.len() - 1,
     ) by {
         if k < i {
             assert(found[k] == made.found[k]);
@@ -321,7 +331,7 @@ pub(in crate::cql) proof fn lemma_step(
         }
     }
     assert forall|k: int|
-        0 <= k < found.len() && !(lost || !(timed(cols, name) || keeps)) && !keeps implies (
+        0 <= k < found.len() && !(lost || !(timed_key(cols, by[i], final_key) || keeps)) && !keeps implies (
     #[trigger] found[k]).0 == "$time"@ by {
         if k < i {
             assert(found[k] == made.found[k]);
@@ -381,7 +391,7 @@ pub(in crate::cql) proof fn lemma_done(
     assert forall|k: int|
         0 <= k < made.found.len() && (#[trigger] made.found[k]).0
             == "$time"@ implies made.sources[k] == (|q: Asked| read(q, "$time"@)) by {
-        assert(key_of(s.cols, present, by[k], made.found[k], made.sources[k]));
+        assert(key_of(s.cols, present, by[k], made.found[k], made.sources[k], k == by.len() - 1));
     }
     lemma_ready(
         j,

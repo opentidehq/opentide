@@ -451,6 +451,7 @@ impl Lowerer<'_> {
         // The columns of the keys are numbered, and the numbers do not run out.
         let room = by.len() <= usize::MAX - self.orders;
         let keeps = self.ahead && room;
+        let count = by.len();
         let mut order = Vec::new();
         let mut keys: Vec<SortKey> = Vec::new();
         let mut set: Vec<(String, Term)> = Vec::new();
@@ -461,6 +462,7 @@ impl Lowerer<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(it =>
             invariant
                 it.seq() == all,
+                count == all.len(),
                 *flow == was,
                 self.plans() == plans,
                 self.query == old(self).query,
@@ -480,12 +482,13 @@ impl Lowerer<'_> {
         for by in by {
             proof_decl! {
                 let ghost i = it.index@ as int;
-                let ghost source = sort_keys::source_of(cols, by.field@);
+                let ghost source = sort_keys::source_of(cols, by, i == all.len() - 1);
                 let ghost before = made;
             }
+            let final_key = keys.len() == count - 1;
             proof_with! { Ghost(all), Ghost(made), Ghost(first), Ghost(lost) }
             let (key, kept) = self.next_key(
-                &flow.cols, at, by, room, keeps, reverse, &mut order, &mut set,
+                &flow.cols, at, by, final_key, room, keeps, reverse, &mut order, &mut set,
             );
             proof! { made = sort_made::grown(before, key.says(), source, set@, self.orders as nat); }
             lost |= !kept;
@@ -597,6 +600,7 @@ impl Lowerer<'_> {
             made.found.len() < all.len(),
             all[made.found.len() as int] == by,
             by.field@.len() > 0,
+            final_key == (made.found.len() == all.len() - 1),
             old(set)@ == made.set,
             keeps == (old(self).ahead && room),
             room ==> old(self).orders < usize::MAX,
@@ -609,7 +613,8 @@ impl Lowerer<'_> {
             final(self).orders <= old(self).orders + 1,
             sort_made::so_far(old(self).plans(), old(self).query@, cols.layout(), cols.kept().0, all,
                 final(order)@, reverse, keeps, lost || !r.1, first, final(self).orders as nat,
-                sort_made::grown(made, r.0.says(), sort_keys::source_of(cols.layout(), all[made.found.len() as int].field@),
+                sort_made::grown(made, r.0.says(), sort_keys::source_of(cols.layout(), all[made.found.len() as int],
+                    made.found.len() == all.len() - 1),
                     final(set)@, final(self).orders as nat)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
@@ -622,6 +627,7 @@ impl Lowerer<'_> {
         cols: &Columns,
         at: ByteSpan,
         by: By,
+        final_key: bool,
         room: bool,
         keeps: bool,
         reverse: bool,
@@ -632,15 +638,21 @@ impl Lowerer<'_> {
             let ghost (plans, query, layout) = (self.plans(), self.query@, cols.layout());
             let ghost present = cols.kept().0;
             let ghost name = by.field@;
-            let ghost source = sort_keys::source_of(layout, name);
+            let ghost asked = by;
+            let ghost source = sort_keys::source_of(layout, by, final_key);
             let ghost last = self.orders as nat;
         }
         proof! { lemma_columns_of(cols.made.of(), "@timestamp"@); }
-        let time =
-            by.field.as_str() == TIMESTAMP && !cols.made.contains(TIMESTAMP) && !cols.no_time;
+        // The column of the time is finer than the field, which is in milliseconds:
+        // only a last key may go by it.
+        let time = final_key
+            && by.number
+            && by.field.as_str() == TIMESTAMP
+            && !cols.made.contains(TIMESTAMP)
+            && !cols.no_time;
         let (column, read, numeric) = if time {
             let read = placed::term(&self.s, Term::field(TIME, None), at);
-            proof! { sort_keys::lemma_reads_time(plans, query, layout, read, name); }
+            proof! { sort_keys::lemma_reads_time(plans, query, layout, read, asked, final_key); }
             (TIME.to_owned(), read, true)
         } else {
             if room {
@@ -655,9 +667,9 @@ impl Lowerer<'_> {
             } else {
                 sort_names::lemma_order_name(self.orders as nat);
             }
-            assert(time == sort_keys::timed(layout, name));
+            assert(time == sort_keys::timed_key(layout, asked, final_key));
             if !time {
-                sort_keys::lemma_reads_field(plans, query, layout, read, name);
+                sort_keys::lemma_reads_field(plans, query, layout, read, asked, final_key);
             }
         }
         let kept = time || keeps;
