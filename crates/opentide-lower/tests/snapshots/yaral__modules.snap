@@ -255,7 +255,26 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,74],"input":{"at":[0,96],"input":{"at":[0,96],"name":"events","node":"source"},"node":"map","set":[["additional.fields[\"pod_name\"]",{"args":[{"args":[{"at":[23,55],"field":"additional.fields"},{"const":"pod_name"}],"at":[23,55],"call":"get"},{"const":""}],"at":[23,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,74],"missing":false,"op":"eq","test":{"at":[23,55],"field":"additional.fields[\"pod_name\"]"},"values":[{"at":[58,74],"const":"kube-scheduler"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,74],"input":{"at":[0,96],"input":{"at":[0,96],"name":"events","node":"source"},"node":"map","set":[["additional.fields[\"pod_name\"]",{"args":[{"args":[{"args":[{"args":[{"at":[23,55],"field":"additional.fields"},{"const":"pod_name"}],"at":[23,55],"call":"get"}],"at":[23,55],"call":"list_concat"},{"const":0}],"at":[23,55],"call":"get"},{"const":""}],"at":[23,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,74],"missing":false,"op":"eq","test":{"at":[23,55],"field":"additional.fields[\"pod_name\"]"},"values":[{"at":[58,74],"const":"kube-scheduler"}]}}},"profile":"yaral/1"}
+
+## two keys that would be written as one
+rule r {
+  events:
+    $e.additional.fields["x"]["y"] = "1"
+    $e.additional.fields["x\"][\"y"] = "2"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[64,102],"input":{"at":[23,59],"input":{"at":[0,124],"input":{"at":[0,124],"name":"events","node":"source"},"node":"map","set":[["additional.fields[\"x\"][\"y\"]",{"args":[{"args":[{"args":[{"args":[{"args":[{"args":[{"args":[{"at":[23,53],"field":"additional.fields"},{"const":"x"}],"at":[23,53],"call":"get"}],"at":[23,53],"call":"list_concat"},{"const":0}],"at":[23,53],"call":"get"},{"const":"y"}],"at":[23,53],"call":"get"}],"at":[23,53],"call":"list_concat"},{"const":0}],"at":[23,53],"call":"get"},{"const":""}],"at":[23,53],"call":"coalesce"}],["additional.fields[\"x\\\"][\\\"y\"]",{"args":[{"args":[{"args":[{"args":[{"at":[64,96],"field":"additional.fields"},{"const":"x\"][\"y"}],"at":[64,96],"call":"get"}],"at":[64,96],"call":"list_concat"},{"const":0}],"at":[64,96],"call":"get"},{"const":""}],"at":[64,96],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,59],"missing":false,"op":"eq","test":{"at":[23,53],"field":"additional.fields[\"x\"][\"y\"]"},"values":[{"at":[56,59],"const":"1"}]}},"node":"filter","where":{"at":[64,102],"missing":false,"op":"eq","test":{"at":[64,96],"field":"additional.fields[\"x\\\"][\\\"y\"]"},"values":[{"at":[99,102],"const":"2"}]}}},"profile":"yaral/1"}
+
+## a key under a repeated field gives the first value
+rule r {
+  events:
+    $e.about.file.last_http_response_headers["Server"] = "x"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,79],"input":{"at":[0,101],"input":{"at":[0,101],"name":"events","node":"source"},"node":"map","set":[["about.file.last_http_response_headers[\"Server\"]",{"args":[{"args":[{"args":[{"args":[{"at":[23,73],"field":"about.file.last_http_response_headers"},{"const":"Server"}],"at":[23,73],"call":"get"}],"at":[23,73],"call":"list_concat"},{"const":0}],"at":[23,73],"call":"get"},{"const":""}],"at":[23,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,79],"missing":false,"op":"eq","test":{"at":[23,73],"field":"about.file.last_http_response_headers[\"Server\"]"},"values":[{"at":[76,79],"const":"x"}]}}},"profile":"yaral/1"}
 
 ## an address in a network
 rule r {

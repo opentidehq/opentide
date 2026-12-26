@@ -199,6 +199,8 @@ pub(super) fn written(steps: &[Step]) -> String {
                 out.push_str(&n.to_string());
                 out.push(']');
             }
+            // Its quotes and backslashes are escaped, so that no key is read
+            // as two.
             Step::Label(key) | Step::Key(key) => {
                 out.push_str("[\"");
                 for c in key.chars() {
@@ -228,7 +230,12 @@ fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
     match step {
         Step::Field { name, .. } => got(base, Term::text(name)),
         Step::Index(n) => got(base, Term::constant(Constant::Int(*n))),
-        Step::Key(key) => got(base, Term::text(key)),
+        // "Map access refers to multiple values" under a repeated field, and
+        // "will deterministic return the first value".
+        Step::Key(key) => {
+            let all = call("list_concat", vec![got(base, Term::text(key))]).at(at, &[]);
+            got(all, Term::constant(Constant::Int(0)))
+        }
         Step::Label(key) => {
             let entry = Term::element("$label");
             let is_key = Predicate::test(
