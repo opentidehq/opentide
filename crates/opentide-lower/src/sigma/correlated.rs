@@ -660,19 +660,12 @@ pub open spec fn in_order(e: Env, a: Hit, b: Hit) -> bool {
     }
 }
 
-/// Whether two hits are within the `timespan` of each other.
+/// Whether two hits are in one time frame, the same one as of a correlation that counts: one of them
+/// is in that of the other. "The time frame should not be restricted to boundaries if this is not
+/// required by the given backend", so a product whose time frames lie on a grid finds no two on both
+/// sides of a boundary.
 pub open spec fn within(e: Env, span: int, a: Hit, b: Hit) -> bool {
-    match (when(e, a), when(e, b)) {
-        (Value::Time(x), Value::Time(y)) => {
-            let apart = if x < y {
-                y - x
-            } else {
-                x - y
-            };
-            apart < span || (apart == span && holds_both_ends(e))
-        },
-        _ => false,
-    }
+    in_frame(e, span, when(e, a), when(e, b)) || in_frame(e, span, when(e, b), when(e, a))
 }
 
 /// Whether some hits, one for each rule, are what a `temporal` or a `temporal_ordered` looks for:
@@ -703,8 +696,35 @@ pub open spec fn occurs(
         ordered && 0 <= n && n + 1 < one.len() ==> in_order(e, hits[one[n]], hits[one[n + 1]])
 }
 
+/// Whether a time is that of the last of some hits.
+pub open spec fn ends_at(e: Env, hits: Seq<Hit>, one: Seq<int>, at: Value) -> bool {
+    &&& exists|n: int| 0 <= n < one.len() && when(e, hits[#[trigger] one[n]]) == at
+    &&& forall|n: int|
+        0 <= n < one.len() ==> (when(e, hits[#[trigger] one[n]]) matches Value::Time(t)
+            && at matches Value::Time(last) && t <= last)
+}
+
+/// Whether two that occur are of one group and in one time frame: the one of a grid, or, where it
+/// slides, the one that ends at the last hit of each.
+pub open spec fn one_frame(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    hits: Seq<Hit>,
+    a: Seq<int>,
+    b: Seq<int>,
+) -> bool {
+    &&& together(e, rules, of, hits[a[0]], hits[b[0]])
+    &&& exists|x: Value, y: Value| #[trigger]
+        ends_at(e, hits, a, x) && #[trigger] ends_at(e, hits, b, y) && if on_a_grid(e) {
+            in_frame(e, span(of)->0, x, y)
+        } else {
+            x == y
+        }
+}
+
 /// What it finds: "Sigma does not say whether a `temporal` correlation gives every combination of
-/// events, or one for each group" (`occurrences`).
+/// events, or one for each group and time frame" (`occurrences`).
 pub open spec fn finds_near(
     e: Env,
     rules: Rules,
@@ -719,20 +739,15 @@ pub open spec fn finds_near(
     } else {
         &&& forall|one: Seq<int>| #[trigger]
             occurs(e, rules, of, hits, one) ==> exists|i: int|
-                0 <= i < found.len() && together(
-                    e,
-                    rules,
-                    of,
-                    hits[one[0]],
-                    hits[(#[trigger] found[i])[0]],
-                )
+                0 <= i < found.len() && one_frame(e, rules, of, hits, one, #[trigger] found[i])
         &&& forall|i: int, j: int|
-            0 <= i < j < found.len() ==> !together(
+            0 <= i < j < found.len() ==> !one_frame(
                 e,
                 rules,
                 of,
-                hits[(#[trigger] found[i])[0]],
-                hits[(#[trigger] found[j])[0]],
+                hits,
+                #[trigger] found[i],
+                #[trigger] found[j],
             )
     }
 }

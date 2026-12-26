@@ -455,7 +455,7 @@ proof fn lemma_sliding(
 }
 
 /// Rounded down to a step, two numbers are one exactly when they are as many steps.
-proof fn lemma_steps(a: int, b: int, s: int)
+pub(in super::super) proof fn lemma_steps(a: int, b: int, s: int)
     requires
         s > 0,
     ensures
@@ -474,7 +474,7 @@ proof fn lemma_steps(a: int, b: int, s: int)
 }
 
 /// The bin of a row's time.
-proof fn lemma_bin(row: Record, tc: Text, t: int, s: int)
+pub(in super::super) proof fn lemma_bin(row: Record, tc: Text, t: int, s: int)
     requires
         seen(row, tc) == Value::Time(t),
         s > 0,

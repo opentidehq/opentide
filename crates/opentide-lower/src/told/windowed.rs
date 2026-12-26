@@ -167,7 +167,7 @@ broadcast proof fn lemma_each_row_single<T>(n: nat, f: spec_fn(int) -> Fate<Seq<
 }
 
 /// A filter that everything passes changes nothing.
-broadcast proof fn lemma_filter_all<T>(of: Seq<T>, p: spec_fn(T) -> bool)
+pub(super) broadcast proof fn lemma_filter_all<T>(of: Seq<T>, p: spec_fn(T) -> bool)
     requires
         forall|x: T| #[trigger] p(x),
     ensures
