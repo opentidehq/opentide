@@ -8,9 +8,13 @@
 //! the engine must give one of them for each pick.
 //!
 //! - `the_fixed_set_*`: `differential/fixed.jsonl`, a few hundred cases with
-//!   their results. No Python.
-//! - `generated_modules_*` (ignored; the nightly): thousands of fresh cases
-//!   from a seed. Needs `python3`.
+//!   their results. `each_known_difference_*`: `differential/known.jsonl`, the
+//!   smallest case of each entry of `KNOWN`. Neither needs Python.
+//! - `generated_modules_*` (ignored; the nightly, on Python 3.14): thousands of
+//!   fresh cases from a seed, and the two recorded files again, as the
+//!   reference answers them today. Needs `python3` (`python` on Windows), or
+//!   `OPENTIDE_PYTHON`. A case that differs is made smaller and printed with
+//!   the command that does this again.
 //!
 //! ```bash
 //! # Cases 0 to 19999 of a seed; a failure prints the command for its case alone.
@@ -31,17 +35,22 @@
 #![expect(clippy::print_stderr, reason = "the nightly's log says what ran")]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use opentide_mir::{Checked, Lacks, Picks, RaisedAlert, Row, Value, as_text, evaluate, read};
 use serde_json::{Map, Value as Json, json};
 
 mod common;
 use common::{environment, trace};
+
+/// What [`engine`] says the engine lacks when it panics.
+const PANIC: &str = "a panic";
 
 /// The picks the engine is run with.
 const PICKS: [Picks; 3] = [Picks::First, Picks::Last, Picks::Shuffled(3)];
@@ -104,7 +113,7 @@ const KNOWN: &[Known] = &[
                 || any_object(&case["module"], &|o| {
                     o.get("lists").is_some_and(|l| says(l, "each"))
                 }))
-                && (no_text_in_a_list(&case["module"]) || no_text_in_a_list(&case["trace"]))
+                && a_value(case, &no_text_in_a_list)
         },
     },
     Known {
@@ -113,10 +122,14 @@ const KNOWN: &[Known] = &[
         why: "a test with `as` of a list of several, whole or as an element: it is no value to \
               `cast`, and the reference compares it as the text of the list",
         holds: |case, _| {
-            whole_test(&case["module"], &|test| test.contains_key("as"))
-                || any_object(&case["module"], &|o| {
-                    o.contains_key("test") && o.contains_key("as")
-                }) && (nested_list(&case["module"]["plans"]) || nested_list(&case["trace"]))
+            let converts = |test: &Map<String, Json>| test.contains_key("as");
+            let module = &case["module"];
+            whole_test(module, &converts)
+                && (a_value(case, &several)
+                    || LISTS_MADE.iter().any(|f| calls(module, f))
+                    || calls(module, "capture"))
+                || any_object(module, &|o| o.contains_key("test") && converts(o))
+                    && a_value(case, &nested_list)
         },
     },
     Known {
@@ -126,8 +139,7 @@ const KNOWN: &[Known] = &[
               does not take so under `elements: whole`",
         holds: |case, _| {
             whole_test(&case["module"], &|_| true)
-                && (empty_list(&case["module"])
-                    || empty_list(&case["trace"])
+                && (a_value(case, &empty_list)
                     || calls(&case["module"], "slice")
                     || calls(&case["module"], "capture")
                     || LISTS_MADE.iter().any(|f| calls(&case["module"], f)))
@@ -172,6 +184,18 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
+        name: "round-of-a-great-int",
+        issue: "#4516",
+        why: "the reference rounds an `int` past 2^52 through a double in a `cast` to `int` \
+              with `fraction: round`",
+        holds: |case, _| {
+            any_object(&case["module"], &|o| {
+                o.get("to").is_some_and(|to| says(to, "int"))
+                    && o.get("fraction").is_some_and(|how| says(how, "round"))
+            }) && (number_from(&case["module"], 4.5e15) || number_from(&case["trace"], 4.5e15))
+        },
+    },
+    Known {
         name: "format-number-of-a-great-real",
         issue: "#4516",
         why: "the reference stops on `format_number` of a `real` that Python writes with an \
@@ -207,7 +231,7 @@ const KNOWN: &[Known] = &[
         holds: |case, _| {
             any_object(&case["module"], &|o| {
                 o.get("lists").is_some_and(|l| says(l, "each"))
-            }) && (nested_list_of_one(&case["module"]) || nested_list_of_one(&case["trace"]))
+            }) && a_value(case, &nested_list_of_one)
         },
     },
     Known {
@@ -327,10 +351,14 @@ const KNOWN: &[Known] = &[
         issue: "#4516",
         why: "`evaluate` refuses a pattern it does not read before it gets to it, as the text \
               asks (\"MUST refuse it by name\"), and the reference only when it gets there",
-        holds: |_, got| {
-            got["lacks"]
-                .as_str()
-                .is_some_and(|l| l.starts_with("pattern ") && l.contains("\\p"))
+        holds: |case, got| {
+            // The generator's two kinds: a category without braces, and a
+            // lazy count, which Oniguruma does not have.
+            got["lacks"].as_str().is_some_and(|l| {
+                l.starts_with("pattern ")
+                    && (l.contains("\\p")
+                        || l.ends_with("}?") && says(&case["module"], "oniguruma"))
+            })
         },
     },
     Known {
@@ -366,6 +394,29 @@ fn whole_test(module: &Json, such: &dyn Fn(&Map<String, Json>) -> bool) -> bool 
                 .is_some_and(|how| how.to_string().contains("whole"))
             && such(o)
     })
+}
+
+/// Whether such is a value the case runs on: a constant of the module, the
+/// fields of an event, a row of a reference or an answer for an open value or a
+/// box. What a module or a trace is itself made of is no such value.
+fn a_value(case: &Json, such: &dyn Fn(&Json) -> bool) -> bool {
+    let env = &case["environment"];
+    let of = |part: &str| env[part].as_object().into_iter().flatten().map(|(_, v)| v);
+    any_object(&case["module"], &|o| o.get("const").is_some_and(such))
+        || case["trace"]["events"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|event| such(&event["fields"])))
+        || of("references").any(|rows| rows.as_array().is_some_and(|r| r.iter().any(such)))
+        || of("open").chain(of("boxes")).any(such)
+}
+
+/// Whether a value is or holds a list of several.
+fn several(of: &Json) -> bool {
+    match of {
+        Json::Array(all) => all.len() > 1 || all.iter().any(several),
+        Json::Object(all) => all.values().any(several),
+        _ => false,
+    }
 }
 
 /// Whether a list holds a `null`, a list or a map.
@@ -708,7 +759,7 @@ fn engine(module: &Checked, case: &Json, pick: Picks) -> Json {
     }
     let trace = trace(&written);
     catch_unwind(AssertUnwindSafe(|| evaluate(module, &trace, &env))).map_or_else(
-        |_| json!({"lacks": "a panic"}),
+        |_| json!({"lacks": PANIC}),
         |given| match given {
             Ok(alerts) => result(&alerts, rule),
             Err(what) => json!({"lacks": lacks(&what)}),
@@ -716,19 +767,26 @@ fn engine(module: &Checked, case: &Json, pick: Picks) -> Json {
     )
 }
 
-/// The first of the engine's results that the reference does not give, and
-/// that is not a known difference.
-fn differs(case: &Json) -> Option<Json> {
+/// The engine's results, one for each pick, that the reference does not give.
+fn not_given(case: &Json) -> impl Iterator<Item = Json> {
     let module = module_of(case);
     let outcomes = case["outcomes"].as_array().unwrap();
-    PICKS.into_iter().find_map(|pick| {
-        let got = engine(&module, case, pick);
-        let differs = !outcomes.iter().any(|o| gives(o, &got));
-        (differs && known(case, &got).is_none()).then_some(got)
-    })
+    PICKS
+        .into_iter()
+        .map(move |pick| engine(&module, case, pick))
+        .filter(move |got| !outcomes.iter().any(|o| gives(o, got)))
 }
 
+/// The first of them that is no known difference.
+fn differs(case: &Json) -> Option<Json> {
+    not_given(case).find(|got| known(case, got).is_none())
+}
+
+/// The known difference that takes this result. None takes a panic.
 fn known(case: &Json, got: &Json) -> Option<&'static Known> {
+    if got["lacks"] == PANIC {
+        return None;
+    }
     KNOWN.iter().find(|k| (k.holds)(case, got))
 }
 
@@ -749,21 +807,20 @@ fn said(case: &Json, got: &Json) -> String {
     out
 }
 
-fn fixed() -> Vec<Json> {
-    let lines = fs::read_to_string(path("tests/differential/fixed.jsonl")).unwrap();
-    lines
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+/// The cases of a file of recorded ones.
+fn recorded(file: &str) -> Vec<Json> {
+    let lines = fs::read_to_string(path("tests/differential").join(file)).unwrap();
+    parsed(&lines)
 }
 
 #[test]
 fn the_fixed_set_gives_what_the_reference_does() {
-    let cases = fixed();
+    let cases = recorded("fixed.jsonl");
     assert!(cases.len() >= 300, "{} cases", cases.len());
+    // None of them needs a known difference, so none of those takes one here.
     let wrong: Vec<String> = cases
         .iter()
-        .filter_map(|case| differs(case).map(|got| said(case, &got)))
+        .filter_map(|case| not_given(case).next().map(|got| said(case, &got)))
         .collect();
     assert!(
         wrong.is_empty(),
@@ -778,11 +835,11 @@ fn the_fixed_set_gives_what_the_reference_does() {
 /// longer does, the engine or the reference was fixed, and the entry goes.
 #[test]
 fn each_known_difference_is_still_there() {
-    let lines = fs::read_to_string(path("tests/differential/known.jsonl")).unwrap();
-    let cases: Vec<Json> = lines
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    still_there(&recorded("known.jsonl"));
+}
+
+/// Each entry of [`KNOWN`] has its case among these, which still shows it.
+fn still_there(cases: &[Json]) {
     for known in KNOWN {
         let case = cases
             .iter()
@@ -805,6 +862,20 @@ fn each_known_difference_is_still_there() {
         KNOWN.len(),
         "a case for each entry, and no other"
     );
+}
+
+/// What the nightly makes smaller stays a case that can be run.
+#[test]
+fn a_case_made_smaller_can_be_run() {
+    let mut run = 0;
+    for case in recorded("known.jsonl") {
+        for less in reductions(&case) {
+            assert!(size(&less) < size(&case), "{less}");
+            engine(&module_of(&less), &less, Picks::First);
+            run += 1;
+        }
+    }
+    assert!(run >= 100, "{run} smaller cases");
 }
 
 // The census
@@ -1066,7 +1137,7 @@ fn wanted(cases: &[Json]) -> BTreeSet<String> {
 
 #[test]
 fn the_fixed_set_names_everything_the_specification_does() {
-    let cases = fixed();
+    let cases = recorded("fixed.jsonl");
     let used: BTreeSet<String> = cases.iter().flat_map(censused).collect();
     let gaps: Vec<String> = wanted(&cases).difference(&used).cloned().collect();
     assert!(gaps.is_empty(), "no case has {gaps:?}");
@@ -1074,10 +1145,17 @@ fn the_fixed_set_names_everything_the_specification_does() {
 
 // Generated cases
 
+/// The Python that runs the reference.
+fn python() -> OsString {
+    let name = if cfg!(windows) { "python" } else { "python3" };
+    std::env::var_os("OPENTIDE_PYTHON").unwrap_or_else(|| name.into())
+}
+
 /// `generate.py`, run with the vendored reference.
 fn generator(args: &[&str]) -> String {
     let reference = path("../testdata/conformance/specifications-mir/scripts/mir_reference.py");
-    let out = Command::new("python3")
+    let python = python();
+    let out = Command::new(&python)
         .args(["-I", "-X", "utf8"])
         .arg(path("tests/differential/generate.py"))
         .arg("--reference")
@@ -1085,7 +1163,7 @@ fn generator(args: &[&str]) -> String {
         .args(args)
         .stderr(std::process::Stdio::inherit())
         .output()
-        .unwrap_or_else(|e| panic!("python3 did not start: {e}"));
+        .unwrap_or_else(|e| panic!("{} did not start: {e}", python.display()));
     assert!(out.status.success(), "generate.py failed: {}", out.status);
     String::from_utf8(out.stdout).unwrap()
 }
@@ -1097,6 +1175,29 @@ fn json_lines(of: impl IntoIterator<Item = Json>) -> String {
         writeln!(out, "{value}").unwrap();
     }
     out
+}
+
+/// What `generate.py` says of these cases, given to it in a file.
+fn asked(option: &str, cases: impl IntoIterator<Item = Json>) -> String {
+    let file = std::env::temp_dir().join(format!("opentide-mir-{}.jsonl", std::process::id()));
+    fs::write(&file, json_lines(cases)).unwrap();
+    let said = generator(&[option, file.to_str().unwrap()]);
+    fs::remove_file(&file).unwrap();
+    said
+}
+
+/// JSON values, one to a line, read back.
+fn parsed(lines: &str) -> Vec<Json> {
+    lines
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// Cases with the reference's outcomes of today in place of theirs; those it
+/// takes too long for are left out.
+fn asked_again<'a>(cases: impl IntoIterator<Item = &'a Json>) -> Vec<Json> {
+    parsed(&asked("--outcomes", cases.into_iter().cloned()))
 }
 
 /// A case with the engine's result beside the reference's.
@@ -1112,13 +1213,10 @@ fn confirmed(suspects: &[(Json, Json)]) -> (HashSet<String>, HashSet<String>) {
     if suspects.is_empty() {
         return (HashSet::new(), HashSet::new());
     }
-    let asked = suspects
+    let results = suspects
         .iter()
         .filter(|(_, got)| got.get("lacks").is_none());
-    let file = std::env::temp_dir().join(format!("opentide-mir-{}.jsonl", std::process::id()));
-    fs::write(&file, json_lines(asked.map(with_result))).unwrap();
-    let found = generator(&["--confirm", file.to_str().unwrap()]);
-    fs::remove_file(&file).unwrap();
+    let found = asked("--confirm", results.map(with_result));
     let named = |kind: &str| {
         found
             .lines()
@@ -1194,7 +1292,7 @@ fn generated(seed: &str, one: Option<u64>, bless: bool) -> Vec<Json> {
     // Nothing but the cases the reference takes too long for is left out.
     let asked = one.map_or(count, |_| 1);
     assert!(
-        cases.len() as u64 * 100 >= asked * 99,
+        !cases.is_empty() && cases.len() as u64 * 100 >= asked * 99,
         "{} of {asked} cases",
         cases.len()
     );
@@ -1206,19 +1304,193 @@ fn generated(seed: &str, one: Option<u64>, bless: bool) -> Vec<Json> {
 fn bless_fixed(cases: &[Json], many: u64) {
     let kept: Vec<Json> = cases
         .iter()
-        .filter(|c| {
-            let module = module_of(c);
-            let outcomes = c["outcomes"].as_array().unwrap();
-            PICKS.into_iter().all(|pick| {
-                let got = engine(&module, c, pick);
-                outcomes.iter().any(|o| gives(o, &got))
-            })
-        })
+        .filter(|c| not_given(c).next().is_none())
         .cloned()
         .collect();
     let chosen = selected(&kept, usize::try_from(many).unwrap());
     let lines = json_lines(chosen.into_iter().cloned());
     fs::write(path("tests/differential/fixed.jsonl"), lines).unwrap();
+}
+
+// Comparing fresh cases
+
+/// How the engine did on some cases.
+struct Comparison {
+    /// The cases that differ, each with the engine's result.
+    suspects: Vec<(Json, Json)>,
+    /// How many cases each known difference took.
+    known: BTreeMap<&'static str, usize>,
+    /// The cases with too many results to tell.
+    wide: usize,
+}
+
+fn comparison(cases: &[Json]) -> Comparison {
+    let mut suspects: Vec<(Json, Json)> = Vec::new();
+    let mut taken: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for case in cases {
+        let results: Vec<Json> = not_given(case).collect();
+        if let Some(got) = results.iter().find(|got| known(case, got).is_none()) {
+            suspects.push((case.clone(), got.clone()));
+        } else if let Some(k) = results.iter().find_map(|got| known(case, got)) {
+            *taken.entry(k.name).or_default() += 1;
+        }
+    }
+    let (found, wide) = confirmed(&suspects);
+    let name = |c: &Json| c["name"].as_str().unwrap().to_owned();
+    suspects.retain(|(c, _)| !found.contains(&name(c)) && !wide.contains(&name(c)));
+    Comparison {
+        suspects,
+        known: taken,
+        wide: wide.len(),
+    }
+}
+
+// Making a case that differs smaller
+
+/// Every value one step smaller: a member or an element left out, at any depth,
+/// or an object given as `missing` or as one of the objects it holds. A `cast`
+/// is not given as its argument: the generator writes one where the reference
+/// stops on a value of another type, which would be another difference.
+fn smaller(of: &Json) -> Vec<Json> {
+    let mut all = Vec::new();
+    match of {
+        Json::Array(parts) => {
+            for (at, part) in parts.iter().enumerate() {
+                let mut without = parts.clone();
+                without.remove(at);
+                all.push(Json::Array(without));
+                for less in smaller(part) {
+                    let mut with = parts.clone();
+                    with[at] = less;
+                    all.push(Json::Array(with));
+                }
+            }
+        }
+        Json::Object(members) => {
+            let whole = members.get("call").is_none_or(|c| c != "cast");
+            for (key, v) in members {
+                if whole {
+                    let inner = v
+                        .as_array()
+                        .map_or_else(|| std::slice::from_ref(v), Vec::as_slice);
+                    all.extend(inner.iter().filter(|o| o.is_object()).cloned());
+                }
+                let mut without = members.clone();
+                without.remove(key);
+                all.push(Json::Object(without));
+                for less in smaller(v) {
+                    let mut with = members.clone();
+                    with.insert(key.clone(), less);
+                    all.push(Json::Object(with));
+                }
+            }
+            if whole && !members.contains_key("const") {
+                all.push(json!({"const": null}));
+            }
+        }
+        _ => {}
+    }
+    all
+}
+
+/// The length of what a case is run from.
+fn size(case: &Json) -> usize {
+    ["module", "trace", "environment"]
+        .iter()
+        .map(|part| case[*part].to_string().len())
+        .sum()
+}
+
+/// The cases one step smaller than this one that can be run, the smallest
+/// first: a smaller module that is still well formed, or an event, a field of
+/// one or a reference's row left out.
+fn reductions(case: &Json) -> Vec<Json> {
+    let with = |at: &str, part: Json| {
+        let mut less = case.clone();
+        *less.pointer_mut(at).unwrap() = part;
+        less
+    };
+    let mut all: Vec<Json> = smaller(&case["module"])
+        .into_iter()
+        .filter(|module| read(&module.to_string()).is_ok())
+        .map(|module| with("/module", module))
+        .collect();
+    let without = |rows: &[Json], at: usize| {
+        let mut rows = rows.to_vec();
+        rows.remove(at);
+        Json::Array(rows)
+    };
+    let events = case["trace"]["events"].as_array().unwrap();
+    for (at, event) in events.iter().enumerate() {
+        all.push(with("/trace/events", without(events, at)));
+        for name in event["fields"].as_object().unwrap().keys() {
+            let mut fields = event["fields"].as_object().unwrap().clone();
+            fields.remove(name);
+            all.push(with(&format!("/trace/events/{at}/fields"), fields.into()));
+        }
+    }
+    let references = case["environment"]["references"].as_object();
+    for (name, rows) in references.into_iter().flatten() {
+        let rows = rows.as_array().unwrap();
+        for at in 0..rows.len() {
+            all.push(with(
+                &format!("/environment/references/{name}"),
+                without(rows, at),
+            ));
+        }
+    }
+    let most = size(case);
+    all.retain(|less| size(less) < most);
+    all.sort_by_cached_key(size);
+    all
+}
+
+/// How a difference looks, so that a smaller case is taken only for the same
+/// one: what the engine lacks, and what kind of thing the reference gives.
+fn kind(case: &Json, got: &Json) -> (String, String) {
+    let first = &case["outcomes"][0];
+    let reference = first["crash"].as_str().map_or_else(
+        || {
+            first
+                .as_object()
+                .and_then(|o| o.keys().next().cloned())
+                .unwrap_or_default()
+        },
+        |why| why.split(':').next().unwrap_or_default().to_owned(),
+    );
+    (
+        got["lacks"].as_str().unwrap_or_default().to_owned(),
+        reference,
+    )
+}
+
+/// A case that differs made smaller, one step at a time, for as long as it
+/// differs in the same way, and for five minutes at most.
+fn smallest(case: &Json, got: &Json) -> (Json, Json) {
+    let wanted = kind(case, got);
+    let started = Instant::now();
+    let mut best = (case.clone(), got.clone());
+    'smaller: while started.elapsed() < Duration::from_secs(300) {
+        for some in reductions(&best.0).chunks(100) {
+            for less in asked_again(some) {
+                let Some(got) = differs(&less).filter(|got| kind(&less, got) == wanted) else {
+                    continue;
+                };
+                let still = (less, got);
+                // With several outcomes, more shuffles may find the engine's.
+                let one = still.0["outcomes"].as_array().unwrap().len() == 1;
+                if one || {
+                    let (found, wide) = confirmed(std::slice::from_ref(&still));
+                    found.is_empty() && wide.is_empty()
+                } {
+                    best = still;
+                    continue 'smaller;
+                }
+            }
+        }
+        break;
+    }
+    best
 }
 
 #[test]
@@ -1227,23 +1499,22 @@ fn generated_modules_give_what_the_reference_does() {
     let seed = number("OPENTIDE_MIR_SEED").unwrap_or(1).to_string();
     let one = number("OPENTIDE_MIR_CASE");
     let bless = number("OPENTIDE_MIR_BLESS");
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let cases = generated(&seed, one, bless.is_some());
     let made = started.elapsed();
-    let mut suspects: Vec<(Json, Json)> = cases
-        .iter()
-        .filter_map(|case| differs(case).map(|got| (case.clone(), got)))
-        .collect();
-    let (found, wide) = confirmed(&suspects);
-    let name = |c: &Json| c["name"].as_str().unwrap().to_owned();
-    suspects.retain(|(c, _)| !found.contains(&name(c)) && !wide.contains(&name(c)));
+    let Comparison {
+        mut suspects,
+        known,
+        wide,
+    } = comparison(&cases);
+    let taken: usize = known.values().sum();
+    let compared = cases.len() - taken - wide - suspects.len();
     let several = |c: &&Json| c["outcomes"].as_array().unwrap().len() > 1;
     eprintln!(
-        "seed {seed}: {} cases ({} with several outcomes, {} with too many to tell), \
-         {} differ; generated in {made:.1?}, all in {:.1?}",
-        cases.len(),
+        "mir-differential: compared {compared} cases of seed {seed} ({} with several outcomes), \
+         {} differ, {wide} with too many results to tell, {taken} left to known differences \
+         {known:?}; generated in {made:.1?}, all in {:.1?}",
         cases.iter().filter(several).count(),
-        wide.len(),
         suspects.len(),
         started.elapsed(),
     );
@@ -1259,23 +1530,58 @@ fn generated_modules_give_what_the_reference_does() {
     if let Some(file) = std::env::var_os("OPENTIDE_MIR_SUSPECTS") {
         fs::write(file, json_lines(suspects.iter().map(with_result))).unwrap();
     }
-    let wrong: Vec<String> = suspects
+    suspects.sort_by_cached_key(|(case, _)| size(case));
+    if let Some((case, got)) = suspects.first() {
+        let numbers: Vec<String> = suspects
+            .iter()
+            .map(|(c, _)| c["case"].to_string())
+            .collect();
+        let again = format!(
+            "OPENTIDE_MIR_SEED={seed} OPENTIDE_MIR_CASE={} cargo test --locked -p opentide-mir \
+             --test differential generated -- --ignored --nocapture",
+            case["case"]
+        );
+        // Said before the case is made smaller, which takes a while and can fail.
+        eprintln!(
+            "seed {seed}: {} cases differ: {}\nThe smallest of them alone: {again}\n{}",
+            suspects.len(),
+            numbers[..numbers.len().min(50)].join(" "),
+            said(case, got),
+        );
+        let (less, got) = smallest(case, got);
+        panic!(
+            "seed {seed}: {} cases differ. The smallest of them, case {}, made smaller:\n{}\
+             This again: {again}",
+            suspects.len(),
+            case["case"],
+            said(&less, &got),
+        );
+    }
+    if one.is_some() {
+        return;
+    }
+    // Most cases must have been compared: else the known differences are too
+    // wide, or the generator's cases are.
+    assert!(
+        compared * 100 >= cases.len() * 90,
+        "compared {compared} of {} cases",
+        cases.len()
+    );
+    // The recorded cases hold what the reference answered when they were
+    // written: ask it again.
+    still_there(&asked_again(&recorded("known.jsonl")));
+    let fixed = comparison(&asked_again(&recorded("fixed.jsonl")));
+    let stale: Vec<String> = fixed
+        .suspects
         .iter()
-        .take(5)
-        .map(|(c, got)| {
-            format!(
-                "{}This case alone: OPENTIDE_MIR_SEED={seed} OPENTIDE_MIR_CASE={} cargo test \
-                 -p opentide-mir --test differential generated -- --ignored --nocapture\n",
-                said(c, got),
-                c["case"]
-            )
-        })
+        .take(3)
+        .map(|(case, got)| said(case, got))
         .collect();
     assert!(
-        suspects.is_empty(),
-        "seed {seed}: {} cases differ:\n{}",
-        suspects.len(),
-        wrong.join("\n")
+        stale.is_empty() && fixed.known.is_empty(),
+        "the reference no longer gives what fixed.jsonl records ({:?}):\n{}",
+        fixed.known,
+        stale.join("\n")
     );
     if let Some(many) = bless {
         bless_fixed(&cases, many);

@@ -110,5 +110,6 @@ cargo test -p opentide-mir   # with the specification's fixtures, crates/testdat
 `tests/differential/fixed.jsonl` in pull requests, thousands of fresh modules of
 `differential/generate.py` in the nightly. A new node, function or option goes into the generator,
 and its census list; then write the fixed set again (the test's header has the commands). A
+nightly failure prints the seed, the smallest case that differs and the command that runs it. A
 difference is listed in `KNOWN` only where the reference is wrong, the text is silent or the engine's
 fix has its own issue, with a smallest case in `differential/known.jsonl` and a narrow predicate.

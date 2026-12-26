@@ -3,6 +3,7 @@
 
     python3 -I generate.py --reference mir_reference.py --seed 1 --cases 1000 > cases.jsonl
     python3 -I generate.py --reference mir_reference.py --seed 1 --case 17
+    python3 -I generate.py --reference mir_reference.py --outcomes cases.jsonl
     python3 -I generate.py --reference mir_reference.py --confirm suspects.jsonl
 
 Standard library only. A seed and a case number give one case, byte for byte.
@@ -88,6 +89,11 @@ def load(path: str) -> Any:
         return apply(run, {**node, "input": {"node": "rows", "rows": rows}}, outer)
 
     mir.Run.node_group, mir.Run.node_apply = node_group, node_apply
+    # Python 3.14 reads hour 24 as the next day, and earlier ones as no time, which is RFC 3339.
+    instant = mir.instant
+    mir.instant = lambda of: (
+        mir.MISSING if isinstance(of, str) and of[11:13] == "24" else instant(of)
+    )
     mir.Run.node_rows = lambda run, node, outer: node["rows"]
     # The same `evaluate`, but its results keep their types.
     mir.typed_evaluate = types.FunctionType(
@@ -283,13 +289,12 @@ def build(seed: int, number: int, real_functions: bool) -> dict:
     }
 
 
-def case_of(mir: Any, seed: int, number: int, real_functions: bool, shuffles: int) -> dict | None:
+def answered(mir: Any, case: dict, shuffles: int) -> dict | None:
     """A case with its outcomes; ``None`` when the reference takes too long."""
 
     def stop(*_: object) -> None:
         raise TooLong
 
-    case = build(seed, number, real_functions)
     alarm = getattr(signal, "SIGALRM", None)
     if alarm:
         signal.signal(alarm, stop)
@@ -302,6 +307,21 @@ def case_of(mir: Any, seed: int, number: int, real_functions: bool, shuffles: in
     finally:
         if alarm:
             signal.alarm(0)
+
+
+def outcomes(mir: Any, path: str, shuffles: int) -> None:
+    """Each case of *path* again, with the outcomes the reference gives it now."""
+    with open(path, encoding="utf-8") as lines:
+        for line in lines:
+            case = json.loads(line)
+            case.pop("outcomes", None)
+            out = answered(mir, case, shuffles)
+            if out:
+                write(out)
+
+
+def write(case: dict) -> None:
+    sys.stdout.write(json.dumps(case, separators=(",", ":")) + "\n")
 
 
 def confirm(mir: Any, path: str) -> None:
@@ -333,6 +353,7 @@ def main() -> int:
     parser.add_argument("--cases", type=int, default=100)
     parser.add_argument("--case", type=int, help="only the case with this number")
     parser.add_argument("--shuffles", type=int, default=SHUFFLES)
+    parser.add_argument("--outcomes", help="a file of cases to run the reference on again")
     parser.add_argument("--confirm", help="a file of cases with the engine's result")
     args = parser.parse_args()
     terms.index_kinds(REAL_FUNCTIONS)
@@ -340,12 +361,13 @@ def main() -> int:
     if args.confirm:
         confirm(mir, args.confirm)
         return 0
+    if args.outcomes:
+        outcomes(mir, args.outcomes, args.shuffles)
+        return 0
     for number in range(args.cases) if args.case is None else [args.case]:
-        case = case_of(mir, args.seed, number, REAL_FUNCTIONS, args.shuffles)
+        case = answered(mir, build(args.seed, number, REAL_FUNCTIONS), args.shuffles)
         if case:
-            sys.stdout.write(
-                json.dumps({**case, "real_functions": REAL_FUNCTIONS}, separators=(",", ":")) + "\n"
-            )
+            write({**case, "real_functions": REAL_FUNCTIONS})
     return 0
 
 

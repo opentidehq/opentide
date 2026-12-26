@@ -56,7 +56,6 @@ class Plans:
     stream: bool = False
     plans: dict[str, dict] = field(default_factory=dict)
     once: list[str] = field(default_factory=list)
-    used_tokenizers: bool = False
 
     def scope(self, table: Table, depth: int) -> Scope:
         return Scope(table.columns, runs=self.rule, scalar=self.scalar if depth > 0 else None)
