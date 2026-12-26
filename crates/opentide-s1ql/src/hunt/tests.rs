@@ -116,6 +116,15 @@ fn a_name_is_a_field_until_a_command_makes_a_column_of_it() {
                 "| let a = src.process.name | let b = a | filter b = 'x'",
                 "(Eq ~b:Text! 'x')",
             ),
+            // Not of a name that the same `let` has set, nor after a `columns`.
+            (
+                "| let src.process.name = 1, b = src.process.name | filter b = 'x'",
+                "(Eq ~b 'x')",
+            ),
+            (
+                "| let a = src.process.name | columns a = message | filter a = 'x'",
+                "(Eq ~a:Text 'x')",
+            ),
             ("| let a = 1 | filter a = b", "(Eq ~a:Number b)"),
             (
                 "| let src.process.name = 1 | filter src.process.name = 1",
@@ -140,7 +149,7 @@ fn a_name_is_a_field_until_a_command_makes_a_column_of_it() {
 #[test]
 fn inside_an_aggregate_a_field_is_a_column_that_nothing_is_converted_for() {
     let agg = |query: &str| {
-        let Does::Group(group) = stage_of(query, 0).does else {
+        let Some(Does::Group(group)) = hunt(query).stages.pop().map(|stage| stage.does) else {
             panic!("{query}");
         };
         let when: Vec<String> = group.aggs[0].when.iter().map(say).collect();
@@ -162,6 +171,10 @@ fn inside_an_aggregate_a_field_is_a_column_that_nothing_is_converted_for() {
             (
                 "| group a = count(tgt.file.size = '1')",
                 "(Eq ~tgt.file.size:Number '1')",
+            ),
+            (
+                "| let a = tgt.file.size | group n = count(a = '1')",
+                "(Eq ~a:Number '1')",
             ),
             // But in the list of an `in` it is.
             (
@@ -373,6 +386,7 @@ fn a_subquery_is_read_with_the_command_it_is_of() {
         // Only a field of the event is compared with what is found.
         "| limit | filter a in (| columns a = 1)",
         "| columns a | filter a in (| columns a = 1)",
+        "| let a = 1 | columns a | filter a in (| columns a = 1)",
     ] {
         assert!(last(query).contains("Other(Subquery)"), "{query}");
         assert!(hunt(query).stages.last().unwrap().within.is_empty());
@@ -432,8 +446,14 @@ fn a_nolimit_is_told_wherever_it_stands() {
         ("a = 1 | nolimit", true),
         ("a = 1 | filter b in (c = 1 | nolimit | columns b)", true),
         ("b in (c = 1 | nolimit | columns b)", true),
-        ("| join (s = 'a' | nolimit), (s = 'b' | columns k) on k", true),
-        ("| join (s = 'a' | columns k), (s = 'b' | columns k) on k", false),
+        (
+            "| join (s = 'a' | nolimit), (s = 'b' | columns k) on k",
+            true,
+        ),
+        (
+            "| join (s = 'a' | columns k), (s = 'b' | columns k) on k",
+            false,
+        ),
     ] {
         assert_eq!(hunt(query).unlimited, unlimited, "{query}");
     }

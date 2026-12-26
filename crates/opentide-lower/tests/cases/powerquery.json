@@ -9160,5 +9160,110 @@
         "same": 0
       }
     ]
+  },
+  {
+    "name": "aggregates-of-a-large-value",
+    "query": "| group s = sum(a + b + c), m = max(a + b + c), v = avg(a + b + c)",
+    "covers": [
+      "aggregate::sum",
+      "aggregate::max",
+      "aggregate::avg"
+    ],
+    "says": "hand",
+    "source": "The two sums are 6 and 15.",
+    "events": [
+      {
+        "fields": {
+          "k": "x",
+          "a": 1,
+          "b": 2,
+          "c": 3
+        }
+      },
+      {
+        "fields": {
+          "k": "y",
+          "a": 4,
+          "b": 5,
+          "c": 6
+        }
+      }
+    ],
+    "rows": [
+      {
+        "s": 21,
+        "m": 15,
+        "v": 10.5
+      }
+    ]
+  },
+  {
+    "name": "top-of-a-large-value",
+    "query": "| top 1 max(a + b + c) by k",
+    "covers": [
+      "command::top"
+    ],
+    "says": "hand",
+    "source": "The two sums are 6 and 15.",
+    "events": [
+      {
+        "fields": {
+          "k": "x",
+          "a": 1,
+          "b": 2,
+          "c": 3
+        }
+      },
+      {
+        "fields": {
+          "k": "y",
+          "a": 4,
+          "b": 5,
+          "c": 6
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": "y",
+        "max(a + b + c)": 15,
+        "rank": 1
+      }
+    ]
+  },
+  {
+    "name": "sort-by-a-large-value",
+    "query": "| sort -(a + b + c), k | columns k",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "The two sums are 6 and 15.",
+    "events": [
+      {
+        "fields": {
+          "k": "x",
+          "a": 1,
+          "b": 2,
+          "c": 3
+        }
+      },
+      {
+        "fields": {
+          "k": "y",
+          "a": 4,
+          "b": 5,
+          "c": 6
+        }
+      }
+    ],
+    "rows": [
+      {
+        "k": "y"
+      },
+      {
+        "k": "x"
+      }
+    ]
   }
 ]
