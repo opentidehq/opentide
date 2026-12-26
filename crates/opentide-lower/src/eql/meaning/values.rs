@@ -21,6 +21,8 @@ use opentide_eql::reading::{Calc, Expr, How, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::{ip_text, read_network};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{between, length};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{as_text, shortest_digits, shortest_point, zeros};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::lucene::read_lucene;
@@ -41,8 +43,6 @@ use opentide_semantics::unicode::{Mapping, one_to_one, unicode_lower};
 use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect, Quotient, TextUnit, Whole};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{between, length};
 use vstd::prelude::*;
 
 verus! {
@@ -1248,8 +1248,9 @@ pub open spec fn index_holds(
 }
 
 /// The same of the values a script computed: the source, and then what is looked
-/// for. With `~` both are put in lower case, every letter of them. A script
-/// finds no empty text in any: `stringContains(s, "")` is false there.
+/// for. With `~` both are put in lower case, every letter of them. In a script
+/// `stringContains(s, "")` is false, though `startsWith` and `endsWith` find an
+/// empty text.
 pub open spec fn script_holds(q: Asked, name: Text, folded: bool, given: Seq<Value>) -> bool {
     if given.len() < 2 || some_missing(given) {
         false
