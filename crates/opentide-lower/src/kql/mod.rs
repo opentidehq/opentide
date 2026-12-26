@@ -193,6 +193,7 @@ struct Made {
     columns: Columns,
     open: bool,
     order: Vec<(String, Dir, Place)>,
+    split: Vec<(String, String)>,
 }
 
 impl<'q> Kql<'q> {
