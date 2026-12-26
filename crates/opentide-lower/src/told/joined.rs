@@ -1,0 +1,936 @@
+//! What a node gives that puts the rows of one table with rows of another: a
+//! `join` on equal keys.
+//!
+//! What is proved: of two rows with a pair of key terms each, they are a pair when
+//! the values are equal as keys, and what a missing value does is as the node says;
+//! a `semi` join gives the left rows that have a pair and an `anti` join those that
+//! have none, each as it was.
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Table, each, each_row};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::equation::{join_is, reading, side_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{
+    KeyedBy, RowKey, Says, all_rows, as_keys, choices, different_keys, keys_of, lacks, product,
+    read_all, row_keys, those,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::{self, paired, renamed, share, side_keys};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, key, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Clash, JoinKind, ListKey, MissingKey};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::rows::within;
+#[cfg(verus_keep_ghost)]
+use super::*;
+
+verus! {
+
+// ---- Which rows are a pair
+/// Whether a row lacks one of the keys that these are the values of. A list of
+/// one value is that value.
+pub open spec fn lacks_key(values: Seq<Value>) -> bool {
+    exists|i: int| 0 <= i < values.len() && one(#[trigger] values[i]) is Missing
+}
+
+/// Whether two rows, by the values of their key terms, are a pair: the values are
+/// equal as keys, and under `drop` or `alone` none of them is missing. Under
+/// `same` a missing value is equal to a missing value.
+pub open spec fn is_pair(missing: MissingKey, a: Seq<Value>, b: Seq<Value>) -> bool {
+    &&& as_keys(a) == as_keys(b)
+    &&& missing is Same || !lacks_key(a)
+}
+
+/// Whether a row with these key values is left out of the whole join: under `drop`
+/// a row that lacks a key is in no result. Under `same` and `alone` none is.
+pub open spec fn is_out(missing: MissingKey, values: Seq<Value>) -> bool {
+    missing is Drop && lacks_key(values)
+}
+
+/// Whether some row of the right table is a pair with a row of these key values.
+pub open spec fn has_pair(
+    missing: MissingKey,
+    values: Seq<Value>,
+    right: Table,
+    right_values: spec_fn(Record) -> Seq<Value>,
+) -> bool {
+    exists|j: int|
+        0 <= j < right.len() && is_pair(missing, values, #[trigger] right_values(right[j].row))
+}
+
+/// The left rows that a `semi` join gives.
+pub open spec fn with_pair(
+    missing: MissingKey,
+    left: Table,
+    right: Table,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+) -> Table {
+    kept(left, |row: Record| has_pair(missing, left_values(row), right, right_values))
+}
+
+/// The left rows that have no pair and are not left out: those that an `anti` join
+/// gives.
+pub open spec fn without_pair(
+    missing: MissingKey,
+    left: Table,
+    right: Table,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+) -> Table {
+    kept(
+        left,
+        |row: Record|
+            !is_out(missing, left_values(row)) && !has_pair(
+                missing,
+                left_values(row),
+                right,
+                right_values,
+            ),
+    )
+}
+
+/// Each left row with each right row that is a pair with it, left row by left row.
+spec fn all_pairs(
+    missing: MissingKey,
+    left: Table,
+    right: Table,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+    names: Map<Text, Text>,
+    clash: Clash,
+) -> Table {
+    Seq::new(
+        left.len(),
+        |i: int|
+            kept(
+                right,
+                |row: Record| is_pair(missing, left_values(left[i].row), right_values(row)),
+            ).map_values(
+                |r: Tuple|
+                    Tuple {
+                        row: paired(left[i].row, renamed(r.row, names), clash),
+                        behind: left[i].behind.union(r.behind),
+                    },
+            ),
+    ).flatten()
+}
+
+// ---- The keys of a row
+/// A list of one value is that value, as a key too.
+proof fn lemma_one_is_key(v: Value)
+    ensures
+        key(one(v)) == key(v),
+        key(v) is Missing <==> one(v) is Missing,
+    decreases v,
+{
+    if let Value::List(items) = v {
+        if items.len() == 1 {
+            lemma_one_is_key(items[0]);
+        }
+    }
+}
+
+/// Values that are equal as keys lack a key alike.
+proof fn lemma_lack_alike(a: Seq<Value>, b: Seq<Value>)
+    requires
+        as_keys(a) == as_keys(b),
+    ensures
+        lacks_key(a) == lacks_key(b),
+{
+    assert(a.len() == as_keys(a).len() && b.len() == as_keys(b).len());
+    assert forall|i: int| 0 <= i < a.len() implies (one(#[trigger] a[i]) is Missing <==> one(
+        b[i],
+    ) is Missing) by {
+        assert(as_keys(a)[i] == key(a[i]) && as_keys(b)[i] == key(b[i]));
+        lemma_one_is_key(a[i]);
+        lemma_one_is_key(b[i]);
+    }
+    if lacks_key(b) {
+        let i = choose|i: int| 0 <= i < b.len() && one(#[trigger] b[i]) is Missing;
+        assert(one(a[i]) is Missing);
+    }
+}
+
+/// With one choice for each column there is one way to take them.
+proof fn lemma_one_way(columns: Seq<Seq<Value>>, of: Seq<Value>)
+    requires
+        columns.len() == of.len(),
+        forall|i: int| 0 <= i < of.len() ==> #[trigger] columns[i] == seq![of[i]],
+    ensures
+        product(columns) == seq![of],
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        assert(of =~= Seq::<Value>::empty());
+    } else {
+        let front = of.drop_last();
+        let rest = columns.drop_last();
+        assert forall|i: int| 0 <= i < front.len() implies #[trigger] rest[i] == seq![front[i]] by {
+            assert(rest[i] == columns[i]);
+        }
+        lemma_one_way(rest, front);
+        let last = columns.last();
+        assert(last == seq![of[of.len() - 1]]);
+        let longer = |front: Seq<Value>| last.map_values(|v: Value| front.push(v));
+        assert(longer(front) =~= seq![of]) by {
+            assert(front.push(of[of.len() - 1]) =~= of);
+        }
+        assert(product(rest).map_values(longer) =~= seq![seq![of]]);
+        seq![seq![of]].lemma_flatten_one_element();
+    }
+}
+
+/// What the keys of a row are where a list is one value: one key, or none.
+spec fn one_key(missing: MissingKey, values: Seq<Value>) -> Seq<RowKey> {
+    if is_out(missing, values) {
+        Seq::empty()
+    } else if missing is Alone && lacks_key(values) {
+        seq![None]
+    } else {
+        seq![Some(values.map_values(|v: Value| one(v)))]
+    }
+}
+
+proof fn lemma_one_key(by: KeyedBy, values: Seq<Value>)
+    requires
+        by.list is Whole,
+    ensures
+        keys_of(by, values) == one_key(by.missing, values),
+{
+    let ones = values.map_values(|v: Value| one(v));
+    let columns = values.map_values(|v: Value| choices(v, by.list));
+    assert forall|i: int| 0 <= i < ones.len() implies #[trigger] columns[i] == seq![ones[i]] by {}
+    lemma_one_way(columns, ones);
+    let ways = seq![ones];
+    reveal_with_fuel(different_keys, 2);
+    assert(ways.drop_last() =~= Seq::<Seq<Value>>::empty());
+    assert(different_keys(ways) =~= ways);
+    assert(lacks(ones) == lacks_key(values)) by {
+        if lacks(ones) {
+            let i = choose|i: int| 0 <= i < ones.len() && (#[trigger] ones[i]) is Missing;
+            assert(one(values[i]) is Missing);
+        }
+        if lacks_key(values) {
+            let i = choose|i: int| 0 <= i < values.len() && one(#[trigger] values[i]) is Missing;
+            assert(ones[i] is Missing);
+        }
+    }
+    reveal_with_fuel(Seq::filter, 2);
+    assert(keys_of(by, values) =~= one_key(by.missing, values));
+}
+
+/// Two rows share a key exactly when they are a pair.
+proof fn lemma_share(missing: MissingKey, a: Seq<Value>, b: Seq<Value>)
+    ensures
+        share(one_key(missing, a), one_key(missing, b)) == is_pair(missing, a, b),
+{
+    let (x, y) = (one_key(missing, a), one_key(missing, b));
+    let (s, t) = (a.map_values(|v: Value| one(v)), b.map_values(|v: Value| one(v)));
+    assert(as_keys(s) =~= as_keys(a)) by {
+        assert forall|i: int| 0 <= i < a.len() implies key(#[trigger] s[i]) == key(a[i]) by {
+            lemma_one_is_key(a[i]);
+        }
+    }
+    assert(as_keys(t) =~= as_keys(b)) by {
+        assert forall|i: int| 0 <= i < b.len() implies key(#[trigger] t[i]) == key(b[i]) by {
+            lemma_one_is_key(b[i]);
+        }
+    }
+    if as_keys(a) == as_keys(b) {
+        lemma_lack_alike(a, b);
+    }
+    if share(x, y) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < x.len() && 0 <= j < y.len() && (#[trigger] x[i]) is Some && (
+            #[trigger] y[j]) is Some && as_keys(x[i]->0) == as_keys(y[j]->0);
+        assert(x[i] == Some(s));
+        assert(y[j] == Some(t));
+    }
+    if is_pair(missing, a, b) {
+        assert(x[0] == Some(s));
+        assert(y[0] == Some(t));
+    }
+}
+
+// ---- The join itself
+/// The keys of every row of a side, whose terms have these values on it.
+proof fn lemma_side(by: KeyedBy, rows: Table, at: Scope, values: spec_fn(Record) -> Seq<Value>)
+    requires
+        by.list is Whole,
+        forall|i: int|
+            0 <= i < rows.len() ==> read_all(by.terms, #[trigger] at.on(i as nat, rows[i].row))
+                == Ok::<Seq<Value>, Stop>(values(rows[i].row)),
+    ensures
+        side_keys(by, rows, at) == Ok::<Seq<Seq<RowKey>>, Stop>(
+            Seq::new(rows.len(), |i: int| one_key(by.missing, values(rows[i].row))),
+        ),
+{
+    let f = |i: int|
+        match row_keys(by, at.on(i as nat, rows[i].row)) {
+            Err(Stop::Row) => Ok(Seq::empty()),
+            out => out,
+        };
+    let want = Seq::new(rows.len(), |i: int| one_key(by.missing, values(rows[i].row)));
+    assert forall|i: int| 0 <= i < rows.len() implies #[trigger] f(i) == Ok::<Seq<RowKey>, Stop>(
+        want[i],
+    ) by {
+        let here = at.on(i as nat, rows[i].row);
+        assert(read_all(by.terms, here) == Ok::<Seq<Value>, Stop>(values(rows[i].row)));
+        lemma_one_key(by, values(rows[i].row));
+    }
+    lemma_each(rows.len(), f);
+    assert forall|i: int| 0 <= i < rows.len() implies (#[trigger] f(i)) is Ok by {}
+    let got = each(rows.len(), f)->Ok_0;
+    assert forall|i: int| 0 <= i < rows.len() implies #[trigger] got[i] == want[i] by {
+        assert(f(i) == Ok::<Seq<RowKey>, Stop>(got[i]));
+    }
+    assert(got =~= want);
+    assert(side_keys(by, rows, at) == each(rows.len(), f));
+}
+
+/// The numbers below `n` that pass give the rows that pass.
+proof fn lemma_numbers(rows: Table, passes: spec_fn(int) -> bool, holds: spec_fn(Record) -> bool)
+    requires
+        forall|k: int| 0 <= k < rows.len() ==> #[trigger] passes(k) == holds(rows[k].row),
+    ensures
+        those(rows, all_rows(rows).filter(passes)) == kept(rows, holds),
+{
+    let f = |k: int|
+        Ok::<Seq<int>, Stop>(
+            if passes(k) {
+                seq![k]
+            } else {
+                Seq::empty()
+            },
+        );
+    lemma_passed_numbers(rows.len(), passes, f);
+    assert forall|k: int| 0 <= k < rows.len() implies #[trigger] f(k) == Ok::<Seq<int>, Stop>(
+        if holds(rows[k].row) {
+            seq![k]
+        } else {
+            Seq::empty()
+        },
+    ) by {
+        assert(passes(k) == holds(rows[k].row));
+    }
+    lemma_kept(rows, holds, f, rows.len());
+    assert(rows.take(rows.len() as int) =~= rows);
+    assert(all_rows(rows) =~= Seq::new(rows.len(), |i: int| i));
+}
+
+/// Each number that passes, one after the other, is the numbers that pass.
+proof fn lemma_passed_numbers(n: nat, passes: spec_fn(int) -> bool, f: spec_fn(int) -> Fate<Seq<int>>)
+    requires
+        forall|k: int|
+            0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<int>, Stop>(
+                if passes(k) {
+                    seq![k]
+                } else {
+                    Seq::empty()
+                },
+            ),
+    ensures
+        each_row(n, f) == Ok::<Seq<int>, Stop>(Seq::new(n, |i: int| i).filter(passes)),
+    decreases n,
+{
+    reveal(Seq::filter);
+    if n == 0 {
+        assert(Seq::new(n, |i: int| i) =~= Seq::<int>::empty());
+    } else {
+        let k = (n - 1) as nat;
+        lemma_passed_numbers(k, passes, f);
+        assert(f(k as int) == Ok::<Seq<int>, Stop>(
+            if passes(k as int) {
+                seq![k as int]
+            } else {
+                Seq::empty()
+            },
+        ));
+        let all = Seq::new(n, |i: int| i);
+        assert(all.drop_last() =~= Seq::new(k, |i: int| i));
+        let before = Seq::new(k, |i: int| i).filter(passes);
+        if passes(k as int) {
+            assert(before + seq![k as int] =~= before.push(k as int));
+        } else {
+            assert(before + Seq::<int>::empty() =~= before);
+        }
+    }
+}
+
+/// Some rows are kept exactly when one of them is so.
+proof fn lemma_some_kept(rows: Table, holds: spec_fn(Record) -> bool)
+    ensures
+        kept(rows, holds).len() > 0 <==> exists|j: int|
+            0 <= j < rows.len() && holds(#[trigger] rows[j].row),
+    decreases rows.len(),
+{
+    reveal(Seq::filter);
+    if rows.len() > 0 {
+        let rest = rows.drop_last();
+        lemma_some_kept(rest, holds);
+        assert forall|j: int| 0 <= j < rest.len() implies #[trigger] rest[j] == rows[j] by {}
+        if exists|j: int| 0 <= j < rest.len() && holds(#[trigger] rest[j].row) {
+            let j = choose|j: int| 0 <= j < rest.len() && holds(#[trigger] rest[j].row);
+            assert(holds(rows[j].row));
+        }
+        if holds(rows.last().row) {
+            assert(holds(rows[rows.len() - 1].row));
+        }
+        if exists|j: int| 0 <= j < rows.len() && holds(#[trigger] rows[j].row) {
+            let j = choose|j: int| 0 <= j < rows.len() && holds(#[trigger] rows[j].row);
+            if j < rest.len() {
+                assert(holds(rest[j].row));
+            }
+        }
+    }
+}
+
+/// The right rows that each left row matches, where the join has no condition.
+proof fn lemma_matches(
+    a: Table,
+    b: Table,
+    left_keys: Seq<Seq<RowKey>>,
+    right_keys: Seq<Seq<RowKey>>,
+    at: Scope,
+    missing: MissingKey,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+) -> (matches: Seq<Seq<int>>)
+    requires
+        left_keys == Seq::new(a.len(), |i: int| one_key(missing, left_values(a[i].row))),
+        right_keys == Seq::new(b.len(), |i: int| one_key(missing, right_values(b[i].row))),
+    ensures
+        matches.len() == a.len(),
+        forall|i: int|
+            0 <= i < a.len() ==> those(b, #[trigger] matches[i]) == kept(
+                b,
+                |row: Record| is_pair(missing, left_values(a[i].row), right_values(row)),
+            ),
+        ({
+            let condition: Option<Says> = None;
+            each(
+                a.len(),
+                |i: int|
+                    each_row(
+                        b.len(),
+                        |j: int|
+                            if !share(left_keys[i], right_keys[j]) {
+                                Ok(Seq::empty())
+                            } else {
+                                match condition {
+                                    None => Ok(seq![j]),
+                                    Some(says) => match says(
+                                        at.part(2).part(i as nat).on(j as nat, Seq::empty()).beside(
+                                            "left"@,
+                                            a[i].row,
+                                        ).beside("right"@, b[j].row),
+                                    ) {
+                                        Ok(Truth::True) => Ok(seq![j]),
+                                        Ok(_) => Ok(Seq::empty()),
+                                        Err(stop) => Err(stop),
+                                    },
+                                }
+                            },
+                    ),
+            ) == Ok::<Seq<Seq<int>>, Stop>(matches)
+        }),
+{
+    let condition: Option<Says> = None;
+    let row_of = |i: int|
+        each_row(
+            b.len(),
+            |j: int|
+                if !share(left_keys[i], right_keys[j]) {
+                    Ok(Seq::empty())
+                } else {
+                    match condition {
+                        None => Ok(seq![j]),
+                        Some(says) => match says(
+                            at.part(2).part(i as nat).on(j as nat, Seq::empty()).beside(
+                                "left"@,
+                                a[i].row,
+                            ).beside("right"@, b[j].row),
+                        ) {
+                            Ok(Truth::True) => Ok(seq![j]),
+                            Ok(_) => Ok(Seq::empty()),
+                            Err(stop) => Err(stop),
+                        },
+                    }
+                },
+        );
+    let want = Seq::new(
+        a.len(),
+        |i: int| all_rows(b).filter(|j: int| share(left_keys[i], right_keys[j])),
+    );
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] row_of(i) == Ok::<Seq<int>, Stop>(
+        want[i],
+    ) by {
+        let passes = |j: int| share(left_keys[i], right_keys[j]);
+        let f = |j: int|
+            if !share(left_keys[i], right_keys[j]) {
+                Ok(Seq::empty())
+            } else {
+                match condition {
+                    None => Ok(seq![j]),
+                    Some(says) => match says(
+                        at.part(2).part(i as nat).on(j as nat, Seq::empty()).beside(
+                            "left"@,
+                            a[i].row,
+                        ).beside("right"@, b[j].row),
+                    ) {
+                        Ok(Truth::True) => Ok(seq![j]),
+                        Ok(_) => Ok(Seq::empty()),
+                        Err(stop) => Err(stop),
+                    },
+                }
+            };
+        lemma_passed_numbers(b.len(), passes, f);
+        assert(all_rows(b) =~= Seq::new(b.len(), |i: int| i));
+        assert(row_of(i) == each_row(b.len(), f));
+    }
+    lemma_each(a.len(), row_of);
+    assert forall|i: int| 0 <= i < a.len() implies (#[trigger] row_of(i)) is Ok by {}
+    let got = each(a.len(), row_of)->Ok_0;
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] got[i] == want[i] by {
+        assert(row_of(i) == Ok::<Seq<int>, Stop>(got[i]));
+    }
+    assert(got =~= want);
+    assert forall|i: int| 0 <= i < a.len() implies those(b, #[trigger] want[i]) == kept(
+        b,
+        |row: Record| is_pair(missing, left_values(a[i].row), right_values(row)),
+    ) by {
+        let passes = |j: int| share(left_keys[i], right_keys[j]);
+        let holds = |row: Record| is_pair(missing, left_values(a[i].row), right_values(row));
+        assert forall|j: int| 0 <= j < b.len() implies #[trigger] passes(j) == holds(b[j].row) by {
+            lemma_share(missing, left_values(a[i].row), right_values(b[j].row));
+        }
+        lemma_numbers(b, passes, holds);
+    }
+    want
+}
+
+/// The join of two tables with no condition, where the terms of each side have
+/// these values on its rows.
+proof fn lemma_join_node(
+    kind: JoinKind,
+    a: Table,
+    b: Table,
+    left_by: KeyedBy,
+    right_by: KeyedBy,
+    names: Map<Text, Text>,
+    clash: Clash,
+    at: Scope,
+    missing: MissingKey,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        kind is Inner || kind is Left || kind is Semi || kind is Anti,
+        left_by.list is Whole,
+        right_by.list is Whole,
+        left_by.missing == missing,
+        right_by.missing == missing,
+        forall|i: int|
+            0 <= i < a.len() ==> read_all(left_by.terms, #[trigger] at.part(0).on(i as nat, a[i].row))
+                == Ok::<Seq<Value>, Stop>(left_values(a[i].row)),
+        forall|i: int|
+            0 <= i < b.len() ==> read_all(
+                right_by.terms,
+                #[trigger] at.part(1).on(i as nat, b[i].row),
+            ) == Ok::<Seq<Value>, Stop>(right_values(b[i].row)),
+    ensures
+        nodes::join(kind, a, b, left_by, right_by, None, names, clash, at) == Ok::<Table, Stop>(
+            match kind {
+                JoinKind::Inner => all_pairs(
+                    missing,
+                    a,
+                    b,
+                    left_values,
+                    right_values,
+                    names,
+                    clash,
+                ),
+                JoinKind::Left => all_pairs(
+                    missing,
+                    a,
+                    b,
+                    left_values,
+                    right_values,
+                    names,
+                    clash,
+                ) + without_pair(missing, a, b, left_values, right_values),
+                JoinKind::Semi => with_pair(missing, a, b, left_values, right_values),
+                _ => without_pair(missing, a, b, left_values, right_values),
+            },
+        ),
+{
+    reveal(nodes::join);
+    lemma_side(left_by, a, at.part(0), left_values);
+    lemma_side(right_by, b, at.part(1), right_values);
+    let left_keys = Seq::new(a.len(), |i: int| one_key(missing, left_values(a[i].row)));
+    let right_keys = Seq::new(b.len(), |i: int| one_key(missing, right_values(b[i].row)));
+    let matches = lemma_matches(
+        a,
+        b,
+        left_keys,
+        right_keys,
+        at,
+        missing,
+        left_values,
+        right_values,
+    );
+    let other = |j: int| renamed(b[j].row, names);
+    let pairs = Seq::new(
+        a.len(),
+        |i: int|
+            matches[i].map_values(
+                |j: int|
+                    Tuple {
+                        row: paired(a[i].row, other(j), clash),
+                        behind: a[i].behind.union(b[j].behind),
+                    },
+            ),
+    );
+    let want = Seq::new(
+        a.len(),
+        |i: int|
+            kept(
+                b,
+                |row: Record| is_pair(missing, left_values(a[i].row), right_values(row)),
+            ).map_values(
+                |r: Tuple|
+                    Tuple {
+                        row: paired(a[i].row, renamed(r.row, names), clash),
+                        behind: a[i].behind.union(r.behind),
+                    },
+            ),
+    );
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] pairs[i] == want[i] by {
+        let of = kept(b, |row: Record| is_pair(missing, left_values(a[i].row), right_values(row)));
+        assert(those(b, matches[i]) == of);
+        assert(of.len() == matches[i].len());
+        assert forall|k: int| 0 <= k < of.len() implies #[trigger] pairs[i][k] == want[i][k] by {
+            assert(of[k] == b[matches[i][k]]);
+        }
+        assert(pairs[i] =~= want[i]);
+    }
+    assert(pairs =~= want);
+    // Which left rows have a match, and which have none.
+    let some = |i: int| matches[i].len() > 0;
+    let none = |i: int| matches[i].len() == 0 && left_keys[i].len() > 0;
+    let has = |row: Record| has_pair(missing, left_values(row), b, right_values);
+    let has_not = |row: Record|
+        !is_out(missing, left_values(row)) && !has_pair(missing, left_values(row), b, right_values);
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] some(i) == has(a[i].row) && none(i)
+        == has_not(a[i].row) by {
+        let holds = |row: Record| is_pair(missing, left_values(a[i].row), right_values(row));
+        assert(those(b, matches[i]) == kept(b, holds));
+        assert(kept(b, holds).len() == matches[i].len());
+        lemma_some_kept(b, holds);
+        if has(a[i].row) {
+            let j = choose|j: int|
+                0 <= j < b.len() && is_pair(
+                    missing,
+                    left_values(a[i].row),
+                    #[trigger] right_values(b[j].row),
+                );
+            assert(holds(b[j].row));
+        }
+        if exists|j: int| 0 <= j < b.len() && holds(#[trigger] b[j].row) {
+            let j = choose|j: int| 0 <= j < b.len() && holds(#[trigger] b[j].row);
+            assert(is_pair(missing, left_values(a[i].row), right_values(b[j].row)));
+        }
+        assert(left_keys[i] == one_key(missing, left_values(a[i].row)));
+    }
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] none(i) == has_not(a[i].row) by {
+        assert(some(i) == has(a[i].row));
+    }
+    lemma_numbers(a, some, has);
+    lemma_numbers(a, none, has_not);
+}
+
+/// The values of the key terms of one side of a join, on each row of that side.
+proof fn lemma_side_reads(
+    w: World,
+    by: KeyedBy,
+    on: Seq<means::Term>,
+    rows: Table,
+    at: Scope,
+    there: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        within(there, at),
+        by.terms.len() == on.len(),
+        forall|k: int| 0 <= k < on.len() ==> #[trigger] by.terms[k] == reading(w, on[k]),
+        forall|here: Scope, k: int|
+            within(here, at) && good(here.row) && 0 <= k < on.len() ==> #[trigger] gives(
+                w,
+                on[k],
+                here,
+                values(here.row)[k],
+            ),
+        forall|row: Record| (#[trigger] values(row)).len() == on.len(),
+        forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+    ensures
+        forall|i: int|
+            0 <= i < rows.len() ==> read_all(by.terms, #[trigger] there.on(i as nat, rows[i].row))
+                == Ok::<Seq<Value>, Stop>(values(rows[i].row)),
+{
+    assert forall|i: int| 0 <= i < rows.len() implies read_all(
+        by.terms,
+        #[trigger] there.on(i as nat, rows[i].row),
+    ) == Ok::<Seq<Value>, Stop>(values(rows[i].row)) by {
+        let here = there.on(i as nat, rows[i].row);
+        let of = values(rows[i].row);
+        assert(good(rows[i].row));
+        let f = |k: int| (by.terms[k])(here.part(k as nat));
+        assert forall|k: int| 0 <= k < on.len() implies #[trigger] f(k) == Ok::<Value, Stop>(
+            of[k],
+        ) by {
+            let x = here.part(k as nat);
+            assert(within(x, at));
+            assert(gives(w, on[k], x, values(x.row)[k]));
+            reveal(gives);
+            assert(alike(x, x));
+            assert(by.terms[k] == reading(w, on[k]));
+        }
+        lemma_each(on.len(), f);
+        assert forall|k: int| 0 <= k < on.len() implies (#[trigger] f(k)) is Ok by {}
+        let got = each(on.len(), f)->Ok_0;
+        assert forall|k: int| 0 <= k < on.len() implies #[trigger] got[k] == of[k] by {
+            assert(f(k) == Ok::<Value, Stop>(got[k]));
+        }
+        assert(got =~= of);
+        assert(read_all(by.terms, here) == each(on.len(), f));
+    }
+}
+
+/// What a `missing` option of a join says, written or left out.
+pub open spec fn missing_is(
+    w: World,
+    written: Option<means::Choice<MissingKey>>,
+    missing: MissingKey,
+) -> bool {
+    match written {
+        Some(c) => taken(w.env, c) == missing,
+        None => missing == MissingKey::Same,
+    }
+}
+
+/// The table of a join that the lowering writes, from the two tables it reads:
+/// what `lemma_join_exists` and `lemma_join_pairs` say of each kind.
+proof fn lemma_join_tables(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    missing: MissingKey,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+    good_left: spec_fn(Record) -> bool,
+    good_right: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Join { kind, on, missing: written, list, condition, .. } && {
+            &&& kind is Inner || kind is Left || kind is Semi || kind is Anti
+            &&& condition is None
+            &&& taken(w.env, list) is Whole
+            &&& missing_is(w, written, missing)
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good_left(here.row) && 0 <= k < on.len() ==> #[trigger] gives(
+                    w,
+                    on[k].0,
+                    here,
+                    left_values(here.row)[k],
+                )
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good_right(here.row) && 0 <= k < on.len() ==> #[trigger] gives(
+                    w,
+                    on[k].1,
+                    here,
+                    right_values(here.row)[k],
+                )
+            &&& forall|row: Record| (#[trigger] left_values(row)).len() == on.len()
+            &&& forall|row: Record| (#[trigger] right_values(row)).len() == on.len()
+        },
+        table(w, *p->Join_left, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good_left(#[trigger] rows[i].row),
+        table(w, *p->Join_right, at.part(1)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good_right(#[trigger] rows[i].row),
+    ensures
+        p matches means::Plan::Join { kind, left, right, names, clash, .. } && table(w, p, at)
+            == match (table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
+            (Err(stop), _) => Err(stop),
+            (_, Err(stop)) => Err(stop),
+            (Ok(a), Ok(b)) => Ok::<Table, Stop>(
+                match kind {
+                    JoinKind::Inner => all_pairs(
+                        missing,
+                        a,
+                        b,
+                        left_values,
+                        right_values,
+                        names,
+                        taken(w.env, clash),
+                    ),
+                    JoinKind::Left => all_pairs(
+                        missing,
+                        a,
+                        b,
+                        left_values,
+                        right_values,
+                        names,
+                        taken(w.env, clash),
+                    ) + without_pair(missing, a, b, left_values, right_values),
+                    JoinKind::Semi => with_pair(missing, a, b, left_values, right_values),
+                    _ => without_pair(missing, a, b, left_values, right_values),
+                },
+            ),
+        },
+{
+    join_is(w, p, at);
+    if let means::Plan::Join {
+        kind,
+        left,
+        right,
+        on,
+        missing: written,
+        list,
+        condition,
+        names,
+        clash,
+    } = p {
+        if let (Ok(a), Ok(b)) = (table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
+            let left_by = side_of(w, on, written, list, true);
+            let right_by = side_of(w, on, written, list, false);
+            assert(left_by.missing == missing && right_by.missing == missing) by {
+                reveal(opentide_semantics::meaning::missing_key);
+            }
+            assert(opentide_semantics::meaning::says(w, condition) == None::<Says>) by {
+                reveal(opentide_semantics::meaning::says);
+            }
+            let own = at.part(9);
+            let firsts = on.map_values(|pair: (means::Term, means::Term)| pair.0);
+            let seconds = on.map_values(|pair: (means::Term, means::Term)| pair.1);
+            assert forall|here: Scope, k: int|
+                within(here, at) && good_left(here.row) && 0 <= k < firsts.len() implies #[trigger] gives(
+                w,
+                firsts[k],
+                here,
+                left_values(here.row)[k],
+            ) by {
+                assert(gives(w, on[k].0, here, left_values(here.row)[k]));
+            }
+            assert forall|here: Scope, k: int|
+                within(here, at) && good_right(here.row) && 0 <= k < seconds.len() implies #[trigger] gives(
+                w,
+                seconds[k],
+                here,
+                right_values(here.row)[k],
+            ) by {
+                assert(gives(w, on[k].1, here, right_values(here.row)[k]));
+            }
+            lemma_side_reads(
+                w,
+                left_by,
+                firsts,
+                a,
+                at,
+                own.part(0),
+                left_values,
+                good_left,
+            );
+            lemma_side_reads(
+                w,
+                right_by,
+                seconds,
+                b,
+                at,
+                own.part(1),
+                right_values,
+                good_right,
+            );
+            lemma_join_node(
+                kind,
+                a,
+                b,
+                left_by,
+                right_by,
+                names,
+                taken(w.env, clash),
+                own,
+                missing,
+                left_values,
+                right_values,
+            );
+        }
+    }
+}
+
+/// "The left rows that have a pair" (`semi`), "or have none" (`anti`), each as it
+/// was. `left_values` and `right_values` say what the key terms of each side give
+/// on a row. The left side is read at `at.part(0)`, the right one at `at.part(1)`.
+pub proof fn lemma_join_exists(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    missing: MissingKey,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+    good_left: spec_fn(Record) -> bool,
+    good_right: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Join { kind, on, missing: written, list, condition, .. } && {
+            &&& kind is Semi || kind is Anti
+            &&& condition is None
+            &&& taken(w.env, list) is Whole
+            &&& missing_is(w, written, missing)
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good_left(here.row) && 0 <= k < on.len() ==> #[trigger] gives(
+                    w,
+                    on[k].0,
+                    here,
+                    left_values(here.row)[k],
+                )
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good_right(here.row) && 0 <= k < on.len() ==> #[trigger] gives(
+                    w,
+                    on[k].1,
+                    here,
+                    right_values(here.row)[k],
+                )
+            &&& forall|row: Record| (#[trigger] left_values(row)).len() == on.len()
+            &&& forall|row: Record| (#[trigger] right_values(row)).len() == on.len()
+        },
+        table(w, *p->Join_left, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good_left(#[trigger] rows[i].row),
+        table(w, *p->Join_right, at.part(1)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good_right(#[trigger] rows[i].row),
+    ensures
+        p matches means::Plan::Join { kind, left, right, .. } && table(w, p, at) == match (
+            table(w, *left, at.part(0)),
+            table(w, *right, at.part(1)),
+        ) {
+            (Err(stop), _) => Err(stop),
+            (_, Err(stop)) => Err(stop),
+            (Ok(a), Ok(b)) => Ok::<Table, Stop>(
+                if kind is Semi {
+                    with_pair(missing, a, b, left_values, right_values)
+                } else {
+                    without_pair(missing, a, b, left_values, right_values)
+                },
+            ),
+        },
+{
+    lemma_join_tables(w, p, at, missing, left_values, right_values, good_left, good_right);
+}
+
+} // verus!
