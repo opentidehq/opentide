@@ -662,7 +662,6 @@ fn a_box_unnests_nothing_that_is_under_any() {
 }
 
 /// `strings.concat` makes a text of every argument that is no string literal.
-#[expect(clippy::expect_used, reason = "a test reads the module it made")]
 #[test]
 fn concat_makes_a_text_of_every_argument_but_a_literal() {
     let module = module_of(
