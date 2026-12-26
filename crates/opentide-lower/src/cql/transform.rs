@@ -42,10 +42,13 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let name = assignment.field.literal().unwrap_or_default();
-        if flow.cols.in_list(&name) {
+        let Some(name) = assignment
+            .field
+            .literal()
+            .filter(|name| !flow.cols.in_list(name))
+        else {
             return self.opaque(flow, at, ":=", Why::Unsupported);
-        }
+        };
         // A function that is a stage writes the column itself.
         if let Kind::Call(call) = &assignment.value.is {
             let mut call = call.clone();

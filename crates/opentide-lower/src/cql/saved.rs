@@ -6,7 +6,8 @@
 //! each call has a text and a tree of its own. The writing reads the parser's
 //! tree; what is lowered of the written text is its plain tree.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245 for `saved_step`, which lowers the plain tree; the
+//! writing is driven from `rowan` trees
 
 use std::collections::BTreeMap;
 

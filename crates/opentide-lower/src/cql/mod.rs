@@ -4,8 +4,9 @@
 //! the tree and makes the parts. A query is a pipeline over the events of the
 //! repositories it runs on, which the module reads as the source `events`.
 //!
-//! What is lowered is the plain tree of `opentide_cql::reading`. Only
-//! `outline` walks the parser's tree, to tell the session what is there.
+//! What is lowered is the plain tree of `opentide_cql::reading`. Two things
+//! still walk the parser's tree: `outline`, to tell the session what is there,
+//! and `saved`, to write a saved search out in the place of its call.
 //!
 //! Verus: pending #5245
 

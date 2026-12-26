@@ -67,16 +67,7 @@ pub(super) fn seconds(of: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use opentide_cql::reading::unquote;
-
     use super::*;
-
-    #[test]
-    fn a_string_keeps_the_backslashes_a_pattern_needs() {
-        assert_eq!(unquote(r#""a\\db\d \"c\" \t""#), "a\\db\\d \"c\" \t");
-        assert_eq!(unquote(r#""\x41\u00e9\xZZ""#), "Aé\\xZZ");
-        assert_eq!(unquote("bare"), "bare");
-    }
 
     #[test]
     fn a_star_is_the_only_wildcard() {
@@ -86,15 +77,5 @@ mod tests {
         assert_eq!(pattern("*a"), Pattern::Suffix("a".to_owned()));
         assert_eq!(pattern("*a*"), Pattern::Contains("a".to_owned()));
         assert_eq!(pattern(r"a*\b"), Pattern::Glob(r"a*\\b".to_owned()));
-    }
-
-    #[test]
-    fn a_number_is_digits_and_no_more() {
-        for yes in ["1", "-2.5", "+3e4", "007"] {
-            assert!(is_number(yes), "{yes}");
-        }
-        for no in ["", "1.", ".5", "1.2.3", "inf", "nan", "0x1", "1_0"] {
-            assert!(!is_number(no), "{no}");
-        }
     }
 }

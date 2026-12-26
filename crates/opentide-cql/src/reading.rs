@@ -13,7 +13,8 @@ use crate::catalog::{Catalog, Function};
 use crate::{SyntaxKind, SyntaxNode};
 
 /// How many stages, filters and expressions may be in each other. What is deeper is `Deep`, so
-/// that a reader of the parts may call itself for each one.
+/// that a reader of the parts may call itself for each one. An expression without parts is read
+/// at any depth: the name of a column is always there.
 pub const DEEPEST: usize = 64;
 
 /// The stages of a query, of a branch or of a `{ … }`.
@@ -456,6 +457,7 @@ impl Expr {
 
 impl Arg {
     /// An expression as a value.
+    // unproved(pending #5245)
     #[must_use]
     pub fn of(expr: Expr) -> Self {
         Self {
@@ -533,12 +535,14 @@ impl Call {
     }
 
     /// The first value of a parameter.
+    // unproved(pending #5245)
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Arg> {
         self.args.iter().find(|(n, _)| n == name).map(|(_, a)| a)
     }
 
     /// Every value of a parameter, an array being its elements.
+    // unproved(pending #5245)
     #[must_use]
     pub fn all(&self, name: &str) -> Vec<Arg> {
         self.args
@@ -549,6 +553,7 @@ impl Call {
     }
 
     /// Whether only these parameters are given, each once.
+    // unproved(pending #5245)
     #[must_use]
     pub fn only(&self, names: &[&str]) -> bool {
         !self.stray
@@ -558,6 +563,7 @@ impl Call {
     }
 
     /// The literal given to a parameter; `None` also where it is not one.
+    // unproved(pending #5245)
     #[must_use]
     pub fn literal(&self, name: &str) -> Option<String> {
         self.get(name).and_then(Arg::literal)
@@ -594,6 +600,7 @@ impl Call {
 }
 
 /// Where a node is, without the space and comments around it.
+// unproved(library): it reads a rowan tree
 #[must_use]
 pub fn span(node: &SyntaxNode) -> ByteSpan {
     let range = node.text_range();
@@ -620,6 +627,7 @@ pub fn span(node: &SyntaxNode) -> ByteSpan {
     }
 }
 
+// unproved(pending #5245)
 fn is_trivia(kind: SyntaxKind) -> bool {
     matches!(
         kind,
@@ -628,6 +636,7 @@ fn is_trivia(kind: SyntaxKind) -> bool {
 }
 
 /// The text of a node without the space and comments around it.
+// unproved(library): it reads a rowan tree
 #[must_use]
 pub fn text<'q>(query: &'q str, node: &SyntaxNode) -> &'q str {
     let at = span(node);
@@ -637,6 +646,7 @@ pub fn text<'q>(query: &'q str, node: &SyntaxNode) -> &'q str {
 /// A quoted string's value: `\"`, `\\`, `\n`, `\t`, `\uXXXX`, `\xHH` and a
 /// backslash at the end of a line are read; any other backslash stays with what
 /// follows it, which a regular expression needs. A text without quotes stays.
+// unproved(pending #5245)
 #[must_use]
 pub fn unquote(of: &str) -> String {
     let Some(inner) = of.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
@@ -681,6 +691,7 @@ pub fn unquote(of: &str) -> String {
 }
 
 /// The name a field is written with.
+// unproved(library): it reads a rowan tree
 #[must_use]
 pub fn field_name(query: &str, node: &SyntaxNode) -> String {
     unquote(text(query, node))
@@ -688,6 +699,7 @@ pub fn field_name(query: &str, node: &SyntaxNode) -> String {
 
 /// Whether a text reads as a number: a sign, digits with a point at most, and
 /// an exponent.
+// unproved(pending #5245)
 #[must_use]
 pub fn is_number(of: &str) -> bool {
     let rest = of.strip_prefix(['+', '-']).unwrap_or(of);
@@ -704,6 +716,7 @@ pub fn is_number(of: &str) -> bool {
 }
 
 /// A filter without the parentheses around it.
+// unproved(library): it reads a rowan tree
 #[must_use]
 pub fn unparen(mut filter: ast::Filter) -> ast::Filter {
     while let ast::Filter::ParenthesizedFilter(around) = &filter {
@@ -714,6 +727,7 @@ pub fn unparen(mut filter: ast::Filter) -> ast::Filter {
 }
 
 /// The parts of a chain of one connective, whatever its parentheses.
+// unproved(library): it reads a rowan tree
 #[must_use]
 pub fn flatten(chain: &ast::Filter) -> Vec<ast::Filter> {
     let same = chain.syntax().kind();
@@ -738,17 +752,6 @@ pub fn flatten(chain: &ast::Filter) -> Vec<ast::Filter> {
     out
 }
 
-/// The stages of a query; `None` where it does not parse or has no pipeline.
-// unproved(library): it reads a rowan tree
-#[must_use]
-pub fn read(text: &str) -> Option<Pipeline> {
-    let (tree, parse) = crate::parser::parse(text);
-    if !parse.errors.is_empty() {
-        return None;
-    }
-    pipeline(text, &tree)
-}
-
 /// The stages of a text that is parsed already: `tree` is the root of the
 /// parse of `text`, which has no error.
 // unproved(library): it reads a rowan tree
@@ -756,6 +759,27 @@ pub fn read(text: &str) -> Option<Pipeline> {
 pub fn pipeline(text: &str, tree: &SyntaxNode) -> Option<Pipeline> {
     let of = ast::SourceFile::cast(tree.clone())?.pipeline()?;
     Some(Reader { text, depth: 0 }.pipeline(&of))
+}
+
+/// Whether an expression can have others in it.
+// unproved(library): it asks a rowan node for its kind
+fn has_parts(of: &ast::Expr) -> bool {
+    match of {
+        ast::Expr::String(_)
+        | ast::Expr::Number(_)
+        | ast::Expr::Boolean(_)
+        | ast::Expr::FieldName(_)
+        | ast::Expr::Tag(_)
+        | ast::Expr::UnquotedPattern(_)
+        | ast::Expr::QueryParameter(_) => false,
+        ast::Expr::ParenthesizedExpression(_)
+        | ast::Expr::UnaryExpression(_)
+        | ast::Expr::BinaryExpression(_)
+        | ast::Expr::FunctionCall(_)
+        | ast::Expr::Array(_)
+        | ast::Expr::Subquery(_)
+        | ast::Expr::NamedSubquery(_) => true,
+    }
 }
 
 /// The name of the parameter that an argument of a call gives its value, and
@@ -847,10 +871,12 @@ struct Reader<'t> {
 // Loops and not iterator adapters below: a debug build has a frame for each
 // adapter, and a deep query has these functions many times on the stack.
 impl Reader<'_> {
+    // unproved(library): it reads a rowan tree
     fn written(&self, node: &SyntaxNode) -> &str {
         text(self.text, node)
     }
 
+    // unproved(library): it reads a rowan tree
     fn unquoted(&self, node: &SyntaxNode) -> String {
         field_name(self.text, node)
     }
@@ -1209,7 +1235,7 @@ impl Reader<'_> {
     // unproved(library): it reads a rowan tree
     fn expr(&mut self, of: &ast::Expr) -> Expr {
         let at = span(of.syntax());
-        if self.depth >= DEEPEST {
+        if self.depth >= DEEPEST && has_parts(of) {
             return Expr { at, is: Kind::Deep };
         }
         self.depth += 1;
@@ -1290,5 +1316,168 @@ impl Reader<'_> {
             operands.push(self.expr(&operand));
         }
         Kind::Binary(operands, operators)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Pipeline {
+        let (tree, parse) = crate::parser::parse(text);
+        assert!(parse.errors.is_empty(), "{text}: {:?}", parse.errors);
+        pipeline(text, &tree).unwrap()
+    }
+
+    /// The one stage of a query.
+    fn stage(text: &str) -> Stage {
+        let [step] = <[Step; 1]>::try_from(read(text).steps).unwrap();
+        step.is
+    }
+
+    fn filter(text: &str) -> Asks {
+        match stage(text) {
+            Stage::Filter(filter) => filter.is,
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    /// What `x := …` gives its column.
+    fn value(text: &str) -> Kind {
+        match stage(&format!("x := {text}")) {
+            Stage::Assign(of) => {
+                assert_eq!(of.field.literal().as_deref(), Some("x"), "{text}");
+                of.value.is
+            }
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    /// How many parentheses, `!` and `-` are around what is in them.
+    fn levels(mut of: Kind) -> (usize, Kind) {
+        let mut levels = 0;
+        loop {
+            of = match of {
+                Kind::Paren(inner) => match inner.is {
+                    Given::Expr(inner) => inner.is,
+                    other => panic!("{other:?}"),
+                },
+                Kind::Not(inner) | Kind::Minus(inner) => inner.is,
+                other => return (levels, other),
+            };
+            levels += 1;
+        }
+    }
+
+    #[test]
+    fn a_string_keeps_the_backslashes_a_pattern_needs() {
+        assert_eq!(unquote(r#""a\\db\d \"c\" \t""#), "a\\db\\d \"c\" \t");
+        assert_eq!(unquote(r#""\x41\u00e9\xZZ""#), "Aé\\xZZ");
+        assert_eq!(unquote("\"a\\\nb\\\""), "ab\\");
+        assert_eq!(unquote("bare"), "bare");
+        assert_eq!(unquote("\""), "\"");
+    }
+
+    #[test]
+    fn a_number_is_digits_and_no_more() {
+        for yes in ["1", "-2.5", "+3e4", "007", "1E-2"] {
+            assert!(is_number(yes), "{yes}");
+        }
+        for no in [
+            "", "1.", ".5", "1.2.3", "inf", "nan", "0x1", "1_0", "1e", "--1",
+        ] {
+            assert!(!is_number(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_chain_of_one_connective_is_one_list() {
+        let Asks::And(parts) = filter("(a=1 and (b=2 and c=3)) d=4") else {
+            panic!("no chain");
+        };
+        assert_eq!(parts.len(), 4);
+        let Asks::And(parts) = filter("a=1 (b=2 or c=3)") else {
+            panic!("no chain");
+        };
+        assert!(matches!(&parts[1].is, Asks::Or(of) if of.len() == 2));
+    }
+
+    #[test]
+    fn a_place_has_no_space_or_comment_around_it() {
+        let text = "/* one */ a = 1 // two\n | count()";
+        let of = read(text);
+        let at = of.steps[0].at;
+        assert_eq!(text.get(at.start..at.end), Some("a = 1"));
+        let at = of.steps[1].at;
+        assert_eq!(text.get(at.start..at.end), Some("count()"));
+    }
+
+    #[test]
+    fn a_step_says_what_is_found_by_walking_it() {
+        let of =
+            read("foo | wildcard(\"a*\") | wildcard(field=b, pattern=\"a*\") | $s() | a=/(?<b>.)/");
+        let searches: Vec<bool> = of.steps.iter().map(|s| s.searches).collect();
+        assert_eq!(searches, [true, true, false, false, false]);
+        let groups: Vec<bool> = of.steps.iter().map(|s| s.groups).collect();
+        assert_eq!(groups, [false, false, false, false, true]);
+        assert_eq!(of.steps[3].calls.len(), 1);
+    }
+
+    #[test]
+    fn a_call_says_what_fits_no_parameter() {
+        let Stage::Call(call) = stage("count(a, as=b)") else {
+            panic!("no call");
+        };
+        assert!(!call.stray);
+        assert_eq!(call.literal("field").as_deref(), Some("a"));
+        assert_eq!(call.output().as_deref(), Some("b"));
+        let Stage::Call(call) = stage("count(a, zzq=b)") else {
+            panic!("no call");
+        };
+        assert!(call.stray);
+        assert_eq!(call.literal("zzq").as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn what_is_too_deep_is_said_to_be_and_a_name_never_is() {
+        // The stage is one level, and each parenthesis another.
+        let nested = |n: usize, of: &str| format!("{}{of}{}", "(".repeat(n), ")".repeat(n));
+        assert_eq!(
+            levels(value(&nested(DEEPEST - 1, "y"))),
+            (DEEPEST - 1, Kind::Name("y".to_owned()))
+        );
+        assert_eq!(
+            levels(value(&nested(DEEPEST, "y"))),
+            (DEEPEST - 1, Kind::Deep)
+        );
+        assert_eq!(
+            levels(value(&nested(DEEPEST - 1, "f(y)"))),
+            (DEEPEST - 1, Kind::Deep)
+        );
+    }
+
+    #[test]
+    fn a_column_that_is_set_has_its_name_at_any_depth() {
+        fn names(of: &Pipeline, out: &mut Vec<Option<String>>) {
+            for step in &of.steps {
+                match &step.is {
+                    Stage::Case(branches) => branches.iter().for_each(|b| names(b, out)),
+                    Stage::Assign(of) => out.push(of.field.literal()),
+                    _ => {}
+                }
+            }
+        }
+        for deep in 0..=DEEPEST {
+            let text = format!("{}y := 1{}", "case { ".repeat(deep), " }".repeat(deep));
+            let mut out = Vec::new();
+            names(&read(&text), &mut out);
+            // At the last level the stage itself is too deep.
+            let expected = if deep < DEEPEST {
+                vec![Some("y".to_owned())]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(out, expected, "{deep}");
+        }
     }
 }

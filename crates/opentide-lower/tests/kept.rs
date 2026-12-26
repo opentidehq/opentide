@@ -370,3 +370,35 @@ fn a_cql_value_with_a_name_for_a_column_is_a_box() {
         assert!(module.contains(r#"["zzq","#), "{query}: {module}");
     }
 }
+
+/// CQL is read to a depth. What is deeper is in a box, and the parts around it
+/// are lowered: a column that is set never loses its name to it.
+#[test]
+fn a_deep_cql_query_is_lowered_as_drafted() {
+    let nested = |s: &str| format!("{}{s}{}", "(".repeat(7), ")".repeat(7));
+    let mut stages = "{count() | y := 1}".to_owned();
+    for _ in 0..6 {
+        let function = nested(&stages);
+        stages = format!("{{count() | groupBy(_count, function={function})}}");
+    }
+    let query = format!("groupBy(x, function={})", nested(&stages));
+    let lowered = lower("cql", &query);
+    assert!(lowered.as_drafted, "{:?}", lowered.mended);
+    assert!(!lowered.module.write().contains("\"box\""));
+
+    for depth in [30, 31, 32, 33] {
+        let query = |inner: &str| {
+            (0..depth).fold(inner.to_owned(), |inner, _| {
+                format!("groupBy(x, function={{count() | {inner}}})")
+            })
+        };
+        for inner in [
+            "y := 1",
+            "case { a=1 | y := 1 ; * }",
+            "a match { * => y := 1 }",
+        ] {
+            let lowered = lower("cql", &query(inner));
+            assert!(lowered.as_drafted, "{depth} {inner}: {:?}", lowered.mended);
+        }
+    }
+}
