@@ -2024,7 +2024,38 @@ correlation:
   condition:
     gte: 1
 
-{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"args":[],"at":[17,105],"box":"event_count","inputs":[{"node":"ref","plan":"rule::q"}],"node":"box","rows":"any","why":"unsupported"},"rule::q":{"args":[],"at":[127,215],"box":"event_count","inputs":[{"at":[175,176],"input":{"name":"*","node":"source"},"node":"filter","where":{"at":[175,176],"truth":{"args":[{"row":true}],"at":[175,176],"box":"rule::p","why":"unsupported"}}}],"node":"box","rows":"any","why":"unsupported"}},"profile":"sigma/1"}
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"args":[],"at":[17,105],"box":"event_count","inputs":[{"node":"ref","plan":"rule::q"}],"node":"box","rows":"any","why":"unsupported"},"rule::q":{"args":[],"at":[127,215],"box":"event_count","inputs":[{"args":[],"at":[175,176],"box":"rule::p","inputs":[{"name":"*","node":"source"}],"node":"box","rows":"any","why":"unsupported"}],"node":"box","rows":"any","why":"unsupported"}},"profile":"sigma/1"}
+
+## a circle of names asks the product for the rows of a correlation
+title: c0
+name: c0
+correlation:
+  type: temporal
+  rules:
+    - c1
+    - r
+  timespan: 1m
+---
+title: c1
+name: c1
+correlation:
+  type: temporal
+  rules:
+    - c0
+    - r
+  timespan: 1m
+---
+title: r
+name: r
+logsource:
+  product: t
+  category: c
+detection:
+  s:
+    f: a
+  condition: s
+
+{"alert":null,"language":"sigma","mir":"1.0","plans":{"main":{"at":[19,89],"edge":{"id":"sigma:edge","open":["stays","splits"],"reason":"Sigma does not say whether two events exactly a `timespan` apart are in one time frame."},"in_order":false,"node":"sequence","order":[{"by":{"field":"sigma::time"},"dir":"asc","missing":"last"}],"pick":{"id":"sigma:occurrences","open":["every","one"],"reason":"Sigma does not say whether a `temporal` correlation gives every combination of events, or one for each group."},"reuse":true,"steps":[{"by":[],"input":{"input":{"node":"ref","plan":"rule::c1"},"node":"map","set":[["sigma::rule",{"const":0}],["sigma::time",{"id":"sigma:nested_time","open":[{"field":"sigma::last"},{"field":"sigma::first"}],"reason":"Sigma does not say when a correlation that another one names has happened: at its first event or at its last."}]]},"name":"1"},{"by":[],"input":{"input":{"node":"ref","plan":"rule::r"},"node":"map","set":[["sigma::rule",{"const":1}],["sigma::time",{"field":"$time"}]]},"name":"2"}],"ties":"together","within":"1m"},"rule::c1":{"at":[113,183],"input":{"edge":{"id":"sigma:edge","open":["stays","splits"],"reason":"Sigma does not say whether two events exactly a `timespan` apart are in one time frame."},"in_order":false,"node":"sequence","order":[{"by":{"field":"sigma::time"},"dir":"asc","missing":"last"}],"pick":{"id":"sigma:occurrences","open":["every","one"],"reason":"Sigma does not say whether a `temporal` correlation gives every combination of events, or one for each group."},"reuse":true,"steps":[{"by":[],"input":{"input":{"args":[],"at":[158,160],"box":"rule::c0","inputs":[{"name":"*","node":"source"}],"node":"box","rows":"any","why":"unsupported"},"node":"map","set":[["sigma::rule",{"const":0}],["sigma::time",{"id":"sigma:nested_time","open":[{"field":"sigma::last"},{"field":"sigma::first"}],"reason":"Sigma does not say when a correlation that another one names has happened: at its first event or at its last."}]]},"name":"1"},{"by":[],"input":{"input":{"node":"ref","plan":"rule::r"},"node":"map","set":[["sigma::rule",{"const":1}],["sigma::time",{"field":"$time"}]]},"name":"2"}],"ties":"together","within":"1m"},"node":"map","set":[["sigma::first",{"field":"first"}],["sigma::last",{"field":"last"}]]},"rule::r":{"at":[281,282],"input":{"at":[205,242],"name":"t::c::*","node":"source"},"node":"filter","where":{"as":"string","at":[263,267],"case":{"id":"sigma:letter_case","open":["ascii","simple","full"],"reason":"Sigma compares without regard to letter case and does not say whether that is of A to Z alone or of every letter of Unicode, which each product answers for itself."},"elements":{"id":"sigma:lists","open":["any","all","single","whole"],"reason":"Sigma does not say what a comparison does with a field of several values."},"missing":{"id":"sigma:missing","open":[false,"unknown"],"reason":"Sigma does not say whether a comparison with a field the event does not have is false, so that `not` makes it true, or unknown, so that the event is dropped either way."},"op":"eq","test":{"field":"f"},"values":[{"const":"a"}],"via":[{"at":[281,282],"definition":"query","name":"s"}]}}},"profile":"sigma/1"}
 
 ## a placeholder is a box
 title: t

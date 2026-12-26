@@ -10,9 +10,9 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 use super::super::book::{
-    Named, all_documents, are_lowered, are_mains, are_raised, asks_over, correlation_at, find_from,
-    generates, is_a_question, is_book, is_called, is_lowered, is_of, is_part, rules_of, stand_for,
-    stands_for, without_a_rule,
+    Named, all_documents, are_lowered, are_mains, are_raised, asks_every_event, asks_over,
+    correlation_at, find_from, generates, is_a_question, is_book, is_called, is_lowered, is_of,
+    is_part, reads_all, rules_of, stand_for, stands_for, without_a_rule,
 };
 use super::super::correlated::has_meaning;
 use super::super::correlation::says::{correlates, finds};
@@ -308,6 +308,35 @@ proof fn lemma_box_over(of: Boxed, parts: Seq<Plan>, j: formal::Json, p: means::
         #[trigger] inputs[i],
     ) by {
         assert(written[i] == parts[i].formal());
+    }
+}
+
+/// A box over every event, with nothing else said of it, is read as a question for its rows.
+pub(super) proof fn lemma_asked_read(
+    inputs: Seq<Plan>,
+    call: Boxed,
+    asked: formal::Json,
+    r: formal::Json,
+)
+    requires
+        inputs.len() == 1,
+        forall|p: means::Plan| #[trigger] says_plan(inputs[0].formal(), p) ==> reads_all(p),
+        call.reads is None,
+        call.same_answer is None,
+        call.on_failure is None,
+        is_node(
+            asked,
+            "box"@,
+            call.says().insert(1, ("inputs"@, each(inputs))).push(("rows"@, BoxRows::Any.formal())),
+        ),
+        dressed(r, asked),
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r, p) ==> asks_every_event(p),
+{
+    assert forall|p: means::Plan| #[trigger] says_plan(r, p) implies asks_every_event(p) by {
+        lemma_dressed_plan(r, asked, p);
+        lemma_box_over(call, inputs, asked, p);
+        assert(says_plan(inputs[0].formal(), p->Opaque_inputs[0]));
     }
 }
 

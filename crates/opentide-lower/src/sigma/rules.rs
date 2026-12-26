@@ -12,8 +12,8 @@ pub(super) mod read;
 
 #[cfg(verus_keep_ghost)]
 use super::book::{
-    Named, all_documents, are_mains, are_raised, deep, find_from, is_a_question, is_book,
-    is_lowered, is_own_rule, is_path, stands_for, without_a_rule,
+    Named, all_documents, are_mains, are_raised, asks_every_event, deep, find_from, is_a_question,
+    is_book, is_lowered, is_own_rule, is_path, stands_for, without_a_rule,
 };
 use super::correlation;
 use super::detection::{self, Added};
@@ -26,11 +26,11 @@ use super::notes::{Note, left_out, tell_all};
 use super::{boxed, everything};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Plan, Why};
+use crate::form::{Boxed, Plan, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::Dialect;
+use crate::words::{BoxRows, Dialect};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -39,8 +39,8 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use read::{
-    all_parts, are_main_parts, lemma_book, lemma_found, lemma_no_mains, lemma_one_more_part,
-    lemma_one_more_plan, lemma_ref_read,
+    all_parts, are_main_parts, lemma_asked_read, lemma_book, lemma_found, lemma_no_mains,
+    lemma_one_more_part, lemma_one_more_plan, lemma_ref_read,
 };
 
 /// How many correlations may name one another in a chain. Past it, the next is a box.
@@ -601,7 +601,20 @@ impl<'r> Rules<'r> {
                 } else {
                     Why::Unresolved
                 };
-                let r = question(session, &name, why, word.at);
+                let correlation = match found {
+                    Some(n) => matches!(
+                        self.names.document(n),
+                        Some((document, _)) if document.action.is_none()
+                            && matches!(document.what, What::Correlation(_))
+                    ),
+                    None => false,
+                };
+                // What names a correlation reads columns of its rows, which no event has.
+                let r = if correlation {
+                    asked_rows(session, &name, why, word.at)
+                } else {
+                    question(session, &name, why, word.at)
+                };
                 proof! {
                     if let Some(n) = found {
                         if self.open@.len() <= DEEP {
@@ -771,6 +784,23 @@ pub(super) fn question(session: &Session<'_>, name: &str, why: Why, at: ByteSpan
             assert(says_plan(of, *events));
         }
     }
+    r
+}
+
+/// The rows that the product answers in place of those of a correlation, asked over every event.
+/// Unlike those of a [`question`], they can have the columns that what names the correlation reads.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> asks_every_event(p),
+)]
+fn asked_rows(session: &Session<'_>, name: &str, why: Why, at: ByteSpan) -> Plan {
+    let what = Boxed::new(name, why, Vec::new());
+    let every = vec![everything()];
+    proof_decl! { let ghost (call, inputs) = (what, every@); }
+    let asked = Plan::boxed(what, every, BoxRows::Any);
+    proof_decl! { let ghost bare = asked.formal(); }
+    let r = asked.at(session.place(at), session.via());
+    proof! { lemma_asked_read(inputs, call, bare, r.formal()); }
     r
 }
 

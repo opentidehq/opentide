@@ -877,8 +877,10 @@ proof fn lemma_step_rows(
                 assert(before[j] == named[j]);
                 lemma_ref_rows(w, dialect, all, named, j, q, at, s);
             } else {
-                assert(is_a_question(q));
+                // The rule is on the path or too deep, so in these files it is no correlation,
+                // and no question for the rows of one stands for it.
                 assert(correlation_at(all, t) is None);
+                assert(is_a_question(q));
                 lemma_question_rows(w, q, at, s);
             }
             if let Ok(rows) = table(w, q, at) {

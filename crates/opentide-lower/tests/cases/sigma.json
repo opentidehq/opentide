@@ -4696,10 +4696,7 @@
   "environment": {
    "boxes": {
     "rule::p": {
-     "else": false
-    },
-    "rule::q": {
-     "else": false
+     "else": []
     },
     "event_count": {
      "else": []
@@ -4707,6 +4704,46 @@
    }
   },
   "ids": []
+ },
+ {
+  "name": "a circle of names asks the product for the rows of a correlation",
+  "query": "title: c0\nname: c0\ncorrelation:\n  type: temporal\n  rules:\n    - c1\n    - r\n  timespan: 1m\n---\ntitle: c1\nname: c1\ncorrelation:\n  type: temporal\n  rules:\n    - c0\n    - r\n  timespan: 1m\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.rules"
+  ],
+  "says": "hand",
+  "source": "The box for `c0` answers one row, whose times `c1` reads: with `r`, that is one of each.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "rule::c0": {
+     "else": [
+      {
+       "sigma::first": {
+        "type": "time",
+        "value": "2026-01-01T00:00:10Z"
+       },
+       "sigma::last": {
+        "type": "time",
+        "value": "2026-01-01T00:00:10Z"
+       }
+      }
+     ]
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
  },
  {
   "name": "a placeholder is a box",

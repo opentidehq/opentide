@@ -132,6 +132,11 @@ pub(super) open spec fn is_a_question(p: means::Plan) -> bool {
     condition matches means::Predicate::Truth(of) && of is Opaque)
 }
 
+/// Whether a plan is a question to the product for the rows of a rule, over every event.
+pub(super) open spec fn asks_every_event(p: means::Plan) -> bool {
+    p matches means::Plan::Opaque { inputs, .. } && inputs.len() == 1 && reads_all(inputs[0])
+}
+
 /// How many correlations may name one another in a chain.
 pub(super) open spec fn deep() -> int {
     16
@@ -141,8 +146,12 @@ pub(super) open spec fn deep() -> int {
 pub(super) type Named = Seq<(Text, int)>;
 
 /// Whether a plan is what a word stands for in a rule that is reached by `path`: the plan with the
-/// rows of the rule it names. It is a question where no rule has that name, or where the rule names
-/// itself by way of others or is too deep.
+/// rows of the rule it names. Where no rule has that name, it is a question about each event.
+///
+/// Where the rule names itself by way of others or is too deep, it is a question too. For a
+/// correlation the product is asked for its rows: the correlation that names it reads their times
+/// from columns that no event has, so a question about each event would find nothing, whatever the
+/// product answers.
 pub(super) open spec fn stands_for(
     all: Seq<Document>,
     named: Named,
@@ -157,7 +166,12 @@ pub(super) open spec fn stands_for(
                 0 <= k < named.len() && (#[trigger] named[k]).1 == n && q == (means::Plan::Ref {
                     plan: named[k].0,
                 })
-            ||| is_a_question(q) && (path.contains(n) || path.len() > deep())
+            ||| (path.contains(n) || path.len() > deep()) && if all[n].action is None
+                && correlation_at(all, n) is Some {
+                asks_every_event(q)
+            } else {
+                is_a_question(q)
+            }
         },
     }
 }
