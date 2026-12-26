@@ -8535,5 +8535,50 @@
    "b"
   ],
   "quiet": true
+ },
+ {
+  "name": "a key with a bracket is not two keys",
+  "query": "rule r {\n  events:\n    $e.additional.fields[\"a\\\"][\\\"b\"] = \"1\"\n    $e.additional.fields[\"a\"][\"b\"] = \"2\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::[\"key\"]"
+  ],
+  "says": "hand",
+  "source": "Each is the value of its own key: https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "additional.fields": {
+      "a\"][\"b": "1",
+      "a": {
+       "b": "2"
+      }
+     }
+    }
+   },
+   {
+    "fields": {
+     "additional.fields": {
+      "a\"][\"b": "1",
+      "a": {
+       "b": "1"
+      }
+     }
+    }
+   },
+   {
+    "fields": {
+     "additional.fields": {
+      "a\"][\"b": "2",
+      "a": {
+       "b": "2"
+      }
+     }
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
  }
 ]

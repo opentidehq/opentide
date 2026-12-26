@@ -182,7 +182,8 @@ fn consume(steps: &mut [Step]) {
     }
 }
 
-/// The path as a column's name.
+/// The path as a column's name, a different one for each path: a key's `"` and
+/// `\` are escaped.
 pub(super) fn written(steps: &[Step]) -> String {
     let mut out = String::new();
     for step in steps {
@@ -200,7 +201,12 @@ pub(super) fn written(steps: &[Step]) -> String {
             }
             Step::Label(key) | Step::Key(key) => {
                 out.push_str("[\"");
-                out.push_str(key);
+                for c in key.chars() {
+                    if matches!(c, '"' | '\\') {
+                        out.push('\\');
+                    }
+                    out.push(c);
+                }
                 out.push_str("\"]");
             }
         }

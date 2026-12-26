@@ -680,3 +680,26 @@ fn concat_makes_a_text_of_every_argument_but_a_literal() {
         .collect();
     assert_eq!(cast, [true, false, false, true, true], "{module}");
 }
+
+/// Different paths have different column names: a key's `"` and `\` are
+/// escaped. One key can hold what two keys and their brackets write.
+#[test]
+fn a_key_that_holds_brackets_has_a_column_of_its_own() {
+    let module = module_of(
+        r#"$e.additional.fields["a\"][\"b"] = "1" $e.additional.fields["a"]["b"] = "2" $e.additional.fields[`c\d`] = "3""#,
+    );
+    let columns: Vec<&str> = having(&module, "set")
+        .iter()
+        .flat_map(|node| node["set"].as_array().into_iter().flatten())
+        .filter_map(|column| column[0].as_str())
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            r#"additional.fields["a\"][\"b"]"#,
+            r#"additional.fields["a"]["b"]"#,
+            r#"additional.fields["c\\d"]"#,
+        ],
+        "{module}"
+    );
+}
