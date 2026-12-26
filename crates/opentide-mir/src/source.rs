@@ -308,7 +308,8 @@ pub(crate) fn is_one(names: &Vec<Named>, source: &str) -> bool {
         record_of(r) == stored(record_of(*fields)),
 )]
 pub(crate) fn kept_fields(fields: &Row) -> Row {
-    let mut out: Row = Vec::with_capacity(fields.len());
+    // An event's row takes four columns more: growing for them would double it.
+    let mut out: Row = Vec::with_capacity(fields.len().saturating_add(4));
     let mut i: usize = 0;
     proof_decl! { let ghost all = record_of(*fields); }
     proof! {
@@ -497,11 +498,15 @@ pub(crate) fn read_source(
         reveal(Seq::filter);
         assert(lines_of(out@) =~= of(all.take(0)));
     }
+    // Events mostly come from one source, and matching a name reads it into
+    // characters.
+    let mut last: Option<(&str, bool)> = None;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= events@.len(),
             all == seen_of(events@),
             all_named(wanted@, names_of(*names)),
+            last matches Some(last) ==> last.1 == named(names_of(*names), last.0@),
             of == |some: Seq<formal::Event>|
                 source(some, names_of(*names), clock, value_of(*from), value_of(*to), edges),
             lines_of(out@) == of(all.take(i as int)),
@@ -522,8 +527,26 @@ pub(crate) fn read_source(
         };
         // The time first: it takes less than the names.
         let ours = if begun(from, at, edges) && not_over(to, at, edges) {
-            proof_with! { Ghost(names_of(*names)) }
-            is_one(&wanted, v.source.as_str())
+            let source = v.source.as_str();
+            let known = match last {
+                Some((name, ours)) => {
+                    if name == source {
+                        Some(ours)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            match known {
+                Some(ours) => ours,
+                None => {
+                    proof_with! { Ghost(names_of(*names)) }
+                    let ours = is_one(&wanted, source);
+                    last = Some((source, ours));
+                    ours
+                }
+            }
         } else {
             false
         };
