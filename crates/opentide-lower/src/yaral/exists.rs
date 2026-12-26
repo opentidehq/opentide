@@ -166,7 +166,7 @@ impl Lowering<'_, '_> {
                 return variables.iter().any(counted);
             }
             said(statement).is_some_and(|expr| {
-                walk(expr).any(|part| match &part.is {
+                walk(expr).into_iter().any(|part| match &part.is {
                     Kind::Count(_) => true,
                     Kind::Variable(v) => counted(v),
                     Kind::Field(path) => !path.of.is_empty() && counted(&path.of),

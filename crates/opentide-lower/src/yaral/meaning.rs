@@ -716,47 +716,62 @@ pub open spec fn pre_order(part: Part) -> Seq<Part>
         | Kind::Or(of)
         | Kind::If(of)
         | Kind::Array(of)
-        | Kind::Broken(of) => Seq::new(
-            of@.len(),
-            |i: int|
-                if 0 <= i < of@.len() {
-                    pre_order(of@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Kind::Of(_, of) | Kind::Deep(of, _) => Seq::new(
-            of@.len(),
-            |i: int|
-                if 0 <= i < of@.len() {
-                    pre_order(of@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
+        | Kind::Broken(of) => walks(of@),
+        Kind::Of(_, of) | Kind::Deep(of, _) => walks(of@),
         Kind::Not(of) | Kind::Minus(of) => pre_order(*of),
         Kind::Each(_, of) => pre_order(*of),
         Kind::Compare(left, _, right, _) => pre_order(*left) + pre_order(*right),
-        Kind::In(left, _, right, _) => pre_order(*left) + pre_order(*right),
-        Kind::Math(first, rest) => pre_order(*first) + Seq::new(
-            rest@.len(),
-            |i: int|
-                if 0 <= i < rest@.len() {
-                    pre_order(rest@[i].1)
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Kind::Call(c) => Seq::new(
-            c.args@.len(),
-            |i: int|
-                if 0 <= i < c.args@.len() && c.args@[i].value is Some {
-                    pre_order(c.args@[i].value->Some_0)
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
+        // A column right under `in` is the table that is looked in, not a value
+        // of the event. One in parentheses begins after the test does.
+        Kind::In(left, _, right, _) => (if left.is is Column && left.at.start == part.at.start {
+            Seq::empty()
+        } else {
+            pre_order(*left)
+        }) + (if right.is is Column {
+            Seq::empty()
+        } else {
+            pre_order(*right)
+        }),
+        Kind::Math(first, rest) => pre_order(*first) + walks_after(rest@),
+        Kind::Call(c) => walks_values(c.args@),
+        Kind::Write(w) => walks_values(w.args@),
         _ => Seq::empty(),
+    }
+}
+
+/// Some parts, each with all that is in it.
+pub open spec fn walks(of: Seq<Part>) -> Seq<Part>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        walks(of.drop_last()) + pre_order(of.last())
+    }
+}
+
+/// The same of what follows the operators of arithmetic.
+pub open spec fn walks_after(of: Seq<(Operator, Part)>) -> Seq<Part>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        walks_after(of.drop_last()) + pre_order(of.last().1)
+    }
+}
+
+/// The same of the values of a call's arguments.
+pub open spec fn walks_values(of: Seq<Argument>) -> Seq<Part>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        walks_values(of.drop_last()) + match of.last().value {
+            Some(value) => pre_order(value),
+            None => Seq::empty(),
+        }
     }
 }
 

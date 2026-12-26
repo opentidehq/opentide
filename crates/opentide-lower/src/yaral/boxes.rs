@@ -50,7 +50,7 @@ impl Lowering<'_, '_> {
         // element stands for.
         let mut lists = BTreeSet::new();
         let mut stood_for = BTreeSet::new();
-        for (n, part) in walk(expr).enumerate() {
+        for (n, part) in walk(expr).into_iter().enumerate() {
             told &= !self.reads_more(part);
             match &part.is {
                 Kind::Each(_, path) => {

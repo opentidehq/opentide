@@ -248,6 +248,7 @@ impl Lowering<'_, '_> {
 // unproved(pending #5246)
 pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
     walk(part)
+        .into_iter()
         .filter_map(|p| match &p.is {
             Kind::Variable(name) => Some(name.clone()),
             _ => None,

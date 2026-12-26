@@ -31,7 +31,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::{self, Change, File, Kind, Part};
+use opentide_yaral::reading::{self, Call, Change, File, Kind, Operator, Part, Write};
+use vstd::prelude::*;
 
 use kinds::Typed;
 use query::Stage;
@@ -159,23 +160,56 @@ impl<'a, 'q> Lowering<'a, 'q> {
 /// The names of arguments and the variables of fields' paths are no parts of
 /// their own, and a column right under `in` is left out: `in` reads the column,
 /// not a row of its table. A loop, as a chain of `and` may be of any length.
-// unproved(pending #5246)
-pub(super) fn walk(part: &Part) -> impl Iterator<Item = &Part> {
+#[verus_spec(r =>
+    ensures
+        r@.map_values(|p: &Part| *p) == meaning::pre_order(*part),
+)]
+pub(super) fn walk(part: &Part) -> Vec<&Part> {
     let mut todo = vec![part];
-    std::iter::from_fn(move || {
-        let one = todo.pop()?;
-        let from = todo.len();
+    let mut out: Vec<&Part> = Vec::new();
+    proof! {
+        assert(out@.map_values(|p: &Part| *p) =~= Seq::<Part>::empty());
+        assert(todo@.drop_last() =~= Seq::<&Part>::empty());
+        assert(pending(todo@.drop_last()) =~= Seq::<Part>::empty());
+        assert(Seq::<Part>::empty() + pending(todo@) =~= meaning::pre_order(*part));
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out@.map_values(|p: &Part| *p) + pending(todo@) == meaning::pre_order(*part),
+        ensures
+            todo@.len() == 0,
+        decreases
+            meaning::pre_order(*part).len() - out@.len(),
+    ))]
+    loop {
+        proof_decl! { let ghost (waiting, taken) = (todo@, out@); }
+        let Some(one) = todo.pop() else {
+            break;
+        };
+        out.push(one);
+        proof_decl! { let ghost rest = todo@; }
         under(one, &mut todo);
-        // The first of them is taken next.
-        if let Some(new) = todo.get_mut(from..) {
-            new.reverse();
+        proof! {
+            let all = meaning::pre_order(*part);
+            let had = taken.map_values(|p: &Part| *p);
+            let has = out@.map_values(|p: &Part| *p);
+            assert(waiting.drop_last() =~= rest);
+            assert(has =~= had + seq![*one]);
+            assert(has + pending(todo@) =~= had + (seq![*one] + pending(todo@)));
+            assert(had + pending(waiting) =~= had + (meaning::pre_order(*one) + pending(rest)));
+            assert((had + pending(waiting)).len() == all.len());
         }
-        Some(one)
-    })
+    }
+    proof! { assert(out@.map_values(|p: &Part| *p) + pending(todo@) =~= out@.map_values(|p: &Part| *p)); }
+    out
 }
 
-/// Puts the parts right under a part at the end of `out`, in their order.
-// unproved(pending #5246)
+/// Puts the parts right under a part where [`walk`] takes them next, the first
+/// of them first.
+#[verus_spec(
+    ensures
+        seq![*part] + pending(final(out)@) == meaning::pre_order(*part) + pending(old(out)@),
+)]
 fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
     match &part.is {
         Kind::And(of)
@@ -184,27 +218,44 @@ fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
         | Kind::Of(_, of)
         | Kind::Array(of)
         | Kind::Broken(of)
-        | Kind::Deep(of, _) => out.extend(of),
-        Kind::Not(of) | Kind::Minus(of) | Kind::Each(_, of) => out.push(of),
-        Kind::Compare(left, _, right, _) => out.extend([left.as_ref(), right.as_ref()]),
+        | Kind::Deep(of, _) => later(of, out),
+        Kind::Not(of) | Kind::Minus(of) | Kind::Each(_, of) => next(of, out),
+        Kind::Compare(left, _, right, _) => {
+            next(right, out);
+            next(left, out);
+        }
         Kind::In(left, _, right, _) => {
-            let column = |side: &Part| matches!(side.is, Kind::Column(..));
+            // The parser takes no parentheses on the right.
+            if !matches!(right.is, Kind::Column(..)) {
+                next(right, out);
+            }
+            proof_decl! { let ghost middle = out@; }
             // `(%t.c) in %l`: a column in parentheses is not right under `in`.
             // What is right under it begins where it does.
-            if !(column(left) && left.at.start == part.at.start) {
-                out.push(left);
+            if !(matches!(left.is, Kind::Column(..)) && left.at.start == part.at.start) {
+                next(left, out);
             }
-            // The parser takes no parentheses on the right.
-            if !column(right) {
-                out.push(right);
+            proof! {
+                let first = if left.is is Column && left.at.start == part.at.start {
+                    Seq::<Part>::empty()
+                } else {
+                    meaning::pre_order(**left)
+                };
+                let second = if right.is is Column {
+                    Seq::<Part>::empty()
+                } else {
+                    meaning::pre_order(**right)
+                };
+                assert(pending(middle) =~= second + pending(old(out)@));
+                assert(pending(out@) =~= first + pending(middle));
+                assert(pending(out@) =~= (first + second) + pending(old(out)@));
             }
         }
         Kind::Math(first, rest) => {
-            out.push(first);
-            out.extend(rest.iter().map(|(_, part)| part));
+            after_operators(rest, out);
+            next(first, out);
         }
-        Kind::Call(call) => out.extend(call.args.iter().filter_map(|a| a.value.as_ref())),
-        Kind::Write(write) => out.extend(write.args.iter().filter_map(|a| a.value.as_ref())),
+        Kind::Call(Call { args, .. }) | Kind::Write(Write { args, .. }) => values(args, out),
         Kind::Field(_)
         | Kind::Column(..)
         | Kind::Variable(_)
@@ -219,7 +270,134 @@ fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
         | Kind::Duration(_)
         | Kind::Bool(_) => {}
     }
+    proof! {
+        assert(seq![*part] + pending(out@) =~= meaning::pre_order(*part) + pending(old(out)@));
+    }
 }
+
+/// Puts one part where [`walk`] takes it next.
+#[verus_spec(
+    ensures
+        pending(final(out)@) == meaning::pre_order(*part) + pending(old(out)@),
+)]
+fn next<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
+    out.push(part);
+    proof! { assert(out@.drop_last() =~= old(out)@); }
+}
+
+/// Puts parts where [`walk`] takes them next, the first of them first.
+#[verus_spec(
+    ensures
+        pending(final(out)@) == meaning::walks(of@) + pending(old(out)@),
+)]
+fn later<'p>(of: &'p [Part], out: &mut Vec<&'p Part>) {
+    let mut i = of.len();
+    proof! { assert(of@.take(i as int) =~= of@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            meaning::walks(of@.take(i as int)) + pending(out@) == meaning::walks(of@)
+                + pending(old(out)@),
+        decreases i,
+    ))]
+    while i > 0 {
+        i -= 1;
+        proof_decl! { let ghost before = out@; }
+        next(&of[i], out);
+        proof! {
+            let had = of@.take(i + 1);
+            assert(had.drop_last() =~= of@.take(i as int));
+            assert(meaning::walks(of@.take(i as int)) + pending(out@) =~= meaning::walks(had)
+                + pending(before));
+        }
+    }
+    proof! {
+        assert(of@.take(0) =~= Seq::<Part>::empty());
+        assert(meaning::walks(of@.take(0)) + pending(out@) =~= pending(out@));
+    }
+}
+
+/// The same of what follows the operators of arithmetic.
+#[verus_spec(
+    ensures
+        pending(final(out)@) == meaning::walks_after(of@) + pending(old(out)@),
+)]
+fn after_operators<'p>(of: &'p [(Operator, Part)], out: &mut Vec<&'p Part>) {
+    let mut i = of.len();
+    proof! { assert(of@.take(i as int) =~= of@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            meaning::walks_after(of@.take(i as int)) + pending(out@) == meaning::walks_after(of@)
+                + pending(old(out)@),
+        decreases i,
+    ))]
+    while i > 0 {
+        i -= 1;
+        proof_decl! { let ghost before = out@; }
+        next(&of[i].1, out);
+        proof! {
+            let had = of@.take(i + 1);
+            assert(had.drop_last() =~= of@.take(i as int));
+            assert(meaning::walks_after(of@.take(i as int)) + pending(out@)
+                =~= meaning::walks_after(had) + pending(before));
+        }
+    }
+    proof! {
+        assert(of@.take(0) =~= Seq::<(Operator, Part)>::empty());
+        assert(meaning::walks_after(of@.take(0)) + pending(out@) =~= pending(out@));
+    }
+}
+
+/// Puts the values of a call's arguments where [`walk`] takes them next.
+#[verus_spec(
+    ensures
+        pending(final(out)@) == meaning::walks_values(args@) + pending(old(out)@),
+)]
+fn values<'p>(args: &'p [reading::Argument], out: &mut Vec<&'p Part>) {
+    let mut i = args.len();
+    proof! { assert(args@.take(i as int) =~= args@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            meaning::walks_values(args@.take(i as int)) + pending(out@) == meaning::walks_values(
+                args@,
+            ) + pending(old(out)@),
+        decreases i,
+    ))]
+    while i > 0 {
+        i -= 1;
+        proof_decl! { let ghost before = out@; }
+        if let Some(value) = &args[i].value {
+            next(value, out);
+        }
+        proof! {
+            let had = args@.take(i + 1);
+            assert(had.drop_last() =~= args@.take(i as int));
+            assert(meaning::walks_values(args@.take(i as int)) + pending(out@)
+                =~= meaning::walks_values(had) + pending(before));
+        }
+    }
+    proof! {
+        assert(args@.take(0) =~= Seq::<reading::Argument>::empty());
+        assert(meaning::walks_values(args@.take(0)) + pending(out@) =~= pending(out@));
+    }
+}
+
+verus! {
+
+/// What [`walk`] has yet to give: the part it takes next is the last one.
+spec fn pending(todo: Seq<&Part>) -> Seq<Part>
+    decreases todo.len(),
+{
+    if todo.len() == 0 {
+        Seq::empty()
+    } else {
+        meaning::pre_order(*todo.last()) + pending(todo.drop_last())
+    }
+}
+
+} // verus!
 
 /// The module of a rule or a search.
 ///

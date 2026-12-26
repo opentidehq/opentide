@@ -544,7 +544,7 @@ impl Lowering<'_, '_> {
         if Self::quantified_inside(expr) {
             return None;
         }
-        let (at, all, path) = walk(expr).find_map(|p| match &p.is {
+        let (at, all, path) = walk(expr).into_iter().find_map(|p| match &p.is {
             Kind::Each(all, path) => Some((p.at, *all, path)),
             _ => None,
         })?;
@@ -648,7 +648,7 @@ impl Lowering<'_, '_> {
 
     // unproved(pending #5246)
     pub(super) fn has_quantifier(expr: &Part) -> bool {
-        walk(expr).any(|p| matches!(p.is, Kind::Each(..)))
+        walk(expr).into_iter().any(|p| matches!(p.is, Kind::Each(..)))
     }
 
     /// Whether an `any` or `all` in a test is not one the test itself reads: it
@@ -657,7 +657,7 @@ impl Lowering<'_, '_> {
     /// A quantifier around this test would then say something else.
     // unproved(pending #5246)
     fn quantified_inside(expr: &Part) -> bool {
-        walk(expr).enumerate().any(|(n, part)| match &part.is {
+        walk(expr).into_iter().enumerate().any(|(n, part)| match &part.is {
             Kind::Call(call) if AGGREGATES.contains(&call.name.as_str()) => {
                 Self::has_quantifier(part)
             }
