@@ -386,6 +386,15 @@ fn platform_file(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
     file
 }
 
+/// A file of `platform` that is on, with one tenant.
+pub(super) fn enabled_platform(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
+    let tenant = tenant(draw, platform);
+    Json::object([
+        ("platform", Json::object([("enabled", Json::Bool(true))])),
+        ("tenants", Json::Array(vec![tenant])),
+    ])
+}
+
 fn deployment(draw: &mut Draw<'_, '_>) -> Json {
     // A status for every strategy, then more: promotion needs a RELEASE one.
     let mut statuses: Vec<Json> = vec![
@@ -537,7 +546,7 @@ pub fn lint(draw: &mut Draw<'_, '_>) -> Json {
     lint
 }
 
-fn render_file(path: &str, value: Json) -> File {
+pub(super) fn render_file(path: &str, value: Json) -> File {
     let text = render::toml(&value);
     File {
         path: path.to_owned(),

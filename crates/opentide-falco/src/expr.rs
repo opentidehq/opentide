@@ -18,6 +18,8 @@ use vstd::std_specs::iter::IteratorSpec;
 use vstd::utf8::{encode_scalar, encode_utf8, encode_utf8_concat, encode_utf8_push};
 
 /// Byte span `[start, end)` in the parsed text.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Span {
     pub start: usize,
@@ -25,6 +27,8 @@ pub struct Span {
 }
 
 /// libsinsp's filter AST (`filter/ast.h`), with spans.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     And(Vec<Expr>, Span),
