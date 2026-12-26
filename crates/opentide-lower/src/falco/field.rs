@@ -1249,3 +1249,67 @@ fn joined_list(
     }
     Ok(r)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Listed, look_up};
+    use crate::falco::Definitions;
+
+    fn of(source: &str, name: &str, arg: Option<&str>) -> Listed {
+        let d = Definitions {
+            source: source.to_owned(),
+            ..Definitions::default()
+        };
+        look_up(&d, name, &arg.map(str::to_owned))
+    }
+
+    /// Name, type, list, no right side, no transformer.
+    fn row(found: Listed) -> (String, String, bool, bool, bool) {
+        match found {
+            Listed::Field(row) => (
+                row.base,
+                row.declared,
+                row.list,
+                row.no_rhs,
+                row.no_transformer,
+            ),
+            _ => (String::new(), String::new(), false, false, false),
+        }
+    }
+
+    #[test]
+    fn a_field_is_the_row_of_the_table() {
+        let text = |base: &str, list, no_rhs, no_transformer| {
+            (
+                base.to_owned(),
+                "CHARBUF".to_owned(),
+                list,
+                no_rhs,
+                no_transformer,
+            )
+        };
+        assert_eq!(
+            row(of("syscall", "proc.name", None)),
+            text("proc.name", false, false, false)
+        );
+        assert_eq!(
+            row(of("syscall", "proc.aname", Some("2"))),
+            text("proc.aname", false, true, true)
+        );
+        assert_eq!(
+            row(of("k8s_audit", "ka.user.groups", None)),
+            text("ka.user.groups", true, false, false)
+        );
+    }
+
+    #[test]
+    fn a_field_the_table_lacks_or_refuses_is_said_so() {
+        assert!(matches!(of("syscall", "proc.nope", None), Listed::Nowhere));
+        assert!(matches!(
+            of("syscall", "proc.name", Some("x")),
+            Listed::Refused
+        ));
+        assert!(matches!(of("syscall", "evt.arg", None), Listed::Refused));
+        assert!(matches!(of("mine", "x.f", None), Listed::NoTable));
+    }
+}

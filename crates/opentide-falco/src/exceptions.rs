@@ -162,6 +162,8 @@ fn valid_lhs(field: &str, source: &str) -> Result<(), LhsError> {
 
 /// Check the block's exceptions; *ctx* gives the source and the lists Falco
 /// expands in the text.
+// unproved(vendor): which exceptions Falco refuses, and at which part, is its
+// loader's; the oracle's cases hold it
 #[expect(
     clippy::too_many_lines,
     reason = "Falco's checks of one exception in its order: a refused part stops the ones after it"

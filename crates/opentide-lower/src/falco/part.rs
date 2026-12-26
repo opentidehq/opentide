@@ -1071,6 +1071,7 @@ pub(super) fn shapes(
 }
 
 /// The same, after others.
+// unproved(no-promise): where each connective is written, for `seal` to look for
 fn outline(
     part: &Written<'_>,
     text: Text<'_>,
@@ -1089,5 +1090,73 @@ fn outline(
     all.push((part.at, what, parts.iter().map(Written::whole).collect()));
     for part in &parts {
         outline(part, text, all);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_core::ByteSpan;
+
+    use super::{Written, nots_before, place, shapes};
+    use crate::falco::Text;
+    use crate::seal::Connective;
+
+    fn span(start: usize, end: usize) -> ByteSpan {
+        ByteSpan { start, end }
+    }
+
+    #[test]
+    fn a_part_is_where_it_is_written_without_blanks() {
+        let text = "  evt.type = open  ";
+        let (tree, shift) = opentide_falco::condition(text).expect("a condition");
+        assert_eq!(place(Text::new(text, shift), &tree), span(2, 17));
+        let fragment = "and evt.type = open";
+        let (tree, shift) = opentide_falco::condition(fragment).expect("a fragment");
+        assert!(shift > 0);
+        let at = place(Text::new(fragment, shift), &tree);
+        assert_eq!(at.end, fragment.len());
+    }
+
+    #[test]
+    fn each_written_not_has_its_place() {
+        let text = "not (not evt.type = open)";
+        let at = span(9, 24);
+        assert_eq!(
+            nots_before(Text::new(text, 0), 0, at),
+            [span(0, 25), span(5, 24)]
+        );
+        // None before where it starts to look, and none needs a blank before it.
+        assert_eq!(nots_before(Text::new(text, 0), 4, at), [span(5, 24)]);
+        let glued = "a andnot b";
+        assert_eq!(
+            nots_before(Text::new(glued, 0), 1, span(9, 10)),
+            [span(5, 10)]
+        );
+    }
+
+    #[test]
+    fn every_connective_is_in_the_outline() {
+        let text = "a and not (b or c)";
+        let (tree, shift) = opentide_falco::condition(text).expect("a condition");
+        let of = Text::new(text, shift);
+        let all: Vec<_> = shapes(&Written::of(&tree, of, 0), of)
+            .into_iter()
+            .map(|(at, what, parts)| {
+                let what = match what {
+                    Connective::All => "and",
+                    Connective::Any => "or",
+                    Connective::Not => "not",
+                };
+                (at, what, parts)
+            })
+            .collect();
+        assert_eq!(
+            all,
+            [
+                (span(0, 18), "and", vec![span(0, 1), span(6, 18)]),
+                (span(6, 18), "not", vec![span(11, 17)]),
+                (span(11, 17), "or", vec![span(11, 12), span(16, 17)]),
+            ]
+        );
     }
 }

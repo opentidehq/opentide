@@ -734,6 +734,8 @@ impl Of<'_> {
 /// one: a later entry of a name replaces the first, or is appended to it. A
 /// list is given once for each entry, with all its items by then: where it was
 /// defined and where it last changed decide what its items may name.
+// unproved(library): the macros are a `BTreeMap` of texts, and vstd says nothing
+// of the order of texts that it is read and changed by
 fn define(
     of: &mut Definitions,
     workspace: &FalcoWorkspace,

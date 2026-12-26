@@ -546,8 +546,8 @@ impl<T: Value> Choice<T> {
     }
 }
 impl<T: Value> std::convert::From<T> for Choice<T> {
-    // unproved(library): a contract of `from` is the trait's to give, so what is
-    // proved writes `Choice::of`, which this is.
+    // A contract of `from` is the trait's to give, so what is proved writes
+    // `Choice::of`, which this is.
     fn from(value: T) -> Self {
         Self::of(value)
     }

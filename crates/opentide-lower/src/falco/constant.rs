@@ -339,3 +339,57 @@ fn names_a_list(value: &str, ty: Ty) -> bool {
         _ => true,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{address, because, network};
+
+    #[test]
+    fn a_reason_is_the_profiles() {
+        let profile = crate::falco::profile().expect("the profile");
+        for name in ["field_type", "in_of_numbers", "service_port"] {
+            let reason = because(name);
+            assert_eq!(reason, profile.unknown(name).reason, "{name}");
+            assert!(!reason.starts_with("The profile "), "{reason}");
+        }
+    }
+
+    #[test]
+    fn an_address_has_the_bits_its_text_says() {
+        assert_eq!(address("10.0.0.1"), Some(32));
+        assert_eq!(address("::1"), Some(128));
+        for none in [
+            "::ffff:1.2.3.4",
+            "010.0.0.1",
+            "10.0.0",
+            "10.0.0.1/8",
+            "localhost",
+            "",
+        ] {
+            assert_eq!(address(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_network_is_an_address_and_a_length_it_has_room_for() {
+        for (text, of) in [
+            ("10.0.0.0/8", "10.0.0.0/8"),
+            ("10.0.0.0/08", "10.0.0.0/8"),
+            ("10.0.0.1/32", "10.0.0.1/32"),
+            ("::1/128", "::1/128"),
+        ] {
+            assert_eq!(network(text).as_deref(), Some(of), "{text}");
+        }
+        for none in [
+            "10.0.0.0",
+            "10.0.0.0/",
+            "10.0.0.0/33",
+            "10.0.0.0/264",
+            "10.0.0.0/ 8",
+            "::/129",
+            "a/8",
+        ] {
+            assert_eq!(network(none), None, "{none}");
+        }
+    }
+}

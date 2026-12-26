@@ -183,6 +183,7 @@ fn run(pieces: &mut Vec<Piece>) -> Option<&mut Run> {
 }
 
 /// The parts of a glob; `None` for one that is not rewritten.
+// unproved(pending #5459)
 fn pieces(pattern: &str) -> Option<Vec<Piece>> {
     let mut pieces = Vec::new();
     let mut rest = pattern;
@@ -309,7 +310,7 @@ fn glob(pattern: &str, path: bool, into: &mut String) -> Option<()> {
 /// Whether the MIR reads a glob another way than `fnmatch` does: a bracket, a
 /// `?` that is one character there, and a `\` at the very end. A `?` next to a
 /// `*` is one or more of either.
-// unproved(no-promise): which globs `fnmatch` reads another way
+// unproved(pending #5459)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -329,7 +330,7 @@ pub(super) fn beyond_glob(pattern: &str) -> bool {
 
 /// A glob as RE2, with the flag `s`: its wildcards take line breaks too. `None`
 /// for one that is not rewritten.
-// unproved(no-promise): a glob of `fnmatch` as RE2
+// unproved(pending #5459)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -347,7 +348,7 @@ pub(super) fn of_glob(pattern: &str) -> Option<String> {
 /// The paths under `prefix` as `pmatch` has them: its components are the first
 /// of the path's, and empty ones do not count. `None` for a prefix that is not
 /// rewritten.
-// unproved(no-promise): the paths under one as RE2
+// unproved(pending #5459)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -413,7 +414,7 @@ fn posix_escape(of: char, next: Option<char>) -> Option<()> {
 /// A pattern of `regex` as RE2 reads one outside of its POSIX mode: a quantifier
 /// after a quantifier is one more there, and never makes the first lazy. `None`
 /// for a pattern that the POSIX mode refuses.
-// unproved(no-promise): a POSIX pattern as RE2
+// unproved(pending #5459)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -483,7 +484,6 @@ pub(super) fn of_posix(pattern: &str) -> Option<String> {
 }
 
 /// Whether a path has no component, so that every path is under it.
-// unproved(no-promise): how `pmatch` cuts a path
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -578,6 +578,8 @@ mod tests {
         assert_eq!(under("/var//run/").as_deref(), Some("/*var/+run(/.*)?"));
         assert_eq!(under("/usr/lib*").as_deref(), Some("/*usr/+lib[^/]*(/.*)?"));
         assert_eq!(under("/a/[!b]*").as_deref(), Some("/*a/+[^b/][^/]*(/.*)?"));
+        assert_eq!(under("/a.b/(c)").as_deref(), Some(r"/*a\.b/+\(c\)(/.*)?"));
+        assert_eq!(under("/a/[é]"), None);
     }
 
     #[test]

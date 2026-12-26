@@ -567,7 +567,6 @@ spec fn page(of: Text<'_>) -> meaning::Page {
 #[verus_verify]
 impl<'t> Text<'t> {
     /// The text of a part of the tree.
-    // unproved(no-promise): which text a place has, without the blanks around it
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
@@ -578,7 +577,6 @@ impl<'t> Text<'t> {
     }
 
     /// The text of a place, for a part that nothing is said of.
-    // unproved(no-promise): only a box shows it
     #[verus_verify(external_body)]
     fn at(self, at: ByteSpan) -> &'t str {
         self.part(at)
@@ -1923,8 +1921,6 @@ fn macro_of<'d>(d: &'d Definitions, name: &str) -> Option<(&'d str, &'d str)> {
 }
 
 /// The condition of a macro that the rule gives.
-// unproved(library): vstd says nothing of the order of texts, which a
-// `BTreeMap` is read by
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -1963,7 +1959,6 @@ struct Listed {
     lists: opentide_falco::Lists,
 }
 
-// unproved(library): `opentide-falco` loads them
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -2041,7 +2036,6 @@ fn joins_with_or(fragment: &str) -> bool {
 }
 
 /// What a module says it read of the context.
-// unproved(no-promise): a wording
 #[verus_verify(external_body)]
 fn as_used(kind: &str, name: &str) -> String {
     format!("{kind}::{name}")
@@ -2155,5 +2149,58 @@ mod tests {
         assert!(default_macro_of("syscall", "open_write").is_some());
         assert_eq!(default_macro_of("k8s_audit", "open_write"), None);
         assert_eq!(default_macro_of("syscall", "shell"), None);
+    }
+
+    #[test]
+    fn the_lists_loaded_are_those_of_the_definitions() {
+        let own = Definitions {
+            lists: vec![("mine".to_owned(), vec!["a".to_owned(), "b".to_owned()])],
+            ..Definitions::default()
+        };
+        let none = Definitions {
+            default_rules: false,
+            ..own.clone()
+        };
+        let read = |d: &Definitions, text| alone(&listed(d), text).map(|(_, read)| read);
+        let lists =
+            |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+        for d in [&own, &none] {
+            assert_eq!(read(d, "proc.name in (mine)"), lists(&["mine"]));
+        }
+        // `shell_binaries` is a list of Falco's default rules.
+        let text = "proc.name in (shell_binaries)";
+        assert_eq!(read(&own, text), lists(&["shell_binaries"]));
+        assert_eq!(read(&none, text), lists(&[]));
+    }
+
+    #[test]
+    fn a_tree_alone_is_of_a_condition_that_is_no_fragment() {
+        let lists = listed(&Definitions::default());
+        let tree = alone(&lists, "proc.name = a").map(|(tree, _)| tree);
+        assert!(matches!(tree, Some(Expr::Binary { .. })), "{tree:?}");
+        for none in ["and proc.name = a", "or proc.name = a", "proc.name =", ""] {
+            assert!(alone(&lists, none).is_none(), "{none}");
+        }
+    }
+
+    #[test]
+    fn a_place_gives_the_text_written_there() {
+        let text = Text::new(" proc.name = \u{e9} ", 0);
+        let all = Span {
+            start: 0,
+            end: text.text.len(),
+        };
+        assert_eq!(text.of(all), "proc.name = \u{e9}");
+        assert_eq!(text.at(ByteSpan::new(1, 10)), "proc.name");
+        // A tree's places are further on than the text of a fragment.
+        let shifted = Text::new("and a", 5);
+        assert_eq!(shifted.of(Span { start: 5, end: 8 }), "and");
+        assert_eq!(shifted.of(Span { start: 9, end: 40 }), "a");
+    }
+
+    #[test]
+    fn what_was_read_is_worded_with_its_kind() {
+        assert_eq!(as_used("list", "shells"), "list::shells");
+        assert_eq!(as_used("macro", "open_write"), "macro::open_write");
     }
 }

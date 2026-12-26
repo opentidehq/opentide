@@ -803,7 +803,6 @@ pub fn condition_with(
 /// # Errors
 ///
 /// As [`condition_with`].
-// unproved(no-decision): `condition_reading` under a public name
 pub fn condition_and_lists(
     source: &str,
     lists: &Lists,

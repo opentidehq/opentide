@@ -371,6 +371,8 @@ impl Lists {
     /// The values libsinsp reads list `i`'s items as, where they stand in
     /// for its name among a list's items; `None` where one reads otherwise
     /// or names a list expanded after it.
+    // unproved(library): it keeps what `read_back` gives behind a `OnceLock`,
+    // which vstd says nothing of
     fn read(&self, i: usize) -> Option<&[String]> {
         let later = self.loaded.held.get(i + 1..)?;
         let items = self.items(i)?;
@@ -403,6 +405,8 @@ impl Lists {
 /// snapshot they are the default rules' alone, loaded once per process;
 /// otherwise, the last block's are kept per thread. Loading every default list
 /// for each condition was most of its analysis.
+// unproved(library): the last lists are kept in a `thread_local` `RefCell`, and
+// found by the equality of `BTreeMap`s, which Verus does not read
 fn lists_in_order(ctx: &Context) -> Lists {
     type Tenants = Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>;
     type Last = Option<(
@@ -713,6 +717,8 @@ pub(crate) fn condition_reading(
 /// would read back otherwise than as itself (a quote, a backslash, a space
 /// that is no plain space, an empty one), or an item that names a list the
 /// expansion reaches after it. The caller then parses the expanded text.
+// unproved(vendor): the tree libsinsp builds of the expanded text is its
+// parser's, of which `grammar` states only what it accepts
 pub(crate) fn expand_in_ast(
     ast: &expr::Expr,
     text: &str,
@@ -912,6 +918,8 @@ pub(crate) fn misplaced_lists(
 /// How many items the list `name` expands to: the block's or the default
 /// one's, else the workspace's (sysdig-1.1 1.13, through `lists_in_order`), else a tenant's
 /// (#3493), the first snapshot that has it.
+// unproved(vendor): which list a name means, of the rule's, the workspace's and
+// a tenant's, is Sysdig's resolution
 fn list_len(ctx: &Context, name: &str) -> usize {
     let lists = lists_in_order(ctx);
     lists
@@ -928,6 +936,8 @@ fn list_len(ctx: &Context, name: &str) -> usize {
 
 /// The bare names in check positions of *text* (the macros it uses), after the
 /// context's lists are expanded as Falco does. `None` when it does not parse.
+// unproved(library): the names are read off a `rowan` tree, which Verus does not
+// read
 pub fn check_position_names(text: &str, ctx: &Context) -> Option<Vec<String>> {
     let expanded = expand_lists(text, ctx);
     if expanded.too_long {
