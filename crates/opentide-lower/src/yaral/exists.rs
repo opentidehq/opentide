@@ -36,7 +36,6 @@ pub(super) fn some_of(of: &Part) -> Option<(usize, &[Part])> {
     let Kind::Of(least, parts) = &of.is else {
         return None;
     };
-    let parts = parts.get(..parts.len().min(100)).unwrap_or_default();
     let least = match *least {
         Least::Any => 1,
         Least::All => parts.len(),
@@ -45,6 +44,9 @@ pub(super) fn some_of(of: &Part) -> Option<(usize, &[Part])> {
     };
     Some((least, parts))
 }
+
+/// The most parts of `any of [..]` that are lowered.
+const PARTS: usize = 100;
 
 /// Those that at least `least` of the sets have.
 fn shared(sets: &[BTreeSet<usize>], least: usize) -> BTreeSet<usize> {
@@ -236,6 +238,11 @@ impl Lowering<'_, '_> {
         let Some((least, parts)) = some_of(expr) else {
             return self.boxed_truth(expr, ctx);
         };
+        // One of more parts is a box as a whole, with its text: never a test
+        // of the first of them.
+        if parts.len() > PARTS {
+            return self.boxed_truth(expr, ctx);
+        }
         let place = self.session.place(expr.at);
         let all = parts.len();
         let parts: Vec<Predicate> = parts

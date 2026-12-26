@@ -413,3 +413,58 @@ fn an_any_inside_a_call_leaves_the_empty_list_open() {
         assert!(asks_open(&module, empty), "{query}\n{module}");
     }
 }
+
+/// `open`, then `n` times `item`, then `close`.
+fn listing(open: &str, item: &dyn Fn(usize) -> String, n: usize, close: &str) -> String {
+    let items: Vec<String> = (0..n).map(item).collect();
+    format!("{open}{}{close}", items.join(", "))
+}
+
+/// The arguments of the one box of a query's module.
+fn box_of(query: &str) -> Vec<Value> {
+    let module = module_of(query);
+    assert_eq!(boxes(&module), ["yaral"], "{query}");
+    having(&module, "box")[0]["args"].as_array().unwrap().clone()
+}
+
+/// A call of more than 32 arguments, `any of` more than 100 parts and an array
+/// of more than 1,000 items are a box as a whole, whose text says all of them:
+/// none of them is dropped.
+#[test]
+fn a_part_too_long_to_lower_is_a_box_with_all_its_text() {
+    let empty = |_: usize| "\"\"".to_owned();
+    for name in [
+        "strings.coalesce",
+        "strings.concat",
+        "hash.fingerprint2011",
+        "nobody.knows",
+    ] {
+        let long = listing(&format!("{name}("), &empty, 33, ")");
+        let args = box_of(&format!("$e.a = {long}"));
+        assert_eq!(args[0]["const"], long, "{name}");
+    }
+    let one = |i: usize| i.to_string();
+    let array = listing("[", &one, 1001, "]");
+    assert_eq!(box_of(&format!("$e.a = {array}"))[0]["const"], array);
+    let part = |i: usize| format!("($e.principal.hostname = \"h{i}\" and $e.a = {i})");
+    let of = listing("any of [", &part, 101, "]");
+    let args = box_of(&of);
+    // Each field, in the order written, and then the text.
+    assert_eq!(args.len(), 203);
+    assert_eq!(args[0]["field"], "principal.hostname");
+    assert_eq!(args[1]["field"], "a");
+    assert_eq!(args[202]["const"], of);
+    // One fewer is lowered.
+    for whole in [
+        listing("strings.concat(", &empty, 32, ")"),
+        listing("[", &one, 1000, "]"),
+        listing("any of [", &part, 100, "]"),
+    ] {
+        let query = if whole.starts_with("any") {
+            whole
+        } else {
+            format!("$e.a = {whole}")
+        };
+        assert_eq!(boxes(&module_of(&query)), [""; 0], "{query}");
+    }
+}

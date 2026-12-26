@@ -14,6 +14,10 @@ use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, 
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
 
+/// The most arguments of a call that is lowered. One with more is a box as a
+/// whole, with its text: never a call of the first of them.
+pub(super) const ARGUMENTS: usize = 32;
+
 /// Whether the first argument of a function is a whole list.
 fn takes_list(name: &str) -> bool {
     name.starts_with("arrays.")
@@ -125,6 +129,9 @@ impl Lowering<'_, '_> {
     pub(super) fn call_value(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
         let name = call.name.as_str();
         let at = expr.at;
+        if call.args.len() > ARGUMENTS {
+            return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+        }
         if AGGREGATES.contains(&name) && !names_arguments(call) {
             return self.aggregate(expr, name, call, depth);
         }
@@ -192,7 +199,7 @@ impl Lowering<'_, '_> {
         let Lowers::Test(template) = &row.lowers else {
             return None;
         };
-        if names_arguments(call) {
+        if names_arguments(call) || call.args.len() > ARGUMENTS {
             return None;
         }
         let at = expr.at;
@@ -228,7 +235,6 @@ impl Lowering<'_, '_> {
     ) -> Vec<Given> {
         arguments(call)
             .iter()
-            .take(32)
             .enumerate()
             .map(|(n, (_, arg))| {
                 // Both sides of `arrays.concat` are lists; of the others
@@ -260,7 +266,6 @@ impl Lowering<'_, '_> {
         let low = depth.max(NEST - 2) + 1;
         call.args
             .iter()
-            .take(32)
             .map(|argument| {
                 let value = argument.value.as_ref();
                 let (name, arg) = match (&argument.name, value) {
@@ -326,7 +331,6 @@ impl Lowering<'_, '_> {
         let place = self.session.place(at);
         let values = |this: &mut Self| -> Vec<Term> {
             args.iter()
-                .take(32)
                 .map(|(_, a)| this.value(a, ctx, depth + 1))
                 .collect()
         };
@@ -468,7 +472,6 @@ impl Lowering<'_, '_> {
             "strings.concat" => {
                 let parts = args
                     .iter()
-                    .take(32)
                     .map(|(_, a)| {
                         let number = self.typed(a) == Typed::Plain;
                         let value = self.value(a, ctx, depth + 1);

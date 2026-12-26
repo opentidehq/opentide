@@ -17,6 +17,9 @@ use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why}
 use crate::seal::Connective;
 use crate::words::Truth;
 
+/// The most items of an array that is lowered.
+const ITEMS: usize = 1000;
+
 /// The parts of a chain of `and`, or the part itself where it is none.
 // unproved(pending #5246)
 pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
@@ -212,8 +215,7 @@ impl Lowering<'_, '_> {
                 Kind::Field(path) => !path.of.is_empty(),
                 Kind::Variable(_) => true,
                 _ => false,
-            })
-            .take(8);
+            });
         for path in paths {
             let term = self.value(path, ctx, NEST - 1);
             args.push(Argument::Of(term));
@@ -284,10 +286,11 @@ impl Lowering<'_, '_> {
                 let name = if *start { "window_start" } else { "window_end" };
                 Term::field(name, None)
             }
-            Kind::Array(items) => {
+            // One of more items is a box as a whole, with its text: never a
+            // list of the first of them.
+            Kind::Array(items) if items.len() <= ITEMS => {
                 let items = items
                     .iter()
-                    .take(1000)
                     .map(|i| self.value(i, ctx, depth + 1))
                     .collect();
                 Term::call("list", items)
