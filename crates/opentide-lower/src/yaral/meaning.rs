@@ -532,7 +532,7 @@ pub open spec fn enough(least: Least, found: nat, of: nat) -> bool {
 /// test therefore never sees a missing value, so `and`, `or` and `not` are
 /// two-valued" (profile, "missing").
 pub open spec fn holds(q: Asked, part: Part, depth: nat) -> bool
-    decreases part, 3nat,
+    decreases part, 5nat,
 {
     if depth >= DEPTH {
         box_holds(q, part)
@@ -570,7 +570,7 @@ pub open spec fn holds(q: Asked, part: Part, depth: nat) -> bool
 /// the smallest test that has them: it holds for one element of the list, or for
 /// every one. No page says what two of them in one test mean.
 pub open spec fn tested(q: Asked, part: Part, depth: nat) -> bool
-    decreases part, 2nat,
+    decreases part, 4nat,
 {
     let found = eaches_of(part);
     if found.len() == 0 {
@@ -599,7 +599,7 @@ pub open spec fn tested(q: Asked, part: Part, depth: nat) -> bool
 
 /// One test, with the element that its `any` or `all` is at.
 pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> bool
-    decreases part, 1nat,
+    decreases part, 3nat,
 {
     match part.is {
         Kind::Compare(a, sign, b, nocase) => {
@@ -708,7 +708,7 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
 /// The value of an expression inside another: an aggregate's is the group's, a
 /// test's is whether it holds.
 pub open spec fn value_in(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
-    decreases part, 4nat,
+    decreases part, 6nat,
 {
     if q.totals.dom().contains(part.at) {
         q.totals[part.at]
@@ -755,9 +755,95 @@ pub open spec fn given(
     }
 }
 
+/// `[a, b]`. More than 1,000 elements is past a limit of ours.
+pub open spec fn listed_parts(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
+    decreases part, 1nat,
+{
+    match part.is {
+        Kind::Array(parts) => if parts@.len() > 1000 {
+            boxed(q, part)
+        } else {
+            Value::List(
+                Seq::new(
+                    parts@.len(),
+                    |i: int|
+                        if 0 <= i < parts@.len() {
+                            value_in(q, parts@[i], depth + 1, bound)
+                        } else {
+                            Value::Missing
+                        },
+                ),
+            )
+        },
+        _ => boxed(q, part),
+    }
+}
+
+/// A chain of arithmetic.
+pub open spec fn chain(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
+    decreases part, 1nat,
+{
+    match part.is {
+        Kind::Math(first, rest) => calculated(
+            value_in(q, *first, depth + 1, bound),
+            Seq::new(
+                rest@.len(),
+                |i: int|
+                    if 0 <= i < rest@.len() {
+                        (rest@[i].0, value_in(q, rest@[i].1, depth + 1, bound))
+                    } else {
+                        (Operator::Add, Value::Missing)
+                    },
+            ),
+        ),
+        _ => boxed(q, part),
+    }
+}
+
+/// `if(a, b)` and `if(a, b, c)`. "You can omit the ELSE_CLAUSE if the data type
+/// is integer or a float. If omitted, the ELSE_CLAUSE evaluates to 0" (nested
+/// if).
+pub open spec fn chosen(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
+    decreases part, 1nat,
+{
+    match part.is {
+        Kind::If(parts) => if 2 <= parts@.len() <= 3 {
+            if holds(q, parts@[0], depth + 1) {
+                value_in(q, parts@[1], depth + 1, bound)
+            } else if parts@.len() == 3 {
+                value_in(q, parts@[2], depth + 1, bound)
+            } else {
+                Value::Int(0)
+            }
+        } else {
+            boxed(q, part)
+        },
+        _ => boxed(q, part),
+    }
+}
+
+/// A call. More than 32 arguments is past a limit of ours.
+pub open spec fn called(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
+    decreases part, 1nat,
+{
+    match part.is {
+        Kind::Call(call) => if call.args@.len() > 32 {
+            boxed(q, part)
+        } else {
+            call_value(
+                q,
+                call,
+                Seq::new(call.args@.len(), |i: int| given(q, part, call, i, depth, bound)),
+                boxed(q, part),
+            )
+        },
+        _ => boxed(q, part),
+    }
+}
+
 /// An expression that is no test by its kind.
 pub open spec fn leaf(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
-    decreases part, 0nat,
+    decreases part, 2nat,
 {
     match part.is {
         // "No page says whether the backslash of these is a part of the text"
@@ -781,21 +867,7 @@ pub open spec fn leaf(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
         // "`timestamp.seconds` is a number of seconds": a duration is one too.
         Kind::Duration(seconds) => Value::Int(seconds as int),
         Kind::Bool(b) => Value::Bool(b),
-        Kind::Array(parts) => if parts@.len() > 1000 {
-            boxed(q, part)
-        } else {
-            Value::List(
-                Seq::new(
-                    parts@.len(),
-                    |i: int|
-                        if 0 <= i < parts@.len() {
-                            value_in(q, parts@[i], depth + 1, bound)
-                        } else {
-                            Value::Missing
-                        },
-                ),
-            )
-        },
+        Kind::Array(_) => listed_parts(q, part, depth, bound),
         Kind::Field(path) => field_here(q, path, part),
         Kind::Column(table, name) => column_value(q, table@, name@),
         Kind::Variable(name) => held(q, name@),
@@ -815,47 +887,14 @@ pub open spec fn leaf(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                 _ => boxed(q, part),
             },
         },
-        Kind::Math(first, rest) => calculated(
-            value_in(q, *first, depth + 1, bound),
-            Seq::new(
-                rest@.len(),
-                |i: int|
-                    if 0 <= i < rest@.len() {
-                        (rest@[i].0, value_in(q, rest@[i].1, depth + 1, bound))
-                    } else {
-                        (Operator::Add, Value::Missing)
-                    },
-            ),
-        ),
+        Kind::Math(_, _) => chain(q, part, depth, bound),
         Kind::Minus(of) => arithmetic(
             Operation::Subtract,
             Value::Int(0),
             value_in(q, *of, depth + 1, bound),
         ),
-        // "You can omit the ELSE_CLAUSE if the data type is integer or a float.
-        // If omitted, the ELSE_CLAUSE evaluates to 0" (nested if).
-        Kind::If(parts) => if 2 <= parts@.len() <= 3 {
-            if holds(q, parts@[0], depth + 1) {
-                value_in(q, parts@[1], depth + 1, bound)
-            } else if parts@.len() == 3 {
-                value_in(q, parts@[2], depth + 1, bound)
-            } else {
-                Value::Int(0)
-            }
-        } else {
-            boxed(q, part)
-        },
-        // More than 32 arguments is past a limit of ours.
-        Kind::Call(call) => if call.args@.len() > 32 {
-            boxed(q, part)
-        } else {
-            call_value(
-                q,
-                call,
-                Seq::new(call.args@.len(), |i: int| given(q, part, call, i, depth, bound)),
-                boxed(q, part),
-            )
-        },
+        Kind::If(_) => chosen(q, part, depth, bound),
+        Kind::Call(_) => called(q, part, depth, bound),
         _ => boxed(q, part),
     }
 }

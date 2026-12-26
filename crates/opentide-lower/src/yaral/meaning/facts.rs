@@ -1,6 +1,722 @@
-//! Facts of the meaning on documented cases.
+//! Facts of the meaning on documented cases. Each names the case of
+//! `tests/cases/yaral.json` or the page that it is, and is one where a wrong
+//! meaning would answer differently.
+//!
+//! The schema's tables are not defined here, so a fact says which types its
+//! fields have.
 //!
 //! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{Operation, arithmetic, divide};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, column, key, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Quotient;
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::{Kind, Least, Operator, Part, Path, Sign};
 use vstd::prelude::*;
 
-verus! {} // verus!
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::asked::{Asked, From, Root, Step, Typing, root_message};
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::fields::*;
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::functions::*;
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::*;
+
+verus! {
+
+// ----- What a fact starts from -----
+/// An event of a rule as it is asked: not of a group, no aggregate.
+pub open spec fn rule_event(q: Asked) -> bool {
+    !q.search && !q.grouped && q.totals == Map::<opentide_core::ByteSpan, Value>::empty()
+}
+
+/// A field of the variable `$e`.
+pub open spec fn of_e(part: Part, path: Path) -> bool {
+    part.is == Kind::Field(path) && path.of@ == seq!['e'] && path.known
+}
+
+/// A literal text with one reading.
+pub open spec fn literal(part: Part, text: Seq<char>) -> bool {
+    part.is matches Kind::Text(texts) && texts@.len() == 1 && texts@[0]@ == text
+}
+
+/// A comparison of two sides.
+pub open spec fn compares(part: Part, a: Part, sign: Sign, b: Part, nocase: bool) -> bool {
+    part.is matches Kind::Compare(x, s, y, n) && *x == a && s == sign && *y == b && n == nocase
+}
+
+/// A comparison of a field of `$e` with a literal text.
+pub open spec fn field_to_text(
+    part: Part,
+    field: Part,
+    path: Path,
+    sign: Sign,
+    other: Part,
+    text: Seq<char>,
+    nocase: bool,
+) -> bool {
+    compares(part, field, sign, other, nocase) && of_e(field, path) && literal(other, text)
+}
+
+/// Such a comparison is one of the two values: it reads the field and the text.
+proof fn lemma_field_to_text(
+    q: Asked,
+    part: Part,
+    field: Part,
+    path: Path,
+    sign: Sign,
+    other: Part,
+    text: Seq<char>,
+    nocase: bool,
+)
+    requires
+        rule_event(q),
+        field_to_text(part, field, path, sign, other, text, nocase),
+        sign == Sign::Eq || sign == Sign::Ne,
+    ensures
+        ({
+            let folded = ignores_case(q, nocase, path_type(q, path), Typing::Unknown);
+            let same = equal(q, field_value(q, path), Value::Str(text), folded);
+            holds(q, part, 0) == (if sign == Sign::Eq {
+                same
+            } else {
+                !same
+            })
+        }),
+{
+    reveal_with_fuel(holds, 3);
+    reveal_with_fuel(tested, 3);
+    reveal_with_fuel(atom, 3);
+    reveal_with_fuel(value_in, 3);
+    reveal_with_fuel(leaf, 3);
+    assert(eaches(field) =~= Seq::<Part>::empty());
+    assert(eaches(other) =~= Seq::<Part>::empty());
+    assert(eaches_of(part) =~= Seq::<Part>::empty());
+    assert(holds(q, part, 0) == tested(q, part, 0));
+    assert(tested(q, part, 0) == atom(q, part, 0, None));
+    assert(value_in(q, field, 1, None) == leaf(q, field, 1, None));
+    assert(value_in(q, other, 1, None) == leaf(q, other, 1, None));
+    assert(leaf(q, field, 1, None) == field_value(q, path));
+    assert(leaf(q, other, 1, None) == Value::Str(text));
+}
+
+// ----- Absent fields and letter case -----
+/// "an absent text is empty": `$e.principal.hostname = ""` holds where the event
+/// has no host name.
+proof fn absent_text_is_empty(
+    q: Asked,
+    part: Part,
+    field: Part,
+    path: Path,
+    other: Part,
+)
+    requires
+        rule_event(q),
+        field_to_text(part, field, path, Sign::Eq, other, Seq::empty(), false),
+        field_value(q, path) == zero(q, Typing::Text),
+    ensures
+        holds(q, part, 0),
+{
+    lemma_field_to_text(q, part, field, path, Sign::Eq, other, Seq::empty(), false);
+}
+
+/// "equality keeps the case": `"web"` is not `"Web"` in a rule.
+proof fn equality_keeps_the_case(q: Asked, part: Part, field: Part, path: Path, other: Part)
+    requires
+        rule_event(q),
+        field_to_text(part, field, path, Sign::Eq, other, seq!['w', 'e', 'b'], false),
+        field_value(q, path) == Value::Str(seq!['W', 'e', 'b']),
+    ensures
+        !holds(q, part, 0),
+{
+    lemma_field_to_text(q, part, field, path, Sign::Eq, other, seq!['w', 'e', 'b'], false);
+    assert(seq!['W', 'e', 'b'][0] != seq!['w', 'e', 'b'][0]);
+    assert(seq!['W', 'e', 'b'] != seq!['w', 'e', 'b']);
+}
+
+/// "nocase ignores the case", whichever way the vendor folds.
+proof fn nocase_ignores_the_case(q: Asked, part: Part, field: Part, path: Path, other: Part)
+    requires
+        rule_event(q),
+        field_to_text(part, field, path, Sign::Eq, other, seq!['a'], true),
+        field_value(q, path) == Value::Str(seq!['A']),
+        path_type(q, path) == Typing::Text,
+        opentide_semantics::text::fold(folding(q), seq!['A']) == opentide_semantics::text::fold(
+            folding(q),
+            seq!['a'],
+        ),
+    ensures
+        holds(q, part, 0),
+{
+    lemma_field_to_text(q, part, field, path, Sign::Eq, other, seq!['a'], true);
+}
+
+/// "not equal holds of an absent field".
+proof fn not_equal_holds_of_absent(q: Asked, part: Part, field: Part, path: Path, other: Part)
+    requires
+        rule_event(q),
+        field_to_text(part, field, path, Sign::Ne, other, seq!['x'], false),
+        field_value(q, path) == zero(q, Typing::Text),
+    ensures
+        holds(q, part, 0),
+{
+    lemma_field_to_text(q, part, field, path, Sign::Ne, other, seq!['x'], false);
+    assert(seq!['x'].len() != Seq::<char>::empty().len());
+}
+
+/// "not holds of an absent field": `not` of `= "x"` is true there too.
+proof fn not_holds_of_absent(
+    q: Asked,
+    negated: Part,
+    part: Part,
+    field: Part,
+    path: Path,
+    other: Part,
+)
+    requires
+        rule_event(q),
+        negated.is matches Kind::Not(of) && *of == part,
+        field_to_text(part, field, path, Sign::Eq, other, seq!['x'], false),
+        field_value(q, path) == zero(q, Typing::Text),
+    ensures
+        !holds(q, part, 1) && holds(q, negated, 0),
+{
+    reveal_with_fuel(holds, 4);
+    reveal_with_fuel(tested, 3);
+    reveal_with_fuel(atom, 3);
+    reveal_with_fuel(value_in, 3);
+    reveal_with_fuel(leaf, 3);
+    assert(eaches(field) =~= Seq::<Part>::empty());
+    assert(eaches(other) =~= Seq::<Part>::empty());
+    assert(eaches_of(part) =~= Seq::<Part>::empty());
+    assert(value_in(q, field, 2, None) == leaf(q, field, 2, None));
+    assert(value_in(q, other, 2, None) == leaf(q, other, 2, None));
+    assert(seq!['x'].len() != Seq::<char>::empty().len());
+    assert(!atom(q, part, 1, None));
+}
+
+/// "an absent number is zero", and so below 10.
+proof fn absent_number_is_zero(q: Asked)
+    ensures
+        zero(q, Typing::Int) == Value::Int(0),
+        ordered(zero(q, Typing::Int), Value::Int(10), Sign::Lt),
+{
+    lemma_two_to();
+}
+
+/// "at least, at the edge": `>=` takes the edge and `>` does not.
+proof fn at_least_takes_the_edge()
+    ensures
+        ordered(Value::Int(10), Value::Int(10), Sign::Ge),
+        !ordered(Value::Int(10), Value::Int(10), Sign::Gt),
+{
+}
+
+/// A number is some units of the smallest double: more than none.
+proof fn lemma_two_to()
+    ensures
+        0 * opentide_semantics::value::two_to(1074) < 10 * opentide_semantics::value::two_to(1074),
+{
+    lemma_two_to_positive(1074);
+}
+
+proof fn lemma_two_to_positive(n: nat)
+    ensures
+        opentide_semantics::value::two_to(n) > 0,
+    decreases n,
+{
+    reveal_with_fuel(opentide_semantics::value::two_to, 2);
+    if n > 0 {
+        lemma_two_to_positive((n - 1) as nat);
+    }
+}
+
+// ----- From the event -----
+/// "an absent text is empty", from the event itself: where it has no column of
+/// the path's names, the field of a text type reads as the empty text.
+proof fn a_field_the_event_lacks_reads_as_empty(
+    q: Asked,
+    path: Path,
+    a: Seq<char>,
+    b: Seq<char>,
+    message: Seq<char>,
+)
+    requires
+        path.of@ == seq!['e'],
+        q.of.dom().contains(seq!['e']),
+        q.of[seq!['e']].from is Events,
+        q.of[seq!['e']].there,
+        steps_of(path) == seq![Step::Name(a), Step::Name(b)],
+        root_named(a) is None,
+        a != "metadata"@,
+        b != "seconds"@,
+        a.len() > 0,
+        field_typing(root_message(Root::Udm), a) == (Typing::Message(message), false),
+        field_typing(message, b) == (Typing::Text, false),
+        column(Value::Map(q.of[seq!['e']].event), a + seq!['.'] + b) == Value::Missing,
+    ensures
+        field_value(q, path) == Value::Str(Seq::empty()),
+{
+    let of = seen(q, path.of@);
+    let steps = steps_of(path);
+    let top = start(Root::Udm);
+    let inner = Typing::Message(message);
+    assert(prefix(steps) is None);
+    assert(rootless(steps) == steps);
+    assert(root_of(of.from, steps) == Root::Udm);
+    assert(own_column(of.from, steps) is None);
+    assert(steps.last() == Step::Name(b));
+    assert(steps.skip(1) =~= seq![Step::Name(b)]);
+    assert(steps.skip(1).skip(1) =~= Seq::<Step>::empty());
+    assert(!has_key(steps));
+    reveal_with_fuel(typed_after, 3);
+    reveal_with_fuel(in_copy, 3);
+    assert(typed_after(top, steps) == Typing::Text);
+    assert(dotted(Seq::empty(), a) == a);
+    assert(dotted(a, b) == a + seq!['.'] + b);
+    let names = Seq::<Seq<char>>::empty();
+    assert(in_copy(of.copy, top, record(of), Seq::empty(), names, steps) == in_copy(
+        of.copy,
+        inner,
+        record(of),
+        a,
+        names.push(a),
+        steps.skip(1),
+    ));
+}
+
+/// "a plain test holds if some element does": the copy that has the second
+/// element of a repeated field reads it.
+proof fn a_copy_reads_its_element(copy: Map<Seq<Seq<char>>, nat>, event: Value, name: Seq<char>,
+    message: Seq<char>, x: Value, y: Value)
+    requires
+        name.len() > 0,
+        field_typing(message, name) == (Typing::Text, true),
+        column(event, name) == Value::List(seq![x, y]),
+        copy.dom().contains(seq![name]),
+        copy[seq![name]] == 1,
+    ensures
+        in_copy(
+            copy,
+            Typing::Message(message),
+            event,
+            Seq::empty(),
+            Seq::empty(),
+            seq![Step::Name(name)],
+        ) == y,
+{
+    let steps = seq![Step::Name(name)];
+    assert(steps.skip(1) =~= Seq::<Step>::empty());
+    assert(Seq::<Seq<char>>::empty().push(name) =~= seq![name]);
+    reveal_with_fuel(in_copy, 2);
+}
+
+// ----- Enums -----
+/// "`nocase` ignores case in a string or regular expression comparison and not
+/// in an enum comparison" (profile, "letter case").
+proof fn nocase_does_not_fold_an_enum(q: Asked, names: Seq<Seq<char>>)
+    requires
+        !q.search,
+    ensures
+        !ignores_case(q, true, Typing::Enum(names), Typing::Unknown),
+        !equal(
+            q,
+            Value::Str(seq!['A']),
+            Value::Str(seq!['a']),
+            ignores_case(q, true, Typing::Enum(names), Typing::Unknown),
+        ),
+{
+    assert(seq!['A'][0] != seq!['a'][0]);
+    assert(seq!['A'] != seq!['a']);
+}
+
+/// An absent enum reads as the value its list names as none (profile,
+/// "missing").
+proof fn absent_enum_is_its_unspecified_value(q: Asked, names: Seq<Seq<char>>)
+    requires
+        names.len() > 0,
+        unspecified(names[0]),
+    ensures
+        zero(q, Typing::Enum(names)) == Value::Str(names[0]),
+{
+}
+
+/// "An entity's type is the one enum whose page lists no such value: an absent
+/// one stays missing, which is none of the listed values" (profile, "missing"):
+/// `!= "ASSET"` holds of it.
+proof fn absent_entity_type_is_none_of_them(q: Asked, names: Seq<Seq<char>>, asset: Seq<char>)
+    requires
+        names.len() > 0,
+        !unspecified(names[0]),
+    ensures
+        zero(q, Typing::Enum(names)) == Value::Missing,
+        !equal(q, zero(q, Typing::Enum(names)), Value::Str(asset), false),
+{
+}
+
+/// "enum order" is a box: no order of names is given.
+proof fn enum_order_is_a_box(q: Asked, part: Part, a: Part, b: Part, path: Path)
+    requires
+        rule_event(q),
+        compares(part, a, Sign::Lt, b, false),
+        of_e(a, path),
+        path_type(q, path) is Enum,
+        literal(b, seq!['A']),
+    ensures
+        holds(q, part, 0) == box_holds(q, part),
+{
+    reveal_with_fuel(holds, 3);
+    reveal_with_fuel(tested, 3);
+    reveal_with_fuel(atom, 3);
+    reveal_with_fuel(value_in, 3);
+    reveal_with_fuel(leaf, 3);
+    assert(eaches(a) =~= Seq::<Part>::empty());
+    assert(eaches(b) =~= Seq::<Part>::empty());
+    assert(eaches_of(part) =~= Seq::<Part>::empty());
+    assert(holds(q, part, 0) == atom(q, part, 0, None));
+}
+
+// ----- Repeated fields -----
+/// "an element out of bounds is empty": a list of one has no seventh element.
+proof fn element_out_of_bounds_is_empty(q: Asked)
+    ensures
+        item(seq![Value::Str(seq!['a'])], 6) == Value::Missing,
+        or_zero(q, Typing::Text, item(seq![Value::Str(seq!['a'])], 6)) == Value::Str(Seq::empty()),
+{
+}
+
+/// "an element by its place": `[1]` is the second.
+proof fn element_one_is_the_second()
+    ensures
+        item(seq![Value::Str(seq!['a']), Value::Str(seq!['b'])], 1) == Value::Str(seq!['b']),
+{
+}
+
+/// `any` over a list of two: the second element counts ("any looks for one
+/// element").
+proof fn any_looks_at_the_second(q: Asked, part: Part, each: Part, field: Part, path: Path, b: Part)
+    requires
+        rule_event(q),
+        compares(part, each, Sign::Eq, b, false),
+        each.is matches Kind::Each(every, of) && !every && *of == field,
+        of_e(field, path),
+        literal(b, seq!['b']),
+        path_type(q, path) == Typing::Text,
+        each_list(q, path) == seq![Value::Str(seq!['a']), Value::Str(seq!['b'])],
+    ensures
+        holds(q, part, 0),
+{
+    lemma_each(q, part, each, field, path, b, seq!['b'], false, Sign::Eq);
+    let list = each_list(q, path);
+    let second = Some(list[1]);
+    assert(atom(q, part, 0, second));
+}
+
+/// "all looks at every element", and "not all is not the negated test": of
+/// `["a", "b"]`, not all are `"a"`, and it is not so that all differ from it.
+proof fn not_all_is_not_all_differ(
+    q: Asked,
+    part: Part,
+    differ: Part,
+    each: Part,
+    field: Part,
+    path: Path,
+    a: Part,
+)
+    requires
+        rule_event(q),
+        compares(part, each, Sign::Eq, a, false),
+        compares(differ, each, Sign::Ne, a, false),
+        each.is matches Kind::Each(every, of) && every && *of == field,
+        of_e(field, path),
+        literal(a, seq!['a']),
+        path_type(q, path) == Typing::Text,
+        each_list(q, path) == seq![Value::Str(seq!['a']), Value::Str(seq!['b'])],
+    ensures
+        !holds(q, part, 0),
+        !holds(q, differ, 0),
+{
+    lemma_each(q, part, each, field, path, a, seq!['a'], true, Sign::Eq);
+    lemma_each(q, differ, each, field, path, a, seq!['a'], true, Sign::Ne);
+    assert(seq!['a'][0] != seq!['b'][0]);
+    assert(seq!['a'] != seq!['b']);
+    let list = each_list(q, path);
+    let first = Some(list[0]);
+    let last = Some(list[1]);
+    assert(!atom(q, part, 0, last));
+    assert(!atom(q, differ, 0, first));
+}
+
+/// A test with `any` or `all` of a path beside a literal text.
+proof fn lemma_each(
+    q: Asked,
+    part: Part,
+    each: Part,
+    field: Part,
+    path: Path,
+    other: Part,
+    text: Seq<char>,
+    every: bool,
+    sign: Sign,
+)
+    requires
+        rule_event(q),
+        each.is matches Kind::Each(all, of) && all == every && *of == field,
+        of_e(field, path),
+        literal(other, text),
+        path_type(q, path) == Typing::Text,
+        compares(part, each, sign, other, false),
+        sign == Sign::Eq || sign == Sign::Ne,
+    ensures
+        holds(q, part, 0) == (if every {
+            forall|i: int|
+                0 <= i < each_list(q, path).len() ==> atom(
+                    q,
+                    part,
+                    0,
+                    Some(#[trigger] each_list(q, path)[i]),
+                )
+        } else {
+            exists|i: int|
+                0 <= i < each_list(q, path).len() && atom(
+                    q,
+                    part,
+                    0,
+                    Some(#[trigger] each_list(q, path)[i]),
+                )
+        }),
+        forall|element: Value|
+            #[trigger] atom(q, part, 0, Some(element)) == (if sign == Sign::Eq {
+                equal(q, element, Value::Str(text), false)
+            } else {
+                !equal(q, element, Value::Str(text), false)
+            }),
+{
+    reveal_with_fuel(holds, 3);
+    reveal_with_fuel(tested, 3);
+    reveal_with_fuel(atom, 3);
+    reveal_with_fuel(value_in, 3);
+    reveal_with_fuel(leaf, 3);
+    reveal_with_fuel(eaches, 2);
+    assert(eaches(each) =~= seq![each]);
+    assert(eaches(other) =~= Seq::<Part>::empty());
+    assert(eaches_of(part) =~= seq![each]);
+    assert(holds(q, part, 0) == tested(q, part, 0));
+    assert forall|element: Value| #[trigger]
+        atom(q, part, 0, Some(element)) == (if sign == Sign::Eq {
+            equal(q, element, Value::Str(text), false)
+        } else {
+            !equal(q, element, Value::Str(text), false)
+        }) by {
+        assert(value_in(q, each, 1, Some(element)) == leaf(q, each, 1, Some(element)));
+        assert(value_in(q, other, 1, Some(element)) == leaf(q, other, 1, Some(element)));
+    }
+}
+
+/// "No page says what `any` and `all` give on a repeated field with no element"
+/// (profile, open `empty_list`): where the list is empty, `any` is false and
+/// `all` true.
+proof fn an_empty_list_has_no_any_and_every_all(
+    q: Asked,
+    some: Part,
+    every: Part,
+    each_some: Part,
+    each_every: Part,
+    field: Part,
+    path: Path,
+    other: Part,
+)
+    requires
+        rule_event(q),
+        compares(some, each_some, Sign::Eq, other, false),
+        compares(every, each_every, Sign::Eq, other, false),
+        each_some.is matches Kind::Each(all, of) && !all && *of == field,
+        each_every.is matches Kind::Each(all, of) && all && *of == field,
+        of_e(field, path),
+        literal(other, Seq::empty()),
+        path_type(q, path) == Typing::Text,
+        whole(q, path).len() == 0,
+        !crate::told::second(q.env, "yaral:empty_list"@),
+    ensures
+        !holds(q, some, 0),
+        holds(q, every, 0),
+{
+    lemma_each(q, some, each_some, field, path, other, Seq::empty(), false, Sign::Eq);
+    lemma_each(q, every, each_every, field, path, other, Seq::empty(), true, Sign::Eq);
+}
+
+/// The other answer of `empty_list`: the list is one empty text, which `any`
+/// finds.
+proof fn an_empty_list_may_be_one_empty_text(
+    q: Asked,
+    some: Part,
+    each: Part,
+    field: Part,
+    path: Path,
+    other: Part,
+)
+    requires
+        rule_event(q),
+        compares(some, each, Sign::Eq, other, false),
+        each.is matches Kind::Each(all, of) && !all && *of == field,
+        of_e(field, path),
+        literal(other, Seq::empty()),
+        path_type(q, path) == Typing::Text,
+        whole(q, path).len() == 0,
+        crate::told::second(q.env, "yaral:empty_list"@),
+    ensures
+        holds(q, some, 0),
+{
+    lemma_each(q, some, each, field, path, other, Seq::empty(), false, Sign::Eq);
+    let list = each_list(q, path);
+    assert(list =~= seq![Value::Str(Seq::empty())]);
+    let only = Some(list[0]);
+    assert(atom(q, some, 0, only));
+}
+
+/// "a key with two values gives the first" (repeated fields, map access).
+proof fn a_key_given_twice_gives_the_first(
+    first: Value,
+    second: Value,
+    name: Seq<char>,
+    one_value: Value,
+)
+    requires
+        column(first, "key"@) == Value::Str(name),
+        column(first, "value"@) == one_value,
+        column(second, "key"@) == Value::Str(name),
+    ensures
+        keyed(Value::List(seq![first, second]), name) == one_value,
+{
+    reveal_with_fuel(labelled, 2);
+}
+
+/// "an absent key is empty": no entry has it.
+proof fn an_absent_key_is_empty(q: Asked, name: Seq<char>)
+    ensures
+        keyed(Value::List(Seq::empty()), name) == Value::Missing,
+        or_zero(q, Typing::Text, keyed(Value::List(Seq::empty()), name)) == Value::Str(
+            Seq::empty(),
+        ),
+{
+    reveal_with_fuel(labelled, 1);
+}
+
+// ----- Variables, `n of`, arithmetic -----
+/// "`$var` // equivalent to `#var > 0`" (condition syntax): counted none is
+/// false.
+proof fn a_variable_counted_none_is_false(q: Asked, name: Seq<char>)
+    requires
+        q.counts.dom().contains(name),
+        q.counts[name] == Value::Int(0),
+    ensures
+        !exists_named(q, name),
+{
+}
+
+/// "`0 of` is always true, more than there are parts never" (profile).
+proof fn none_of_is_true_and_three_of_two_is_false()
+    ensures
+        enough(Least::Number(0), 0, 2),
+        !enough(Least::Number(3), 2, 2),
+        !enough(Least::Any, 0, 2),
+        !enough(Least::All, 1, 2),
+{
+}
+
+/// A division of whole numbers is one of real numbers: 7 by 2 is no whole
+/// number (the case of a sum divided by 2, which is 3.5).
+proof fn division_is_real()
+    ensures
+        !(applied(Operator::Divide, Value::Int(7), Value::Int(2)) is Int),
+{
+}
+
+/// A chain is read from the left: `a - b - c`.
+proof fn a_chain_is_read_from_the_left(a: Value, b: Value, c: Value)
+    ensures
+        calculated(a, seq![(Operator::Subtract, b), (Operator::Subtract, c)]) == arithmetic(
+            Operation::Subtract,
+            arithmetic(Operation::Subtract, a, b),
+            c,
+        ),
+{
+    reveal_with_fuel(calculated, 3);
+    let rest = seq![(Operator::Subtract, b), (Operator::Subtract, c)];
+    assert(rest.drop_last() =~= seq![(Operator::Subtract, b)]);
+    assert(rest.drop_last().drop_last() =~= Seq::<(Operator, Value)>::empty());
+}
+
+/// "No page says whether the backslash of these is a part of the text"
+/// (profile, open `string_escape`): each answer is one of the two texts.
+proof fn an_unknown_escape_has_two_readings(q: Asked, part: Part)
+    requires
+        part.is matches Kind::Text(texts) && texts@.len() == 2,
+    ensures
+        part.is matches Kind::Text(texts) && leaf(q, part, 1, None) == Value::Str(
+            if crate::told::second(q.env, "yaral:string_escape"@) {
+                texts@[1]@
+            } else {
+                texts@[0]@
+            },
+        ),
+{
+}
+
+// ----- Search, grouped fields, functions, limits -----
+/// "Search ignores case by default, and a setting of the screen changes it"
+/// (profile): a search's comparison folds where the setting says so, and a
+/// rule's never does.
+proof fn only_a_search_ignores_case_by_setting(q: Asked)
+    ensures
+        !q.search ==> !ignores_case(q, false, Typing::Text, Typing::Text),
+        q.search && !q.grouped && crate::told::second(q.env, "yaral:search_case"@)
+            ==> ignores_case(q, false, Typing::Text, Typing::Text),
+{
+}
+
+/// A grouped field holds where one value of one of its fields does (search
+/// syntax reference, "Search grouped fields").
+proof fn one_field_of_a_group_is_enough(q: Asked, names: Seq<Seq<char>>, found: Value)
+    requires
+        names.len() > 1,
+        grouped_list(q, names[1]) == seq![found],
+        equal(q, found, found, false),
+    ensures
+        grouped_holds(q, names, found, false, false),
+{
+    assert(grouped_list(q, names[1])[0] == found);
+}
+
+/// "coalesce takes the first text that is not empty".
+proof fn coalesce_passes_the_empty_text()
+    ensures
+        coalesce(seq![Value::Str(Seq::empty()), Value::Str(seq!['b'])]) == Value::Str(seq!['b']),
+{
+    reveal_with_fuel(coalesce, 3);
+    let args = seq![Value::Str(Seq::empty()), Value::Str(seq!['b'])];
+    assert(args.skip(1) =~= seq![Value::Str(seq!['b'])]);
+}
+
+/// "You can use backslash-escaped digits (\1 to \9)" (functions, re.replace):
+/// `\1` is the first group.
+proof fn a_backslash_digit_is_a_group()
+    ensures
+        template(seq!['\\', '1']) == seq!['$', '1'],
+{
+    reveal_with_fuel(template, 2);
+    assert(seq!['\\', '1'].skip(2) =~= Seq::<char>::empty());
+    assert(seq!['$', '1'] + Seq::<char>::empty() =~= seq!['$', '1']);
+}
+
+/// Ten parts deep is past a limit of ours: the box answers.
+proof fn too_deep_is_a_box(q: Asked, part: Part)
+    ensures
+        holds(q, part, DEPTH) == box_holds(q, part),
+{
+}
+
+} // verus!
