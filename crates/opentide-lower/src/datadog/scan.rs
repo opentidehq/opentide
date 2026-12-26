@@ -764,7 +764,7 @@ fn stands_with(of: &[Letter], wildcard: char) -> Vec<Stands> {
     out
 }
 
-/// Where the letters of a term stand, a wildcard being a letter or a digit.
+/// Where the letters of a term stand, whether a wildcard is a letter or a digit.
 #[verus_spec(r =>
     ensures
         r@.len() == of@.len(),
@@ -791,8 +791,8 @@ fn stands(of: &[Letter]) -> Vec<Stands> {
         // `*` stays in the word that it touches.
         let star = i > 0 && (is(of[i - 1], '*') || is(of[i], '*'));
         out.push(Stands {
-            inside: letter[i].inside || digit[i].inside,
-            follows: letter[i].follows || digit[i].follows || star,
+            inside: letter[i].inside && digit[i].inside,
+            follows: (letter[i].follows && digit[i].follows) || star,
         });
         i += 1;
     }
@@ -856,12 +856,41 @@ fn words(of: &[Letter]) -> Vec<Vec<Letter>> {
     out
 }
 
+/// Whether a term has signs and wildcards and no word.
+#[verus_spec(r =>
+    ensures
+        r == meaning::wordless(of@),
+)]
+fn wordless(of: &[Letter]) -> bool {
+    if !cut_words(Tokenizer::Uax29, &stand_in(of, ' ')).is_empty() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            uax29(meaning::stand_in(of@, ' ')).len() == 0,
+            forall|k: int| 0 <= k < i ==> (#[trigger] of@[k]) == Letter::Plain('*') || of@[k] == Letter::Plain('?'),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if !is(of[i], '*') && !is(of[i], '?') {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Whether a term is one word, whole.
 #[verus_spec(r =>
     ensures
         r == meaning::one_word(of@),
 )]
 fn one_word(of: &[Letter]) -> bool {
+    if wordless(of) {
+        return false;
+    }
     let at = stands(of);
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

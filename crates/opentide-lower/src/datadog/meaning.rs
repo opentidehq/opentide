@@ -547,18 +547,19 @@ pub open spec fn goes_on(cut: Seq<(nat, nat)>, i: int) -> bool {
     exists|k: int| 0 <= k < cut.len() && (#[trigger] cut[k]).0 < i < cut[k].1
 }
 
-/// Whether a character of a term is inside a word, where a wildcard may stand for
-/// a letter or a digit: "Datadog splits both the log message and your query into
-/// words", `my.friend` is one word, and `192.168.*` is one as `192.168.1.1` is.
+/// Whether a character of a term is inside a word, whatever a wildcard stands
+/// for: "Datadog splits both the log message and your query into words", and
+/// `my.friend` is one. `my.*` may be one, as `my.friend` is, or two, as `my.2` is:
+/// no page says which, so a separator beside a wildcard is outside.
 pub open spec fn inside(of: Seq<Letter>, i: int) -> bool {
-    has_place(uax29(stand_in(of, 'a')), i) || has_place(uax29(stand_in(of, '1')), i)
+    has_place(uax29(stand_in(of, 'a')), i) && has_place(uax29(stand_in(of, '1')), i)
 }
 
 /// Whether it is in the word of the one before it. "`*` matches characters within
 /// a single word", so it stays in the word that it touches: `日*語` is one word,
 /// and `日本*` two. Of `?` no page says so.
 pub open spec fn follows(of: Seq<Letter>, i: int) -> bool {
-    goes_on(uax29(stand_in(of, 'a')), i) || goes_on(uax29(stand_in(of, '1')), i) || of[i - 1]
+    (goes_on(uax29(stand_in(of, 'a')), i) && goes_on(uax29(stand_in(of, '1')), i)) || of[i - 1]
         == Letter::Plain('*') || of[i] == Letter::Plain('*')
 }
 
@@ -580,9 +581,18 @@ pub open spec fn words_of(of: Seq<Letter>, n: nat) -> Seq<Seq<Letter>>
     }
 }
 
+/// Whether a term has signs and wildcards and no word, as `_*` does. "A term of
+/// punctuation alone has no word. Nothing says what it finds."
+pub open spec fn wordless(of: Seq<Letter>) -> bool {
+    &&& uax29(stand_in(of, ' ')).len() == 0
+    &&& exists|i: int|
+        0 <= i < of.len() && (#[trigger] of[i]) != Letter::Plain('*') && of[i] != Letter::Plain('?')
+}
+
 /// Whether a term is one word, whole.
 pub open spec fn one_word(of: Seq<Letter>) -> bool {
     &&& of.len() > 0
+    &&& !wordless(of)
     &&& forall|i: int| 0 <= i < of.len() ==> #[trigger] inside(of, i)
     &&& forall|i: int| 0 < i < of.len() ==> #[trigger] follows(of, i)
 }
@@ -744,7 +754,7 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
         } else if forall|i: int| 0 <= i < parts.len() ==> one_word(#[trigger] parts[i]) {
             in_a_row(q, of, parts, case)
         } else {
-            // "It may be a pattern of one word, which then finds nothing, or be cut
+            // "It may be a pattern of one word, or be cut
             // into words that follow each other, as the page says of a query, or
             // ask for those words wherever they are, or match across the message."
             let cut = begun(ended(all_words(parts)));

@@ -98,7 +98,7 @@ reason = '`**` matches across words. Nothing says whether what it matches starts
 
 [[open]]
 name = 'wildcard_separators'
-reason = 'A wildcard term that holds a separator of words, or letters that are a word each, as `日本*` does, may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or ask for those words wherever they are, or match across the message.'
+reason = 'A wildcard term that holds a separator of words, or letters that are a word each, as `日本*` does, may be a pattern of one word, or be cut into words that follow each other, as the page says of a query, or ask for those words wherever they are, or match across the message.'
 
 [[open]]
 name = 'tag_case'
@@ -114,7 +114,7 @@ reason = 'Quotes that touch the text before them are in the pages of Observabili
 
 [[open]]
 name = 'question_mark'
-reason = '`?` is documented for one special character or space. Nothing says whether it also matches a letter or a digit.'
+reason = '`?` is documented for one special character or space. Nothing says whether it also matches a letter or a digit. Where it does, it stays in one word, as `*` does.'
 
 [[open]]
 name = 'missing_word'
@@ -355,7 +355,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['wildcard']
-code = 'A pattern of one word matches a word of the message, by the default word boundaries of Unicode: `日*語` does not match `日本語`, which is three words. Escaped spaces join words that follow each other. A wildcard may stand for a letter or a digit, so `192.168.*` is one word as `192.168.1.1` is. What a pattern with another separator in it, or of several words, matches is open.'
+code = 'A pattern of one word matches a word of the message, by the default word boundaries of Unicode: `日*語` does not match `日本語`, which is three words. Escaped spaces join words that follow each other. What a pattern of several words matches is open, and so is one with a separator beside a wildcard, where `my.friend` is one word and `version.2` two, and one of signs without a word, as `_*`.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

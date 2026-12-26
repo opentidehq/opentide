@@ -3996,8 +3996,8 @@
   "covers": [
    "text::wildcard"
   ],
-  "says": "documented",
-  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "says": "hand",
+  "source": "the profile's rows",
   "events": [
    {
     "fields": {
@@ -4017,7 +4017,12 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
  },
  {
   "name": "a_star_may_stand_for_the_last_number",
@@ -4025,8 +4030,8 @@
   "covers": [
    "text::wildcard"
   ],
-  "says": "documented",
-  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "says": "hand",
+  "source": "the profile's rows",
   "events": [
    {
     "fields": {
@@ -4046,7 +4051,12 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
  },
  {
   "name": "a_wildcard_behind_a_slash_in_one_word",
@@ -4159,6 +4169,174 @@
   "environment": {
    "open": {
     "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_question_mark_in_one_word_stays_in_it",
+  "query": "a?b",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a日b"
+    }
+   },
+   {
+    "fields": {
+     "message": "axb"
+    }
+   },
+   {
+    "fields": {
+     "message": "a1b"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_before_a_dot_in_one_word",
+  "query": "web*.exe",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "web1.exe"
+    }
+   },
+   {
+    "fields": {
+     "message": "web.exe"
+    }
+   },
+   {
+    "fields": {
+     "message": "web exe"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_before_a_dot_across_the_message",
+  "query": "version*.2",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "version.2"
+    }
+   },
+   {
+    "fields": {
+     "message": "version 2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "a_sign_and_a_wildcard_across_the_message",
+  "query": "_*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a _ b"
+    }
+   },
+   {
+    "fields": {
+     "message": "_a"
+    }
+   },
+   {
+    "fields": {
+     "message": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "a_sign_and_a_wildcard_in_one_word",
+  "query": "_*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a _ b"
+    }
+   },
+   {
+    "fields": {
+     "message": "_a"
+    }
+   },
+   {
+    "fields": {
+     "message": "a"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
    }
   }
  },
@@ -4873,7 +5051,12 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
  },
  {
   "name": "a_star_may_stand_for_digits_before_a_dot",
@@ -4898,7 +5081,12 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
  },
  {
   "name": "a_question_mark_may_stand_for_a_digit_after_a_dot",
@@ -4926,7 +5114,8 @@
   ],
   "environment": {
    "open": {
-    "datadog:question_mark": 0
+    "datadog:question_mark": 0,
+    "datadog:wildcard_separators": 0
    }
   }
  },

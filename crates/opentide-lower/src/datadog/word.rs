@@ -7,8 +7,8 @@
 //! character's general category and not for its `Word_Break`, so the characters
 //! where the two differ are written out, from Unicode 17.0.0.
 //!
-//! The test below compares it with the tokenizer, and names the few characters
-//! that it cuts otherwise.
+//! The tests below compare it with the tokenizer, and name what it cuts otherwise:
+//! a few rare characters, and some rows of signs and numerals.
 use vstd::prelude::*;
 
 /// What belongs to the character before it (WB4): marks, and what is not seen,
@@ -116,8 +116,9 @@ macro_rules! sign {
 }
 
 /// Not where signs stand without a letter or a digit that they join. Behind a
-/// sign there is nothing to look for: if a word began here, it would have begun
-/// there. So a long row of `_` is read once, and not from each of them.
+/// sign there is nothing to look for: a word that begins here would have begun
+/// there. Where the two do not join (`㌔Ⅷa`) that is not so, and is cut otherwise.
+/// So a long row of `_` is read once, and not from each of them.
 macro_rules! no_sign_alone {
     () => {
         concat!(
@@ -297,7 +298,7 @@ mod tests {
                 let text: Vec<char> = format!("{around}{c}{around} {c}{around} {around}{c} {c}{c}")
                     .chars()
                     .collect();
-                // A sign alone may be a word of the pattern's: `ʼ`, `゛`.
+                // A sign alone may be a word of the pattern's: `˂`.
                 if spoken(&text, by_pattern(&text)) != by_rules(&text) {
                     wrong.push(format!("{:X} beside {around}", u32::from(c)));
                 }
@@ -360,6 +361,7 @@ mod tests {
         for (text, rules, pattern) in [
             ("日\u{200D}❤", 1, 1),
             ("Ⅷ.a", 1, 1),
+            ("㌔Ⅷa", 1, 2),
             ("a_\u{AD}カ", 1, 2),
             ("ב\u{5B8}\"ב", 1, 2),
         ] {
