@@ -32,6 +32,12 @@ pub const DEFAULT_BUDGET: u64 = 20_000_000;
 #[verus_verify]
 const MOST_HELD: u64 = 1 << 30;
 
+/// The bytes that searches for regular expressions may remember at one time
+/// beside those. They have room of their own, so that what one remembers never
+/// takes away an answer: a search that finds none left goes on without.
+#[verus_verify]
+pub(crate) const MOST_REMEMBERED: u64 = 1 << 28;
+
 /// How many plans, terms and tests may stand inside each other. That many fit in
 /// the stack of a thread that Rust starts, which is 2 MiB. A value
 /// nests no deeper either.
@@ -49,18 +55,22 @@ impl AtomicInvariantPredicate<(), u64, ()> for Anything {
     }
 }
 
-/// The steps that are left, and the bytes that are held. All that is evaluated
-/// for one call shares it.
+/// The steps that are left, and the bytes that are held and remembered. All that
+/// is evaluated for one call shares it.
 pub(crate) struct Budget {
     left: AtomicU64<(), (), Anything>,
     held: AtomicU64<(), (), Anything>,
     stays: AtomicU64<(), (), Anything>,
+    remembered: AtomicU64<(), (), Anything>,
 }
 
 impl Budget {
     #[verifier::type_invariant]
     spec fn wf(self) -> bool {
-        self.left.well_formed() && self.held.well_formed() && self.stays.well_formed()
+        &&& self.left.well_formed()
+        &&& self.held.well_formed()
+        &&& self.stays.well_formed()
+        &&& self.remembered.well_formed()
     }
 
     /// This many steps.
@@ -69,6 +79,7 @@ impl Budget {
             left: AtomicU64::new(Ghost(()), steps, Tracked(())),
             held: AtomicU64::new(Ghost(()), 0, Tracked(())),
             stays: AtomicU64::new(Ghost(()), 0, Tracked(())),
+            remembered: AtomicU64::new(Ghost(()), 0, Tracked(())),
         }
     }
 
@@ -132,6 +143,29 @@ impl Budget {
         let all = self.stays.load().saturating_add(bytes);
         atomic_with_ghost!(&self.stays => store(all); ghost _g => {});
         self.leave(self.held())
+    }
+
+    /// Takes room for this many bytes more of what a search remembers, and says
+    /// whether there was. It takes no steps.
+    pub(crate) fn remember(&self, bytes: u64) -> bool {
+        proof {
+            use_type_invariant(self);
+        }
+        let all = self.remembered.load().saturating_add(bytes);
+        if all > MOST_REMEMBERED {
+            return false;
+        }
+        atomic_with_ghost!(&self.remembered => store(all); ghost _g => {});
+        true
+    }
+
+    /// Gives back the room of this many bytes that a search remembered.
+    pub(crate) fn forget(&self, bytes: u64) {
+        proof {
+            use_type_invariant(self);
+        }
+        let all = self.remembered.load().saturating_sub(bytes);
+        atomic_with_ghost!(&self.remembered => store(all); ghost _g => {});
     }
 
     /// Takes the steps of making this many rows, which take memory too.
