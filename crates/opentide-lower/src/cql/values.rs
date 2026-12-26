@@ -78,7 +78,7 @@ impl Lowerer<'_> {
                     return None;
                 }
                 let of = call.literal("duration")?;
-                (self.constant_millis(&of, call.at)?, Ty::Num)
+                (numeric::parsed::duration(&self.s, &of, call.at)?, Ty::Num)
             }
             "array:length" => self.array_length(call, cols)?,
             "concatArray" => self.concat_array(call, cols)?,

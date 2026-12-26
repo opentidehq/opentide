@@ -50,8 +50,11 @@ use super::super::meaning::numbers::{ceil_of, double, floor_of, math_of, mod_of,
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, open_name};
 
+#[expect(dead_code, reason = "the reading of expressions is what calls these")]
 #[path = "numeric/arithmetic.rs"]
 pub(in crate::cql) mod arithmetic;
+#[path = "numeric/parsed.rs"]
+pub(in crate::cql) mod parsed;
 
 /// The names of keys and functions, letter by letter.
 #[cfg(verus_keep_ghost)]

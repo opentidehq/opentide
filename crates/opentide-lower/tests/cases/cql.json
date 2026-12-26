@@ -2584,6 +2584,23 @@
   ]
  },
  {
+  "name": "a duration in months, each of thirty days",
+  "query": "y := duration(\"2 months\") | y=5184000000",
+  "covers": [
+   "function::duration"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-time-relative.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "a duration in milliseconds",
   "query": "y := duration(\"1m\") | y=60000",
   "covers": [

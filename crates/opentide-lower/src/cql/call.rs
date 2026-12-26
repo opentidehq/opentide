@@ -8,7 +8,7 @@ use opentide_cql::catalog::Function;
 use opentide_cql::reading::{Arg, Call, Called, Given, Kind};
 use opentide_mir::Kind as Is;
 
-use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Plan, Predicate, Term, Why, under};
+use crate::form::{Argument, Boxed, Choice, From, Op, Plan, Predicate, Term, Why, under};
 use crate::profile::{Lowers, Signature};
 use crate::words::{BoxRows, Case, Truth, Wildcards};
 
@@ -684,15 +684,6 @@ impl Lowerer<'_> {
             under(flow.plan.draft(), "node").map(|n| &n.kind),
             Some(Is::Str(node)) if node == "source"
         )
-    }
-
-    /// The value a computed column is made from, where it is lowered.
-    pub(super) fn constant_millis(&self, of: &str, at: ByteSpan) -> Option<Term> {
-        let millis = match of.strip_suffix("ms") {
-            Some(count) => count.trim().parse::<i64>().ok()?,
-            None => text::seconds(of)?.checked_mul(1000)?,
-        };
-        Some(self.at(Term::constant(Constant::Int(millis)), at))
     }
 }
 

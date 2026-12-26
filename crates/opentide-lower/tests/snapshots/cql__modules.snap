@@ -301,6 +301,10 @@ text:trim(a, as=y) | y="x"
 text:length(a) | _length=2
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[17,26],"input":{"at":[0,14],"input":{"name":"events","node":"source"},"node":"map","set":[["_length",{"args":[{"at":[12,13],"field":"a"}],"at":[0,14],"call":"length","unit":"utf16"}]]},"node":"filter","where":{"as":"number","at":[17,26],"missing":false,"op":"eq","test":{"at":[17,24],"field":"_length"},"values":[{"at":[25,26],"const":2}],"written":"="}}},"profile":"cql/1"}
 
+## a duration in months, each of thirty days
+y := duration("2 months") | y=5184000000
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[28,40],"input":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"map","set":[["y",{"at":[5,25],"const":5184000000}]]},"node":"filter","where":{"as":"number","at":[28,40],"missing":false,"op":"eq","test":{"at":[28,29],"field":"y"},"values":[{"at":[30,40],"const":5184000000}],"written":"="}}},"profile":"cql/1"}
+
 ## a duration in milliseconds
 y := duration("1m") | y=60000
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[22,29],"input":{"at":[0,19],"input":{"name":"events","node":"source"},"node":"map","set":[["y",{"at":[5,19],"const":60000}]]},"node":"filter","where":{"as":"number","at":[22,29],"missing":false,"op":"eq","test":{"at":[22,23],"field":"y"},"values":[{"at":[24,29],"const":60000}],"written":"="}}},"profile":"cql/1"}

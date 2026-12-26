@@ -394,8 +394,10 @@ pub open spec fn unit_millis(unit: Text) -> Option<int> {
     }
 }
 
-/// "A number followed by a word", with or without a space between; none for
-/// calendar units, anchors and anything else.
+/// "A number followed by a word", with or without a space between
+/// (syntax-time-relative, whose table the units are): a month is 30 days, a
+/// quarter 90, a year 365. None for a `calendar:` time, an anchor and anything
+/// else.
 pub open spec fn duration_millis(s: Text) -> Option<int> {
     let digits = leading(s);
     let rest = s.skip(digits as int);
@@ -415,11 +417,15 @@ pub open spec fn duration_millis(s: Text) -> Option<int> {
 }
 
 /// `duration()` (functions-duration): "the number of milliseconds" of a span
-/// that the query writes.
+/// that the query writes; none where it is more than an integer holds.
 pub open spec fn duration_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match literal_of(q, args, "duration"@) {
         Some(s) => match duration_millis(s) {
-            Some(n) => Some(int_value(n)),
+            Some(n) => if n <= i64::MAX {
+                Some(int_value(n))
+            } else {
+                None
+            },
             None => None,
         },
         None => None,
