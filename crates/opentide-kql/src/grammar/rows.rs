@@ -286,7 +286,7 @@ pub open spec fn summarize_(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 /// `FIRST(expr)`: whether an expression can start at `i`. A name starts one,
-/// whatever word it is.
+/// whatever word it is. A `*` starts none here: `summarize *` is an error.
 pub open spec fn starts_expr(t: Seq<Tok>, i: int) -> bool {
     on(t, i, K::BOOLEAN) || on(t, i, K::NULL_KW) || on(t, i, K::DYNAMIC_KW) || on(
         t,
@@ -299,7 +299,8 @@ pub open spec fn starts_expr(t: Seq<Tok>, i: int) -> bool {
     ) || on(t, i, K::L_PAREN) || on(t, i, K::MINUS) || on(t, i, K::PLUS) || any_name(t, i)
 }
 
-/// `"count" ("as" IDENT)?`: the name a bare word, and no keyword.
+/// `"count" ("as" IDENT)?`: the name a bare word, and no keyword of ours.
+/// Kusto takes `matches` and `not` there too: an open difference.
 #[verifier::opaque]
 pub open spec fn count_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 28nat,

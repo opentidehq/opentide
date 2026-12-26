@@ -50,24 +50,16 @@ pub open spec fn graph_arrow(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// `("with" node_table ("," node_table)* | "with_node_id" "=" NAME)?`: the
-/// column `with_node_id` makes is no literal here, though it may be one in
-/// `graph-to-table`.
+/// `("with" node_table ("," node_table)* | "with_node_id" "=" NAME)?`:
+/// `with_node_id` names the column it makes, so no literal stands there, though
+/// one may in `graph-to-table`.
 pub open spec fn graph_nodes(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 0nat,
 {
     if on(t, i, K::WITH_KW) {
         items(t, i + 1, Item::NodeTable)
     } else if named_option(t, i, seq!["with_node_id"]) {
-        if on(t, i + 2, K::NUMBER) || on(t, i + 2, K::TIMESPAN) || on(t, i + 2, K::STRING) || on(
-            t,
-            i + 2,
-            K::BOOLEAN,
-        ) || on(t, i + 2, K::MINUS) || on(t, i + 2, K::PLUS) {
-            None
-        } else {
-            option_after_name(t, i)
-        }
+        graph_name(t, i + 2)
     } else {
         Some(i)
     }

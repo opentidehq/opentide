@@ -284,3 +284,97 @@ fn a_word_that_names_no_operator_is_read_with_its_expression() {
     all(&["T | foo", "T | foo 1", "T | foo a", "T | print 1"], true);
     all(&["T | foo 1, 2", "T | foo a=1", "T | print"], false);
 }
+
+#[test]
+fn the_project_family_takes_lists_of_its_own_items() {
+    all(
+        &[
+            "T | project a, b=c",
+            "T | project-away a, *Id",
+            "T | project-keep a*, b",
+            "T | project-reorder a desc, * asc, b granny-asc, c granny-desc",
+            "T | project-rename a=b, c=d",
+            "T | where a",
+            "T | filter a",
+        ],
+        true,
+    );
+    all(
+        &[
+            "T | project a,",
+            "T | project-away a,",
+            "T | project-keep a b",
+            "T | project-away a desc",
+            "T | project-reorder a,",
+            "T | project-rename a=b,",
+            "T | where a, b",
+        ],
+        false,
+    );
+    // Kusto takes these: open differences.
+    all(
+        &[
+            "T | project",
+            "T | project-away",
+            "T | project-reorder",
+            "T | project-rename a",
+            "T | project-rename a=1",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn hints_are_optional_and_stand_before_what_the_operator_takes() {
+    all(
+        &[
+            "T | sort hint.strategy=shuffle by a",
+            "T | top hint.strategy=shuffle 5 by a",
+            "T | take hint.strategy=shuffle hint.remote=left 5",
+            "T | distinct hint.strategy=shuffle a",
+            "T | sample-distinct hint.strategy=shuffle 5 of x",
+            "T | as hint.materialized=true hint.materialized=false T2",
+        ],
+        true,
+    );
+    all(
+        &[
+            "T | sort by hint.strategy=shuffle a",
+            "T | top 5 hint.strategy=shuffle by a",
+            "T | distinct hint.strategy=shuffle",
+            "T | sample hint.strategy=shuffle",
+            "T | summarize by a hint.strategy=shuffle",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn invoke_follows_any_number_of_dots() {
+    all(&["T | invoke f().g().h()"], true);
+    all(
+        &[
+            "T | invoke f().g().h",
+            "T | invoke f() == 1",
+            "T | invoke f() in (1)",
+        ],
+        false,
+    );
+    // Kusto takes `null` as a function's name: an open difference.
+    all(&["T | invoke null(x)"], false);
+}
+
+#[test]
+fn where_we_and_kusto_still_differ_on_rows() {
+    // Kusto takes these, and we refuse them.
+    all(
+        &[
+            "T | count as matches",
+            "T | count as not",
+            "T | getschema kind=['a']",
+            "T | serialize hint.strategy=shuffle",
+            "T | print x=1",
+        ],
+        false,
+    );
+}

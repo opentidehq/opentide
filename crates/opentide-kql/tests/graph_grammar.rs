@@ -199,3 +199,108 @@ fn graph_to_table_makes_nodes_edges_or_both() {
         false,
     );
 }
+
+#[test]
+fn a_table_of_nodes_is_no_source_operator() {
+    let make = "T | make-graph a --> b with ";
+    all(
+        make,
+        &[
+            "range on id",
+            "(range x from 1 to 2 step 1) on x",
+            "toscalar(N) on id",
+            "database(\"d\").N on id",
+        ],
+        true,
+    );
+    all(
+        make,
+        &[
+            "range x from 1 to 2 step 1 on x",
+            "search \"x\" on id",
+            "find in (N) where true on id",
+            "materialize(N) on id",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn the_column_of_with_node_id_is_a_name_and_no_literal() {
+    let make = "T | make-graph a --> b with_node_id=";
+    all(make, &["['a']", "null", "step"], true);
+    all(
+        make,
+        &[
+            "true",
+            "-1",
+            "datetime(2020-01-01)",
+            "kind",
+            "a with_node_id=b",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_path_need_not_alternate_and_an_edge_may_point_both_ways() {
+    let graph = "T | graph-match ";
+    all(
+        graph,
+        &[
+            "(a)(b) project a",
+            "-[e]-> project a",
+            "(a)<-[e]->(b) project a",
+            "(a)-[e*x..y]->(b) project a",
+            "(a)-[e*-1..2]->(b) project a",
+            "(a)-[ e ]-(b) project a",
+        ],
+        true,
+    );
+    all(
+        graph,
+        &[
+            "(a)-[e*1+1..2]->(b) project a",
+            "(a)-[e*1..*]->(b) project a",
+            "(a)---(b) project a",
+            "(a)-->>(b) project a",
+            "(a) project a where true",
+            "(a) where true where true",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn graph_to_table_repeats_and_mark_components_takes_no_comma() {
+    all(
+        "T | ",
+        &[
+            "graph-to-table nodes, nodes",
+            "graph-to-table edges, nodes, edges",
+            "graph-to-table nodes as ['n']",
+            "graph-match cycles=all cycles=none (a) project a",
+        ],
+        true,
+    );
+    all(
+        "T | ",
+        &[
+            "graph-to-table nodes N",
+            "graph-to-table nodes kind=a as N",
+            "graph-mark-components kind=weak, with_component_id=c",
+        ],
+        false,
+    );
+    // Open differences: Kusto takes a bracketed `kind`, and refuses a keyword
+    // as `graph-mark-components`' option value.
+    all("T | ", &["graph-mark-components kind=['weak']"], false);
+    all(
+        "T | ",
+        &[
+            "graph-mark-components kind=where",
+            "graph-mark-components with_component_id=where",
+        ],
+        true,
+    );
+}
