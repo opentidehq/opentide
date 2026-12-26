@@ -720,7 +720,6 @@ baseline = [
   "crates/opentide-datadog/src/assist.rs",
   "crates/opentide-datadog/src/catalog.rs",
   "crates/opentide-datadog/src/catalog_model.rs",
-  "crates/opentide-datadog/src/check.rs",
   "crates/opentide-datadog/src/highlight.rs",
   "crates/opentide-datadog/src/lib.rs",
   "crates/opentide-dataset/src/build.rs",
