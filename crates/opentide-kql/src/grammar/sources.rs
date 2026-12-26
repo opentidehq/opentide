@@ -42,7 +42,9 @@ pub open spec fn table_run(t: Seq<Tok>, i: int) -> Option<int> {
 // ---- Tables of another scope
 /// Whether `word` is `database`, bracketed or not: what may follow a
 /// `cluster(...)`.
-pub uninterp spec fn database_name(word: Seq<char>) -> bool;
+pub open spec fn database_name(word: Seq<char>) -> bool {
+    unquoted(word) == "database"@
+}
 
 /// The table after a scope's `.`: `call | table_run | table_name`, a pattern
 /// only where `patterns`.

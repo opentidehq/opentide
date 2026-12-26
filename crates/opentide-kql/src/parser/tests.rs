@@ -2052,7 +2052,7 @@ fn tables_and_error(source: &str) -> (usize, Option<(usize, String)>) {
 }
 
 /// `cluster("c")` is followed by a `database(...)`, bracketed or not, and by no other
-/// scope: what `is_database` is trusted for.
+/// scope.
 #[test]
 fn the_scope_after_a_cluster_is_a_database() {
     for database in ["database", "['database']", "[\"database\"]"] {
@@ -2269,7 +2269,6 @@ fn the_trusted_reads_of_a_text_are_as_stated() {
         assert!(!expr::literal_of(other, "long"), "{other}");
     }
     let scopes = ["cluster", "database", "workspace", "app", "arg", "adx"];
-    assert_eq!(tabular::SCOPES, scopes);
     for scope in scopes {
         for name in [
             scope.to_owned(),

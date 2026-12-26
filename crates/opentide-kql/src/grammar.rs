@@ -1361,11 +1361,24 @@ pub open spec fn query_group(t: Seq<Tok>, i: int) -> bool {
     table_group(t, i) && !lone_item(t, i)
 }
 
-/// The functions that name another scope's table: `tabular::SCOPES`.
-pub uninterp spec fn scope_name(word: Seq<char>) -> bool;
+/// The name that `word` holds, without its brackets and quotes: `a b` of
+/// `['a b']`. The parser is trusted to read it (`tabular::sources::unquoted`).
+pub uninterp spec fn unquoted(word: Seq<char>) -> Seq<char>;
+
+/// The functions that name another scope's table: `cluster("c")`,
+/// `database("d")`, `workspace("w")`, `app("a")`, and those of Azure Monitor
+/// for a table of Resource Graph (`arg("")`) and of Data Explorer
+/// (`adx("https://…/d")`), spelt in lower case.
+pub open spec fn scope_name(word: Seq<char>) -> bool {
+    let name = unquoted(word);
+    name == "cluster"@ || name == "database"@ || name == "workspace"@ || name == "app"@ || name
+        == "arg"@ || name == "adx"@
+}
 
 /// Whether `word` is `cluster`, bracketed or not.
-pub uninterp spec fn cluster_name(word: Seq<char>) -> bool;
+pub open spec fn cluster_name(word: Seq<char>) -> bool {
+    unquoted(word) == "cluster"@
+}
 
 /// Whether a scope is called at `i`: `database("d")`.
 pub open spec fn scope(t: Seq<Tok>, i: int) -> bool {

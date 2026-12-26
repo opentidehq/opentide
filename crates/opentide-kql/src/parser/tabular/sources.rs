@@ -21,13 +21,6 @@ use crate::syntax::SyntaxKind as K;
 use opentide_parse::group_follows;
 use vstd::prelude::*;
 
-/// The functions that name another scope's table: `cluster("c")`,
-/// `database("d")`, `workspace("w")`, `app("a")`, and those of Azure Monitor
-/// for a table of Resource Graph (`arg("")`) and of Data Explorer
-/// (`adx("https://…/d")`), spelt in lower case.
-pub(in crate::parser) const SCOPES: [&str; 6] =
-    ["cluster", "database", "workspace", "app", "arg", "adx"];
-
 /// The index of the token after the table in another scope that starts here
 /// (`database("d").T`, `cluster("c").database("d").f(1)`), if one does.
 #[verus_spec(r =>
@@ -99,30 +92,39 @@ fn at_scope(p: &P<'_>, n: usize) -> bool {
     p.call_at(n) && is_scope(p.name_text(n))
 }
 
-/// Whether `name`, bracketed or not, is one of [`SCOPES`]. Trusted: the grammar
-/// takes the list as it is.
+/// The name that `text` holds, without its brackets and quotes. Trusted: the
+/// grammar takes the name as it is.
+// unproved(library): `unquote_name` cuts a `&str` with library calls; held by
+// `the_trusted_reads_of_a_text_are_as_stated`
 #[verus_verify(external_body)]
-#[verus_spec(r => ensures r == g::scope_name(name@))]
-pub(in crate::parser) fn is_scope(name: &str) -> bool {
-    SCOPES.contains(&crate::schema::unquote_name(name))
+#[verus_spec(r => ensures r@ == g::unquoted(text@))]
+fn unquoted(text: &str) -> &str {
+    crate::schema::unquote_name(text)
 }
 
-/// Whether `name`, bracketed or not, is `cluster`. Trusted, as [`is_scope`].
-// unproved(library): `unquote_name` cuts a `&str` with library calls; stated in
-// full, and held by `the_trusted_reads_of_a_text_are_as_stated`
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == g::cluster_name(name@))]
-pub(in crate::parser) fn is_cluster(name: &str) -> bool {
-    crate::schema::unquote_name(name) == "cluster"
+/// Whether `text`, bracketed or not, is one of the functions that name another
+/// scope's table (`g::scope_name`).
+#[verus_spec(r => ensures r == g::scope_name(text@))]
+pub(in crate::parser) fn is_scope(text: &str) -> bool {
+    let name = unquoted(text);
+    reserved::same(name, "cluster")
+        || reserved::same(name, "database")
+        || reserved::same(name, "workspace")
+        || reserved::same(name, "app")
+        || reserved::same(name, "arg")
+        || reserved::same(name, "adx")
 }
 
-/// Whether `name`, bracketed or not, is `database`. Trusted, as [`is_scope`].
-// unproved(library): `unquote_name` cuts a `&str` with library calls; stated in
-// full, and held by `the_scope_after_a_cluster_is_a_database`
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == g::database_name(name@))]
-fn is_database(name: &str) -> bool {
-    crate::schema::unquote_name(name) == "database"
+/// Whether `text`, bracketed or not, is `cluster`.
+#[verus_spec(r => ensures r == g::cluster_name(text@))]
+pub(in crate::parser) fn is_cluster(text: &str) -> bool {
+    reserved::same(unquoted(text), "cluster")
+}
+
+/// Whether `text`, bracketed or not, is `database`.
+#[verus_spec(r => ensures r == g::database_name(text@))]
+fn is_database(text: &str) -> bool {
+    reserved::same(unquoted(text), "database")
 }
 
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".

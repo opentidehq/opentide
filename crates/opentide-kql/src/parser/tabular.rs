@@ -35,12 +35,12 @@ use shapes::{
 pub(crate) use shared::Item;
 use shared::list;
 pub(super) use sources::after_qualified_table;
-#[cfg(test)]
-pub(super) use sources::{SCOPES, is_cluster, is_scope};
 use sources::{
     call_or_qualified_table, datatable, externaldata, find_rest, join, print_operator,
     range_operator, search_operator, search_source, table_name, union_operator,
 };
+#[cfg(test)]
+pub(super) use sources::{is_cluster, is_scope};
 
 /// `source | operator | operator`
 #[verus_spec(
