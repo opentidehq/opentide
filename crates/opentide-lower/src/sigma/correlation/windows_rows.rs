@@ -22,11 +22,11 @@ use super::can_count;
 use crate::form::{Agg, Aggregate, Predicate, Term, Unknown, Value as _};
 use crate::made::nodes::aggregate_json;
 use crate::made::{
-    cases_say, each, each_says, lemma_absent, lemma_there, lemma_read_term, open_json, says, says_function,
-    says_term, call_json, terms_say,
+    call_json, cases_say, each, each_says, lemma_absent, lemma_read_term, lemma_there, open_json,
+    says, says_function, says_term, terms_say,
 };
 use crate::told::rows::reads_row;
-use crate::told::{gives, lemma_all_tells, lemma_each, lemma_present_tells, there, tells};
+use crate::told::{gives, lemma_all_tells, lemma_each, lemma_present_tells, tells, there};
 
 /// The names of keys and of functions, letter by letter.
 macro_rules! letters {
@@ -481,7 +481,8 @@ proof fn lemma_reads_whole(
                 means::Term::Field(names[i], None),
                 means::Choice::Set(false),
             ),
-        forall|i: int| 0 <= i < names.len() ==> #[trigger] xs[i] == means::Term::Field(names[i], None),
+        forall|i: int| 0 <= i < names.len() ==> #[trigger] xs[i]
+            == means::Term::Field(names[i], None),
         x matches means::Term::Choose(cases, other) && other is None && cases == seq![
             (means::Predicate::All(tests), means::Term::Call(means::Function::List, xs, false)),
         ],
@@ -521,7 +522,8 @@ proof fn lemma_whole_at(
                 means::Term::Field(names[i], None),
                 means::Choice::Set(false),
             ),
-        forall|i: int| 0 <= i < names.len() ==> #[trigger] xs[i] == means::Term::Field(names[i], None),
+        forall|i: int| 0 <= i < names.len() ==> #[trigger] xs[i]
+            == means::Term::Field(names[i], None),
     ensures
         ({
             let values = under_names(names, at.row);
@@ -575,7 +577,8 @@ proof fn lemma_whole_at(
             lemma_column_here(w, names[i], here);
             assert(xs[i] == means::Term::Field(names[i], None));
         }
-        assert forall|i: int| 0 <= i < values.len() implies !((#[trigger] values[i]) is Missing) by {
+        assert forall|i: int| 0 <= i < values.len() implies !((#[trigger] values[i])
+            is Missing) by {
             assert(there(values[i]));
         }
         lemma_list_of(w, xs, values, here);
@@ -598,7 +601,10 @@ pub proof fn lemma_whole_reads(
                 ps,
             ) && other is None),
         forall|p: means::Predicate| #[trigger]
-            says(when.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(tests, ps)),
+            says(when.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                tests,
+                ps,
+            )),
         forall|x: means::Term| #[trigger]
             says_term(then.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
                 each(columns),
@@ -1075,7 +1081,13 @@ pub open spec fn texts_of(of: Seq<String>) -> Seq<Text> {
 
 /// Whether the aggregate with number `n`, counted from 0, is the one of reading `i` at place `k`,
 /// under its name.
-pub open spec fn is_made(counts: Seq<Vec<Agg>>, aggs: Seq<formal::Json>, i: int, k: int, n: int) -> bool {
+pub open spec fn is_made(
+    counts: Seq<Vec<Agg>>,
+    aggs: Seq<formal::Json>,
+    i: int,
+    k: int,
+    n: int,
+) -> bool {
     &&& 0 <= i < counts.len()
     &&& 0 <= k < counts[i]@.len()
     &&& 0 <= n < aggs.len()

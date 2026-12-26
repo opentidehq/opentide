@@ -23,19 +23,26 @@ use crate::form::{
 use crate::made::says_plan;
 use crate::words::{Edges, Method};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::duration_text;
 #[cfg(verus_keep_ghost)]
 use rows::{Says, distinct_plan, drafts_are, plan_of, says_reading};
 
+#[cfg(verus_keep_ghost)]
+#[path = "windows_plan.rs"]
+mod drafted;
+#[cfg(verus_keep_ghost)]
+#[path = "windows_frames.rs"]
+mod frames;
 #[cfg(verus_keep_ghost)]
 #[path = "windows_rows.rs"]
 mod rows;
 #[cfg(verus_keep_ghost)]
 #[path = "windows_numbers.rs"]
 mod totals;
-#[cfg(verus_keep_ghost)]
-#[path = "windows_frames.rs"]
-mod frames;
 
 /// The time of the first event in the time frame of a grid.
 #[verus_verify]
@@ -105,8 +112,10 @@ impl Whole<'_> {
             single(Agg::Distinct(of))
         } else if self.kind == "value_count" {
             distinct(fields)?
-        } else if self.kind == "value_sum" || self.kind == "value_avg" || self.kind
-            == "value_percentile" || self.kind == "value_median"
+        } else if self.kind == "value_sum"
+            || self.kind == "value_avg"
+            || self.kind == "value_percentile"
+            || self.kind == "value_median"
         {
             self.number(fields)?
         } else {
@@ -186,62 +195,276 @@ impl Whole<'_> {
 
     /// The aggregates over the time frame that ends at each event, and over the one of a grid that
     /// it lies in.
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     #[verus_spec(r =>
         ensures
             r.counts@.len() == counts@.len(),
+            forall|rules: Rules, p: means::Plan|
+                #[trigger] is_whole(*self, rules) && #[trigger] says_plan(r.plan.formal(), p)
+                    && can_count(*self.of, self.nested) && drafts_are(counts@, plan_of(*self.of))
+                    ==> exists|q: means::Plan| #[trigger] says_plan(input.formal(), q)
+                        && gives_numbers(rules, *self.of, self.inner, q, p, names_of(r.counts@)),
     )]
     fn windows(&self, input: Plan, counts: Vec<Vec<Agg>>) -> Rows {
+        proof_decl! {
+            let ghost given = counts@;
+            let ghost source = input.formal();
+            let ghost length = self.within.0 as int;
+        }
         let (names, mut aggs) = named(counts);
         let mut fixed = on_grid(&aggs);
+        proof_decl! {
+            let ghost made = rows::formals(aggs@);
+            let ghost renamed = rows::formals(fixed@);
+            let ghost mut least1 = Agg::Rows;
+            let ghost mut least2 = Agg::Rows;
+        }
+        proof! {
+            assert forall|n: int| 0 <= n < made.len() implies crate::made::put_in(
+                made[n],
+                "name"@,
+                formal::Json::Str(rows::fixed_name(n + 1)),
+                #[trigger] renamed[n],
+            ) by {
+                assert(renamed[n] == fixed@[n].formal());
+            }
+        }
         if self.inner {
-            aggs.push(Aggregate::new(FIRST, Agg::Min(self.when())));
-            fixed.push(Aggregate::new(FIRST_FIXED, Agg::Min(self.when())));
+            let one = Agg::Min(self.when());
+            let two = Agg::Min(self.when());
+            proof! {
+                least1 = one;
+                least2 = two;
+            }
+            aggs.push(Aggregate::new(FIRST, one));
+            fixed.push(Aggregate::new(FIRST_FIXED, two));
+        }
+        proof_decl! {
+            let ghost aggs1 = rows::formals(aggs@);
+            let ghost aggs2 = rows::formals(fixed@);
+            let ghost (list1, list2) = (aggs@, fixed@);
+        }
+        proof! {
+            assert forall|n: int| 0 <= n < made.len() implies #[trigger] aggs1[n] == made[n] by {}
+            assert forall|n: int| 0 <= n < made.len() implies crate::made::put_in(
+                made[n],
+                "name"@,
+                formal::Json::Str(rows::fixed_name(n + 1)),
+                #[trigger] aggs2[n],
+            ) by {
+                assert(aggs2[n] == renamed[n]);
+            }
         }
         let mut from = "-".to_owned();
         from.push_str(&self.within.text());
-        let edges = object(vec![
-            ("span", list(vec![text(&from), text("0s")])),
-            ("of", self.when().json()),
-            (
-                "edges",
-                Choice::open(&unknown("edge"), Edges::Closed, Edges::LeftOpen).json(),
-            ),
-        ]);
+        let start = text(&from);
+        let stop = text("0s");
+        proof_decl! { let ghost (a, b) = (start, stop); }
+        let both_ends = vec![start, stop];
+        proof! { assert(both_ends@ =~= seq![a, b]); }
+        let reaching = list(both_ends);
+        let time = self.when();
+        let edge = Choice::open(&unknown("edge"), Edges::Closed, Edges::LeftOpen);
+        proof_decl! { let ghost (when_j, edge_j) = (time.formal(), edge.formal()); }
+        let of = time.json();
+        let kept = edge.json();
+        proof_decl! { let ghost (c, d, e) = (reaching, of, kept); }
+        let members = vec![("span", reaching), ("of", of), ("edges", kept)];
+        proof! { assert(members@ =~= seq![("span", c), ("of", d), ("edges", e)]); }
+        let edges = object(members);
+        proof_decl! { let ghost edges_j = edges.formal(); }
+        proof! {
+            let dt = duration_text(length);
+            reveal_strlit("-");
+            assert(from@ == "-"@ + dt);
+            assert(edges_j->Object_0 =~= drafted::edges_json(dt, when_j, edge_j)->Object_0) by {
+                assert(c.formal()->List_0 =~= seq![
+                    formal::Json::Str("-"@ + dt),
+                    formal::Json::Str("0s"@),
+                ]);
+            }
+            assert(drafted::is_edge(edge_j));
+        }
         let keys = self.keys();
         let by_keys = key_terms(&keys);
         let mut binned = key_terms(&keys);
-        let width = vec![("width", self.within.json())];
-        binned.push(Term::call_with("bin", vec![self.when()], width));
-        let sliding = input
-            .window(
-                Keys::by(by_keys, missing_key()),
-                Order(Vec::new()),
-                Frame::All,
-                aggs,
-            )
-            .with("frame", edges);
-        let both = sliding.window(
-            Keys::by(binned, missing_key()),
-            Order(Vec::new()),
-            Frame::All,
-            fixed,
-        );
+        proof_decl! {
+            let ghost keys_j = by_keys@.map_values(|t: Term| t.formal());
+            let ghost again_j = binned@.map_values(|t: Term| t.formal());
+            let ghost (first_keys, then_keys) = (by_keys@, binned@);
+        }
+        let of_bin = self.when();
+        proof_decl! { let ghost binned_j = of_bin.formal(); }
+        let length_json = self.within.json();
+        proof_decl! { let ghost w_json = length_json; }
+        let width = vec![("width", length_json)];
+        proof! { assert(width@ =~= seq![("width", w_json)]); }
+        let argument = vec![of_bin];
+        proof_decl! { let ghost arguments = argument@; }
+        let bin = Term::call_with("bin", argument, width);
+        proof_decl! { let ghost bin_j = bin.formal(); }
+        proof! {
+            assert(arguments.map_values(|t: Term| t.formal()) =~= seq![binned_j]);
+            let drafted_bin = drafted::bin_json(binned_j, duration_text(length));
+            assert(bin_j->Object_0 =~= drafted_bin->Object_0);
+        }
+        binned.push(bin);
+        proof! {
+            assert(binned@.map_values(|t: Term| t.formal()) =~= again_j.push(bin_j));
+        }
+        let missing = missing_key();
+        let missed = missing_key();
+        let order = Order(Vec::new());
+        let again = Order(Vec::new());
+        proof_decl! {
+            let ghost (missing_j, missed_j) = (missing.formal(), missed.formal());
+            let ghost unordered = order;
+        }
+        proof! {
+            assert(again.formal()->List_0 =~= order.formal()->List_0);
+        }
+        let first_window = input.window(Keys::by(by_keys, missing), order, Frame::All, aggs);
+        proof_decl! { let ghost w1 = first_window.formal(); }
+        let sliding = first_window.with("frame", edges);
+        proof_decl! { let ghost sliding_j = sliding.formal(); }
+        let both = sliding.window(Keys::by(binned, missed), again, Frame::All, fixed);
+        proof_decl! { let ghost grid_j = both.formal(); }
+        proof! {
+            let beside = if keys@.len() == 0 {
+                None
+            } else {
+                Some(missing_j)
+            };
+            assert(crate::made::each(list1)->List_0 =~= aggs1);
+            assert(crate::made::each(list2)->List_0 =~= aggs2);
+            assert(crate::made::each(first_keys)->List_0 =~= keys_j);
+            drafted::lemma_window_has(
+                w1,
+                source,
+                keys_j,
+                beside,
+                unordered.formal(),
+                Frame::All.formal(),
+                aggs1,
+            );
+            drafted::lemma_framed(
+                w1,
+                sliding_j,
+                source,
+                keys_j,
+                beside,
+                unordered.formal(),
+                Frame::All.formal(),
+                aggs1,
+                edges_j,
+            );
+            assert(crate::made::each(then_keys.push(bin))->List_0 =~= again_j.push(bin_j));
+            drafted::lemma_window_has(
+                grid_j,
+                sliding_j,
+                again_j.push(bin_j),
+                Some(missed_j),
+                unordered.formal(),
+                Frame::All.formal(),
+                aggs2,
+            );
+        }
+        proof_decl! {
+            let ghost mut first_j = formal::Json::Null;
+            let ghost mut fixed_j = formal::Json::Null;
+            let ghost mut chosen_j = formal::Json::Null;
+            let ghost mut last_j = formal::Json::Null;
+        }
         let plan = if self.inner {
             // The first of those that were counted, in the time frame that the product has.
             let sliding = Term::field(FIRST, None);
             let gridded = Term::field(FIRST_FIXED, None);
+            proof! {
+                first_j = sliding.formal();
+                fixed_j = gridded.formal();
+            }
             let first = Term::open(&unknown("time_frame"), sliding, gridded);
-            both.map(vec![
-                (FIRST.to_owned(), first),
-                (LAST.to_owned(), self.when()),
-            ])
+            let last = self.when();
+            proof! {
+                chosen_j = first.formal();
+                last_j = last.formal();
+            }
+            let set = vec![(FIRST.to_owned(), first), (LAST.to_owned(), last)];
+            proof! {
+                assert(crate::made::each_pair(set@)->List_0 =~= seq![
+                    formal::Json::List(seq![formal::Json::Str("sigma::first"@), chosen_j]),
+                    formal::Json::List(seq![formal::Json::Str("sigma::last"@), last_j]),
+                ]);
+            }
+            both.map(set)
         } else {
             both
         };
-        Rows {
+        proof_decl! {
+            let ghost drafts = drafted::Drafts {
+                input: source,
+                sliding: sliding_j,
+                grid: grid_j,
+                plan: plan.formal(),
+                keys: keys_j,
+                again: again_j,
+                missing: missing_j,
+                missed: missed_j,
+                order: unordered,
+                time: when_j,
+                edges: edge_j,
+                bin: bin_j,
+                binned: binned_j,
+                made,
+                aggs1,
+                aggs2,
+                first: first_j,
+                fixed: fixed_j,
+                chosen: chosen_j,
+                last: last_j,
+                least1,
+                least2,
+            };
+        }
+        let rows = Rows {
             plan,
             counts: names,
+        };
+        proof! {
+            assert(drafted::windows_drafted(drafts, keys@, self.nested, length));
+            assert(drafted::aggs_drafted(drafts, given, self.inner, self.nested));
+            assert(drafted::map_drafted(drafts, self.inner, self.nested));
+            assert forall|rules: Rules, p: means::Plan|
+                #[trigger] is_whole(*self, rules) && #[trigger] says_plan(rows.plan.formal(), p)
+                    && can_count(*self.of, self.nested) && drafts_are(given, plan_of(*self.of))
+                implies exists|q: means::Plan| #[trigger] says_plan(source, q) && gives_numbers(
+                    rules,
+                    *self.of,
+                    self.inner,
+                    q,
+                    p,
+                    names_of(rows.counts@),
+                ) by {
+                let of = *self.of;
+                assert(super::super::correlated::span(of) == Some(length));
+                assert(0 < length <= i64::MAX) by {
+                    drafted::lemma_span(of);
+                }
+                drafted::lemma_plan(
+                    rules,
+                    *self.of,
+                    self.inner,
+                    self.nested,
+                    keys@,
+                    length,
+                    given,
+                    names_of(rows.counts@),
+                    drafts,
+                    p,
+                );
+            }
         }
+        rows
     }
 }
 
@@ -353,7 +576,9 @@ fn all_there(fields: &[Word]) -> Term {
     ))]
     while i < fields.len() {
         let present = Predicate::present(column_of(&fields[i]));
-        proof! { assert(rows::is_present(present.formal(), value_column(fields@[i as int].text@))); }
+        proof! {
+            assert(rows::is_present(present.formal(), value_column(fields@[i as int].text@)));
+        }
         there.push(present);
         values.push(column_of(&fields[i]));
         i += 1;
@@ -400,7 +625,9 @@ fn all_marked(fields: &[Word]) -> Term {
         proof! { assert(first@ =~= seq![c, d]); }
         let one = Term::call("coalesce", first);
         proof! {
-            rows::lemma_marked_term(one.formal(), a, b, c, d, value_column(fields@[i as int].text@));
+            rows::lemma_marked_term(one.formal(), a, b, c, d, value_column(
+                fields@[i as int].text@,
+            ));
         }
         marked.push(one);
         i += 1;
@@ -457,7 +684,8 @@ fn named(counts: Vec<Vec<Agg>>) -> (Vec<Vec<String>>, Vec<Aggregate>) {
             of.push(name);
             proof! {
                 assert(rows::formals(aggs@) =~= before.0.push(made));
-                assert(rows::texts_of(of@) =~= before.1.push(rows::count_name(before.0.len() + 1int)));
+                let next = rows::count_name(before.0.len() + 1int);
+                assert(rows::texts_of(of@) =~= before.1.push(next));
                 rows::lemma_named_one(given, names_of(names@), n, k, before.1, before.0);
             }
         }
@@ -558,7 +786,9 @@ fn key_terms(keys: &[&Word]) -> Vec<Term> {
     ))]
     while i < keys.len() {
         let of = Term::field(&by(&keys[i].text), None);
-        proof! { assert(rows::is_column(of.formal(), super::says::by_column(keys@[i as int].text@))); }
+        proof! {
+            assert(rows::is_column(of.formal(), super::says::by_column(keys@[i as int].text@)));
+        }
         all.push(of);
         i += 1;
     }

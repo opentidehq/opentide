@@ -6,8 +6,8 @@ use opentide_semantics::env::Env;
 use opentide_semantics::module as means;
 use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 use opentide_semantics::value::{
-    Order, Record, Text, Value, below, column, holds, in_order, key, keys, one, over, place,
-    texts, value_at, with,
+    Order, Record, Text, Value, below, column, holds, in_order, key, keys, one, over, place, texts,
+    value_at, with,
 };
 use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
@@ -92,7 +92,8 @@ pub proof fn lemma_in_order_with(r: Record, name: Text, v: Value)
                         lemma_with(rest, name, v, c);
                         if c != name {
                             lemma_listed(rest, c);
-                            let q = choose|q: int| 0 <= q < rest.len() && (#[trigger] rest[q]).0 == c;
+                            let q = choose|q: int|
+                                0 <= q < rest.len() && (#[trigger] rest[q]).0 == c;
                             assert(rest[q] == r[q]);
                             assert(texts(r[q].0, r[r.len() - 1].0) is Before);
                         }
@@ -272,7 +273,7 @@ pub proof fn lemma_kept_field(name: Text)
             letters!["sigma::"];
             assert(f =~= name.subrange(0, f.len() as int));
             assert("sigma::"@ =~= name.subrange(0, 7)) by {
-                assert forall|i: int| 0 <= i < 7 implies "sigma::"@[i] == name[i] by {
+                assert forall|i: int| 0 <= i < 7 implies "sigma::"@[i] == #[trigger] name[i] by {
                     assert(f.take(7)[i] == f[i]);
                 }
             }
@@ -308,7 +309,9 @@ pub proof fn lemma_fresh_names(n: int)
         fresh("sigma::first::fixed"@),
         fresh("sigma::last"@),
 {
-    letters!["sigma::" "sigma::count::" "::fixed" "sigma::first" "sigma::first::fixed" "sigma::last"];
+    letters![
+        "sigma::" "sigma::count::" "::fixed" "sigma::first" "sigma::first::fixed" "sigma::last"
+    ];
     assert(count_name(n).take(7) =~= "sigma::"@);
     assert(fixed_name(n).take(7) =~= "sigma::"@);
     assert("sigma::first"@.take(7) =~= "sigma::"@);
@@ -536,7 +539,9 @@ proof fn lemma_placed(of: Seq<Value>, x: Value, by: spec_fn(Value, Value) -> Ord
     if of.len() > 0 && by(of.last(), x) is After {
         let rest = of.drop_last();
         lemma_placed(rest, x, by);
-        if (forall|i: int| 0 <= i < of.len() ==> plain_number(#[trigger] of[i])) && plain_number(x) {
+        if (forall|i: int| 0 <= i < of.len() ==> plain_number(#[trigger] of[i]))
+            && plain_number(x)
+        {
             assert forall|i: int| 0 <= i < rest.len() implies plain_number(#[trigger] rest[i]) by {
                 assert(rest[i] == of[i]);
             }
@@ -613,9 +618,8 @@ pub proof fn lemma_first_of(of: Seq<Value>)
             let least = opentide_semantics::function::extreme(of, false);
             &&& exists|i: int| 0 <= i < of.len() && #[trigger] of[i] == least
             &&& forall|i: int|
-                0 <= i < of.len() ==> ((#[trigger] of[i]) matches Value::Time(t) && least matches Value::Time(
-                    first,
-                ) && first <= t)
+                0 <= i < of.len() ==> ((#[trigger] of[i]) matches Value::Time(t)
+                    && least matches Value::Time(first) && first <= t)
         }),
     decreases of.len(),
 {

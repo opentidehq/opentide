@@ -563,7 +563,8 @@ proof fn lemma_gridded(
     if once.len() == 0 {
         if of.group_by@.len() > 0 {
             let k = choose|k: int|
-                0 <= k < once.len() && (#[trigger] once[k]).text@ == (#[trigger] of.group_by@[0]).text@;
+                0 <= k < once.len() && (#[trigger] once[k]).text@
+                    == (#[trigger] of.group_by@[0]).text@;
         }
         assert(vj =~= Seq::<Value>::empty());
         assert(ones(vj) =~= vj);
@@ -1157,7 +1158,9 @@ proof fn lemma_untouched(
         seen(over(row, set_of(w, aggs, reads, rows, order)), name) == seen(row, name),
 {
     let cols = set_of(w, aggs, reads, rows, order);
-    assert forall|n: int| 0 <= n < cols.len() implies !(#[trigger] cols[n]).0.is_prefix_of(name) by {
+    assert forall|n: int| 0 <= n < cols.len() implies !(#[trigger] cols[n]).0.is_prefix_of(
+        name,
+    ) by {
         assert(cols[n].0 == aggs[n].name);
     }
     lemma_seen_kept(row, cols, name);
@@ -1172,7 +1175,9 @@ proof fn lemma_apart(both: Both, n: int)
         0 <= n,
     ensures
         forall|x: int|
-            0 <= x < both.a2.len() ==> !(#[trigger] both.a2[x]).name.is_prefix_of(count_name(n + 1)),
+            0 <= x < both.a2.len() ==> !(#[trigger] both.a2[x]).name.is_prefix_of(
+                count_name(n + 1),
+            ),
         forall|x: int|
             0 <= x < both.a2.len() ==> !(#[trigger] both.a2[x]).name.is_prefix_of("sigma::first"@),
 {
@@ -1250,7 +1255,10 @@ proof fn lemma_least_time(
         }),
 {
     let every = every_of(Says::Column(time_column(rules, of)), rows, order);
-    assert forall|t: int| 0 <= t < order.len() implies #[trigger] every[t] == when(e, hits[order[t]])
+    assert forall|t: int| 0 <= t < order.len() implies #[trigger] every[t] == when(
+        e,
+        hits[order[t]],
+    )
         && every[t] is Time by {
         lemma_when(e, rules, of, hits, rows, order[t], s);
     }
@@ -1806,7 +1814,8 @@ proof fn lemma_row(
         assert(hits.len() == rows.len()) by {
             reveal(all_prepared);
         }
-        assert forall|t: int| 0 <= t < order.len() implies 0 <= #[trigger] order[t] < rows.len() by {
+        assert forall|t: int| 0 <= t < order.len() implies 0 <= #[trigger] order[t]
+            < rows.len() by {
             assert(order.contains(order[t]));
             assert(counted_for(e, rules, of, hits, i, order[t]));
         }
@@ -2273,6 +2282,63 @@ proof fn lemma_count_letter(n: int)
     letters!["sigma::count::" "::fixed"];
 }
 
+/// The map leaves the fields of a row, and its columns in their order.
+proof fn lemma_marked_fields(e: Env, tc: Text, before: Record, row: Record)
+    requires
+        opentide_semantics::value::in_order(row),
+        forall|name: Text| kept(name) ==> #[trigger] seen(row, name) == seen(before, name),
+    ensures
+        opentide_semantics::value::in_order(over(row, marks(e, tc, row))),
+        same_fields(before, over(row, marks(e, tc, row))),
+{
+    let cols = marks(e, tc, row);
+    let row3 = over(row, cols);
+    lemma_marks(e, tc, row);
+    lemma_in_order_over(row, cols);
+    assert forall|name: Text| !super::super::says::is_own(name) implies #[trigger] seen(
+        before,
+        name,
+    ) == seen(row3, name) by {
+        lemma_kept_field(name);
+        lemma_fresh_names(0);
+        assert forall|n: int| 0 <= n < cols.len() implies !(#[trigger] cols[n]).0.is_prefix_of(
+            name,
+        ) by {
+            assert(fresh(cols[n].0));
+        }
+        lemma_seen_kept(row, cols, name);
+        assert(seen(row, name) == seen(before, name));
+    }
+}
+
+/// The map leaves the parts of a key.
+proof fn lemma_marked_key(e: Env, tc: Text, before: Record, row: Record, field: Text)
+    requires
+        forall|name: Text| kept(name) ==> #[trigger] seen(row, name) == seen(before, name),
+    ensures
+        seen(over(row, marks(e, tc, row)), by_column(field)) == seen(before, by_column(field)),
+{
+    letters!["sigma::by::"];
+    lemma_marks(e, tc, row);
+    lemma_kept_own(field);
+    assert(by_column(field)[7] == 'b');
+    assert(seen(row, by_column(field)) == seen(before, by_column(field)));
+}
+
+/// What the map's column of the first time says is what the window over the rows gave.
+proof fn lemma_marked_first(e: Env, tc: Text, row: Record)
+    ensures
+        seen(over(row, marks(e, tc, row)), "sigma::first"@) == seen(
+            row,
+            read_column(e, "sigma::first"@),
+        ),
+{
+    lemma_marks(e, tc, row);
+    opentide_semantics::value::lemma_one_is_settled(
+        opentide_semantics::value::column(Value::Map(row), read_column(e, "sigma::first"@)),
+    );
+}
+
 /// The map leaves the fields of a row, and its keys and times are those of the hit.
 proof fn lemma_marked_times(
     e: Env,
@@ -2299,48 +2365,35 @@ proof fn lemma_marked_times(
             &&& super::super::says::is_marked(e, rules, of, hits, i, row3)
         }),
 {
+    hide(all_prepared);
+    hide(has_numbers);
+    hide(is_first);
     let tc = time_column(rules, of);
     let row = t.row;
-    let cols = marks(e, tc, row);
-    let row3 = over(row, cols);
+    let before = rows[i].row;
+    let row3 = over(row, marks(e, tc, row));
     lemma_marks(e, tc, row);
-    lemma_in_order_over(row, cols);
-    assert(same_fields(rows[i].row, row3)) by {
-        assert forall|name: Text| !super::super::says::is_own(name) implies #[trigger] seen(
-            rows[i].row,
-            name,
-        ) == seen(row3, name) by {
-            lemma_kept_field(name);
-            lemma_fresh_names(0);
-            assert forall|n: int| 0 <= n < cols.len() implies !(
-            #[trigger] cols[n]).0.is_prefix_of(name) by {
-                assert(fresh(cols[n].0));
-            }
-            lemma_seen_kept(row, cols, name);
-            assert(seen(row, name) == seen(rows[i].row, name));
-        }
-    }
+    lemma_marked_fields(e, tc, before, row);
     assert forall|g: int| 0 <= g < of.group_by@.len() implies seen(
         row3,
         by_column((#[trigger] of.group_by@[g]).text@),
     ) == alike(e, under(rules, of, of.group_by@[g], hits[i])) by {
         let field = of.group_by@[g].text@;
-        letters!["sigma::by::"];
-        lemma_kept_own(field);
-        assert(by_column(field)[7] == 'b');
-        assert(seen(row, by_column(field)) == seen(rows[i].row, by_column(field)));
-        let h = hits[i];
+        lemma_marked_key(e, tc, before, row, field);
+        assert(seen(before, by_column(field)) == alike(
+            e,
+            under(rules, of, of.group_by@[g], hits[i]),
+        )) by {
+            reveal(all_prepared);
+            let h = hits[i];
+        }
     }
     assert(seen(row3, "sigma::last"@) == when(e, hits[i])) by {
         lemma_kept_own(Seq::empty());
-        assert(seen(row, tc) == seen(rows[i].row, tc));
+        assert(seen(row, tc) == seen(before, tc));
         lemma_when(e, rules, of, hits, rows, i, s);
     }
-    assert(seen(row3, "sigma::first"@) == seen(row, read_column(e, "sigma::first"@))) by {
-        opentide_semantics::value::lemma_one_is_settled(
-            opentide_semantics::value::column(Value::Map(row), read_column(e, "sigma::first"@)),
-        );
-    }
+    lemma_marked_first(e, tc, row);
 }
 
 /// The map over them gives the times of the first and the last event.
