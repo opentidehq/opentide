@@ -1975,8 +1975,8 @@ fn a_group_is_a_table_or_a_value() {
         ("f(((a) | count), 1)", 2, ok),
         ("f(1, ((['a b']) | count))", 2, ok),
         // Still being typed: a pipe after the name makes the group a table.
-        ("f((T | ", 1, Some((7, "expected an operator"))),
-        ("f(((T) | ", 2, Some((9, "expected an operator"))),
+        ("f((T | ", 1, Some((6, "expected an operator"))),
+        ("f(((T) | ", 2, Some((8, "expected an operator"))),
         ("f((T | count))", 1, ok),
         ("f((print 1))", 1, ok),
     ] {
