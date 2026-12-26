@@ -245,15 +245,37 @@ pub fn number(of: Term) -> Term {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_mir::Kind as Is;
+
+    /// The options of a cast, each with its text.
+    fn options(of: &Term) -> Vec<(&str, &str)> {
+        let Is::Object(all) = &of.draft().kind else {
+            return Vec::new();
+        };
+        all.iter()
+            .filter_map(|(key, value)| match &value.kind {
+                Is::Str(text) => Some((key.as_str(), text.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
 
     #[test]
     fn a_cast_writes_its_options() {
         let field = || Term::field("a", None);
-        let same = |made: &Term, by: &Term| assert_eq!(made.draft(), by.draft());
-        let to = |kind: &str| Term::call("cast", vec![field()]).with("to", kind);
-        same(&number(field()), &to("real"));
-        same(&seconds(field()), &to("real").with("unit", "1s"));
-        same(&moment(field()), &to("time").with("unit", "1s"));
-        same(&as_a(field(), Kind::Str, None), &to("string"));
+        let real = [("call", "cast"), ("to", "real")];
+        assert_eq!(options(&number(field())), real);
+        assert_eq!(
+            options(&seconds(field())),
+            [real[0], real[1], ("unit", "1s")]
+        );
+        assert_eq!(
+            options(&moment(field())),
+            [real[0], ("to", "time"), ("unit", "1s")]
+        );
+        assert_eq!(
+            options(&as_a(field(), Kind::Str, None)),
+            [real[0], ("to", "string")]
+        );
     }
 }

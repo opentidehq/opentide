@@ -12,7 +12,7 @@ use super::table::Column;
 #[verus_verify]
 pub struct Columns {
     /// What is known of each.
-    of: StringHashMap<Column>,
+    of: Box<StringHashMap<Column>>,
     /// Their names, in the order of their bytes.
     names: Vec<String>,
 }
@@ -35,12 +35,12 @@ spec fn agree(of: StringHashMap<Column>, names: Seq<String>) -> bool {
 impl Columns {
     #[verifier::type_invariant]
     spec fn is_whole(self) -> bool {
-        agree(self.of, self.names@)
+        agree(*self.of, self.names@)
     }
 
     /// What is known of each column, by its name in the search.
     pub closed spec fn known(self) -> Map<Seq<char>, Column> {
-        self.of@
+        (*self.of)@
     }
 }
 
@@ -158,7 +158,7 @@ impl Columns {
     )]
     pub(super) fn new() -> Self {
         Self {
-            of: StringHashMap::new(),
+            of: Box::new(StringHashMap::new()),
             names: Vec::new(),
         }
     }
@@ -204,7 +204,7 @@ impl Columns {
     )]
     pub(super) fn insert(&mut self, name: &str, column: Column) {
         let mut whole = Self {
-            of: StringHashMap::new(),
+            of: Box::new(StringHashMap::new()),
             names: Vec::new(),
         };
         std::mem::swap(self, &mut whole);
@@ -230,7 +230,7 @@ impl Columns {
     )]
     pub(super) fn remove(&mut self, name: &str) {
         let mut whole = Self {
-            of: StringHashMap::new(),
+            of: Box::new(StringHashMap::new()),
             names: Vec::new(),
         };
         std::mem::swap(self, &mut whole);
@@ -255,14 +255,11 @@ impl Columns {
                 assert(texts_of(names@) =~= texts_of(was).remove(at as int));
                 assert(texts_of(was)[at as int] == name@);
             }
-        } else {
-            proof! {
-                assert(!texts_of(was).contains(name@)) by {
-                    if texts_of(was).contains(name@) {
-                        let k = choose|k: int| 0 <= k < was.len() && texts_of(was)[k] == name@;
-                        assert(was[k]@ == name@);
-                    }
-                }
+        }
+        proof! {
+            if at == was.len() && texts_of(was).contains(name@) {
+                let k = choose|k: int| 0 <= k < was.len() && texts_of(was)[k] == name@;
+                assert(was[k]@ == name@);
             }
         }
         of.remove(name);
