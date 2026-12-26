@@ -1302,6 +1302,38 @@ pub proof fn lemma_filter(input: formal::Json, meets: formal::Json, p: means::Pl
     reveal(says_plan);
 }
 
+/// The same of a filter that says the rule asks for it.
+pub proof fn lemma_filter_by_rule(
+    input: formal::Json,
+    meets: formal::Json,
+    from: formal::Json,
+    p: means::Plan,
+)
+    requires
+        says_plan(
+            node_json("filter"@, seq![("input"@, input), ("where"@, meets), ("from"@, from)]),
+            p,
+        ),
+    ensures
+        p matches means::Plan::Filter { input: q, condition } && says_plan(input, *q) && says(
+            meets,
+            condition,
+        ),
+{
+    letters!["node" "input" "where" "from" "source" "reference" "alerts" "values" "ref" "filter"];
+    let j = node_json("filter"@, seq![("input"@, input), ("where"@, meets), ("from"@, from)]);
+    let deep = lemma_read_plan(j, p);
+    lemma_absent(j->Object_0);
+    lemma_there(j->Object_0, 0);
+    lemma_there(j->Object_0, 1);
+    lemma_there(j->Object_0, 2);
+    lemma_there(j->Object_0, 3);
+    reveal(form::plan_form);
+    reveal(form::filter_form);
+    reveal(says);
+    reveal(says_plan);
+}
+
 } // verus!
 
 verus! {
