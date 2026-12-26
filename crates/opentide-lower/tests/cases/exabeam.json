@@ -3707,7 +3707,7 @@
    "function::MAX"
   ],
   "says": "hand",
-  "source": "the guide names one unnamed column only",
+  "source": "no page says what they are called, so that no column shows them",
   "events": [
    {
     "fields": {
@@ -3754,8 +3754,10 @@
         100
        ],
        "gives": {
-        "count": 5,
-        "most": 100
+        "$names": [
+         "count",
+         "most"
+        ]
        }
       }
      ]
@@ -3763,10 +3765,7 @@
    }
   },
   "rows": [
-   {
-    "count": 5,
-    "most": 100
-   }
+   {}
   ]
  },
  {
@@ -5963,7 +5962,7 @@
    "function::RGX_EXTRACT"
   ],
   "says": "hand",
-  "source": "no page names the column of an extraction without AS",
+  "source": "no page says what it is called, so that no column shows it",
   "events": [
    {
     "fields": {
@@ -5983,7 +5982,9 @@
         "corp"
        ],
        "gives": {
-        "domain": "corp"
+        "$names": [
+         "domain"
+        ]
        }
       }
      ]
@@ -5992,8 +5993,7 @@
   },
   "rows": [
    {
-    "user": "bob@corp",
-    "domain": "corp"
+    "user": "bob@corp"
    }
   ]
  },
@@ -7160,7 +7160,39 @@
    {
     "user": "joe"
    }
-  ]
+  ],
+  "environment": {
+   "boxes": {
+    "column name": {
+     "cases": [
+      {
+       "args": [
+        1,
+        3
+       ],
+       "gives": {
+        "$names": [
+         "a",
+         "b"
+        ]
+       }
+      },
+      {
+       "args": [
+        1,
+        4
+       ],
+       "gives": {
+        "$names": [
+         "a",
+         "b"
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
  },
  {
   "name": "a_distinct_of_an_extraction_without_a_name_is_a_box",

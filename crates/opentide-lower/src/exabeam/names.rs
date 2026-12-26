@@ -479,6 +479,10 @@ pub fn selected(shown: &Shown, columns: &[Selected], carried: bool) -> Shown {
             lemma_asked(*shown);
             lemma_shown_step(asked_of(*shown), columns@, i as int);
         }
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            expect(clippy::collapsible_if, reason = "Verus takes no let-chains")
+        )]
         if let Some(name) = name_of(shown, columns, i) {
             if last_named(&listed, &name).is_none() {
                 let holds = holds_of(shown, &columns[i]);

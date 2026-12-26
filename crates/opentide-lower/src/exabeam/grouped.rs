@@ -290,6 +290,10 @@ impl Lower<'_, '_> {
             all_keys(asked_shown(*self.shown), sorts(keys@), columns@)
                 ==> is_listed(asked_shown(*self.shown), sorts(keys@), columns@, columns@.len() as int, listed_names(r.out@)),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
     fn parts(&self, columns: &[Selected], keys: &[Column], at: ByteSpan) -> Parts {
         let mut parts = Parts {
             out: Vec::new(),
