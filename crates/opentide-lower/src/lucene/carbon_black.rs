@@ -14,7 +14,6 @@ use vstd::prelude::*;
 use super::meaning::{self, Asked, end_of, value_of};
 use super::{
     Ending, Field, Kept, Lower, anything, empty, from_low, pattern, plainly_read, to_high, unknown,
-    written,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Holds, ends_as};
@@ -23,7 +22,11 @@ use crate::form::{Predicate, Term};
 use crate::index::Order;
 use crate::kuery::{has_char, odd_network, same};
 #[cfg(verus_keep_ghost)]
-use crate::told::second;
+use crate::told::{second, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 use crate::words::Case;
 
 /// The type the vendor gives a field.
@@ -200,7 +203,33 @@ impl Lower<'_, '_> {
             }
             _ => {}
         }
-        self.asked(":", field, &written(query))
+        self.searched(field, query)
+    }
+
+    /// The search is asked a clause whole.
+    #[verus_spec(r =>
+        requires
+            self.reaches(field.of, field.name@),
+        ensures
+            self.right(r, |q: Asked| meaning::product_says(q, ":"@, meaning::with_query(seq![value_of(q, field.name@)], *query))),
+    )]
+    fn searched(&self, field: &Field, query: &Query) -> Predicate {
+        let own = field.of.again();
+        let before = vec![own];
+        proof_decl! {
+            let ghost given = before@;
+            let ghost values = |q: Asked| seq![value_of(q, field.name@)];
+        }
+        let r = self.asked_whole(":", before, query);
+        proof! {
+            assert(self.shows(given, values)) by {
+                assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies worth(w, own, at, value_of(q, field.name@)) by {
+                    assert(worth(w, field.of, at, value_of(q, field.name@)));
+                }
+            }
+            assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::product_says(q, ":"@, meaning::with_query(seq![value_of(q, field.name@)], *query))) by {}
+        }
+        r
     }
 
     /// Whether a field has the value that a text is.
@@ -222,13 +251,13 @@ impl Lower<'_, '_> {
             self.reaches(field.of, field.name@),
             self.right(whole, is),
         ensures
-            self.right(r, |q: Asked| if second(q.env, meaning::undecided("words"@, field.name@)) { meaning::boxed(q, ":"@, value_of(q, field.name@), meaning::written(*query)) } else { is(q) }),
+            self.right(r, |q: Asked| if second(q.env, meaning::undecided("words"@, field.name@)) { meaning::product_says(q, ":"@, meaning::with_query(seq![value_of(q, field.name@)], *query)) } else { is(q) }),
     )]
     fn perhaps(&self, field: &Field, query: &Query, whole: Predicate) -> Predicate {
         let why = unknown(self.dialect, "words", &field.name);
-        let asked = self.asked(":", field, &written(query));
+        let asked = self.searched(field, query);
         let r = Predicate::open(&why, whole, asked);
-        proof! { self.lemma_open(r, why, whole, asked, is, |q: Asked| meaning::boxed(q, ":"@, value_of(q, field.name@), meaning::written(*query))); }
+        proof! { self.lemma_open(r, why, whole, asked, is, |q: Asked| meaning::product_says(q, ":"@, meaning::with_query(seq![value_of(q, field.name@)], *query))); }
         r
     }
 }

@@ -85,7 +85,7 @@ pub open spec fn said(q: Asked, part: Part, top: bool) -> Option<bool>
     match part.says {
         Says::Asks(name, query) => clause(q, name, query),
         Says::List { of, mixed } => if unstated(q.dialect, of@, mixed, top) {
-            Some(product_says(q, "AND, OR"@, seq![every_value(q.row)]))
+            Some(product_says(q, "AND, OR"@, seq![every_value(q.row), list_shown(part)]))
         } else if forall|i: int|
             0 <= i < of@.len() ==> said(q, (#[trigger] of@[i]).part, false) is None {
             None
@@ -334,7 +334,7 @@ pub open spec fn asks(q: Asked, name: Option<Name>, query: Query) -> bool {
     match name {
         Some(name) if name.text@ != "*"@ => if name.pattern || name.text@.len() == 0 {
             // "A name with a `*`": a box.
-            product_says(q, "fields"@, seq![Value::Str(name.text@), Value::Str(written(query))])
+            product_says(q, "fields"@, with_query(seq![Value::Str(name.text@)], query))
         } else if q.dialect is CarbonBlack {
             process(q, name.text@, query)
         } else if name.text@ == "_exists_"@ {
@@ -347,7 +347,7 @@ pub open spec fn asks(q: Asked, name: Option<Name>, query: Query) -> bool {
         _ => anything(query) || product_says(
             q,
             "multi_match"@,
-            seq![every_value(q.row), Value::Str(written(query))],
+            with_query(seq![every_value(q.row)], query),
         ),
     }
 }
@@ -373,7 +373,7 @@ pub open spec fn exists_for(q: Asked, query: Query) -> bool {
                 there(v)
             }
         },
-        _ => product_says(q, "_exists_"@, seq![Value::Str(written(query))]),
+        _ => product_says(q, "_exists_"@, with_query(Seq::empty(), query)),
     }
 }
 
@@ -413,14 +413,33 @@ pub open spec fn texted(
         Some((order, end)) if bare(quoted, near) => sided(q, name, v, how, order, end),
         _ => match near {
             Some(distance) if !quoted => fuzzy(q, v, how, text, distance@),
-            _ => equals(q, v, how, text, quoted, far(near)),
+            _ => equals(q, v, how, text, quoted, near),
         },
     }
 }
 
+/// What the product is asked whole with a distance: a field, a text and the
+/// distance.
+pub open spec fn near_to(q: Asked, name: Text, v: Value, text: Text, distance: Text) -> bool {
+    product_says(q, name, seq![v, Value::Str(text), Value::Str(distance)])
+}
+
 /// The values within a distance of a text: the product's to say.
 pub open spec fn in_distance(q: Asked, v: Value, text: Text, distance: Text) -> bool {
-    product_says(q, "fuzzy"@, seq![v, Value::Str(text), Value::Str(distance)])
+    near_to(q, "fuzzy"@, v, text, distance)
+}
+
+/// The distance that a query writes: `0` where it writes none.
+pub open spec fn distance_of(near: Option<String>) -> Text {
+    match near {
+        Some(distance) => distance@,
+        None => "0"@,
+    }
+}
+
+/// A phrase that only the product can say.
+pub open spec fn phrased(q: Asked, v: Value, text: Text, near: Option<String>) -> bool {
+    near_to(q, "match_phrase"@, v, text, distance_of(near))
 }
 
 /// `field:text~distance`: "without quotes a fuzzy query, also `~0`".
@@ -499,13 +518,13 @@ pub open spec fn equals(
     how: Kept,
     text: Text,
     quoted: bool,
-    far: bool,
+    near: Option<String>,
 ) -> bool {
     match how {
         // "After a phrase the distance is one of words, and nothing for a field that
         // keeps its values whole."
-        Kept::Words => if far && !word_or_none(text) {
-            boxed(q, "match_phrase"@, v, text)
+        Kept::Words => if far(near) && !word_or_none(text) || quoted && words_of(text) is None {
+            phrased(q, v, text, near)
         } else {
             worded(q.env, q.own, v, text, quoted)
         },
@@ -519,7 +538,11 @@ pub open spec fn equals(
         Kept::Wildcard | Kept::Constant => is_read(q, v, Ty::Text, read(text, quoted, Ty::Text)),
         Kept::Stamp => is_read(q, v, Ty::Time, stamped(text)),
         Kept::Whole(ty) => is_read(q, v, ty, read(text, quoted, ty)),
-        Kept::Other => boxed(q, ":"@, v, text),
+        Kept::Other => if quoted {
+            phrased(q, v, text, near)
+        } else {
+            boxed(q, ":"@, v, text)
+        },
     }
 }
 
@@ -697,14 +720,129 @@ pub open spec fn shown(end: Option<Text>) -> Text {
     }
 }
 
-/// A query as a box shows it.
+/// A text with a `\` before each space and each `\`: it has no other space.
+pub open spec fn unspaced(text: Text) -> Text
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else if text.last() == ' ' || text.last() == '\\' {
+        unspaced(text.drop_last()).push('\\').push(text.last())
+    } else {
+        unspaced(text.drop_last()).push(text.last())
+    }
+}
+
+/// The text of a query as a box shows it. The first space that no `\` is before
+/// parts the ends of a range.
 pub open spec fn written(query: Query) -> Text {
     match query {
         Query::Text { text, .. } => text@,
         Query::Like(bits) => pattern_of(bits@),
         Query::Regexp(body) => "/"@ + body@ + "/"@,
-        Query::Range(low, high) => shown(end_of(low).text) + " TO "@ + shown(end_of(high).text),
+        Query::Range(low, high) => unspaced(shown(end_of(low).text)) + " TO "@ + unspaced(
+            shown(end_of(high).text),
+        ),
     }
+}
+
+/// The brackets of a range: whether each end is in it.
+pub open spec fn brackets(low: bool, high: bool) -> Text {
+    if low && high {
+        "[]"@
+    } else if low {
+        "[}"@
+    } else if high {
+        "{]"@
+    } else {
+        "{}"@
+    }
+}
+
+/// What kind of query it is, with the distance that follows it. Two kinds may
+/// have one text: `"a"`, `a` and `a~1`.
+pub open spec fn manner(query: Query) -> Text {
+    match query {
+        Query::Text { quoted, near, .. } => {
+            let kind = if quoted {
+                "phrase"@
+            } else {
+                "term"@
+            };
+            match near {
+                Some(distance) => kind + "~"@ + distance@,
+                None => kind,
+            }
+        },
+        Query::Like(_) => "wildcard"@,
+        Query::Regexp(_) => "regexp"@,
+        Query::Range(low, high) => brackets(low.within, high.within),
+    }
+}
+
+/// What shows a whole query to the product: what stands before it, its text and
+/// its kind.
+pub open spec fn with_query(before: Seq<Value>, query: Query) -> Seq<Value> {
+    before.push(Value::Str(written(query))).push(Value::Str(manner(query)))
+}
+
+/// The field of a clause, in words.
+pub open spec fn field_words(name: Option<Name>) -> Seq<Text> {
+    match name {
+        Some(name) => seq![
+            if name.pattern {
+                "fields"@
+            } else {
+                "field"@
+            },
+            name.text@,
+        ],
+        None => seq!["alone"@],
+    }
+}
+
+/// What a clause is to its list, in a word.
+pub open spec fn role_word(role: Role) -> Text {
+    match role {
+        Role::Must => "must"@,
+        Role::Should => "should"@,
+        Role::Not => "not"@,
+    }
+}
+
+/// All that a part of a query says, word by word: a clause's field, text and
+/// kind; a list's clauses between brackets, each after its role.
+pub open spec fn words_in(part: Part) -> Seq<Text>
+    decreases part, 0nat,
+{
+    match part.says {
+        Says::Asks(name, query) => field_words(name).push(written(query)).push(manner(query)),
+        Says::List { of, mixed } => seq![
+            if mixed {
+                "mixed("@
+            } else {
+                "("@
+            },
+        ] + words_of_clauses(of, of@.len()).push(")"@),
+    }
+}
+
+/// The same of the first clauses of a list.
+pub open spec fn words_of_clauses(of: Vec<Clause>, n: nat) -> Seq<Text>
+    decreases of, n,
+{
+    if 0 < n <= of@.len() {
+        words_of_clauses(of, (n - 1) as nat).push(role_word(of@[n - 1].role)) + words_in(
+            of@[n - 1].part,
+        )
+    } else {
+        Seq::empty()
+    }
+}
+
+/// What shows a list to the product.
+pub open spec fn list_shown(part: Part) -> Value {
+    Value::List(words_in(part).map_values(|word: Text| Value::Str(word)))
 }
 
 /// Whether a pattern is wildcards for any run alone.
@@ -734,7 +872,7 @@ pub open spec fn between_runs(bits: Seq<Bit>) -> Option<Seq<Text>>
 
 /// `field:te*xt`.
 pub open spec fn like(q: Asked, v: Value, how: Kept, bits: Seq<Bit>) -> bool {
-    let asked = boxed(q, ":"@, v, pattern_of(bits));
+    let asked = boxed(q, "wildcard"@, v, pattern_of(bits));
     if lone(bits) && !(how is Other) {
         // "`present` for `*` alone."
         there(v)
@@ -782,7 +920,7 @@ pub open spec fn like(q: Asked, v: Value, how: Kept, bits: Seq<Bit>) -> bool {
 /// with `?`, and for Elasticsearch, which Kibana has cut patterns into words, for
 /// one that is more than a word."
 pub open spec fn like_words(q: Asked, v: Value, bits: Seq<Bit>) -> bool {
-    let asked = boxed(q, ":"@, v, pattern_of(bits));
+    let asked = boxed(q, "wildcard"@, v, pattern_of(bits));
     match between_runs(bits) {
         Some(all) => if all.len() < 2 || (q.dialect is Elastic && exists|i: int|
             0 <= i < all.len() && !word_or_none(#[trigger] all[i])) || never_in_a_word(
@@ -934,7 +1072,12 @@ pub open spec fn in_range(q: Asked, name: Text, v: Value, how: Kept, low: End, h
     let asked = product_says(
         q,
         "range"@,
-        seq![v, Value::Str(shown(low.text)), Value::Str(shown(high.text))],
+        seq![
+            v,
+            Value::Str(shown(low.text)),
+            Value::Str(shown(high.text)),
+            Value::Str(brackets(low.within, high.within)),
+        ],
     );
     let every = low.text is None && high.text is None;
     if how is Wildcard && (high.text is None || !plain_end(low) || !plain_end(high)) {
@@ -1051,7 +1194,7 @@ pub open spec fn numbered(order: Order, end: End) -> Edge {
 /// A clause of Carbon Black Cloud's process search.
 pub open spec fn process(q: Asked, name: Text, query: Query) -> bool {
     let v = value_of(q, name);
-    let asked = boxed(q, ":"@, v, written(query));
+    let asked = product_says(q, ":"@, with_query(seq![v], query));
     // "That it keeps the other texts whole is not stated either: open."
     let whole = !second(q.env, undecided("words"@, name));
     if anything(query) {
