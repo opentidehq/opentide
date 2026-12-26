@@ -17,7 +17,7 @@ use super::modifier::Modifier;
 use super::modifier::Size;
 use super::sort::number;
 #[cfg(verus_keep_ghost)]
-use super::sort::{all_sound, lemma_again};
+use super::sort::{all_sound, lemma_again, lemma_all_come, lemma_read_comes};
 use super::test::ask;
 #[cfg(verus_keep_ghost)]
 use super::test::{asks_so, constant_is, converts, lemma_tested, listed_as, stands};
@@ -371,6 +371,10 @@ proof fn lemma_by_size(
     ensures
         may_be(w, r, at, only(tested(q, v, set, sizes(size, answer(q, "conversion"@, 3))))),
 {
+    hide(may_be);
+    hide(tested);
+    hide(sizes);
+    hide(as_one);
     lemma_again(w, subject, one_of, at, v);
     lemma_again(w, subject, other, at, v);
     lemma_sizes(q, w, ways[0], one_of, a, size, 0, at, v, all, set);
@@ -418,30 +422,36 @@ proof fn lemma_three(
             ),
         ),
 {
+    // As in `lemma_either`: with all of this in view the prover reads candidates out of candidates.
+    hide(may_be);
     let n = answer(q, "conversion"@, 3);
     let may = seq![only(a), only(b), only(c)];
+    let taken = only(
+        if n == 0 {
+            a
+        } else if n == 1 {
+            b
+        } else {
+            c
+        },
+    );
     assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
         w,
         p,
         at,
-        only(
-            if n == 0 {
-                a
-            } else if n == 1 {
-                b
-            } else {
-                c
-            },
-        ),
+        taken,
     ) by {
         let open = p->Open_0;
         let ps = open.candidates->0;
-        assert(says(of[0].formal(), ps[0]) && says(of[1].formal(), ps[1]) && says(
-            of[2].formal(),
-            ps[2],
-        ));
+        lemma_read_comes(w, of[0], at, only(a), ps[0]);
+        lemma_read_comes(w, of[1], at, only(b), ps[1]);
+        lemma_read_comes(w, of[2], at, only(c), ps[2]);
+        assert(comes_to(w, ps[0], at, may[0]));
+        assert(comes_to(w, ps[1], at, may[1]));
+        assert(comes_to(w, ps[2], at, may[2]));
         lemma_open_comes(w, open, at, may);
     }
+    lemma_all_come(w, r, at, taken);
 }
 
 } // verus!
