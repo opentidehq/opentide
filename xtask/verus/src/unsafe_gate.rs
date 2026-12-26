@@ -437,16 +437,19 @@ mod tests {
 
     #[test]
     fn a_folder_that_cannot_be_listed_is_an_error_and_a_missing_one_holds_nothing() {
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let package = |src: &str| Package {
+        let root = std::env::temp_dir().join(format!("unsafe-gate-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let package = || Package {
             name: "p".to_owned(),
-            src: src.to_owned(),
+            src: "p/src".to_owned(),
         };
-        let missing = read_all(manifest, &[package("no-such-folder/src")]).unwrap();
-        assert!(missing.is_empty());
-        // A file where `src/` would be.
-        let error = read_all(manifest, &[package("Cargo.toml/src")]).unwrap_err();
-        assert_eq!(error.to_string(), "read Cargo.toml/src");
+        assert!(read_all(&root, &[package()]).unwrap().is_empty());
+        // The file is `src` itself: Windows says of a folder below a file that it is not there.
+        std::fs::write(root.join("p/src"), "").unwrap();
+        let error = read_all(&root, &[package()]).unwrap_err();
+        assert_eq!(error.to_string(), "read p/src");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

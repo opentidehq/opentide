@@ -346,7 +346,7 @@ fn written(n: i64) -> String {
         final(out)@ == old(out)@ + opentide_semantics::text::decimal(n as nat),
     decreases n
 )]
-fn decimal(n: u64, out: &mut String) {
+pub fn decimal(n: u64, out: &mut String) {
     if n >= 10 {
         decimal(n / 10, out);
     }
