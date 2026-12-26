@@ -14,6 +14,8 @@ use opentide_semantics::function as formal;
 use opentide_semantics::lineage::each_same;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{op_opens, test_opens};
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any};
@@ -23,9 +25,11 @@ use opentide_semantics::value::{Text, Value as Means, listed};
 use opentide_semantics::words::OnFailure;
 
 use crate::compared::{Comparison, Operator};
-use crate::given::{Ended, Environment, Lacks};
+use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking, lemma_some_env};
+use crate::given::{
+    are_open, given_by, lacking, lemma_asks_open, lemma_open_both, lemma_open_none, lemma_some_env,
+};
 use crate::module::{Choice, Op, Test};
 #[cfg(verus_keep_ghost)]
 use crate::option::{as_name, is_answered, is_as};
@@ -102,19 +106,19 @@ pub open(crate) spec fn cuts_well(own: Map<Text, Text>, op: means::Op) -> bool {
 
 /// A name of no tokenizer is the answer for an open one, of which no candidate
 /// is known.
-proof fn lemma_unknown(g: Environment, own: Map<Text, Text>, of: Choice<String>, taken: String)
+proof fn lemma_unknown(g: Given, own: Map<Text, Text>, of: Choice<String>, taken: String)
     requires
         always_known(own, option_of(of)),
         is_as(g, option_of(of), Ok::<String, Ended>(taken), |v: String| as_name(v)),
         is_answered(g, of),
         !known_tokenizer(own, taken@),
     ensures
-        of matches Choice::Open(open) && open.candidates is None && given_of(g).opened.contains_key(
+        of matches Choice::Open(open) && open.candidates is None && given_by(g).opened.contains_key(
             open.id@,
         ),
 {
     reveal(always_known);
-    let e = lemma_some_env(g);
+    let e = lemma_some_env(*g.env);
     assert(opentide_semantics::env::taken(e, option_of(of)) == taken@);
 }
 
@@ -123,9 +127,10 @@ proof fn lemma_unknown(g: Environment, own: Map<Text, Text>, of: Choice<String>,
 #[verus_spec(r =>
     requires
         cuts_well(named(renames_of(*own)), op_of(*op)),
+        are_open(*g, op_opens(op_of(*op))),
     ensures
         match r {
-            Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*g)) ==> crate::compared::is_op(
+            Ok(r) => forall|e: Env| #[trigger] extends(e, given_by(*g)) ==> crate::compared::is_op(
                 r,
                 e,
                 named(renames_of(*own)),
@@ -136,10 +141,11 @@ proof fn lemma_unknown(g: Environment, own: Map<Text, Text>, of: Choice<String>,
         },
 )]
 fn operator<'a>(
-    g: &Environment,
+    g: &Given<'_>,
     own: &'a Vec<(String, String)>,
     op: &'a Op,
 ) -> Result<Operator<'a>, Ended> {
+    proof! { broadcast use lemma_open_both; }
     Ok(match op {
         Op::Eq => Operator::Eq,
         Op::Lt => Operator::Lt,
@@ -161,7 +167,10 @@ fn operator<'a>(
                     proof! { lemma_unknown(*g, named(renames_of(*own)), *of, taken); }
                     return Err(Ended::Lacks(match of {
                         // The answer names no tokenizer that there is.
-                        Choice::Open(open) => Lacks::Fit(open.id.clone()),
+                        Choice::Open(open) => {
+                            proof! { broadcast use lemma_asks_open; }
+                            Lacks::Fit(open.id.clone())
+                        }
                         // Those that a module writes are known.
                         Choice::Set(_) => Lacks::Module,
                     }));
@@ -176,9 +185,10 @@ fn operator<'a>(
 #[verus_spec(r =>
     requires
         cuts_well(named(renames_of(*own)), op_of(p.op)),
+        are_open(*g, test_opens(test_of(*p))),
     ensures
         match r {
-            Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*g)) ==> is_test(
+            Ok(r) => forall|e: Env| #[trigger] extends(e, given_by(*g)) ==> is_test(
                 r,
                 e,
                 named(renames_of(*own)),
@@ -189,10 +199,11 @@ fn operator<'a>(
         },
 )]
 pub(crate) fn testing<'a>(
-    g: &Environment,
+    g: &Given<'_>,
     own: &'a Vec<(String, String)>,
     p: &'a Test,
 ) -> Result<Testing<'a>, Ended> {
+    proof! { broadcast use {lemma_open_both, lemma_open_none}; }
     let convert = match &p.convert {
         Some(to) => Some(word(g, to)?),
         None => None,

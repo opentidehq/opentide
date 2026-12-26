@@ -4,7 +4,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::held::all_held;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::order_terms;
+use opentide_semantics::part::{order_opens, order_terms};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -34,7 +34,7 @@ use crate::chosen::as_picked;
 use crate::family::{Family, agrees, gives, is_here};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
-use crate::given::given_of;
+use crate::given::{are_open, given_by};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::keyed::all_again;
@@ -143,6 +143,7 @@ proof fn lemma_ordered(
 #[verus_spec(r =>
     requires
         all_held(*w, order_terms(ordering_of(*order))),
+        are_open(*w.env, order_opens(ordering_of(*order))),
         all_run(*w, ordering_of(*order), ways@),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -176,6 +177,7 @@ fn stood(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             all_held(*w, order_terms(ordering_of(*order))),
+            are_open(*w.env, order_opens(ordering_of(*order))),
             i <= rows@.len(),
             all_run(*w, ordering_of(*order), ways@),
             are_rows(rows@, table@.len() as int),
@@ -307,6 +309,7 @@ pub(crate) fn sorted_rows(ways: &Vec<Way>, of: &Vec<Stood>) -> Vec<Stood> {
 #[verus_spec(r =>
     requires
         all_held(*w, order_terms(ordering_of(*order))),
+        are_open(*w.env, order_opens(ordering_of(*order))),
         all_run(*w, ordering_of(*order), ways@),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -351,7 +354,7 @@ pub(crate) fn rows_ordered(
             Err(stop) => Err(stop),
         } && runs(ordering(f, by), ways@) by {
             lemma_ordered(f, by, lines, ints_of(rows@), s);
-            assert(extends(f.env, given_of(*w.env)));
+            assert(extends(f.env, given_by(*w.env)));
             assert(suits(*w, f));
             assert(as_ordered(picked(f.env, s.site, table@.len()), ints_of(rows@)) == ints_of(picks@));
             assert(ints_of(picks@).len() == picks@.len());

@@ -30,21 +30,24 @@ pub(super) fn denied(part: &Part) -> Option<&Part> {
     }
 }
 
-/// The parts of `any of [..]`, and how many have to hold.
+/// The parts of `any of [..]`, and how many have to hold. A number past every
+/// list is more than it has.
 // unproved(pending #5246)
 pub(super) fn some_of(of: &Part) -> Option<(usize, &[Part])> {
     let Kind::Of(least, parts) = &of.is else {
         return None;
     };
-    let parts = parts.get(..parts.len().min(100)).unwrap_or_default();
     let least = match *least {
         Least::Any => 1,
         Least::All => parts.len(),
         Least::Number(n) => n,
-        Least::Past => return None,
+        Least::Past => usize::MAX,
     };
     Some((least, parts))
 }
+
+/// The most parts of `any of [..]` that are lowered.
+const PARTS: usize = 100;
 
 /// Those that at least `least` of the sets have.
 fn shared(sets: &[BTreeSet<usize>], least: usize) -> BTreeSet<usize> {
@@ -236,19 +239,24 @@ impl Lowering<'_, '_> {
         let Some((least, parts)) = some_of(expr) else {
             return self.boxed_truth(expr, ctx);
         };
+        // One of more parts is a box as a whole, with its text: never a test
+        // of the first of them.
+        if parts.len() > PARTS {
+            return self.boxed_truth(expr, ctx);
+        }
         let place = self.session.place(expr.at);
         let all = parts.len();
         let parts: Vec<Predicate> = parts
             .iter()
             .map(|p| self.truth(p, ctx, depth + 1))
             .collect();
-        if all == 0 || least == 0 || least > all {
-            return self.boxed_truth(expr, ctx);
-        }
-        if least == all {
+        // `all` and `any` where they say the same. Else the parts that hold are
+        // counted, which for none asked is always enough, and for more than
+        // there are never.
+        if all > 0 && least == all {
             return Predicate::all(parts);
         }
-        if least == 1 {
+        if all > 0 && least == 1 {
             return Predicate::some_of(parts);
         }
         let held = parts.into_iter().map(|p| Term::bool(p).at(place, &[]));

@@ -13,9 +13,12 @@ use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST, walk};
-use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why};
+use crate::form::{Constant, Duration, Op, Predicate, Term, Why};
 use crate::seal::Connective;
 use crate::words::Truth;
+
+/// The most items of an array that is lowered.
+const ITEMS: usize = 1000;
 
 /// The parts of a chain of `and`, or the part itself where it is none.
 // unproved(pending #5246)
@@ -144,7 +147,8 @@ impl Lowering<'_, '_> {
     pub(super) fn truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;
         if depth >= NEST {
-            return self.boxed_truth(expr, ctx);
+            let term = self.boxed_deep(expr, ctx);
+            return Predicate::truth(term).at(self.session.place(at), self.session.via());
         }
         if !matches!(ctx, Ctx::Below(_) | Ctx::Where { .. })
             && let Some(made) = self.existence(expr, ctx)
@@ -199,45 +203,12 @@ impl Lowering<'_, '_> {
         Predicate::truth(term).at(self.session.place(at), self.session.via())
     }
 
-    /// A part nobody here lowers, with the fields it reads as its arguments.
-    // unproved(pending #5246)
-    pub(super) fn boxed_term(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx) -> Term {
-        let at = expr.at;
-        let mut args = Vec::new();
-        // What is in the part, without itself: the fields with a variable, which
-        // is read with them, and the variables.
-        let paths = walk(expr)
-            .skip(1)
-            .filter(|p| match &p.is {
-                Kind::Field(path) => !path.of.is_empty(),
-                Kind::Variable(_) => true,
-                _ => false,
-            })
-            .take(8);
-        for path in paths {
-            let term = self.value(path, ctx, NEST - 1);
-            args.push(Argument::Of(term));
-        }
-        args.push(Argument::Of(
-            Term::text(self.session.written(at)).at(self.session.place(at), self.session.via()),
-        ));
-        let mut of = Boxed::new(name, why, args);
-        of.reads = None;
-        Term::boxed(of).at(self.session.place(at), self.session.via())
-    }
-
     /// A value.
     // unproved(pending #5246)
     pub(super) fn value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
         let at = expr.at;
         if depth >= NEST {
-            let place = self.session.place(at);
-            let of = Boxed::new(
-                "yaral",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(self.session.written(at)))],
-            );
-            return Term::boxed(of).at(place, self.session.via());
+            return self.boxed_deep(expr, ctx);
         }
         if let Some((found, element)) = &self.quantified
             && *found == at
@@ -284,10 +255,11 @@ impl Lowering<'_, '_> {
                 let name = if *start { "window_start" } else { "window_end" };
                 Term::field(name, None)
             }
-            Kind::Array(items) => {
+            // One of more items is a box as a whole, with its text: never a
+            // list of the first of them.
+            Kind::Array(items) if items.len() <= ITEMS => {
                 let items = items
                     .iter()
-                    .take(1000)
                     .map(|i| self.value(i, ctx, depth + 1))
                     .collect();
                 Term::call("list", items)
@@ -624,8 +596,9 @@ impl Lowering<'_, '_> {
             }
             body
         };
-        // An empty text that is not the one asked for changes neither: `any`
-        // finds nothing in it, and `all` nothing against it.
+        // Where the path itself is beside a text, an empty one that is not that
+        // text changes neither: `any` finds nothing in it, and `all` nothing
+        // against it.
         if matches!(made.zero, Zero::Text) && asks_for_a_text(expr, all) {
             return Some(over(&levels, body, false));
         }
@@ -709,16 +682,16 @@ fn epoch_seconds(time: Term) -> Term {
 }
 
 /// Whether a quantified test is `any … = "text"` or `all … != "text"`, of a
-/// text that is not empty.
+/// text that is not empty, with the `any` or `all` itself as the other side.
+/// Around the path, a call can make a text of its own from an empty one, such
+/// as `strings.coalesce(any $e.a, "x")`, so the empty list is open there.
 // unproved(pending #5246)
 fn asks_for_a_text(expr: &Part, all: bool) -> bool {
     let Kind::Compare(left, sign, right, _) = &expr.is else {
         return false;
     };
     let wanted = if all { Sign::Ne } else { Sign::Eq };
-    *sign == wanted
-        && [left, right]
-            .into_iter()
-            .filter_map(|side| super::funcs::string_of(side))
-            .any(|text| !text.is_empty())
+    let each = |side: &Part| matches!(side.is, Kind::Each(..));
+    let text = |side: &Part| super::funcs::string_of(side).is_some_and(|t| !t.is_empty());
+    *sign == wanted && (each(left) && text(right) || each(right) && text(left))
 }

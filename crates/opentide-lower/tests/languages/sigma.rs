@@ -217,11 +217,112 @@ fn a_deep_rule_keeps_its_parts() {
     }
 }
 
+/// A document with `action` is a part of a collection of Sigma 1, which pySigma merges into the
+/// documents after it: one with a filter is a question too, and no filter of the rule.
+#[test]
+fn a_filter_with_action_is_a_question() {
+    let file = |action: &str| {
+        format!(
+            "{action}title: f\nlogsource:\n  product: t\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: not u\n---\ntitle: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition: s\n"
+        )
+    };
+    for (action, asks) in [("action: global\n", true), ("", false)] {
+        let lowered = alone(&file(action)).unwrap();
+        assert_eq!(lowered.gave_up, None);
+        let module = lowered.module.write();
+        assert_eq!(module.contains("\"action: global\""), asks, "{module}");
+        assert_eq!(module.contains("admin"), !asks, "{module}");
+    }
+}
+
+/// The conditions of a rule alone can stand for more searches than are written out.
+#[test]
+fn a_rule_too_large_by_itself_is_a_question() {
+    let rule = |conditions: usize| {
+        let of = "    - 1 of s*\n".repeat(conditions);
+        let searches: Vec<String> = (0..40).map(|n| format!("  s{n}:\n    u: x{n}\n")).collect();
+        let searches = searches.concat();
+        format!("title: r\nlogsource:\n  product: t\ndetection:\n{searches}  condition:\n{of}")
+    };
+    for (conditions, whole) in [(50, true), (51, false)] {
+        let lowered = alone(&rule(conditions)).unwrap();
+        assert_eq!(lowered.gave_up, None);
+        assert_eq!(
+            lowered.module.write().contains("x39"),
+            whole,
+            "{conditions}"
+        );
+    }
+}
+
+/// The filters for a rule are written once for each of its conditions, so many of both would make a
+/// module that is their product: past a limit each condition is one question, and says so.
+#[test]
+fn a_rule_too_large_with_its_filters_is_a_question() {
+    let rule = |conditions: usize| {
+        let of = "    - s\n".repeat(conditions);
+        let searches: Vec<String> = (0..40).map(|n| format!("  s{n}:\n    u: x{n}\n")).collect();
+        let searches = searches.concat();
+        format!(
+            "title: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition:\n{of}---\ntitle: f\nlogsource:\n  product: t\nfilter:\n  rules: any\n{searches}  condition: not 1 of s*\n"
+        )
+    };
+    let whole = alone(&rule(40)).unwrap();
+    assert_eq!(whole.gave_up, None);
+    let whole = whole.module.write();
+    assert!(whole.contains("x39"));
+    let large = alone(&rule(400)).unwrap();
+    assert_eq!(large.gave_up, None);
+    let large = large.module.write();
+    assert!(!large.contains("x39"));
+    assert_eq!(large.matches("\"condition\"").count(), 400);
+    assert!(large.len() < whole.len(), "{} bytes", large.len());
+}
+
 #[test]
 fn a_filter_alone_is_no_query() {
     for (name, rule) in rules("crates/testdata/conformance/sigma/valid") {
         if name.starts_with("filter") {
             assert!(matches!(alone(&rule), Err(Refused::Empty)), "{name}");
         }
+    }
+}
+
+/// What pySigma refuses, where opentide's checks report it or a modifier cannot take what the one
+/// before it made, is a question to the product, a box, and never a test that one reading of it
+/// would make (#5441).
+#[test]
+fn what_is_refused_is_a_question() {
+    // Some that pySigma 2.5.0 refuses are tests all the same, and are not asked here: opentide's
+    // checks report nothing for them, so the meaning reads each modifier over what the one before
+    // it made.
+    // - `re|cased`: a regular expression that has its letter case, as each has without `cased`.
+    // - `cidr|cased`: the network, which has no letter case.
+    // - `gt|hour`: the hour is more than the number, as of `hour|gt`, which pySigma loads.
+    // - `neq|exists: true`: the field is not there, as of `exists|neq`, which pySigma loads.
+    // - the keyword `true`: the text `true`. pySigma loads it, and only its matcher refuses it.
+    for entry in [
+        "f|contains|re: a",
+        "f|all|re:\n      - a\n      - b",
+        "f|neq|re: a",
+        "f|cased|re: a",
+        "f|gt|lt: 5",
+        "f|cased: 5",
+        "f|contains: true",
+        "f|windash|cidr: 10.0.0.0/8",
+        // The checks report nothing here: `windash` takes a text, and `cidr` made a network.
+        "f|cidr|windash: 10.0.0.0/8",
+    ] {
+        let rule = format!(
+            "title: r\nlogsource:\n  product: t\ndetection:\n  s:\n    {entry}\n  condition: s\n"
+        );
+        let lowered = alone(&rule).unwrap();
+        assert_eq!(lowered.gave_up, None, "{entry}");
+        let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
+        let entry_says = &module["plans"]["main"]["where"];
+        assert!(
+            entry_says["truth"]["box"].is_string(),
+            "{entry}: {entry_says}"
+        );
     }
 }

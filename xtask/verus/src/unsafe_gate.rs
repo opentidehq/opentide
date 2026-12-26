@@ -76,8 +76,9 @@ pub fn code_only(text: &str) -> String {
                     i += 1;
                 }
             }
-        } else if c == 'r' && matches!(at(i + 1), '"' | '#') && raw_start(&chars, i).is_some() {
-            let (hashes, body) = raw_start(&chars, i).unwrap_or((0, i + 1));
+        } else if c == 'r'
+            && let Some((hashes, body)) = raw_start(&chars, i)
+        {
             out.extend(std::iter::repeat_n(' ', body - i));
             i = body;
             while i < chars.len() {
@@ -426,6 +427,26 @@ mod tests {
         ] {
             assert_eq!(code_only(text), code, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_quote_in_a_character_literal_opens_no_string() {
+        assert_eq!(code_only("ab '\"' d"), "ab     d");
+        assert_eq!(bad("fn f() { let q = '\"'; unsafe { g() } }\n").len(), 1);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_an_error_and_a_missing_one_holds_nothing() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let package = |src: &str| Package {
+            name: "p".to_owned(),
+            src: src.to_owned(),
+        };
+        let missing = read_all(manifest, &[package("no-such-folder/src")]).unwrap();
+        assert!(missing.is_empty());
+        // A file where `src/` would be.
+        let error = read_all(manifest, &[package("Cargo.toml/src")]).unwrap_err();
+        assert_eq!(error.to_string(), "read Cargo.toml/src");
     }
 
     #[test]

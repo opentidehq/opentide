@@ -11,6 +11,7 @@
 //! Verus: pending #5246
 
 mod aggs;
+mod boxes;
 mod clauses;
 mod compare;
 mod exists;

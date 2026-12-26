@@ -167,6 +167,48 @@ fn a_difference_shows_where_two_items_part() {
 }
 
 #[test]
+fn a_difference_shows_the_eighty_characters_before_the_two_items_part() {
+    let name = format!("{}{}", "a".repeat(10), "b".repeat(70));
+    let items = |sum: &str| items_of(&format!("fn {name}() -> u8 {{ {sum} }}\n")).unwrap();
+    let shared = format!("{} () -> u8 {{ 1 ", "b".repeat(66));
+    assert_eq!(
+        item_differences(&items("1 + 2"), &items("1 - 2")),
+        [format!(
+            "differs: ...{shared}\n      before: ...+ 2 }}\n      after:  ...- 2 }}"
+        )]
+    );
+}
+
+#[test]
+fn each_method_of_an_impl_is_counted() {
+    let items =
+        items_of("struct S;\nimpl S { fn g() {} }\nimpl S { fn g() {} fn h() {} }\n").unwrap();
+    let mut counts: Vec<_> = items.values().copied().collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [1, 1, 2]);
+}
+
+#[test]
+fn braces_that_do_more_than_group_are_a_difference() {
+    let plain = items_of("fn f(a: bool) { h(|| 3); }\n").unwrap();
+    assert_eq!(items_of("fn f(a: bool) { h(|| { 3 }); }\n").unwrap(), plain);
+    for body in ["'out: { 3 }", "#[cold] { 3 }", "{ if a { g(); } 3 }"] {
+        let kept = items_of(&format!("fn f(a: bool) {{ h(|| {body}); }}\n")).unwrap();
+        assert_ne!(kept, plain, "{body}");
+    }
+}
+
+#[test]
+fn a_semicolon_after_an_if_whose_value_is_used_is_a_difference() {
+    // One branch ends in a statement and the other in a value.
+    for branches in ["{ return 3; } else { 2 }", "{ 2 } else { return 3; }"] {
+        let value = items_of(&format!("fn f(a: u8) -> u8 {{ if a > 1 {branches} }}\n")).unwrap();
+        let unit = items_of(&format!("fn f(a: u8) -> u8 {{ if a > 1 {branches}; }}\n")).unwrap();
+        assert_ne!(value, unit, "{branches}");
+    }
+}
+
+#[test]
 fn braces_rustfmt_puts_round_a_closure_or_an_arm_body_are_not_differences() {
     let before = items_of(
         "fn f(v: Vec<u8>, k: u8) -> String { v.get(0).map_or_else(String::new, |w| { format!(\"{w}\") }) + match k { 0 => { \"a\" } _ => { \"b\" } } }\n",
@@ -252,6 +294,19 @@ fn the_line_of_a_tracing_event_is_not_part_of_what_a_move_must_keep() {
         callsite_lines_erased(&event(477).replace("ERROR", "WARN"))
     );
     assert_eq!(callsite_lines_erased("let x = 1;"), "let x = 1;");
+}
+
+#[test]
+fn only_the_number_of_a_tracing_events_line_is_taken_out() {
+    let event = |line: &str, rest: &str| {
+        format!("Metadata::new(\"event src/a.rs:{line}\", Option::Some(\"src/a.rs\"), {rest})")
+    };
+    // A value with no number and a number of another type are not the line.
+    let others = "Option::Some(u32), Option::Some(12u64)";
+    assert_eq!(
+        callsite_lines_erased(&event("7", &format!("{others}, Option::Some(7u32)"))),
+        event("0", &format!("{others}, Option::Some(0u32)"))
+    );
 }
 
 #[test]

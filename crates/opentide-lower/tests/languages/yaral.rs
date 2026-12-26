@@ -387,3 +387,322 @@ fn an_outcome_named_as_another_column_makes_the_query_a_box() {
     let search = module_of("$x = principal.ip outcome: $window_start = 1");
     assert!(!boxes(&search).contains(&"yaral.outcome"), "{search}");
 }
+
+/// Whether a module asks the open value `name`.
+fn asks_open(of: &Value, name: &str) -> bool {
+    having(of, "open")
+        .iter()
+        .any(|o| o.get("id").is_some_and(|id| id == name))
+}
+
+/// What `any` gives on an empty list is open wherever the test can tell. Only
+/// where the side of the comparison is the `any` itself does an empty list
+/// meet a text no more than nothing does.
+#[test]
+fn an_any_inside_a_call_leaves_the_empty_list_open() {
+    let empty = "yaral:empty_list";
+    let bare = module_of(r#"any $e.principal.ip = "x""#);
+    assert!(!asks_open(&bare, empty), "{bare}");
+    for query in [
+        r#"strings.coalesce(any $e.principal.ip, "x") = "x""#,
+        r#"strings.concat(any $e.principal.ip, "a") = "a""#,
+        r#""x" = strings.coalesce(any $e.principal.ip, "x")"#,
+        r#"strings.concat(all $e.principal.ip, "a") != "a""#,
+    ] {
+        let module = module_of(query);
+        assert!(asks_open(&module, empty), "{query}\n{module}");
+    }
+}
+
+/// `open`, then `n` times `item`, then `close`.
+fn listing(open: &str, item: &dyn Fn(usize) -> String, n: usize, close: &str) -> String {
+    let items: Vec<String> = (0..n).map(item).collect();
+    format!("{open}{}{close}", items.join(", "))
+}
+
+/// The arguments of the one box of a query's module.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
+fn box_of(query: &str) -> Vec<Value> {
+    let module = module_of(query);
+    assert_eq!(boxes(&module), ["yaral"], "{query}");
+    having(&module, "box")[0]["args"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// A call of more than 32 arguments, `any of` more than 100 parts and an array
+/// of more than 1,000 items are a box as a whole, whose text says all of them:
+/// none of them is dropped.
+#[test]
+fn a_part_too_long_to_lower_is_a_box_with_all_its_text() {
+    let empty = |_: usize| "\"\"".to_owned();
+    for name in [
+        "strings.coalesce",
+        "strings.concat",
+        "hash.fingerprint2011",
+        "nobody.knows",
+    ] {
+        let long = listing(&format!("{name}("), &empty, 33, ")");
+        let args = box_of(&format!("$e.a = {long}"));
+        assert_eq!(args[0]["const"], long, "{name}");
+    }
+    let one = |i: usize| i.to_string();
+    let array = listing("[", &one, 1001, "]");
+    assert_eq!(box_of(&format!("$e.a = {array}"))[0]["const"], array);
+    let part = |i: usize| format!("($e.principal.hostname = \"h{i}\" and $e.a = {i})");
+    let of = listing("any of [", &part, 101, "]");
+    let args = box_of(&of);
+    // Each field, in the order written, and then the text.
+    assert_eq!(args.len(), 203);
+    assert_eq!(args[0]["field"], "principal.hostname");
+    assert_eq!(args[1]["field"], "a");
+    assert_eq!(args[202]["const"], of);
+    // One fewer is lowered.
+    for whole in [
+        listing("strings.concat(", &empty, 32, ")"),
+        listing("[", &one, 1000, "]"),
+        listing("any of [", &part, 100, "]"),
+    ] {
+        let query = if whole.starts_with("any") {
+            whole
+        } else {
+            format!("$e.a = {whole}")
+        };
+        assert_eq!(boxes(&module_of(&query)), [""; 0], "{query}");
+    }
+}
+
+/// A grouped field of Search is lowered for `=` and `!=` with a text that is
+/// not empty, the group on the left. Any other test of one asks a box.
+#[test]
+fn a_grouped_field_is_lowered_beside_a_text_alone() {
+    for query in [r#"ip = "a""#, r#"ip != "a""#] {
+        assert_eq!(boxes(&module_of(query)), [""; 0], "{query}");
+    }
+    for query in [
+        r#"ip = """#,
+        r#"ip != """#,
+        r#""" = ip"#,
+        "ip = /a/",
+        "ip != /a/",
+        "ip in %l",
+        r#""a" = ip"#,
+    ] {
+        let module = module_of(query);
+        assert_eq!(boxes(&module), ["yaral"], "{query}");
+        let args = &having(&module, "box")[0]["args"];
+        assert_eq!(args[0]["const"], "ip", "{query}");
+    }
+}
+
+/// `!=` with a pattern is `not =`: it holds of a missing value.
+#[test]
+fn not_a_pattern_holds_of_a_missing_value() {
+    for (query, holds) in [
+        ("$e.graph.metadata.entity_type != /USER/", true),
+        ("/USER/ != $e.graph.metadata.entity_type", true),
+        ("$e.graph.metadata.entity_type = /USER/", false),
+        ("not $e.graph.metadata.entity_type = /USER/", false),
+    ] {
+        let module = module_of(query);
+        let tests = having(&module, "test");
+        assert_eq!(tests.len(), 1, "{query}");
+        assert_eq!(tests[0]["op"], "regex", "{query}");
+        assert_eq!(tests[0]["missing"], holds, "{query}");
+        let negated = tests[0].get("negated").is_some_and(|n| n == true);
+        assert_eq!(negated, holds, "{query}");
+    }
+}
+
+/// `n of [..]`: at least n of the parts hold. `0 of` is always true, and more
+/// than there are parts never. None of them is a box.
+#[test]
+fn n_of_counts_the_parts_that_hold() {
+    let parts = "[$e.a = 1, $e.b = 2]";
+    for n in ["0", "3", "99999999999999999999"] {
+        let module = module_of(&format!("{n} of {parts}"));
+        assert_eq!(boxes(&module), [""; 0], "{n}");
+    }
+}
+
+/// `left = ` and then `inner` as the argument of nine calls, which puts it past
+/// the ten levels that are lowered.
+fn past_ten(left: &str, inner: &str) -> String {
+    format!("{left} = {}{inner}{}", "math.abs(".repeat(9), ")".repeat(9))
+}
+
+/// The box of `inner` in a query, which is the first whose text it is.
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a test helper: a panic fails the test"
+)]
+fn box_in(query: &str, inner: &str) -> Map<String, Value> {
+    let module = module_of(query);
+    let found = having(&module, "box").into_iter().find(|b| {
+        let args = b["args"].as_array().unwrap();
+        args.last()
+            .is_some_and(|a| a.get("const").is_some_and(|text| text == inner))
+    });
+    found.expect("a box with that text").clone()
+}
+
+fn deep_box(inner: &str) -> Map<String, Value> {
+    box_in(&past_ten("$e.q", inner), inner)
+}
+
+/// What a box is asked of: each argument's column, or its text.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
+fn asked_of(of: &Map<String, Value>) -> Vec<String> {
+    of["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            ["field", "const", "element", "box"]
+                .iter()
+                .find_map(|key| a.get(key).and_then(Value::as_str))
+                .unwrap_or("?")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// What a box says of its answer.
+fn declared(of: &Map<String, Value>) -> [Option<&str>; 3] {
+    ["reads", "same_answer", "on_failure"].map(|key| of.get(key).and_then(Value::as_str))
+}
+
+/// What a box of a part declares where its arguments are all it reads.
+const DECLARED: [Option<&str>; 3] = [Some("args"), Some("always"), Some("missing")];
+
+/// A box of a part is asked of every field, data table column, variable and
+/// count in it, in the order written, and then of its text. A part past ten
+/// levels is such a box too, and one that is a field alone is asked of it.
+#[test]
+fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
+    let fields: Vec<String> = (0..12).map(|i| format!("$e.f{i}")).collect();
+    let array = format!("[{}]", fields.join(", "));
+    let of = deep_box(&array);
+    let mut names: Vec<String> = (0..12).map(|i| format!("f{i}")).collect();
+    names.push(array);
+    assert_eq!(asked_of(&of), names);
+    assert_eq!(declared(&of), DECLARED);
+    let field = deep_box("$e.principal.hostname");
+    assert_eq!(
+        asked_of(&field),
+        ["principal.hostname", "$e.principal.hostname"]
+    );
+    assert_eq!(declared(&field), DECLARED);
+    let call = "hash.fingerprint2011($e.a)";
+    assert_eq!(declared(&deep_box(call)), DECLARED);
+    // A search's field has no event variable, and is one all the same.
+    let inner = "[principal.hostname, principal.port]";
+    let bare = box_in(&past_ten("principal.q", inner), inner);
+    assert_eq!(
+        asked_of(&bare)[..2],
+        ["principal.hostname", "principal.port"]
+    );
+    assert_eq!(declared(&bare), DECLARED);
+}
+
+/// Where something in a part reads the event another way than its arguments
+/// say, its box declares nothing.
+#[test]
+fn a_box_that_is_not_asked_of_all_it_reads_declares_nothing() {
+    for inner in [
+        "[ip, $e.a]",
+        "[$e.a, strings.to_lower(any $e.principal.ip)]",
+        "[$e.a, strings.to_lower(all $e.principal.ip)]",
+        "count($e.a)",
+        "max($e.a)",
+        "[$e.a in %l]",
+        "[$e.a in cidr %t.c]",
+        "[%l]",
+        "arrays.length($e.principal.ip)",
+        "group($e.principal.ip, $e.target.ip)",
+        "nobody.knows($e.a)",
+        "math.random($e.a)",
+        "window.mode($e.a)",
+        "strings.extract_domain($e.a)",
+        "cast.as_uint($e.a)",
+        "metrics.auth_attempts_total(period: 1d)",
+        "math.abs(period: $e.a)",
+        "timestamp.now()",
+        "timestamp.current_seconds()",
+        "[$e.a, window_start]",
+        "[$e.a, $nobody]",
+        "[$e.a, $e.additional.fields[\"a\\x\"]]",
+    ] {
+        let of = deep_box(inner);
+        assert_eq!(declared(&of), [None; 3], "{inner}: {of:?}");
+    }
+    // In a rule a field without an event variable names no field.
+    let inner = "[principal.hostname, principal.port]";
+    let query = format!(
+        "rule r {{ events: {} condition: $e }}",
+        past_ten("principal.q", inner)
+    );
+    assert_eq!(declared(&box_in(&query, inner)), [None; 3], "{query}");
+    // How many rows a table has is not in the count of the joined rows.
+    let query = "rule r { events: $e.principal.ip = %t.c condition: #t > 00 }";
+    let count = box_in(query, "#t > 00");
+    assert_eq!(declared(&count), [None; 3], "{query}");
+}
+
+/// A field that a part reads under `any` is read as its whole list: the box
+/// unnests nothing that the query does not.
+#[test]
+fn a_box_unnests_nothing_that_is_under_any() {
+    let module = module_of("$e.q = 1 (any $e.principal.ip = \"a\") = false");
+    assert_eq!(boxes(&module), ["yaral"]);
+    assert!(
+        !having(&module, "node")
+            .iter()
+            .any(|n| n["node"] == "expand"),
+        "{module}"
+    );
+}
+
+/// `strings.concat` makes a text of every argument that is no string literal.
+#[test]
+fn concat_makes_a_text_of_every_argument_but_a_literal() {
+    let module = module_of(
+        r#"$e.a = strings.concat($e.principal.hostname, "x", `y`, if($e.c = 1, "a", 5), 7)"#,
+    );
+    let concat = having(&module, "call")
+        .into_iter()
+        .find(|c| c["call"] == "concat")
+        .expect("the concat");
+    let cast: Vec<bool> = concat["args"]
+        .as_array()
+        .expect("its arguments")
+        .iter()
+        .map(|a| a.get("call").is_some_and(|c| c == "cast") && a["to"] == "string")
+        .collect();
+    assert_eq!(cast, [true, false, false, true, true], "{module}");
+}
+
+/// Different paths have different column names: a key's `"` and `\` are
+/// escaped. One key can hold what two keys and their brackets write.
+#[test]
+fn a_key_that_holds_brackets_has_a_column_of_its_own() {
+    let module = module_of(
+        r#"$e.additional.fields["a\"][\"b"] = "1" $e.additional.fields["a"]["b"] = "2" $e.additional.fields[`c\d`] = "3""#,
+    );
+    let columns: Vec<&str> = having(&module, "set")
+        .iter()
+        .flat_map(|node| node["set"].as_array().into_iter().flatten())
+        .filter_map(|column| column[0].as_str())
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            r#"additional.fields["a\"][\"b"]"#,
+            r#"additional.fields["a"]["b"]"#,
+            r#"additional.fields["c\\d"]"#,
+        ],
+        "{module}"
+    );
+}
