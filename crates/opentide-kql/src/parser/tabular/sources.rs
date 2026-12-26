@@ -5,7 +5,7 @@
 use super::{
     paren_tabular,
     shared::{
-        Item, at_named_option, is_hint, list, list_until, option_after_name, options,
+        Item, at_named_option, gluable, is_hint, list, list_until, option_after_name, options,
         refuse_unless_pattern, table_call, typed_columns, with_options,
     },
     source,
@@ -15,7 +15,7 @@ use crate::grammar as g;
 use crate::parser::reserved::{self, Place};
 use crate::parser::{P, expr, statement};
 #[cfg(verus_keep_ghost)]
-use crate::parser::{bad, reads, ready};
+use crate::parser::{bad, reads, ready, within};
 use crate::syntax::SyntaxKind as K;
 #[cfg(verus_keep_ghost)]
 use opentide_parse::group_follows;
@@ -118,8 +118,6 @@ pub(in crate::parser) fn is_cluster(name: &str) -> bool {
 
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".
 /// `starts` when it starts a query, and is no operand (`union T`, `join T`).
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -135,7 +133,10 @@ pub(super) fn table_name(p: &mut P<'_>, starts: bool) {
         p.bump_any_name();
     } else {
         // Kusto starts a query at these two operators: no table is meant.
-        if !starts || !matches!(p.nth_text(0), "project" | "__executeAndCache") {
+        let word = p.nth_text(0);
+        if !starts
+            || !(reserved::same(word, "project") || reserved::same(word, "__executeAndCache"))
+        {
             p.refuse_reserved(Place::Read);
         }
         p.expect_name();
@@ -307,6 +308,15 @@ pub(super) fn union_leg(p: &mut P<'_>) {
 /// list; without one it is a single name, closed as `plain`, or left a bare
 /// token when `plain` is `None`. Returns false, consuming nothing, at
 /// anything else.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        r ==> reads(final(p)@, old(p)@, g::table_run(old(p)@.toks, old(p)@.pos)),
+        !r ==> final(p)@.quiet(old(p)@),
+        !r ==> final(p)@.cut() || final(p)@.halted || !(g::name(old(p)@.toks, old(p)@.pos) || g::on(old(p)@.toks, old(p)@.pos, K::STAR)),
+)]
 fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
     if !(p.at(K::STAR) || p.name_at(0)) {
         return false;
@@ -314,16 +324,23 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
     refuse_unless_pattern(p, Place::Read);
     let m = p.start();
     let mut star = false;
-    let mut end = None;
+    proof_decl! { let ghost whole = g::table_run(old(p)@.toks, old(p)@.pos); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.follows(old(p)@),
+            p@.level(old(p)@),
+        invariant_except_break
+            p@.cut() || p@.live(),
+            within(p@, old(p)@, whole, Some(g::glued(p@.toks, p@.pos + 1))),
+        ensures
+            within(p@, old(p)@, whole, Some(p@.pos)),
+            bad(old(p)@) || p@.cut() || p@.failed() || old(p)@.pos < p@.pos,
+        decreases p@.left(),
+    ))]
     loop {
-        let range = p.current_range();
-        if end.is_some()
-            && (range.map(|r| r.start()) != end
-                || !(matches!(p.current(), K::STAR | K::NUMBER | K::TIMESPAN) || p.name_at(0)))
-        {
-            break;
-        }
-        end = range.map(|r| r.end());
+        // Looked at before the token is taken: whether the next one touches it.
+        let touches = p.touches(0);
         match p.current() {
             K::STAR => {
                 star = true;
@@ -331,6 +348,9 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
             }
             K::NUMBER | K::TIMESPAN => p.bump(),
             _ => p.bump_as(K::IDENT),
+        }
+        if !(touches && gluable(p)) {
+            break;
         }
     }
     match (star, plain) {
@@ -346,6 +366,13 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
 }
 
 /// A bracketed name, or a word as one, or "expected a name".
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::name_ref(old(p)@.toks, old(p)@.pos)),
+)]
 fn quoted_or_expect_name(p: &mut P<'_>) {
     if p.at(K::QUOTED_IDENT) || p.open_name_at(0) {
         p.bump_any_name();
@@ -378,8 +405,6 @@ pub(super) fn search_table(p: &mut P<'_>) {
 }
 
 /// `range x from 1 to 10 step 1`
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -391,6 +416,7 @@ pub(super) fn search_table(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn range_operator(p: &mut P<'_>) {
+    proof! { reveal(g::range_); }
     let m = p.start();
     p.bump();
     p.expect_name_at(Place::Listed);
@@ -404,8 +430,6 @@ pub(super) fn range_operator(p: &mut P<'_>) {
 }
 
 /// `print a = 1, 2`
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -417,6 +441,7 @@ pub(super) fn range_operator(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn print_operator(p: &mut P<'_>) {
+    proof! { reveal(g::print_); }
     let m = p.start();
     p.bump();
     list(p, Item::AssignmentOrExpr);
