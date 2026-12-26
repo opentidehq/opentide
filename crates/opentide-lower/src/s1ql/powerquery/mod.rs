@@ -2,11 +2,6 @@
 //! a plan of the plan before it, and changes what is known of its table. The
 //! expressions are lowered as a rule body's are.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "`lower_search` reads the tree itself")
-)]
-
 mod combine;
 mod groups;
 mod order;
@@ -24,10 +19,6 @@ use crate::words::{BoxRows, Dir};
 use super::kind::{Kind, kind_of};
 use super::{SOURCE, aside, place};
 use order::{carried_keys, has};
-
-/// The pipelines inside one another that are lowered: a join's queries, a
-/// union's and a subquery's.
-const MOST_PIPELINES: u32 = 4;
 
 /// The rows a query with no `limit` and no `group` gives.
 const MOST_ROWS: u32 = 1_000;
@@ -172,7 +163,6 @@ pub(super) fn plan<'q>(session: &mut Session<'q>, query: &'q str, hunt: &Hunt) -
         session,
         query,
         nolimit,
-        depth: 0,
     };
     making.pipeline(hunt, false).0
 }
@@ -241,8 +231,6 @@ pub(super) struct Making<'s, 'q> {
     pub query: &'q str,
     /// The query has `nolimit`.
     pub nolimit: bool,
-    /// How many pipelines the one being made is inside of.
-    pub depth: u32,
 }
 
 impl<'q> Making<'_, 'q> {
@@ -324,15 +312,12 @@ impl<'q> Making<'_, 'q> {
     /// query whose rows SentinelOne gives all of.
     // unproved(pending #5247): a hunt's stages come next
     pub(super) fn pipeline(&mut self, hunt: &Hunt, whole: bool) -> (Plan, Known) {
-        if self.depth >= MOST_PIPELINES {
+        // One that is inside of too many gives any rows, all of them.
+        if let Start::Unread(Unread { name: "nesting", .. }, _) = hunt.start {
             let mut known = Known::events();
             known.opaque();
-            return (
-                self.boxed_source("nesting", Why::Unsupported, hunt.at),
-                known,
-            );
+            return (self.boxed_source("nesting", Why::Unsupported, hunt.at), known);
         }
-        self.depth += 1;
         let (mut plan, mut known) = self.start(&hunt.start);
         let mut i = 0;
         while i < hunt.stages.len() {
@@ -348,7 +333,6 @@ impl<'q> Making<'_, 'q> {
                 .keep(Limit::by(From::Default, MOST_ROWS), Per::None, order)
                 .at(self.session.place(at), self.session.via());
         }
-        self.depth -= 1;
         (plan, known)
     }
 
