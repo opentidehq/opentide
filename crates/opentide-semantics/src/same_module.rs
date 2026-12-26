@@ -663,4 +663,112 @@ pub proof fn theorem_same_module(j: Json)
     lemma_or_null(get(j, "alert"@)->0, alert, alert_again, below(j));
 }
 
+/// Readers of two depths that both read a plan read the same one.
+proof fn lemma_one_plan(n: nat, m: nat, v: Json)
+    requires
+        is_plain(v),
+        (readers(n).plan)(v) is Some,
+        (readers(m).plan)(v) is Some,
+    ensures
+        (readers(n).plan)(v) == (readers(m).plan)(v),
+{
+    let deep = depth(canonical(v));
+    lemma_agree(n, deep, deep);
+    lemma_agree(m, deep, deep);
+    assert(fits_in(v, deep));
+}
+
+/// Two modules whose forms differ in what is under `alert` alone are the same but
+/// for that.
+pub proof fn theorem_same_but_alert(j: Json, k: Json)
+    requires
+        module_of(j) is Some,
+        module_of(k) is Some,
+        forall|name: Text| name != "alert"@ ==> #[trigger] get(k, name) == get(j, name),
+    ensures
+        module_of(k)->0 == (Module { alert: module_of(k)->0.alert, ..module_of(j)->0 }),
+{
+    reveal(module_of);
+    let (m, n) = (module_of(j)->0, module_of(k)->0);
+    let r = readers(depth(j));
+    let q = readers(depth(k));
+    reveal_strlit("alert");
+    reveal_strlit("language");
+    reveal_strlit("profile");
+    reveal_strlit("plans");
+    reveal_strlit("once");
+    reveal_strlit("tokenizers");
+    reveal_strlit("context");
+    reveal_strlit("bounds");
+    let plans = get(j, "plans"@)->0;
+    let of = plans->Object_0;
+    assert forall|i: int| 0 <= i < of.len() implies (r.plan)((#[trigger] of[i]).1) == (q.plan)(
+        of[i].1,
+    ) by {
+        lemma_plain_parts(j, "plans"@);
+        reveal(is_plain);
+        assert((q.plan)(of[i].1) is Some);
+        lemma_one_plan(depth(j), depth(k), of[i].1);
+    }
+    assert(n.plans =~= m.plans) by {
+        let keys = of.map_values(|one: (Text, Json)| one.0);
+        assert forall|name: Text| m.plans.dom().contains(name) implies m.plans[name]
+            == n.plans[name] by {
+            let i = choose|i: int| 0 <= i < keys.len() && keys[i] == name;
+            lemma_has(of, i);
+        }
+    }
+}
+
+/// What is under a name of a plain object is plain.
+proof fn lemma_plain_parts(j: Json, name: Text)
+    requires
+        is_plain(j),
+        get(j, name) is Some,
+    ensures
+        is_plain(get(j, name)->0),
+{
+    reveal(is_plain);
+    let of = j->Object_0;
+    lemma_found(of, name);
+}
+
+/// What is under a name is one of the members'.
+proof fn lemma_found(of: Seq<(Text, Json)>, name: Text)
+    requires
+        member(of, name) is Some,
+    ensures
+        exists|i: int| 0 <= i < of.len() && #[trigger] of[i] == (name, member(of, name)->0),
+    decreases of.len(),
+{
+    if of.last().0 == name {
+        assert(of[of.len() - 1] == (name, member(of, name)->0));
+    } else {
+        lemma_found(of.drop_last(), name);
+        let i = choose|i: int|
+            0 <= i < of.drop_last().len() && #[trigger] of.drop_last()[i] == (
+                name,
+                member(of, name)->0,
+            );
+        assert(of[i] == (name, member(of, name)->0));
+    }
+}
+
+/// A name that a member has is under something, which is a member's.
+proof fn lemma_has(of: Seq<(Text, Json)>, i: int)
+    requires
+        0 <= i < of.len(),
+    ensures
+        member(of, of[i].0) is Some,
+        exists|n: int|
+            0 <= n < of.len() && #[trigger] of[n] == (of[i].0, member(of, of[i].0)->0),
+    decreases of.len(),
+{
+    if of.last().0 != of[i].0 {
+        assert(of.drop_last()[i] == of[i]);
+        lemma_has(of.drop_last(), i);
+    }
+    lemma_found(of, of[i].0);
+}
+
 } // verus!

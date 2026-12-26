@@ -331,4 +331,113 @@ pub open spec fn is_alert(of: Alert, m: means::Alert) -> bool {
     &&& is_payload(of.payload@, m.payload)
 }
 
+/// What a setting is, or what the vendor shows of one that is open.
+pub open spec fn shown<T>(of: Setting<T>) -> Option<T> {
+    match of {
+        Setting::Is(value, _) => Some(value),
+        Setting::Open(_, example) => example,
+    }
+}
+
+/// Whether a name is one of these.
+pub open spec fn is_among(of: Seq<&str>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < of.len() && (#[trigger] of[i])@ == name
+}
+
+/// Whether a name is that of one of these columns.
+pub open spec fn is_one_of(of: Seq<String>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < of.len() && (#[trigger] of[i])@ == name
+}
+
+/// Whether what an alert shows is this column.
+pub open spec fn is_column(of: Shown, name: Seq<char>) -> bool {
+    of matches Shown::Column(column) && column@ == name
+}
+
+/// Whether a rule's alert level reads a column of the query's result.
+pub open spec fn reads(of: Alert, name: Seq<char>) -> bool {
+    ||| of.unit matches Unit::Group(by) && is_one_of(by@, name)
+    ||| of.dedup matches Some(Dedup::Columns(by, _)) && is_one_of(by@, name)
+    ||| of.dedup matches Some(Dedup::Open { by, .. }) && is_one_of(by@, name)
+    ||| of.consumes matches Some(per) && is_one_of(per@, name)
+    ||| of.suppression matches Some(it) && is_one_of(it.by@, name)
+    ||| exists|i: int| 0 <= i < of.payload@.len() && is_column((#[trigger] of.payload@[i]).1, name)
+}
+
+/// Whether one of some terms is this column.
+pub open spec fn has_column(of: Seq<means::Term>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < of.len() && #[trigger] of[i] == means::Term::Field(name, None)
+}
+
+/// Whether a module's alert level reads a column of the plan `main`.
+pub open spec fn module_reads(m: means::Alert, name: Seq<char>) -> bool {
+    ||| has_column(m.group_by, name)
+    ||| m.dedup matches Some(means::Dedup::SameValues(by, _)) && has_column(by, name)
+    ||| m.dedup matches Some(means::Dedup::Joins(_, _, by)) && has_column(by, name)
+    ||| m.consumes matches Some(per) && has_column(per, name)
+    ||| m.suppression matches Some(it) && has_column(it.1.terms, name)
+    ||| exists|i: int|
+        0 <= i < m.payload.len() && (#[trigger] m.payload[i]).1 == means::Term::Field(name, None)
+}
+
+proof fn lemma_has_column(of: Seq<String>, m: Seq<means::Term>, name: Seq<char>)
+    requires
+        are_columns(of, m),
+    ensures
+        is_one_of(of, name) <==> has_column(m, name),
+{
+    if is_one_of(of, name) {
+        let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i])@ == name;
+        assert(m[i] == means::Term::Field(name, None));
+    }
+    if has_column(m, name) {
+        let i = choose|i: int|
+            0 <= i < m.len() && #[trigger] m[i] == means::Term::Field(name, None);
+        assert(of[i]@ == name);
+    }
+}
+
+/// The columns that [`Alert::columns`] gives are those that the module's alert
+/// level reads.
+pub proof fn lemma_reads(of: Alert, m: means::Alert, name: Seq<char>)
+    requires
+        is_alert(of, m),
+    ensures
+        reads(of, name) <==> module_reads(m, name),
+{
+    if let Unit::Group(by) = of.unit {
+        lemma_has_column(by@, m.group_by, name);
+    }
+    match (of.dedup, m.dedup) {
+        (Some(Dedup::Columns(by, _)), Some(means::Dedup::SameValues(terms, _))) => {
+            lemma_has_column(by@, terms, name);
+        },
+        (Some(Dedup::Open { by, .. }), Some(means::Dedup::Joins(_, _, terms))) => {
+            lemma_has_column(by@, terms, name);
+        },
+        _ => {},
+    }
+    if let (Some(per), Some(terms)) = (of.consumes, m.consumes) {
+        lemma_has_column(per@, terms, name);
+    }
+    if let (Some(it), Some(keys)) = (of.suppression, m.suppression) {
+        lemma_has_column(it.by@, keys.1.terms, name);
+    }
+    if exists|i: int|
+        0 <= i < of.payload@.len() && is_column((#[trigger] of.payload@[i]).1, name) {
+        let i = choose|i: int|
+            0 <= i < of.payload@.len() && is_column((#[trigger] of.payload@[i]).1, name);
+        assert(is_shown(of.payload@[i].1, m.payload[i].1));
+    }
+    if exists|i: int|
+        0 <= i < m.payload.len() && (#[trigger] m.payload[i]).1 == means::Term::Field(name, None) {
+        let i = choose|i: int|
+            0 <= i < m.payload.len() && (#[trigger] m.payload[i]).1 == means::Term::Field(
+                name,
+                None,
+            );
+        assert(is_shown(of.payload@[i].1, m.payload[i].1));
+    }
+}
+
 } // verus!

@@ -1802,6 +1802,29 @@ pub proof fn lemma_module_once(j: formal::Json, of: Seq<String>, m: means::Modul
     }
 }
 
+/// The form of a module is an object.
+pub proof fn lemma_form_is_object(j: formal::Json, m: means::Module)
+    requires
+        is_form(j, m),
+    ensures
+        j is Object,
+{
+    reveal(is_form);
+    reveal(form::module_of);
+}
+
+/// A module whose form says `null` for its alert level has none.
+pub proof fn lemma_module_alert(j: formal::Json, m: means::Module)
+    requires
+        is_form(j, m),
+        get(j, "alert"@) == Some(formal::Json::Null),
+    ensures
+        m.alert is None,
+{
+    reveal(is_form);
+    reveal(form::module_of);
+}
+
 /// A name that none of the first members has is found among those after them.
 pub proof fn lemma_after(
     first: Seq<(Seq<char>, formal::Json)>,
