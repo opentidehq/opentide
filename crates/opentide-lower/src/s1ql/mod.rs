@@ -25,6 +25,7 @@ mod kind;
 mod literal;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod never;
 mod numbers;
 mod parse;
 mod pipeline;
@@ -67,9 +68,9 @@ use crate::told::{kept, lemma_filter_tells, tells, true_when};
 use crate::words::Clock;
 
 use expr::{Lower, spanned, strip};
-use kind::Kind;
 #[cfg(verus_keep_ghost)]
 use meaning::{Asked, holds, steady};
+use never::{NO_NULL, nothing};
 
 /// The source of a rule or a hunt that names none.
 #[verus_verify]
@@ -160,6 +161,8 @@ pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
 /// # Errors
 ///
 /// A query that does not parse, or has no expression.
+// unproved(library): it hands the tree of a text to `alerting`, and tells the session what
+// the tree has
 pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
     let (root, error) = opentide_s1ql::tree(query, false);
@@ -277,19 +280,18 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
 
 /// Tells the session the parts of a filter that match nothing whatever the event has,
 /// which a module says as `false`.
+// unproved(no-decision): what is left out is for a person; `nothing` says which parts
 fn aside(of: &Part, session: &mut Session<'_>) {
     let mut open = vec![of];
     while let Some(next) = open.pop() {
-        if let Says::Compare(of, sign, with) = &next.says {
-            if let Some(because) = nothing(of, *sign, with) {
-                session.leave_out(next.at, because);
-                continue;
-            }
-            if let Against::List(values) = with {
-                for (value, at) in values {
-                    if matches!(value, Literal::Null) {
-                        session.leave_out(*at, NO_NULL);
-                    }
+        if let Some(because) = nothing(next) {
+            session.leave_out(next.at, because);
+            continue;
+        }
+        if let Says::Compare(_, _, Against::List(values)) = &next.says {
+            for (value, at) in values {
+                if matches!(value, Literal::Null) {
+                    session.leave_out(*at, NO_NULL);
                 }
             }
         }
@@ -298,6 +300,7 @@ fn aside(of: &Part, session: &mut Session<'_>) {
 }
 
 /// The parts right inside a part.
+// unproved(no-decision): a walk, which has nothing to say but the tree again
 fn inside(of: &Part) -> Vec<&Part> {
     match &of.says {
         Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(_, _, parts) => {
@@ -314,6 +317,7 @@ fn inside(of: &Part) -> Vec<&Part> {
 
 /// Whether a hunt's filter means what a rule body does. A hunt has more: the fields of a
 /// shortcut, a table of values in parentheses, and `== null`.
+// unproved(pending #5247): it goes when a hunt's filter is proved whole
 fn as_a_rule(of: &Part) -> bool {
     let mut open = vec![of];
     while let Some(next) = open.pop() {
@@ -330,42 +334,6 @@ fn as_a_rule(of: &Part) -> bool {
         open.extend(inside(next));
     }
     true
-}
-
-/// Why a null in a list is not in the module.
-const NO_NULL: &str = "`in` does not match null";
-
-/// Why a comparison matches nothing. `None` where it may.
-fn nothing(of: &Part, sign: Sign, with: &Against) -> Option<&'static str> {
-    match sign {
-        Sign::Legacy => return Some("SentinelOne matches nothing with a 1.0 operator"),
-        Sign::NotIn => return Some("SentinelOne returns no row for `not in`"),
-        _ => {}
-    }
-    let literal = matches!(with, Against::List(_))
-        || matches!(with, Against::Part(of) if matches!(of.says, Says::Literal(_)));
-    let text = matches!(
-        sign,
-        Sign::Contains(_) | Sign::Matches(_) | Sign::Prefix(_) | Sign::Suffix(_)
-    );
-    let no_text = |of: &Part| {
-        let field = matches!(of.says, Says::Field(_));
-        match kind::kind_of(of) {
-            Some(Kind::Time) => true,
-            Some(Kind::Number | Kind::Bool) => field,
-            _ => false,
-        }
-    };
-    let every = match &of.says {
-        Says::Each(_, fields) => fields.iter().all(no_text),
-        _ => no_text(of),
-    };
-    if literal && text && every {
-        return Some("an operator on texts matches no number");
-    }
-    let nulls = matches!(with, Against::List(values)
-        if values.iter().all(|(value, _)| matches!(value, Literal::Null)));
-    (nulls && !text).then_some(NO_NULL)
 }
 
 /// Tells the session every connective the query writes, from the tree and

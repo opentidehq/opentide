@@ -162,9 +162,9 @@ impl Lower<'_, '_> {
                 let (ka, kb) = (side(a), side(b));
                 let (x, y) = (self.number(a), self.number(b));
                 proof_decl! { let ghost (left, right) = (x, y); }
-                let r = self.computed_by(ka, x, *op, kb, y, of.at);
+                let out = self.computed_by(ka, x, *op, kb, y, of.at);
                 proof! {
-                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies counts(w, r, here, *of, meaning::value(q, *of)) by {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies counts(w, out, here, *of, meaning::value(q, *of)) by {
                         let (u, v) = (meaning::value(q, **a), meaning::value(q, **b));
                         assert(counts(w, left, here, **a, u));
                         assert(counts(w, right, here, **b, v));
@@ -172,7 +172,7 @@ impl Lower<'_, '_> {
                         assert(meaning::value(q, *of) == meaning::math(q, ka, u, *op, kb, v));
                     }
                 }
-                r
+                out
             }
             _ => {
                 let r = self.value(of);
@@ -223,15 +223,15 @@ impl Lower<'_, '_> {
                 let so = self.holds(when, false);
                 let (x, y) = (self.value(a), self.value(b));
                 proof_decl! { let ghost (test, left, right) = (so, x, y); }
-                let r = self.choose(so, x, y, at);
+                let out = self.choose(so, x, y, at);
                 proof! {
-                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, out, here, meaning::made(q, *of)) by {
                         assert(true_when(w, test, here, meaning::holds(q, **when, false)));
                         assert(worth(w, left, here, meaning::value(q, **a)));
                         assert(worth(w, right, here, meaning::value(q, **b)));
                     }
                 }
-                r
+                out
             }
             Says::Call(f, name, args) => self.made_call(*f, name, args.as_slice(), of),
             Says::Path(m, keys) => {
@@ -282,9 +282,9 @@ impl Lower<'_, '_> {
             (self.number(a), self.number(b))
         };
         proof_decl! { let ghost (left, right) = (x, y); }
-        let r = self.math(ka, x, op, kb, y, nonzero, of.at);
+        let out = self.math(ka, x, op, kb, y, nonzero, of.at);
         proof! {
-            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, out, here, meaning::made(q, *of)) by {
                 let (u, v) = (meaning::value(q, *a), meaning::value(q, *b));
                 assert(nonzero ==> !meaning::is_zero(v));
                 assert(meaning::made(q, *of) == meaning::math(q, ka, u, op, kb, v));
@@ -298,7 +298,7 @@ impl Lower<'_, '_> {
                 }
             }
         }
-        r
+        out
     }
 
     /// A call of an expression, from the values of its arguments.

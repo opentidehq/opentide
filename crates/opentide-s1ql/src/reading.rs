@@ -769,8 +769,7 @@ mod tests {
     fn say(of: &Part) -> String {
         let all = |of: &[Part]| {
             of.iter()
-                .map(|p| format!(" {}", say(p)))
-                .collect::<String>()
+                .fold(String::new(), |out, part| out + " " + &say(part))
         };
         match &of.says {
             Says::All(of) => format!("(and{})", all(of)),
@@ -855,7 +854,12 @@ mod tests {
     fn a_part_is_where_the_query_writes_it() {
         let query = "(a = 1) or b + c = 2";
         let of = part_of(query);
-        let text = |of: &Part| query[of.at.start..of.at.end].to_owned();
+        let text = |of: &Part| {
+            query
+                .get(of.at.start..of.at.end)
+                .unwrap_or_default()
+                .to_owned()
+        };
         assert_eq!(text(&of), query);
         let Says::Any(parts) = &of.says else {
             panic!("{of:?}");

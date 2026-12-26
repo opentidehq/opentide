@@ -2545,6 +2545,10 @@ impl Lower<'_, '_> {
                 #![trigger self.fits(q, w, here), throughout(w, a, here, u), throughout(w, b, here, v)]
                 self.fits(q, w, here) && throughout(w, a, here, u) && throughout(w, b, here, v) && (nonzero ==> !meaning::is_zero(v)) ==> worth(w, r, here, meaning::math(q, ka, u, op, kb, v)),
     )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "two operands, each with what its text says of it"
+    )]
     pub fn math(
         &self,
         ka: Side,
@@ -2605,6 +2609,7 @@ impl Lower<'_, '_> {
                 #![trigger self.fits(q, w, here), throughout(w, a, here, u), throughout(w, b, here, v)]
                 self.fits(q, w, here) && throughout(w, a, here, u) && throughout(w, b, here, v) ==> worth(w, r, here, meaning::math(q, ka, u, Math::Plus, kb, v)),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     fn plus(&self, ka: Side, a: Term, kb: Side, b: Term, at: ByteSpan) -> Term {
         proof_decl! { let ghost (x, y) = (a, b); }
         if matches!(ka.kind, Some(Kind::Text)) || matches!(kb.kind, Some(Kind::Text)) {
@@ -2694,20 +2699,20 @@ impl Lower<'_, '_> {
                 }
             }
         }
-        let c = a.read.again();
-        let d = b.read.again();
+        let of_left = a.read.again();
+        let of_right = b.read.again();
         proof_decl! {
-            let ghost joined_of_a = c;
-            let ghost joined_of_b = d;
+            let ghost joined_of_a = of_left;
+            let ghost joined_of_b = of_right;
         }
-        let joined = self.joined(c, d, at);
-        let e = a.read.again();
-        let f = b.read.again();
+        let joined = self.joined(of_left, of_right, at);
+        let from_left = a.read.again();
+        let from_right = b.read.again();
         proof_decl! {
-            let ghost summed_of_a = e;
-            let ghost summed_of_b = f;
+            let ghost summed_of_a = from_left;
+            let ghost summed_of_b = from_right;
         }
-        let sum = self.computed_by(ka, e, Math::Plus, kb, f, at);
+        let sum = self.computed_by(ka, from_left, Math::Plus, kb, from_right, at);
         proof_decl! { let ghost computed = sum; }
         let sum = self.or_nan(sum, at);
         proof_decl! {
@@ -2808,6 +2813,7 @@ impl Lower<'_, '_> {
                 #![trigger self.fits(q, w, here), throughout(w, a, here, u), throughout(w, b, here, v)]
                 self.fits(q, w, here) && throughout(w, a, here, u) && throughout(w, b, here, v) ==> worth(w, r, here, meaning::math(q, ka, u, Math::Over, kb, v)),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     fn over(&self, ka: Side, a: Term, kb: Side, b: Term, at: ByteSpan) -> Term {
         proof_decl! { let ghost (x, y) = (a, b); }
         let a = self.operand(ka.kind, a, at);
@@ -2840,23 +2846,23 @@ impl Lower<'_, '_> {
         let again = a.read.again();
         proof_decl! { let ghost dividend_read = again; }
         let counts = self.is_number(again, at);
-        let text = self.plain_text(INFINITY, at);
+        let endless = self.plain_text(INFINITY, at);
         proof_decl! {
             let ghost nought = zero;
             let ghost dividend = counts;
-            let ghost word = text;
+            let ghost word = endless;
         }
-        let infinity = Term::choose(vec![(counts, text)], None);
+        let infinity = Term::choose(vec![(counts, endless)], None);
         proof_decl! { let ghost first = infinity; }
         let infinity = term(self.s, infinity, at);
         proof_decl! { let ghost endless = infinity; }
-        let e = a.read.again();
-        let f = b.read.again();
+        let from_left = a.read.again();
+        let from_right = b.read.again();
         proof_decl! {
-            let ghost over_a = e;
-            let ghost over_b = f;
+            let ghost over_a = from_left;
+            let ghost over_b = from_right;
         }
-        let quotient = self.raw(e, Math::Over, f, at);
+        let quotient = self.raw(from_left, Math::Over, from_right, at);
         proof_decl! { let ghost divided = quotient; }
         let made = Term::choose(vec![(zero, infinity)], Some(quotient));
         proof_decl! { let ghost chosen = made; }

@@ -295,9 +295,13 @@ impl Lower<'_, '_> {
     )]
     pub fn unknown(&self, name: &str) -> Unknown {
         let mut id = self.language.to_owned();
-        id.push_str(":");
+        id.push(':');
         id.push_str(name);
-        proof! { assert(id@ =~= self.language@ + ":"@ + name@); }
+        proof! {
+            reveal_strlit(":");
+            assert(":"@ =~= seq![':']);
+            assert(id@ =~= self.language@ + ":"@ + name@);
+        }
         Unknown::new(&id, &because(name))
     }
 
