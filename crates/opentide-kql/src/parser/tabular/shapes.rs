@@ -429,7 +429,7 @@ pub(super) fn partition(p: &mut P<'_>) -> K {
     p.expect(K::BY_KW);
     p.expect_name_at(Place::Read);
     if p.eat(K::IN_KW) {
-        if p.at(K::DYNAMIC_KW) {
+        if p.at(K::DYNAMIC_KW) && matches!(p.nth(1), K::L_PAREN) {
             expr::dynamic_literal(p);
         } else if p.call_at(0) {
             table_call(p, false);
