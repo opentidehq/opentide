@@ -1062,6 +1062,50 @@ fn a_join_outside_the_events_is_an_error() {
     }
 }
 
+/// A search joins in its `events` and nowhere else; a rule has no join at all,
+/// and is told which of the two kinds it wrote.
+#[test]
+fn a_join_is_reported_where_its_profile_has_none() {
+    let reported = |text: &str, context: &Context| {
+        analyze_with(text, context)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::YARAL_PARSE_ERROR)
+            .map(|d| (d.range.start.line, d.message))
+            .collect::<Vec<_>>()
+    };
+    let events = "$e.metadata.event_type = \"USER_LOGIN\"\n$h = $e.principal.hostname\n";
+    let outside = "a join belongs to the events of a search, not to `outcome`";
+    for (join, in_a_rule) in [
+        (
+            "left join $e.principal.hostname = %hosts.name",
+            "`left join` and `right join` belong to a search",
+        ),
+        (
+            "cross join $e, $f",
+            "`cross join` belongs to a multi-stage search",
+        ),
+    ] {
+        let joined = format!("{events}{join}\nmatch:\n  $h over 1h\n");
+        assert_eq!(reported(&joined, &Context::SEARCH), [], "{join}");
+        let late = format!(
+            "{events}match:\n  $h over 1h\noutcome:\n  $c = count($e.metadata.id)\n  {join}\n"
+        );
+        assert_eq!(
+            reported(&late, &Context::SEARCH),
+            [(6, outside.to_owned())],
+            "{join}"
+        );
+        for (text, line) in [(&joined, 2), (&late, 6)] {
+            let found = reported(text, &Context::SECTIONS);
+            assert!(
+                matches!(&found[..], [(at, message)] if *at == line && message.starts_with(in_a_rule)),
+                "{text}: {found:?}"
+            );
+        }
+    }
+}
+
 /// The error of a join's side names what may stand there, not what does.
 #[test]
 fn a_wrong_side_of_a_join_says_what_is_expected() {
