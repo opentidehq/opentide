@@ -1,0 +1,432 @@
+//! What puts two queries together: `join`, `union`, `lookup`, `dataset` and a
+//! subquery.
+
+use opentide_core::ByteSpan;
+use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup, Stage, Within};
+use opentide_s1ql::reading::Part;
+
+use crate::form::{
+    Agg, Aggregate, Choice, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term, Why,
+    under,
+};
+use crate::words::{
+    As, Case, Dir, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
+};
+
+use super::super::kind::{Kind, kind_of};
+use super::super::aside;
+use super::order::has;
+use super::{Known, Making};
+
+/// The different values a subquery gives before SentinelOne tests them with a
+/// Bloom filter.
+const MOST_VALUES: u32 = 5_000;
+
+impl Making<'_, '_> {
+    /// What gives the values that each subquery of a command found: the column of
+    /// a plan of its own, which is evaluated once.
+    // unproved(pending #5247): a hunt's stages come next
+    pub(super) fn found(&mut self, within: &[Within]) -> Vec<Term> {
+        let mut found = Vec::with_capacity(within.len());
+        let mut i = 0;
+        while i < within.len() {
+            let at = within[i].hunt.at;
+            // Measured: the 1,000 rows of a query with no limit are not a
+            // subquery's.
+            let (inner, known) = self.pipeline(&within[i].hunt, true);
+            let column = known.column(&within[i].column);
+            let read = self.term_at(Term::field(&column, None), at);
+            let values = Aggregate::new("values", Agg::List(read))
+                .at(self.session.place(at), self.session.via());
+            let all = inner
+                .group(Per::None, vec![values], OnEmpty::Row)
+                .at(self.session.place(at), self.session.via());
+            let all = self.shared("subquery", all);
+            found.push(self.term_at(Term::scalar(all, "values"), at));
+            self.session.bound(
+                "subquery values",
+                Limit::by(From::Engine, MOST_VALUES),
+                "SentinelOne tests more different values with a Bloom filter, which can match \
+                 others",
+            );
+            i += 1;
+        }
+        found
+    }
+
+    /// `dataset 'name'` as the source: a table of the tenant. The module names
+    /// the columns that the query reads of it.
+    // unproved(pending #5247): a hunt's stages come next
+    pub(super) fn table(&self, name: &str, columns: &[String], at: ByteSpan) -> Plan {
+        // A table without a name is none that can be read.
+        if name.is_empty() {
+            return self.boxed_source("dataset", Why::Unresolved, at);
+        }
+        Plan::reference(name, columns.to_vec()).at(self.session.place(at), self.session.via())
+    }
+
+    /// One query of a `join` or a `union`, giving its columns under the names they
+    /// have after.
+    // unproved(pending #5247): a hunt's stages come next
+    fn branch(&mut self, of: &Branch, at: ByteSpan) -> Plan {
+        let (mut plan, known) = self.pipeline(&of.hunt, false);
+        // A query of events gives only the columns that are asked of it.
+        if !known.fresh {
+            let mut set = Vec::new();
+            let mut keep = Vec::new();
+            for given in &of.columns {
+                if has(&known.defined, &given.from) && given.from == given.name {
+                    keep.push(given.name.clone());
+                } else {
+                    let read = known.column(&given.from);
+                    let read = self.term_at(Term::field(&read, None), at);
+                    set.push((given.name.clone(), read));
+                }
+            }
+            plan = plan
+                .project(set, keep)
+                .at(self.session.place(at), self.session.via());
+            return self.times(plan, of, false, at);
+        }
+        let plan = self.times(plan, of, true, at);
+        let mut set = Vec::new();
+        let mut keep = Vec::new();
+        for given in &of.columns {
+            if given.from == given.name {
+                keep.push(given.name.clone());
+            } else {
+                let read = self.term_at(Term::field(&given.from, None), at);
+                set.push((given.name.clone(), read));
+            }
+        }
+        if set.is_empty() {
+            return plan;
+        }
+        plan.project(set, keep)
+            .at(self.session.place(at), self.session.via())
+    }
+
+    /// Makes those times of a query that are a number in the result the numbers
+    /// they are, under the names they have before or after it is renamed.
+    // unproved(pending #5247): a hunt's stages come next
+    fn times(&self, plan: Plan, of: &Branch, before: bool, at: ByteSpan) -> Plan {
+        let mut set = Vec::new();
+        for given in &of.columns {
+            if given.counted {
+                let name = if before { &given.from } else { &given.name };
+                let read = self.term_at(Term::field(name, None), at);
+                set.push((name.clone(), self.lower(&[]).computed(Some(Kind::Time), read, at)));
+            }
+        }
+        if set.is_empty() {
+            return plan;
+        }
+        plan.map(set).at(self.session.place(at), self.session.via())
+    }
+
+    /// `union (…), (…)`: the rows of every query.
+    // unproved(pending #5247): a hunt's stages come next
+    pub(super) fn union(
+        &mut self,
+        source: Plan,
+        known: &mut Known,
+        queries: &[Branch],
+        at: ByteSpan,
+    ) -> Plan {
+        if queries.is_empty() {
+            return self.boxed_stage(source, known, "union", Why::Unsupported, at);
+        }
+        let mut plans = Vec::with_capacity(queries.len());
+        let mut i = 0;
+        while i < queries.len() {
+            plans.push(self.branch(&queries[i], at));
+            i += 1;
+        }
+        known.new_table();
+        known.capped = true;
+        Plan::union(plans).at(self.session.place(at), self.session.via())
+    }
+
+    /// `join (…), (…) on x`.
+    // unproved(pending #5247): a hunt's stages come next
+    pub(super) fn join(&mut self, source: Plan, known: &mut Known, of: &Join) -> Plan {
+        let at = of.at;
+        if of.queries.len() < 2 || of.on.len() != of.queries.len() {
+            return self.boxed_stage(source, known, "join", Why::Unsupported, at);
+        }
+        let kind = match of.keeps {
+            Keeps::None => JoinKind::Inner,
+            Keeps::Left => JoinKind::Left,
+            Keeps::Both => JoinKind::Full,
+        };
+        let mut left = self.branch(&of.queries[0], at);
+        let mut rights = Vec::with_capacity(of.queries.len());
+        let mut i = 1;
+        while i < of.queries.len() {
+            rights.push(self.branch(&of.queries[i], at));
+            i += 1;
+        }
+        for (i, right) in rights.into_iter().enumerate() {
+            left = self.pair(left, right, &of.on[0], &of.on[i + 1], kind, of.every, at);
+        }
+        known.new_table();
+        known.capped = true;
+        left
+    }
+
+    /// Two queries joined on their keys. Without `sql` a row takes the first
+    /// that matches it.
+    // unproved(pending #5247): a hunt's stages come next
+    #[expect(clippy::too_many_arguments, reason = "the parts of one join")]
+    fn pair(
+        &mut self,
+        left: Plan,
+        right: Plan,
+        left_keys: &[String],
+        right_keys: &[String],
+        kind: JoinKind,
+        every: bool,
+        at: ByteSpan,
+    ) -> Plan {
+        // An outer join that takes one match still keeps each row of the right
+        // that matches none.
+        let outer = matches!(kind, JoinKind::Full) && !every;
+        let (left, right) = if outer {
+            (self.shared("join", left), self.shared("join", right))
+        } else {
+            (left, right)
+        };
+        let (left_name, right_name) = (reference(&left), reference(&right));
+        let right = if every {
+            right
+        } else {
+            let mut per = Vec::with_capacity(right_keys.len());
+            let mut i = 0;
+            while i < right_keys.len() {
+                per.push(self.term_at(Term::field(&right_keys[i], None), at));
+                i += 1;
+            }
+            right
+                .keep(
+                    Limit::by(From::Engine, 1),
+                    Per::by(per, MissingKey::Same),
+                    Order::default(),
+                )
+                .at(self.session.place(at), self.session.via())
+        };
+        let kind = if outer { JoinKind::Left } else { kind };
+        let on = self.on(left_keys, right_keys, at);
+        let joined =
+            Plan::join(kind, left, right, on).at(self.session.place(at), self.session.via());
+        let (Some(left_name), Some(right_name), true) = (left_name, right_name, outer) else {
+            return joined;
+        };
+        let on = self.on(right_keys, left_keys, at);
+        let alone = Plan::join(
+            JoinKind::Anti,
+            Plan::named(&right_name).at(self.session.place(at), self.session.via()),
+            Plan::named(&left_name).at(self.session.place(at), self.session.via()),
+            on,
+        )
+        .at(self.session.place(at), self.session.via());
+        Plan::union(vec![joined, alone]).at(self.session.place(at), self.session.via())
+    }
+
+    // unproved(pending #5247): a hunt's stages come next
+    fn on(&self, left: &[String], right: &[String], at: ByteSpan) -> Per<(Term, Term)> {
+        let mut pairs = Vec::with_capacity(left.len());
+        let mut i = 0;
+        while i < left.len() && i < right.len() {
+            let one = self.term_at(Term::field(&left[i], None), at);
+            let other = self.term_at(Term::field(&right[i], None), at);
+            pairs.push((one, other));
+            i += 1;
+        }
+        if pairs.is_empty() {
+            return Per::None;
+        }
+        // A key is a column of a table, which holds one value.
+        Per::By(
+            pairs,
+            MissingKey::Same.into(),
+            Some(Choice::of(ListKey::Whole)),
+        )
+    }
+
+    /// `lookup a, b from table by key = value`: the columns of the first row of
+    /// the table that matches, null where none does.
+    // unproved(pending #5247): a hunt's stages come next
+    pub(super) fn lookup(
+        &mut self,
+        plan: Plan,
+        known: &mut Known,
+        stage: &Stage,
+        of: &Lookup,
+        found: &[Term],
+    ) -> Plan {
+        let at = stage.at;
+        if of.by.is_empty() {
+            return self.boxed_stage(plan, known, "lookup", Why::Unsupported, at);
+        }
+        let plan = self.windowed(plan, known, stage, found);
+        let mut columns = Vec::new();
+        for key in &of.by {
+            add(&mut columns, &key.column);
+        }
+        for (column, _) in &of.taken {
+            add(&mut columns, column);
+        }
+        let mut params = Vec::new();
+        let mut tests = Vec::new();
+        let mut order = Order::default();
+        let mut i = 0;
+        while i < of.by.len() {
+            let key: &Key = &of.by[i];
+            let param = format!("k{i}");
+            params.push((param.clone(), self.computed(&key.value, found)));
+            let is_string = matches!(kind_of(&key.value), Some(Kind::Text));
+            tests.push(self.key_test(&key.column, key.how, &param, is_string, at));
+            if matches!(key.how, How::Cidr) {
+                order = self.longest_prefix(&key.column, at);
+            }
+            i += 1;
+        }
+        let one = if tests.len() == 1 { tests.pop() } else { None };
+        let meets = match one {
+            Some(one) => one,
+            None => self.pred_at(Predicate::all(tests), at),
+        };
+        let mut held = Vec::new();
+        let mut out = Vec::new();
+        let mut names = Vec::new();
+        let mut i = 0;
+        while i < of.taken.len() {
+            let (column, name) = &of.taken[i];
+            let hidden = format!("$lookup{i}");
+            held.push((hidden.clone(), self.term_at(Term::field(column, None), at)));
+            out.push((name.clone(), self.term_at(Term::field(&hidden, None), at)));
+            names.push(name.clone());
+            i += 1;
+        }
+        let plan = self.shield(plan, known, &names, at);
+        let row = Plan::reference(&of.table, columns)
+            .at(self.session.place(at), self.session.via())
+            .filter(meets)
+            .at(self.session.place(at), self.session.via())
+            .keep(Limit::by(From::Engine, 1), Per::None, order)
+            .at(self.session.place(at), self.session.via())
+            .project(held, Vec::new())
+            .at(self.session.place(at), self.session.via());
+        plan.apply(params, row, true)
+            .at(self.session.place(at), self.session.via())
+            .map(out)
+            .at(self.session.place(at), self.session.via())
+    }
+
+    /// A value of a command that is computed with.
+    // unproved(no-decision): the value of one part
+    pub(super) fn computed(&mut self, part: &Part, found: &[Term]) -> Term {
+        aside(part, self.session);
+        self.lower(found).value(part)
+    }
+
+    /// Whether a row of the table is one for the value, which may be known to be
+    /// a text.
+    // unproved(pending #5247): a hunt's stages come next
+    fn key_test(
+        &self,
+        column: &str,
+        how: How,
+        param: &str,
+        is_string: bool,
+        at: ByteSpan,
+    ) -> Predicate {
+        let held = self.term_at(Term::field(column, None), at);
+        let value = self.term_at(Term::param(param), at);
+        match how {
+            How::Exact if is_string => {
+                let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False);
+                // Measured and documented: null matches null.
+                self.pred_at(test.both_missing(Truth::True), at)
+            }
+            How::Exact => {
+                // A table of a CSV file holds texts.
+                let why = self.session.profile.unknown("lookup-key-type");
+                let held_text = Term::call("cast", vec![held.again()]).with("to", "string");
+                let held_text = self.term_at(held_text, at);
+                let value_text = Term::call("cast", vec![value.again()]).with("to", "string");
+                let value_text = self.term_at(value_text, at);
+                let strict = self.both_or_equal(held, value, at);
+                let loose = self.both_or_equal(held_text, value_text, at);
+                self.pred_at(Predicate::open(&why, strict, loose), at)
+            }
+            How::Anycase => {
+                let case = self.lower(&[]).folding(false);
+                let test = Predicate::test(held, Op::Eq(Some(case)), vec![value], Truth::False);
+                self.number_as_text(test, is_string, at)
+            }
+            How::Wildcard => {
+                // The pattern is the table's: `%` and `_`.
+                let why = self.session.profile.unknown("wildcard-key-case");
+                let case = Choice::open(&why, Case::Exact, Case::Ascii);
+                let op = Op::Glob(case, Wildcards::Sql);
+                let test = Predicate::test(value, op, vec![held], Truth::False);
+                self.number_as_text(test, is_string, at)
+            }
+            How::Cidr => {
+                let test = Predicate::test(value, Op::Cidr, vec![held], Truth::False);
+                self.pred_at(test, at)
+            }
+        }
+    }
+
+    // unproved(no-decision): one test
+    fn both_or_equal(&self, held: Term, value: Term, at: ByteSpan) -> Predicate {
+        let test = Predicate::test(held, Op::Eq(None), vec![value], Truth::False);
+        self.pred_at(test.both_missing(Truth::True), at)
+    }
+
+    /// A test of a key's text, where the event may have a number: whether that
+    /// is matched by its digits, or by nothing, no page says. Null matches null.
+    // unproved(pending #5247): a hunt's stages come next
+    fn number_as_text(&self, test: Predicate, is_string: bool, at: ByteSpan) -> Predicate {
+        let strict = test.both_missing(Truth::True);
+        if is_string {
+            return self.pred_at(strict, at);
+        }
+        let why = self.session.profile.unknown("lookup-key-type");
+        let loose = self.pred_at(strict.again().converted(As::Str), at);
+        let strict = self.pred_at(strict, at);
+        self.pred_at(Predicate::open(&why, strict, loose), at)
+    }
+
+    /// The range with the longest prefix comes first.
+    // unproved(pending #5247): a hunt's stages come next
+    fn longest_prefix(&self, column: &str, at: ByteSpan) -> Order {
+        let range = self.term_at(Term::field(column, None), at);
+        let slash = self.term_at(Term::text("/"), at);
+        let parts = self.term_at(Term::call("split", vec![range, slash]), at);
+        let one = self.term_at(Term::constant(crate::form::Constant::Int(1)), at);
+        let bits = self.term_at(Term::call("get", vec![parts, one]), at);
+        let bits = Term::call("cast", vec![bits]).with("to", "int");
+        let bits = self.term_at(bits, at);
+        Order(vec![(bits, Choice::of(Dir::Desc), Choice::of(Place::Last))])
+    }
+}
+
+/// Adds a name that is not yet there.
+// unproved(no-decision): a list without repeats
+fn add(columns: &mut Vec<String>, name: &str) {
+    if !has(columns, name) {
+        columns.push(name.to_owned());
+    }
+}
+
+/// The name of the plan a `ref` reads.
+// unproved(no-decision): the name of a plan
+fn reference(of: &Plan) -> Option<String> {
+    match &under(of.draft(), "plan")?.kind {
+        opentide_mir::Kind::Str(name) => Some(name.clone()),
+        _ => None,
+    }
+}

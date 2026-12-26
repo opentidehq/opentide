@@ -30,6 +30,7 @@ mod numbers;
 mod parse;
 mod pipeline;
 mod place;
+mod powerquery;
 mod shared;
 
 use std::sync::LazyLock;
