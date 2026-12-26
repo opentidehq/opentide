@@ -248,14 +248,8 @@ proof fn lemma_taken_names(
         s.steps == found,
         found.len() == inputs.len(),
         of.len() == inputs.len(),
-        forall|i: int| 0 <= i < of.len() ==> is_step(
-            #[trigger] of[i],
-            i,
-            inputs[i],
-            names,
-            time,
-            longest,
-        ),
+        forall|i: int|
+            0 <= i < of.len() ==> is_step(#[trigger] of[i], i, inputs[i], names, time, longest),
         forall|i: int| 0 <= i < of.len() ==> (#[trigger] found[i]).name == of[i].name,
     ensures
         names_apart(s),
@@ -293,14 +287,8 @@ proof fn lemma_taken_reads(
         s.steps == found,
         found.len() == inputs.len(),
         of.len() == inputs.len(),
-        forall|i: int| 0 <= i < of.len() ==> is_step(
-            #[trigger] of[i],
-            i,
-            inputs[i],
-            names,
-            time,
-            longest,
-        ),
+        forall|i: int|
+            0 <= i < of.len() ==> is_step(#[trigger] of[i], i, inputs[i], names, time, longest),
         forall|i: int|
             0 <= i < of.len() ==> (#[trigger] found[i]).by == opentide_semantics::meaning::reads(
                 w,
@@ -907,12 +895,7 @@ pub(super) proof fn lemma_mapped(
         of.inner,
         all_looked_for(of, every, steps, keys, ordered),
         forall|q: means::Plan| #[trigger]
-            says_plan(below.formal(), q) ==> is_kept(
-                q,
-                every,
-                texts_of(keys),
-                of.within.0 as int,
-            ),
+            says_plan(below.formal(), q) ==> is_kept(q, every, texts_of(keys), of.within.0 as int),
         says_plan(j, p),
         is_node(j, "map"@, seq![("input"@, below.formal()), ("set"@, each_pair(set))]),
         set.len() == keys.len() + 2,

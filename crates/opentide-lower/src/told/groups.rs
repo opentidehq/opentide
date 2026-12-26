@@ -1844,7 +1844,11 @@ pub proof fn lemma_keep_ties_tells(
             &&& forall|row: Record| (#[trigger] values(row)).len() == per.terms.len()
         },
     ensures
-        p matches means::Plan::Keep { input, n, per, ties, .. } && match table(w, *input, at.part(0)) {
+        p matches means::Plan::Keep { input, n, per, ties, .. } && match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
             Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
             Ok(rows) => table(w, p, at) matches Ok(out) && exists|
                 groups: Seq<Group>,

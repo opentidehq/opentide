@@ -1,0 +1,3 @@
+- **A Sigma `temporal` or `temporal_ordered` correlation follows the product's time frames** ([#5517](https://github.com/opentidehq/opentide/issues/5517)). The meaning that `opentide explain query` shows now has two answers it lacked:
+  - On a product that counts on a fixed grid, events on two sides of a boundary are not found, however close they are. The meaning always found them.
+  - A product that gives one occurrence gives one for each group and time frame. The meaning had one for each group over the whole search.

@@ -511,7 +511,8 @@ pub open spec fn bin_json(of: formal::Json, width: Seq<char>) -> formal::Json {
 }
 
 /// The draft reads as a `bin` of the term.
-pub(in super::super) proof fn lemma_bin_form(s: int, of: formal::Json, x: means::Term) -> (y: means::Term)
+pub(in super::super) proof fn lemma_bin_form(s: int, of: formal::Json, x: means::Term) -> (y:
+    means::Term)
     requires
         0 < s <= i64::MAX,
         says_term(bin_json(of, opentide_semantics::text::duration_text(s)), x),

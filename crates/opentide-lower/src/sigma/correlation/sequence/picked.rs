@@ -108,10 +108,7 @@ pub(super) proof fn lemma_kept_reads(
                 field(of_occurrence(names, i)),
             ),
         is_term(terms[names.len() as int].formal(), framed(field("last"@), "last"@, s)),
-        reads_only::<KeepTies>(
-            ties,
-            open_of("occurrences"@, seq![KeepTies::All, KeepTies::Pick]),
-        ),
+        reads_only::<KeepTies>(ties, open_of("occurrences"@, seq![KeepTies::All, KeepTies::Pick])),
     ensures
         is_kept(p, all, names, s),
 {
@@ -176,8 +173,7 @@ proof fn lemma_empty_order(order: means::Choice<Seq<means::OrderKey>>)
 {
     reveal(says_order);
     let empty = formal::Json::List(Seq::empty());
-    let deep = choose|deep: nat| #[trigger]
-        form::order(readers(deep), empty) == Some(order);
+    let deep = choose|deep: nat| #[trigger] form::order(readers(deep), empty) == Some(order);
     reveal(form::order);
     assert(order->Set_0 =~= Seq::empty());
 }
@@ -290,8 +286,7 @@ pub(super) proof fn lemma_kept_table(
     let s = of.within.0 as int;
     let values = values_of_one(e, names, s);
     if let means::Plan::Keep { input, n, per, ties, .. } = p {
-        assert forall|here: Scope, k: int|
-            0 <= k < per.terms.len() implies #[trigger] gives(
+        assert forall|here: Scope, k: int| 0 <= k < per.terms.len() implies #[trigger] gives(
             w,
             per.terms[k],
             here,
@@ -530,9 +525,8 @@ proof fn lemma_left_near(
         assert(left[k] == found[chosen[k]]);
     }
     if choice(e, "occurrences"@, 2) == 0 {
-        assert forall|one: Seq<int>| #[trigger] occurs(e, rules, of, hits, one) implies left.contains(
-            one,
-        ) by {
+        assert forall|one: Seq<int>| #[trigger]
+            occurs(e, rules, of, hits, one) implies left.contains(one) by {
             assert(found.contains(one));
             let r = choose|r: int| 0 <= r < found.len() && found[r] == one;
             let k = lemma_all_there(rows, by, groups, picked, r);
@@ -687,8 +681,10 @@ proof fn lemma_last(items: Seq<Value>)
         lemma_last(less);
         let i = choose|i: int| 0 <= i < less.len() && #[trigger] less[i] == extreme(less, true);
         assert(items[i] == less[i]);
-        assert forall|i: int| 0 <= i < items.len() implies (#[trigger] items[i])->Time_0
-            <= extreme(items, true)->Time_0 by {
+        assert forall|i: int| 0 <= i < items.len() implies (#[trigger] items[i])->Time_0 <= extreme(
+            items,
+            true,
+        )->Time_0 by {
             if i < n {
                 assert(less[i] == items[i]);
             }
@@ -745,14 +741,7 @@ proof fn lemma_one_frame(
         forall|row: Record| #[trigger]
             by(row) == seq![ones(values_of_one(e, texts_of(keys), s)(row))],
     ensures
-        has_one_key(rows, by, i, j) == one_frame(
-            e,
-            rules,
-            of,
-            hits.flatten(),
-            found[i],
-            found[j],
-        ),
+        has_one_key(rows, by, i, j) == one_frame(e, rules, of, hits.flatten(), found[i], found[j]),
 {
     let all = hits.flatten();
     lemma_span(of);

@@ -266,12 +266,20 @@ proof fn lemma_alike_is(e: Env, v: Value)
 }
 
 /// Where among the names of the correlation the key at `j` stands.
-pub(super) open spec fn at_group(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>, j: int) -> int {
+pub(super) open spec fn at_group(
+    of: opentide_sigma::rule::Correlation,
+    keys: Seq<&Named>,
+    j: int,
+) -> int {
     choose|g: int| 0 <= g < of.group_by@.len() && of.group_by@[g] == *keys[j]
 }
 
 /// Which key the name at `g` is.
-pub(super) open spec fn at_key(of: opentide_sigma::rule::Correlation, keys: Seq<&Named>, g: int) -> int {
+pub(super) open spec fn at_key(
+    of: opentide_sigma::rule::Correlation,
+    keys: Seq<&Named>,
+    g: int,
+) -> int {
     choose|j: int| 0 <= j < keys.len() && keys[j].text@ == of.group_by@[g].text@
 }
 
@@ -707,12 +715,7 @@ proof fn lemma_near(e: Env, a: Entry, b: Entry, x: Hit, y: Hit, longest: int, ed
         },
     ensures
         within(e, longest, x, y) <==> key(frame_of(e, x, longest)) == key(frame_of(e, y, longest))
-            && opentide_semantics::sequence::near(
-            a,
-            b,
-            Some(Value::Duration(longest)),
-            Some(edge),
-        ),
+            && opentide_semantics::sequence::near(a, b, Some(Value::Duration(longest)), Some(edge)),
 {
     let (s, t) = (a.at->Time_0, b.at->Time_0);
     assert(one(a.at) == a.at);
@@ -1361,15 +1364,7 @@ pub(in super::super) proof fn lemma_found(
         forall|k: int| 0 <= k < out.len() ==> #[trigger] out[k] == occurrence(s, r, at[k]),
     ensures
         finds_every(e, rules, of, hits.flatten(), places_of(tabs, at)),
-        are_shown(
-            e,
-            rules,
-            of,
-            tabs.flatten(),
-            hits.flatten(),
-            out,
-            places_of(tabs, at),
-        ),
+        are_shown(e, rules, of, tabs.flatten(), hits.flatten(), out, places_of(tabs, at)),
 {
     let all = hits.flatten();
     let found = places_of(tabs, at);

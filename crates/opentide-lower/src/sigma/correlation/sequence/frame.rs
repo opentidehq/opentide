@@ -67,12 +67,9 @@ pub open spec fn step_frame(of: Text, s: int) -> means::Term {
 }
 
 /// What it reads of a row, where `sliding` reads `other`.
-pub open spec fn frame_read(
-    e: Env,
-    other: spec_fn(Record) -> Value,
-    of: Text,
-    s: int,
-) -> spec_fn(Record) -> Value {
+pub open spec fn frame_read(e: Env, other: spec_fn(Record) -> Value, of: Text, s: int) -> spec_fn(
+    Record,
+) -> Value {
     if on_a_grid(e) {
         bin_read(of, s)
     } else {

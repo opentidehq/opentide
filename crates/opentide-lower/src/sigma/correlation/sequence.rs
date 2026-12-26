@@ -1,8 +1,10 @@
 //! The occurrences of a correlation that looks for events near each other.
 //!
 //! A `sequence` has a step for each rule, so that its rows are the occurrences: one row of each
-//! step, of one key and near each other. That they are those of the correlation is proved in
-//! `node`, `rows` and `plan`.
+//! step, of one key and near each other. The key has the group and, where the time frames of the
+//! product lie on a grid, the part of it that the row is in (`frame`). A `keep` over it gives each
+//! occurrence, or one for each group and time frame (`kept`). That they are those of the
+//! correlation is proved in `node`, `rows`, `picked` and `plan`.
 use vstd::prelude::*;
 
 mod frame;
