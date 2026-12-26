@@ -5,7 +5,7 @@
 //! what reads the catalogue, a unit's name or a text's bytes, which are trusted.
 use opentide_mir::{Value as Read, read_number};
 use opentide_s1ql::catalog::Catalog;
-use opentide_s1ql::reading::{Function, Literal, Math, Part, Says};
+use opentide_s1ql::reading::{Function, Literal, Math, Over, Part, Says, What};
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
@@ -115,6 +115,18 @@ const fn summed(a: Option<Kind>, b: Option<Kind>) -> Option<Kind> {
     }
 }
 
+/// What a hunt says of a column.
+#[verus_spec(r => ensures r == meaning::held(what))]
+pub const fn held(what: Option<What>) -> Option<Kind> {
+    match what {
+        Some(What::Number) => Some(Kind::Number),
+        Some(What::Text) => Some(Kind::Text),
+        Some(What::Bool) => Some(Kind::Bool),
+        Some(What::Time) => Some(Kind::Time),
+        None => None,
+    }
+}
+
 /// The width of a `timebucket` of a time.
 #[verus_spec(r =>
     ensures
@@ -150,7 +162,16 @@ fn kind_of_call(
         | Function::Log
         | Function::Pow
         | Function::Len
-        | Function::Number => Some(Kind::Number),
+        | Function::Number
+        | Function::Start
+        | Function::End
+        | Function::Span
+        | Function::Percent
+        | Function::Size
+        | Function::ListSum
+        | Function::ListMean
+        | Function::ListMin
+        | Function::ListMax => Some(Kind::Number),
         Function::Lower
         | Function::Upper
         | Function::Trim
@@ -158,6 +179,8 @@ fn kind_of_call(
         | Function::TrimEnd
         | Function::Substr
         | Function::Replace
+        | Function::Join
+        | Function::ToJson
         | Function::Text => Some(Kind::Text),
         Function::Bool
         | Function::IsEmpty
@@ -167,6 +190,7 @@ fn kind_of_call(
         | Function::IsIpv6
         | Function::InSubnet
         | Function::IsRfc1918
+        | Function::Has
         | Function::IsRfc4193 => Some(Kind::Bool),
         Function::Min | Function::Max => {
             if args.len() == 2 {
@@ -233,6 +257,9 @@ pub fn kind_of(of: &Part) -> Option<Kind> {
             kind_of_call(*f, args.as_slice(), first, second)
         }
         Says::Field(name) => catalogued(name),
+        Says::Column(_, is) => held(is.what),
+        Says::Either(_, a, b) => either(kind_of(a), kind_of(b)),
+        Says::Over(Over::Any | Over::All, ..) => Some(Kind::Bool),
         Says::Literal(Literal::Text(_)) => Some(Kind::Text),
         Says::Literal(Literal::Number(_)) => Some(Kind::Number),
         Says::Literal(Literal::Bool(_)) => Some(Kind::Bool),
@@ -249,9 +276,20 @@ pub fn kind_of(of: &Part) -> Option<Kind> {
 #[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
 pub fn maybe_nan(of: &Part) -> bool {
     match &of.says {
-        Says::Minus(_) | Says::Call(Function::Number, _, _) => true,
+        Says::Minus(_)
+        | Says::Call(
+            Function::Number
+            | Function::ListSum
+            | Function::ListMean
+            | Function::ListMin
+            | Function::ListMax,
+            _,
+            _,
+        ) => true,
         Says::Math(..) => !matches!(kind_of(of), Some(Kind::Text)),
-        Says::Choose(_, a, b) => maybe_nan(a) || maybe_nan(b),
+        Says::Choose(_, a, b) | Says::Either(_, a, b) => maybe_nan(a) || maybe_nan(b),
+        // A command may have computed what a column has.
+        Says::Column(_, is) => matches!(is.what, None | Some(What::Number)),
         Says::Any(parts) | Says::Call(Function::Min | Function::Max, _, parts) => {
             let mut i = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
