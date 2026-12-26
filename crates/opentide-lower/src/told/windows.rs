@@ -5,11 +5,13 @@
 //! after the other. A `window` with no keys whose one aggregate is `row_number`
 //! gives the rows of its input in the order of its keys, each with its place from
 //! 1. An `expand` of one column gives a row for each element of each row's list.
-//! Each stops only where an input does.
+//! A `window` with any keys, order, frame and simple aggregates gives each row of its
+//! input once, part by part, with what the aggregates say for its place. Each stops
+//! only where an input does.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::AggregateOf;
+use opentide_semantics::aggregate::{AggregateOf, Item, aggregate, items_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table, is_order};
 #[cfg(verus_keep_ghost)]
@@ -17,19 +19,24 @@ use opentide_semantics::equation::{expand_is, union_is, window_is};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::placed;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{Reads, as_keys};
+use opentide_semantics::keys::{
+    Reads, against, as_keys, choices, different_keys, distance, first_in, keys_of, last_in, product,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{says, tables};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::stood::lemma_keys;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Key, Order, Record, column, key_lists, key_maps, keys, listed, one, over, texts, turned, with,
+    Key, Order, Record, column, key_lists, key_maps, keys, lemma_one_is_the_same_key, listed, one,
+    over, texts, turned, with,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Dir, DropKeep, Maps, Place};
+use opentide_semantics::words::{Dir, DropKeep, Edges, Maps, Place};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::groups::is_said;
 #[cfg(verus_keep_ghost)]
 use super::rows::{directions, is_sorted, stands, within};
 #[cfg(verus_keep_ghost)]
@@ -516,6 +523,1914 @@ proof fn lemma_numbered_row(
     assert(said =~= seq![Value::Int(i + 1)]);
     let set = Seq::new(made.len(), |a: int| (made[a].agg.name, said[a]));
     assert(set.drop_last() =~= Seq::empty());
+}
+
+// ---- A `window` with any keys, frame and aggregates
+/// A place held to the places of a part: not before the first, not past the end.
+pub open spec fn held_to(n: int, len: nat) -> int {
+    if n < 0 {
+        0
+    } else if n > len {
+        len as int
+    } else {
+        n
+    }
+}
+
+/// The rows of a part from `from` places to `to` places of the row at place `i`, the
+/// part's first or last row where there is no limit.
+pub open spec fn near(part: Seq<int>, from: Option<int>, to: Option<int>, i: int) -> Seq<int> {
+    let first = match from {
+        Some(a) => held_to(i + a, part.len()),
+        None => 0,
+    };
+    let end = match to {
+        Some(b) => held_to(i + b + 1, part.len()),
+        None => part.len() as int,
+    };
+    if first <= end {
+        part.subrange(first, end)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// "Rows whose term is from a to b away from this row's": whether `there` is as far
+/// from `here` as a frame asks. A value that has no distance to `here` is not.
+pub open spec fn in_span(
+    here: Value,
+    there: Value,
+    low: Option<Value>,
+    high: Option<Value>,
+    edges: Edges,
+) -> bool {
+    distance(here, there) matches Some(away) && (low matches Some(limit) ==> against(away, limit)
+        is After || (against(away, limit) is Tied && first_in(edges))) && (high matches Some(limit)
+        ==> against(away, limit) is Before || (against(away, limit) is Tied && last_in(edges)))
+}
+
+/// The rows of the frame of the row at place `i` of a part, as they stand in the part.
+/// `span` is what the term of a span gives on a row.
+pub open spec fn frame_rows(
+    e: Env,
+    frame: means::Frame,
+    rows: Table,
+    span: spec_fn(Record) -> Value,
+    part: Seq<int>,
+    i: int,
+) -> Seq<int> {
+    match frame {
+        means::Frame::All => part,
+        means::Frame::Rows(from, to) => near(part, from, to, i),
+        means::Frame::Span { from, to, edges, rows: ends, .. } => {
+            let (first, last) = match ends {
+                Some(ends) => ends,
+                None => (None, None),
+            };
+            near(part, first, last, i).filter(
+                |m: int|
+                    in_span(
+                        span(rows[part[i]].row),
+                        span(rows[m].row),
+                        from,
+                        to,
+                        taken(e, edges),
+                    ),
+            )
+        },
+    }
+}
+
+/// The rows that the `where` of an aggregate lets it read: all where it has none.
+pub open spec fn meeting(
+    rows: Table,
+    members: Seq<int>,
+    meets: Option<spec_fn(Record) -> bool>,
+) -> Seq<int> {
+    match meets {
+        None => members,
+        Some(holds) => members.filter(|m: int| holds(rows[m].row)),
+    }
+}
+
+/// What is read of the row at place `j` of a part; missing where the part has no
+/// such place.
+pub open spec fn value_in(
+    rows: Table,
+    part: Seq<int>,
+    j: int,
+    value: spec_fn(Record) -> Value,
+) -> Value {
+    if 0 <= j < part.len() {
+        value(rows[part[j]].row)
+    } else {
+        Value::Missing
+    }
+}
+
+/// Whether this is what an aggregate of a `window` says for the row at place `i` of
+/// a part, whose frame has the rows `framed`: its place from 1, the value so many
+/// places before or after, or what [`is_said`] asks of the frame's rows that meet
+/// its `where`.
+pub open spec fn is_said_at(
+    e: Env,
+    a: means::Aggregate,
+    rows: Table,
+    part: Seq<int>,
+    i: int,
+    framed: Seq<int>,
+    value: Option<spec_fn(Record) -> Value>,
+    meets: Option<spec_fn(Record) -> bool>,
+    v: Value,
+) -> bool {
+    match a.agg {
+        means::Agg::RowNumber => v == Value::Int(i + 1),
+        means::Agg::Lag(n) => v == value_in(rows, part, i - n, value->Some_0),
+        means::Agg::Lead(n) => v == value_in(rows, part, i + n, value->Some_0),
+        _ => is_said(e, a, rows, meeting(rows, framed, meets), value, v),
+    }
+}
+
+/// Whether this is the row at place `i` of a part with what each aggregate says for
+/// it set over it, under the aggregate's name. The events behind it are its own.
+pub open spec fn is_over(
+    e: Env,
+    rows: Table,
+    aggs: Seq<means::Aggregate>,
+    frame: means::Frame,
+    span: spec_fn(Record) -> Value,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    meets: Seq<Option<spec_fn(Record) -> bool>>,
+    part: Seq<int>,
+    i: int,
+    t: Tuple,
+) -> bool {
+    &&& t.behind == rows[part[i]].behind
+    &&& exists|said: Seq<Value>|
+        #![trigger said.len()]
+        said.len() == aggs.len() && (forall|k: int|
+            0 <= k < aggs.len() ==> is_said_at(
+                e,
+                aggs[k],
+                rows,
+                part,
+                i,
+                frame_rows(e, frame, rows, span, part, i),
+                read[k],
+                meets[k],
+                #[trigger] said[k],
+            )) && t.row == over(
+            rows[part[i]].row,
+            Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
+        )
+}
+
+/// Whether one of the parts has this row.
+pub open spec fn in_a_part(parts: Seq<Seq<int>>, row: int) -> bool {
+    exists|g: int| 0 <= g < parts.len() && (#[trigger] parts[g]).contains(row)
+}
+
+/// Whether these are the rows of a table by part, each part in an order: every row
+/// stands in one part and once, two rows are in one part exactly when their keys are
+/// the same, and each part goes by the values of the order's keys.
+pub open spec fn is_parted(
+    rows: Table,
+    keys: spec_fn(Record) -> Seq<Value>,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    parts: Seq<Seq<int>>,
+) -> bool {
+    &&& forall|g: int|
+        0 <= g < parts.len() ==> (#[trigger] parts[g]).len() > 0 && parts[g].no_duplicates()
+            && is_sorted(rows, parts[g], ways, values)
+    &&& forall|g: int, i: int|
+        0 <= g < parts.len() && 0 <= i < parts[g].len() ==> 0 <= #[trigger] parts[g][i]
+            < rows.len()
+    &&& forall|r: int| 0 <= r < rows.len() ==> #[trigger] in_a_part(parts, r)
+    &&& forall|g: int, h: int, i: int, j: int|
+        0 <= g < parts.len() && 0 <= h < parts.len() && 0 <= i < parts[g].len() && 0 <= j
+            < parts[h].len() ==> (as_keys(keys(rows[#[trigger] parts[g][i]].row)) == as_keys(
+            keys(rows[#[trigger] parts[h][j]].row),
+        ) <==> g == h)
+}
+
+/// What the aggregates of a `window` read of a row: each reads it once and as it
+/// is, with no order and no estimate, and none is a rank. `read` says what the term
+/// of the `k`th gives, where it has one, and `meets` what its `where` tells, where it
+/// has one. Only a count and a row number may have no term.
+pub open spec fn reads_over(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    at: Scope,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    meets: Seq<Option<spec_fn(Record) -> bool>>,
+    good: spec_fn(Record) -> bool,
+) -> bool {
+    &&& read.len() == aggs.len()
+    &&& meets.len() == aggs.len()
+    &&& forall|k: int|
+        0 <= k < aggs.len() ==> {
+            let a = #[trigger] aggs[k];
+            &&& !a.each && a.order is None && a.estimate is None && !(a.agg is Rank)
+            &&& a.of is None <==> read[k] is None
+            &&& a.condition is None <==> meets[k] is None
+            &&& a.of is None ==> a.agg is Count || a.agg is RowNumber
+        }
+    &&& forall|here: Scope, k: int|
+        #![trigger within(here, at), aggs[k]]
+        within(here, at) && good(here.row) && 0 <= k < aggs.len() ==> {
+            &&& aggs[k].of matches Some(x) ==> gives(w, x, here, (read[k]->Some_0)(here.row))
+            &&& aggs[k].condition matches Some(q) ==> tells(w, q, here, (meets[k]->Some_0)(here.row))
+        }
+}
+
+/// Whether the term of a span, where the frame has one, gives what `span` says on
+/// each row of which `good` holds.
+pub open spec fn frames_by(
+    w: World,
+    frame: means::Frame,
+    at: Scope,
+    span: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+) -> bool {
+    frame matches means::Frame::Span { of, .. } ==> forall|here: Scope|
+        within(here, at) && good(here.row) ==> #[trigger] gives(w, of, here, span(here.row))
+}
+
+/// "Every input row, with aggregates over its frame": a `window` with nothing that
+/// starts a part again, whose key is one value of each term and a missing one a value
+/// like any other. Its rows fall into parts by key, each part in an order that goes by
+/// the order's keys, the engine picking between rows that tie. It gives the parts one
+/// after the other, in each the rows in that order, each with what the aggregates say
+/// for its place.
+pub proof fn lemma_window_on(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    keys: spec_fn(Record) -> Seq<Value>,
+    values: spec_fn(Record) -> Seq<Value>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    meets: Seq<Option<spec_fn(Record) -> bool>>,
+    span: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Window {
+            partition,
+            order,
+            frame,
+            before,
+            after,
+            aggs,
+            ..
+        } && {
+            &&& partition.missing matches Some(missing) ==> taken(w.env, missing) is Same
+            &&& taken(w.env, partition.list) is Whole
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good(here.row) && 0 <= k < partition.terms.len()
+                    ==> #[trigger] gives(w, partition.terms[k], here, keys(here.row)[k])
+            &&& order is Set
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good(here.row) && 0 <= k < order->Set_0.len()
+                    ==> #[trigger] gives(w, order->Set_0[k].by, here, values(here.row)[k])
+            &&& before is None && after is None
+            &&& reads_over(w, aggs, at, read, meets, good)
+            &&& frames_by(w, frame, at, span, good)
+        },
+        forall|row: Record| #[trigger] keys(row).len() == p->Window_partition.terms.len(),
+        forall|row: Record| #[trigger] values(row).len() == p->Window_order->Set_0.len(),
+        table(w, *p->Window_input, at.part(0)) matches Ok(rows) ==> all_rows_are(rows, good),
+    ensures
+        p matches means::Plan::Window { input, order, frame, aggs, .. } && match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) matches Ok(out) && exists|
+                parts: Seq<Seq<int>>,
+                outs: Seq<Table>,
+            |
+                #![trigger parts.len(), outs.len()]
+                {
+                    &&& is_parted(rows, keys, directions(w.env, order->Set_0), values, parts)
+                    &&& outs.len() == parts.len()
+                    &&& forall|g: int|
+                        0 <= g < parts.len() ==> (#[trigger] outs[g]).len() == parts[g].len()
+                    &&& forall|g: int, i: int|
+                        0 <= g < parts.len() && 0 <= i < parts[g].len() ==> is_over(
+                            w.env,
+                            rows,
+                            aggs,
+                            frame,
+                            span,
+                            read,
+                            meets,
+                            parts[g],
+                            i,
+                            #[trigger] outs[g][i],
+                        )
+                    &&& out == outs.flatten()
+                },
+        },
+{
+    window_is(w, p, at);
+    if let means::Plan::Window { input, partition, order, frame, before, after, aggs } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let top = at.part(9);
+            let by = keyed(w, partition);
+            let ways = ordering(w, order);
+            assert(ways =~= opentide_semantics::meaning::by(w, order->Set_0)) by {
+                reveal(opentide_semantics::meaning::ordering);
+                reveal(opentide_semantics::meaning::by);
+            }
+            assert(says(w, before) is None && says(w, after) is None) by {
+                reveal(opentide_semantics::meaning::says);
+            }
+            let single = |row: Record| keys(row).map_values(|v: Value| one(v));
+            assert forall|i: int| 0 <= i < rows.len() implies row_keys(
+                by,
+                top.part(0).on(i as nat, (#[trigger] rows[i]).row),
+            ) == Ok::<Seq<RowKey>, Stop>(seq![Some(single(rows[i].row))]) by {
+                let here = top.part(0).on(i as nat, rows[i].row);
+                assert(good(rows[i].row));
+                assert(within(here, at));
+                lemma_whole_key(w, partition, at, here, keys, good);
+            }
+            lemma_grouped_one(by, rows, top.part(0), single, rows.len());
+            let groups = grouped_by(by, rows, top.part(0), rows.len())->Ok_0.groups;
+            let (parts, outs) = lemma_window_parts(
+                w,
+                p,
+                at,
+                rows,
+                groups,
+                keys,
+                values,
+                read,
+                meets,
+                span,
+                good,
+            );
+            assert(is_parted(rows, keys, directions(w.env, order->Set_0), values, parts));
+        }
+    }
+}
+
+/// The same with no keys: the rows are one part, so the node gives each row of its
+/// input once, in an order of all of them.
+pub proof fn lemma_window_whole(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    meets: Seq<Option<spec_fn(Record) -> bool>>,
+    span: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Window {
+            partition,
+            order,
+            frame,
+            before,
+            after,
+            aggs,
+            ..
+        } && {
+            &&& partition.terms.len() == 0
+            &&& partition.missing matches Some(missing) ==> taken(w.env, missing) is Same
+            &&& taken(w.env, partition.list) is Whole
+            &&& order is Set
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good(here.row) && 0 <= k < order->Set_0.len()
+                    ==> #[trigger] gives(w, order->Set_0[k].by, here, values(here.row)[k])
+            &&& before is None && after is None
+            &&& reads_over(w, aggs, at, read, meets, good)
+            &&& frames_by(w, frame, at, span, good)
+        },
+        forall|row: Record| #[trigger] values(row).len() == p->Window_order->Set_0.len(),
+        table(w, *p->Window_input, at.part(0)) matches Ok(rows) ==> all_rows_are(rows, good),
+    ensures
+        p matches means::Plan::Window { input, order, frame, aggs, .. } && match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) matches Ok(out) && out.len() == rows.len() && exists|
+                turn: Seq<int>,
+            |
+                #![trigger is_order(turn, rows.len())]
+                {
+                    &&& is_order(turn, rows.len())
+                    &&& is_sorted(rows, turn, directions(w.env, order->Set_0), values)
+                    &&& forall|i: int|
+                        0 <= i < rows.len() ==> is_over(
+                            w.env,
+                            rows,
+                            aggs,
+                            frame,
+                            span,
+                            read,
+                            meets,
+                            turn,
+                            i,
+                            #[trigger] out[i],
+                        )
+                },
+        },
+{
+    let keys = |row: Record| Seq::<Value>::empty();
+    lemma_window_on(w, p, at, keys, values, read, meets, span, good);
+    if let means::Plan::Window { input, order, frame, aggs, .. } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let out = table(w, p, at)->Ok_0;
+            let ways = directions(w.env, order->Set_0);
+            let (parts, outs) = choose|parts: Seq<Seq<int>>, outs: Seq<Table>|
+                #![trigger parts.len(), outs.len()]
+                {
+                    &&& is_parted(rows, keys, ways, values, parts)
+                    &&& outs.len() == parts.len()
+                    &&& forall|g: int|
+                        0 <= g < parts.len() ==> (#[trigger] outs[g]).len() == parts[g].len()
+                    &&& forall|g: int, i: int|
+                        0 <= g < parts.len() && 0 <= i < parts[g].len() ==> is_over(
+                            w.env,
+                            rows,
+                            aggs,
+                            frame,
+                            span,
+                            read,
+                            meets,
+                            parts[g],
+                            i,
+                            #[trigger] outs[g][i],
+                        )
+                    &&& out == outs.flatten()
+                };
+            lemma_one_part_of_all(rows, keys, ways, values, parts);
+            if rows.len() == 0 {
+                let turn = Seq::<int>::empty();
+                assert(outs =~= Seq::empty());
+                assert(is_order(turn, rows.len()));
+                assert(is_sorted(rows, turn, ways, values));
+            } else {
+                let turn = parts[0];
+                assert(outs =~= seq![outs[0]]);
+                lemma_flatten_one(outs[0]);
+                assert(is_order(turn, rows.len()));
+                assert(out == outs[0]);
+                assert(is_sorted(rows, turn, ways, values));
+            }
+        }
+    }
+}
+
+/// With no keys there is one part, of all the rows, or none where there is no row.
+proof fn lemma_one_part_of_all(
+    rows: Table,
+    keys: spec_fn(Record) -> Seq<Value>,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    parts: Seq<Seq<int>>,
+)
+    requires
+        is_parted(rows, keys, ways, values, parts),
+        forall|row: Record| #[trigger] keys(row) == Seq::<Value>::empty(),
+    ensures
+        rows.len() == 0 ==> parts.len() == 0,
+        rows.len() > 0 ==> parts.len() == 1 && is_order(parts[0], rows.len()),
+{
+    if rows.len() == 0 {
+        if parts.len() > 0 {
+            assert(parts[0].len() > 0);
+            assert(0 <= parts[0][0] < rows.len());
+        }
+    } else {
+        assert(in_a_part(parts, 0));
+        if parts.len() > 1 {
+            assert(parts[0].len() > 0 && parts[1].len() > 0);
+            assert(keys(rows[parts[0][0]].row) == keys(rows[parts[1][0]].row));
+        }
+        let turn = parts[0];
+        assert forall|r: int| 0 <= r < rows.len() implies #[trigger] turn.contains(r) by {
+            assert(in_a_part(parts, r));
+        }
+        lemma_all_of_them(turn, rows.len());
+    }
+}
+
+/// Numbers below `n`, each once and each there, are an order of `n`.
+proof fn lemma_all_of_them(turn: Seq<int>, n: nat)
+    requires
+        turn.no_duplicates(),
+        forall|i: int| 0 <= i < turn.len() ==> 0 <= #[trigger] turn[i] < n,
+        forall|r: int| 0 <= r < n ==> #[trigger] turn.contains(r),
+    ensures
+        is_order(turn, n),
+{
+    let all = Seq::new(n, |i: int| i);
+    assert(all.no_duplicates());
+    assert forall|x: int| turn.to_set().contains(x) <==> all.to_set().contains(x) by {
+        if turn.contains(x) {
+            let k = choose|k: int| 0 <= k < turn.len() && turn[k] == x;
+            assert(0 <= turn[k] < n);
+            assert(all[x] == x);
+        }
+        if all.contains(x) {
+            let k = choose|k: int| 0 <= k < all.len() && all[k] == x;
+            assert(turn.contains(x));
+        }
+    }
+    assert(turn.to_set() =~= all.to_set());
+    turn.unique_seq_to_set();
+    all.unique_seq_to_set();
+}
+
+/// The distance of two times: in a span that reaches `width` back and ends at the
+/// row itself, open at its start, are the times after `a - width` up to `a`.
+pub proof fn lemma_time_span(a: int, b: int, width: int)
+    ensures
+        in_span(
+            Value::Time(a),
+            Value::Time(b),
+            Some(Value::Duration(-width)),
+            Some(Value::Duration(0)),
+            Edges::LeftOpen,
+        ) <==> a - width < b <= a,
+{
+    assert(distance(Value::Time(a), Value::Time(b)) == Some((b - a, 1int)));
+}
+
+// ---- The parts of a `window`
+/// Whether these are the groups of the first `n` rows, where each has one key.
+spec fn holds_rows(
+    rows: Table,
+    key: spec_fn(Record) -> Seq<Value>,
+    n: int,
+    groups: Seq<Group>,
+) -> bool {
+    &&& forall|g: int|
+        0 <= g < groups.len() ==> (#[trigger] groups[g]).rows.len() > 0
+            && groups[g].rows.no_duplicates()
+    &&& forall|g: int, i: int|
+        0 <= g < groups.len() && 0 <= i < groups[g].rows.len() ==> 0 <= #[trigger] groups[g].rows[i]
+            < n && as_keys(key(rows[groups[g].rows[i]].row)) == as_keys(groups[g].values)
+    &&& forall|g: int, h: int|
+        0 <= g < h < groups.len() ==> as_keys((#[trigger] groups[g]).values) != as_keys(
+            (#[trigger] groups[h]).values,
+        )
+    &&& forall|i: int| 0 <= i < n ==> #[trigger] has_row(groups, i)
+}
+
+/// Whether one of the groups has this row.
+spec fn has_row(groups: Seq<Group>, row: int) -> bool {
+    exists|g: int| 0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(row)
+}
+
+/// Where each row has one key, no row stands alone and the groups are the rows by it.
+proof fn lemma_grouped_one(
+    by: KeyedBy,
+    rows: Table,
+    at: Scope,
+    key: spec_fn(Record) -> Seq<Value>,
+    n: nat,
+)
+    requires
+        n <= rows.len(),
+        forall|i: int|
+            0 <= i < rows.len() ==> row_keys(by, at.on(i as nat, (#[trigger] rows[i]).row)) == Ok::<
+                Seq<RowKey>,
+                Stop,
+            >(seq![Some(key(rows[i].row))]),
+    ensures
+        grouped_by(by, rows, at, n) matches Ok(found) && found.alone == Seq::<int>::empty()
+            && holds_rows(rows, key, n as int, found.groups),
+    decreases n,
+{
+    if n > 0 {
+        let i = (n - 1) as nat;
+        lemma_grouped_one(by, rows, at, key, i);
+        let before = grouped_by(by, rows, at, i)->Ok_0;
+        let k = key(rows[i as int].row);
+        let found = seq![Some(k)];
+        assert(row_keys(by, at.on(i, rows[i as int].row)) == Ok::<Seq<RowKey>, Stop>(found));
+        assert(found.drop_last() =~= Seq::<RowKey>::empty());
+        reveal_with_fuel(with_row, 2);
+        assert(with_row(before, found, i as int) == Groups {
+            groups: joined_by(before.groups, k, i as int),
+            ..before
+        });
+        lemma_one_more(rows, key, i as int, before.groups);
+    }
+}
+
+/// The next row joins the group of its key, or starts one.
+proof fn lemma_one_more(
+    rows: Table,
+    key: spec_fn(Record) -> Seq<Value>,
+    n: int,
+    groups: Seq<Group>,
+)
+    requires
+        0 <= n,
+        holds_rows(rows, key, n, groups),
+    ensures
+        holds_rows(rows, key, n + 1, joined_by(groups, key(rows[n].row), n)),
+{
+    let k = key(rows[n].row);
+    lemma_joined(groups, k, n);
+    if exists|g: int|
+        0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(k) {
+        let at = choose|g: int|
+            0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(k);
+        assert forall|h: int| 0 <= h < groups.len() && h != at implies as_keys(
+            (#[trigger] groups[h]).values,
+        ) != as_keys(k) by {
+            if h < at {
+                assert(as_keys(groups[h].values) != as_keys(groups[at].values));
+            } else {
+                assert(as_keys(groups[at].values) != as_keys(groups[h].values));
+            }
+        }
+        lemma_joins(rows, key, n, groups, at);
+    } else {
+        lemma_starts(rows, key, n, groups);
+    }
+}
+
+/// A row that has the key of a group joins it.
+proof fn lemma_joins(
+    rows: Table,
+    key: spec_fn(Record) -> Seq<Value>,
+    n: int,
+    groups: Seq<Group>,
+    at: int,
+)
+    requires
+        0 <= n,
+        holds_rows(rows, key, n, groups),
+        0 <= at < groups.len(),
+        as_keys(groups[at].values) == as_keys(key(rows[n].row)),
+    ensures
+        holds_rows(
+            rows,
+            key,
+            n + 1,
+            groups.update(at, Group { rows: groups[at].rows.push(n), ..groups[at] }),
+        ),
+{
+    let old = groups[at];
+    let more = Group { rows: old.rows.push(n), ..old };
+    let got = groups.update(at, more);
+    assert(old.rows.len() > 0 && old.rows.no_duplicates());
+    assert(more.rows.no_duplicates()) by {
+        assert forall|i: int, j: int|
+            0 <= i < more.rows.len() && 0 <= j < more.rows.len() && i != j implies more.rows[i]
+            != more.rows[j] by {
+            if i < old.rows.len() {
+                assert(0 <= groups[at].rows[i] < n);
+            }
+            if j < old.rows.len() {
+                assert(0 <= groups[at].rows[j] < n);
+            }
+        }
+    }
+    assert forall|g: int| 0 <= g < got.len() implies (#[trigger] got[g]).rows.len() > 0
+        && got[g].rows.no_duplicates() by {
+        assert(groups[g].rows.len() > 0 && groups[g].rows.no_duplicates());
+    }
+    assert forall|g: int, i: int|
+        0 <= g < got.len() && 0 <= i < got[g].rows.len() implies 0 <= #[trigger] got[g].rows[i] < n
+        + 1 && as_keys(key(rows[got[g].rows[i]].row)) == as_keys(got[g].values) by {
+        if g != at || i < old.rows.len() {
+            assert(got[g].rows[i] == groups[g].rows[i]);
+            assert(0 <= groups[g].rows[i] < n);
+        }
+    }
+    assert forall|g: int, h: int| 0 <= g < h < got.len() implies as_keys((#[trigger] got[g]).values)
+        != as_keys((#[trigger] got[h]).values) by {
+        assert(got[g].values == groups[g].values);
+        assert(got[h].values == groups[h].values);
+    }
+    assert forall|i: int| 0 <= i < n + 1 implies #[trigger] has_row(got, i) by {
+        if i == n {
+            assert(more.rows[old.rows.len() as int] == n);
+            assert(got[at].rows.contains(i));
+        } else {
+            assert(has_row(groups, i));
+            let g = choose|g: int| 0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(i);
+            if g == at {
+                lemma_push_holds(old.rows, n, i);
+            }
+            assert(got[g].rows.contains(i));
+        }
+    }
+}
+
+/// A row that has a key that none had before starts a group.
+proof fn lemma_starts(
+    rows: Table,
+    key: spec_fn(Record) -> Seq<Value>,
+    n: int,
+    groups: Seq<Group>,
+)
+    requires
+        0 <= n,
+        holds_rows(rows, key, n, groups),
+        forall|g: int|
+            0 <= g < groups.len() ==> as_keys((#[trigger] groups[g]).values) != as_keys(
+                key(rows[n].row),
+            ),
+    ensures
+        holds_rows(
+            rows,
+            key,
+            n + 1,
+            seq![Group { values: key(rows[n].row), rows: seq![n] }] + groups,
+        ),
+{
+    let new = Group { values: key(rows[n].row), rows: seq![n] };
+    let got = seq![new] + groups;
+    assert forall|g: int| 0 < g < got.len() implies #[trigger] got[g] == groups[g - 1] by {}
+    assert(got[0] == new);
+    assert forall|g: int| 0 <= g < got.len() implies (#[trigger] got[g]).rows.len() > 0
+        && got[g].rows.no_duplicates() by {
+        if g > 0 {
+            assert(got[g] == groups[g - 1]);
+        }
+    }
+    assert forall|g: int, i: int|
+        0 <= g < got.len() && 0 <= i < got[g].rows.len() implies 0 <= #[trigger] got[g].rows[i] < n
+        + 1 && as_keys(key(rows[got[g].rows[i]].row)) == as_keys(got[g].values) by {
+        if g > 0 {
+            assert(got[g] == groups[g - 1]);
+            assert(0 <= groups[g - 1].rows[i] < n);
+        }
+    }
+    assert forall|g: int, h: int| 0 <= g < h < got.len() implies as_keys((#[trigger] got[g]).values)
+        != as_keys((#[trigger] got[h]).values) by {
+        assert(got[h] == groups[h - 1]);
+        if g > 0 {
+            assert(got[g] == groups[g - 1]);
+        }
+    }
+    assert forall|i: int| 0 <= i < n + 1 implies #[trigger] has_row(got, i) by {
+        if i == n {
+            assert(seq![n][0] == n);
+            assert(got[0].rows.contains(i));
+        } else {
+            assert(has_row(groups, i));
+            let g = choose|g: int| 0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(i);
+            assert(got[g + 1] == groups[g]);
+        }
+    }
+}
+
+/// What [`joined_by`] does where no two groups have one key.
+proof fn lemma_joined(groups: Seq<Group>, values: Seq<Value>, row: int)
+    ensures
+        (forall|g: int|
+            0 <= g < groups.len() ==> as_keys((#[trigger] groups[g]).values) != as_keys(values))
+            ==> joined_by(groups, values, row) == seq![Group { values, rows: seq![row] }] + groups,
+        forall|g: int|
+            0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(values) && (
+            forall|h: int|
+                0 <= h < groups.len() && h != g ==> as_keys((#[trigger] groups[h]).values)
+                    != as_keys(values)) ==> joined_by(groups, values, row) == groups.update(
+                g,
+                Group { rows: groups[g].rows.push(row), ..groups[g] },
+            ),
+    decreases groups.len(),
+{
+    let new = Group { values, rows: seq![row] };
+    if groups.len() == 0 {
+        assert(seq![new] + groups =~= seq![new]);
+    } else {
+        let rest = groups.drop_last();
+        let last = groups.last();
+        let end = groups.len() - 1;
+        lemma_joined(rest, values, row);
+        assert forall|h: int| 0 <= h < rest.len() implies #[trigger] rest[h] == groups[h] by {}
+        if forall|g: int|
+            0 <= g < groups.len() ==> as_keys((#[trigger] groups[g]).values) != as_keys(values) {
+            assert(as_keys(groups[end].values) != as_keys(values));
+            assert forall|h: int| 0 <= h < rest.len() implies as_keys((#[trigger] rest[h]).values)
+                != as_keys(values) by {
+                assert(rest[h] == groups[h]);
+            }
+            assert((seq![new] + rest).push(last) =~= seq![new] + groups);
+        }
+        assert forall|g: int|
+            0 <= g < groups.len() && as_keys((#[trigger] groups[g]).values) == as_keys(values) && (
+            forall|h: int|
+                0 <= h < groups.len() && h != g ==> as_keys((#[trigger] groups[h]).values)
+                    != as_keys(values)) implies joined_by(groups, values, row) == groups.update(
+            g,
+            Group { rows: groups[g].rows.push(row), ..groups[g] },
+        ) by {
+            let more = Group { rows: groups[g].rows.push(row), ..groups[g] };
+            if g == end {
+                assert(rest.push(more) =~= groups.update(g, more));
+            } else {
+                assert(as_keys(groups[end].values) != as_keys(values));
+                assert(rest[g] == groups[g]);
+                assert forall|h: int| 0 <= h < rest.len() && h != g implies as_keys(
+                    (#[trigger] rest[h]).values,
+                ) != as_keys(values) by {
+                    assert(rest[h] == groups[h]);
+                }
+                assert(rest.update(g, more).push(last) =~= groups.update(g, more));
+            }
+        }
+    }
+}
+
+/// The one key of a row: each term's value, a list of one as its value.
+proof fn lemma_whole_key(
+    w: World,
+    by: means::Keyed,
+    at: Scope,
+    here: Scope,
+    keys: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        within(here, at),
+        good(here.row),
+        taken(w.env, by.list) is Whole,
+        by.missing matches Some(missing) ==> taken(w.env, missing) is Same,
+        forall|there: Scope, k: int|
+            within(there, at) && good(there.row) && 0 <= k < by.terms.len() ==> #[trigger] gives(
+                w,
+                by.terms[k],
+                there,
+                keys(there.row)[k],
+            ),
+        keys(here.row).len() == by.terms.len(),
+    ensures
+        row_keys(keyed(w, by), here) == Ok::<Seq<RowKey>, Stop>(
+            seq![Some(keys(here.row).map_values(|v: Value| one(v)))],
+        ),
+{
+    reveal(opentide_semantics::meaning::keyed);
+    reveal(opentide_semantics::meaning::reads);
+    reveal(opentide_semantics::meaning::missing_key);
+    let made = keyed(w, by);
+    let of = keys(here.row);
+    assert(made.terms.len() == by.terms.len());
+    assert forall|k: int| 0 <= k < made.terms.len() implies #[trigger] (made.terms[k])(
+        here.part(k as nat),
+    ) == Ok::<Value, Stop>(of[k]) by {
+        let there = here.part(k as nat);
+        assert(within(there, at));
+        assert(gives(w, by.terms[k], there, keys(there.row)[k]));
+        reveal(gives);
+        assert(alike(there, there));
+    }
+    lemma_read(made.terms, here, of);
+    let single = of.map_values(|v: Value| one(v));
+    let columns = of.map_values(|v: Value| choices(v, made.list));
+    assert(columns =~= Seq::new(single.len(), |i: int| seq![single[i]]));
+    lemma_product_single(single);
+    let ways = seq![single];
+    reveal_with_fuel(different_keys, 2);
+    assert(ways.drop_last() =~= Seq::<Seq<Value>>::empty());
+    assert(different_keys(ways) =~= ways);
+    assert(made.missing is Same);
+    assert(keys_of(made, of) =~= seq![Some(single)]);
+}
+
+/// One way to take one value of each of some that have one.
+proof fn lemma_product_single(of: Seq<Value>)
+    ensures
+        product(Seq::new(of.len(), |i: int| seq![of[i]])) == seq![of],
+    decreases of.len(),
+{
+    let columns = Seq::new(of.len(), |i: int| seq![of[i]]);
+    if of.len() == 0 {
+        assert(of =~= Seq::empty());
+    } else {
+        let rest = of.drop_last();
+        lemma_product_single(rest);
+        assert(columns.drop_last() =~= Seq::new(rest.len(), |i: int| seq![rest[i]]));
+        let last = columns.last();
+        let longer = |front: Seq<Value>| last.map_values(|v: Value| front.push(v));
+        let made = product(columns.drop_last()).map_values(longer);
+        assert(longer(rest) =~= seq![of]) by {
+            assert(rest.push(of.last()) =~= of);
+        }
+        assert(made =~= seq![seq![of]]);
+        lemma_flatten_one(seq![of]);
+    }
+}
+
+// ---- The rows of each part
+/// The parts and their rows, from the groups of the node.
+proof fn lemma_window_parts(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    rows: Table,
+    groups: Seq<Group>,
+    keys: spec_fn(Record) -> Seq<Value>,
+    values: spec_fn(Record) -> Seq<Value>,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    meets: Seq<Option<spec_fn(Record) -> bool>>,
+    span: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+) -> (r: (Seq<Seq<int>>, Seq<Table>))
+    requires
+        p matches means::Plan::Window { order, frame, aggs, .. } && {
+            &&& order is Set
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good(here.row) && 0 <= k < order->Set_0.len()
+                    ==> #[trigger] gives(w, order->Set_0[k].by, here, values(here.row)[k])
+            &&& reads_over(w, aggs, at, read, meets, good)
+            &&& frames_by(w, frame, at, span, good)
+        },
+        forall|row: Record| #[trigger] values(row).len() == p->Window_order->Set_0.len(),
+        all_rows_are(rows, good),
+        holds_rows(rows, |row: Record| keys(row).map_values(|v: Value| one(v)), rows.len() as int, groups),
+        grouped_by(keyed(w, p->Window_partition), rows, at.part(9).part(0), rows.len()) == Ok::<
+            Groups,
+            Stop,
+        >(Groups { groups, alone: Seq::empty() }),
+    ensures
+        p matches means::Plan::Window { partition, order, frame, aggs, .. } && {
+            let (parts, outs) = r;
+            &&& is_parted(rows, keys, directions(w.env, order->Set_0), values, parts)
+            &&& outs.len() == parts.len()
+            &&& forall|g: int|
+                0 <= g < parts.len() ==> (#[trigger] outs[g]).len() == parts[g].len()
+            &&& forall|g: int, i: int|
+                0 <= g < parts.len() && 0 <= i < parts[g].len() ==> is_over(
+                    w.env,
+                    rows,
+                    aggs,
+                    frame,
+                    span,
+                    read,
+                    meets,
+                    parts[g],
+                    i,
+                    #[trigger] outs[g][i],
+                )
+            &&& nodes::window(
+                w.env,
+                rows,
+                keyed(w, partition),
+                opentide_semantics::meaning::by(w, order->Set_0),
+                opentide_semantics::meaning::frame(w, frame),
+                None,
+                None,
+                opentide_semantics::meaning::aggs(w, aggs),
+                at.part(9),
+            ) == Ok::<Table, Stop>(outs.flatten())
+        },
+{
+    hide(grouped_by);
+    hide(ordered);
+    hide(nodes::windowed);
+    hide(reads_over);
+    hide(frames_by);
+    hide(is_over);
+    let partition = p->Window_partition;
+    let of = p->Window_order->Set_0;
+    let frame = p->Window_frame;
+    let aggs = p->Window_aggs;
+    let top = at.part(9);
+    let by = keyed(w, partition);
+    let ways = opentide_semantics::meaning::by(w, of);
+    let framing = opentide_semantics::meaning::frame(w, frame);
+    let made = opentide_semantics::meaning::aggs(w, aggs);
+    let turns = Seq::new(
+        groups.len(),
+        |g: int| ordered(w.env, ways, rows, groups[g].rows, top.part(1))->Ok_0,
+    );
+    let parts = Seq::new(groups.len(), |g: int| turns[g].map_values(|x: Placed| x.row));
+    let outs = Seq::new(
+        groups.len(),
+        |g: int|
+            Seq::new(
+                turns[g].len(),
+                |i: int| made_row(w.env, made, framing, ways, rows, turns[g], i, top)->Ok_0[0],
+            ),
+    );
+    assert forall|g: int| 0 <= g < groups.len() implies {
+        &&& ordered(w.env, ways, rows, (#[trigger] groups[g]).rows, top.part(1)) == Ok::<
+            Seq<Placed>,
+            Stop,
+        >(turns[g])
+        &&& parts[g].len() == groups[g].rows.len()
+        &&& parts[g].no_duplicates()
+        &&& forall|x: int| #[trigger] parts[g].contains(x) <==> groups[g].rows.contains(x)
+        &&& is_sorted(rows, parts[g], directions(w.env, of), values)
+    } by {
+        let members = groups[g].rows;
+        assert(members.no_duplicates());
+        assert forall|i: int| 0 <= i < members.len() implies 0 <= #[trigger] members[i]
+            < rows.len() by {
+            assert(0 <= groups[g].rows[i] < rows.len());
+        }
+        assert(within(top.part(1), at));
+        lemma_sorted_members(w, of, rows, members, at, top.part(1), values, good);
+    }
+    assert forall|g: int, i: int| 0 <= g < groups.len() && 0 <= i < turns[g].len() implies {
+        &&& #[trigger] made_row(w.env, made, framing, ways, rows, turns[g], i, top) == Ok::<
+            Table,
+            Stop,
+        >(seq![outs[g][i]])
+        &&& is_over(w.env, rows, aggs, frame, span, read, meets, parts[g], i, outs[g][i])
+    } by {
+        let turn = turns[g];
+        assert(turn.map_values(|x: Placed| x.row) == parts[g]);
+        assert(groups[g].rows.no_duplicates());
+        assert forall|j: int| 0 <= j < parts[g].len() implies 0 <= #[trigger] parts[g][j]
+            < rows.len() by {
+            assert(parts[g].contains(parts[g][j]));
+            assert(groups[g].rows.contains(parts[g][j]));
+            let m = choose|m: int|
+                0 <= m < groups[g].rows.len() && groups[g].rows[m] == parts[g][j];
+            assert(0 <= groups[g].rows[m] < rows.len());
+        }
+        assert forall|j: int| 0 <= j < turn.len() implies 0 <= (#[trigger] turn[j]).row
+            < rows.len() by {
+            assert(parts[g][j] == turn[j].row);
+        }
+        lemma_made_row(w, aggs, frame, ways, rows, turn, i, at, top, read, meets, span, good);
+    }
+    assert forall|g: int, i: int|
+        0 <= g < parts.len() && 0 <= i < parts[g].len() implies is_over(
+        w.env,
+        rows,
+        aggs,
+        frame,
+        span,
+        read,
+        meets,
+        parts[g],
+        i,
+        #[trigger] outs[g][i],
+    ) by {
+        assert(made_row(w.env, made, framing, ways, rows, turns[g], i, top) is Ok);
+    }
+    lemma_window_node(w.env, rows, by, ways, framing, made, top, groups, turns, outs);
+    lemma_parted(
+        rows,
+        keys,
+        directions(w.env, of),
+        values,
+        groups,
+        parts,
+    );
+    (parts, outs)
+}
+
+/// The groups' rows, in their orders, are the rows by part.
+proof fn lemma_parted(
+    rows: Table,
+    keys: spec_fn(Record) -> Seq<Value>,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+    groups: Seq<Group>,
+    parts: Seq<Seq<int>>,
+)
+    requires
+        holds_rows(
+            rows,
+            |row: Record| keys(row).map_values(|v: Value| one(v)),
+            rows.len() as int,
+            groups,
+        ),
+        parts.len() == groups.len(),
+        forall|g: int|
+            #![trigger groups[g]]
+            0 <= g < groups.len() ==> {
+                &&& parts[g].len() == groups[g].rows.len()
+                &&& parts[g].no_duplicates()
+                &&& forall|x: int| #[trigger] parts[g].contains(x) <==> groups[g].rows.contains(x)
+                &&& is_sorted(rows, parts[g], ways, values)
+            },
+    ensures
+        is_parted(rows, keys, ways, values, parts),
+{
+    assert forall|g: int| 0 <= g < parts.len() implies (#[trigger] parts[g]).len() > 0
+        && parts[g].no_duplicates() && is_sorted(rows, parts[g], ways, values) by {
+        assert(groups[g].rows.len() > 0);
+    }
+    assert forall|g: int, i: int|
+        0 <= g < parts.len() && 0 <= i < parts[g].len() implies 0 <= #[trigger] parts[g][i]
+        < rows.len() && as_keys(keys(rows[parts[g][i]].row)) == as_keys(groups[g].values) by {
+        let x = parts[g][i];
+        assert(groups[g].rows.len() > 0);
+        assert(parts[g].contains(x));
+        assert(groups[g].rows.contains(x));
+        let m = choose|m: int| 0 <= m < groups[g].rows.len() && groups[g].rows[m] == x;
+        assert(0 <= groups[g].rows[m] < rows.len());
+        lemma_single_keys(keys(rows[x].row));
+    }
+    assert forall|r: int| 0 <= r < rows.len() implies #[trigger] in_a_part(parts, r) by {
+        assert(has_row(groups, r));
+        let g = choose|g: int| 0 <= g < groups.len() && (#[trigger] groups[g]).rows.contains(r);
+        assert(parts[g].contains(r));
+    }
+    assert forall|g: int, h: int, i: int, j: int|
+        0 <= g < parts.len() && 0 <= h < parts.len() && 0 <= i < parts[g].len() && 0 <= j
+            < parts[h].len() implies (as_keys(keys(rows[#[trigger] parts[g][i]].row)) == as_keys(
+        keys(rows[#[trigger] parts[h][j]].row),
+    ) <==> g == h) by {
+        assert(as_keys(keys(rows[parts[g][i]].row)) == as_keys(groups[g].values));
+        assert(as_keys(keys(rows[parts[h][j]].row)) == as_keys(groups[h].values));
+        if g < h {
+            assert(as_keys(groups[g].values) != as_keys(groups[h].values));
+        } else if h < g {
+            assert(as_keys(groups[h].values) != as_keys(groups[g].values));
+        }
+    }
+}
+
+/// A list of one is the same key as its value, so the values of a key and those that
+/// a group has are one key.
+proof fn lemma_single_keys(of: Seq<Value>)
+    ensures
+        as_keys(of.map_values(|v: Value| one(v))) == as_keys(of),
+{
+    let single = of.map_values(|v: Value| one(v));
+    assert forall|i: int| 0 <= i < of.len() implies as_keys(single)[i] == #[trigger] as_keys(of)[i] by {
+        lemma_one_is_the_same_key(of[i]);
+    }
+    assert(as_keys(single) =~= as_keys(of));
+}
+
+// ---- One row of a part
+/// What the node makes of the row at place `i` of a part is that row with what the
+/// aggregates say for it.
+proof fn lemma_made_row(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    frame: means::Frame,
+    ways: Seq<By>,
+    rows: Table,
+    turn: Seq<Placed>,
+    i: int,
+    at: Scope,
+    top: Scope,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    meets: Seq<Option<spec_fn(Record) -> bool>>,
+    span: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        within(top, at),
+        reads_over(w, aggs, at, read, meets, good),
+        frames_by(w, frame, at, span, good),
+        all_rows_are(rows, good),
+        0 <= i < turn.len(),
+        turn.map_values(|x: Placed| x.row).no_duplicates(),
+        forall|j: int| 0 <= j < turn.len() ==> 0 <= (#[trigger] turn[j]).row < rows.len(),
+    ensures
+        made_row(
+            w.env,
+            opentide_semantics::meaning::aggs(w, aggs),
+            opentide_semantics::meaning::frame(w, frame),
+            ways,
+            rows,
+            turn,
+            i,
+            top,
+        ) matches Ok(out) && out.len() == 1 && is_over(
+            w.env,
+            rows,
+            aggs,
+            frame,
+            span,
+            read,
+            meets,
+            turn.map_values(|x: Placed| x.row),
+            i,
+            out[0],
+        ),
+{
+    hide(nodes::windowed);
+    let made = opentide_semantics::meaning::aggs(w, aggs);
+    let framing = opentide_semantics::meaning::frame(w, frame);
+    let part = turn.map_values(|x: Placed| x.row);
+    let here = top.part(3).part(turn[i].row as nat);
+    let f = |a: int| nodes::windowed(w.env, made[a], framing, ways, rows, turn, i, here);
+    let n = aggs.len();
+    reveal(opentide_semantics::meaning::aggs);
+    reveal(opentide_semantics::meaning::agg);
+    assert(made.len() == n);
+    assert(within(here, at));
+    assert forall|k: int| 0 <= k < n implies (#[trigger] f(k)) is Ok && is_said_at(
+        w.env,
+        aggs[k],
+        rows,
+        part,
+        i,
+        frame_rows(w.env, frame, rows, span, part, i),
+        read[k],
+        meets[k],
+        f(k)->Ok_0,
+    ) && made[k].agg.name == aggs[k].name by {
+        let a = aggs[k];
+        assert(made[k] == opentide_semantics::meaning::agg(w, a));
+        assert(made[k].agg == a);
+        lemma_windowed(w, aggs, k, frame, ways, rows, turn, i, at, here, read, meets, span, good);
+    }
+    lemma_each(n, f);
+    let said = each(n, f)->Ok_0;
+    let t = rows[part[i]];
+    let row = over(t.row, Seq::new(n, |k: int| (aggs[k].name, said[k])));
+    assert forall|k: int| 0 <= k < n implies is_said_at(
+        w.env,
+        aggs[k],
+        rows,
+        part,
+        i,
+        frame_rows(w.env, frame, rows, span, part, i),
+        read[k],
+        meets[k],
+        #[trigger] said[k],
+    ) by {
+        assert(f(k) == Ok::<Value, Stop>(said[k]));
+        assert(f(k) is Ok);
+    }
+    assert(Seq::new(made.len(), |a: int| (made[a].agg.name, said[a])) =~= Seq::new(
+        n,
+        |k: int| (aggs[k].name, said[k]),
+    )) by {
+        assert forall|k: int| 0 <= k < n implies (#[trigger] made[k]).agg.name == aggs[k].name by {
+            assert(f(k) is Ok);
+        }
+    }
+    assert(said.len() == n);
+    assert(made_row(w.env, made, framing, ways, rows, turn, i, top) == Ok::<Table, Stop>(
+        seq![Tuple { row, ..t }],
+    ));
+    assert(is_over(
+        w.env,
+        rows,
+        aggs,
+        frame,
+        span,
+        read,
+        meets,
+        part,
+        i,
+        Tuple { row, ..t },
+    ));
+}
+
+/// What one aggregate says for the row at place `i` of a part.
+proof fn lemma_windowed(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    k: int,
+    frame: means::Frame,
+    ways: Seq<By>,
+    rows: Table,
+    turn: Seq<Placed>,
+    i: int,
+    at: Scope,
+    here: Scope,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    meets: Seq<Option<spec_fn(Record) -> bool>>,
+    span: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        within(here, at),
+        0 <= k < aggs.len(),
+        reads_over(w, aggs, at, read, meets, good),
+        frames_by(w, frame, at, span, good),
+        all_rows_are(rows, good),
+        0 <= i < turn.len(),
+        turn.map_values(|x: Placed| x.row).no_duplicates(),
+        forall|j: int| 0 <= j < turn.len() ==> 0 <= (#[trigger] turn[j]).row < rows.len(),
+    ensures
+        nodes::windowed(
+            w.env,
+            opentide_semantics::meaning::agg(w, aggs[k]),
+            opentide_semantics::meaning::frame(w, frame),
+            ways,
+            rows,
+            turn,
+            i,
+            here,
+        ) matches Ok(v) && is_said_at(
+            w.env,
+            aggs[k],
+            rows,
+            turn.map_values(|x: Placed| x.row),
+            i,
+            frame_rows(w.env, frame, rows, span, turn.map_values(|x: Placed| x.row), i),
+            read[k],
+            meets[k],
+            v,
+        ),
+{
+    let a = aggs[k];
+    let made = opentide_semantics::meaning::agg(w, a);
+    let framing = opentide_semantics::meaning::frame(w, frame);
+    let part = turn.map_values(|x: Placed| x.row);
+    assert(made.agg == a && (made.of is None <==> a.of is None)) by {
+        reveal(opentide_semantics::meaning::agg);
+    }
+    assert(!a.each && a.order is None && a.estimate is None && !(a.agg is Rank));
+    assert(a.of is None ==> a.agg is Count || a.agg is RowNumber);
+    assert forall|there: Scope|
+        #![trigger within(there, here)]
+        within(there, here) && good(there.row) implies {
+        &&& a.of matches Some(x) ==> gives(w, x, there, (read[k]->Some_0)(there.row))
+        &&& a.condition matches Some(q) ==> tells(w, q, there, (meets[k]->Some_0)(there.row))
+    } by {
+        assert(within(there, at));
+        assert(within(there, at) && aggs[k] == a);
+    }
+    match a.agg {
+        means::Agg::RowNumber => {},
+        means::Agg::Lag(n) => {
+            lemma_value_in(w, a, rows, turn, i - n, here, read[k]->Some_0, good);
+        },
+        means::Agg::Lead(n) => {
+            lemma_value_in(w, a, rows, turn, i + n, here, read[k]->Some_0, good);
+        },
+        _ => {
+            assert(within(here.part(0), at));
+            lemma_framed(w, frame, rows, turn, i, at, here.part(0), span, good);
+            let framed = frame_rows(w.env, frame, rows, span, part, i);
+            lemma_frame_members(w.env, frame, rows, span, part, i);
+            assert forall|j: int| 0 <= j < framed.len() implies 0 <= #[trigger] framed[j]
+                < rows.len() by {
+                assert(part.contains(framed[j]));
+                let m = choose|m: int| 0 <= m < part.len() && part[m] == framed[j];
+                assert(0 <= turn[m].row < rows.len());
+            }
+            assert forall|there: Scope|
+                #![trigger within(there, here.part(1))]
+                within(there, here.part(1)) && good(there.row) implies {
+                &&& a.of matches Some(x) ==> gives(w, x, there, (read[k]->Some_0)(there.row))
+                &&& a.condition matches Some(q) ==> tells(
+                    w,
+                    q,
+                    there,
+                    (meets[k]->Some_0)(there.row),
+                )
+            } by {
+                assert(within(there, here));
+            }
+            lemma_aggregate_over(w, a, rows, framed, here.part(1), read[k], meets[k], good);
+        },
+    }
+}
+
+/// What `lag` and `lead` read: the value at another place of the part.
+proof fn lemma_value_in(
+    w: World,
+    a: means::Aggregate,
+    rows: Table,
+    turn: Seq<Placed>,
+    j: int,
+    here: Scope,
+    value: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        a.of matches Some(x) && forall|there: Scope|
+            #![trigger within(there, here)]
+            within(there, here) && good(there.row) ==> gives(w, x, there, value(there.row)),
+        all_rows_are(rows, good),
+        forall|m: int| 0 <= m < turn.len() ==> 0 <= (#[trigger] turn[m]).row < rows.len(),
+    ensures
+        opentide_semantics::meaning::agg(w, a).of matches Some(of) && (0 <= j < turn.len() ==> of(
+            here.on(turn[j].row as nat, rows[turn[j].row].row),
+        ) == Ok::<Value, Stop>(value_in(rows, turn.map_values(|x: Placed| x.row), j, value))),
+{
+    reveal(opentide_semantics::meaning::agg);
+    if 0 <= j < turn.len() {
+        let row = rows[turn[j].row].row;
+        let there = here.on(turn[j].row as nat, row);
+        assert(0 <= turn[j].row < rows.len());
+        assert(good(row));
+        assert(within(there, here));
+        assert(gives(w, a.of->Some_0, there, value(there.row)));
+        reveal(gives);
+        assert(alike(there, there));
+    }
+}
+
+/// The rows of a frame are rows of its part, each once.
+proof fn lemma_frame_members(
+    e: Env,
+    frame: means::Frame,
+    rows: Table,
+    span: spec_fn(Record) -> Value,
+    part: Seq<int>,
+    i: int,
+)
+    requires
+        part.no_duplicates(),
+        0 <= i < part.len(),
+    ensures
+        ({
+            let got = frame_rows(e, frame, rows, span, part, i);
+            &&& got.no_duplicates()
+            &&& forall|j: int| 0 <= j < got.len() ==> part.contains(#[trigger] got[j])
+        }),
+{
+    match frame {
+        means::Frame::All => {
+            assert forall|j: int| 0 <= j < part.len() implies part.contains(#[trigger] part[j]) by {}
+        },
+        means::Frame::Rows(from, to) => {
+            lemma_near(part, from, to, i);
+        },
+        means::Frame::Span { from, to, edges, rows: ends, .. } => {
+            let (first, last) = match ends {
+                Some(ends) => ends,
+                None => (None, None),
+            };
+            lemma_near(part, first, last, i);
+            let some = near(part, first, last, i);
+            let keeps = |m: int|
+                in_span(span(rows[part[i]].row), span(rows[m].row), from, to, taken(e, edges));
+            lemma_filtered_rows(some, part, keeps);
+        },
+    }
+}
+
+/// So are the rows near a place.
+proof fn lemma_near(part: Seq<int>, from: Option<int>, to: Option<int>, i: int)
+    requires
+        part.no_duplicates(),
+    ensures
+        near(part, from, to, i).no_duplicates(),
+        forall|j: int|
+            0 <= j < near(part, from, to, i).len() ==> part.contains(
+                #[trigger] near(part, from, to, i)[j],
+            ),
+{
+    let got = near(part, from, to, i);
+    let first = match from {
+        Some(a) => held_to(i + a, part.len()),
+        None => 0,
+    };
+    assert forall|j: int| 0 <= j < got.len() implies part.contains(#[trigger] got[j]) by {
+        assert(got[j] == part[first + j]);
+    }
+    assert forall|j: int, k: int| 0 <= j < got.len() && 0 <= k < got.len() && j != k implies got[j]
+        != got[k] by {
+        assert(got[j] == part[first + j]);
+        assert(got[k] == part[first + k]);
+    }
+}
+
+/// And those that something keeps of them.
+proof fn lemma_filtered_rows(some: Seq<int>, part: Seq<int>, keeps: spec_fn(int) -> bool)
+    requires
+        some.no_duplicates(),
+        forall|j: int| 0 <= j < some.len() ==> part.contains(#[trigger] some[j]),
+    ensures
+        some.filter(keeps).no_duplicates(),
+        forall|j: int|
+            0 <= j < some.filter(keeps).len() ==> part.contains(#[trigger] some.filter(keeps)[j])
+                && some.contains(some.filter(keeps)[j]),
+    decreases some.len(),
+{
+    reveal(Seq::filter);
+    if some.len() > 0 {
+        let rest = some.drop_last();
+        assert(rest.no_duplicates());
+        assert forall|j: int| 0 <= j < rest.len() implies part.contains(#[trigger] rest[j]) by {
+            assert(rest[j] == some[j]);
+        }
+        lemma_filtered_rows(rest, part, keeps);
+        let before = rest.filter(keeps);
+        let got = some.filter(keeps);
+        let last = some.last();
+        assert(part.contains(some[some.len() - 1]));
+        assert(some.contains(some[some.len() - 1]));
+        assert forall|j: int| 0 <= j < before.len() implies #[trigger] before[j] != last
+            && some.contains(before[j]) by {
+            assert(rest.contains(before[j]));
+            let m = choose|m: int| 0 <= m < rest.len() && rest[m] == before[j];
+            assert(some[m] == before[j]);
+            assert(some[m] != some[some.len() - 1]);
+        }
+        if keeps(last) {
+            assert(got =~= before.push(last));
+        } else {
+            assert(got =~= before);
+        }
+    }
+}
+
+/// Where each number below `n` gives its item or nothing, the rows are the items
+/// that are kept.
+proof fn lemma_each_kept(
+    n: nat,
+    f: spec_fn(int) -> Fate<Seq<int>>,
+    items: Seq<int>,
+    keeps: spec_fn(int) -> bool,
+)
+    requires
+        n <= items.len(),
+        forall|k: int|
+            0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<int>, Stop>(
+                if keeps(items[k]) {
+                    seq![items[k]]
+                } else {
+                    Seq::empty()
+                },
+            ),
+    ensures
+        each_row(n, f) == Ok::<Seq<int>, Stop>(items.take(n as int).filter(keeps)),
+    decreases n,
+{
+    reveal(Seq::filter);
+    if n == 0 {
+        assert(items.take(0).filter(keeps) =~= Seq::<int>::empty());
+    } else {
+        let k = (n - 1) as nat;
+        lemma_each_kept(k, f, items, keeps);
+        assert(items.take(n as int).drop_last() =~= items.take(k as int));
+        assert(items.take(n as int).last() == items[k as int]);
+        let before = items.take(k as int).filter(keeps);
+        assert(f(k as int) is Ok);
+        assert(before + Seq::<int>::empty() =~= before);
+        assert(before + seq![items[k as int]] =~= before.push(items[k as int]));
+    }
+}
+
+/// The node's frame of a row is [`frame_rows`].
+proof fn lemma_framed(
+    w: World,
+    frame: means::Frame,
+    rows: Table,
+    turn: Seq<Placed>,
+    i: int,
+    at: Scope,
+    here: Scope,
+    span: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        within(here, at),
+        frames_by(w, frame, at, span, good),
+        all_rows_are(rows, good),
+        0 <= i < turn.len(),
+        forall|j: int| 0 <= j < turn.len() ==> 0 <= (#[trigger] turn[j]).row < rows.len(),
+    ensures
+        nodes::framed(opentide_semantics::meaning::frame(w, frame), rows, turn, i, here) == Ok::<
+            Seq<int>,
+            Stop,
+        >(frame_rows(w.env, frame, rows, span, turn.map_values(|x: Placed| x.row), i)),
+{
+    reveal(opentide_semantics::meaning::frame);
+    let framing = opentide_semantics::meaning::frame(w, frame);
+    let part = turn.map_values(|x: Placed| x.row);
+    let (from, to) = framing.rows;
+    let first = match from {
+        Some(a) => held_to(i + a, part.len()),
+        None => 0,
+    };
+    let end = match to {
+        Some(b) => held_to(i + b + 1, part.len()),
+        None => part.len() as int,
+    };
+    let some = near(part, from, to, i);
+    let taken_rows = if first <= end {
+        turn.subrange(first, end)
+    } else {
+        Seq::empty()
+    }.map_values(|x: Placed| x.row);
+    assert(taken_rows =~= some);
+    match frame {
+        means::Frame::All => {
+            assert(some =~= part);
+        },
+        means::Frame::Rows(..) => {},
+        means::Frame::Span { from: low, to: high, of, edges, rows: ends } => {
+            assert(forall|there: Scope|
+                within(there, at) && good(there.row) ==> #[trigger] gives(
+                    w,
+                    of,
+                    there,
+                    span(there.row),
+                ));
+            let kind = taken(w.env, edges);
+            let read_of = framing.span->Some_0.0;
+            let mine = span(rows[part[i]].row);
+            let keeps = |m: int| in_span(mine, span(rows[m].row), low, high, kind);
+            assert forall|m: int| 0 <= m < rows.len() implies #[trigger] read_of(
+                here.on(m as nat, rows[m].row),
+            ) == Ok::<Value, Stop>(span(rows[m].row)) by {
+                let there = here.on(m as nat, rows[m].row);
+                assert(good(rows[m].row));
+                assert(within(there, at));
+                assert(gives(w, of, there, span(there.row)));
+                reveal(gives);
+                assert(alike(there, there));
+            }
+            assert(0 <= turn[i].row < rows.len());
+            assert(read_of(here.on(turn[i].row as nat, rows[turn[i].row].row)) == Ok::<Value, Stop>(
+                mine,
+            ));
+            assert(turn.no_duplicates() || true);
+            assert forall|j: int| 0 <= j < some.len() implies 0 <= #[trigger] some[j]
+                < rows.len() by {
+                assert(some[j] == part[first + j]);
+                assert(0 <= turn[first + j].row < rows.len());
+            }
+            let f = |k: int|
+                match read_of(here.on(some[k] as nat, rows[some[k]].row)) {
+                    Err(stop) => Err(stop),
+                    Ok(there) => match distance(mine, there) {
+                        None => Ok(Seq::empty()),
+                        Some(away) => {
+                            let after = match low {
+                                None => true,
+                                Some(low) => match against(away, low) {
+                                    Order::Before => false,
+                                    Order::Tied => first_in(kind),
+                                    Order::After => true,
+                                },
+                            };
+                            let early = match high {
+                                None => true,
+                                Some(high) => match against(away, high) {
+                                    Order::Before => true,
+                                    Order::Tied => last_in(kind),
+                                    Order::After => false,
+                                },
+                            };
+                            Ok(
+                                if after && early {
+                                    seq![some[k]]
+                                } else {
+                                    Seq::empty()
+                                },
+                            )
+                        },
+                    },
+                };
+            assert forall|k: int| 0 <= k < some.len() implies #[trigger] f(k) == Ok::<
+                Seq<int>,
+                Stop,
+            >(
+                if keeps(some[k]) {
+                    seq![some[k]]
+                } else {
+                    Seq::empty()
+                },
+            ) by {
+                assert(0 <= some[k] < rows.len());
+                assert(read_of(here.on(some[k] as nat, rows[some[k]].row)) == Ok::<Value, Stop>(
+                    span(rows[some[k]].row),
+                ));
+            }
+            lemma_each_kept(some.len(), f, some, keeps);
+            assert(some.take(some.len() as int) =~= some);
+            assert(nodes::framed(framing, rows, turn, i, here) == each_row(some.len(), f));
+        },
+    }
+}
+
+// ---- An aggregate over a frame
+/// What an aggregate reads of some rows: the value of each, in turn.
+proof fn lemma_items(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    turn: Seq<int>,
+    here: Scope,
+    value: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        !a.each && a.order is None,
+        a.of matches Some(x) && forall|there: Scope|
+            #![trigger within(there, here)]
+            within(there, here) && good(there.row) ==> gives(w, x, there, value(there.row)),
+        forall|k: int| 0 <= k < turn.len() ==> good(table[#[trigger] turn[k]].row),
+    ensures
+        items_of(opentide_semantics::meaning::agg(w, a), table, turn, here) matches Ok(items)
+            && items.map_values(|i: Item| i.value) == turn.map_values(
+            |i: int| one(value(table[i].row)),
+        ),
+{
+    reveal(opentide_semantics::meaning::agg);
+    reveal(opentide_semantics::meaning::says);
+    reveal(gives);
+    reveal_with_fuel(each_row, 2);
+    let made = opentide_semantics::meaning::agg(w, a);
+    let x = a.of->Some_0;
+    let n = turn.len();
+    let item = |k: int|
+        Item { value: one(value(table[turn[k]].row)), row: turn[k], place: Seq::empty() };
+    let all = Seq::new(n, item);
+    let f = |k: int|
+        {
+            let there = here.on(turn[k] as nat, table[turn[k]].row);
+            match made.of {
+                None => Ok(Seq::empty()),
+                Some(of) => match of(there.part(0)) {
+                    Err(stop) => Err(stop),
+                    Ok(v) => {
+                        let values = if made.agg.each {
+                            listed(v)
+                        } else {
+                            seq![one(v)]
+                        };
+                        each_row(
+                            values.len(),
+                            |j: int|
+                                match made.order {
+                                    None => Ok(
+                                        seq![
+                                            Item {
+                                                value: values[j],
+                                                row: turn[k],
+                                                place: Seq::empty(),
+                                            },
+                                        ],
+                                    ),
+                                    Some(order) => match place_of(
+                                        order,
+                                        there.element(j as nat, "value"@, values[j]),
+                                    ) {
+                                        Err(stop) => Err(stop),
+                                        Ok(place) => Ok(
+                                            seq![Item { value: values[j], row: turn[k], place }],
+                                        ),
+                                    },
+                                },
+                        )
+                    },
+                },
+            }
+        };
+    assert forall|k: int| 0 <= k < n implies #[trigger] f(k) == Ok::<Seq<Item>, Stop>(
+        seq![all[k]],
+    ) by {
+        let there = here.on(turn[k] as nat, table[turn[k]].row);
+        assert(good(table[turn[k]].row));
+        assert(within(there, here));
+        assert(gives(w, x, there, value(there.row)));
+        assert(alike(there.part(0), there));
+        assert(seq![one(value(there.row))][0] == one(value(there.row)));
+        assert(f(k)->Ok_0 =~= seq![all[k]]);
+    }
+    super::lemma_each_one(n, f, all);
+    assert(all.take(n as int) =~= all);
+    assert(items_of(made, table, turn, here) =~= each_row(n, f));
+    assert(all.map_values(|i: Item| i.value) =~= turn.map_values(
+        |i: int| one(value(table[i].row)),
+    ));
+}
+
+/// An aggregate over some rows says what [`is_said`] asks of those that meet its
+/// `where`.
+proof fn lemma_aggregate_over(
+    w: World,
+    a: means::Aggregate,
+    table: Table,
+    members: Seq<int>,
+    here: Scope,
+    value: Option<spec_fn(Record) -> Value>,
+    meets: Option<spec_fn(Record) -> bool>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        !a.each && a.order is None && a.estimate is None,
+        a.of is None <==> value is None,
+        a.condition is None <==> meets is None,
+        a.of is None ==> a.agg is Count,
+        members.no_duplicates(),
+        forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < table.len(),
+        all_rows_are(table, good),
+        forall|there: Scope|
+            #![trigger within(there, here)]
+            within(there, here) && good(there.row) ==> {
+                &&& a.of matches Some(x) ==> gives(w, x, there, (value->Some_0)(there.row))
+                &&& a.condition matches Some(q) ==> tells(w, q, there, (meets->Some_0)(there.row))
+            },
+    ensures
+        aggregate(w.env, opentide_semantics::meaning::agg(w, a), table, members, here) matches Ok(v)
+            && is_said(w.env, a, table, meeting(table, members, meets), value, v),
+{
+    reveal(opentide_semantics::meaning::agg);
+    reveal(opentide_semantics::meaning::says);
+    let made = opentide_semantics::meaning::agg(w, a);
+    assert(made.agg == a);
+    assert(made.order is None);
+    assert(made.of is None <==> a.of is None);
+    let kept = meeting(table, members, meets);
+    if a.condition is Some {
+        lemma_passing(w, a.condition->Some_0, table, members, here, meets->Some_0, good);
+        lemma_filtered_rows(members, members, |m: int| (meets->Some_0)(table[m].row));
+    }
+    assert(kept.no_duplicates());
+    assert forall|i: int| 0 <= i < kept.len() implies 0 <= #[trigger] kept[i] < table.len() by {
+        if a.condition is Some {
+            assert(members.contains(kept[i]));
+            let m = choose|m: int| 0 <= m < members.len() && members[m] == kept[i];
+            assert(0 <= members[m] < table.len());
+        }
+    }
+    if a.of is Some {
+        let read = value->Some_0;
+        let turn = in_picked_order(w.env, table, kept, here);
+        lemma_picked_members(w.env, table, kept, here);
+        assert forall|k: int| 0 <= k < turn.len() implies good(table[#[trigger] turn[k]].row) by {
+            assert(turn.contains(turn[k]));
+            assert(kept.contains(turn[k]));
+            let m = choose|m: int| 0 <= m < kept.len() && kept[m] == turn[k];
+            assert(0 <= kept[m] < table.len());
+        }
+        assert forall|there: Scope|
+            #![trigger within(there, here)]
+            within(there, here) && good(there.row) implies gives(
+            w,
+            a.of->Some_0,
+            there,
+            read(there.row),
+        ) by {}
+        lemma_items(w, a, table, turn, here, read, good);
+        let order = Seq::new(turn.len(), |j: int| kept.index_of(turn[j]));
+        assert forall|j: int| 0 <= j < turn.len() implies 0 <= #[trigger] order[j] < kept.len()
+            && kept[order[j]] == turn[j] by {
+            assert(turn.contains(turn[j]));
+            assert(kept.contains(turn[j]));
+        }
+        assert(is_order(order, kept.len())) by {
+            assert forall|i: int, j: int| 0 <= i < j < kept.len() implies #[trigger] order[i]
+                != #[trigger] order[j] by {
+                assert(kept[order[i]] == turn[i]);
+                assert(kept[order[j]] == turn[j]);
+                assert(turn[i] != turn[j]);
+            }
+        }
+        let every = order.map_values(|i: int| one(read(table[kept[i]].row)));
+        assert(every =~= turn.map_values(|i: int| one(read(table[i].row))));
+    }
+}
+
+/// The rows a `where` is true of are those that are so.
+proof fn lemma_passing(
+    w: World,
+    q: means::Predicate,
+    table: Table,
+    members: Seq<int>,
+    here: Scope,
+    holds: spec_fn(Record) -> bool,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < table.len(),
+        all_rows_are(table, good),
+        forall|there: Scope|
+            #![trigger within(there, here)]
+            within(there, here) && good(there.row) ==> tells(w, q, there, holds(there.row)),
+    ensures
+        passing(
+            opentide_semantics::equation::saying(w, q),
+            table,
+            members,
+            here.part(1),
+        ) == Ok::<Seq<int>, Stop>(members.filter(|m: int| holds(table[m].row))),
+{
+    let says = opentide_semantics::equation::saying(w, q);
+    let at = here.part(1);
+    let f = |k: int|
+        match says(at.on(members[k] as nat, table[members[k]].row)) {
+            Ok(Truth::True) => Ok(seq![members[k]]),
+            Ok(_) => Ok(Seq::empty()),
+            Err(stop) => Err(stop),
+        };
+    let keeps = |m: int| holds(table[m].row);
+    assert forall|k: int| 0 <= k < members.len() implies #[trigger] f(k) == Ok::<Seq<int>, Stop>(
+        if keeps(members[k]) {
+            seq![members[k]]
+        } else {
+            Seq::empty()
+        },
+    ) by {
+        let there = at.on(members[k] as nat, table[members[k]].row);
+        assert(0 <= members[k] < table.len());
+        assert(good(table[members[k]].row));
+        assert(within(there, here));
+        assert(tells(w, q, there, holds(there.row)));
+        reveal(tells);
+        assert(alike(there, there));
+    }
+    lemma_each_kept(members.len(), f, members, keeps);
+    assert(members.take(members.len() as int) =~= members);
+    assert(passing(says, table, members, at) == each_row(members.len(), f));
 }
 
 // ---- A `window` as a whole
@@ -1464,7 +3379,7 @@ mod sane {
     use opentide_semantics::keys::as_keys;
     use opentide_semantics::records::lemma_texts;
     use opentide_semantics::value::{Key, Record, below, column, place, with};
-    use opentide_semantics::words::{Dir, DropKeep, Maps, Place};
+    use opentide_semantics::words::{Dir, DropKeep, Edges, Maps, Place};
 
     verus! {
 
