@@ -48,11 +48,17 @@ use super::super::meaning::{Asked, Layout, column_of, field, open_name, other};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::Event;
 #[cfg(verus_keep_ghost)]
+use super::super::stages::Events;
+#[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::in_the_run;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::fields::lowercased;
 #[cfg(verus_keep_ghost)]
+use super::super::stages::read::fields::unchanged;
+#[cfg(verus_keep_ghost)]
 use super::boxes::unnumbered;
+#[cfg(verus_keep_ghost)]
+use super::chain::closed;
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_field_settled, settled};
 #[cfg(verus_keep_ghost)]
@@ -67,6 +73,8 @@ use super::puts::sets_as;
 use super::{
     Each, Says, Shape, alike, asked, changes, event_of, fit, holds_field, sound, worth_there,
 };
+#[cfg(verus_keep_ghost)]
+use super::{May, all_alike, behind};
 
 verus! {
 
@@ -463,6 +471,28 @@ pub proof fn lemma_lowercase_writes(names: Names, s: Shape, named: Seq<Text>)
             }
         }
     }
+}
+
+/// A stage that leaves the events leaves what may come of a flow.
+pub proof fn lemma_stays(may: May)
+    requires
+        closed(may),
+    ensures
+        behind(may, unchanged()) == may,
+{
+    let after = behind(may, unchanged());
+    assert forall|g: Ground, x: Events| #[trigger] after(g, x) == may(g, x) by {
+        if may(g, x) {
+            assert(all_alike(x, x));
+            assert(unchanged()(g, x, x));
+        }
+        if after(g, x) {
+            let (before, made) = choose|before: Events, made: Events| #[trigger]
+                may(g, before) && #[trigger] unchanged()(g, before, made) && all_alike(made, x);
+            assert(made == before);
+        }
+    }
+    assert(after =~= may);
 }
 
 } // verus!

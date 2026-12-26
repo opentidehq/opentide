@@ -20,6 +20,8 @@ use super::flow::columns::can_set;
 #[cfg(verus_keep_ghost)]
 use super::flow::fields::fields_of;
 #[cfg(verus_keep_ghost)]
+use super::flow::fields_set::lemma_stays;
+#[cfg(verus_keep_ghost)]
 use super::flow::fields_set::*;
 #[cfg(verus_keep_ghost)]
 use super::flow::fills::made_by;
@@ -48,6 +50,7 @@ use super::steps::{
 };
 #[cfg(verus_keep_ghost)]
 use super::steps::{as_flags, as_widths, flag_open};
+use crate::esql::value::stored;
 
 use super::{Columns, Flow, Lowerer};
 use opentide_cql::reading::Call;
@@ -389,6 +392,42 @@ impl Lowerer<'_> {
 
 #[verus_verify]
 impl Lowerer<'_> {
+    /// `beta:repeating()` says how a live query is run again, and changes no
+    /// event of a search over a window. The page does not say what `as` holds,
+    /// so with it the call is a box. `None` where it is not lowered.
+    #[verus_spec(r =>
+        requires
+            staged(*flow),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            r is Some ==> exists|stage: flow::Stage| {
+                &&& #[trigger] repeating_means(*call, stage)
+                &&& flow.may() == flow::behind(flow.may(), stage)
+            },
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "only the contract reads the flow")
+    )]
+    fn repeating(&mut self, call: &Call, flow: &Flow, at: ByteSpan) -> Option<()> {
+        proof! { reveal_strlit("interval"); }
+        let parameters = ["interval"];
+        if call.stray || !each_once(call, &parameters) {
+            return None;
+        }
+        proof! { assert(parameters@.map_values(|one: &str| one@) =~= seq!["interval"@]); }
+        self.s.leave_out(
+            at,
+            "beta:repeating() changes how a live query is run again, and no event of it",
+        );
+        proof! {
+            lemma_stays(flow.may());
+            assert(repeating_means(*call, unchanged()));
+        }
+        Some(())
+    }
+
     /// `parseFixedWidth()`: each column is so many characters, one after the other.
     /// One that the text ends before is not set. `None` where it is not lowered, and
     /// the flow is as it was.
@@ -570,7 +609,7 @@ impl Lowerer<'_> {
             "bitfield:extractFlags" => self.extract_flags(call, flow, at),
             "bitfield:extractFlagsAsArray" => self.flags_array(call, flow, at),
             "beta:param" => self.parameter_field(call, flow, at),
-            "beta:repeating" => self.repeating(call, at),
+            "beta:repeating" => self.repeating(call, flow, at),
             _ => return false,
         };
         if done.is_none() {
@@ -579,11 +618,15 @@ impl Lowerer<'_> {
         true
     }
 
-    /// Columns made from the same input row.
+    /// Columns made from the same input row, by the names a query gives them.
     fn columns(&self, flow: &mut Flow, at: ByteSpan, set: Vec<(String, Term)>) {
         for (name, _) in &set {
             flow.cols.set(name, false);
         }
+        let set: Vec<(String, Term)> = set
+            .into_iter()
+            .map(|(name, value)| (stored(&name), value))
+            .collect();
         self.node(flow, at, |plan| plan.map(set));
     }
 
@@ -628,7 +671,10 @@ impl Lowerer<'_> {
         if !call.only(&["as", "parameter"]) {
             return None;
         }
-        let name = call.literal("as").filter(|n| own(n))?;
+        let name = bare(&call.literal("as")?);
+        if !own(&name) || !all_free(&flow.cols, std::slice::from_ref(&name)) {
+            return None;
+        }
         call.literal("parameter")?;
         let parameter = call.get("parameter")?.at;
         self.s.leave_out(
@@ -636,20 +682,10 @@ impl Lowerer<'_> {
             "the value of a parameter is open, whatever it is called",
         );
         let any = self.at(Term::any(&self.profile.unknown("parameter_value")), at);
-        self.columns(flow, at, vec![(name, any)]);
-        Some(())
-    }
-
-    /// `beta:repeating()` says how a live query is run again, and changes no
-    /// event of a search over a window. The page does not say what `as` holds.
-    fn repeating(&mut self, call: &Call, at: ByteSpan) -> Option<()> {
-        if !call.only(&["interval"]) {
-            return None;
-        }
-        self.s.leave_out(
-            at,
-            "beta:repeating() changes how a live query is run again, and no event of it",
-        );
+        // A parameter with no value leaves the field as it was.
+        let old = self.read(&name, &flow.cols, at).0;
+        let value = self.two("coalesce", any, old, at);
+        self.columns(flow, at, vec![(name, value)]);
         Some(())
     }
 }

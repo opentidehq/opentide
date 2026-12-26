@@ -16875,5 +16875,85 @@
     "b": "2"
    }
   ]
+ },
+ {
+  "name": "a parameter as a field whose name is in backticks",
+  "query": "beta:param(parameter=p, as=\"`x`\") | table([x])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "x": "v"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": "v"
+    }
+   }
+  }
+ },
+ {
+  "name": "a parameter as a field whose name begins with a dollar",
+  "query": "beta:param(parameter=p, as=\"$x\") | table([\"$x\"])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "a module writes the name `$x` as `$$x`; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "$$x": "v"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": "v"
+    }
+   }
+  }
+ },
+ {
+  "name": "a parameter without a value leaves the field",
+  "query": "beta:param(parameter=p, as=x) | table([x])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "an assignment of no value leaves the field; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {
+     "x": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "old"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": null
+    }
+   }
+  }
  }
 ]

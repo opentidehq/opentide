@@ -27,12 +27,12 @@ use super::super::super::flow::{Does, Stage, each_by};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{Layout, args_of, argument, items_of, texts};
 #[cfg(verus_keep_ghost)]
-use super::super::{Event, rows, text_of, there};
+use super::super::{Event, Events, rows, text_of, there};
 #[cfg(verus_keep_ghost)]
 use super::boxes::but_for;
 #[cfg(verus_keep_ghost)]
 use super::columns::{
-    in_the_run, name_in, names_given, of_parameters, rows_asked, spelled, switch,
+    in_the_run, name_in, names_given, of_parameters, once_each, rows_asked, spelled, switch,
 };
 
 verus! {
@@ -311,6 +311,20 @@ pub open spec fn fixed_width_means(
     fixed_width_args(call) matches Some((field, columns, widths, trim)) && stage == each_by(
         fixed_done(field, columns, widths, trim),
     ) && after == sets_in(before, unnumbered(columns))
+}
+
+// ---- beta:repeating()
+/// A stage whose events are those it reads.
+pub open spec fn unchanged() -> Stage {
+    |g: Ground, before: Events, after: Events| rows::beta_repeating(rows_asked(g), before, after)
+}
+
+/// What `beta:repeating()` means: the events stay. Its `as` is a box.
+pub open spec fn repeating_means(call: Call, stage: Stage) -> bool {
+    &&& !call.stray
+    &&& of_parameters(args_of(call), seq!["interval"@])
+    &&& once_each(args_of(call))
+    &&& stage == unchanged()
 }
 
 } // verus!
