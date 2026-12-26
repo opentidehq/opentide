@@ -1,0 +1,1251 @@
+//! The parser's tree read as a [`tree::Query`]: parentheses dropped, the chains
+//! of one connective in one list, options read, and each name bound where Kusto
+//! binds it. A `let` sees the names before it, a function's body its parameters
+//! and its own `let`s, and `as X` is seen by the later stages of its pipeline and
+//! by what is inside them.
+//!
+//! Verus: out of scope (rule 4): it reads `rowan` trees
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use opentide_core::ByteSpan;
+use opentide_kql::ast::{self, LetValue, TabularOperator, TabularPrimary, UnionLeg};
+use opentide_kql::{Catalog, Dialect, SyntaxKind, SyntaxNode, SyntaxToken};
+use opentide_parse::ast::AstNode as _;
+use rowan::{NodeOrToken, WalkEvent};
+
+use super::kinds::Kinds;
+use super::tree::{self, Body, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
+use super::types::Type;
+use super::{literal, outline};
+use crate::form::Constant;
+use crate::seal::Connective;
+use crate::session::{Refused, Session};
+
+/// How deep the tree of a query may be. The parser counts brackets, and not the
+/// members of `a.b.c`, each of which is a level too.
+const DEEPEST_TREE: usize = 600;
+
+/// Reads a query, and tells a session of its connectives and stages.
+pub(super) fn query(
+    session: &mut Session<'_>,
+    source: &str,
+    dialect: Dialect,
+    catalog: &Catalog,
+) -> Result<tree::Query, Refused> {
+    let file = parsed(source, dialect)?;
+    let queries: Vec<ast::Query> = file.queries().collect();
+    let Some(last) = queries.last() else {
+        return Err(Refused::Empty);
+    };
+    outline::draw(session, &file);
+    let reader = Reader {
+        source,
+        catalog,
+        reach: Reach::default(),
+        tables: BTreeSet::new(),
+        numbers: 0,
+        lets: tree::Lets::default(),
+    };
+    reader.file(&file, last)
+}
+
+/// The parser's tree of a query.
+fn parsed(source: &str, dialect: Dialect) -> Result<ast::SourceFile, Refused> {
+    let Some(root) = opentide_kql::inspect::syntax_tree(source) else {
+        let first = opentide_kql::analyze(source, dialect)
+            .diagnostics
+            .into_iter()
+            .find(|d| d.severity == opentide_core::Severity::Error);
+        return Err(Refused::Syntax(
+            None,
+            first.map_or_else(|| "a syntax error".to_owned(), |d| d.message),
+        ));
+    };
+    if deeper(&root, DEEPEST_TREE) {
+        let why = format!("nested deeper than {DEEPEST_TREE} levels");
+        return Err(Refused::Syntax(None, why));
+    }
+    ast::SourceFile::cast(root).ok_or(Refused::Empty)
+}
+
+/// Whether a tree has more levels than this.
+fn deeper(root: &SyntaxNode, most: usize) -> bool {
+    let mut level = 0_usize;
+    root.preorder().any(|event| {
+        match event {
+            WalkEvent::Enter(_) => level += 1,
+            WalkEvent::Leave(_) => level = level.saturating_sub(1),
+        }
+        level > most
+    })
+}
+
+/// Where a node is, without the white space and the comments at its ends.
+pub(super) fn span(node: &SyntaxNode) -> ByteSpan {
+    let first = node
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(is_written);
+    let Some(first) = first else {
+        let at = usize::from(node.text_range().start());
+        return ByteSpan::new(at, at);
+    };
+    let last = last_written(node).unwrap_or_else(|| first.clone());
+    ByteSpan::new(
+        first.text_range().start().into(),
+        last.text_range().end().into(),
+    )
+}
+
+fn is_written(token: &SyntaxToken) -> bool {
+    !matches!(token.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)
+}
+
+/// The last token of a node that writes something, found from its end: a span
+/// is asked of every node, and reading all of each would cost their product.
+fn last_written(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let mut at = node.last_child_or_token();
+    while let Some(one) = at {
+        let found = match &one {
+            NodeOrToken::Node(node) => last_written(node),
+            NodeOrToken::Token(token) => is_written(token).then(|| token.clone()),
+        };
+        if found.is_some() {
+            return found;
+        }
+        at = one.prev_sibling_or_token();
+    }
+    None
+}
+
+fn token_span(token: &SyntaxToken) -> ByteSpan {
+    let at = token.text_range();
+    ByteSpan::new(at.start().into(), at.end().into())
+}
+
+/// The name a token writes: `['my col']` is `my col`.
+fn name_of(token: &SyntaxToken) -> String {
+    let text = token.text();
+    let inner = text
+        .strip_prefix('[')
+        .and_then(|t| t.strip_suffix(']'))
+        .map_or(text, str::trim);
+    if inner.starts_with(['"', '\'', '@']) {
+        opentide_kql::string_token_value(inner)
+    } else {
+        inner.to_owned()
+    }
+}
+
+/// An expression without the parentheses around it.
+pub(super) fn bare(of: &ast::Expr) -> ast::Expr {
+    let mut of = of.clone();
+    while let ast::Expr::ParenExpr(paren) = &of {
+        match paren.expr() {
+            Some(inner) => of = inner,
+            None => break,
+        }
+    }
+    of
+}
+
+fn is_name(token: &SyntaxToken) -> bool {
+    matches!(token.kind(), SyntaxKind::IDENT | SyntaxKind::QUOTED_IDENT)
+}
+
+fn tokens(of: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
+    of.descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+}
+
+/// Every name a query writes.
+fn names(of: &SyntaxNode) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for token in tokens(of) {
+        if matches!(token.text(), "take" | "limit" | "scan") {
+            names.insert(token.text().to_owned());
+        }
+        if is_name(&token) {
+            names.insert(name_of(&token));
+        }
+    }
+    names
+}
+
+/// Whether a stage writes a name of nothing, `['']`. No column of a module has
+/// one, and Kusto refuses nearly all of them.
+fn nameless(node: &SyntaxNode) -> bool {
+    tokens(node).any(|t| t.kind() == SyntaxKind::QUOTED_IDENT && name_of(&t).is_empty())
+}
+
+/// Whether a function names a parameter after its list of them. A call by its
+/// name is of a function, and a parameter is none.
+fn reads(of: &ast::FunctionDefinition, parameter: &str) -> bool {
+    let mut all = tokens(of.syntax())
+        .filter(|token| !token.text().trim().is_empty())
+        .peekable();
+    let mut times = 0;
+    while let Some(token) = all.next() {
+        let called = (all.peek()).is_some_and(|t| t.kind() == SyntaxKind::L_PAREN);
+        times += usize::from(!called && name_of(&token) == parameter);
+    }
+    // The list itself has the name once.
+    times > 1
+}
+
+/// The value of an option, as text.
+fn option(options: impl Iterator<Item = ast::OperatorOption>, name: &str) -> Option<String> {
+    let mut options = options.filter(|o| o.name().is_some_and(|t| t.text() == name));
+    let value = options.next()?.value()?;
+    let value = value.value()?;
+    Some(name_of(&value))
+}
+
+fn mv_value(of: &ast::MvOption) -> Option<String> {
+    of.value().and_then(|v| v.value()).map(|t| name_of(&t))
+}
+
+/// The type a declaration writes.
+fn type_of(of: Option<&ast::Type>) -> Type {
+    of.and_then(ast::Type::name)
+        .map_or(Type::Unknown, |t| Type::named(t.text()))
+}
+
+fn declared(of: impl Iterator<Item = ast::DatatableColumn>) -> Vec<(String, Type)> {
+    of.filter_map(|c| Some((name_of(&c.name()?), type_of(c.r#type().as_ref()))))
+        .collect()
+}
+
+/// Whether one of the items is a function that makes several columns
+/// (`series_stats(a)`), which nothing here lowers. In parentheses, and under
+/// no name, it is one column.
+fn several_columns(items: &[tree::Item]) -> bool {
+    items.iter().any(|item| {
+        !matches!(&item.gives, Gives::Unnamed(of) if of.is_in_parentheses())
+            && item
+                .call()
+                .is_some_and(|(call, _)| opentide_kql::schema::returns_several_columns(&call.name))
+    })
+}
+
+fn unread(name: &str) -> Says {
+    Says::Unread(name.to_owned())
+}
+
+fn no_table(name: &str) -> Primary {
+    Primary::Unread(name.to_owned())
+}
+
+fn unlowered(name: &str, keeps: Keeps) -> Does {
+    Does::Unread(name.to_owned(), keeps)
+}
+
+fn sign(token: &SyntaxToken) -> Sign {
+    match token.text() {
+        "+" => Sign::Plus,
+        "-" => Sign::Minus,
+        "*" => Sign::Times,
+        "/" => Sign::Over,
+        _ => Sign::Modulo,
+    }
+}
+
+fn literal_of(of: &ast::Literal) -> tree::Literal {
+    tree::Literal {
+        value: literal::constant(of),
+        key: of.value().map(|t| name_of(&t)).unwrap_or_default(),
+        strings: literal::strings(of),
+    }
+}
+
+fn dynamic(of: &ast::DynamicLiteral) -> Says {
+    let Some(value) = literal::dynamic(of) else {
+        return unread("dynamic");
+    };
+    Says::Dynamic(match value.kind {
+        opentide_mir::Kind::Null => Constant::Missing,
+        opentide_mir::Kind::Real(bits) => Constant::Real(f64::from_bits(bits)),
+        _ => Constant::Json(value),
+    })
+}
+
+/// One reading of a query.
+struct Reader<'q> {
+    source: &'q str,
+    catalog: &'q Catalog,
+    /// The names in reach. Before `lets`, to be dropped before it.
+    reach: Reach,
+    /// The numbers that stand for tables.
+    tables: BTreeSet<usize>,
+    numbers: usize,
+    lets: tree::Lets,
+}
+
+impl Reader<'_> {
+    fn file(mut self, file: &ast::SourceFile, last: &ast::Query) -> Result<tree::Query, Refused> {
+        let (mut own, mut parameters, mut before) = (Vec::new(), Vec::new(), Vec::new());
+        for part in file.syntax().children() {
+            if let Some(of) = ast::LetStatement::cast(part.clone()) {
+                own.extend(self.let_statement(&of));
+            } else if let Some(of) = ast::QueryParametersStatement::cast(part.clone()) {
+                self.query_parameters(&of, &mut parameters);
+            } else if let Some(query) = ast::Query::cast(part)
+                && query != *last
+            {
+                before.push(span(query.syntax()));
+            }
+        }
+        let body = self.tabular(&last.body().ok_or(Refused::Empty)?);
+        Ok(tree::Query {
+            body,
+            own,
+            parameters,
+            names: names(file.syntax()),
+            before,
+            lets: self.lets,
+        })
+    }
+
+    fn text(&self, node: &SyntaxNode) -> &str {
+        let at = span(node);
+        self.source.get(at.start..at.end).unwrap_or_default()
+    }
+
+    fn name(&self, token: &SyntaxToken, at: ByteSpan) -> tree::Name {
+        let name = name_of(token);
+        let stands = self.reach.find(&name).clone();
+        tree::Name {
+            text: name,
+            at,
+            stands,
+        }
+    }
+
+    fn number(&mut self) -> usize {
+        self.numbers += 1;
+        self.numbers
+    }
+
+    fn define(&mut self, name: String, at: ByteSpan, of: Of) -> Rc<tree::Let> {
+        let one = Rc::new(tree::Let { name, at, of });
+        self.lets.0.push(Rc::clone(&one));
+        self.reach.give(&one.name, Stands::Let(Rc::clone(&one)));
+        one
+    }
+
+    fn let_statement(&mut self, of: &ast::LetStatement) -> Option<Rc<tree::Let>> {
+        let (name, value) = (of.name()?, of.value()?);
+        let is = match value {
+            LetValue::Expr(value) => Of::Value(self.expr(&value)),
+            // The grammar reads `ago(1d)` as a table: a call may give one.
+            LetValue::TabularExpression(value) => match self.alone(&value) {
+                Some(call) => Of::Value(call),
+                None => Of::Table(self.tabular(&value)),
+            },
+            LetValue::FunctionDefinition(value) => Of::Function(self.function(&value)),
+        };
+        Some(self.define(name_of(&name), span(of.syntax()), is))
+    }
+
+    /// The call that a `let`'s table is only by the grammar. A value in brackets
+    /// parses as a value: no `let` is read as a table of one.
+    fn alone(&mut self, of: &ast::TabularExpression) -> Option<tree::Expr> {
+        if of.tabular_operators().next().is_some() {
+            return None;
+        }
+        match of.tabular_source()?.tabular_primary()? {
+            TabularPrimary::FunctionCall(call) => {
+                let name = name_of(&call.name()?);
+                let kinds = Kinds {
+                    catalog: self.catalog,
+                    is_table_given: &|number| self.tables.contains(&number),
+                };
+                if kinds.may_be_table(&name, self.reach.find(&name)) {
+                    return None;
+                }
+                Some(self.expr(&ast::Expr::from(call)))
+            }
+            TabularPrimary::ParenTabular(of) => self.alone(&of.tabular_expression()?),
+            _ => None,
+        }
+    }
+
+    /// `declare query_parameters`. A rule gives none, so each is its default.
+    fn query_parameters(&mut self, of: &ast::QueryParametersStatement, names: &mut Vec<String>) {
+        for parameter in of.parameters() {
+            let Some(name) = parameter.name().map(|t| name_of(&t)) else {
+                continue;
+            };
+            let is = match parameter.default() {
+                Some(value) => Of::Value(self.expr(&value)),
+                None => Of::Unset(parameter.r#type().map_or(Type::Unknown, |ty| {
+                    Type::named(ty.syntax().text().to_string().trim())
+                })),
+            };
+            self.define(name.clone(), span(parameter.syntax()), is);
+            names.push(name);
+        }
+    }
+
+    fn function(&mut self, of: &ast::FunctionDefinition) -> tree::Function {
+        let outer = self.reach.clone();
+        // Before any of them is in reach: a default is a literal.
+        let takes: Vec<tree::Parameter> = of.parameters().map(|p| self.parameter(&p, of)).collect();
+        for parameter in &takes {
+            self.reach
+                .give(&parameter.name, Stands::Given(parameter.number));
+        }
+        let lets = of
+            .let_statements()
+            .filter_map(|one| self.let_statement(&one))
+            .collect();
+        let body = match of.body() {
+            Some(LetValue::Expr(body)) => Body::Value(self.expr(&body)),
+            Some(LetValue::TabularExpression(body)) => Body::Table(self.tabular(&body)),
+            Some(LetValue::FunctionDefinition(_)) | None => Body::Nothing,
+        };
+        self.reach = outer;
+        tree::Function { takes, lets, body }
+    }
+
+    fn parameter(
+        &mut self,
+        of: &ast::Parameter,
+        function: &ast::FunctionDefinition,
+    ) -> tree::Parameter {
+        let name = of.name().map(|t| name_of(&t)).unwrap_or_default();
+        let ty = of.r#type();
+        let number = self.number();
+        let is_table = ty.as_ref().is_some_and(|t| t.table_type().is_some());
+        if is_table {
+            self.tables.insert(number);
+        }
+        tree::Parameter {
+            is_read: reads(function, &name),
+            name,
+            number,
+            ty: ty.and_then(|t| t.name()).map(|t| Type::named(t.text())),
+            is_table,
+            default: of.default().map(|value| self.expr(&value)),
+        }
+    }
+
+    fn expr(&mut self, of: &ast::Expr) -> tree::Expr {
+        let inner = bare(of);
+        let outer = span(of.syntax());
+        let at = span(inner.syntax());
+        let says = self.says(&inner);
+        tree::Expr { at, outer, says }
+    }
+
+    fn exprs(&mut self, of: impl Iterator<Item = ast::Expr>) -> Vec<tree::Expr> {
+        of.map(|one| self.expr(&one)).collect()
+    }
+
+    fn boxed(&mut self, of: &ast::Expr) -> Box<tree::Expr> {
+        Box::new(self.expr(of))
+    }
+
+    /// What an expression without parentheses says.
+    fn says(&mut self, of: &ast::Expr) -> Says {
+        match outline::connective(of) {
+            Some((Connective::All, parts)) => Says::All(self.exprs(parts.into_iter())),
+            Some((Connective::Any, parts)) => Says::Any(self.exprs(parts.into_iter())),
+            connective => self.single(of, connective.is_some()),
+        }
+    }
+
+    /// The same for one that joins nothing; `negates` for `not(…)`.
+    fn single(&mut self, of: &ast::Expr, negates: bool) -> Says {
+        use ast::Expr as E;
+        match of {
+            E::ComparisonExpr(of) => self.comparison(of),
+            E::InExpr(of) => self.membership(of),
+            E::BetweenExpr(of) => self.between(of),
+            E::AdditiveExpr(of) => self.chain(of.exprs(), &of.op()),
+            E::MultiplicativeExpr(of) => self.chain(of.exprs(), &of.op()),
+            E::UnaryExpr(of) => self.unary(of),
+            E::MemberExpr(of) => self.member(of),
+            E::IndexExpr(of) => self.index(of),
+            E::FunctionCall(of) => match self.call(of) {
+                Some(call) if negates => Says::Not(call),
+                Some(call) => Says::Call(call),
+                None => unread("a call"),
+            },
+            E::MemberCallExpr(_) => unread("a call of a member"),
+            E::ToscalarExpr(of) => match of.body() {
+                Some(body) => Says::Scalar(Box::new(self.tabular(&body))),
+                None => unread("toscalar"),
+            },
+            E::NameRef(of) => match of.name() {
+                Some(name) => Says::Name(self.name(&name, span(of.syntax()))),
+                None => unread("a name"),
+            },
+            E::Literal(of) => Says::Literal(literal_of(of)),
+            E::DynamicLiteral(of) => dynamic(of),
+            E::StarExpr(_) => Says::Star,
+            // Parentheses with nothing in them: the others are gone.
+            E::ParenExpr(_) => unread("()"),
+            E::OrExpr(_) | E::AndExpr(_) => unread("a connective"),
+        }
+    }
+
+    fn comparison(&mut self, of: &ast::ComparisonExpr) -> Says {
+        let (Some(lhs), Some(rhs)) = (of.lhs(), of.rhs()) else {
+            return unread("a comparison");
+        };
+        let written = if of.matches_token().is_some() {
+            "matches regex".to_owned()
+        } else {
+            of.op().map(|t| t.text().to_owned()).unwrap_or_default()
+        };
+        Says::Compare(written, self.boxed(&lhs), self.boxed(&rhs))
+    }
+
+    fn membership(&mut self, of: &ast::InExpr) -> Says {
+        let (Some(lhs), Some(set)) = (of.lhs(), of.set()) else {
+            return unread("in");
+        };
+        let written = of.op().map(|t| t.text().to_owned()).unwrap_or_default();
+        let lhs = self.boxed(&lhs);
+        let set = match set.tabular_expression() {
+            Some(table) => tree::Set::Table(Box::new(self.tabular(&table))),
+            None => tree::Set::Listed(self.exprs(set.exprs())),
+        };
+        Says::Among(written, lhs, set)
+    }
+
+    fn between(&mut self, of: &ast::BetweenExpr) -> Says {
+        let written = of.op().map(|t| t.text().to_owned()).unwrap_or_default();
+        let range = of.range();
+        let ends = range.and_then(|range| Some((range.from()?, range.to()?)));
+        let (Some(lhs), Some((from, to))) = (of.lhs(), ends) else {
+            return unread("between");
+        };
+        let lhs = self.boxed(&lhs);
+        Says::Between(written, lhs, self.boxed(&from), self.boxed(&to))
+    }
+
+    fn chain(&mut self, parts: impl Iterator<Item = ast::Expr>, signs: &[SyntaxToken]) -> Says {
+        let mut all = self.exprs(parts).into_iter();
+        let Some(first) = all.next() else {
+            return unread("+");
+        };
+        let rest = signs.iter().map(sign).zip(all).collect();
+        Says::Chain(Box::new(first), rest)
+    }
+
+    fn unary(&mut self, of: &ast::UnaryExpr) -> Says {
+        let Some(operand) = of.operand() else {
+            return unread("-");
+        };
+        let operand = self.boxed(&operand);
+        if of.op().is_some_and(|t| t.text() == "+") {
+            Says::Plus(operand)
+        } else {
+            Says::Minus(operand)
+        }
+    }
+
+    fn member(&mut self, of: &ast::MemberExpr) -> Says {
+        let (Some(object), Some(member)) = (of.object(), of.member()) else {
+            return unread(".");
+        };
+        let name = name_of(&member);
+        // `$left.a` is of a join's `on`: anywhere else nothing has a side.
+        if let ast::Expr::NameRef(side) = &object
+            && let Some(side) = side.name()
+            && matches!(side.text(), "$left" | "$right")
+        {
+            return Says::Side(side.text() == "$left", name);
+        }
+        Says::Member(self.boxed(&object), name)
+    }
+
+    fn index(&mut self, of: &ast::IndexExpr) -> Says {
+        let (Some(object), Some(index)) = (of.object(), of.index()) else {
+            return unread("[]");
+        };
+        let object = self.boxed(&object);
+        Says::Index(object, self.boxed(&index))
+    }
+
+    /// A call; none for one without a name.
+    fn call(&mut self, of: &ast::FunctionCall) -> Option<tree::Call> {
+        let name = name_of(&of.name()?);
+        let stands = self.reach.find(&name).clone();
+        let args = of.arguments().map(|a| self.argument(&a)).collect();
+        let reach = if name == "table" {
+            self.reach.clone()
+        } else {
+            Reach::default()
+        };
+        Some(tree::Call {
+            at: span(of.syntax()),
+            name,
+            stands,
+            args,
+            reach,
+        })
+    }
+
+    fn argument(&mut self, of: &ast::Argument) -> tree::Argument {
+        match of {
+            ast::Argument::Expr(value) => tree::Argument::Of(self.expr(value)),
+            ast::Argument::NamedArgument(one) => {
+                let name = one.name().map(|t| name_of(&t)).unwrap_or_default();
+                let value = one.value().map(|value| self.expr(&value));
+                tree::Argument::Named(name, value, span(one.syntax()))
+            }
+            ast::Argument::StarArg(one) => tree::Argument::Star(span(one.syntax())),
+            other => tree::Argument::Other(span(other.syntax())),
+        }
+    }
+
+    fn tabular(&mut self, of: &ast::TabularExpression) -> tree::Tabular {
+        let outer = self.reach.clone();
+        let at = span(of.syntax());
+        let source = match of.tabular_source() {
+            Some(source) => self.source(&source),
+            None => tree::Source {
+                at,
+                is: no_table("a table"),
+            },
+        };
+        let stages = self.stages(of.tabular_operators());
+        self.reach = outer;
+        tree::Tabular {
+            at,
+            source: Box::new(source),
+            stages,
+        }
+    }
+
+    fn source(&mut self, of: &ast::TabularSource) -> tree::Source {
+        let is = match of.tabular_primary() {
+            Some(primary) => self.primary(&primary),
+            None => no_table("a table"),
+        };
+        tree::Source {
+            at: span(of.syntax()),
+            is,
+        }
+    }
+
+    fn primary(&mut self, of: &TabularPrimary) -> Primary {
+        use TabularPrimary as P;
+        match of {
+            P::TableRef(of) => match of.table() {
+                Some(name) => Primary::Named(self.name(&name, span(of.syntax()))),
+                None => no_table("a table"),
+            },
+            P::QualifiedTable(of) => self.qualified(of),
+            P::ParenTabular(of) => self.parenthesised(of),
+            P::PrintOperator(of) if nameless(of.syntax()) => no_table("print"),
+            P::PrintOperator(of) => {
+                let items = self.items(of.column_items());
+                if several_columns(&items) {
+                    Primary::PrintsSeveral
+                } else {
+                    Primary::Print(items)
+                }
+            }
+            P::UnionOperator(of) => Primary::Union(self.union(of)),
+            P::DatatableExpression(of) => {
+                Primary::Written(declared(of.datatable_columns()), self.exprs(of.exprs()))
+            }
+            P::ExternaldataExpression(of) => {
+                Primary::External(declared(of.datatable_columns()), self.exprs(of.exprs()))
+            }
+            P::RangeOperator(of) => self.range(of),
+            P::FunctionCall(of) => Primary::Call(self.boxed(&of.clone().into())),
+            P::MaterializeExpression(of) => match of.body() {
+                Some(body) => Primary::Once(self.tabular(&body)),
+                None => no_table("materialize"),
+            },
+            P::SearchSource(of) => Primary::Search(self.search(of)),
+            P::ScalarSource(of) => match of.expr() {
+                Some(value) => Primary::Value(self.expr(&value)),
+                None => no_table("a value"),
+            },
+        }
+    }
+
+    fn parenthesised(&mut self, of: &ast::ParenTabular) -> Primary {
+        match of.tabular_expression() {
+            Some(inner) => Primary::Of(self.tabular(&inner)),
+            None => no_table("()"),
+        }
+    }
+
+    fn range(&mut self, of: &ast::RangeOperator) -> Primary {
+        let name = of.column().map(|t| name_of(&t)).unwrap_or_default();
+        let (Some(from), Some(to), Some(step)) = (of.from(), of.to(), of.step()) else {
+            return no_table("range");
+        };
+        let from = self.boxed(&from);
+        let to = self.boxed(&to);
+        Primary::Points(name, from, to, self.boxed(&step))
+    }
+
+    /// `workspace("w").T`: a table of another place, by the whole name.
+    fn qualified(&mut self, of: &ast::QualifiedTable) -> Primary {
+        let mut parts = of.syntax().descendants().filter_map(ast::Expr::cast);
+        if parts.any(|part| outline::connective(&part).is_some()) {
+            // A place that a condition names is no name.
+            return no_table("a table");
+        }
+        let name = self.text(of.syntax()).to_owned();
+        if let Some(last) = of.table_ref().and_then(|t| t.table()) {
+            return Primary::Elsewhere(name, name_of(&last));
+        }
+        if let Some(pattern) = of.table_pattern() {
+            let last = self.text(pattern.syntax()).to_owned();
+            return Primary::Elsewhere(name, last);
+        }
+        let mut calls: Vec<ast::FunctionCall> = of.function_calls().collect();
+        match (calls.pop(), calls.is_empty()) {
+            (Some(call), true) => Primary::Qualified(self.boxed(&call.into())),
+            // `workspace("w").f(…)` is a function of that place, and not the one
+            // of this name here.
+            (Some(call), false) => {
+                let name = call.name().map_or_else(String::new, |t| name_of(&t));
+                no_table(if name.is_empty() { "a call" } else { &name })
+            }
+            (None, _) => no_table("a table"),
+        }
+    }
+
+    fn union(&mut self, of: &ast::UnionOperator) -> tree::Union {
+        let tag = option(of.operator_options(), "withsource")
+            .or_else(|| option(of.operator_options(), "with_source"));
+        let inner = option(of.operator_options(), "kind").as_deref() == Some("inner");
+        let legs = of.union_legs().map(|leg| self.leg(&leg)).collect();
+        tree::Union { inner, tag, legs }
+    }
+
+    fn leg(&mut self, of: &UnionLeg) -> tree::Leg {
+        let at = span(of.syntax());
+        let (is, called) = match of {
+            UnionLeg::TableRef(of) => match of.table() {
+                Some(name) => {
+                    let name = self.name(&name, at);
+                    let own = matches!(name.stands, Stands::Nothing);
+                    let called = own.then(|| name.text.clone());
+                    (Primary::Named(name), called)
+                }
+                None => (no_table("a table"), None),
+            },
+            UnionLeg::TablePattern(of) => {
+                let name = self.text(of.syntax()).to_owned();
+                (Primary::Elsewhere(name.clone(), name.clone()), Some(name))
+            }
+            UnionLeg::QualifiedTable(of) => {
+                let name = self.text(of.syntax()).to_owned();
+                (self.qualified(of), Some(name))
+            }
+            UnionLeg::FunctionCall(of) => (Primary::Call(self.boxed(&of.clone().into())), None),
+            UnionLeg::ParenTabular(of) => (self.parenthesised(of), None),
+        };
+        tree::Leg {
+            of: tree::Source { at, is },
+            called,
+        }
+    }
+
+    /// `search` and `find` at the beginning of a pipeline. The tables written by
+    /// name come first, then the patterns, then those of other places.
+    fn search(&mut self, of: &ast::SearchSource) -> tree::Search {
+        let mut tables = Vec::new();
+        for token in of.table() {
+            let name = self.name(&token, token_span(&token));
+            tables.push((name.text.clone(), name));
+        }
+        for pattern in of.table_patterns() {
+            let written = self.text(pattern.syntax()).to_owned();
+            tables.push(self.searched_table(written.clone(), written, pattern.syntax()));
+        }
+        for table in of.qualified_tables() {
+            let written = self.text(table.syntax()).to_owned();
+            let last = table
+                .table_ref()
+                .and_then(|t| t.table())
+                .map_or_else(|| written.clone(), |t| name_of(&t));
+            tables.push(self.searched_table(written, last, table.syntax()));
+        }
+        // `find` says which table a row is of in a column, `search` in `$table`.
+        let finds =
+            of.find_project().is_some() || self.text(of.syntax()).trim_start().starts_with("find");
+        let exact = option(of.operator_options(), "kind").as_deref() == Some("case_sensitive");
+        let asks = of.predicate().map(|p| self.expr(&p));
+        let gives = of.find_project().map(|project| {
+            project
+                .find_columns()
+                .filter_map(|c| Some((name_of(&c.name()?), type_of(c.r#type().as_ref()))))
+                .collect()
+        });
+        tree::Search {
+            finds,
+            tables,
+            exact,
+            tag: option(of.operator_options(), "withsource"),
+            tagged: finds || self.source.contains(super::tabular::TABLE),
+            asks,
+            gives,
+        }
+    }
+
+    fn searched_table(
+        &self,
+        written: String,
+        name: String,
+        node: &SyntaxNode,
+    ) -> (String, tree::Name) {
+        let stands = self.reach.find(&name).clone();
+        let at = span(node);
+        (
+            written,
+            tree::Name {
+                text: name,
+                at,
+                stands,
+            },
+        )
+    }
+
+    fn items(&mut self, of: impl Iterator<Item = ast::ColumnItem>) -> Vec<tree::Item> {
+        of.map(|one| self.item(&one)).collect()
+    }
+
+    fn item(&mut self, of: &ast::ColumnItem) -> tree::Item {
+        let gives = match of {
+            ast::ColumnItem::Assignment(of) => {
+                let name = of.name().and_then(|n| n.name());
+                let name = name.map(|t| name_of(&t)).unwrap_or_default();
+                Gives::Named(name, of.value().map(|value| self.expr(&value)))
+            }
+            ast::ColumnItem::Expr(of) => Gives::Unnamed(self.expr(of)),
+            ast::ColumnItem::TupleAssignment(of) => {
+                let names = of
+                    .name_tuple()
+                    .into_iter()
+                    .flat_map(|t| t.name_refs())
+                    .filter_map(|n| Some(name_of(&n.name()?)))
+                    .collect();
+                Gives::Several(names, of.value().map(|value| self.expr(&value)))
+            }
+        };
+        tree::Item {
+            at: span(of.syntax()),
+            gives,
+        }
+    }
+
+    /// The stages of a pipeline, each seeing what an `as` before it names.
+    fn stages(&mut self, of: impl Iterator<Item = TabularOperator>) -> Vec<tree::Stage> {
+        of.map(|stage| tree::Stage {
+            at: span(stage.syntax()),
+            is: self.does(&stage),
+        })
+        .collect()
+    }
+
+    fn does(&mut self, of: &TabularOperator) -> Does {
+        use TabularOperator as O;
+        let node = of.syntax();
+        if let O::AsOperator(of) = of {
+            return self.named_as(of);
+        }
+        if nameless(node) {
+            let called = node.first_token().map(|t| t.text().to_owned());
+            return unlowered(&called.unwrap_or_default(), Keeps::Any);
+        }
+        match of {
+            O::WhereOperator(of) => Does::Where(of.predicate().map(|p| self.expr(&p))),
+            O::FilterOperator(of) => Does::Where(of.predicate().map(|p| self.expr(&p))),
+            O::ExtendOperator(of) => {
+                self.listed("extend", Keeps::Each, of.column_items(), Does::Extend)
+            }
+            O::SerializeOperator(of) => {
+                self.listed("serialize", Keeps::Each, of.column_items(), |items| {
+                    if items.is_empty() {
+                        Does::Serialize
+                    } else {
+                        Does::Extend(items)
+                    }
+                })
+            }
+            O::ProjectOperator(of) => {
+                self.listed("project", Keeps::Any, of.column_items(), Does::Project)
+            }
+            O::DistinctOperator(of) => {
+                let all = of.star_args().next().is_some();
+                self.listed("distinct", Keeps::Any, of.column_items(), |items| {
+                    Does::Distinct(all, items)
+                })
+            }
+            O::SummarizeOperator(of) => self.summarize(of),
+            O::ProjectAwayOperator(of) => self.fewer(of.column_refs(), false),
+            O::ProjectKeepOperator(of) => self.fewer(of.column_refs(), true),
+            O::ProjectReorderOperator(_) => Does::Reorder,
+            O::ProjectRenameOperator(of) => Self::rename(of),
+            O::CountOperator(of) => Does::Count(
+                of.name()
+                    .map_or_else(|| "Count".to_owned(), |t| t.text().to_owned()),
+            ),
+            O::TakeOperator(of) => self.take("take", of.count()),
+            O::LimitOperator(of) => self.take("limit", of.count()),
+            O::TopOperator(of) => {
+                let count = of.count().map(|n| self.expr(&n));
+                Does::Top(count, of.sort_item().map(|item| self.sort(&item)))
+            }
+            O::SortOperator(of) => {
+                Does::Sort(of.sort_items().map(|item| self.sort(&item)).collect())
+            }
+            O::SampleDistinctOperator(of) => {
+                let count = of.count().map(|n| self.expr(&n));
+                Does::SampleDistinct(count, of.column().map(|c| self.expr(&c)))
+            }
+            O::RenderOperator(_) => Does::Render,
+            O::UnionOperator(of) => Does::Union(self.union(of)),
+            O::JoinOperator(of) => self.join(of),
+            O::LookupOperator(of) => self.lookup(of),
+            O::MvExpandOperator(of) => Does::Expand(self.mv_expand(of)),
+            O::MvApplyOperator(of) => self.mv_apply(of),
+            O::ParseOperator(of) => {
+                let parts = of.parse_parts();
+                self.parse(of.operator_options(), of.column(), parts, false)
+            }
+            O::ParseWhereOperator(of) => {
+                let parts = of.parse_parts();
+                self.parse(of.operator_options(), of.column(), parts, true)
+            }
+            O::ParseKvOperator(of) => Does::ParseKv(declared(of.datatable_columns())),
+            O::SearchOperator(of) => {
+                let kind = option(of.operator_options(), "kind");
+                let asks = of.predicate().map(|p| self.expr(&p));
+                Does::Search(kind.as_deref() == Some("case_sensitive"), asks)
+            }
+            O::KeywordOperator(of) => self.keyword(of),
+            O::EvaluateOperator(of) => {
+                let plugin = of.plugin().and_then(|p| p.name());
+                let name = plugin.map_or_else(|| "evaluate".to_owned(), |t| t.text().to_owned());
+                let keeps = match name.as_str() {
+                    "bag_unpack" => Keeps::Each,
+                    _ => Keeps::Any,
+                };
+                unlowered(&name, keeps)
+            }
+            _ => {
+                let first = self.text(node).split_whitespace().next();
+                let token = node.first_token().map(|t| t.text().to_owned());
+                let name = first.map(str::to_owned).or(token).unwrap_or_default();
+                unlowered(&name, Keeps::Any)
+            }
+        }
+    }
+
+    /// `as X`: it names the rows where something may read the name.
+    fn named_as(&mut self, of: &ast::AsOperator) -> Does {
+        let Some(name) = of.name().map(|t| name_of(&t)) else {
+            return Does::As(String::new(), None);
+        };
+        if self.source.matches(name.as_str()).count() < 2 {
+            return Does::As(name, None);
+        }
+        let number = self.number();
+        self.tables.insert(number);
+        self.reach.give(&name, Stands::Given(number));
+        Does::As(name, Some(number))
+    }
+
+    /// A stage of a list of columns, unless one of them makes several.
+    fn listed(
+        &mut self,
+        name: &str,
+        keeps: Keeps,
+        items: impl Iterator<Item = ast::ColumnItem>,
+        stage: impl FnOnce(Vec<tree::Item>) -> Does,
+    ) -> Does {
+        let items = self.items(items);
+        if several_columns(&items) {
+            unlowered(name, keeps)
+        } else {
+            stage(items)
+        }
+    }
+
+    /// `summarize`: its items are split where `by` stands.
+    fn summarize(&mut self, of: &ast::SummarizeOperator) -> Does {
+        let by = of.by_token().map(|t| t.text_range().start());
+        let (aggs, keys): (Vec<ast::ColumnItem>, Vec<ast::ColumnItem>) = of
+            .column_items()
+            .partition(|i| by.is_none_or(|by| i.syntax().text_range().start() < by));
+        let aggs = self.items(aggs.into_iter());
+        let keys = self.items(keys.into_iter());
+        if several_columns(&aggs) || several_columns(&keys) {
+            unlowered("summarize", Keeps::Any)
+        } else {
+            Does::Summarize(aggs, keys)
+        }
+    }
+
+    fn fewer(&self, of: impl Iterator<Item = ast::ColumnRef>, keeps: bool) -> Does {
+        let columns = of
+            .filter_map(|one| match one {
+                ast::ColumnRef::NameRef(of) => of.name().map(|t| tree::Column::Named(name_of(&t))),
+                ast::ColumnRef::ColumnPattern(of) => {
+                    Some(tree::Column::Like(self.text(of.syntax()).to_owned()))
+                }
+            })
+            .collect();
+        Does::Fewer(keeps, columns)
+    }
+
+    fn rename(of: &ast::ProjectRenameOperator) -> Does {
+        use ast::ColumnRef::NameRef;
+        let mut pairs = Vec::new();
+        for item in of.rename_items() {
+            let (Some(NameRef(new)), Some(NameRef(old))) = (item.new(), item.old()) else {
+                return unlowered("project-rename", Keeps::Each);
+            };
+            if let (Some(new), Some(old)) = (new.name(), old.name()) {
+                pairs.push((name_of(&new), name_of(&old)));
+            }
+        }
+        Does::Rename(pairs)
+    }
+
+    fn take(&mut self, word: &str, count: Option<ast::Expr>) -> Does {
+        Does::Take(word.to_owned(), count.map(|n| self.expr(&n)))
+    }
+
+    fn sort(&mut self, of: &ast::SortItem) -> tree::Sort {
+        let by = of.expr().map(|e| self.expr(&e));
+        let order = of.order();
+        let nulls_first = match of.nulls().as_ref().map(SyntaxToken::text) {
+            Some("first") => Some(true),
+            Some("last") => Some(false),
+            _ => None,
+        };
+        tree::Sort {
+            by,
+            up: matches!(
+                order.as_ref().map(SyntaxToken::text),
+                Some("asc" | "granny-asc")
+            ),
+            nulls_first,
+        }
+    }
+
+    fn join(&mut self, of: &ast::JoinOperator) -> Does {
+        let right = of.tabular_source().map(|s| self.source(&s));
+        // `join R where P`: a condition, not pairs of keys.
+        let on = self.exprs(of.exprs());
+        Does::Join(tree::Join {
+            looks_up: false,
+            kind: option(of.operator_options(), "kind"),
+            right,
+            on: of.where_token().is_none().then_some(on),
+        })
+    }
+
+    fn lookup(&mut self, of: &ast::LookupOperator) -> Does {
+        let right = of.tabular_source().map(|s| self.source(&s));
+        Does::Join(tree::Join {
+            looks_up: true,
+            kind: option(of.operator_options(), "kind"),
+            right,
+            on: Some(self.exprs(of.exprs())),
+        })
+    }
+
+    fn lists(
+        &mut self,
+        of: impl Iterator<Item = ast::MvExpandItem>,
+    ) -> Vec<(tree::Item, Option<Type>)> {
+        of.filter_map(|one| {
+            let item = self.item(&one.column_item()?);
+            Some((item, one.r#type().map(|t| type_of(Some(&t)))))
+        })
+        .collect()
+    }
+
+    fn mv_expand(&mut self, of: &ast::MvExpandOperator) -> tree::Expand {
+        let (mut as_arrays, mut index) = (false, None);
+        for one in of.mv_options() {
+            let name = one.name().map(|t| t.text().to_owned()).unwrap_or_default();
+            match (name.as_str(), mv_value(&one)) {
+                ("kind" | "bagexpansion", Some(value)) if value == "array" => as_arrays = true,
+                ("with_itemindex", Some(value)) => index = Some(value),
+                _ => {}
+            }
+        }
+        tree::Expand {
+            as_arrays,
+            index,
+            lists: self.lists(of.mv_expand_items()),
+            limit: of.limit().map(|n| self.expr(&n)),
+        }
+    }
+
+    /// `mv-apply`: of its options it reads `with_itemindex` alone.
+    fn mv_apply(&mut self, of: &ast::MvApplyOperator) -> Does {
+        let Some(inner) = of.subquery() else {
+            return unlowered("mv-apply", Keeps::Any);
+        };
+        let mut index = None;
+        for one in of.mv_options() {
+            if one.name().is_some_and(|t| t.text() == "with_itemindex") {
+                index = mv_value(&one);
+            }
+        }
+        let lists = tree::Expand {
+            as_arrays: false,
+            index,
+            lists: self.lists(of.mv_expand_items()),
+            limit: of.limit().map(|n| self.expr(&n)),
+        };
+        let names = self.mentioned(inner.syntax());
+        let outer = self.reach.clone();
+        let stages = self.stages(inner.tabular_operators());
+        self.reach = outer;
+        Does::Apply(lists, stages, names)
+    }
+
+    /// Each name a pipeline writes, once, in the order of the text.
+    fn mentioned(&self, of: &SyntaxNode) -> Vec<tree::Name> {
+        let mut seen = BTreeSet::new();
+        tokens(of)
+            .filter(is_name)
+            .filter(|token| seen.insert(name_of(token)))
+            .map(|token| self.name(&token, token_span(&token)))
+            .collect()
+    }
+
+    fn parse(
+        &mut self,
+        options: impl Iterator<Item = ast::OperatorOption> + Clone,
+        of: Option<ast::Expr>,
+        parts: impl Iterator<Item = ast::ParsePart>,
+        only: bool,
+    ) -> Does {
+        let kind = option(options.clone(), "kind");
+        Does::Parse(tree::Parse {
+            only,
+            of: of.map(|e| self.expr(&e)),
+            regex: kind.as_deref() == Some("regex"),
+            relaxed: kind.as_deref() == Some("relaxed"),
+            flags: option(options, "flags").unwrap_or_default(),
+            parts: parts.map(|part| piece(&part)).collect(),
+        })
+    }
+
+    fn keyword(&mut self, of: &ast::KeywordOperator) -> Does {
+        let name = of.name().map(|t| t.text().to_owned()).unwrap_or_default();
+        match (name.as_str(), of.args()) {
+            ("sample", count) => self.take("sample", count),
+            ("invoke", Some(ast::Expr::FunctionCall(call))) => match self.call(&call) {
+                Some(call) => Does::Invoke(call),
+                None => unlowered(&name, Keeps::Any),
+            },
+            _ => unlowered(&name, Keeps::Any),
+        }
+    }
+}
+
+/// A piece of a pattern of `parse`.
+fn piece(of: &ast::ParsePart) -> tree::Piece {
+    match of {
+        ast::ParsePart::ParsePiece(of) => match of.piece() {
+            Some(token) if token.text() == "*" => tree::Piece::Skip,
+            Some(token) => tree::Piece::Text(opentide_kql::string_token_value(token.text())),
+            None => tree::Piece::Unread,
+        },
+        ast::ParsePart::ParseColumn(of) => {
+            let Some(name) = of.name() else {
+                return tree::Piece::Unread;
+            };
+            let ty = of.r#type();
+            let read = ty.as_ref().and_then(ast::Type::name);
+            let read = read.map_or(Type::Str, |t| Type::named(t.text()));
+            let declared = ty.as_ref().map_or(Type::Str, |t| type_of(Some(t)));
+            tree::Piece::Column(name_of(&name), read, declared)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use opentide_core::ByteSpan;
+
+    use super::{deeper, query};
+    use crate::kql::tree::{Expr, Let, Lets, Of, Reach, Says, Stands};
+    use crate::session::Session;
+    #[test]
+    fn a_tree_is_too_deep_only_past_the_most_levels() {
+        let tree = opentide_kql::inspect::syntax_tree("T | where a == 1").unwrap();
+        let levels = tree.descendants().map(|node| node.ancestors().count());
+        let levels = levels.max().unwrap();
+        assert!(deeper(&tree, levels - 1));
+        assert!(!deeper(&tree, levels));
+        assert!(!deeper(&tree, levels + 1));
+    }
+
+    fn on_a_small_stack(run: impl FnOnce() + Send + 'static) {
+        let thread = std::thread::Builder::new().stack_size(128 * 1024);
+        thread.spawn(run).unwrap().join().unwrap();
+    }
+
+    /// Each `let` holds the one before it: dropped by recursion, they would
+    /// overflow this stack.
+    #[test]
+    fn a_long_chain_of_lets_is_dropped_on_a_small_stack() {
+        on_a_small_stack(|| {
+            let mut lets = Lets::default();
+            let mut reach = Reach::default();
+            for _ in 0..100_000 {
+                let at = ByteSpan::new(0, 0);
+                let stands = reach.find("a").clone();
+                let name = crate::kql::tree::Name {
+                    text: "a".to_owned(),
+                    at,
+                    stands,
+                };
+                let of = Of::Value(Expr {
+                    at,
+                    outer: at,
+                    says: Says::Name(name),
+                });
+                let one = Rc::new(Let {
+                    name: "a".to_owned(),
+                    at,
+                    of,
+                });
+                lets.0.push(Rc::clone(&one));
+                reach.give("a", Stands::Let(one));
+            }
+        });
+    }
+
+    #[test]
+    fn ten_thousand_lets_are_read_and_dropped_on_a_small_stack() {
+        let mut text = "let a0 = 1;\n".to_owned();
+        for n in 1..10_000 {
+            text += &format!("let a{n} = a{};\n", n - 1);
+        }
+        text += "T | where x == a9999";
+        on_a_small_stack(move || {
+            let profile = crate::kql::profile().unwrap();
+            let dialect = opentide_kql::Dialect::Sentinel;
+            let catalog = opentide_kql::Catalog::for_workspace(dialect, &text);
+            let mut session = Session::new(profile, &text);
+            let read = query(&mut session, &text, dialect, &catalog).unwrap();
+            assert_eq!(read.own.len(), 10_000);
+        });
+    }
+}

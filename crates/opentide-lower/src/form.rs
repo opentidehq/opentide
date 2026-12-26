@@ -902,6 +902,26 @@ pub open spec fn says(self) -> (formal::Json, Option<Seq<char>>) {
 }
 
 } // verus!
+    /// The same value once more.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.says() == self.says(),
+    )]
+    pub(crate) fn again(&self) -> Self {
+        match self {
+            Self::Missing => Self::Missing,
+            Self::Bool(b) => Self::Bool(*b),
+            Self::Int(n) => Self::Int(*n),
+            Self::Real(x) => Self::Real(*x),
+            Self::Text(s) => Self::Text(s.clone()),
+            Self::Time(at) => Self::Time(*at),
+            Self::Duration(d) => Self::Duration(*d),
+            Self::Ip(a) => Self::Ip(a.clone()),
+            Self::Json(j) => Self::Json(copy(j)),
+        }
+    }
+
     #[verus_spec(r =>
         ensures
             json(r.0) == self.says().0,

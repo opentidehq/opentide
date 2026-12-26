@@ -5,6 +5,7 @@
 //! parentheses gone, the chains of one connective in one list, and each name
 //! bound where Kusto binds it. A name may still be a column: only the rows it is
 //! read in say so, and a column comes first.
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use opentide_core::ByteSpan;
@@ -14,18 +15,33 @@ use super::types::Type;
 use crate::form::Constant;
 
 /// A query: its definitions, and the last of its tables, whose rows it gives.
+#[verus_verify]
 pub(super) struct Query {
     /// What it gives. It is dropped before `lets`, which has to be the last to
     /// hold them.
     pub(super) body: Tabular,
-    /// Every `let`, those in functions too, each after the ones it reads.
-    pub(super) lets: Lets,
+    /// Its own `let`s, in order: those that no function holds.
+    pub(super) own: Vec<Rc<Let>>,
+    /// The names that `declare query_parameters` declares.
+    pub(super) parameters: Vec<String>,
+    /// Every name the query writes, and `take`, `limit` and `scan` where it
+    /// has those words.
+    pub(super) names: BTreeSet<String>,
     /// The queries before the last.
     pub(super) before: Vec<ByteSpan>,
+    /// Every `let` and query parameter, those in functions too, each after the
+    /// ones it reads.
+    #[expect(
+        dead_code,
+        reason = "it is held so that no chain of `let`s is dropped by recursion"
+    )]
+    pub(super) lets: Lets,
 }
 
 /// The `let`s of a query. They go one by one, the last first: a chain of ten
 /// thousand, each held by the next, would run out of stack.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Default)]
 pub(super) struct Lets(pub(super) Vec<Rc<Let>>);
 
@@ -42,8 +58,6 @@ pub(super) struct Let {
     pub(super) name: String,
     /// Where the query writes it, `let` and all.
     pub(super) at: ByteSpan,
-    /// In how many calls of the query's functions it stands.
-    pub(super) depth: usize,
     /// What it stands for.
     pub(super) of: Of,
 }
@@ -66,6 +80,8 @@ pub(super) enum Of {
 pub(super) struct Function {
     /// What it takes, in order.
     pub(super) takes: Vec<Parameter>,
+    /// The `let`s of its body, in order.
+    pub(super) lets: Vec<Rc<Let>>,
     /// What it gives.
     pub(super) body: Body,
 }
@@ -100,6 +116,8 @@ pub(super) struct Parameter {
 
 /// What a name stands for where no column of the rows it is read in has it.
 #[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Clone)]
 pub(super) enum Stands {
     /// Nothing the query defines: a table, a function or a column of the
     /// workspace.
@@ -110,11 +128,76 @@ pub(super) enum Stands {
     Given(usize),
 }
 
+impl Stands {
+    /// The function it stands for, with its `let`.
+    pub(super) fn function(&self) -> Option<(&Let, &Function)> {
+        match self {
+            Self::Let(one) => match &one.of {
+                Of::Function(function) => Some((one, function)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// The names that the query gives, as far as one place sees them, the nearest
+/// first.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Clone, Default)]
+pub(super) struct Reach(pub(super) Option<Rc<Reached>>);
+
+/// A name in reach.
+#[verus_verify]
+pub(super) struct Reached {
+    /// The name.
+    pub(super) name: String,
+    /// What it stands for.
+    pub(super) stands: Stands,
+    /// The names before it.
+    pub(super) before: Reach,
+}
+
+impl Reach {
+    /// Puts a name before the others.
+    pub(super) fn give(&mut self, name: &str, stands: Stands) {
+        let before = std::mem::take(self);
+        self.0 = Some(Rc::new(Reached {
+            name: name.to_owned(),
+            stands,
+            before,
+        }));
+    }
+
+    /// What a name stands for here.
+    pub(super) fn find(&self, name: &str) -> &Stands {
+        let mut at = self;
+        while let Some(one) = &at.0 {
+            if one.name == name {
+                return &one.stands;
+            }
+            at = &one.before;
+        }
+        &Stands::Nothing
+    }
+}
+
+impl Drop for Reach {
+    /// One name after another: ten thousand would else run out of stack.
+    fn drop(&mut self) {
+        let mut next = self.0.take();
+        while let Some(one) = next {
+            next = Rc::into_inner(one).and_then(|mut one| one.before.0.take());
+        }
+    }
+}
+
 /// A name.
 #[verus_verify]
 pub(super) struct Name {
-    /// The name.
-    pub(super) name: String,
+    /// The name, without brackets and quotes.
+    pub(super) text: String,
     /// Where the query writes it.
     pub(super) at: ByteSpan,
     /// What it stands for.
@@ -132,6 +215,29 @@ pub(super) struct Expr {
     pub(super) says: Says,
 }
 
+impl Expr {
+    /// The call it is, `not(…)` among them.
+    pub(super) fn call(&self) -> Option<&Call> {
+        match &self.says {
+            Says::Call(call) | Says::Not(call) => Some(call),
+            _ => None,
+        }
+    }
+
+    /// Whether parentheses stand around it.
+    pub(super) fn is_in_parentheses(&self) -> bool {
+        self.at != self.outer
+    }
+
+    /// The literal it is, with no parentheses around it.
+    pub(super) fn literal(&self) -> Option<&Literal> {
+        match &self.says {
+            Says::Literal(literal) if !self.is_in_parentheses() => Some(literal),
+            _ => None,
+        }
+    }
+}
+
 /// What an expression says.
 #[verus_verify]
 pub(super) enum Says {
@@ -139,8 +245,8 @@ pub(super) enum Says {
     All(Vec<Expr>),
     /// `a or b or c`, the same.
     Any(Vec<Expr>),
-    /// `not(a)`.
-    Not(Box<Expr>),
+    /// `not(a)`: the call, whose one argument is what it negates.
+    Not(Call),
     /// `a == b`, `a has b`: the operator as it is written, and its two sides.
     Compare(String, Box<Expr>, Box<Expr>),
     /// `a in (…)`, `a has_any (…)`: the operator as it is written.
@@ -165,12 +271,25 @@ pub(super) enum Says {
     Scalar(Box<Tabular>),
     /// A name.
     Name(Name),
-    /// A literal: its value and type, and the text a column it names would have.
-    Literal(Constant, Type, String),
+    /// A literal.
+    Literal(Literal),
+    /// `dynamic(…)`, by its value.
+    Dynamic(Constant),
     /// `*`.
     Star,
     /// One that no module says, by what a box of it is called.
     Unread(String),
+}
+
+/// A literal that is no `dynamic(…)`.
+#[verus_verify]
+pub(super) struct Literal {
+    /// Its value and type; none for one whose form nobody could read.
+    pub(super) value: Option<(Constant, Type)>,
+    /// The text that a column it names would have: `d["a"]` names `d_a`.
+    pub(super) key: String,
+    /// Its strings, run together; empty for one that is no string.
+    pub(super) strings: String,
 }
 
 /// A sign between two values.
@@ -188,6 +307,19 @@ pub(super) enum Sign {
     Over,
     /// `%`.
     Modulo,
+}
+
+impl Sign {
+    /// As the query writes it.
+    pub(super) const fn text(self) -> &'static str {
+        match self {
+            Self::Plus => "+",
+            Self::Minus => "-",
+            Self::Times => "*",
+            Self::Over => "/",
+            Self::Modulo => "%",
+        }
+    }
 }
 
 /// What `in` and its like look in.
@@ -210,6 +342,8 @@ pub(super) struct Call {
     pub(super) stands: Stands,
     /// What it is given, in order.
     pub(super) args: Vec<Argument>,
+    /// For `table(…)`, whose name of a table is a value: the names in reach.
+    pub(super) reach: Reach,
 }
 
 /// An argument.
@@ -223,6 +357,25 @@ pub(super) enum Argument {
     Star(ByteSpan),
     /// A table, or a column with a type: nothing a value is.
     Other(ByteSpan),
+}
+
+impl Argument {
+    /// Where the query writes it.
+    pub(super) fn at(&self) -> ByteSpan {
+        match self {
+            Self::Of(of) => of.outer,
+            Self::Named(.., at) | Self::Star(at) | Self::Other(at) => *at,
+        }
+    }
+
+    /// Whether it is `*`, with no parentheses around it.
+    pub(super) fn is_star(&self) -> bool {
+        match self {
+            Self::Star(_) => true,
+            Self::Of(of) => matches!(of.says, Says::Star) && !of.is_in_parentheses(),
+            Self::Named(..) | Self::Other(_) => false,
+        }
+    }
 }
 
 /// A pipeline.
@@ -265,8 +418,11 @@ pub(super) enum Primary {
     External(Vec<(String, Type)>, Vec<Expr>),
     /// `range a from b to c step d`.
     Points(String, Box<Expr>, Box<Expr>, Box<Expr>),
-    /// A call that may give a table.
-    Call(Call),
+    /// A call that may give a table: a [`Says::Call`] or a [`Says::Not`].
+    Call(Box<Expr>),
+    /// `workspace("w").f(…)`: the same in another place, which is never read as
+    /// a value.
+    Qualified(Box<Expr>),
     /// `materialize(…)`.
     Once(Tabular),
     /// `search …` or `find …`.
@@ -390,8 +546,6 @@ pub(super) enum Does {
 pub(super) enum Keeps {
     /// Each of its input, with more columns.
     Each,
-    /// Some of them.
-    Some,
     /// Any.
     Any,
 }
@@ -403,6 +557,18 @@ pub(super) struct Item {
     pub(super) at: ByteSpan,
     /// What it gives.
     pub(super) gives: Gives,
+}
+
+impl Item {
+    /// The call that it is, by itself or under names, and those.
+    pub(super) fn call(&self) -> Option<(&Call, Vec<&str>)> {
+        let (of, names) = match &self.gives {
+            Gives::Unnamed(of) => (of, Vec::new()),
+            Gives::Named(name, of) => (of.as_ref()?, vec![name.as_str()]),
+            Gives::Several(names, of) => (of.as_ref()?, names.iter().map(String::as_str).collect()),
+        };
+        Some((of.call()?, names))
+    }
 }
 
 /// What an item gives.
@@ -486,8 +652,9 @@ pub(super) enum Piece {
     Skip,
     /// A text.
     Text(String),
-    /// A column; without a type it is a text.
-    Column(String, Type),
+    /// A column: the type the pattern reads it as, a text where none is written,
+    /// and the one it is declared with, which differ for a table's alone.
+    Column(String, Type, Type),
     /// None of these.
     Unread,
 }

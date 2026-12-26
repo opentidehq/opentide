@@ -1,16 +1,13 @@
 //! `summarize`: its aggregates, and the expressions around them.
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
-
-use opentide_kql::ast::{Argument, Expr, FunctionCall};
-use opentide_parse::ast::AstNode as _;
+//! Verus: out of scope: not proved yet
 
 use opentide_mir::Kind;
 
+use super::Kql;
 use super::scalar::{Expressed, Row, whole_of};
-use super::tabular::is_star;
+use super::tree::{Argument, Call, Expr, Says};
 use super::types::{Type, order_of};
-use super::{Kql, Scope};
 use crate::form::{
     Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, From, Json, Limit, Op, Order,
     Predicate, Term, Why, boolean, int,
@@ -81,16 +78,14 @@ impl Kql<'_> {
     /// function that is none.
     pub(super) fn aggregated(
         &mut self,
-        name: &str,
-        call: &FunctionCall,
-        args: &[Expr],
-        env: &Scope,
+        call: &Call,
+        args: &[&Expr],
         row: &mut Row<'_>,
     ) -> Option<Expressed> {
-        self.s.profile.row("aggregate", name)?;
+        self.s.profile.row("aggregate", &call.name)?;
         // An aggregate reads the rows, not another aggregate.
         let found = row.aggregates.take()?;
-        let (made, found) = self.one(name, call, args, env, row, found);
+        let (made, found) = self.one(call, args, row, found);
         row.aggregates = Some(found);
         Some(made)
     }
@@ -101,19 +96,18 @@ impl Kql<'_> {
     )]
     fn one(
         &mut self,
-        name: &str,
-        call: &FunctionCall,
-        args: &[Expr],
-        env: &Scope,
+        call: &Call,
+        args: &[&Expr],
         row: &mut Row<'_>,
         mut found: Found,
     ) -> (Expressed, Found) {
+        let name = call.name.as_str();
         let (which, conditional) = plain(name);
         let mut args = args.to_vec();
         // The condition is the second argument, and the only one of `countif`.
         let at = usize::from(which != "count");
         let only = (conditional && args.len() > at).then(|| args.remove(at));
-        let only = only.map(|of| self.test(&of, env, row));
+        let only = only.map(|of| self.test(of, row));
         let has_only = only.is_some();
         // An argument the aggregate does not read would be left out.
         let most = match which {
@@ -125,15 +119,18 @@ impl Kql<'_> {
         // anything else there would be read by nobody.
         let odd_accuracy = which == "dcount"
             && match args.get(1) {
-                None | Some(Expr::Literal(_)) => false,
-                Some(name @ Expr::NameRef(_)) => whole_of(&self.term(name, env, row).0).is_none(),
+                None => false,
+                Some(of) if of.literal().is_some() => false,
+                Some(of) if matches!(of.says, Says::Name(_)) && !of.is_in_parentheses() => {
+                    whole_of(&self.term(of, row).0).is_none()
+                }
                 Some(_) => true,
             };
         if args.len() > most || odd_accuracy {
-            let made = self.unread_aggregate(name, call, env, row);
+            let made = self.unread_aggregate(call, row);
             return (made, found);
         }
-        let first = args.first().map(|a| self.term(a, env, row));
+        let first = args.first().map(|a| self.term(a, row));
         let column = format!("agg::{}", found.aggregates.len() + 1);
         let read = |of: &str| Term::field(of, None);
         let zero = || Term::constant(Constant::Int(0));
@@ -154,7 +151,7 @@ impl Kql<'_> {
             ("dcount" | "count_distinct", Some((term, _))) => {
                 let agg = Aggregate::new(&column, Agg::Distinct(term));
                 let agg = if which == "dcount" {
-                    agg.estimate(Some(("typical", typical(args.get(1), self, env, row))))
+                    agg.estimate(Some(("typical", typical(args.get(1).copied(), self, row))))
                 } else {
                     agg
                 };
@@ -221,12 +218,12 @@ impl Kql<'_> {
                 };
                 let most = match args.get(1) {
                     None => Some(Limit::by(From::Default, MOST_VALUES)),
-                    Some(of) => whole_of(&self.term(of, env, row).0)
+                    Some(of) => whole_of(&self.term(of, row).0)
                         .and_then(|n| u32::try_from(n).ok())
                         .map(Limit::stated),
                 };
                 let Some(most) = most else {
-                    let made = self.unread_aggregate(name, call, env, row);
+                    let made = self.unread_aggregate(call, row);
                     return (made, found);
                 };
                 let agg = agg.with("max", most);
@@ -243,10 +240,10 @@ impl Kql<'_> {
             }
             ("percentile", first @ Some(_)) => {
                 let (term, ty) = number(self, first).unwrap_or((zero(), Type::Long));
-                let at = args.get(1).map(|p| self.term(p, env, row).0);
+                let at = args.get(1).map(|p| self.term(p, row).0);
                 let constant = at.as_ref().and_then(Term::as_constant);
                 let Some((p, _)) = constant.filter(|(p, _)| is_a_percentage(p)) else {
-                    let made = self.unread_aggregate(name, call, env, row);
+                    let made = self.unread_aggregate(call, row);
                     return (made, found);
                 };
                 let agg = Agg::Percentile(term, crate::form::copy(p), Choice::of(Method::Nearest));
@@ -257,12 +254,12 @@ impl Kql<'_> {
                 )
             }
             ("arg_max" | "arg_min", Some((by, _))) => {
-                let of = args.get(1).map(|a| self.term(a, env, row));
+                let of = args.get(1).map(|a| self.term(a, row));
                 let (of, ty) = of.unwrap_or_else(|| (by.again(), Type::Unknown));
                 (at_extreme(&column, which, by, of), read(&column), ty)
             }
             _ => {
-                let made = self.unread_aggregate(name, call, env, row);
+                let made = self.unread_aggregate(call, row);
                 return (made, found);
             }
         };
@@ -272,7 +269,7 @@ impl Kql<'_> {
         };
         found
             .aggregates
-            .push(agg.at(self.s.place(super::span(call.syntax())), self.s.via()));
+            .push(agg.at(self.s.place(call.at), self.s.via()));
         // A string is "" where no row gave one.
         let value = if ty == Type::Str && (has_only || !found.keyed) {
             Term::call("coalesce", vec![value, Term::text("")])
@@ -284,22 +281,16 @@ impl Kql<'_> {
 
     /// An aggregate that is not lowered: its text, and what each argument
     /// reads, which a `let` may have written elsewhere.
-    fn unread_aggregate(
-        &mut self,
-        name: &str,
-        call: &FunctionCall,
-        env: &Scope,
-        row: &mut Row<'_>,
-    ) -> Expressed {
-        let mut of = vec![BoxArgument::Of(Term::text(self.text(call.syntax())))];
-        for argument in call.arguments() {
+    fn unread_aggregate(&mut self, call: &Call, row: &mut Row<'_>) -> Expressed {
+        let mut of = vec![BoxArgument::Of(Term::text(self.text(call.at)))];
+        for argument in &call.args {
             match argument {
-                Argument::Expr(value) => of.push(BoxArgument::Of(self.term(&value, env, row).0)),
-                other => of.extend(self.whole_text(other.syntax())),
+                Argument::Of(value) => of.push(BoxArgument::Of(self.term(value, row).0)),
+                other => of.extend(self.whole_text(other.at())),
             }
         }
         of.push(BoxArgument::Row);
-        let of = Boxed::new(name, Why::Unsupported, of);
+        let of = Boxed::new(&call.name, Why::Unsupported, of);
         Expressed::Value(Term::boxed(of), Type::Unknown)
     }
 
@@ -310,18 +301,18 @@ impl Kql<'_> {
     )]
     pub(super) fn several(
         &mut self,
-        call: &FunctionCall,
-        name: &str,
+        call: &Call,
         skip: &[String],
-        env: &Scope,
         row: &mut Row<'_>,
     ) -> Option<Vec<(String, Term, Type)>> {
-        let star = call.arguments().any(|a| is_star(&a));
-        let args: Vec<Expr> = call
-            .arguments()
-            .filter(|a| !is_star(a))
+        let name = call.name.as_str();
+        let star = call.args.iter().any(Argument::is_star);
+        let args: Vec<&Expr> = call
+            .args
+            .iter()
+            .filter(|a| !a.is_star())
             .map(|a| match a {
-                Argument::Expr(e) => Some(e),
+                Argument::Of(e) => Some(e),
                 _ => None,
             })
             .collect::<Option<_>>()?;
@@ -348,7 +339,7 @@ impl Kql<'_> {
         let mut out = Vec::new();
         match which {
             "arg_max" | "arg_min" => {
-                let (by, by_ty) = self.term(args.first()?, env, row);
+                let (by, by_ty) = self.term(args.first()?, row);
                 let by = if which == "arg_min" {
                     not_empty(by, by_ty)
                 } else {
@@ -364,7 +355,7 @@ impl Kql<'_> {
                     )
                 });
                 for (n, arg) in args.iter().enumerate() {
-                    let (of, ty) = self.term(arg, env, row);
+                    let (of, ty) = self.term(arg, row);
                     let title = self.title(arg, row).unwrap_or_else(|| {
                         if n == 0 {
                             format!("{}_", which.trim_start_matches("arg_"))
@@ -415,7 +406,7 @@ impl Kql<'_> {
                     out.push((title, never_absent(&column, ty, found.keyed), ty));
                 }
                 for (n, arg) in args.iter().enumerate() {
-                    let (of, ty) = self.term(arg, env, row);
+                    let (of, ty) = self.term(arg, row);
                     let title = self
                         .title(arg, row)
                         .unwrap_or_else(|| format!("any_arg{n}"));
@@ -436,7 +427,7 @@ impl Kql<'_> {
                 }
             }
             "percentiles" => {
-                let (of, ty) = self.term(args.first()?, env, row);
+                let (of, ty) = self.term(args.first()?, row);
                 let (of, ty) = if ty.is_loose() {
                     (self.converted(of, ty, Type::Real), Type::Real)
                 } else {
@@ -447,8 +438,8 @@ impl Kql<'_> {
                     .and_then(|a| self.title(a, row))
                     .unwrap_or_default();
                 for arg in args.iter().skip(1) {
-                    let p = self.term(arg, env, row).0;
-                    let written = self.text(arg.syntax()).replace('.', "_");
+                    let p = self.term(arg, row).0;
+                    let written = self.text(arg.outer).replace('.', "_");
                     let constant = p.as_constant();
                     let Some((p, _)) = constant.filter(|(p, _)| is_a_percentage(p)) else {
                         row.aggregates = Some(found);
@@ -531,13 +522,8 @@ fn at_extreme(column: &str, which: &str, by: Term, of: Term) -> Aggregate {
 }
 
 /// How far a `dcount` is usually off, in percent, by its accuracy.
-fn typical(
-    accuracy: Option<&Expr>,
-    kql: &mut Kql<'_>,
-    env: &Scope,
-    row: &mut Row<'_>,
-) -> crate::form::Json {
-    let accuracy = accuracy.and_then(|a| whole_of(&kql.term(a, env, row).0));
+fn typical(accuracy: Option<&Expr>, kql: &mut Kql<'_>, row: &mut Row<'_>) -> crate::form::Json {
+    let accuracy = accuracy.and_then(|a| whole_of(&kql.term(a, row).0));
     let percent = match accuracy {
         Some(0) => 1.6,
         Some(2) => 0.4,
