@@ -8,7 +8,7 @@ use opentide_yaral::reading::{Call, Kind, Part};
 use super::aggs::AGGREGATES;
 use super::expr::{is_literal, regex_literal};
 use super::fields::Source;
-use super::kinds::{Typed, put_case};
+use super::kinds::put_case;
 use super::{Ctx, Lowering, NEST};
 use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
@@ -473,12 +473,14 @@ impl Lowering<'_, '_> {
                 let parts = args
                     .iter()
                     .map(|(_, a)| {
-                        let number = self.typed(a) == Typed::Plain;
+                        // What is no string literal is made a text: its type
+                        // is not sure to be one.
+                        let text = matches!(a.is, Kind::Text(_));
                         let value = self.value(a, ctx, depth + 1);
-                        if number {
-                            call_of("cast", vec![value]).with("to", "string")
-                        } else {
+                        if text {
                             value
+                        } else {
+                            call_of("cast", vec![value]).with("to", "string")
                         }
                     })
                     .collect();

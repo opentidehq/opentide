@@ -660,3 +660,23 @@ fn a_box_unnests_nothing_that_is_under_any() {
         "{module}"
     );
 }
+
+/// `strings.concat` makes a text of every argument that is no string literal.
+#[expect(clippy::expect_used, reason = "a test reads the module it made")]
+#[test]
+fn concat_makes_a_text_of_every_argument_but_a_literal() {
+    let module = module_of(
+        r#"$e.a = strings.concat($e.principal.hostname, "x", `y`, if($e.c = 1, "a", 5), 7)"#,
+    );
+    let concat = having(&module, "call")
+        .into_iter()
+        .find(|c| c["call"] == "concat")
+        .expect("the concat");
+    let cast: Vec<bool> = concat["args"]
+        .as_array()
+        .expect("its arguments")
+        .iter()
+        .map(|a| a.get("call").is_some_and(|c| c == "cast") && a["to"] == "string")
+        .collect();
+    assert_eq!(cast, [true, false, false, true, true], "{module}");
+}
