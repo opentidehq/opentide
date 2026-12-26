@@ -639,6 +639,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_index_no_elastic_log_source_names_is_reported() {
+        use opentide_core::datasets::{DeclaredDatasets, scope_thread};
+        let declared: &[&str] = &["logs-endpoint.*"];
+        let _scope = scope_thread(Some(DeclaredDatasets::from_names([("elastic", declared)])));
+        let range = opentide_core::Range {
+            start: opentide_core::Position {
+                line: 2,
+                character: 5,
+            },
+            end: opentide_core::Position {
+                line: 2,
+                character: 17,
+            },
+        };
+        for name in ["logs-okta.*", " logs-okta.*::failures "] {
+            let found = index_not_declared(name, range).expect("an undeclared index");
+            assert_eq!(found.code, "elastic_dataset_not_declared", "{name}");
+            assert_eq!(found.severity, opentide_core::Severity::Warning, "{name}");
+            assert_eq!(found.range, range, "{name}");
+            assert_eq!(
+                found.message,
+                "index pattern `logs-okta.*` is not declared: no elastic log source in \
+                 visibility.toml names it or a pattern that covers it",
+                "{name}"
+            );
+        }
+        for name in ["logs-endpoint.events", "-logs-okta.*", " "] {
+            assert!(index_not_declared(name, range).is_none(), "{name:?}");
+        }
+    }
+
+    #[test]
     fn catalog_is_sorted_and_complete() {
         let all = fields();
         assert!(all.len() > 2000);

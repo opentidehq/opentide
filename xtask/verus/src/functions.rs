@@ -908,6 +908,48 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_on_the_line_of_a_fn_is_not_above_it() {
+        // Only a block comment can put both on one line.
+        let file = read(
+            "/*\n// unproved(vendor): only the vendor knows */ fn a() {}\n",
+            false,
+        )
+        .unwrap();
+        assert!(file.functions[0].reason.is_none());
+        assert_eq!(
+            file.problems
+                .iter()
+                .map(|(line, _)| *line)
+                .collect::<Vec<_>>(),
+            [2]
+        );
+    }
+
+    /// The names of what Verus does not read.
+    fn unread_names(text: &str) -> Vec<String> {
+        unread(text).unwrap().into_iter().map(|p| p.name).collect()
+    }
+
+    #[test]
+    fn a_constant_is_unread_unless_verus_or_no_normal_build_reads_it() {
+        let text = "const PLAIN: u8 = { fn inner() {} 1 };\n\
+                    verus! { const READ: u8 = 1; }\n\
+                    #[cfg(test)] const TESTED: u8 = 1;\n\
+                    #[cfg(verus_keep_ghost)] const GHOST: u8 = 1;\n";
+        // And the function inside one is a function of its own.
+        assert_eq!(unread_names(text), ["PLAIN", "inner"]);
+    }
+
+    #[test]
+    fn a_trait_of_the_tests_or_of_a_proof_run_has_no_function_to_ask() {
+        let text = "#[cfg(test)] trait T { fn t(&self) {} }\n\
+                    #[cfg(verus_keep_ghost)] trait G { fn g(&self) {} }\n\
+                    trait K { fn k(&self) {} }\n";
+        let names: Vec<_> = functions(text).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["K::k"]);
+    }
+
+    #[test]
     fn a_word_of_verus_is_named_in_the_message() {
         for text in [
             "fn f() {\n    let tracked = 1;\n}",

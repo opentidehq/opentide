@@ -8,12 +8,12 @@
 //! Verus: out of scope (rule 4): it puts terms together; the cases hold them to
 //! what Kusto gave
 
-use opentide_kql::ast::Expr;
-use opentide_parse::ast::AstNode as _;
+use opentide_core::ByteSpan;
 
+use super::Kql;
 use super::scalar::{Expressed, Row, captured, text_of, whole_of};
+use super::tree::{Argument, Expr, Says};
 use super::types::Type;
-use super::{Kql, Scope, name_of, span};
 use crate::form::{Constant, Duration, Op, Predicate, Term, int, list};
 use crate::words::{Case, Dialect, Truth};
 
@@ -29,18 +29,17 @@ impl Kql<'_> {
     pub(super) fn shaped(
         &mut self,
         name: &str,
-        args: &[Expr],
-        env: &Scope,
+        args: &[&Expr],
         row: &mut Row<'_>,
     ) -> Option<Expressed> {
         let text = |term: Term| Some(Expressed::Value(or_empty(term), Type::Str));
         match (name, args) {
             ("substring", [of, start, count @ ..]) if count.len() < 2 => {
-                let of = self.typed(of, Type::Str, env, row);
-                let start = self.typed(start, Type::Long, env, row);
+                let of = self.typed(of, Type::Str, row);
+                let start = self.typed(start, Type::Long, row);
                 let mut given = vec![of, start.again()];
                 if let Some(count) = count.first() {
-                    let count = self.typed(count, Type::Long, env, row);
+                    let count = self.typed(count, Type::Long, row);
                     // No text is as long as less than nothing.
                     given.push(match whole_of(&count) {
                         Some(n) => Term::constant(Constant::Int(n.max(0))),
@@ -70,9 +69,9 @@ impl Kql<'_> {
                 }
             }
             ("array_slice", [of, from, to]) => {
-                let of = self.typed(of, Type::Dyn, env, row);
-                let from = self.typed(from, Type::Long, env, row);
-                let to = self.typed(to, Type::Long, env, row);
+                let of = self.typed(of, Type::Dyn, row);
+                let from = self.typed(from, Type::Long, row);
+                let to = self.typed(to, Type::Long, row);
                 // The end is in the slice, and -1 is the last.
                 let count = match (whole_of(&from)?, whole_of(&to)?) {
                     (_, -1) => i64::from(i32::MAX),
@@ -86,17 +85,18 @@ impl Kql<'_> {
                 Some(Expressed::Value(Term::call("slice", given), Type::Dyn))
             }
             ("split", [of, by, which @ ..]) if which.len() < 2 => {
-                let of = self.typed(of, Type::Str, env, row);
-                let by = self.typed(by, Type::Str, env, row);
+                let of = self.typed(of, Type::Str, row);
+                let by = self.typed(by, Type::Str, row);
                 if text_of(&by).is_none_or(str::is_empty) {
                     return None;
                 }
-                let parts = Term::call("split", vec![of, by]);
+                let parts = Term::call("split", vec![of.again(), by]);
                 let Some(which) = which.first() else {
                     return Some(Expressed::Value(parts, Type::Dyn));
                 };
-                let which = self.typed(which, Type::Long, env, row);
+                let which = self.typed(which, Type::Long, row);
                 if whole_of(&which)? < 0 {
+                    // All parts, as in rows. (Of a `print` below -1, Kusto gives null.)
                     return Some(Expressed::Value(parts, Type::Dyn));
                 }
                 let one = Term::call("get", vec![parts, which]);
@@ -108,13 +108,13 @@ impl Kql<'_> {
                 ))
             }
             ("replace_string", [of, what, by]) => {
-                let of = self.typed(of, Type::Str, env, row);
-                let what = self.typed(what, Type::Str, env, row);
-                let new = self.typed(by, Type::Str, env, row);
+                let of = self.typed(of, Type::Str, row);
+                let what = self.typed(what, Type::Str, row);
+                let new = self.typed(by, Type::Str, row);
                 match text_of(&what) {
                     Some("") => {
                         let because = "it replaces an empty text, which is in none";
-                        self.s.leave_out(span(by.syntax()), because);
+                        self.ignore(by, &new, because);
                         return text(of);
                     }
                     Some(_) => {}
@@ -123,15 +123,15 @@ impl Kql<'_> {
                 text(Term::call("replace", vec![of, what, new]).with("case", Case::Exact))
             }
             ("replace_regex", [of, what, new]) | ("replace", [what, new, of]) => {
-                let of = self.typed(of, Type::Str, env, row);
-                let what = self.typed(what, Type::Str, env, row);
-                let new = self.typed(new, Type::Str, env, row);
+                let of = self.typed(of, Type::Str, row);
+                let what = self.typed(what, Type::Str, row);
+                let new = self.typed(new, Type::Str, row);
                 let new = rewritten(text_of(&new)?)?;
                 text(replaced(of, text_of(&what)?, &new))
             }
             ("trim" | "trim_start" | "trim_end", [what, of]) => {
-                let what = self.typed(what, Type::Str, env, row);
-                let mut of = self.typed(of, Type::Str, env, row);
+                let what = self.typed(what, Type::Str, row);
+                let mut of = self.typed(of, Type::Str, row);
                 let what = text_of(&what)?;
                 let (flags, what) = match what.strip_prefix("(?i)") {
                     Some(rest) => ("(?i)", rest),
@@ -147,23 +147,19 @@ impl Kql<'_> {
                 text(of)
             }
             ("extract", [pattern, group, from, rest @ ..]) => {
-                let pattern = self.typed(pattern, Type::Str, env, row);
-                let (group, _) = self.term(group, env, row);
-                let of = self.typed(from, Type::Str, env, row);
+                let pattern = self.typed(pattern, Type::Str, row);
+                let (group, _) = self.term(group, row);
+                let of = self.typed(from, Type::Str, row);
                 let pattern = text_of(&pattern)?;
                 let group = whole_of(&group)?;
                 let to = match rest {
                     [] => Type::Str,
-                    [Expr::FunctionCall(of)]
-                        if of.name().is_some_and(|t| name_of(&t) == "typeof") =>
-                    {
-                        Type::named(self.text(of.arguments().next()?.syntax()))
-                    }
+                    [of] => Type::named(self.text(typeof_argument(of)?)),
                     _ => return None,
                 };
                 if group > i64::try_from(groups(pattern)).unwrap_or(0) {
                     let because = "the pattern has no such group, whatever the text is";
-                    self.s.leave_out(span(from.syntax()), because);
+                    self.ignore(from, &of, because);
                     return Some(match to {
                         Type::Str => Expressed::Value(Term::text(""), to),
                         _ => Expressed::Value(Term::constant(Constant::Missing), to),
@@ -173,8 +169,8 @@ impl Kql<'_> {
                 Some(Expressed::Value(self.converted(term, Type::Str, to), to))
             }
             ("extract_all" | "extractall", [pattern, of]) => {
-                let pattern = self.typed(pattern, Type::Str, env, row);
-                let of = self.typed(of, Type::Str, env, row);
+                let pattern = self.typed(pattern, Type::Str, row);
+                let of = self.typed(of, Type::Str, row);
                 let pattern = text_of(&pattern)?;
                 // A group that takes no part gives "", which a list of matches
                 // does not say; and several give lists of lists.
@@ -194,25 +190,28 @@ impl Kql<'_> {
                 Some(Expressed::Value(of, Type::Dyn))
             }
             ("extract_json" | "extractjson", [path, of]) => {
-                let path = self.typed(path, Type::Str, env, row);
-                let of = self.typed(of, Type::Str, env, row);
+                let path = self.typed(path, Type::Str, row);
+                let of = self.typed(of, Type::Str, row);
                 let steps = steps(text_of(&path)?)?;
                 let mut of = Term::call("parse_json", vec![of]);
                 for step in steps {
-                    of = Term::call("get", vec![of, Term::constant(step)]);
+                    of = match step {
+                        Constant::Text(_) => super::scalar::member(of, Term::constant(step)),
+                        _ => super::scalar::nth(of, Term::constant(step)),
+                    };
                 }
                 text(self.converted(of, Type::Dyn, Type::Str))
             }
             ("format_datetime", [of, format]) => {
-                let of = self.typed(of, Type::Time, env, row);
-                let format = self.typed(format, Type::Str, env, row);
+                let of = self.typed(of, Type::Time, row);
+                let format = self.typed(format, Type::Str, row);
                 let format = strftime(text_of(&format)?)?;
                 text(Term::call("format_time", vec![of]).with("format", format.as_str()))
             }
             ("datetime_add", [unit, n, of]) => {
-                let unit = self.typed(unit, Type::Str, env, row);
-                let n = self.typed(n, Type::Long, env, row);
-                let of = self.typed(of, Type::Time, env, row);
+                let unit = self.typed(unit, Type::Str, row);
+                let n = self.typed(n, Type::Long, row);
+                let of = self.typed(of, Type::Time, row);
                 let one = seconds(&text_of(&unit)?.to_ascii_lowercase())?;
                 let by = match whole_of(&n) {
                     Some(n) => {
@@ -232,9 +231,9 @@ impl Kql<'_> {
                 ))
             }
             ("datetime_diff", [unit, to, from]) => {
-                let unit = self.typed(unit, Type::Str, env, row);
-                let to = self.typed(to, Type::Time, env, row);
-                let from = self.typed(from, Type::Time, env, row);
+                let unit = self.typed(unit, Type::Str, row);
+                let to = self.typed(to, Type::Time, row);
+                let from = self.typed(from, Type::Time, row);
                 let unit = text_of(&unit)?.to_ascii_lowercase();
                 if !matches!(
                     unit.as_str(),
@@ -257,8 +256,8 @@ impl Kql<'_> {
                 Some(Expressed::Value(of, Type::Long))
             }
             ("datetime_part" | "datepart", [part, of]) => {
-                let part = self.typed(part, Type::Str, env, row);
-                let of = self.typed(of, Type::Time, env, row);
+                let part = self.typed(part, Type::Str, row);
+                let of = self.typed(of, Type::Time, row);
                 let part = text_of(&part)?.to_ascii_lowercase();
                 let part = match part.as_str() {
                     "year" | "month" | "day" | "hour" | "minute" | "second" => part.as_str(),
@@ -273,7 +272,7 @@ impl Kql<'_> {
                 let mut parts = vec![Term::text("{")];
                 for pair in all.as_chunks::<2>().0 {
                     let [key, value] = pair;
-                    let key = self.typed(key, Type::Str, env, row);
+                    let key = self.typed(key, Type::Str, row);
                     let key = text_of(&key)?.to_owned();
                     if names.contains(&key) {
                         return None;
@@ -281,7 +280,7 @@ impl Kql<'_> {
                     let comma = if names.is_empty() { "" } else { "," };
                     parts.push(Term::text(&format!("{comma}{}:", quoted(&key))));
                     names.push(key);
-                    let (value, ty) = self.term(value, env, row);
+                    let (value, ty) = self.term(value, row);
                     parts.push(self.as_json(value, ty));
                 }
                 parts.push(Term::text("}"));
@@ -294,7 +293,7 @@ impl Kql<'_> {
                     if n > 0 {
                         parts.push(Term::text(","));
                     }
-                    let (value, ty) = self.term(value, env, row);
+                    let (value, ty) = self.term(value, row);
                     parts.push(self.as_json(value, ty));
                 }
                 parts.push(Term::text("]"));
@@ -302,7 +301,7 @@ impl Kql<'_> {
                 Some(Expressed::Value(of, Type::Dyn))
             }
             ("range", [from, to, step @ ..]) if step.len() < 2 => {
-                let mut whole = |of: &Expr| whole_of(&self.term(of, env, row).0);
+                let mut whole = |of: &Expr| whole_of(&self.term(of, row).0);
                 let (from, to) = (whole(from)?, whole(to)?);
                 let step = match step.first() {
                     Some(step) => whole(step)?,
@@ -339,6 +338,16 @@ impl Kql<'_> {
             "coalesce",
             vec![Term::call("to_json", vec![value]), Term::text("null")],
         )
+    }
+}
+
+/// Where the type of `typeof(…)` is written, when an argument is one.
+fn typeof_argument(of: &Expr) -> Option<ByteSpan> {
+    match &of.says {
+        Says::Call(call) if call.name == "typeof" && !of.is_in_parentheses() => {
+            call.args.first().map(Argument::at)
+        }
+        _ => None,
     }
 }
 
